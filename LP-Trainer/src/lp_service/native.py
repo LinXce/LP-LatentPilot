@@ -6,6 +6,7 @@ from pathlib import Path
 
 from lp_trainer.components.registry import REGISTRY
 from lp_trainer.config import parse_value
+from lp_trainer.data.size import inactive_size
 
 from .catalog import NODES, SPECIAL, SUBSET, catalog
 from .compiler import field_object
@@ -46,7 +47,7 @@ def _split(raw, base, roots, fields):
     grouped = {}
     defaults = {}
     explicit = raw.get("data", {}).get("subsets", [])
-    require(isinstance(explicit, list), "子集必须是列表")
+    require(isinstance(explicit, list), "data.subsets 必须是列表")
     for section, options in raw.items():
         if section in SPECIAL:
             continue
@@ -75,7 +76,7 @@ def _split(raw, base, roots, fields):
     for entry in explicit:
         require(
             isinstance(entry, dict) and entry.get("directory") and set(entry) <= SUBSET,
-            "缺少子集目录或含有不支持的子集配置",
+            "缺少图片目录或含有不支持的数据集设置",
         )
         params = {**defaults}
         for key, val in entry.items():
@@ -102,6 +103,7 @@ def import_native(roots, content, base_ref=None):
     selected = REGISTRY.resolve(raw, base=base or roots.home)
     fields = catalog(selected.model.id, selected.adapter.id)["fields"]
     grouped, subsets, defaults = _split(raw, base, roots, fields)
+    inactive_size(grouped.get("dataset", {}))
     groups = raw.get("lora", {}).get("groups", [])
     require(isinstance(groups, list), "lora.groups 必须是列表")
     if groups:
@@ -115,7 +117,7 @@ def import_native(roots, content, base_ref=None):
     for key in ("dataset", "train", "output"):
         grouped.setdefault(key, {})
     items = subsets or [grouped.pop("subset", {})]
-    require(len(items) <= 950 and len(items) + len(groups) + len(grouped) <= 1000, "数据子集或分组过多")
+    require(len(items) <= 950 and len(items) + len(groups) + len(grouped) <= 1000, "数据集节点或分组过多")
     blocks, edges = [], []
 
     def place(kind, params, key, offset=0):

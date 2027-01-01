@@ -19,14 +19,15 @@ import {
 } from '@lucide/vue'
 import { specs, roots, online, snapshot } from '../client'
 import { ranges } from '../flow/layers'
-import { providers } from '../flow/valueLinks'
+import { providers, providerFor } from '../flow/valueLinks'
+import { isSize, sizeKey } from '../flow/size'
 import { parts } from '../flow/modules'
 import { toggleParts } from '../flow/moduleActions'
 import { canPreview, preflight, previewFor, reopenPreview } from '../flow/preflight'
 import type { Block } from '../flow/types'
 import { doc, patch, jump, readonly, edit } from '../flow/editor'
 import { color, height, icons, width, socketY } from '../flow/visual'
-import { quick, display, label } from '../flow/labels'
+import { quick, display, label, megapixels } from '../flow/labels'
 import { fieldsFor, shortKey, setField, enabled } from '../flow/fields'
 const props = defineProps<{
   n: Block
@@ -46,7 +47,7 @@ const connected = computed(() => new Set(modules.value.filter((p) => p.source).m
 const shared = computed(() => providers(doc.value, n.value))
 const ownerFor = (key: string) => {
   const owner = modules.value.find((p) => p.source && p.fields.includes(key))?.source ?? n.value
-  return (owner === n.value ? shared.value : providers(doc.value, owner)).get(key) ?? owner
+  return providerFor(owner === n.value ? shared.value : providers(doc.value, owner), key) ?? owner
 }
 const warnings = computed(() => hints(doc.value, n.value, spec.value, fieldsFor(n.value)))
 const rows = computed(() => {
@@ -63,7 +64,7 @@ const rows = computed(() => {
   return keys
     .filter((k) => !grouped(doc.value, n.value) || !groupScope.includes(k))
     .map((k) => {
-      const key = shortKey(n.value, k),
+      const key = isSize(k) ? sizeKey(ownerFor(k).params) : shortKey(n.value, k),
         field = fields[key],
         v =
           ownerFor(key).params[key] ??
@@ -185,7 +186,8 @@ function chooseTarget() {
         <template v-for="r in rows.slice(0, height(n) >= 208 ? 3 : 2)" :key="r.key">
           <InlineField
             v-if="
-              (spec?.module ||
+              (isSize(r.key) ||
+                spec?.module ||
                 n.kind === 'value' ||
                 n.kind === 'new_lora' ||
                 (n.kind === 'layer_group' && (r.field.choices.length || r.key in n.params))) &&
@@ -208,7 +210,10 @@ function chooseTarget() {
                 : openField(r.key)
             "
           >
-            <span>{{ label(r.key) }}</span>
+            <span>
+              {{ label(r.key) }}
+              <template v-if="r.key === 'data.resolution'">· ≈{{ megapixels(Number(r.v)) }}</template>
+            </span>
             <i v-if="typeof r.v === 'boolean'" :class="['toggle', { on: r.v }]"></i>
             <template v-else>
               <b :class="{ missing: r.path && !r.text }">
@@ -259,7 +264,7 @@ function chooseTarget() {
         </button>
         <div v-else class="sample-placeholder">
           <ScanEye :size="24" />
-          <span>{{ warnings.length ? '请先连接数据集' : '检查裁剪、翻转与字幕' }}</span>
+          <span>{{ warnings.length ? '请先连接「数据集处理」' : '检查裁剪、翻转与文本标签' }}</span>
         </div>
         <button
           class="outline"

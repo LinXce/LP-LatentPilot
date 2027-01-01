@@ -1,0 +1,367 @@
+<script setup lang="ts">
+import { branchIndex, users } from '../flow/branches'
+import { computed, ref, nextTick, onMounted } from 'vue'
+import { AlertCircle, ArrowUpRight, CircleCheck, LibraryBig, Settings2, Plus } from '@lucide/vue'
+import { online, snapshot } from '../client'
+import { doc } from '../flow/editor'
+import { fieldsFor, setField } from '../flow/fields'
+import { selection } from '../flow/graph'
+import { display, label } from '../flow/labels'
+import { canPreview } from '../flow/preflight'
+import { available, showLibrary } from '../library/state'
+import {
+  targets,
+  previews,
+  runTarget,
+  prepareOpen,
+  startOpen,
+  review,
+  attention,
+  focusSetting,
+  reviewOrCheck,
+  selectTarget,
+} from './setup'
+import QuickSettings from './QuickSettings.vue'
+import PathPicker from './PathPicker.vue'
+import Modal from './Modal.vue'
+
+const emit = defineEmits<{ service: [] }>()
+const invalid = ref(false)
+const paths = computed(() => review.value.filter((r) => r.path !== undefined))
+const tasks = computed(() => (targets.value.length ? targets.value : previews.value))
+const preview = computed(() => runTarget.value?.kind === 'preview')
+const config = computed(() => selection(doc.value, runTarget.value).map(display).join(' · '))
+const options = computed(() => review.value.filter((r) => !r.path && r.issues.length))
+const canCheck = computed(
+  () =>
+    online.value &&
+    snapshot.value.capabilities.features.includes('checks') &&
+    (!preview.value || canPreview.value),
+)
+function openStart() {
+  prepareOpen.value = false
+  startOpen.value = true
+}
+function service() {
+  prepareOpen.value = false
+  emit('service')
+}
+function changeTarget(e: Event) {
+  selectTarget((e.target as HTMLSelectElement).value)
+}
+onMounted(() => {
+  const dialog = document.querySelector<HTMLDialogElement>('dialog.prepare[open]')
+  if (!dialog) return
+  const first =
+    dialog.querySelector<HTMLElement>(
+      '.prepare-flow select, .resource-row .choose-path:not(:disabled), .empty button',
+    ) ?? dialog.querySelector<HTMLElement>('.quick input:enabled, .quick select:enabled, .node-link')
+  first?.focus()
+})
+const pendingNames = ref<Record<string, string>>({})
+function editName(id: string, e: KeyboardEvent) {
+  if (e.isComposing || !Object.hasOwn(pendingNames.value, id)) return
+  e.preventDefault()
+  if (e.key === 'Escape') delete pendingNames.value[id]
+  else commitName(id)
+}
+function commitName(id: string) {
+  const node = branchIndex(doc.value).byId.get(id)
+  const value = pendingNames.value[id]
+  if (!node || value === undefined) return
+  delete pendingNames.value[id]
+  const name = value.trim() || undefined
+  if (name !== node.params['output.name']) setField(node, 'output.name', name)
+}
+async function confirm() {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  await nextTick()
+  if (prepareOpen.value && !invalid.value && canCheck.value && runTarget.value) reviewOrCheck()
+}
+</script>
+<template>
+  <Modal class="prepare" :data-unsaved="invalid || undefined" title="训练准备" @close="prepareOpen = false">
+    <div class="prepare-flow">
+      <strong :title="doc.name">{{ doc.name }}</strong>
+      <span v-if="runTarget">{{ preview ? '仅预览数据' : config }}</span>
+      <select
+        v-if="tasks.length > 1"
+        aria-label="选择本次目标"
+        :value="runTarget?.id || ''"
+        @change="changeTarget"
+      >
+        <option disabled value="">选择本次目标</option>
+        <option v-for="(t, i) in tasks" :key="t.id" :value="t.id">
+          {{ t.label || (targets.length ? '训练 ' : '预览 ') + (i + 1) }}
+        </option>
+      </select>
+    </div>
+    <div v-if="!runTarget" class="empty">
+      <h3>{{ tasks.length ? '先选择一个目标' : '还没有可执行的节点' }}</h3>
+      <p v-if="tasks.length">只检查所选目标和它连接的上游节点。不同分支分别提交。</p>
+      <template v-else>
+        <p>
+          可以从模板开始，或回到画布添加「训练任务」并连接训练模型、训练数据和保存策略。只看图片时，把「数据集处理」接到「预处理预览」。
+        </p>
+        <button class="outline" @click="openStart">
+          <Plus :size="15" />
+          从模板开始
+        </button>
+      </template>
+    </div>
+    <template v-else>
+      <div class="headline">
+        <h3>资源与输出</h3>
+        <span class="review-state" role="status" :class="{ alert: attention.length }">
+          <component :is="attention.length ? AlertCircle : CircleCheck" :size="15" />
+          {{ attention.length ? attention.length + ' 项待核对' : '已填写，待引擎检查' }}
+        </span>
+      </div>
+      <div
+        v-for="row in paths"
+        :key="row.node.id"
+        class="resource-row"
+        role="group"
+        :aria-label="row.title"
+        :data-resource="row.node.id"
+      >
+        <div class="path-head">
+          <button
+            type="button"
+            class="node-link"
+            :title="'定位' + row.title + '的参数'"
+            @click="focusSetting(row.node.id, row.path)"
+          >
+            {{ row.title }}
+            <ArrowUpRight :size="13" />
+          </button>
+          <small v-if="users(doc, row.node.id).length > 1">多分支共享</small>
+        </div>
+        <PathPicker
+          :field="row.path!"
+          :value="row.node.params[row.path!]"
+          :control-id="'setup-' + row.node.id"
+          :control-label="row.title"
+          @change="setField(row.node, row.path!, $event)"
+        />
+        <button
+          v-if="available && ['model', 'subset'].includes(row.node.kind)"
+          class="use-library"
+          @click="showLibrary(row.node.kind === 'model' ? 'model' : 'dataset', row.node.id)"
+        >
+          <LibraryBig :size="15" />
+          {{ row.node.kind === 'model' ? '选模型' : '选数据集' }}
+        </button>
+        <label v-if="row.node.kind === 'output'" class="output-name">
+          输出名称
+          <input
+            :value="pendingNames[row.node.id] ?? row.node.params['output.name']"
+            :placeholder="String(fieldsFor(row.node)['output.name']?.default ?? '')"
+            @input="pendingNames[row.node.id] = ($event.target as HTMLInputElement).value"
+            @blur="commitName(row.node.id)"
+            @keydown.enter="editName(row.node.id, $event)"
+            @keydown.esc="editName(row.node.id, $event)"
+          />
+        </label>
+        <div v-for="(item, i) in row.issues" :key="i" class="path-issue">
+          <button @click="focusSetting(row.node.id, item.field)">
+            {{ item.message }}
+            <ArrowUpRight :size="13" />
+          </button>
+        </div>
+      </div>
+      <div v-if="options.length" class="issues">
+        <template v-for="row in options" :key="row.node.id">
+          <button v-for="(item, i) in row.issues" :key="i" @click="focusSetting(row.node.id, item.field)">
+            <span>
+              {{ row.title }} · {{ item.field ? label(item.field) + ' · ' : '' }}{{ item.message }}
+            </span>
+            <ArrowUpRight :size="13" />
+          </button>
+        </template>
+      </div>
+      <div class="headline">
+        <h3>{{ preview ? '数据设置' : '常用参数' }}</h3>
+        <button class="node-link" @click="focusSetting(runTarget.id)">
+          <Settings2 :size="14" />
+          完整参数
+        </button>
+      </div>
+      <QuickSettings v-model:invalid="invalid" />
+      <p class="note">
+        修改会同步到画布，可撤销。点击名称可定位参数。{{
+          preview ? '数据预览不会提交训练。' : '预检通过后需再次确认才会入队。'
+        }}
+      </p>
+    </template>
+    <template #footer>
+      <button v-if="!canCheck" class="offline" @click="service">
+        {{ online ? '检查引擎版本' : '离线编辑 · 连接引擎' }}
+      </button>
+      <span class="grow" />
+      <button class="outline" @click="prepareOpen = false">返回画布</button>
+      <button class="primary" v-if="runTarget" :disabled="!canCheck || invalid" @click="confirm">
+        <CircleCheck :size="16" />
+        {{ preview ? '预览数据' : '开始预检' }}
+      </button>
+    </template>
+  </Modal>
+</template>
+<style scoped>
+.modal.prepare {
+  width: min(94vw, 760px);
+}
+.prepare-flow,
+.headline,
+.review-state,
+.path-head,
+.output-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.prepare-flow {
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  background: var(--raised);
+  font-size: 13px;
+  border-left: 3px solid var(--a);
+  color: var(--muted);
+}
+.prepare-flow strong {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.prepare-flow select {
+  margin-left: auto;
+  max-width: 100%;
+}
+.headline {
+  justify-content: space-between;
+  margin: 18px 0 9px;
+}
+h3 {
+  font-size: 14px;
+  margin: 0;
+}
+button {
+  font-size: 13px;
+}
+.review-state {
+  font-size: 12px;
+  color: var(--a);
+  gap: 6px;
+}
+.resource-row {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr) 96px;
+  column-gap: 12px;
+  row-gap: 6px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.path-head {
+  min-width: 0;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 1px;
+}
+.path-head small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.node-link,
+.use-library,
+.offline {
+  color: var(--a);
+  gap: 5px;
+  padding: 4px 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.node-link svg {
+  flex: none;
+}
+.use-library {
+  background: var(--raised);
+  padding: 7px;
+}
+.resource-row :deep(.pick-path) {
+  min-width: 0;
+}
+.output-name {
+  grid-column: 2/3;
+  font-size: 13px;
+  color: var(--muted);
+}
+.output-name input {
+  min-width: 0;
+  flex: 1;
+}
+.path-issue {
+  grid-column: 2/-1;
+}
+.issues,
+.path-issue,
+.review-state.alert {
+  color: var(--warn);
+}
+.path-issue button,
+.issues button {
+  padding: 0;
+  text-align: left;
+  white-space: normal;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.issues {
+  display: grid;
+  justify-items: start;
+  gap: 7px;
+  border-left: 2px solid var(--warn);
+  padding: 8px 12px;
+  background: var(--raised);
+}
+p.note {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 15px 0 0;
+}
+.empty {
+  padding: 24px 0 8px;
+}
+@media (max-width: 620px) {
+  .resource-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .resource-row :deep(.pick-path),
+  .output-name,
+  .path-issue {
+    grid-column: 1/-1;
+  }
+  .use-library {
+    grid-column: 2;
+    grid-row: 1;
+    padding: 4px 6px;
+  }
+  .path-head {
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+  }
+  .prepare-flow select {
+    width: 100%;
+  }
+  .offline {
+    flex-basis: 100%;
+  }
+}
+</style>

@@ -88,7 +88,7 @@ async function useLibrary(page) {
       '填入模型路径',
       ['model.root', 'model.transformer', 'model.text_encoder', 'model.tokenizer', 'model.vae'],
     ],
-    ['subset', '从数据集库选用', '应用子集设置', ['data.directory']],
+    ['subset', '从数据集库选用', '应用数据集设置', ['data.directory']],
   ]) {
     await pick(kind)
     await click(action)

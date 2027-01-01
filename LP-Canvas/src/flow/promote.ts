@@ -1,6 +1,7 @@
+import { mpKey, resolutionKey } from './size'
 import { doc, edit, focus, readonly, select } from './editor'
 import { newBlock, link } from './graph'
-import { providers, shareable } from './valueLinks'
+import { providers, providerFor, shareable } from './valueLinks'
 import type { Block, Field } from './types'
 import { height, width } from './visual'
 import { specs } from '../client'
@@ -8,9 +9,10 @@ export function promotable(n: Block, k: string, f: Field) {
   return n.kind !== 'value' && specs.value[n.kind]?.inputs.some((p) => p.id === 'value') && shareable(k, f)
 }
 export function promote(n: Block, k: string, f: Field) {
-  if (readonly.value || !promotable(n, k, f) || providers(doc.value, n).has(k)) return
+  if (readonly.value || !promotable(n, k, f) || providerFor(providers(doc.value, n), k)) return
   const w = doc.value
   const v = newBlock('value', n.x - 300, n.y, { [k]: n.params[k] ?? f.default })
+  if (k === resolutionKey && n.inactive?.[mpKey] !== undefined) v.inactive = { [mpKey]: n.inactive[mpKey] }
   for (const adj of [...w.nodes].sort((a, b) => a.y - b.y)) {
     if (v.x + width(v) + 18 <= adj.x || v.x >= adj.x + width(adj) + 18) continue
     if (v.y + height(v) + 18 > adj.y && v.y < adj.y + height(adj) + 18) v.y = adj.y + height(adj) + 18

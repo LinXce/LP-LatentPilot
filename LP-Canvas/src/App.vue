@@ -17,24 +17,39 @@ import {
   RotateCw,
 } from '@lucide/vue'
 import RunPanel from './run/RunPanel.vue'
-import { panel, activeCount, paused, pending, busy, enqueue } from './run/state'
+import { panel, expanded, activeCount, paused, pending, busy, enqueue } from './run/state'
+import QueueCue from './run/QueueCue.vue'
 import ResourceLibrary from './library/ResourceLibrary.vue'
 import { opened, resourcePage, titles, pageBusy } from './library/state'
 import NavRail from './ui/NavRail.vue'
 import WindowControls from './ui/WindowControls.vue'
-import { isDesktop, drag, closePrompt } from './desktop'
+import { isDesktop, drag, closePrompt, serviceClosing } from './desktop'
 import CloseDialog from './ui/CloseDialog.vue'
+import ExitProgress from './ui/ExitProgress.vue'
 import WorkflowMenu from './ui/WorkflowMenu.vue'
 import SettingsDialog from './ui/SettingsDialog.vue'
 import NativeImport from './ui/NativeImport.vue'
 import CheckDialog from './ui/CheckDialog.vue'
-import { showCheck, preflight, importDialog, canPreview } from './flow/preflight'
+import { showCheck, importDialog, canPreview } from './flow/preflight'
+import { ListChecks } from '@lucide/vue'
+import {
+  targets,
+  chosen,
+  previewTarget,
+  runTarget,
+  startOpen,
+  prepareOpen,
+  attention,
+  reviewOrCheck,
+  selectTarget,
+} from './ui/setup'
+import StartWorkflow from './ui/StartWorkflow.vue'
+import PrepareDialog from './ui/PrepareDialog.vue'
 import Canvas from './ui/Canvas.vue'
 import Library from './ui/Library.vue'
 import Inspector from './ui/Inspector.vue'
 import {
   doc,
-  edit,
   selected,
   canUndo,
   canRedo,
@@ -56,15 +71,6 @@ import { derive, creating } from './run/history'
 import { toast, online, connecting, reason, reconnect, snapshot } from './client'
 const settings = ref<'appearance' | 'service'>()
 const board = ref<InstanceType<typeof Canvas>>()
-const targets = computed(() => doc.value.nodes.filter((n) => n.kind === 'train'))
-const chosen = computed(() => targets.value.find((n) => n.id === doc.value.target))
-const previewTarget = computed(() => {
-  if (targets.value.length) return
-  const previews = doc.value.nodes.filter((n) => n.kind === 'preview')
-  return (
-    previews.find((n) => selected.value.includes(n.id)) ?? (previews.length === 1 ? previews[0] : undefined)
-  )
-})
 const mismatched = computed(
   () => doc.value.engine && doc.value.engine !== snapshot.value.capabilities.engine_version,
 )
@@ -76,8 +82,21 @@ function place(k: string) {
   hideLibrary()
 }
 function keydown(e: KeyboardEvent) {
+  // A dialog button can disappear after a successful action. A key arriving
+  // before focus is restored must not edit the background graph.
+  if (e.target === document.body && document.querySelector('dialog[open]')) return
+  if (e.isComposing || e.defaultPrevented) return
   if (resourcePage.value) {
-    if (e.key === 'Escape' && !pageBusy.value && !e.defaultPrevented) opened.value = undefined
+    if (e.key === 'Escape' && !pageBusy.value) opened.value = undefined
+    if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+      e.preventDefault()
+      settings.value = 'appearance'
+    }
+    return
+  }
+  if (expanded.value || (e.target instanceof Element && e.target.closest('.run-panel'))) {
+    if (e.key === 'Escape' && !(e.target instanceof Element && e.target.closest('input,textarea,select')))
+      expanded.value = false
     if ((e.metaKey || e.ctrlKey) && e.key === ',') {
       e.preventDefault()
       settings.value = 'appearance'
@@ -194,13 +213,32 @@ function togglePanel() {
             class="choose-target"
             :title="chosen?.label || '训练目标'"
             :value="doc.target"
-            @change="edit({ target: ($event.target as HTMLSelectElement).value })"
+            @change="selectTarget(($event.target as HTMLSelectElement).value)"
           >
             <option value="" disabled>选择训练任务</option>
             <option v-for="(n, i) in targets" :key="n.id" :value="n.id">
               {{ n.label || '训练 ' + (i + 1) }}
             </option>
           </select>
+          <button
+            type="button"
+            v-if="!readonly"
+            class="prepare-link"
+            aria-label="训练准备"
+            aria-haspopup="dialog"
+            :title="
+              !runTarget
+                ? '选择训练目标或从模板开始'
+                : attention.length
+                  ? '训练准备 · ' + attention.length + ' 项待核对'
+                  : '训练准备 · 核对目录和常用参数'
+            "
+            @click="prepareOpen = true"
+          >
+            <ListChecks />
+            <span>训练准备</span>
+            <b v-if="runTarget && attention.length">{{ attention.length }}</b>
+          </button>
           <button
             class="primary"
             :disabled="
@@ -212,7 +250,7 @@ function togglePanel() {
             :title="
               previewTarget ? (canPreview ? '预览数据集' : '请连接支持数据预览的引擎') : '检查所选训练任务'
             "
-            @click="previewTarget ? preflight('preview', previewTarget.id) : preflight()"
+            @click="reviewOrCheck"
           >
             <CircleCheck />
             {{ previewTarget ? '预览数据' : '预检' }}
@@ -220,12 +258,12 @@ function togglePanel() {
         </template>
         <WindowControls v-if="isDesktop" />
       </header>
-      <div class="editing-deck" :inert="!!resourcePage">
+      <div class="editing-deck" :class="{ 'focus-run': expanded }" :inert="!!resourcePage">
         <div v-if="mismatched" class="compat-message">
           来源引擎 {{ doc.engine }} · 当前
           {{ snapshot.capabilities.engine_version }}，未指定的参数将跟随当前引擎，请先核对预检结果。
         </div>
-        <div class="workspace">
+        <div class="workspace" :inert="expanded">
           <Transition name="dismiss" :css="motion"><Library v-if="library" @place="place" /></Transition>
           <div v-if="library || inspector" class="shade" @click="closeSides"></div>
           <main>
@@ -241,7 +279,12 @@ function togglePanel() {
         </div>
         <RunPanel />
         <footer class="bar">
-          <button class="panel-toggle" :class="{ running: activeCount, open: panel }" @click="togglePanel">
+          <button
+            class="panel-toggle"
+            :aria-expanded="panel"
+            :class="{ running: activeCount, open: panel }"
+            @click="togglePanel"
+          >
             <ListVideo :size="16" />
             {{ paused ? '队列暂停' : '任务队列' }}{{ activeCount ? ' · ' + activeCount : '' }}
           </button>
@@ -254,6 +297,7 @@ function togglePanel() {
             <RotateCw :size="14" />
             重试提交
           </button>
+          <QueueCue v-if="!pending" />
           <span class="node-count">
             <Layers :size="14" />
             {{ doc.nodes.length }} 个节点
@@ -265,7 +309,7 @@ function togglePanel() {
                 ? '已选连接，按 Delete 移除'
                 : selected.length
                   ? '已选 ' + selected.length + ' 个节点'
-                  : '双击画布添加节点'
+                  : '双击画布搜索节点'
             }}
           </span>
           <div class="grow" />
@@ -275,12 +319,13 @@ function togglePanel() {
           </span>
           <button
             class="connection"
+            :aria-label="connecting ? '连接中' : online ? '引擎已连接' : '离线编辑'"
             aria-haspopup="dialog"
             :title="reason || '本机资源与服务'"
             @click="settings = 'service'"
           >
             <i :class="{ lit: online }" />
-            {{ connecting ? '连接中' : online ? '引擎已连接' : '离线编辑' }}
+            <span>{{ connecting ? '连接中' : online ? '引擎已连接' : '离线编辑' }}</span>
           </button>
         </footer>
       </div>
@@ -288,9 +333,12 @@ function togglePanel() {
     </div>
     <SettingsDialog v-if="settings" :initial="settings" @close="settings = undefined" />
     <NativeImport v-if="importDialog" />
+    <StartWorkflow v-if="startOpen && !readonly" />
+    <PrepareDialog v-if="prepareOpen && !readonly" @service="settings = 'service'" />
     <CheckDialog v-if="showCheck" />
     <ComparisonDialog v-if="comparisonNode" />
-    <CloseDialog v-if="closePrompt" :key="closePrompt.id" :prompt="closePrompt" />
+    <ExitProgress v-if="serviceClosing" :busy="serviceClosing === 'busy'" />
+    <CloseDialog v-else-if="closePrompt" :key="closePrompt.id" :prompt="closePrompt" />
     <Transition name="feedback" :css="motion">
       <div v-if="toast" class="toast" role="status" @click="toast = ''">{{ toast }}</div>
     </Transition>

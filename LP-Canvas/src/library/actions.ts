@@ -11,6 +11,7 @@ import {
   available,
   opened,
   fetchItem,
+  visit,
   message,
   type Item,
   type Draft,
@@ -42,7 +43,7 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
       } else {
         const n = host.value
         if (fromNode && n?.kind === 'dataset' && kind.value === 'dataset') {
-          if (!supportsSets.value) throw Error('请先升级本机服务以保存多个子集')
+          if (!supportsSets.value) throw Error('请先升级本机服务以保存多个数据集')
           const collection = captureSubsets(doc.value, n)
           form.value = {
             kind: 'dataset',
@@ -149,9 +150,10 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
         select(change.selected)
         focus.value = { id: change.selected }
       }
+      void visit(latest)
       opened.value = undefined
       const detail = batch
-        ? ' · ' + latest.collection?.entries.length + ' 个子集'
+        ? ' · ' + latest.collection?.entries.length + ' 个数据集'
         : latest.collection && latest.collection.entries.length > 1
           ? ' · ' + latest.collection.entries[index].name
           : ''

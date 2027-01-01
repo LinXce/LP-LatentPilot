@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref, onMounted, nextTick } from 'vue'
+import { frame, isDesktop } from '../desktop'
 import { exportDiagnostics } from '../diagnostics'
 import { Download, Power, FolderPlus, RefreshCw, Folder } from '@lucide/vue'
 import { api, online, connecting, reconnect, roots, snapshot, reason, updateRoots } from '../client'
 import { roles } from '../flow/resources'
+import AuthorizedRoots from './AuthorizedRoots.vue'
 import { type Run, type History, statuses } from '../run/protocol'
 import { panel, refresh } from '../run/state'
 const emit = defineEmits<{ close: []; confirm: [active: boolean] }>()
@@ -40,6 +42,10 @@ async function diagnostics() {
   }
 }
 async function preview() {
+  if (isDesktop) {
+    frame('window-close')
+    return
+  }
   if (previewing.value) return
   previewing.value = true
   try {
@@ -96,11 +102,13 @@ onMounted(() => {
       <p v-if="!online">{{ reason }}</p>
       <template v-else>
         <p>工作流只记录资源引用。为每种用途单独绑定本机目录，导入的文件不会自动取得本机授权。</p>
-        <div v-for="r in roots" :key="r.id" class="grant" :class="{ error: !r.available }">
-          <Folder :size="15" />
-          <span>{{ roles[r.role] }}</span>
-          <span>{{ r.path }} {{ r.available ? '' : ' · 已丢失' }}</span>
-        </div>
+        <AuthorizedRoots :items="roots" :key="roots.length" settings v-slot="{ item: r }">
+          <div class="grant" :class="{ error: !r.available }">
+            <Folder :size="15" />
+            <span>{{ roles[r.role] }}</span>
+            <span>{{ r.path }} {{ r.available ? '' : ' · 已丢失' }}</span>
+          </div>
+        </AuthorizedRoots>
         <div v-if="snapshot.capabilities.picker" class="flex-row bind">
           <select aria-label="目录用途" v-model="role">
             <option v-for="(name, value) in roles" :key="value" :value="value">{{ name }}</option>
@@ -114,7 +122,7 @@ onMounted(() => {
       </template>
     </template>
     <template v-else-if="!stopping">
-      <p>关闭窗口不会停止训练。退出服务会影响所有连接它的窗口。</p>
+      <p>关闭浏览器标签页不会停止训练。退出服务会影响所有连接它的窗口。</p>
       <p v-if="list.length">
         确认后将暂停出队，正在运行的任务会在安全边界停止并尽量保存，等待核验结束才退出。排队任务留到下次手动继续。
       </p>
@@ -138,7 +146,7 @@ onMounted(() => {
         @click="preview"
       >
         <Power :size="14" />
-        退出服务
+        {{ isDesktop ? '退出应用和服务' : '退出服务' }}
       </button>
       <div class="grow" />
       <button

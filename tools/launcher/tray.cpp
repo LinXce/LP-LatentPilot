@@ -23,7 +23,7 @@ void menu(HWND window) {
     AppendMenuW(popup, MF_STRING, 1, L"返回画布");
     AppendMenuW(popup, MF_STRING, 2, L"显示轻量监视");
     AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(popup, MF_STRING, 3, L"关闭窗口，继续后台训练");
+    AppendMenuW(popup, MF_STRING, 3, L"退出 LP Training Suite");
     SetMenuDefaultItem(popup, 1, FALSE);
     POINT pt;
     GetCursorPos(&pt);

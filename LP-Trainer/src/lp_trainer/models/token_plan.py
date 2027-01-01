@@ -84,7 +84,7 @@ def measure(part, cfg, samples, *, bind=False, check=None, stride=16, encode=Non
             size = encode(prompt)
             if not valid_token_count(size, limit):
                 if not size:
-                    raise UserError(f"{label} 分词结果为空，请检查字幕与聊天模板")
+                    raise UserError(f"{label} 分词结果为空，请检查文本标签与聊天模板")
                 raise UserError(f"{label} 含模板共 {size} 个 token，超出 data.max_tokens={limit}。"
                                 "可以调大该值或设为 0 取消限制")
             lengths[prompt] = size
@@ -102,7 +102,7 @@ def measure(part, cfg, samples, *, bind=False, check=None, stride=16, encode=Non
             w, h = row["bucket"]
             row.update(text_tokens=size, budget_text=longest, image_tokens=w // stride * (h // stride))
     if not observed:
-        raise UserError("没有可统计的字幕")
+        raise UserError("没有可统计的文本标签")
     for condition in (conditions or {}).values():
         length(condition["prompt"], condition["image"])
     observed.sort()

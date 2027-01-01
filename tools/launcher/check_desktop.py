@@ -3,6 +3,7 @@
 import ctypes as c
 import json
 import os
+import socket
 import subprocess
 import tempfile
 import time
@@ -173,6 +174,15 @@ class Desktop:
         self.instance = session["instance"]
         return session["token"]
 
+    def exited(self, process, timeout=15):
+        """Closing the visible app must also release the service and port."""
+        assert process.wait(timeout) == 0
+        assert not (self.home / "canvas-instance.json").exists(), "service outlived desktop"
+        with socket.socket() as probe:
+            probe.settimeout(2)
+            assert probe.connect_ex(("127.0.0.1", self.port)) != 0, "port still accepting connections"
+        self.instance = None
+
     def close(self):
         try:
             for p in self.clients:
@@ -210,7 +220,7 @@ def choose_native(desk, process, button):
     def locate():
         return next((h for h in desk.windows(process.pid)
                      if text(h, classname=True) == "#32770" and user.IsWindowVisible(h)
-                     and text(h) == "关闭窗口 · LP Training Suite"), None)
+                     and text(h) in ("退出应用和服务 · LP Training Suite", "关闭失效窗口 · LP Training Suite")), None)
 
     dialog = wait(locate)
     send(dialog, 0x400 + 102, button)  # TDM_CLICK_BUTTON
@@ -273,15 +283,13 @@ def check():
         assert "轻量监视" in text(hwnd)
         print("PASS native to editor to native, same HWND, suspend/restore and save bridge")
         send(user.GetDlgItem(hwnd, 104), 0xF5)  # custom monitor close
-        assert native.wait(10) == 0
-        desk.prove()
+        desk.exited(native)
         full = desk.launch()
         hwnd = desk.window(full)
         wait(lambda: "LP Canvas" in text(hwnd))
         send(hwnd, 0x104, 0x73, 0x203E0001)  # Alt+F4 / WM_SYSKEYDOWN with context bit
-        assert full.wait(10) == 0
-        desk.prove()
-        print("PASS window close and Alt+F4 leave the original service available")
+        desk.exited(full)
+        print("PASS idle monitor X and editor Alt+F4 stop the service and release the port")
         # A fast second activation may arrive before the catalog and bridge are ready.
         rapid = desk.launch()
         hwnd = desk.window(rapid)

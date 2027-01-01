@@ -84,6 +84,99 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue(self.roots.resolve(self.m, ["models"]).exists())
         self.assertEqual(self.service.listing("model")["total"], 0)
 
+    def test_natural_order_and_search_apply_before_pagination_and_focus(self):
+        for n in range(54, 0, -1):
+            self.service.save({**self.data, "name": f"白云 {n}"})
+        last = self.service.save({**self.data, "name": "青山 10"})
+        first = self.service.save({**self.data, "name": "青山 2"})
+        self.service.save({**self.paths, "name": "青山 10"})
+        page = self.service.listing("dataset", sort="name")
+        self.assertEqual(page["total"], 56)
+        self.assertEqual([r["name"] for r in page["items"]], [f"白云 {n}" for n in range(1, 51)])
+        tail = self.service.listing("dataset", sort="name", focus=last["id"])
+        self.assertEqual(tail["offset"], 50)
+        self.assertEqual(tail["items"][-2:], [first, last])
+        self.assertEqual(last["initial"], "q")
+        reverse = self.service.listing("dataset", sort="name", direction="desc")
+        self.assertEqual(reverse["items"][:2], [last, first])
+        matches = self.service.listing("dataset", "１０  ＱＳ", sort="name", focus=last["id"])
+        self.assertEqual(matches["items"], [last])
+        for word in ("%", "_", self.d, "青山 200"):
+            self.assertEqual(self.service.listing("dataset", word)["total"], 0)
+        for options in ({"direction": "sideways"}, {"sort": "payload"}, {"sort": "name desc"}):
+            with self.assertRaises(Problem):
+                self.service.listing("dataset", **options)
+
+    def test_access_is_explicit_independent_of_edits_and_missing_dates_stay_last(self):
+        first = self.service.save(self.data)
+        second = self.service.save({**self.data, "name": "集合 B"})
+        unused = self.service.save({**self.data, "name": "集合 C"})
+        self.assertIsNone(self.service.read(unused["id"])["accessed"])
+        with patch("lp_service.library.time.time_ns", side_effect=[1000000000, 2000000000]):
+            self.assertEqual(self.service.visit(second), {"accessed": 1000})
+            self.assertEqual(self.service.visit(first), {"accessed": 2000})
+        first = {**first, "accessed": 2000}
+        second = {**second, "accessed": 1000}
+        self.assertEqual(self.service.listing("dataset", sort="accessed")["items"], [first, second, unused])
+        reverse = self.service.listing("dataset", sort="accessed", direction="asc")
+        self.assertEqual(reverse["items"], [second, first, unused])
+        changed = self.service.save({**self.data, **second, "name": "第二份"})
+        self.assertEqual(changed["accessed"], 1000)
+        self.assertEqual(self.service.listing("dataset", "集合 b")["total"], 0)
+        with self.assertRaises(Problem) as stale:
+            self.service.visit(second)
+        self.assertEqual(stale.exception.status, 409)
+        self.service.remove(first)
+        with self.assertRaises(Problem):
+            self.service.visit(first)
+
+    def test_legacy_library_upgrade_preserves_data_and_rebuilds_stale_rows(self):
+        from lp_service.library import _SCHEMA
+        from lp_service.library_order import normalized
+
+        (self.folder / "legacy").mkdir()
+        old = Store(self.folder / "legacy")
+        payload = json.dumps(self.data["payload"])
+        with old.connection(True) as db:
+            db.executescript(_SCHEMA)
+            for n in range(140):
+                name = f"海岸 {n}"
+                db.execute("INSERT INTO library VALUES(?,?,?,?,?,?,?,?)",
+                           (f"{n:032d}", "dataset", name, normalized(name), 4, 1234, "{}", payload))
+        upgraded = Library(old, self.roots)
+        self.assertEqual(upgraded.listing("dataset", "ha")["total"], 140)
+        found = upgraded.listing("dataset", "ha 139")["items"][0]
+        self.assertEqual((found["updated"], found["revision"], found["accessed"]), (1234, 4, None))
+        self.assertNotIn("search_terms", found)
+        self.assertEqual(upgraded.read(found["id"])["payload"], self.data["payload"])
+        # An older service can still write the original fields in a later session.
+        with old.connection(True) as db:
+            db.execute("UPDATE library SET name='新资源', normalized='新资源',revision=5 WHERE id=?",
+                       (found["id"],))
+        again = Library(old, self.roots)
+        self.assertEqual(again.listing("dataset", "ha")["total"], 139)
+        self.assertEqual(again.listing("dataset", "xzy")["items"][0]["id"], found["id"])
+
+    def test_directory_search_and_type_filter_precede_paging_with_folders_first(self):
+        (self.model / "青山").mkdir()
+        (self.model / "青山" / "青山 300.safetensors").touch()
+        for name in ("青山.csv", ".青山.csv", "青山.txt", "青山.dll"):
+            (self.model / name).touch()
+        for n in range(205):
+            (self.model / f"青山 {n}.safetensors").touch()
+        page = self.roots.browse(self.m, 0, extension=".safetensors", direction="asc")
+        contract = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())
+        self.assertEqual((page["total"], len(page["entries"])), (206, contract["browse_filter"]["limit"]))
+        self.assertEqual(page["entries"][3]["name"], "青山 2.safetensors")
+        page = self.roots.browse(self.m, 0, q="QS 204", direction="asc")
+        self.assertEqual([r["name"] for r in page["entries"]], ["青山 204.safetensors"])
+        self.assertEqual(self.roots.browse(self.m, 0, q="青山 300")["total"], 0)
+        page = self.roots.browse(self.m, 0, q="青山", extension=".csv", direction="desc")
+        self.assertEqual([r["name"] for r in page["entries"]], ["青山", "青山.csv"])
+        self.assertEqual(self.roots.browse(self.m, 0, extension="dir")["total"], 1)
+        with self.assertRaises(Problem):
+            self.roots.browse(self.m, 0, extension=".dll")
+
     def test_racing_updates_only_one_wins(self):
         first = self.service.save(self.data)
 
@@ -139,7 +232,7 @@ class LibraryTests(unittest.TestCase):
 
     def test_count_checks_caption_pairs_without_decoding_or_hashing_images(self):
         (self.images / "a.png").write_bytes(b"dummy")
-        with self.assertRaisesRegex(Problem, "缺少同名"):
+        with self.assertRaisesRegex(Problem, "缺少同名 .*文本标签文件"):
             self.service.inspect(self.data)
         (self.images / "a.txt").write_text("caption", encoding="utf8")
         child = self.images / "folder"
@@ -224,7 +317,7 @@ class LibraryTests(unittest.TestCase):
         a = {"name": "训练", "params": {**self.data["payload"], "data.repeats": 3}}
         b = {"name": "验证", "params": {"data.directory": self.d + "/holdout",
              "data.validation_only": True, "data.caption_format": "fixed", "data.fixed_caption": "ok"}}
-        body = {"kind": "dataset", "name": "子集组"}
+        body = {"kind": "dataset", "name": "多目录练习"}
         parent = {"name": "递归", "params": {**a["params"], "data.recursive": True}}
         for entries in ([parent, b], [b, parent], [a, {**a, "name": "相同路径"}],
                         [a, {**b, "params": {**b["params"], "data.repeats": 0}}]):

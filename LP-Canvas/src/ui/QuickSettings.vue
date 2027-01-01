@@ -1,0 +1,260 @@
+<script setup lang="ts">
+import { computed, ref, watch, nextTick } from 'vue'
+import { Plus, ArrowUpRight } from '@lucide/vue'
+import { specs } from '../client'
+import { add, doc, focus } from '../flow/editor'
+import { branchIndex, users } from '../flow/branches'
+import { effective } from '../flow/modules'
+import { fieldOwner } from '../flow/preparation'
+import { fieldsFor, setField, parsed, enabled } from '../flow/fields'
+import { display, label } from '../flow/labels'
+import { isSize, sizeKey } from '../flow/size'
+import SizeMode from './SizeMode.vue'
+import SizeNote from './SizeNote.vue'
+import { height } from '../flow/visual'
+import { focusSetting, review, runTarget } from './setup'
+import type { Block, Field } from '../flow/types'
+
+const invalid = defineModel<boolean>('invalid', { required: true })
+const errors = ref<Record<string, string>>({})
+// Number inputs may still be focused when a sibling selector updates the graph.
+// Keep uncommitted text until blur, including invalid entries the user is fixing.
+const drafts = ref<Record<string, string>>({})
+const runtime = computed(() => review.value.find((row) => row.node.kind === 'runtime')?.node)
+const canAttach = computed(() => {
+  const task = runTarget.value
+  return (
+    task?.kind === 'train' &&
+    specs.value.runtime &&
+    specs.value.train?.inputs.some((i) => i.id === 'runtime') &&
+    !branchIndex(doc.value)
+      .incoming.get(task.id)
+      ?.some((e) => e.port === 'runtime')
+  )
+})
+const quick = ref<HTMLElement>()
+async function attach() {
+  const task = runTarget.value
+  if (!task || !canAttach.value) return
+  const x = task.x - 331
+  const y = Math.max(
+    task.y,
+    ...doc.value.nodes.filter((n) => Math.abs(n.x - x) < 290).map((n) => n.y + height(n) + 46),
+  )
+  add('runtime', { x, y }, { node: task.id, side: 'in', id: 'runtime' })
+  focus.value = { fit: true }
+  await nextTick()
+  quick.value?.querySelector<HTMLSelectElement>('[data-setting="runtime.device"] select:enabled')?.focus()
+}
+type Setting = { key: string; field: Field; node?: Block; shared: boolean; value: string }
+const controls = computed(() => {
+  const task = runTarget.value
+  const result: Setting[] = []
+  if (!task) return result
+  const values = (n: Block) => effective(doc.value, n, specs.value)
+  const include = (host: Block | undefined, key: string) => {
+    if (!host && !key.startsWith('runtime.') && key !== 'training.precision') return
+    const node = host && fieldOwner(doc.value, host, key, specs.value)
+    if (node && node.version !== specs.value[node.kind]?.version) return
+    const field = fieldsFor(node ?? task)[key]
+    if (!field || !['int', 'float', 'str'].includes(field.type)) return
+    if (node && !enabled(key, values(node), node.kind)) return
+    const value = node?.params[key] ?? field.default
+    result.push({
+      key,
+      field,
+      node,
+      value: String(value ?? ''),
+      shared: !!node && (node.kind === 'value' || users(doc.value, node.id).length > 1),
+    })
+  }
+  const find = (kind: string) => review.value.find((r) => r.node.kind === kind)?.node
+  const data = find('dataset')
+  if (data) include(data, sizeKey(values(data)))
+  if (task.kind === 'train') {
+    const p = values(task)
+    include(task, Number(p['training.max_epochs']) > 0 ? 'training.max_epochs' : 'training.max_steps')
+    include(task, 'training.batch_size')
+    include(task, 'training.gradient_accumulation_steps')
+    include(runtime.value, 'runtime.device')
+    include(runtime.value, 'training.precision')
+  }
+  return result
+})
+function clear() {
+  errors.value = {}
+  drafts.value = {}
+  invalid.value = false
+}
+watch(() => runTarget.value?.id, clear)
+function update(item: Setting, e: Event, typing = false) {
+  const el = e.target as HTMLInputElement
+  const node = item.node && branchIndex(doc.value).byId.get(item.node.id)
+  if (!node || item.shared) return
+  if (typing) drafts.value[item.key] = el.value
+  try {
+    if (el.validity.badInput || !el.value.trim()) throw Error('请填写有效值')
+    const v = parsed(el.value, item.field, item.key)
+    delete errors.value[item.key]
+    if (!typing) {
+      delete drafts.value[item.key]
+      if (String(v) !== item.value) setField(node, item.key, v)
+    }
+  } catch (error) {
+    errors.value[item.key] = error instanceof Error ? error.message : '请检查参数'
+  }
+  invalid.value = Object.keys(errors.value).length > 0
+}
+function commit(item: Setting, e: KeyboardEvent) {
+  if (e.isComposing) return
+  e.preventDefault()
+  if (Object.hasOwn(drafts.value, item.key)) update(item, e)
+}
+function reset(item: Setting, e: KeyboardEvent) {
+  if (!Object.hasOwn(drafts.value, item.key) || e.isComposing) return
+  e.preventDefault()
+  delete drafts.value[item.key]
+  delete errors.value[item.key]
+  invalid.value = Object.keys(errors.value).length > 0
+  const el = e.target as HTMLInputElement
+  el.value = item.value
+}
+</script>
+<template>
+  <div ref="quick" class="quick" v-if="controls.length" :key="runTarget?.id">
+    <div v-for="item in controls" :key="item.key" class="setting" :data-setting="item.key">
+      <button
+        v-if="item.node"
+        class="field-link"
+        :title="item.shared ? '此参数已共享，前往来源节点修改' : '前往节点查看完整参数'"
+        @click="focusSetting(item.node.id, item.key)"
+      >
+        {{ label(item.key) }}
+        <small v-if="item.shared">共享</small>
+        <ArrowUpRight :size="13" />
+      </button>
+      <span v-else>{{ label(item.key) }} · 默认</span>
+      <div class="setting-input" :class="{ 'size-control': isSize(item.key) }">
+        <SizeMode
+          v-if="item.node && isSize(item.key)"
+          :node="item.node"
+          :disabled="item.shared || !!errors[item.key]"
+          compact
+        />
+        <select
+          v-if="item.field.choices.length"
+          :aria-label="label(item.key)"
+          :disabled="!item.node || item.shared"
+          :value="item.value"
+          @change="update(item, $event)"
+        >
+          <option v-for="v in item.field.choices" :key="String(v)" :value="String(v)">
+            {{ display(v) }}
+          </option>
+        </select>
+        <input
+          v-else
+          :aria-label="label(item.key)"
+          :disabled="!item.node || item.shared"
+          type="number"
+          :min="item.field.minimum ?? undefined"
+          :max="item.field.maximum ?? undefined"
+          :step="item.field.multiple_of || (item.field.type === 'int' ? 1 : 'any')"
+          :value="drafts[item.key] ?? item.value"
+          :aria-invalid="!!errors[item.key]"
+          @input="update(item, $event, true)"
+          @blur="Object.hasOwn(drafts, item.key) && update(item, $event)"
+          @keydown.enter="commit(item, $event)"
+          @keydown.esc="reset(item, $event)"
+        />
+      </div>
+      <small v-if="errors[item.key]" class="error" role="alert">{{ errors[item.key] }}，按 Esc 还原</small>
+      <SizeNote
+        v-else-if="item.node && isSize(item.key)"
+        :node="item.node"
+        :value="Number(drafts[item.key] ?? item.value)"
+      />
+    </div>
+  </div>
+  <button v-if="canAttach" class="attach" @click="attach">
+    <Plus :size="15" />
+    添加并连接运行资源
+  </button>
+</template>
+<style scoped>
+.quick {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.setting {
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+.setting-input {
+  width: 100%;
+}
+.setting-input.size-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.size-control :deep(.size-mode) {
+  border: 1px solid var(--line);
+  padding: 2px;
+  background: var(--raised);
+}
+.setting .size-control input {
+  flex: 1 0 75px;
+  width: 0;
+  padding-inline: 5px;
+  appearance: textfield;
+}
+.setting .size-control input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.setting :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+}
+.setting :disabled {
+  opacity: 1;
+  color: var(--muted);
+  background: var(--raised);
+}
+.setting :is(.field-link, span) {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 20px;
+  white-space: normal;
+  font-size: 13px;
+  padding: 0;
+}
+.field-link svg,
+.attach {
+  color: var(--a);
+}
+.setting small {
+  font-size: 11px;
+}
+.setting [aria-invalid='true'] {
+  border-color: var(--error);
+}
+.attach {
+  margin-top: 9px;
+  font-size: 13px;
+  padding: 5px 0;
+}
+@media (max-width: 620px) {
+  .quick {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px 12px;
+  }
+}
+</style>

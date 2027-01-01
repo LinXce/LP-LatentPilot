@@ -126,7 +126,7 @@ class PartialPlanTests(unittest.TestCase):
 
     def test_change_caption_blocks_network(self):
         (self.p / "data/0.txt").write_text("new", encoding="utf8")
-        with self.scope(True), self.assertRaisesRegex(UserError, "字幕发生变化"):
+        with self.scope(True), self.assertRaisesRegex(UserError, "文本标签发生变化"):
             preflight(self.comp.cfg, acquire=True)
         self.assertEqual(self.requests, [])
 

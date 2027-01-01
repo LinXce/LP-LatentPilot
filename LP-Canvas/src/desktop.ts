@@ -10,7 +10,7 @@ type Reply =
   | 'ready'
   | 'close-ready'
   | 'close-blocked'
-  | `close-${'shown' | CloseAction}:${string}`
+  | `close-${'shown' | 'ready' | 'blocked' | 'unsaved' | CloseAction}:${string}`
   | 'unsaved'
   | 'monitor-dark'
   | 'monitor-light'
@@ -24,23 +24,26 @@ function desktop() {
   if (typeof window === 'undefined') return
   return (window as Window & { chrome?: { webview?: Host } }).chrome?.webview
 }
-export type CloseAction = 'cancel' | 'tray' | 'accept'
-type QueueState = 'active' | 'paused' | 'stopping' | 'unknown' | 'changed'
-export type ClosePrompt = { id: string; running: number; queued: number; status: QueueState }
+export type CloseAction = 'cancel' | 'tray' | 'shutdown' | 'detach'
+type QueueState = 'active' | 'paused' | 'offline' | 'changed'
+export type ClosePrompt = { id: string; running: number; queued: number; status: QueueState; names: string }
 export const closePrompt = shallowRef<ClosePrompt>()
+export const serviceClosing = ref<'idle' | 'busy'>()
 export function readClosePrompt(data: unknown): ClosePrompt | undefined {
   if (typeof data !== 'string') return
+  // A legacy "confirm-close" meant UI-only. Never reinterpret that as consent
+  // to shut down a service, or accept task IDs/URLs from the renderer.
   const m =
-    /^confirm-close:([1-9]\d{0,9}):(\d{1,10}):(\d{1,10}):(active|paused|stopping|unknown|changed)$/.exec(
+    /^confirm-exit:([1-9]\d{0,9}):(\d{1,10}):(\d{1,10}):(active|paused|offline|changed):([^\r\n\u2028\u2029]{0,256})$/.exec(
       data,
     )
   if (!m) return
-  const [, id, total, waiting, status] = m
+  const [, id, total, waiting, status, names] = m
   const active = Number(total),
     queued = Number(waiting)
   if (active > 2147483647 || queued > active || Number(id) > 4294967295) return
-  if ((active === 0) !== (status === 'unknown' || status === 'changed')) return
-  return { id, running: active - queued, queued, status: status as QueueState }
+  if ((active === 0) !== (status === 'offline' || status === 'changed') || (!active && names)) return
+  return { id, running: active - queued, queued, status: status as QueueState, names }
 }
 export function closeShown(id: string) {
   if (closePrompt.value?.id === id) desktop()?.postMessage(`close-shown:${id}`)
@@ -48,6 +51,8 @@ export function closeShown(id: string) {
 export async function decideClose(action: CloseAction) {
   const prompt = closePrompt.value
   if (!prompt) return
+  const detached = !prompt.running && !prompt.queued
+  if (detached ? action !== 'cancel' && action !== 'detach' : action === 'detach') return
   closePrompt.value = undefined
   // Restore the original editor focus (possibly inside another dialog)
   // before the host commits the focused input or minimizes the canvas.
@@ -87,6 +92,16 @@ export function connectDesktop(
   const host = desktop()
   if (!host) return
   const receive: Listener = async ({ data }) => {
+    if (data === 'service-close-failed') {
+      serviceClosing.value = undefined
+      return
+    }
+    if (data === 'service-closing:busy' || data === 'service-closing:idle') {
+      closePrompt.value = undefined
+      serviceClosing.value = data === 'service-closing:busy' ? 'busy' : 'idle'
+      return
+    }
+    if (serviceClosing.value) return
     const prompt = readClosePrompt(data)
     if (prompt) {
       if (!closePrompt.value) closePrompt.value = prompt
@@ -106,18 +121,22 @@ export function connectDesktop(
       return
     }
     const request = typeof data === 'string' && /^park:[0-9]{1,10}$/.test(data) ? data.slice(5) : ''
-    if (data !== 'close' && data !== 'monitor' && !request) return
+    const saveId = typeof data === 'string' && /^save-exit:[1-9]\d{0,9}$/.test(data) ? data.slice(10) : ''
+    if (Number(saveId) > 4294967295 || (data !== 'close' && data !== 'monitor' && !request && !saveId))
+      return
     if (request && (document.querySelector('dialog[open]') || !document.hidden)) return
     // Commit changes bound to blur before serializing even the last keystroke.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     await nextTick()
-    if (data === 'close') {
+    if (data === 'close' || saveId) {
+      // Untagged replies are only for the older window-only desktop host.
       if (blockClose?.()) {
-        host.postMessage('close-blocked')
+        host.postMessage(saveId ? `close-blocked:${saveId}` : 'close-blocked')
         return
       }
       const saved = save() && !document.querySelector?.('dialog[open][data-unsaved]')
-      host.postMessage(saved ? 'close-ready' : 'unsaved')
+      if (saveId) host.postMessage(saved ? `close-ready:${saveId}` : `close-unsaved:${saveId}`)
+      else host.postMessage(saved ? 'close-ready' : 'unsaved')
     } else if (request) {
       if (!document.hidden || !park?.()) return
       const color = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
@@ -128,6 +147,7 @@ export function connectDesktop(
   host.postMessage('ready')
   return () => {
     closePrompt.value = undefined
+    serviceClosing.value = undefined
     host.removeEventListener('message', receive)
   }
 }

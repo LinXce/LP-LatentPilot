@@ -1,6 +1,15 @@
 {
   "api": 1,
   "workflow": 1,
+  "library_sort": {
+    "first_order": ["updated:desc", "accessed:desc", "name:asc"],
+    "query": {"kind": "dataset", "q": "XLT", "sort": "accessed", "direction": "desc"},
+    "limit": 50
+  },
+  "browse_filter": {
+    "query": {"q": "XLT", "extension": ".csv", "direction": "asc"},
+    "limit": 200
+  },
   "library_sets": [
     {
       "kind": "model",
@@ -57,6 +66,67 @@
     }
   ],
   "cases": [
+    {
+      "id": "mp_preview",
+      "state": "ready",
+      "scope": "preview",
+      "target": "preview",
+      "flow": {
+        "format": 1,
+        "id": "mp_example",
+        "revision": 1,
+        "name": "以 MP 设置训练数据尺寸",
+        "target": "",
+        "nodes": [
+          {
+            "id": "subset",
+            "kind": "subset",
+            "version": 1,
+            "x": 0,
+            "y": 0,
+            "params": {
+              "data.directory": "@data_synthetic",
+              "data.caption_format": "fixed",
+              "data.fixed_caption": "lake",
+              "data.flip": true
+            }
+          },
+          {
+            "id": "dataset",
+            "kind": "dataset",
+            "version": 1,
+            "x": 338,
+            "y": 0,
+            "params": {
+              "data.megapixels": 0.005123,
+              "data.buckets": true
+            }
+          },
+          {
+            "id": "preview",
+            "kind": "preview",
+            "version": 1,
+            "x": 676,
+            "y": 0,
+            "params": {}
+          }
+        ],
+        "edges": [
+          {
+            "source": "subset",
+            "target": "dataset",
+            "out": "subset",
+            "port": "subset"
+          },
+          {
+            "source": "dataset",
+            "target": "preview",
+            "out": "data",
+            "port": "data"
+          }
+        ]
+      }
+    },
     {
       "id": "modular_preview",
       "state": "ready",

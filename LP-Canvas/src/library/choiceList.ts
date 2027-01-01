@@ -1,4 +1,30 @@
-import { onMounted, onScopeDispose, watch, type Ref } from 'vue'
+import { computed, onMounted, onScopeDispose, ref, watch, type Ref } from 'vue'
+import { resolved } from '../flow/resources'
+import type { Entry } from './collections'
+
+const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replaceAll('\\', '/')
+export function useChoiceFilter(getEntries: () => Entry[]) {
+  const query = ref('')
+  const choices = computed(() => {
+    const words = normalize(query.value).trim().split(/\s+/).filter(Boolean)
+    const rows = getEntries().map((entry, i) => ({ entry, i }))
+    if (!words.length) return rows
+    // A number in an unrelated path must not complete a partial group name.
+    const matches = (value: string) => {
+      const text = normalize(value)
+      return words.every((word) => text.includes(word))
+    }
+    return rows.filter(({ entry }) => {
+      if (matches(entry.name)) return true
+      const paths = Object.entries(entry.params)
+        .filter(([key]) => key === 'data.directory' || key.startsWith('model.'))
+        .flatMap(([, value]) => (Array.isArray(value) ? value : [value]))
+        .filter((value): value is string => typeof value === 'string' && value.startsWith('@'))
+      return paths.some((path) => matches(resolved(path)))
+    })
+  })
+  return { query, choices }
+}
 
 // Keep the chosen row visible in its own scroller. scrollIntoView() would
 // also move the whole form or page, particularly in a narrow desktop window.
@@ -9,7 +35,7 @@ export function useChoiceList(
 ) {
   function reveal() {
     const host = list.value
-    const row = host?.children[selected.value]
+    const row = host?.querySelector('button[aria-pressed="true"]')
     if (!host || !row || !host.clientWidth || !host.clientHeight) return
     const outer = host.getBoundingClientRect(),
       box = row.getBoundingClientRect()

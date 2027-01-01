@@ -135,7 +135,7 @@ dialog::backdrop {
   .record-fields :is(dt, dd),
   .group-fields,
   .group-index,
-  .shelf-filter label
+  .shelf-search
 ) {
   transition:
     background-color 0.16s,
@@ -161,7 +161,7 @@ dialog::backdrop {
     rotate 0.18s var(--ease),
     translate 0.14s var(--ease);
 }
-.shelf-filter button:hover:not(:disabled) svg {
+.shelf-filter .shelf-refresh:hover:not(:disabled) svg {
   rotate: 36deg;
 }
 .group-options button[title='上移']:hover:not(:disabled) svg {

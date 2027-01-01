@@ -267,9 +267,6 @@ LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
     case WM_CLOSE: windowClose::begin(window, launch); return 0;
     case CloseCounts: windowClose::checked(window, ready && !monitoring); return 0;
     case CloseChoice: windowClose::answer(window, w, l, ready && !monitoring); return 0;
-    case CloseBlocked: windowClose::blocked(window); return 0;
-    case Unsaved: windowClose::saved(window, false); return 0;
-    case Saved: windowClose::saved(window, true); return 0;
     case WM_DESTROY:
         tray::remove(window);
         summary::discard(true);

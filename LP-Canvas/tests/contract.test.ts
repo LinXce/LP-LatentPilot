@@ -7,6 +7,20 @@ import { exchange } from '../src/flow/documents.ts'
 import { effective } from '../src/flow/modules.ts'
 import { selectedItem, validateCollection, type Collection } from '../src/library/collections.ts'
 import type { Item } from '../src/library/state.ts'
+import { criteria, nextOrder, libraryPageSize } from '../src/library/order.ts'
+import { pageSize } from '../src/ui/pathListing.ts'
+
+test('shared resource search capabilities, initial order and page limits', () => {
+  for (const flag of ['library_sort', 'browse_filter']) {
+    assert.ok(offline.capabilities.features.includes(flag))
+  }
+  assert.deepEqual(
+    criteria.map(({ field }) => nextOrder('updated:asc', field)),
+    contract.library_sort.first_order,
+  )
+  assert.equal(libraryPageSize, contract.library_sort.limit)
+  assert.equal(pageSize, contract.browse_filter.limit)
+})
 
 test('shared library sets preserve the default, secondary paths, subset order and independent settings', () => {
   assert.ok(offline.capabilities.features.includes('library_sets'))
@@ -58,6 +72,17 @@ test('engine v1 examples retain valid or locally missing resources, flag wrong p
       const subset = w.nodes.find((n) => n.kind === 'subset')!
       assert.equal(effective(w, subset)['data.fixed_caption'], 'lake')
       assert.equal(effective(w, subset)['data.flip'], true)
+      const data = effective(
+        w,
+        w.nodes.find((n) => n.kind === 'dataset')!,
+      )
+      if (item.id === 'mp_preview') {
+        assert.equal(data['data.megapixels'], 0.005123)
+        assert.ok(!('data.resolution' in data))
+      } else {
+        assert.equal(data['data.resolution'], 64)
+        assert.ok(!('data.megapixels' in data))
+      }
       assert.deepEqual(exchange(w, offline.capabilities.engine_version).nodes, w.nodes)
     }
     if (item.id === 'fine_control') {

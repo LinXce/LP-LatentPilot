@@ -27,19 +27,19 @@ export function capture(w: Workflow, host: Block, kind: PresetKind): Params {
 }
 
 export function captureSubsets(w: Workflow, host: Block): Collection {
-  if (host.kind !== 'dataset' || host.version !== 1) throw Error('请选择数据集节点')
+  if (host.kind !== 'dataset' || host.version !== 1) throw Error('请选择「数据集处理」节点')
   const seen = new Set<string>()
   const entries = siblings(w, host.id).map((n, i) => {
-    if (!n) throw Error('请先修复子集连接')
+    if (!n) throw Error('请先修复「数据集」节点的连线')
     const params = capture(w, n, 'dataset')
-    const label = n.label?.trim().slice(0, 72) || '子集 ' + (i + 1)
+    const label = n.label?.trim().slice(0, 72) || '数据集 ' + (i + 1)
     let name = label,
       suffix = 1
     while (seen.has(name.normalize('NFKC').toLowerCase())) name = label + ' ' + ++suffix
     seen.add(name.normalize('NFKC').toLowerCase())
     return { name, params }
   })
-  if (!entries.length) throw Error('请先连接数据子集')
+  if (!entries.length) throw Error('请先连接「数据集」节点')
   return { primary: 0, note: '', entries }
 }
 

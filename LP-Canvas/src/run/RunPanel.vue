@@ -10,6 +10,10 @@ import {
   ChevronDown,
   RefreshCw,
   Gauge,
+  Maximize2,
+  Minimize2,
+  LocateFixed,
+  ListChecks,
 } from '@lucide/vue'
 import {
   doc,
@@ -23,15 +27,21 @@ import {
   restoredSession,
 } from '../flow/editor'
 import { motion } from '../theme'
+import { prepareOpen } from '../ui/setup'
+import { locateRun, locating } from './locate'
 import { pageBusy } from '../library/state'
 import { forgetParkedHistory } from '../flow/trayHistory'
 import { connectDesktop, showLightMonitor } from '../desktop'
 import { inspectRun, loadingGraph } from './history'
 import { display } from '../flow/labels'
 import Modal from '../ui/Modal.vue'
+import ControlDialog from './ControlDialog.vue'
 import { online, snapshot, notify } from '../client'
 import {
   monitor,
+  activeCount,
+  expanded,
+  live,
   pause,
   panel,
   pending,
@@ -44,12 +54,11 @@ import {
   target,
   tab,
   lost,
-  control,
   actionPending,
   busy,
   setPage,
 } from './state'
-import { type Run, statuses, stageText, percent } from './protocol'
+import { type Run, statuses, stageText, percent, finished } from './protocol'
 import History from './History.vue'
 import Gallery from './Gallery.vue'
 import Artifacts from './Artifacts.vue'
@@ -116,26 +125,40 @@ function openMonitor() {
   switching.value = false
   if (saveBeforeNavigation()) showLightMonitor()
 }
-const action = computed(() => (confirming.value?.status === 'queued' ? 'cancel' : 'stop'))
-const anotherBranch = computed(
+const mismatch = computed(() => {
+  const row = target.value
+  if (!row) return ''
+  if (row.workflow !== doc.value.id) return '其他工作流'
+  if (row.target !== doc.value.target) return '其他训练分支'
+  if (inspecting.value && inspecting.value !== row.id) return '其他运行记录'
+  return ''
+})
+const locateActive = computed(
   () =>
-    target.value &&
-    (target.value.workflow !== doc.value.id ||
-      target.value.target !== doc.value.target ||
-      Boolean(inspecting.value && inspecting.value !== target.value.id)),
+    activeCount.value > 0 &&
+    (!target.value ||
+      finished(target.value.status) ||
+      (target.value.status === 'queued' &&
+        activeCount.value > 1 &&
+        (live.value.length !== activeCount.value || live.value.at(-1)?.id !== target.value.id))),
 )
-const tabs = ['指标', '日志', '样图', '产物', '快照']
-async function accept() {
-  if (confirming.value) await control(confirming.value, action.value)
-  confirming.value = undefined
+function prepare() {
+  panel.value = false
+  prepareOpen.value = true
 }
+function inspect() {
+  if (!target.value) return
+  expanded.value = false
+  void inspectRun(target.value.id)
+}
+const tabs = ['指标', '日志', '样图', '产物', '快照']
 </script>
 <template>
   <Transition name="dismiss" :css="motion">
     <section v-if="panel" class="run-panel" aria-label="训练监视器">
       <div class="queue-head">
         <strong>任务队列</strong>
-        <small>{{ total }}</small>
+        <small :title="'未完成 ' + activeCount + ' 项，共 ' + total + ' 项'">{{ total }}</small>
         <div class="grow" />
         <button
           :disabled="actionPending || !online || lost"
@@ -150,6 +173,15 @@ async function accept() {
       </div>
       <div class="queue-body">
         <div class="scroll">
+          <button
+            class="jump-live"
+            v-if="locateActive"
+            :disabled="locating || lost || !online"
+            @click="locateRun('head')"
+          >
+            <LocateFixed :size="14" />
+            定位队首任务
+          </button>
           <button
             v-for="r in runs"
             :key="r.id"
@@ -177,7 +209,7 @@ async function accept() {
               </small>
             </div>
           </button>
-          <p v-if="!runs.length" class="tip">暂无任务</p>
+          <p v-if="!runs.length" class="tip">{{ lost || !online ? '等待服务连接' : '暂无任务' }}</p>
         </div>
         <div v-if="total > 25" class="flex-row pager">
           <button title="上一页" :disabled="!page" @click="setPage(page - 25)">
@@ -217,36 +249,65 @@ async function accept() {
           <Gauge :size="15" />
           <span>轻量监视</span>
         </button>
+        <button
+          class="resize-monitor"
+          :aria-pressed="expanded"
+          :aria-label="expanded ? '还原监视器' : '展开监视器'"
+          :title="expanded ? '还原监视器 · Esc' : '展开监视器'"
+          @click="expanded = !expanded"
+        >
+          <component :is="expanded ? Minimize2 : Maximize2" :size="15" />
+        </button>
         <button title="收起监视器" @click="panel = false"><ChevronDown :size="17" /></button>
       </div>
       <div class="run-body" v-if="target" :data-status="target.status" :data-current="target.id">
         <div class="run-meta">
-          <b>{{ target.name }}</b>
+          <b :title="target.name + ' · ' + target.id">{{ target.name }}</b>
           <small>
             {{ display(target.base_model) }} · {{ display(target.adapter) }} · {{ display(target.device) }}
           </small>
-          <small v-if="anotherBranch" class="warning">正在查看其他分支</small>
+          <small v-if="mismatch" class="warning">{{ mismatch }}</small>
           <button
             v-if="snapshot.capabilities.features.includes('history') && inspecting !== target.id"
             class="inspect-run"
             :disabled="loadingGraph || !online"
             title="查看提交时的只读画布，保留当前草稿和监视器"
-            @click="inspectRun(target.id)"
+            @click="inspect"
           >
             {{ loadingGraph ? '正在读取…' : '查看运行画布' }}
           </button>
           <small v-else-if="inspecting === target.id">当前运行快照</small>
           <div class="grow" />
-          <span :class="target.status">{{ stageText(target) }}</span>
+          <span :class="target.status" :title="stageText(target)" role="status">
+            {{ stageText(target) }}
+          </span>
         </div>
-        <div class="run-meter"><i :style="{ width: percent(target) + '%' }"></i></div>
+        <div
+          class="run-meter"
+          role="progressbar"
+          aria-label="训练更新进度"
+          :aria-valuenow="Math.floor(percent(target))"
+          :aria-valuetext="stageText(target) + ' · ' + Math.floor(percent(target)) + '%'"
+        >
+          <i :style="{ width: percent(target) + '%' }"></i>
+        </div>
         <Metrics v-if="tab === '指标'" :run="target" />
-        <LogList v-else-if="tab === '日志'" />
+        <LogList v-else-if="tab === '日志'" :key="target.id" />
         <Gallery v-else-if="tab === '样图'" />
-        <Artifacts v-else-if="tab === '产物'" />
+        <Artifacts v-else-if="tab === '产物'" :key="target.id" />
         <History v-else />
       </div>
-      <div v-else class="tip">在画布上选择训练目标，通过预检后即可排队。</div>
+      <div v-else class="tip empty-queue">
+        <template v-if="lost || !online">连接恢复后会重新读取队列，已提交的任务由本机引擎管理。</template>
+        <template v-else-if="runs.length || locating">正在读取任务…</template>
+        <template v-else>
+          <span>从当前画布核对模型、数据和输出，预检通过后再排队。</span>
+          <button v-if="!readonly" class="outline" @click="prepare">
+            <ListChecks :size="15" />
+            打开训练准备
+          </button>
+        </template>
+      </div>
       <Modal v-if="switching" title="切换到轻量监视" @close="switching = false">
         <p>训练会继续，画布草稿将保存在本机。返回时可以接着编辑，本次撤销和重做记录会清空。</p>
         <template #footer>
@@ -254,26 +315,7 @@ async function accept() {
           <button class="primary" @click="openMonitor">保存草稿并切换</button>
         </template>
       </Modal>
-      <Modal
-        v-if="confirming"
-        :title="action === 'cancel' ? '取消排队' : '请求正常停止'"
-        @close="confirming = undefined"
-      >
-        <p>{{ confirming.name }} · {{ confirming.id.slice(0, 7) }}</p>
-        <p>
-          {{
-            action === 'cancel'
-              ? '仅取消尚未启动的本次任务。若已启动，需要重新确认停止。'
-              : '引擎将在安全边界停止，尽量保存已完成的更新。首次更新前停止不会生成保存点。其他任务仍将按队列执行。'
-          }}
-        </p>
-        <template #footer>
-          <button @click="confirming = undefined">返回</button>
-          <button class="danger" :disabled="actionPending" @click="accept">
-            {{ action === 'cancel' ? '确认取消排队' : '确认停止训练' }}
-          </button>
-        </template>
-      </Modal>
+      <ControlDialog v-if="confirming" :requested="confirming" @close="confirming = undefined" />
     </section>
   </Transition>
 </template>

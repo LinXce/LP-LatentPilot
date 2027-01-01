@@ -4,6 +4,7 @@ import { FolderOpen } from '@lucide/vue'
 import Modal from './Modal.vue'
 import PathPicker from './PathPicker.vue'
 import { api } from '../client'
+import { mpKey, mpUpgrade } from '../flow/size'
 import { replace } from '../flow/editor'
 import { layout } from '../flow/visual'
 import { readWorkflow } from '../flow/graph'
@@ -38,7 +39,8 @@ async function apply() {
       importDialog.value = false
     }
   } catch (e) {
-    err.value = e instanceof Error ? e.message : String(e)
+    const message = e instanceof Error ? e.message : String(e)
+    err.value = message.includes('不支持的配置项 ' + mpKey) ? mpUpgrade : message
   } finally {
     busy.value = false
   }

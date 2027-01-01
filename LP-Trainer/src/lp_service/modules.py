@@ -29,11 +29,11 @@ MODULES = {
     "text_encoder": Module("model", "文本编码器", "文本编码器", ("model.text_encoder",)),
     "tokenizer": Module("model", "分词器", "分词器", ("model.tokenizer",)),
     "vae": Module("model", "VAE 编解码器", "VAE", ("model.vae",)),
-    "caption": Module("subset", "字幕处理", "字幕", (
+    "caption": Module("subset", "文本标签", "文本标签", (
         "data.caption_format", "data.fixed_caption", "data.caption_extension", "data.prefix", "data.suffix",
     )),
     "augment": Module("subset", "图像增强", "增强", ("data.flip", "data.alpha_mask")),
-    "buckets": Module("dataset", "分辨率与分桶", "尺寸", ("data.resolution", "data.buckets")),
+    "buckets": Module("dataset", "分辨率与分桶", "尺寸", ("data.resolution", "data.megapixels", "data.buckets")),
     "validation": Module("dataset", "验证集", "验证", (
         "data.validation_split", "data.validation_seed", "data.validation_every", "data.validation_limit",
     )),

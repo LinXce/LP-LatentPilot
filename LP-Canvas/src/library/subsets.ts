@@ -19,10 +19,10 @@ function directoryCheck(toKey: DirectoryKey) {
     const path = toKey(ref)
     const recursive = Boolean(params['data.recursive'] ?? defaults['data.recursive'].default)
     if (!existing) {
-      if (seen.has(path)) throw Error('这个数据集中已经有相同目录，请选择其他子集或目录')
+      if (seen.has(path)) throw Error('「数据集处理」已接入相同目录，请选择其他数据集或目录')
       for (const [other, nested] of seen) {
         if ((nested && path.startsWith(other + '/')) || (recursive && other.startsWith(path + '/')))
-          throw Error('目录与递归子集重叠，请检查父目录的递归读取设置')
+          throw Error('目录与另一个递归读取的目录重叠，请检查父目录的递归读取设置')
       }
     }
     seen.set(path, recursive)
@@ -80,7 +80,7 @@ export function appendSubsets(
   name: string,
   toKey: DirectoryKey = (x) => x,
 ) {
-  if (!items.length) throw Error('没有可以添加的子集')
+  if (!items.length) throw Error('没有可以添加的数据集')
   const selected = target ? node(w, target) : undefined
   const slot = emptySlot(w, selected)
   const added = items.length - Number(!!slot)
@@ -89,12 +89,13 @@ export function appendSubsets(
   const nodes = w.nodes.slice(),
     edges = w.edges.slice()
   const host = target ? (slot?.owner ?? selected) : { ...newBlock('dataset', 310, 0), label: name }
-  if (host?.kind !== 'dataset' || host.version !== 1) throw Error('请将目标切换为数据集节点或新建数据集')
+  if (host?.kind !== 'dataset' || host.version !== 1)
+    throw Error('请选择「数据集处理」节点或新建整组数据集')
   const add = directoryCheck(toKey)
   for (const other of siblings(w, host.id)) if (other) add(effective(w, other), true)
   for (const item of items) {
     if (Object.keys(item.params).some((k) => !subsetKeys.includes(k)))
-      throw Error('子集包含与节点无关的参数')
+      throw Error('数据集包含与节点无关的参数')
     add(item.params)
   }
   if (!target) place(nodes, host)

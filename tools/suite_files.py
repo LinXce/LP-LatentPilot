@@ -67,7 +67,7 @@ TEXT = {
 LAUNCHER = "LP-Training-Suite.exe"
 NATIVE_LAUNCHER = {
     "tools/launcher/" + source
-    for source in ("windows.c", "desktop.hpp", "desktop.cpp", "close.cpp", "frame.cpp", "tray.cpp", "editor.cpp", "monitor.cpp", "summary.cpp")
+    for source in ("windows.c", "desktop.hpp", "desktop.cpp", "close.cpp", "frame.cpp", "tray.cpp", "editor.cpp", "monitor.cpp", "summary.cpp", "localApi.hpp", "shutdown.cpp")
 }
 PUBLIC_FILES = {".gitignore", ".gitattributes", ".editorconfig", "LICENSE", "NOTICE", ".env.example"}
 PRIVATE = re.compile(

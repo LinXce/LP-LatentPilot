@@ -1,20 +1,26 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { FileBox, History, Download, RefreshCw } from '@lucide/vue'
+import { FileBox, History, Download, RefreshCw, Copy } from '@lucide/vue'
 import { notify, online } from '../client'
 import { creating, derive } from './history'
 import { bytes } from '../flow/preflight'
 import { data, error, loading, loadAssets, fileUrl } from './assets'
 import { target } from './state'
 import { finished } from './protocol'
+import { fullWeightPath, resultFiles } from './resultInfo'
+const latest = computed(() => resultFiles(data.value, target.value?.plan.total_steps ?? 0))
+const weight = computed(() => latest.value.weight)
+const resume = computed(() => (target.value?.status !== 'succeeded' ? latest.value.resume : undefined))
+const weightPath = computed(() => fullWeightPath(target.value?.directory ?? '', weight.value?.path ?? ''))
 const sections = computed(() => [
-  { title: '完整保存点', icon: History, items: data.value?.checkpoints ?? [], state: true },
   { title: '导出权重', icon: FileBox, items: data.value?.exports ?? [], state: false },
+  { title: '完整保存点', icon: History, items: data.value?.checkpoints ?? [], state: true },
 ])
-async function copy() {
+async function copy(path: string, label: string) {
+  if (!path) return
   try {
-    await navigator.clipboard.writeText(target.value?.directory || '')
-    notify('输出目录已复制')
+    await navigator.clipboard.writeText(path)
+    notify(label + '已复制')
   } catch {
     notify('请手动复制路径')
   }
@@ -24,10 +30,52 @@ async function copy() {
   <div class="artifacts scroll" v-if="target">
     <div class="flex-row directory">
       <span>{{ target.directory || '等待分配输出目录' }}</span>
-      <button v-if="target.directory" title="复制输出目录" @click="copy">复制路径</button>
+      <button v-if="target.directory" title="复制输出目录" @click="copy(target.directory, '输出目录')">
+        复制路径
+      </button>
       <button :disabled="loading" title="刷新产物" @click="loadAssets"><RefreshCw :size="14" /></button>
     </div>
     <p v-if="error" class="error">{{ error }}</p>
+    <p v-else-if="loading && !data" role="status">正在读取产物…</p>
+    <p v-else-if="target.status === 'canceled'">任务在排队时已取消，没有生成文件。</p>
+    <template v-else-if="finished(target.status) && data">
+      <div v-if="resume" class="recent-result recovery">
+        <History :size="17" />
+        <div>
+          <strong>可续训 · 第 {{ resume.step }} 步</strong>
+          <span>保留原计划，从第 {{ resume.step + 1 }} 步继续。新草稿需要重新预检。</span>
+        </div>
+        <button
+          class="outline"
+          :disabled="!online || creating"
+          @click="derive(target.id, 'state', resume.id)"
+        >
+          创建续训草稿
+        </button>
+      </div>
+      <div v-if="weight" class="recent-result weight">
+        <FileBox :size="18" />
+        <div>
+          <strong>最新{{ weight.ema ? ' EMA' : '' }}权重 · 第 {{ weight.step }} 步</strong>
+          <span :title="weightPath || weight.path">
+            {{ weight.path.split('/').at(-1) }} · {{ bytes(weight.bytes) }}
+          </span>
+        </div>
+        <div class="result-links">
+          <button v-if="weightPath" @click="copy(weightPath, '权重路径')" :title="weightPath">
+            <Copy :size="14" />
+            复制权重路径
+          </button>
+          <a :href="fileUrl(target.id, weight)" download class="outline" aria-label="下载最新权重">
+            <Download :size="15" />
+            下载最新权重
+          </a>
+        </div>
+      </div>
+      <p v-if="!weight && !resume && !loading && !data.checkpoints.length && !data.exports.length">
+        本次没有已校验的权重或保存点。可在日志中核对停止位置和保存过程。
+      </p>
+    </template>
     <p v-if="!finished(target.status)">训练结束或正常停止后核验保存点与权重，采样图可在运行中查看。</p>
     <template v-if="data">
       <p v-for="m in data.issues" :key="m" class="error">{{ m }}</p>
@@ -67,6 +115,7 @@ async function copy() {
             :href="fileUrl(target.id, item)"
             download
             title="下载已校验权重"
+            :aria-label="'下载第 ' + item.step + ' 步' + (item.ema ? ' EMA' : '') + ' 权重'"
           >
             <Download :size="15" />
           </a>
@@ -93,6 +142,45 @@ async function copy() {
 .artifacts a {
   color: var(--a);
   font-size: 12px;
+}
+.recent-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 7px 0;
+  padding: 9px 12px;
+  color: var(--a);
+  background: var(--raised);
+  flex-wrap: wrap;
+}
+.recent-result > div:first-of-type {
+  min-width: 0;
+  flex: 1 1 185px;
+}
+.recent-result strong {
+  font-weight: 600;
+}
+.recent-result span {
+  display: block;
+  font-size: 12px;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  user-select: all;
+}
+.recent-result :is(a, button) {
+  color: var(--a);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 6px;
+  white-space: nowrap;
+}
+.result-links {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .artifact-group h4 {
   display: flex;

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Plus } from '@lucide/vue'
+import { startOpen } from './setup'
+import { Plus, PanelsTopLeft } from '@lucide/vue'
 import { readonly } from '../flow/editor'
 defineEmits<{ add: [] }>()
 </script>
@@ -15,7 +16,11 @@ defineEmits<{ add: [] }>()
         d="M35 20h3v3h3v3h-3v3h-3v-3h3v-3h-3zM43 27h9v2h-9zM73 13h2v8h-2zM70 16h8v2h-8zM19 31h1v5h-1zM17 33h5v1h-5z"
       />
     </svg>
-    <button v-if="!readonly" class="primary" @click="$emit('add')">
+    <button v-if="!readonly" class="primary" @click="startOpen = true">
+      <PanelsTopLeft :size="16" />
+      从模板开始
+    </button>
+    <button v-if="!readonly" class="outline" @click="$emit('add')">
       <Plus :size="16" />
       添加第一个节点
     </button>

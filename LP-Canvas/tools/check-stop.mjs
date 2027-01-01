@@ -40,6 +40,12 @@ await withPage(async (page, server, chrome) => {
   assert.equal(stopped.result.integrity, 'verified')
   assert.ok(stopped.result.step >= initial && stopped.result.step < 8000)
   assert.equal(stopped.result.checkpoints.at(-1).step, stopped.result.step)
+  await page.locator('[data-status=stopped]').waitFor({ timeout: 20000 })
+  await page.getByRole('button', { name: '查看保存点', exact: true }).click()
+  const recovery = page.locator('.recent-result.recovery')
+  await recovery.waitFor()
+  assert.ok((await recovery.innerText()).includes('第 ' + stopped.result.step + ' 步'))
+  assert.ok(await recovery.getByRole('button', { name: '创建续训草稿' }).isEnabled())
   await api('/runs/' + id + '/control', { action: 'stop' })
   const completed = await waitUntil(async () => {
     const r = await get(next)

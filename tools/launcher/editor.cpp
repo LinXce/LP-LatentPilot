@@ -74,9 +74,6 @@ bool events(HWND window, const wstring& origin, unsigned current) {
             if (local(origin, source) && SUCCEEDED(args->TryGetWebMessageAsString(&value)) && value) {
                 std::wstring_view message(value);
                 if (message == L"ready") PostMessageW(window, EditorReady, nativeDrag, 0);
-                else if (message == L"close-ready") PostMessageW(window, Saved, 0, 0);
-                else if (message == L"unsaved") PostMessageW(window, Unsaved, 0, 0);
-                else if (message == L"close-blocked") PostMessageW(window, CloseBlocked, 0, 0);
                 else if (message.starts_with(L"close-")) windowClose::handleReply(window, message);
                 else if (message == L"monitor-dark" || message == L"monitor-light")
                     PostMessageW(window, OpenMonitor, message == L"monitor-dark", 0);

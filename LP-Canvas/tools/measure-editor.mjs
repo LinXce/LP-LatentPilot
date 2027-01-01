@@ -109,8 +109,11 @@ await withPage(
             sessionStorage.setItem('fixture', localStorage.getItem(k))
           }, key)
           await page.reload()
-          await page.waitForFunction(() => window.canvasReady && window.receiver)
+          await page.waitForFunction(() => window.canvasReady)
+          // A closed queue requests counts only. It must not start an event
+          // stream merely to make this benchmark ready.
           await page.locator('.panel-toggle').click()
+          await page.waitForFunction(() => typeof window.receiver?.onmessage === 'function')
           await page.locator('.facts').waitFor()
           const result = await page.evaluate(async () => {
             const tick = () => new Promise((resolve) => requestAnimationFrame(resolve))

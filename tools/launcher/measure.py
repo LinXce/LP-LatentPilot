@@ -39,7 +39,7 @@ def benchmark(gpu_ui=False):
         assert "轻量监视" in text(hwnd) and "中断" not in text(hwnd)
         assert measure(only.pid, "standalone monitor")["webview"] == 0
         send(hwnd, 0x10)
-        assert only.wait(10) == 0
+        desk.exited(only)
         process = desk.launch("--gpu-ui") if gpu_ui else desk.launch()
         hwnd = desk.window(process)
         wait(lambda: "LP Canvas" in text(hwnd), 25)
@@ -57,9 +57,8 @@ def benchmark(gpu_ui=False):
         time.sleep(5)
         assert measure(process.pid, "editor to monitor")["webview"] == 0
         send(hwnd, 0x10)
-        assert process.wait(10) == 0
-        desk.prove()
-        print("PASS no WebView2 descendants when monitoring, service intact")
+        desk.exited(process)
+        print("PASS no WebView2 descendants when monitoring, service stopped on exit")
     finally:
         desk.close()
 

@@ -48,6 +48,7 @@ watch(
       <button v-if="rows[0]?.seq > 1" :disabled="loading" @click="earlier">前 120 条</button>
       <button v-if="previous" @click="showLatest">返回最新</button>
     </div>
+    <div v-if="!rows.length && !loading" class="tip">暂无日志，收到新事件后会在此显示。</div>
     <div v-for="e in rows" :key="e.seq" class="log-line" :class="e.event">
       <small>{{ e.seq }}</small>
       <time>{{ new Date(e.time * 1000).toLocaleTimeString('zh-CN', { hour12: false }) }}</time>
@@ -57,9 +58,15 @@ watch(
       </details>
       <span v-else>{{ eventText(e) }}</span>
     </div>
+    <p class="error task-error" v-if="!previous && target?.error">{{ target.error }}</p>
   </div>
 </template>
 <style scoped>
+.task-error {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .log-lines {
   position: relative;
   overflow: auto;

@@ -1,10 +1,8 @@
-// Read only the small queue projection. No event stream, images or training runtime.
-#include "desktop.hpp"
-#include <winhttp.h>
+// Tray refreshes read only the small monitor projection. Explicit desktop close
+// requests use a separate worker and a verified, task-bound shutdown request.
+#include "localApi.hpp"
 #include <roapi.h>
 #include <shlwapi.h>
-#include <winrt/Windows.Foundation.h>
-#include <winrt/Windows.Data.Json.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -33,27 +31,37 @@ void require(bool ok) {
     if (!ok) throw std::runtime_error("Local service unavailable");
 }
 
-JsonObject read(HINTERNET host, const wchar_t* path, const wchar_t* headers) {
-    Http request(WinHttpOpenRequest(host, L"GET", path, nullptr, nullptr, nullptr,
+}
+
+JsonObject localApi::exchangeJson(HINTERNET host, const wchar_t* path, const wchar_t* headers,
+                                  std::string body, size_t maxBytes) {
+    const bool post = !body.empty();
+    require(body.size() <= 2 * 1024 * 1024);
+    const auto length = static_cast<DWORD>(body.size());
+    Http request(WinHttpOpenRequest(host, post ? L"POST" : L"GET", path, nullptr, nullptr, nullptr,
                                     WINHTTP_FLAG_REFRESH), WinHttpCloseHandle);
     DWORD block = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
     require(request && WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &block, sizeof(block)) &&
-        WinHttpSendRequest(request.get(), headers, static_cast<DWORD>(-1), nullptr, 0, 0, 0) &&
+        WinHttpSendRequest(request.get(), headers, static_cast<DWORD>(-1), post ? body.data() : nullptr, length, length, 0) &&
         WinHttpReceiveResponse(request.get(), nullptr));
     DWORD status = 0, size = sizeof(status);
     require(WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                nullptr, &status, &size, nullptr) && status == 200);
+                                nullptr, &status, &size, nullptr) != FALSE);
+    if (post && status == 409) throw Conflict{};
+    require(status == (post ? 202u : 200u));
     std::string bytes;
     DWORD count;
     char blockData[4096];
     do {
         require(WinHttpReadData(request.get(), blockData, sizeof(blockData), &count) != FALSE);
-        require(bytes.size() + count <= 65536);
+        require(bytes.size() + count <= maxBytes);
         bytes.append(blockData, count);
     } while (count);
     return JsonObject::Parse(winrt::to_hstring(bytes));
 }
 
+namespace {
+using localApi::exchangeJson;
 JsonObject child(const JsonObject& data, const wchar_t* key) {
     auto value = data.GetNamedValue(key, nullptr);
     if (!value || value.ValueType() != JsonValueType::Object) return nullptr;
@@ -174,14 +182,14 @@ Sample decodeSample(const JsonObject& body) {
     return sample;
 }
 
-Sample fetch(const Launch& launch, bool countsOnly) {
+Sample fetch(const Launch& launch, bool countsOnly, const Sample* confirmed) {
     Http client(WinHttpOpen(L"LP Training Suite", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
                 WinHttpCloseHandle);
     require(client && WinHttpSetTimeouts(client.get(), 1200, 1200, 2000, 2500));
     Http host(WinHttpConnect(client.get(), L"127.0.0.1", launch.port, 0), WinHttpCloseHandle);
     require(host != nullptr);
     // A different process can take the same port. Check identity before every read.
-    auto session = read(host.get(), L"/api/v1/session", L"X-LP-Canvas: 1");
+    auto session = exchangeJson(host.get(), L"/api/v1/session", L"X-LP-Canvas: 1");
     require(session.GetNamedNumber(L"api") == 1);
     if (session.GetNamedString(L"instance") != launch.instance) {
         Sample changed;
@@ -192,8 +200,13 @@ Sample fetch(const Launch& launch, bool countsOnly) {
     require(!key.empty() && key.find_first_not_of(
         L"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_") == wstring::npos);
     auto headers = L"X-LP-Session: " + key;
+    if (confirmed)
+        return localApi::shutdown(host.get(), launch, headers, *confirmed, session.GetNamedBoolean(L"closing"));
     const auto path = countsOnly ? L"/api/v1/monitor?counts=true" : L"/api/v1/monitor";
-    return decodeSample(read(host.get(), path, headers.c_str()));
+    auto result = decodeSample(exchangeJson(host.get(), path, headers.c_str()));
+    if (countsOnly && result.active && !result.closing)
+        localApi::loadTasks(host.get(), headers, result);
+    return result;
 }
 
 // Never block the window thread, even if the server is busy with a large model.
@@ -204,6 +217,7 @@ struct Pending {
     bool countsOnly = false;
     std::atomic_bool done = false;
     Sample sample;
+    std::unique_ptr<Sample> confirmed;
 };
 // A request to close always gets its own fresh read, even while a tray
 // refresh is in progress. Neither channel can consume the other's result.
@@ -213,7 +227,14 @@ DWORD WINAPI worker(void* context) {
     auto& task = **owned;
     HRESULT hr = RoInitialize(RO_INIT_MULTITHREADED);
     if (SUCCEEDED(hr)) {
-        try { task.sample = fetch(task.launch, task.countsOnly); } catch (...) {}
+        try {
+            task.sample = fetch(task.launch, task.countsOnly, task.confirmed.get());
+        } catch (const localApi::Conflict&) {
+            task.sample.problem = L"任务清单或服务状态已变化。请查看最新任务，再重新确认退出。";
+        } catch (...) {
+            // A failed HTTP connection alone is not evidence of a stopped service.
+            if (task.countsOnly) task.sample.stopped = localApi::released(task.launch);
+        }
         RoUninitialize();
     }
     task.done.store(true);
@@ -223,13 +244,14 @@ DWORD WINAPI worker(void* context) {
 }
 
 namespace summary {
-bool request(HWND window, const Launch& launch, bool countsOnly) {
+bool request(HWND window, const Launch& launch, bool countsOnly, const Sample* confirmed) {
     auto& pending = countsOnly ? counts : refresh;
     if (pending) return false;
     pending = std::make_shared<Pending>();
     pending->window = window;
     pending->launch = launch;
     pending->countsOnly = countsOnly;
+    if (confirmed) pending->confirmed = std::make_unique<Sample>(*confirmed);
     auto holder = new std::shared_ptr<Pending>(pending);
     if (QueueUserWorkItem(worker, holder, WT_EXECUTEDEFAULT)) return true;
     delete holder;

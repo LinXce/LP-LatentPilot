@@ -7,21 +7,17 @@ import { closeShown, decideClose, type ClosePrompt } from '../desktop'
 const props = defineProps<{ prompt: ClosePrompt }>()
 const messageId = useId()
 const cancel = ref<HTMLButtonElement>()
-const unknown = computed(() => ['changed', 'unknown'].includes(props.prompt.status))
+const detached = computed(() => !props.prompt.running && !props.prompt.queued)
 const heading = computed(() => {
   if (props.prompt.status === 'changed') return '原来的服务已更换'
-  if (unknown.value) return '暂时无法确认任务状态'
-  if (props.prompt.status === 'stopping') return '本机服务正在退出'
+  if (props.prompt.status === 'offline') return '本机服务已停止'
   return props.prompt.running ? '还有任务正在执行' : '队列中还有任务'
 })
 const explanation = computed(() => {
-  if (unknown.value) return '仅关闭窗口不会发出停止请求。可先取消并核对本机服务。'
-  if (props.prompt.status === 'stopping') return '关闭窗口不会改变服务的退出进度。'
-  if (props.prompt.status === 'paused')
-    return props.prompt.running
-      ? '当前任务会继续执行。恢复队列后才会启动新任务。'
-      : '关窗后队列仍会暂停。恢复队列后，任务才会开始。'
-  return '关窗后任务会在后台继续。重新打开启动器可查看进度。'
+  if (detached.value) return '此窗口已失去连接。关闭它不会停止其他服务。'
+  const running = props.prompt.running ? '退出会请求正常停止训练，尽量保存检查点。' : ''
+  const queued = props.prompt.queued ? '排队任务会保留，下次启动后需手动恢复队列。' : ''
+  return running + queued + '所有连接本机服务的窗口都会断开。'
 })
 onMounted(() => {
   cancel.value?.focus({ preventScroll: true })
@@ -30,18 +26,18 @@ onMounted(() => {
 </script>
 <template>
   <Modal
-    title="关闭窗口"
+    :title="detached ? '关闭失效窗口' : '退出应用和服务'"
     hide-minimize
     class="close-dialog"
     :aria-describedby="messageId"
     @close="decideClose('cancel')"
   >
     <div :id="messageId">
-      <div class="close-heading" :class="{ unavailable: unknown }">
-        <component :is="unknown ? CircleAlert : Activity" :size="21" />
+      <div class="close-heading" :class="{ unavailable: detached }">
+        <component :is="detached ? CircleAlert : Activity" :size="21" />
         <h2>{{ heading }}</h2>
       </div>
-      <div class="queue-summary" v-if="!unknown">
+      <div class="queue-summary" v-if="!detached">
         <span>
           执行中
           <strong>{{ prompt.running }}</strong>
@@ -52,9 +48,10 @@ onMounted(() => {
         </span>
         <span v-if="prompt.status === 'paused'" class="paused">队列已暂停</span>
       </div>
+      <p v-if="prompt.names" class="job-names">{{ prompt.names }}</p>
       <p>{{ explanation }}</p>
-      <p v-if="!unknown && prompt.status !== 'stopping'" class="tray-hint">
-        最小化后可在托盘查看进度，双击图标返回画布。
+      <p v-if="!detached" class="tray-hint">
+        {{ prompt.running ? '最小化后训练会继续。' : '最小化不会改变队列状态。' }}双击托盘图标返回画布。
       </p>
     </div>
     <template #footer>
@@ -62,11 +59,16 @@ onMounted(() => {
         取消
       </button>
       <span class="grow" />
-      <button type="button" class="outline" @click="decideClose('accept')">仅关闭窗口</button>
-      <button type="button" class="primary" @click="decideClose('tray')">
-        <PanelBottomClose :size="16" />
-        最小化到托盘
+      <button v-if="detached" type="button" class="outline" @click="decideClose('detach')">
+        关闭失效窗口
       </button>
+      <template v-else>
+        <button type="button" class="danger" @click="decideClose('shutdown')">停止并退出</button>
+        <button type="button" class="primary" @click="decideClose('tray')">
+          <PanelBottomClose :size="16" />
+          最小化到托盘
+        </button>
+      </template>
     </template>
   </Modal>
 </template>
@@ -117,6 +119,11 @@ onMounted(() => {
   margin: 10px 0 0;
   line-height: 1.7;
   text-wrap: balance;
+}
+.close-dialog .job-names {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  text-wrap: wrap;
 }
 .close-dialog p.tray-hint {
   color: var(--muted);

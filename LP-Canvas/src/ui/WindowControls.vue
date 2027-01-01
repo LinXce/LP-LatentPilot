@@ -7,7 +7,12 @@ function resize(edge: (typeof edges)[number]) {
 </script>
 <template>
   <div class="window-commands" role="group" aria-label="窗口控制">
-    <button type="button" aria-label="最小化到托盘" title="最小化到托盘" @click="frame('minimize')">
+    <button
+      type="button"
+      aria-label="最小化到托盘"
+      title="最小化到托盘，继续后台训练"
+      @click="frame('minimize')"
+    >
       <svg viewBox="0 0 16 16"><path d="M2 8.5H14" /></svg>
     </button>
     <button
@@ -24,7 +29,7 @@ function resize(edge: (typeof edges)[number]) {
       type="button"
       class="window-exit"
       aria-label="关闭窗口"
-      title="关闭窗口，不停止后台任务"
+      title="退出应用并停止本机训练服务"
       @click="frame('window-close')"
     >
       <svg viewBox="0 0 16 16"><path d="M2.5 2.5 13.5 13.5 M2.5 13.5 13.5 2.5" /></svg>

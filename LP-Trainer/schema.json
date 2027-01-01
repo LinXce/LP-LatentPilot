@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.4.0.dev14",
+  "engine_version": "0.4.0.dev17",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -1314,7 +1314,7 @@
     },
     "data.directory": {
       "default": "",
-      "detail": "同名图像与 UTF-8 字幕目录，也可改用 subsets",
+      "detail": "存放图片和同名 UTF-8 文本标签文件的目录，也可改用 subsets",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -1325,7 +1325,7 @@
     },
     "data.subsets": {
       "default": [],
-      "detail": "多个数据子集，各自配置目录、字幕、重复数和损失权重",
+      "detail": "按连接顺序列出的数据集，各自设置图片目录、文本标签、重复次数和损失倍率",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -1336,7 +1336,7 @@
     },
     "data.caption_format": {
       "default": "text",
-      "detail": "文本、标签、布局或固定提示",
+      "detail": "纯文本、逗号分隔的标签、布局 JSON 或固定提示词",
       "choices": [
         "text",
         "tags",
@@ -1352,7 +1352,7 @@
     },
     "data.fixed_caption": {
       "default": "",
-      "detail": "fixed 模式共用的非空提示词，不需要字幕文件",
+      "detail": "fixed 模式共用的非空提示词，无需同名文本标签文件",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -1363,7 +1363,7 @@
     },
     "data.caption_extension": {
       "default": ".txt",
-      "detail": "与图片同名的字幕扩展名",
+      "detail": "与图片同名的文本标签文件的扩展名",
       "choices": [
         ".txt",
         ".caption",
@@ -1389,7 +1389,7 @@
     },
     "data.prefix": {
       "default": "",
-      "detail": "文本或标签前缀，包含分隔符",
+      "detail": "在文本标签开头添加的内容，包含分隔符",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -1400,7 +1400,7 @@
     },
     "data.suffix": {
       "default": "",
-      "detail": "文本或标签后缀，包含分隔符",
+      "detail": "在文本标签末尾追加的内容，包含分隔符",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -1433,7 +1433,7 @@
     },
     "data.weight": {
       "default": 1.0,
-      "detail": "该数据集的损失倍率",
+      "detail": "当前目录中训练样本的损失倍率",
       "choices": [],
       "minimum": 0.0001,
       "maximum": 100,
@@ -1466,7 +1466,7 @@
     },
     "data.validation_only": {
       "default": false,
-      "detail": "将整个子集留作验证，排除在更新、翻转和校准之外",
+      "detail": "将当前目录的图片全部留作验证，不参与训练、翻转和校准",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -1477,7 +1477,7 @@
     },
     "data.validation_split": {
       "default": 0.0,
-      "detail": "按图片内容划出验证集的比例，0 关闭，与独立验证子集互斥",
+      "detail": "按图片内容划出验证集的比例，0 关闭，与独立验证目录互斥",
       "choices": [],
       "minimum": 0,
       "maximum": 1.0,
@@ -1521,7 +1521,7 @@
     },
     "data.caption_dropout": {
       "default": 0.0,
-      "detail": "训练时随机使用空提示的概率",
+      "detail": "训练时随机丢弃文本标签、改用空提示的概率",
       "choices": [],
       "minimum": 0,
       "maximum": 1,
@@ -1532,7 +1532,7 @@
     },
     "data.resolution": {
       "default": 1024,
-      "detail": "目标面积的平方根，必须为 16 的倍数",
+      "detail": "分辨率模式的参考边长。像素上限为边长的平方，与 MP 二选一，必须为 16 的倍数",
       "choices": [],
       "minimum": 64,
       "maximum": 2048,
@@ -1540,6 +1540,17 @@
       "required": false,
       "multiple_of": 16,
       "type": "int"
+    },
+    "data.megapixels": {
+      "default": 1.048576,
+      "detail": "MP 模式的像素上限。1 MP 为 100 万像素，最多 6 位小数。与分辨率二选一，实际尺寸根据原图和分桶向下对齐",
+      "choices": [],
+      "minimum": 0.004096,
+      "maximum": 4.194304,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
     },
     "data.buckets": {
       "default": true,
@@ -1970,7 +1981,7 @@
     },
     "runtime.text_encoder_batch_size": {
       "default": 1,
-      "detail": "文本编码时一次最多处理的相同 Token 长度的字幕数",
+      "detail": "每次编码时最多一起处理多少条 Token 长度相同的文本标签",
       "choices": [],
       "minimum": 1,
       "maximum": 64,
@@ -2793,6 +2804,10 @@
     [
       "output.directory",
       "output.parent"
+    ],
+    [
+      "data.resolution",
+      "data.megapixels"
     ]
   ],
   "requires": {

@@ -165,10 +165,10 @@ void paint(HWND window, HDC dc) {
     bar(293, 1, f.width, c.rule);
     wstring status = last.busy ? L"每 5 秒刷新" : L"每 15 秒刷新";
     if (!last.received) status = L"正在读取本机训练进度";
-    if (last.received) status += L"  ·  " + last.time + L"  ·  关闭窗口后训练会继续";
+    if (last.received) status += L"  ·  " + last.time + L"  ·  最小化可继续训练";
     if (!reason.empty()) status = reason;
-    if (last.closing) status = L"服务正在正常退出。";
     if (offline) status = last.received ? L"自动重连中  ·  上次读取 " + last.time : L"未连接到原服务，正在重试";
+    if (windowClose::stopping() || (last.closing && !offline)) status = L"正在等待本机服务安全退出…";
     if (replaced) status = L"服务已更换，请关闭此窗口并重新双击启动器。";
     line(status, l, r - p(76), 301, 36, 13, false, (offline || !reason.empty()) ? c.warning : c.muted);
 }

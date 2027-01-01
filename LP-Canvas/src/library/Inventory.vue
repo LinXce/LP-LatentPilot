@@ -34,10 +34,10 @@ function bytes(n: number) {
   <div class="inventory">
     <button v-if="!invalid.has(selected)" class="outline" :disabled="busy || !available" @click="check()">
       <ScanSearch :size="15" />
-      {{ busy && !scanningAll ? '正在检查…' : kind === 'model' ? '检查本地分件' : '检查图片与字幕' }}
+      {{ busy && !scanningAll ? '正在检查…' : kind === 'model' ? '检查本地分件' : '检查图片与文本标签' }}
     </button>
     <button v-if="entries.length > 1" class="outline" :disabled="busy || !available" @click="check(true)">
-      {{ kind === 'model' ? '检查全部路径组' : '检查全部子集' }}
+      {{ kind === 'model' ? '检查全部路径组' : '检查全部数据集' }}
     </button>
     <button v-if="busy && scanningAll" class="outline" @click="cancel">停止检查</button>
     <div class="inventory-total" v-if="batch" role="status">
@@ -62,7 +62,7 @@ function bytes(n: number) {
     <div v-else-if="report" role="status">
       <template v-if="report.images !== undefined">
         {{ report.images }} 张图片 ·
-        {{ report.caption_format === 'fixed' ? '使用固定提示词' : '字幕已配对' }}
+        {{ report.caption_format === 'fixed' ? '使用固定提示词' : '文本标签已配对' }}
         <span v-if="report.examples !== undefined">
           · {{ report.validation_only ? '验证集' : '按重复次数计 ' + report.examples + ' 个样本' }}
         </span>

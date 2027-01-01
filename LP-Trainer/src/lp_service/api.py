@@ -152,8 +152,9 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
         return {"roots": roots.describe()}
 
     @app.get("/api/v1/resources/browse")
-    def browse(ref: str, offset: int = Query(default=0, ge=0)):
-        return roots.browse(ref, offset)
+    def browse(ref: str, offset: int = Query(default=0, ge=0),
+               q: str = Query(default="", max_length=120), extension: str = "", direction: str = ""):
+        return roots.browse(ref, offset, q=q, extension=extension, direction=direction)
 
     @app.post("/api/v1/resources/pick")
     def choose(body: dict):

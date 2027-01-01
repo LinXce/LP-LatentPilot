@@ -15,12 +15,12 @@ def partition(samples, config):
         return samples
     reserved = {s["image_hash"] for s in samples if s.get("validation")}
     if reserved and ratio:
-        raise UserError("data.validation_split 与独立验证子集不能同时使用")
+        raise UserError("data.validation_split 与独立验证目录不能同时使用")
     training = {s["image_hash"] for s in samples if not s.get("validation")}
     if training & reserved:
         raise UserError("data.validation_only 验证集有与训练集内容相同的图片，请排除重复文件")
     if not training:
-        raise UserError("data.validation_only 至少保留一个训练子集")
+        raise UserError("data.validation_only 至少保留一个用于训练的目录")
     if ratio:
         if len(training) < 2:
             raise UserError("data.validation_split 至少需要两张内容不同的图片")

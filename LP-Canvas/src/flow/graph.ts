@@ -1,4 +1,5 @@
 import { checkBinding, providers, grouped, groupScope } from './valueLinks.ts'
+import { mpKey, resolutionKey } from './size.ts'
 import { branchIndex, targetFor } from './branches.ts'
 import data from '../catalog.json' with { type: 'json' }
 import type { Block, Link, Params, Pin, Snapshot, Spec, Workflow } from './types.ts'
@@ -209,6 +210,7 @@ export function readWorkflow(raw: string): Workflow {
             !Object.entries(n.drafts).every(([k, p]) => valid(k) && paramsOk(p))))
       )
         throw Error('节点参数或草稿格式不正确')
+      if (mpKey in n.params && resolutionKey in n.params) throw Error('同一节点的 MP 和分辨率只能设置一个')
       if (
         n.origin !== undefined &&
         (!n.origin ||
@@ -229,9 +231,9 @@ export function readWorkflow(raw: string): Workflow {
               ([k, v]) => valid(k) && Array.isArray(v) && v.every((t) => typeof t === 'string'),
             )))
       )
-        throw Error('子集参数不正确')
+        throw Error('数据集参数不正确')
       if (n.subset_list !== undefined && typeof n.subset_list !== 'boolean')
-        throw Error('子集列表标记不正确')
+        throw Error('数据集列表标记不正确')
     }
     ids.add(n.id)
   }

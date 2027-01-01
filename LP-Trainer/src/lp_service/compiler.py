@@ -136,9 +136,9 @@ def _source_data(branch, roots, config_items, sources):
     use_list = len(subsets) > 1 or group.get("subset_list") is True
     defaults = group.get("subset_defaults", {}) if use_list else {}
     keys = group.get("subset_keys", {})
-    require(isinstance(defaults, dict) and isinstance(keys, dict), "导入的子集设置无效", node=group["id"])
+    require(isinstance(defaults, dict) and isinstance(keys, dict), "导入的数据集设置无效", node=group["id"])
     allowed = {"data." + k for k in config.SUBSET_FIELDS if k != "directory"}
-    require(defaults.keys() <= allowed, "子集默认值含非法参数", node=group["id"])
+    require(defaults.keys() <= allowed, "数据集的默认值含非法参数", node=group["id"])
     if defaults:
         config_items.update(
             _block(dict(id=group["id"], kind="subset", params=defaults), branch.fields, roots, sources)
@@ -150,7 +150,7 @@ def _source_data(branch, roots, config_items, sources):
         params = _assemble(branch, n, roots, origins)
         loc = dict(node=n["id"], field="data.directory")
         folder = params.get("data.directory")
-        require(folder and Path(folder).is_dir(), "请绑定数据子集目录", **loc)
+        require(folder and Path(folder).is_dir(), "请在「数据集」中绑定图片目录", **loc)
         require(Path(folder) not in directories, "同一数据集目录不能重复使用", **loc)
         directories.add(Path(folder))
         if not use_list:
@@ -163,7 +163,7 @@ def _source_data(branch, roots, config_items, sources):
             params[name] = branch.fields[name]["default"]
         record = {}
         explicit = keys.get(n["id"], [])
-        require(isinstance(explicit, list), "子集参数记录无效")
+        require(isinstance(explicit, list), "数据集的参数记录无效")
         # Keep subset order from the dataset's links. Within one TOML table
         # field order must not depend on how the user added optional inputs.
         for key in sorted(params, key=lambda name: (name != "data.directory", name)):
@@ -203,8 +203,7 @@ def located(branch, message, sources):
                 k
                 for s, k in (
                     ("fixed", "data.fixed_caption"),
-                    ("布局字幕", "data.caption_format"),
-                    ("字幕", "data.caption_format"),
+                    ("文本标签", "data.caption_format"),
                     ("预热", "training.warmup_steps"),
                     ("保存点", "resume.state"),
                     ("缺件", "model.root"),
@@ -313,7 +312,8 @@ def compile_branch(roots, flow, target, scope="train"):
     except config.SubsetError as exc:
         who = branch.groups["subset"][exc.index]
         raise Problem(
-            f"子集 {exc.index + 1} · {exc}", node=_field_node(branch, who, exc.field), field=exc.field
+            f"数据集 {exc.index + 1} · {exc}",
+            node=_field_node(branch, who, exc.field), field=exc.field,
         ) from exc
     except (UserError, ValueError, TypeError, OverflowError) as exc:
         raise located(branch, str(exc), sources) from exc

@@ -3,7 +3,8 @@ import { computed } from 'vue'
 import { doc, jump, patch, edit, readonly } from '../flow/editor'
 import { branchIndex } from '../flow/branches'
 import { label, display } from '../flow/labels'
-import { fieldsFor } from '../flow/fields'
+import { fieldsFor, switchSize } from '../flow/fields'
+import { isSize } from '../flow/size'
 import { providers, shareable } from '../flow/valueLinks'
 import type { Block } from '../flow/types'
 const props = defineProps<{ host: Block }>()
@@ -13,7 +14,11 @@ const linked = computed(() => branchIndex(doc.value).outgoing.get(props.host.id)
 const options = computed(() => Object.entries(fieldsFor(props.host)).filter(([id, f]) => shareable(id, f)))
 function choose(e: Event) {
   const key = (e.target as HTMLSelectElement).value
-  patch(props.host.id, { params: { [key]: fieldsFor(props.host)[key].default } })
+  if (isSize(key) && isSize(field.value)) {
+    switchSize(props.host, key)
+    return
+  }
+  patch(props.host.id, { params: { [key]: fieldsFor(props.host)[key].default }, inactive: undefined })
 }
 function disconnect(src: string) {
   edit({

@@ -1,3 +1,4 @@
+import json
 import socket
 import tempfile
 import unittest
@@ -91,6 +92,22 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get(base + "?kind=dataset")).json()["items"], [row])
         page = base + "/" + row["id"]
         self.assertEqual((await self.client.get(page)).json()["payload"], body["payload"])
+        self.assertIsNone((await self.client.get(page)).json()["accessed"])
+        self.assertEqual((await self.client.post(base + "/visit", json=row)).status_code, 403)
+        at = (await post("/visit", row)).json()["accessed"]
+        self.assertGreater(at, 0)
+        contract = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())
+        results = (await self.client.get(base, params=contract["library_sort"]["query"])).json()
+        self.assertEqual(results["limit"], contract["library_sort"]["limit"])
+        self.assertEqual(results["offset"], 0)
+        (folder / "训练图.csv").touch()
+        (folder / "训练图.txt").touch()
+        (folder / "另一张图.csv").touch()
+        browse = {"ref": expected, **contract["browse_filter"]["query"]}
+        files = (await self.client.get("/api/v1/resources/browse", params=browse)).json()
+        self.assertEqual([item["name"] for item in files["entries"]], ["训练图.csv"])
+        self.assertEqual(results["items"], [{**row, "accessed": at}])
+        self.assertEqual((await self.client.get(base + "?kind=dataset&sort=bad")).status_code, 422)
         self.assertEqual((await post("/remove", {**row, "revision": 2})).status_code, 409)
         self.assertEqual((await post("/remove", row)).status_code, 200)
         self.assertEqual((await self.client.get(page)).status_code, 404)

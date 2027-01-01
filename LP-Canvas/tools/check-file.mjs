@@ -1,4 +1,5 @@
 import { browser } from './chrome.mjs'
+import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
@@ -22,17 +23,30 @@ try {
   assert.equal(await page.locator('.block').count(), 6)
   assert.equal(await page.locator('.topbar .primary').isDisabled(), true)
   assert.ok(await page.evaluate(() => document.querySelector('.brand img').naturalWidth > 0))
+  const selectData = () => page.locator('.block.dataset header strong').first().click()
+  const mp = page.locator('[id="in-data.megapixels"]')
+  await selectData()
+  await page.locator('.inspector').getByRole('button', { name: '按MP设置' }).click()
+  await mp.fill('0.777777')
+  await mp.blur()
   await page.locator('[data-kind=optimizer] .choice-add').click()
   assert.equal(await page.locator('.block').count(), 7)
   await page.waitForTimeout(520)
   await page.reload()
   await page.locator('[data-node=train]').waitFor()
   assert.equal(await page.locator('.block').count(), 7)
+  await selectData()
+  assert.equal(await mp.inputValue(), '0.777777')
   const file = page.waitForEvent('download')
   await page.locator('.flowname').click()
   assert.ok(await page.getByRole('button', { name: '导入原生配置', exact: true }).isDisabled())
   await page.locator('.save').click()
   assert.ok((await file).suggestedFilename().endsWith('.lpflow.json'))
+  const graph = JSON.parse(await readFile(await (await file).path(), 'utf8'))
+  const data = graph.nodes.find((n) => n.kind === 'dataset')
+  assert.equal(data.params['data.megapixels'], 0.777777)
+  assert.ok(!Object.hasOwn(data.params, 'data.resolution'))
+  assert.equal(data.inactive, undefined)
   assert.deepEqual(requests, [])
   assert.deepEqual(errors, [])
   console.log('PASS file:// no server, no network, icon, offline edits, local save and export')

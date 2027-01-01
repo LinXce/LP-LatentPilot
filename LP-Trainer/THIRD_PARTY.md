@@ -1,5 +1,9 @@
 # 第三方组件与来源
 
+## 中文资源排序
+
+[拼音分组表](src/lp_service/pinyin.json)由[本地生成脚本](tools/export_pinyin.mjs)按 Node.js 24.19.0 的 Intl.Collator 拼音顺序生成，使用 ICU 78.3、Unicode 17.0。随包附带 [Unicode 许可声明](licenses/Unicode-3.0.txt)。服务运行时直接读取分组表，无需 Node.js 或联网。
+
 ## OpenMOSS
 
 [Base 固定版本](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base/tree/85975793d8b3d432f1b6e27f352abaa4c2a4c0d3) 和 [SFT 固定版本](https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT/tree/f972bd4b4b9e3852133cc5da954d87bc32cd8fb9) 由 OpenMOSS-Team 提供。参见项目内的 [Apache License 2.0](licenses/MOSS-Image-Apache-2.0.txt)。

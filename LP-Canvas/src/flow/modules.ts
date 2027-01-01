@@ -9,7 +9,7 @@ export type Specs = Record<string, Spec>
 const bundled = offline.capabilities.nodes
 
 export { acceptsField } from './valueLinks.ts'
-import { providers, withValues } from './valueLinks.ts'
+import { providers, providedKeys, withValues } from './valueLinks.ts'
 
 export function parts(w: Workflow, host: Block, specs: Specs = bundled) {
   const spec = specs[host.kind]
@@ -47,7 +47,7 @@ export function inlineParams(w: Workflow, host: Block, specs: Specs = bundled) {
   if (!bound.length && !reused.size && !grouped(w, host)) return host.params
   const result = { ...host.params }
   if (grouped(w, host)) for (const key of groupScope) delete result[key]
-  for (const key of reused.keys()) delete result[key]
+  for (const key of providedKeys(reused)) delete result[key]
   for (const part of bound) for (const key of part.fields) delete result[key]
   return result
 }

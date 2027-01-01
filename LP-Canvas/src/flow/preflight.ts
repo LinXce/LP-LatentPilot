@@ -1,4 +1,8 @@
 import { waitForVisibility } from '../visibility'
+import { dataIssue } from './dataNames'
+import { upstream } from './graph'
+import { fieldsFor } from './fields'
+import { mpKey, mpUpgrade } from './size'
 import { computed, ref, shallowRef, watch } from 'vue'
 import type { Workflow, Issue, Params, Origin } from './types'
 import { api, notify, online, snapshot } from '../client'
@@ -166,12 +170,28 @@ export async function preflight(scope = 'train', target = doc.value.target) {
   check.value = { id: '', scope, state: 'checking' }
   showCheck.value = true
   try {
+    if (scope !== 'model') {
+      const branch = upstream(flow, target)
+      const unsupported = flow.nodes.find(
+        (n) => branch.has(n.id) && mpKey in n.params && fieldsFor(n)[mpKey]?.editorOnly,
+      )
+      if (unsupported) {
+        check.value = {
+          id: '',
+          scope,
+          state: 'failed',
+          error: { message: mpUpgrade, node: unsupported.id, field: mpKey },
+        }
+        return
+      }
+    }
     const { id } = await api<{ id: string }>('/checks', { flow, target, scope })
     while (current === job) {
       if (document.hidden) await waitForVisibility()
       if (current !== job) return
       const data = await api<Check>('/checks/' + id)
       if (current !== job) return
+      if (data.error) data.error.message = dataIssue(data.error.message, data.error.port)
       check.value = data
       if (scope === 'preview' && data.state === 'ready' && data.examples?.length)
         preview.value = { flow, report: data }

@@ -78,6 +78,27 @@ class TrainingTests(unittest.TestCase):
         with self.assertRaises(UserError):
             self.fit(a)
 
+    def test_mp_resumes_an_equivalent_resolution_checkpoint_only(self):
+        original = self.run_case()
+        self.assertEqual(self.fit(original), 0)
+        cfg = config.load(self.path)
+        cfg["resume"]["state"] = str(original.directory / "checkpoints/step_00000002")
+        side = cfg["data"].pop("resolution")
+        # Changing the budget by one pixel must not reuse a checkpoint, even
+        # when an aligned bucket happens to be identical on every input.
+        cfg["data"]["megapixels"] = (side ** 2 + 1) / 1_000_000
+        with self.assertRaisesRegex(UserError, "settings"):
+            prepare(cfg)
+        cfg["data"]["megapixels"] = side ** 2 / 1_000_000
+        resumed = prepare(cfg)
+        for kind in ("latents", "text"):
+            with resumed.stage("cache-" + kind):
+                self.assertEqual(encode(resumed, kind), 0)
+        self.assertEqual(self.fit(resumed), 0)
+        final = "checkpoints/step_00000004/trainable.safetensors"
+        self.assertEqual(sha256(original.directory / final), sha256(resumed.directory / final))
+        self.assertNotIn("resolution", resumed.cfg["data"])
+
     def test_previous_default_checkpoint_resumes_without_token_limit(self):
         cfg = config.load(self.path)
         cfg["data"]["max_tokens"] = 4096

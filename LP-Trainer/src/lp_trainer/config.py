@@ -10,6 +10,7 @@ from . import __version__
 from .components import registry
 from .components.base import Field
 from .components.selection import Selection
+from .data.size import SIZE_FIELDS, inactive_size, mp_pixels
 from .files import UserError, plain_path, validate_name
 
 COMMON_FIELDS = {
@@ -19,27 +20,28 @@ COMMON_FIELDS = {
     "model.cache_dir": Field("", "引擎下载缓存目录，不修改原模型目录", path=True),
     "model.offline": Field(False, "严格离线，禁止自动补齐缺失文件"),
     "model.max_download_gib": Field(0.0, "允许自动补齐的缺件总大小上限，0 不限制", (), 0, 1024),
-    "data.directory": Field("", "同名图像与 UTF-8 字幕目录，也可改用 subsets", path=True),
-    "data.subsets": Field([], "多个数据子集，各自配置目录、字幕、重复数和损失权重"),
-    "data.caption_format": Field("text", "文本、标签、布局或固定提示",
+    "data.directory": Field("", "存放图片和同名 UTF-8 文本标签文件的目录，也可改用 subsets", path=True),
+    "data.subsets": Field([], "按连接顺序列出的数据集，各自设置图片目录、文本标签、重复次数和损失倍率"),
+    "data.caption_format": Field("text", "纯文本、逗号分隔的标签、布局 JSON 或固定提示词",
                                  ("text", "tags", "layout_json", "fixed")),
-    "data.fixed_caption": Field("", "fixed 模式共用的非空提示词，不需要字幕文件"),
-    "data.caption_extension": Field(".txt", "与图片同名的字幕扩展名", (".txt", ".caption", ".json")),
+    "data.fixed_caption": Field("", "fixed 模式共用的非空提示词，无需同名文本标签文件"),
+    "data.caption_extension": Field(".txt", "与图片同名的文本标签文件的扩展名", (".txt", ".caption", ".json")),
     "data.tag_csv": Field("", "将标签转布局或分类排序时使用的本地 CSV，已有布局 JSON 可省略", path=True),
-    "data.prefix": Field("", "文本或标签前缀，包含分隔符"),
-    "data.suffix": Field("", "文本或标签后缀，包含分隔符"),
+    "data.prefix": Field("", "在文本标签开头添加的内容，包含分隔符"),
+    "data.suffix": Field("", "在文本标签末尾追加的内容，包含分隔符"),
     "data.recursive": Field(False, "递归扫描子目录，忽略链接和目录联接"),
     "data.repeats": Field(1, "每轮内每个样本出现次数", (), 1, 1000),
-    "data.weight": Field(1.0, "该数据集的损失倍率", (), 0.0001, 100),
+    "data.weight": Field(1.0, "当前目录中训练样本的损失倍率", (), 0.0001, 100),
     "data.flip": Field(False, "同时训练水平翻转版本，含方向或文字的图片慎用"),
     "data.alpha_mask": Field(False, "使用图像透明度作为损失区域权重"),
-    "data.validation_only": Field(False, "将整个子集留作验证，排除在更新、翻转和校准之外"),
-    "data.validation_split": Field(0., "按图片内容划出验证集的比例，0 关闭，与独立验证子集互斥", (), 0, 1.),
+    "data.validation_only": Field(False, "将当前目录的图片全部留作验证，不参与训练、翻转和校准"),
+    "data.validation_split": Field(0., "按图片内容划出验证集的比例，0 关闭，与独立验证目录互斥", (), 0, 1.),
     "data.validation_seed": Field(42, "验证集划分和验证噪声的固定种子，独立于训练随机序列", (), 0, 2**32 - 1),
     "data.validation_every": Field(100, "每隔多少次更新验证，0 仅在最后一次更新后验证", (), 0, 100000000),
     "data.validation_limit": Field(0, "每次验证固定抽取的最大图片数，0 使用全部不同图片", minimum=0),
-    "data.caption_dropout": Field(0.0, "训练时随机使用空提示的概率", (), 0, 1),
-    "data.resolution": Field(1024, "目标面积的平方根", (), 64, 2048),
+    "data.caption_dropout": Field(0.0, "训练时随机丢弃文本标签、改用空提示的概率", (), 0, 1),
+    "data.resolution": Field(1024, "分辨率模式的参考边长。像素上限为边长的平方，与 MP 二选一", (), 64, 2048),
+    "data.megapixels": Field(1.048576, "MP 模式的像素上限。1 MP 为 100 万像素，最多 6 位小数。与分辨率二选一，实际尺寸根据原图和分桶向下对齐", (), 0.004096, 4.194304),
     "data.buckets": Field(True, "按宽高比选择分桶，关闭时取正方形中心裁切"),
     "data.max_tokens": Field(0, "含聊天模板的 token 上限，0 不限制。设置正整数后超限报错，不截断", minimum=0),
     "training.precision": Field("bf16", "模型计算精度，CPU 测试可用 fp32", ("bf16", "fp32")),
@@ -78,7 +80,7 @@ COMMON_FIELDS = {
     "runtime.device": Field("cuda", "单设备执行", ("cuda", "cpu")),
     "runtime.cache_dir": Field("", "可选跨任务编码缓存，只复用校验通过的相同内容", path=True),
     "runtime.vae_batch_size": Field(1, "VAE 编码时一次最多处理的同尺寸图片数", (), 1, 64),
-    "runtime.text_encoder_batch_size": Field(1, "文本编码时一次最多处理的相同 Token 长度的字幕数", (), 1, 64),
+    "runtime.text_encoder_batch_size": Field(1, "每次编码时最多一起处理多少条 Token 长度相同的文本标签", (), 1, 64),
     "runtime.prefetch_batches": Field(0, "按训练顺序提前读入内存缓存的微批数，0 关闭，不预占 GPU", (), 0, 32),
     "runtime.ram_cache_mib": Field(256, "训练时复用最近读取的图文张量，按主存 MiB 计。0 关闭", minimum=0),
     "sample.prompts": Field([], "采样正向提示列表，空列表关闭采样"),
@@ -132,13 +134,15 @@ class SubsetError(UserError):
 
 def validate_caption(subset, index=0):
     if any("\0" in subset[key] for key in ("fixed_caption", "prefix", "suffix")):
-        raise UserError("字幕输入含非法字符")
+        raise UserError("文本标签含非法字符")
     if (subset["caption_format"] == "fixed") != bool(subset["fixed_caption"].strip()):
-        raise SubsetError(index, "fixed_caption", "fixed 模式须指定非空 fixed_caption，其他模式请移除此项")
+        message = ("固定提示词不能为空，请填写 fixed_caption" if subset["caption_format"] == "fixed"
+                   else "当前文本标签格式不使用固定提示词，请移除 fixed_caption")
+        raise SubsetError(index, "fixed_caption", message)
     if subset["caption_format"] == "layout_json":
         if subset["prefix"] or subset["suffix"] or subset["flip"]:
             field = next(k for k in ("prefix", "suffix", "flip") if subset[k])
-            raise SubsetError(index, field, "布局字幕含空间信息，不支持前后缀和水平翻转")
+            raise SubsetError(index, field, "布局 JSON 含空间信息，不支持文本标签前后缀和水平翻转")
 
 
 def _validate_data(data, base, fields):
@@ -151,7 +155,7 @@ def _validate_data(data, base, fields):
     for index, raw in enumerate(data["subsets"] or [data]):
         if raw is not data:
             if not isinstance(raw, dict) or not raw.get("directory") or raw.keys() - SUBSET_FIELDS:
-                raise UserError(f"data.subsets 子集需要 directory，允许字段 {sorted(SUBSET_FIELDS)}")
+                raise UserError(f"data.subsets 每个数据集都需要 directory，允许字段 {sorted(SUBSET_FIELDS)}")
             for k, v in raw.items():
                 raw[k] = parse_value(f"data.subsets.{k}", fields["data." + k], v)
             if (not raw["directory"].strip() or "\0" in raw["directory"]
@@ -167,9 +171,9 @@ def _validate_data(data, base, fields):
         uses_tags |= subset["caption_format"] in ("tags", "layout_json")
     held = [s.get("validation_only", data["validation_only"]) for s in (data["subsets"] or [data])]
     if all(held):
-        raise UserError("data.validation_only 至少保留一个训练子集")
+        raise UserError("data.validation_only 至少保留一个用于训练的目录")
     if any(held) and data["validation_split"]:
-        raise UserError("data.validation_split 与独立验证子集不能同时使用")
+        raise UserError("data.validation_split 与独立验证目录不能同时使用")
     if data["tag_csv"] and (not uses_tags or not Path(data["tag_csv"]).is_file()):
         raise UserError("标签分类表必须是 layout_json 或 tags 使用的本地 CSV 文件")
     return dirs
@@ -222,7 +226,8 @@ def schema(base_model=None, adapter=None) -> dict:
             "legacy_selectors": ["architecture", "variant"],
             "fields": {k: {**asdict(f), "type": type(f.default).__name__}
                        for k, f in fields.items()},
-            "exclusive": [["resume.state", "resume.weights"], ["output.directory", "output.parent"]],
+            "exclusive": [["resume.state", "resume.weights"], ["output.directory", "output.parent"],
+                          list(SIZE_FIELDS)],
             "requires": {"data.caption_format=fixed": ["data.fixed_caption"]},
             "one_of": [["data.directory", "data.subsets"]],
             "subset_fields": sorted(SUBSET_FIELDS)}
@@ -242,6 +247,8 @@ def parse_value(key, field, value):
         raise UserError(f"{key} 不能大于 {field.maximum}")
     if field.multiple_of is not None and value % field.multiple_of:
         raise UserError(f"{key} 必须是 {field.multiple_of} 的倍数")
+    if key == "data.megapixels":
+        mp_pixels(value)
     return value
 
 
@@ -281,8 +288,12 @@ def parse(raw, base, *, models_only=False, data_only=False, base_model=None, ada
     elif data_only:
         items = {k: v for k, v in items.items()
                  if k.startswith(("components.", "data.", "training.")) or "." not in k}
+    # Defaults apply to the active unit only. Old files keep their exact resolved shape.
+    inactive = inactive_size(items)
     config = {}
     for key, field in fields.items():
+        if key == inactive:
+            continue
         if field.required and key not in items:
             raise UserError(f"缺少 {key}")
         value = parse_value(key, field, items.get(key, field.default))

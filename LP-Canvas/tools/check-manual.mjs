@@ -58,18 +58,35 @@ await withPage(async (page, server) => {
         .first()
         .click()
       assert.equal(await page.getByLabel('重命名节点').inputValue(), spec.title, kind)
-      const lines = await page.locator('.field[id^=field-]').evaluateAll((fields) =>
-        fields.map((row) => {
-          const key = row.id.slice(6)
-          const inp = document.getElementById('in-' + key)
-          return {
-            key,
-            name: row.querySelector('label').textContent.trim(),
-            value: inp?.getAttribute('aria-checked') ?? inp?.value ?? '',
-            choices: inp?.options ? [...inp.options].map((o) => o.value) : [],
-          }
-        }),
-      )
+      const readFields = () =>
+        page.locator('.field[id^=field-]').evaluateAll((fields) =>
+          fields.map((row) => {
+            const key = row.id.slice(6)
+            const inp = document.getElementById('in-' + key)
+            return {
+              key,
+              name: row.querySelector('label').textContent.trim(),
+              value: inp?.getAttribute('aria-checked') ?? inp?.value ?? '',
+              choices: inp?.options ? [...inp.options].map((o) => o.value) : [],
+            }
+          }),
+        )
+      const lines = await readFields()
+      if (['dataset', 'buckets'].includes(kind)) {
+        const mode = page.locator('.inspector .size-mode')
+        assert.equal(
+          lines.some((l) => l.key === 'data.megapixels'),
+          false,
+        )
+        await mode.getByRole('button', { name: '按MP设置' }).click()
+        const other = await readFields()
+        assert.equal(
+          other.some((l) => l.key === 'data.resolution'),
+          false,
+        )
+        lines.push(...other.filter((l) => l.key === 'data.megapixels'))
+        await mode.getByRole('button', { name: '按分辨率设置' }).click()
+      }
       const expected = Object.entries(scoped.fields)
         .filter(
           ([key, f]) =>

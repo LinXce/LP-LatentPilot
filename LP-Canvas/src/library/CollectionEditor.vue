@@ -14,7 +14,8 @@ import {
   type Entry,
 } from './collections'
 import type { PresetKind } from './bindings'
-import { useChoiceList } from './choiceList'
+import { useChoiceFilter, useChoiceList } from './choiceList'
+import GroupFilter from './GroupFilter.vue'
 import Inventory from './Inventory.vue'
 import PresetForm from './PresetForm.vue'
 import Modal from '../ui/Modal.vue'
@@ -24,11 +25,12 @@ const group = defineModel<Collection>({ required: true })
 const index = ref(props.active ?? group.value.primary)
 const removing = ref(false)
 const model = props.kind === 'model'
-const title = model ? '路径组' : '子集'
+const title = model ? '路径组' : '数据集'
 const row = computed(() => group.value.entries[index.value])
 const data = computed(() => cleaned(props.kind, row.value.params))
 const list = ref<HTMLElement>()
-useChoiceList(list, index, () => group.value.entries.length)
+const { query, choices } = useChoiceFilter(() => group.value.entries)
+useChoiceList(list, index, () => choices.value)
 const nickname = ref<HTMLInputElement>()
 function change(patch: Partial<Entry>) {
   group.value = modifyEntry(props.kind, group.value, index.value, patch)
@@ -39,6 +41,7 @@ function select(indexNext: number) {
 function alter(operation: Operation) {
   const result = changeOrder(props.kind, group.value, index.value, operation)
   removing.value = false
+  query.value = ''
   group.value = result.group
   select(result.current)
   if (operation === 'add' || operation === 'copy') void nextTick(() => nickname.value?.select())
@@ -53,7 +56,7 @@ function hint(entry: Entry) {
     <aside v-if="multiple" class="group-index">
       <div class="group-index-head">
         <strong>
-          {{ model ? '模型路径组' : '数据子集' }}
+          {{ model ? '模型路径组' : '数据集列表' }}
           <span>{{ group.entries.length }}</span>
         </strong>
         <button
@@ -67,9 +70,16 @@ function hint(entry: Entry) {
           添加
         </button>
       </div>
+      <GroupFilter
+        v-model="query"
+        :model="model"
+        :count="choices.length"
+        :total="group.entries.length"
+        :hidden-selection="choices.some((r) => r.i === index) ? '' : row.name || '未命名'"
+      />
       <div ref="list" class="group-list" :aria-label="title + '列表'">
         <button
-          v-for="(entry, i) in group.entries"
+          v-for="{ entry, i } in choices"
           :key="i"
           :aria-pressed="i === index"
           :aria-label="'编辑' + title + ' ' + (i + 1)"

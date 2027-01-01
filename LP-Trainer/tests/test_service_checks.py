@@ -87,6 +87,14 @@ class ServiceChecks(unittest.TestCase):
                     self.assertEqual(report["examples"][1]["prompt"], "lake")
                     self.assertTrue(report["examples"][1]["flip"])
                     self.assertNotIn("models", report)
+                    data = report["effective"]["data"]
+                    if case["id"] == "mp_preview":
+                        self.assertEqual(data["megapixels"], 0.005123)
+                        self.assertEqual(report["sources"]["data.megapixels"], "dataset")
+                        self.assertNotIn("resolution", data)
+                    else:
+                        self.assertEqual(data["resolution"], 64)
+                        self.assertNotIn("megapixels", data)
                 elif case["state"] == "failed":
                     with self.assertRaises(Problem):
                         self.compile(flow)
@@ -310,6 +318,68 @@ class ServiceChecks(unittest.TestCase):
         with self.assertRaisesRegex(Problem, "端口类型不匹配"):
             self.compile()
 
+    def test_dataset_names_follow_the_source_processing_boundary(self):
+        from lp_service.catalog import capabilities, catalog
+
+        nodes = capabilities()["nodes"]
+        for source, target, port, title in (
+            ("caption", "subset", "caption", "文本标签"),
+            ("subset", "dataset", "subset", "数据集"),
+            ("dataset", "train", "data", "训练数据"),
+            ("dataset", "preview", "data", "训练数据"),
+            ("dataset", "statistics", "data", "训练数据"),
+        ):
+            output = next(p for p in nodes[source]["outputs"] if p["id"] == port)
+            socket = next(p for p in nodes[target]["inputs"] if p["id"] == port)
+            self.assertEqual((output["label"], socket["label"]), (title, title))
+        self.assertEqual(nodes["caption"]["title"], "文本标签")
+        self.assertEqual(nodes["subset"]["title"], "数据集")
+        self.assertEqual(nodes["dataset"]["title"], "数据集处理")
+        for model, method in REGISTRY.matrix:
+            fields = catalog(model, method)["fields"]
+            for key in ("directory", "caption_format", "fixed_caption", "caption_extension"):
+                self.assertEqual(fields["data." + key]["owner"], "subset")
+            for key in ("resolution", "megapixels", "buckets", "max_tokens"):
+                self.assertEqual(fields["data." + key]["owner"], "dataset")
+
+    def test_mp_config_round_trip_preview_and_single_owner(self):
+        raw = copy.deepcopy(self.raw)
+        raw["data"].pop("resolution")
+        raw["data"]["megapixels"] = 0.065537
+        w = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        inline = self.compile(w)
+        self.assertEqual(inline.sources["data.megapixels"], "dataset")
+        self.assertNotIn("resolution", inline.cfg["data"])
+        self.assertNotIn("resolution", tomllib.loads(inline.native)["data"])
+        self.assertEqual(self.compile(import_native(self.roots, inline.native)).cfg, inline.cfg)
+        params = self.expand(w, "dataset", "buckets")
+        self.assertEqual(self.compile(w).cfg, inline.cfg)
+        self.assertEqual(self.compile(w).sources["data.megapixels"], "buckets")
+        mp = params.pop("data.megapixels")
+        w["nodes"].append(dict(id="size", kind="value", version=1, params={"data.megapixels": mp}))
+        w["edges"].append(dict(source="size", out="value", target="buckets", port="value"))
+        w["nodes"].append(dict(id="see", kind="preview", version=1, params={}))
+        w["edges"].append(dict(source="dataset", target="see", port="data", out="data"))
+        c = self.compile(w)
+        self.assertEqual(c.cfg, inline.cfg)
+        self.assertEqual(c.sources["data.megapixels"], "size")
+        result, _ = inspect_branch(self.roots, compile_branch(self.roots, w, "see", "preview"), "preview")
+        self.assertEqual(result["state"], "ready")
+        self.assertEqual(result["effective"]["data"]["megapixels"], mp)
+        self.assertEqual(result["sources"]["data.megapixels"], "size")
+        self.assertNotIn("data.resolution", result["sources"])
+        params["data.resolution"] = 128
+        with self.assertRaisesRegex(Problem, "只能设置一个"):
+            self.compile(w)
+        raw["data"]["resolution"] = 128
+        with self.assertRaisesRegex(UserError, "只能设置一个"):
+            import_native(self.roots, tomli_w.dumps(raw), self.base)
+        del params["data.resolution"]
+        blocks(w)["size"]["params"] = {"data.resolution": 128}
+        result, _ = inspect_branch(self.roots, compile_branch(self.roots, w, "see", "preview"), "preview")
+        self.assertEqual(result["sources"]["data.resolution"], "size")
+        self.assertNotIn("data.megapixels", result["sources"])
+
     def test_different_subset_expansion_orders_produce_identical_toml(self):
         raw = copy.deepcopy(self.raw)
         raw["data"] = dict(resolution=64, repeats=3, subsets=[
@@ -362,6 +432,12 @@ class ServiceChecks(unittest.TestCase):
         with self.assertRaises(Problem) as error:
             compile_branch(self.roots, w, "see", "preview")
         self.assertEqual(error.exception.info["node"], "words1")
+        self.assertEqual(error.exception.info["field"], "data.fixed_caption")
+        self.assertIn("数据集 2 · 固定提示词不能为空", str(error.exception))
+        # Renaming the UI must not rewrite a user's caption or the native keys.
+        blocks(w)["words1"]["params"]["data.fixed_caption"] = "我写的字幕和数据子集"
+        restored = compile_branch(self.roots, w, "see", "preview")
+        self.assertEqual(restored.cfg["data"]["subsets"][1]["fixed_caption"], "我写的字幕和数据子集")
 
     def test_catalog_round_trips_with_and_without_overrides(self):
         for model, method in REGISTRY.matrix:

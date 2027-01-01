@@ -1,3 +1,5 @@
+import { isSize, mpKey, sizeKey, sizeChange, validMP, type SizeKey } from './size'
+import { branchIndex } from './branches'
 import { updateMode } from './conditional'
 export { enabled } from './conditional'
 import type { Block, Field, Value } from './types'
@@ -26,7 +28,21 @@ export function shortKey(n: Block, key: string) {
     return 'training.max_epochs'
   return key
 }
+export function switchSize(n: Block, next: SizeKey) {
+  // A blur may have just committed a new value before the mode button's click.
+  const live = branchIndex(doc.value).byId.get(n.id)
+  if (!live || sizeKey(live.params) === next) return
+  try {
+    patch(n.id, sizeChange(live, next, fieldsFor(live)))
+  } catch (error) {
+    notify(error)
+  }
+}
 export function setField(n: Block, key: string, value?: Value) {
+  if (isSize(key)) {
+    patch(n.id, sizeChange(n, key, fieldsFor(n), value))
+    return
+  }
   const params = { ...n.params }
   if (n.kind === 'value') {
     const f = fieldsFor(n)[key]
@@ -48,7 +64,8 @@ export function setField(n: Block, key: string, value?: Value) {
     patch(n.id, { ...next, origin: undefined })
   else patch(n.id, next)
 }
-export function parsed(text: string, f: Field): Value | undefined {
+export function parsed(text: string, f: Field, key: string): Value | undefined {
+  if (!text && isSize(key)) throw Error('请填写' + (key === mpKey ? '有效的 MP 值' : '分辨率'))
   if (!text) return undefined
   if (f.type === 'int' || f.type === 'float') {
     const value = Number(text)
@@ -57,6 +74,7 @@ export function parsed(text: string, f: Field): Value | undefined {
     if (f.minimum !== null && value < f.minimum) throw Error('最小值为 ' + f.minimum)
     if (f.maximum !== null && value > f.maximum) throw Error('最大值为 ' + f.maximum)
     if (f.multiple_of && value % f.multiple_of !== 0) throw Error('请输入 ' + f.multiple_of + ' 的倍数')
+    if (key === mpKey && !validMP(value)) throw Error('MP 最多保留 6 位小数')
     return value
   }
   return text
@@ -67,13 +85,14 @@ export function commitField(n: Block, key: string, e: Event) {
   const f = fieldsFor(n)[key]
   try {
     if (input.validity.badInput || input.validity.stepMismatch) throw Error('请输入有效数字')
-    let v = parsed(input.value, f)
+    let v = parsed(input.value, f, key)
     if (f.type === 'list') {
       const lines = input.value.split('\n').filter((s) => s.trim())
       if (key.endsWith('.blocks') && lines.some((line) => !Number.isSafeInteger(Number(line))))
         throw Error('请每行填写一个整数层号')
       v = lines.length ? (key.endsWith('.blocks') ? lines.map(Number) : lines) : undefined
     }
+    if (isSize(key) && v === n.params[key]) return
     setField(n, key, v)
   } catch (err) {
     notify(err)

@@ -110,5 +110,5 @@ test('exclusive holdout choices are checked with split modules and shared fields
     nodes: w.nodes.filter((n) => n.id !== 'subset'),
     edges: w.edges.filter((e) => e.source !== 'subset'),
   }
-  assert.match(hints(invalid, dataset, specs.dataset, fields)[0].message, /保留一个训练子集/)
+  assert.match(hints(invalid, dataset, specs.dataset, fields)[0].message, /保留一个用于训练的目录/)
 })

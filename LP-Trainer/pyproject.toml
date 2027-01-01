@@ -34,6 +34,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "lp_trainer.models" = ["catalog.json", "profiles/*.json"]
+"lp_service" = ["pinyin.json"]
 
 [tool.ruff]
 line-length = 110

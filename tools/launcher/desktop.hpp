@@ -5,6 +5,7 @@
 #define _UNICODE
 #include <windows.h>
 #include <string>
+#include <vector>
 
 struct Launch {
     unsigned short port;
@@ -14,8 +15,8 @@ struct Launch {
 
 // Only fixed messages cross the window boundary. No pointers, filenames or commands.
 enum : UINT {
-    Wake = WM_APP + 1, EditorReady, EditorFailed, OpenMonitor, Saved, Unsaved, SampleReady,
-    TrayEvent, MinimizeToTray, Parked, FrameCommand, CloseCounts, CloseChoice, CloseBlocked
+    Wake = WM_APP + 1, EditorReady, EditorFailed, OpenMonitor, SampleReady = WM_APP + 7,
+    TrayEvent, MinimizeToTray, Parked, FrameCommand, CloseCounts, CloseChoice
 };
 enum : UINT_PTR { Refresh = 1, Suspend, CloseTimeout, Startup };
 enum : int { ReturnButton = 100, RefreshButton, MinButton, MaxButton, CloseButton };
@@ -30,6 +31,10 @@ struct Sample {
     bool received = false, busy = false, running = false, closing = false, replaced = false;
     unsigned active = 0, queued = 0;
     bool paused = false;
+    // Populated only by the dedicated close worker, never by tray polling.
+    bool stopped = false;
+    std::vector<std::wstring> ids;
+    std::wstring names, problem;
     double percent = 0;
     std::wstring name, model, stage, queue, step, epoch, speed, loss, eta, percentText, time;
 };
@@ -53,20 +58,19 @@ namespace frame {
 }
 
 namespace summary {
-    bool request(HWND window, const Launch& launch, bool countsOnly = false);
+    bool request(HWND window, const Launch& launch, bool countsOnly = false, const Sample* confirmed = nullptr);
     bool take(Sample& sample, bool countsOnly = false);
     void discard(bool countsOnly = false);
 }
 
 namespace windowClose {
     bool pending();
+    bool stopping();
     void begin(HWND window, const Launch& launch);
     void checked(HWND window, bool editorReady);
     void timeout(HWND window, bool editorReady);
     void handleReply(HWND window, std::wstring_view message);
     void answer(HWND window, WPARAM id, LPARAM choice, bool editorReady);
-    void saved(HWND window, bool success);
-    void blocked(HWND window);
     void cancelPrompt(HWND window);
 }
 

@@ -10,23 +10,14 @@ from PIL import Image, ImageOps
 from ..components import registry
 from ..files import UserError, fingerprint, sha256
 from .layout import load_tags, tags_prompt, to_layout
+from .size import pixel_bucket, pixel_limit
 
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
 
 def bucket(width: int, height: int, resolution: int, buckets: bool, *, stride: int):
-    # Crop inward to a multiple of the VAE's effective stride. Never upscale.
-    if min(width, height) < stride:
-        raise UserError(f"图像过小 {width}×{height}")
-    if not buckets:
-        side = min(width, height, resolution) // stride * stride
-        return side, side
-    scale = min(1.0, resolution / math.sqrt(width * height))
-    w = max(stride, int(width * scale) // stride * stride)
-    h = max(stride, int(height * scale) // stride * stride)
-    if w * h > resolution**2 or max(w, h) > 4 * resolution:
-        raise UserError(f"图像宽高比过大 {width}×{height}")
-    return w, h
+    """Reference-side API for callers of the original image helper."""
+    return pixel_bucket(width, height, pixels=resolution ** 2, buckets=buckets, stride=stride)
 
 
 def crop_box(width, height, w, h):
@@ -68,7 +59,7 @@ def _pairs(subset):
         raise UserError(f"数据集内没有可用图片 {directory}")
     for key, path in sorted(images.items()):
         if not fixed and key not in captions:
-            raise UserError(f"图片缺少同名 {extension} 字幕 {path}")
+            raise UserError(f"图片缺少同名 {extension} 文本标签文件 {path}")
         yield path, captions.get(key)
 
 
@@ -102,10 +93,10 @@ def _prompt(subset, file, tags, content):
     try:
         text = content.decode("utf-8-sig") if file else subset["fixed_caption"]
     except UnicodeDecodeError as exc:
-        raise UserError(f"字幕需要使用 UTF-8 编码 {file}") from exc
+        raise UserError(f"文本标签文件需要使用 UTF-8 编码 {file}") from exc
     text = text.strip()
     if not text or "\0" in text:
-        raise UserError(f"字幕为空或含非法字符 {file}")
+        raise UserError(f"文本标签为空或含非法字符 {file}")
     if mode == "layout_json":
         if text.startswith("{"):
             try:
@@ -146,6 +137,7 @@ def scan(data, *, stride=None, check=None):
     if stride is None:
         stride = registry.REGISTRY.default.stride
     tags = load_tags(Path(data["tag_csv"])) if data["tag_csv"] else None
+    pixels = pixel_limit(data)
     samples, seen = [], set()
     for subset in _subsets(data):
         root = Path(subset["directory"])
@@ -153,12 +145,12 @@ def scan(data, *, stride=None, check=None):
             if check and len(seen) % 16 == 0:
                 check()
             if image in seen:
-                raise UserError(f"重叠子集重复收录图片 {image}")
+                raise UserError(f"多个目录重复收录图片 {image}")
             seen.add(image)
             content = b""
             if caption:
                 if caption.stat().st_size > 2**20:
-                    raise UserError(f"字幕文件超过 1 MiB {caption}")
+                    raise UserError(f"文本标签文件超过 1 MiB {caption}")
                 content = caption.read_bytes()
             prompt = _prompt(subset, caption, tags, content)
             try:
@@ -168,7 +160,7 @@ def scan(data, *, stride=None, check=None):
                         raise UserError(f"数据集不支持动画 {image}")
                     im = ImageOps.exif_transpose(src)
                     size = im.size
-                    w, h = bucket(*size, data["resolution"], data["buckets"], stride=stride)
+                    w, h = pixel_bucket(*size, pixels=pixels, buckets=data["buckets"], stride=stride)
                     crop = crop_box(*size, w, h)
                     if subset["alpha_mask"]:
                         if ("A" not in im.getbands() and "transparency" not in im.info
@@ -250,7 +242,7 @@ def check_data(data, manifest):
     current = [(image, caption) for subset in _subsets(data) for image, caption in _pairs(subset)]
     expected = [s for s in manifest["samples"] if not s["flip"]]
     if len(current) != len(expected):
-        raise UserError("准备后图片或字幕列表发生变化")
+        raise UserError("准备后图片或文本标签列表发生变化")
     if data["tag_csv"] and sha256(Path(data["tag_csv"])) != manifest["tag_csv"]:
         raise UserError("标签分类表已变化")
     for pair, s in zip(current, expected, strict=True):
@@ -258,7 +250,7 @@ def check_data(data, manifest):
             if file is None and not s[kind]:
                 continue
             if file != Path(s["directory"]) / s[kind]:
-                raise UserError("准备后图片或字幕列表发生变化")
+                raise UserError("准备后图片或文本标签列表发生变化")
             if sha256(file) != s[kind + "_hash"]:
                 raise UserError(f"准备后输入内容发生变化 {file}")
 

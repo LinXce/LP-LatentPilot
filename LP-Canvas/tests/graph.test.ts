@@ -18,8 +18,8 @@ test('catalog and native selection cover all eight supported pairs', () => {
   for (const pair of offline.capabilities.components.compatibility) {
     const catalog = offline.catalogs[pair.base_model + '/' + pair.adapter]
     const expected = pair.base_model.startsWith('moss_image_')
-      ? { lora: 132, lokr: 121 }
-      : { lora: 127, lokr: 118 }
+      ? { lora: 133, lokr: 122 }
+      : { lora: 128, lokr: 119 }
     assert.equal(
       Object.keys(catalog.fields).length,
       pair.adapter === 'lora' ? expected.lora : expected.lokr,

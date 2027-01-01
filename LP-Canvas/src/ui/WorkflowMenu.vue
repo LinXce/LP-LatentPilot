@@ -9,6 +9,8 @@ import { canRedo, canUndo, doc, edit, replace, save, undo } from '../flow/editor
 import { blank, readWorkflow } from '../flow/graph'
 import { importDialog } from '../flow/preflight'
 import WorkflowPicker from './WorkflowPicker.vue'
+import { ListChecks } from '@lucide/vue'
+import { prepareOpen } from './setup'
 import { dismissOutside } from './menuDismiss'
 
 const root = ref<HTMLElement>()
@@ -104,6 +106,10 @@ function keydown(e: KeyboardEvent) {
             工作流名称
             <input ref="nameField" :value="doc.name" @change="rename" @keydown.enter="close" />
           </label>
+          <button class="narrow-prepare" @click="prepareOpen = true">
+            <ListChecks />
+            训练准备
+          </button>
           <button @click="replace(blank())">
             <FilePlus2 />
             空白工作流
@@ -215,6 +221,14 @@ function keydown(e: KeyboardEvent) {
   margin-left: auto;
   font-size: 12px;
   color: var(--muted);
+}
+.file-actions .narrow-prepare {
+  display: none;
+}
+@media (max-width: 580px) {
+  .file-actions .narrow-prepare {
+    display: flex;
+  }
 }
 .file-actions .small-action {
   display: none;

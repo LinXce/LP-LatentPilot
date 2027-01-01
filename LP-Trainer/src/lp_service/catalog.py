@@ -15,8 +15,8 @@ NAMES = {
     "new_lora": "新建 LoRA",
     "layer_group": "分层训练策略",
     "value": "参数值",
-    "subset": "数据子集",
-    "dataset": "数据集",
+    "subset": "数据集",
+    "dataset": "数据集处理",
     "optimizer": "优化器与学习率",
     "runtime": "运行资源",
     "output": "保存与输出",
@@ -38,8 +38,8 @@ OUTPUTS = {
     "new_lora": ("adapted", "训练模型"),
     "layer_group": ("group", "分组"),
     "value": ("value", "参数值"),
-    "subset": ("subset", "子集"),
-    "dataset": ("data", "数据集"),
+    "subset": ("subset", NAMES["subset"]),
+    "dataset": ("data", "训练数据"),
     "optimizer": ("optimizer", "更新策略"),
     "runtime": ("runtime", "资源"),
     "output": ("output", "保存策略"),
@@ -119,10 +119,10 @@ def nodes():
         result[key]["outputs"] = [socket(*spec)]
     for kind in ("new_lora", "adapter"):
         result[kind]["inputs"] = [socket("base", "底模")]
-    result["dataset"]["inputs"] = [socket("subset", "数据子集", many=True)]
+    result["dataset"]["inputs"] = [socket("subset", NAMES["subset"], many=True)]
     result["train"]["inputs"] = [
         socket("adapted", "训练模型"),
-        socket("data", "训练数据"),
+        socket(*OUTPUTS["dataset"]),
         socket("output", "保存策略"),
         socket("optimizer", "更新策略", optional=True),
         socket("runtime", "运行资源", optional=True),
@@ -132,8 +132,8 @@ def nodes():
     for key, spec in OBSERVERS.items():
         result[key]["inputs"] = [socket(*spec)]
         result["train"]["outputs"].append(socket(*spec))
-    result["preview"]["inputs"] = [socket("data", "数据集")]
-    result["statistics"]["inputs"] = [socket("data", "数据集"), socket("base", "底模", optional=True),
+    result["preview"]["inputs"] = [socket(*OUTPUTS["dataset"])]
+    result["statistics"]["inputs"] = [socket(*OUTPUTS["dataset"]), socket("base", "底模", optional=True),
                                        socket("batch", "批次", optional=True)]
     result["comparison"]["inputs"] = [socket("metrics", "训练任务", many=True)]
     result["plan_preview"]["inputs"] = [socket("metrics", "训练任务")]
@@ -191,6 +191,8 @@ def capabilities():
             "kernel_node",
             "library",
             "library_sets",
+            "library_sort",
+            "browse_filter",
             "monitor",
         ],
         limits={"nodes": 1000, "edges": 4000},
@@ -217,7 +219,7 @@ def shareable(key, field):
 def _catalog(base_model, adapter):
     meta = schema(base_model, adapter)
     if set(meta["subset_fields"]) != SUBSET:
-        raise ValueError("数据子集契约与引擎不符")
+        raise ValueError("数据集节点的字段与引擎不符")
     for key, f in meta["fields"].items():
         f["owner"] = owner(key, adapter)
     assigned = set()

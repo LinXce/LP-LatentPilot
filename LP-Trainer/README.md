@@ -1,6 +1,6 @@
 # LP-Trainer
 
-**LP-Trainer 0.4.0.dev14** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
+**LP-Trainer 0.4.0.dev17** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
 
 [版本说明](CHANGELOG.md) · [MOSS](docs/05-MOSS训练指南.md) · [Anima](docs/17-Anima.md) · [Krea 2](docs/18-Krea2.md) · [选择底模](docs/06-底模组件.md) · [微调算法与保存点](docs/07-微调算法与保存点.md) · [LoKr 训练](docs/08-LoKr训练.md) · [诊断与故障恢复](docs/09-诊断与故障恢复.md) · [融合算子实测](experiments/0.4.0-dev9融合算子实测.md) · [多底模与显存验证](experiments/0.4.0-dev8多底模与显存验证.md) · [MOSS 早期加速验证](experiments/0.3.1-dev1训练加速验证.md) · [0.3.0 开发与复查](experiments/0.3.0独立画布联调与复查.md) · [MOSS 实测](experiments/MOSS训练与采样验证.md) · [配置字段](schema.json) · [支持范围](docs/01-项目范围.md)
 
@@ -8,7 +8,7 @@
 
 ## 使用独立画布
 
-配套 LP-Canvas 0.2.0-dev.16 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序编排的数据子集和命名工作流保存在服务的 `--home` 下。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
+配套 LP-Canvas 0.2.0-dev.22 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和命名工作流保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
 
 Windows 总项目安装环境、构建画布后可双击 `LP-Training-Suite.exe`，在独立窗口打开桌面画布。默认服务目录为当前用户的 `.lp-trainer`。`--monitor` 直接打开原生轻量监视，`--no-open` 仅启动服务。`--gpu-ui` 允许编辑器使用硬件加速，与引擎训练设备和显存策略无关。下面的独立 CLI 示例通过 `--open` 明确要求打开浏览器，且指定了不同的服务目录。如需用 EXE 连接该实例，请传入同一目录的绝对路径和相同端口。
 
@@ -18,7 +18,9 @@ uv pip check --python .venv/Scripts/python.exe
 .\.venv\Scripts\lp-trainer.exe serve --canvas "..\LP-Canvas\dist" --home ".\local\canvas" --open
 ```
 
-只监听本机 `127.0.0.1:7357`。点击「引擎已连接」登记本机目录，再在底模、子集和保存节点选择相应资源。模板和配置文件不会自行授予目录访问权限。检查不会下载文件，缺件时仅在确认计划后补齐。关闭桌面窗口或浏览器不会终止训练。需要停止时可用队列的「正常停止」，或在连接设置中选择「退出服务」。退出前请等待已提交任务核验结束。
+「数据集处理」可选分辨率或 MP。原生 TOML 在 `[data]` 中填写 `resolution = 1024` 或 `megapixels = 1.0`，二选一。后者直接使用 100 万像素上限，见[尺寸与分桶](docs/05-MOSS训练指南.md#size-mode)。
+
+只监听本机 `127.0.0.1:7357`。点击「引擎已连接」登记本机目录，再在「底模组件」「数据集」和「保存与输出」节点选择相应资源。模板和配置文件不会自行授予目录访问权限。检查不会下载文件，缺件时仅在确认计划后补齐。桌面版最小化到托盘可继续训练。关闭桌面窗口会请求退出本机服务，有任务时先确认，详见[桌面退出说明](../LP-Canvas/docs/用户节点手册.md#desktop-exit)。只停止一项可用队列的「正常停止」。浏览器版关闭标签页会保留服务，可在连接设置中选择「退出服务」。
 
 [独立安装、目录和升级](docs/14-独立安装与验收.md) · [架构](docs/10-双项目架构.md) · [画布节点](docs/11-训练画布与节点.md) · [服务协议](docs/12-本地服务与任务协议.md) · [三轮复查](docs/13-双项目开发与验收.md)
 
@@ -38,7 +40,7 @@ adapter = "lora"
 
 [原生配置和验证方法](docs/15-精细化训练与验证.md) · [六步联调示例](examples/config.precision.toml) · [16 GB 实机记录](experiments/0.4.0-dev6精细化训练验证.md)
 
-保留现有基础配置即可沿用原行为。需要按投影控制训练时，可指定 `lora.groups`、`lora.down_init` 和 `training.optimizer`。批次按 `training.batch_size`、梯度累积及可选的图文预算编排。设置 `data.validation_split` 或为数据子集指定 `validation_only = true` 后，会把验证图片排除在训练与通道校准之外。设置 `training.gradient_every` 可按步记录分层信息。
+保留现有基础配置即可沿用原行为。需要按投影控制训练时，可指定 `lora.groups`、`lora.down_init` 和 `training.optimizer`。批次按 `training.batch_size`、梯度累积及可选的图文预算编排。设置 `data.validation_split` 或为单独的数据集指定 `validation_only = true` 后，会把验证图片排除在训练与通道校准之外。设置 `training.gradient_every` 可按步记录分层信息。
 
 ## 开始一次训练
 
@@ -53,7 +55,7 @@ adapter = "lora"
 | 已有独立的 DiT、Qwen3.5、Flux2 VAE | [SFT 分件与严格离线](examples/config.comfy.toml) |
 | 分组 LoRA、去均值 SVD、Muon、验证集与梯度监控 | [六步示例](examples/config.precision.toml) |
 | Kronecker 分解微调 | [LoKr 配置](examples/config.lokr.toml) |
-| 多目录、重复次数、固定字幕、EMA | [混合数据集](examples/config.subsets.toml) |
+| 多目录、重复次数、固定提示词、EMA | [混合数据集](examples/config.subsets.toml) |
 | 暂时没有数据集，先检查或安装模型 | [独立模型配置](examples/model.sft.toml) |
 
 ```powershell
@@ -78,7 +80,7 @@ $trainer = ".\.venv\Scripts\lp-trainer.exe"
 & $trainer check --config .\run.local.toml
 ```
 
-字幕和采样提示词默认保留完整长度。省略 `[data]` 中的 `max_tokens` 或设为 `0` 都不限制 token 数。需要主动限制显存开销时可填正整数，长度统计包含聊天模板，超出时会提示并停止。详见[训练指南](docs/05-MOSS训练指南.md)。
+文本标签和采样提示词默认保留完整长度。省略 `[data]` 中的 `max_tokens` 或设为 `0` 都不限制 token 数。需要主动限制显存开销时可填正整数，长度统计包含聊天模板，超出时会提示并停止。详见[训练指南](docs/05-MOSS训练指南.md)。
 
 ## 在哪里看结果
 

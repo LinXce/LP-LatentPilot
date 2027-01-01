@@ -98,20 +98,56 @@ await withPage(async (page, server) => {
       resolve(samples, ['morning.png', 'sunset.png', 'twilight.png'][i]),
       Buffer.from(data, 'base64'),
     )
+  const query = page.getByLabel('搜索节点', { exact: true })
+  for (const [term, kinds] of [
+    ['图文对', ['subset']],
+    ['数据子集', ['subset']],
+    ['字幕处理', ['caption']],
+    ['数据集处理', ['dataset']],
+    ['MP', ['dataset', 'buckets']],
+  ]) {
+    await query.fill(term)
+    assert.deepEqual(
+      await page.locator('.library .entry').evaluateAll((rows) => rows.map((row) => row.dataset.kind)),
+      kinds,
+    )
+  }
+  await query.fill('')
   await template('数据处理与预览')
+  for (const [kind, title] of [
+    ['subset', '数据集'],
+    ['dataset', '数据集处理'],
+    ['caption', '文本标签'],
+  ])
+    assert.equal(await page.locator('.block.' + kind + ' header strong').innerText(), title)
+  assert.equal(await field('data.resolution').count(), 0)
   await field('data.directory').click()
   await page.locator('.path-list button').filter({ hasText: 'preview-samples' }).click()
   await click('选用当前目录')
   await select('buckets')
+  assert.match(await page.locator('.inspector .mp-limit').innerText(), /1\.05 MP/)
   await fill('data.resolution', '128')
+  for (const kind of ['dataset', 'buckets'])
+    assert.match(await page.locator('.block.' + kind).innerText(), /0\.016 MP/)
   await select('caption')
+  await click('标签文件扩展名 参数详情')
+  assert.match(await page.locator('.detail').innerText(), /data\.caption_extension/)
+  await click('文本标签后缀 参数详情')
+  assert.match(await page.locator('.detail').innerText(), /data\.suffix/)
+  const filter = page.getByPlaceholder('搜索参数 / 原生字段')
+  await filter.fill('字幕格式')
+  await field('data.caption_format').waitFor()
+  await filter.fill('')
   await field('data.caption_format').selectOption('fixed')
   await page.locator('.topbar .primary').click()
   await page.locator('.check-tag.failed').waitFor()
   await page.locator('.check .outline').first().click()
   await fill('data.fixed_caption', 'pixel art, lake and mountain')
   await check()
+  assert.match(await page.locator('.preview-overview').innerText(), /1 个数据集/)
+  assert.match(await page.locator('.preview-overview').innerText(), /1 条不同的文本标签/)
   const cards = page.locator('.preview-grid figure')
+  assert.match(await cards.first().innerText(), /128 × 112 · 0\.014 MP/)
   assert.equal(await cards.count(), 6)
   await page.waitForFunction(() =>
     [...document.querySelectorAll('.preview-grid img')].every((i) => i.naturalWidth > 0),

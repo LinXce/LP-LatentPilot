@@ -29,7 +29,7 @@ const internal: Record<string, string> = {
   architecture: '旧版架构',
   variant: '旧版变体',
   'lora.groups': '分层训练策略列表（仅 LoRA）',
-  'data.subsets': '有序子集列表',
+  'data.subsets': '数据集列表（有序）',
   'output.directory': '本次运行目录',
 }
 const visible = (key: string) => !Object.hasOwn(internal, key)
@@ -252,17 +252,7 @@ function nodeInfo(kind: string) {
     result.push(
       table(
         ['输入端口', '组件', '可设置的参数'],
-        groups.map((p) => [
-          p.label,
-          nodeLink(p.id),
-          nodes[p.id]
-            .module!.fields.map(
-              (k) =>
-                label(k) +
-                (k === 'data.caption_extension' ? '（文件）' : k === 'data.suffix' ? '（内容）' : ''),
-            )
-            .join('、'),
-        ]),
+        groups.map((p) => [p.label, nodeLink(p.id), nodes[p.id].module!.fields.map(label).join('、')]),
       ),
     )
   }

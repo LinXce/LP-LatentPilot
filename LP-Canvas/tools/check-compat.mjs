@@ -23,12 +23,40 @@ await withPage(async (page, server) => {
   await page.keyboard.press('Escape')
   const caps = await api('/capabilities')
   // A desktop may reuse a pre-upgrade service for an active training.
-  const single = { ...caps, features: caps.features.filter((f) => f !== 'library_sets') }
+  const single = {
+    ...structuredClone(caps),
+    features: caps.features.filter((f) => !['library_sets', 'library_sort', 'browse_filter'].includes(f)),
+  }
+  single.nodes.subset.title = '数据子集'
+  single.nodes.subset.outputs[0].label = '子集'
+  single.nodes.dataset.title = '数据集'
+  single.nodes.dataset.inputs.find((pin) => pin.id === 'subset').label = '数据子集'
+  single.nodes.dataset.outputs[0].label = '数据集'
+  single.nodes.caption.title = '字幕处理'
+  single.nodes.caption.outputs[0].label = '字幕'
+  single.nodes.subset.inputs.find((pin) => pin.id === 'caption').label = '字幕'
   const path = '**/api/v1/capabilities'
   await page.route(path, (r) => r.fulfill({ json: single }))
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.reload()
   await page.locator('.connection i.lit').waitFor()
+  for (const [kind, title] of [
+    ['subset', '数据集'],
+    ['dataset', '数据集处理'],
+    ['caption', '文本标签'],
+  ])
+    assert.equal(
+      await page.locator('.library .entry[data-kind="' + kind + '"] .choice-name').innerText(),
+      title,
+    )
+  assert.equal(
+    await page.locator('.block.subset .pin.out[data-pin="subset"]').first().getAttribute('title'),
+    '数据集 输出',
+  )
+  assert.equal(
+    await page.locator('.block.dataset .pin.out[data-pin="data"]').first().getAttribute('title'),
+    '训练数据 输出',
+  )
   const width = () => page.locator('.nav-rail').evaluate((e) => e.getBoundingClientRect().width)
   const wide = await width()
   const toggler = button('折叠侧边栏')
@@ -46,6 +74,8 @@ await withPage(async (page, server) => {
   )
   await button('模型管理').click()
   await page.getByText(/当前服务仅支持单组/).waitFor()
+  await page.getByText('此服务仅按最近更新排列').waitFor()
+  assert.equal(await button('按访问时间排序').count(), 0)
   await button('新建模型').click()
   await page.locator('.entry-form .model-bindings').waitFor()
   assert.equal(await button('添加路径组').count(), 0)
@@ -54,7 +84,10 @@ await withPage(async (page, server) => {
   await button('数据集管理').click()
   await button('新建数据集').click()
   await page.locator('.entry-form').waitFor()
-  assert.equal(await button('添加子集').count(), 0)
+  assert.equal(
+    await page.locator('.entry-form').getByRole('button', { name: '添加数据集', exact: true }).count(),
+    0,
+  )
   await page.keyboard.press('Escape')
   await page.locator('.entry-form').waitFor({ state: 'detached' })
   await button('训练画布').click()

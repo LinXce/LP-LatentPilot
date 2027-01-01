@@ -379,38 +379,90 @@ function familyTemplate(base: 'anima' | 'krea2') {
 
 export const templates: {
   title: string
+  summary: string
   create: () => Workflow
   requires?: string
   profiles?: string[]
 }[] = [
-  { title: 'MOSS 单任务', create: example },
+  { title: 'MOSS 单任务', summary: '从六个已连好的节点开始，适合首次训练 MOSS LoRA。', create: example },
   {
     title: animaTitle,
+    summary: '使用 Anima Base 的层与投影设置，按需调节 LoRA 训练范围。',
     create: () => familyTemplate('anima'),
     requires: 'model_projections',
     profiles: ['anima/lora'],
   },
   {
     title: kreaTitle,
+    summary: '使用 Krea 2 RAW，本地选取模型后核对显存与精度设置。',
     create: () => familyTemplate('krea2'),
     requires: 'model_projections',
     profiles: ['krea2/lora'],
   },
-  { title: 'MOSS 16 GB · 1024', create: preset },
-  { title: speedTitle, create: () => preset(true) },
+  {
+    title: 'MOSS 16 GB · 1024',
+    summary: '面向 16 GB 显存的 MOSS 配置，按 1024 分辨率起步。',
+    create: preset,
+  },
+  {
+    title: speedTitle,
+    summary: '在同一数据集上测试 INT8 配置，比较训练速度和占用。',
+    create: () => preset(true),
+  },
   {
     title: 'LoRA 与 LoKr 对照',
+    summary: '两个训练分支共用数据，分别提交 LoRA 与 LoKr 后比较。',
     create: compareTemplate,
     profiles: ['moss_image_base/lora', 'moss_image_base/lokr'],
   },
-  { title: '从已有保存点继续', create: continueTemplate },
-  { title: 'MOSS 分件训练', create: componentTemplate, requires: 'modules' },
-  { title: '数据处理与预览', create: previewTemplate, requires: 'preview', profiles: [] },
-  { title: 'MOSS 损失与时间步', create: strategyTemplate, requires: 'modules' },
-  { title: '新建 LoRA · 分层训练', create: newLoRA, requires: 'lora_design' },
-  { title: '分组 LoRA · ATTN 与 FFN', create: groupedLoRA, requires: 'layer_groups' },
-  { title: '批次规划 · Token 预算', create: budgetTemplate, requires: 'batch_planning' },
-  { title: '实验对比 · Rank 与验证集', create: experimentTemplate, requires: 'experiments' },
+  {
+    title: '从已有保存点继续',
+    summary: '接入完整保存点，保留优化器与训练进度。只持有权重时请用权重初始化。',
+    create: continueTemplate,
+  },
+  {
+    title: 'MOSS 分件训练',
+    summary: '分别指定 DiT、文本编码器、分词器和 VAE，适合模型分散在多个位置的情况。',
+    create: componentTemplate,
+    requires: 'modules',
+  },
+  {
+    title: '数据处理与预览',
+    summary: '先看图片裁剪、增强、分桶和文本标签效果。此模板只预览数据。',
+    create: previewTemplate,
+    requires: 'preview',
+    profiles: [],
+  },
+  {
+    title: 'MOSS 损失与时间步',
+    summary: '独立调节损失、时间步等训练策略，适合比较不同训练配置。',
+    create: strategyTemplate,
+    requires: 'modules',
+  },
+  {
+    title: '新建 LoRA · 分层训练',
+    summary: '设置秩、初始化方式和参与训练的层，控制微调范围。',
+    create: newLoRA,
+    requires: 'lora_design',
+  },
+  {
+    title: '分组 LoRA · ATTN 与 FFN',
+    summary: '分别设置注意力与前馈网络的秩和学习率。',
+    create: groupedLoRA,
+    requires: 'layer_groups',
+  },
+  {
+    title: '批次规划 · Token 预算',
+    summary: '根据分辨率和 Token 预算安排每批图片数，并预览训练计划。',
+    create: budgetTemplate,
+    requires: 'batch_planning',
+  },
+  {
+    title: '实验对比 · Rank 与验证集',
+    summary: '共用验证数据和底模，分两次训练比较不同秩下的表现。',
+    create: experimentTemplate,
+    requires: 'experiments',
+  },
 ]
 export function availableTemplates(features: string[], catalogs?: Record<string, unknown>) {
   return templates.filter(

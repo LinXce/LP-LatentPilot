@@ -6,15 +6,12 @@ import {
   Workflow,
   Plus,
   RefreshCw,
-  Search,
   Save,
   FolderInput,
   Download,
   Copy,
   Pencil,
   Trash2,
-  ChevronLeft,
-  ChevronRight,
   FileUp,
   ArrowUpRight,
 } from '@lucide/vue'
@@ -35,10 +32,11 @@ import {
   opened,
   type Kind,
   titles,
-  details,
   dateLabel,
   useRecords,
+  canOrder,
 } from './state'
+import ShelfIndex from './ShelfIndex.vue'
 import { useTargets } from './targets'
 import { useActions } from './actions'
 import EntryForm from './EntryForm.vue'
@@ -57,6 +55,8 @@ const kind = ref<Kind>(opened.value?.kind ?? 'model')
 const inline = !!opened.value?.page
 const {
   query,
+  order,
+  sortBy,
   offset,
   total,
   limit,
@@ -85,8 +85,7 @@ if (inline) {
   })
 }
 const file = ref<HTMLInputElement>(),
-  side = ref<HTMLElement>(),
-  index = ref<HTMLElement>()
+  side = ref<HTMLElement>()
 const notice = ref('')
 const choiceIndex = ref(0)
 watch(
@@ -116,16 +115,19 @@ const different = computed(() => {
   return next !== (host.value.params[modelKey] ?? 'moss_image_base') ? display(next) : ''
 })
 const title = computed(() => titles[kind.value])
+const shownAccess = computed(
+  () => list.value.find((item) => item.id === row.value?.id)?.accessed ?? row.value?.accessed,
+)
 const action = computed(() =>
   !host.value
     ? '添加到画布'
     : append.value
-      ? '添加子集'
+      ? '添加数据集'
       : kind.value === 'model'
         ? '填入模型路径'
         : directoryOnly.value
           ? '填入数据目录'
-          : '应用子集设置',
+          : '应用数据集设置',
 )
 const canCapture = computed(() => host.value && (!append.value || supportsSets.value) && !workflow.value)
 function close() {
@@ -141,12 +143,8 @@ watch([kind, query, active], () => {
 })
 watch(
   row,
-  (item) => {
+  () => {
     if (side.value) side.value.scrollTop = 0
-    if (item)
-      index.value
-        ?.querySelector('[aria-current="true"]')
-        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   },
   { flush: 'post' },
 )
@@ -184,12 +182,12 @@ async function remove() {
           @click="create(true)"
           :title="
             append
-              ? '读取目标数据集已连接的所有子集'
-              : '读取下方选中的' + (kind === 'model' ? '底模' : '子集') + '节点'
+              ? '读取已连接到「数据集处理」的所有数据集'
+              : '读取下方选中的' + (kind === 'model' ? '底模' : '数据集') + '节点'
           "
         >
           <Save />
-          {{ append ? '保存所连子集' : '从节点保存' }}
+          {{ append ? '保存所连数据集' : '从节点保存' }}
         </button>
         <button class="primary" @click="create()">
           <Plus />
@@ -220,62 +218,21 @@ async function remove() {
         </button>
       </div>
       <template v-else>
-        <div class="shelf-index">
-          <div class="shelf-filter">
-            <label>
-              <Search />
-              <input
-                v-model="query"
-                maxlength="120"
-                type="search"
-                :placeholder="!workflow && supportsSets ? '搜索名称、组名、备注' : '搜索' + title + '名称'"
-                :aria-label="'搜索' + title"
-              />
-            </label>
-            <button
-              title="刷新资源库"
-              aria-label="刷新资源库"
-              :disabled="loading"
-              @click="load(offset, active, true)"
-            >
-              <RefreshCw />
-            </button>
-          </div>
-          <div ref="index" class="shelf-list" :key="query + kind + offset" :aria-label="title + '列表'">
-            <button
-              v-for="item in list"
-              :key="item.id"
-              :aria-current="item.id === active"
-              :title="item.name"
-              :disabled="loading && !active"
-              @click="select(item.id)"
-            >
-              <component :is="tabs.find((t) => t.id === kind)?.icon" />
-              <span>
-                <strong>{{ item.name }}</strong>
-                <small>{{ details(item) }}</small>
-              </span>
-            </button>
-            <p v-if="!list.length && !loading">{{ query ? '未找到匹配的名称' : '还没有保存的' + title }}</p>
-          </div>
-          <div class="shelf-pager">
-            <span v-if="total <= limit">共 {{ total }} 项</span>
-            <span v-else>{{ offset + 1 }} – {{ Math.min(total, offset + limit) }} / {{ total }}</span>
-            <template v-if="total > limit">
-              <div class="grow" />
-              <button :disabled="!offset || loading" aria-label="上一页" @click="load(offset - limit)">
-                <ChevronLeft />
-              </button>
-              <button
-                :disabled="offset + limit >= total || loading"
-                aria-label="下一页"
-                @click="load(offset + limit)"
-              >
-                <ChevronRight />
-              </button>
-            </template>
-          </div>
-        </div>
+        <ShelfIndex
+          v-model="query"
+          :kind="kind"
+          :order="order"
+          :items="list"
+          :active="active"
+          :offset="offset"
+          :total="total"
+          :limit="limit"
+          :loading="loading"
+          @sort="sortBy"
+          @select="select($event, true)"
+          @page="load"
+          @refresh="load(offset, active, true)"
+        />
         <div ref="side" class="shelf-detail" :aria-busy="loading">
           <p v-if="error" class="error" role="alert">{{ error }}</p>
           <p v-else-if="notice" role="status">{{ notice }}</p>
@@ -286,6 +243,9 @@ async function remove() {
               <span>
                 更新于
                 <time>{{ dateLabel.format(row.updated) }}</time>
+                <span v-if="canOrder" class="shelf-access">
+                  {{ shownAccess ? '访问于 ' + dateLabel.format(shownAccess) : '尚未访问' }}
+                </span>
               </span>
               <div class="actions">
                 <button @click="revise(row, 'edit', choiceIndex)">
@@ -316,17 +276,21 @@ async function remove() {
             <template v-else-if="choice">
               <CollectionPicker v-if="row.collection" v-model="choiceIndex" :row="row" />
               <p v-if="empty" class="shelf-effect">
-                「接入整组」会把首项填入已有的空白子集，并按顺序连接其余子集，可一次撤销。
+                「接入整组」会先填入空白的「数据集」节点，再把其余数据集按顺序接到「数据集处理」，可一次撤销。
               </p>
               <p v-else-if="host && !choice.issues.length" class="shelf-effect">
                 <template v-if="row.kind === 'model'">
                   将替换目标的全部模型路径。未指定的分件恢复自动查找，离线和下载设置保持不变。
                 </template>
-                <template v-else-if="append">将新建子集并接到数据集末尾，保留现有子集顺序。</template>
-                <template v-else-if="directoryOnly">
-                  只更换图片目录，保留目标的字幕、重复次数和增强等设置。
+                <template v-else-if="append">
+                  将新建「数据集」节点，并追加到「数据集处理」的输入末尾，保留现有顺序。
                 </template>
-                <template v-else>将替换整个子集的设置，数据集的分辨率和分桶保持不变。</template>
+                <template v-else-if="directoryOnly">
+                  只更换图片目录，保留目标的文本标签、重复次数和增强等设置。
+                </template>
+                <template v-else>
+                  将替换「数据集」节点的全部设置。「数据集处理」中的分辨率和分桶保持不变。
+                </template>
               </p>
               <PresetPreview :row="choice" :key="choiceIndex" />
               <Inventory
@@ -344,7 +308,7 @@ async function remove() {
             <h2>
               {{
                 query
-                  ? '换个名称试试'
+                  ? '换个关键词试试'
                   : workflow
                     ? '保存常用工作流'
                     : kind === 'model'
@@ -361,8 +325,8 @@ async function remove() {
                       ? '为底模保存一套或多套路径。每套可绑定完整管线，也能指定独立分件。'
                       : '选择底模类型和本地管线，或单独指定分件。'
                     : supportsSets
-                      ? '把多个图片目录保存为独立子集，分别配置字幕、重复次数和增强设置。'
-                      : '保存图片目录和子集设置。'
+                      ? '每个目录对应一个「数据集」节点，可分别设置文本标签、重复次数和增强。'
+                      : '保存图片目录和文本标签等设置。'
               }}
             </p>
             <button v-if="!query" class="outline empty-action" @click="create()">
@@ -381,7 +345,7 @@ async function remove() {
             目标节点
             <select v-model="target" :disabled="pending">
               <option v-for="t in targets" :key="t.id" :value="t.id">{{ t.name }}</option>
-              <option value="">新建{{ kind === 'model' ? '底模组件' : '数据子集' }}节点</option>
+              <option value="">新建{{ kind === 'model' ? '底模组件' : '数据集' }}节点</option>
             </select>
           </label>
           <span v-if="shared > 1" class="shelf-warn">影响 {{ shared }} 个训练目标</span>
@@ -397,17 +361,17 @@ async function remove() {
           :disabled="pending || !!row.issues.length"
           :title="
             row.issues.length
-              ? '请先修复失效的子集'
+              ? '请先修复失效的数据集'
               : empty
-                ? '填入空白子集并连接其余子集'
+                ? '填入空白节点并连接其余数据集'
                 : append
-                  ? '接到当前数据集末尾，可一次撤销'
-                  : '新建数据集和全部子集，保留现有节点'
+                  ? '追加到「数据集处理」的输入末尾，可一次撤销'
+                  : '新建「数据集处理」并连接全部数据集，保留现有节点'
           "
           @click="apply(row, false, choiceIndex, true)"
         >
           <Plus :size="16" />
-          {{ empty ? '接入整组' : append ? '添加全部子集' : '新建整组数据集' }}
+          {{ empty ? '接入整组' : append ? '添加全部数据集' : '新建整组数据集' }}
         </button>
         <button
           class="primary"

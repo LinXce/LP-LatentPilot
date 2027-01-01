@@ -72,7 +72,7 @@ const boolKeys = ['data.recursive', 'data.flip', 'data.alpha_mask', 'data.valida
         <input :value="params[key]" @input="set(key, ($event.target as HTMLInputElement).value)" />
       </label>
     </div>
-    <p v-else>布局字幕含空间信息，保存时会移除前后缀并关闭翻转。</p>
+    <p v-else>布局 JSON 含空间信息，保存时会移除前后缀并关闭翻转。</p>
     <div class="entry-grid">
       <label class="entry-field" v-for="key in ['data.repeats', 'data.weight']" :key="key">
         {{ label(key) }}
@@ -97,6 +97,8 @@ const boolKeys = ['data.recursive', 'data.flip', 'data.alpha_mask', 'data.valida
         {{ label(key) }}
       </label>
     </div>
-    <p>每个目录对应一个子集。分辨率、分桶和整组验证策略由画布的「数据集」负责。</p>
+    <p>
+      一个目录中的图片和文本标签构成一个「数据集」。分辨率、分桶和整组验证策略在画布的「数据集处理」中设置。
+    </p>
   </template>
 </template>

@@ -8,7 +8,7 @@ export type Collection = { entries: Entry[]; primary: number; note: string }
 export type Operation = 'add' | 'copy' | 'delete' | 'up' | 'down' | 'primary'
 
 function titleFor(kind: PresetKind, i: number) {
-  return (kind === 'model' ? '路径组 ' : '子集 ') + (i + 1)
+  return (kind === 'model' ? '路径组 ' : '数据集 ') + (i + 1)
 }
 
 export function representative(params: Params): string {
@@ -42,7 +42,7 @@ export function cleaned(kind: PresetKind, input: Params) {
 export function validateCollection(kind: PresetKind, group: Collection): Collection {
   const names = new Set<string>()
   const entries = group.entries.map(({ name, params }, idx) => {
-    const row = (kind === 'model' ? '路径组 ' : '子集 ') + (idx + 1)
+    const row = titleFor(kind, idx)
     name = name.trim()
     if (!name) throw Error(row + ' 需要名称')
     const key = name.normalize('NFKC').toLowerCase()

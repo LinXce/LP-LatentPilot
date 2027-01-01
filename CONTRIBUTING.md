@@ -2,9 +2,11 @@
 
 在总目录统一跟踪源码，保留两边现有的构建命令和版本号。涉及 API、节点、字段、默认值或工作流的改动应同时包含两端实现、兼容性测试和迁移说明。
 
-## 一次改动的检查顺序
+## 按改动范围选择检查
 
-以下命令在总目录用 PowerShell 7 执行。维护工具只需要 Python 3.12 或 3.13 标准库。先按[安装说明](README.md#从源码启动)准备开发环境，再做实时校验和两端测试。
+日常按影响范围选用下面的命令。文档与样式做局部核对，普通功能运行模块和关联测试，核心逻辑与架构变更做受影响流程的专项联调。从[最近一次正式复查](LP-Canvas/docs/联调与复查.md)之后的首个新版本开始计数。同批交付的前端、后端和启动器计为一个版本。每版按范围验证，每完成四个版本，统一复查累计改动，修复问题后做全量回归。
+
+以下命令在总目录用 PowerShell 7 执行。维护工具只需要 Python 3.12 或 3.13 标准库。需要运行代码时先按[安装说明](README.md#从源码启动)准备对应环境。全量回归包括下列检查、[完整浏览器联调](LP-Canvas/docs/联调与复查.md)和 [Windows 启动器验收](#launcher)。
 
 ```powershell
 python -B tools\maintain.py check
@@ -24,7 +26,7 @@ try {
 - `check` 核对画布包与锁文件、引擎版本、组件矩阵、默认组合字段及协议样例。`--live` 另用相邻的引擎环境生成全部组合目录，逐项与画布内置目录比较。检查不会启动服务、训练或下载模型。
 - 改参数定义时，先在引擎侧维护原生配置和 `schema.json`，核对变更后重新导出画布目录。不要单独修改画布副本来消除报错。
 - 改协议时，同步两端 `tests/contract-v*.json`。新增不兼容协议须规定旧工作流的读取和错误提示，并覆盖离线编辑与重新连接。
-- 影响服务或界面时按[浏览器联调步骤](LP-Canvas/docs/联调与复查.md)建立独立 CPU 测试目录。检查队列、重启、同名任务、停止、采样与恢复。实机验证另用空闲设备和单独的数据目录。
+- 影响服务或界面时按[浏览器联调步骤](LP-Canvas/docs/联调与复查.md)建立独立 CPU 测试目录。日常选择受影响的场景，复查时覆盖队列、重启、同名任务、停止、采样与恢复等完整流程。实机验证另用空闲设备和单独的数据目录。
 
 <a id="launcher"></a>
 
@@ -34,20 +36,22 @@ try {
 
 在 Windows 安装 MSVC x64 C++20 生成工具和 Windows 11 SDK（含 C++/WinRT）。构建脚本使用 [WebView2 SDK 1.0.4402.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50) 的 x64 静态加载器。首次构建会从 NuGet 下载指定包，先验证 SHA-256 再提取声明的文件。离线构建可预先放入 `local/sdk/microsoft.web.webview2.1.0.4402.50.nupkg`。升级 SDK 时核对 `tools/launcher/sdk.py`、[许可](tools/launcher/licenses/WebView2-LICENSE.txt)与[随附声明](tools/launcher/licenses/WebView2-NOTICE.txt)。完整画布另需本机 WebView2 Evergreen 运行时。见[微软分发说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)。
 
-完成前面的环境安装和画布生产构建，关闭待替换的 EXE 窗口，然后运行下列命令。无需关闭用户的训练服务。
+完成环境安装和画布生产构建后，按验证范围选用下列命令。替换 EXE 前先确认它未被占用。正在训练时保留用户的窗口与服务，使用独立测试目录。
 
 ```powershell
 python -B tools\launcher\build.py
 python -B tools\launcher\check.py
 python -B tools\launcher\check_desktop.py
 python -B tools\launcher\check_close.py
+python -B tools\launcher\check_exit_queue.py
 python -B tools\launcher\check_tray.py --measure
 python -B tools\launcher\measure.py
 python -B tools\launcher\measure.py --gpu-ui
 ```
 
 - `check.py` 使用 `--no-open --no-picker` 核对启动、复用、冲突、失效记录和脚本兼容性。`check_desktop.py` 在单独的 Windows 桌面上检查原生窗口、唤回、最小化、编辑器切换和关闭。两者使用临时端口和测试目录，退出请求只发往已确认归属的空闲测试服务。
-- `check_close.py` 在独立 Windows 桌面通过 Windows PowerShell 与 UI Automation 操作生产窗口，覆盖画布、原生监视、托盘的关闭提醒和渲染异常回退。用隔离的 CPU 任务核对关窗后的训练步数与产物，无需操作用户桌面或打开浏览器调试端口。构建还会用 Windows SDK 的 `mt.exe` 核对通用控件清单，校验通过才替换 EXE。详见[交互复查](LP-Canvas/docs/联调与复查.md#interaction16)。
+- `check_close.py` 在独立 Windows 桌面通过 Windows PowerShell 与 UI Automation 操作生产窗口，覆盖画布、原生监视、托盘的关闭提醒和渲染异常回退。用隔离的 CPU 任务核对最小化后的进度、关闭前的任务清单、服务端口释放、保存点核验与重启后的队列状态，无需操作用户桌面或打开浏览器调试端口。构建还会用 Windows SDK 的 `mt.exe` 核对通用控件清单，校验通过才替换 EXE。详见[桌面退出联调](LP-Canvas/docs/联调与复查.md#close21)。
+- `check_exit_queue.py` 在暂停出队的独立目录中提交 103 个小型 CPU 任务，核对跨页确认、退出期间替换服务、同实例复用和重开后的编号清单。该用例不启动训练。
 - `check_tray.py` 使用训练器的测试环境构造小型 CPU 模型，在独立 Windows 桌面与临时服务目录验证暂停队列、自动轻量监视、恢复画布和 512 步完整产物。加 `--measure` 时采集与下列脚本相同的界面计数。常规启动不会执行测试。
 - `measure.py` 另需 PowerShell 7 和可用的 Windows GPU 性能计数器。它按进程统计界面私有工作集及显存，排除服务、训练和其他应用。用于对照，不能把某台机器的读数设成所有设备的固定门槛。
 - 浏览器验证见画布 `tools/check-monitor.mjs` 和 `tools/check-launcher.mjs`，前者另需小型 CPU 测试模型。桌面实测条件和已知取舍见[桌面复查](LP-Canvas/docs/联调与复查.md#library14)。
@@ -97,5 +101,5 @@ python -B tools\maintain.py restore $id --to "..\LP-Training-Suite-review-$id"
 
 - 以 `main` 保留可验证版本，每项改动开一个短期分支，如 `codex/canvas-history`。按目的拆分提交，示例为 `fix(canvas) 保留重载前选中的任务`、`test(contract) 覆盖默认值往返`。跨两端的接口变更应能一起回退。
 - 画布版本由 `package.json` 和 `package-lock.json` 记录，引擎版本由 `lp_trainer.__version__` 记录。各自更新 `CHANGELOG.md`，不要求版本号同步增长。实际发布时可使用 `canvas/vX.Y.Z` 和 `trainer/vX.Y.Z` 标签指向验证过的提交。
-- 每两个配套里程碑复查一次两端的接口、依赖、性能、错误恢复和历史数据兼容性。保存测试环境、实际结果和没有覆盖的条件，参见[验收计划](LP-Trainer/docs/13-双项目开发与验收.md)。
+- 每四个版本的联合复查覆盖两端的接口、依赖、性能、错误恢复和历史数据兼容性。保存测试环境、实际结果和没有覆盖的条件，参见[验收计划](LP-Trainer/docs/13-双项目开发与验收.md)。
 - `check --staged` 用于全量核对。它要求整棵源码树与暂存区的文件清单一致、没有未暂存改动，并拒绝嵌套仓库、冲突和链接。日常分批提交时分别审阅暂存差异。

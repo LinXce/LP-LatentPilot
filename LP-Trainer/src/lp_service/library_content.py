@@ -68,7 +68,7 @@ def _model(roots, payload, bindings=None):
 
 
 def _subset(roots, payload):
-    require(payload.keys() <= DATA_FIELDS, "数据集库只接受数据子集参数")
+    require(payload.keys() <= DATA_FIELDS, "数据集库只接受「数据集」节点的参数")
     folder = resolve_path(roots, DATA_PATH, payload.get(DATA_PATH))
     subset = {}
     for key in DATA_FIELDS:

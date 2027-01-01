@@ -6,6 +6,7 @@ from pathlib import Path
 
 from lp_trainer import __version__
 from lp_trainer.components.registry import REGISTRY
+from lp_trainer.data.size import inactive_size
 from lp_trainer.data.report import summarize
 from lp_trainer.data.samples import scan, tag_digest
 from lp_trainer.files import UserError, fingerprint, sha256
@@ -63,7 +64,7 @@ def check_plan(identity, plan, approved):
 
 def check_data(identity, samples, tags):
     if input_identity(samples, tags) != identity["data"]:
-        raise UserError("预检后数据、图像或字幕发生变化，请重新预检")
+        raise UserError("预检后数据、图像或文本标签发生变化，请重新预检")
 
 
 def check_inputs(identity, checked):
@@ -120,6 +121,7 @@ def _model_check(selection, cfg, plan, result, identity, emit, check):
 def _inspect(roots, comp, scope, emit, check):
     cfg = comp.cfg
     selection = REGISTRY.resolve(cfg)
+    inactive = inactive_size(comp.sources)
     origins = {
         k: comp.sources.get(
             k,
@@ -127,7 +129,7 @@ def _inspect(roots, comp, scope, emit, check):
             if k.split(".")[0] in comp.raw and "." in k and k.split(".")[1] in comp.raw[k.split(".")[0]]
             else "default",
         )
-        for k in comp.branch.fields
+        for k in comp.branch.fields if k != inactive
     }
     result = dict(
         state="ready",

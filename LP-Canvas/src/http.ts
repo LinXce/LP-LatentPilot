@@ -1,3 +1,4 @@
+import { dataIssue } from './flow/dataNames'
 import type { Issue } from './flow/types'
 
 const prefix = '/api/v1'
@@ -11,7 +12,7 @@ export class ApiError extends Error {
     public issue: Issue,
     public status: number,
   ) {
-    super(issue.message)
+    super(dataIssue(issue.message, issue.port))
   }
 }
 async function handshake() {

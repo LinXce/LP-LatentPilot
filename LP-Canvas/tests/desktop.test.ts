@@ -9,6 +9,7 @@ import {
   closeShown,
   decideClose,
   closePrompt,
+  serviceClosing,
 } from '../src/desktop.ts'
 import { parkHistory, resumeHistory, forgetParkedHistory, type Session } from '../src/flow/trayHistory.ts'
 import { example } from '../src/flow/graph.ts'
@@ -39,8 +40,12 @@ test('native requests commit the focused field, reject unknown messages and pres
   const disconnect = connectDesktop(() => saved, showLightMonitor)
   await send({ data: 'close' })
   await send('service/shutdown')
+  await send('save-exit:0')
+  await send('save-exit:4294967296')
+  await send('save-exit:15')
   await send('close')
   saved = true
+  await send('save-exit:16')
   await send('close')
   await send('monitor')
   document.documentElement.dataset.theme = 'light'
@@ -50,7 +55,11 @@ test('native requests commit the focused field, reject unknown messages and pres
   assert.deepEqual(events, [
     'ready',
     'blur',
+    'close-unsaved:15',
+    'blur',
     'unsaved',
+    'blur',
+    'close-ready:16',
     'blur',
     'close-ready',
     'blur',
@@ -83,23 +92,47 @@ test('window close confirmations reject stale and impossible queue counts and ar
     await Promise.resolve()
   }
   for (const bad of [
-    'confirm-close:1:0:0:active',
-    'confirm-close:1:1:2:paused',
-    'confirm-close:2:1:0:unknown',
-    'confirm-close:2:1:0:active:more',
-    'confirm-close:4294967296:1:0:active',
-    'confirm-close:1:9999999999:0:active',
+    'confirm-close:1:1:0:active',
+    'confirm-exit:1:0:0:active:',
+    'confirm-exit:1:1:2:paused:',
+    'confirm-exit:2:1:0:offline:',
+    'confirm-exit:2:1:0:unknown:',
+    'confirm-exit:2:1:0:active:a\nb',
+    'confirm-exit:4294967296:1:0:active:',
+    'confirm-exit:1:9999999999:0:active:',
+    'confirm-exit:1:0:0:changed:extra',
+    'confirm-exit:2:1:0:active:' + 'a'.repeat(257),
   ])
     assert.equal(readClosePrompt(bad), undefined)
-  await send('confirm-close:43:5:4:paused')
-  assert.deepEqual(closePrompt.value, { id: '43', running: 1, queued: 4, status: 'paused' })
+  await send('confirm-exit:43:5:4:paused:模型 A:1')
+  assert.deepEqual(closePrompt.value, {
+    id: '43',
+    running: 1,
+    queued: 4,
+    status: 'paused',
+    names: '模型 A:1',
+  })
   closeShown('42')
   closeShown('43')
   await send('dismiss-close:42')
   await decideClose('tray')
-  await decideClose('accept')
-  await send('close')
-  assert.deepEqual(out, ['ready', 'close-shown:43', 'close-tray:43', 'close-blocked'])
+  await decideClose('shutdown')
+  await send('save-exit:43')
+  assert.deepEqual(out, ['ready', 'close-shown:43', 'close-tray:43', 'close-blocked:43'])
+  await send('confirm-exit:44:1:0:active:A')
+  await decideClose('detach')
+  await decideClose('shutdown')
+  await decideClose('shutdown')
+  await send('service-closing:busy')
+  await send('confirm-exit:45:1:0:active:B')
+  assert.equal(closePrompt.value, undefined)
+  assert.equal(serviceClosing.value, 'busy')
+  await send('service-close-failed')
+  assert.equal(serviceClosing.value, undefined)
+  await send('confirm-exit:46:0:0:changed:')
+  await decideClose('shutdown')
+  await decideClose('detach')
+  assert.deepEqual(out.slice(4), ['close-shutdown:44', 'close-detach:46'])
 })
 
 test('normal browsers retain the separate lightweight page', (t) => {

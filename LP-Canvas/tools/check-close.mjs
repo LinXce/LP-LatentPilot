@@ -59,9 +59,9 @@ async function smallTouchWindow(browser, url) {
       [900, 490],
     ]) {
       await page.setViewportSize({ width, height })
-      for (const status of ['202:201:active', '202:201:paused', '0:0:unknown']) {
+      for (const status of ['202:201:active', '202:201:paused', '0:0:offline']) {
         const id = ++serial
-        await send(`confirm-close:${id}:${status}`)
+        await send(`confirm-exit:${id}:${status}:`)
         await response('close-shown:' + id)
         assert.equal(await active(), '取消')
         assert.ok(await largeEnough(prompt.locator('button')))
@@ -100,20 +100,24 @@ await withPage(async (page, server, browser) => {
   await page.getByRole('button', { name: '关闭窗口', exact: true }).click()
   await response('window-close')
   for (const bad of [
-    'confirm-close:0:1:0:active',
-    'confirm-close:1:1:2:active',
-    'confirm-close:1:0:0:active',
-    'confirm-close:1:0:0:pause',
-    'confirm-close:3:<html>:4:active',
+    'confirm-exit:0:1:0:active',
+    'confirm-exit:1:1:2:active',
+    'confirm-exit:1:0:0:active',
+    'confirm-exit:1:0:0:pause',
+    'confirm-exit:3:<html>:4:active',
   ])
     await send(bad)
   assert.equal(await prompt.count(), 0)
   await page.emulateMedia({ reducedMotion: 'no-preference' })
-  await send('confirm-close:1:3:2:active')
+  await send('confirm-exit:1:3:2:active:执行中  风格 A  ·  排队  MOSS:02、Krea 2')
   await response('close-shown:1')
   assert.equal(await active(), '取消')
   assert.deepEqual(await prompt.locator('.queue-summary strong').allTextContents(), ['1', '2'])
-  await send('confirm-close:2:10:0:active')
+  assert.equal(await prompt.getAttribute('aria-label'), '退出应用和服务')
+  await prompt.getByText(/最小化后训练会继续/).waitFor()
+  assert.equal(await button('仅关闭窗口').count(), 0)
+  assert.ok((await prompt.locator('.job-names').textContent()).includes('MOSS:02'))
+  await send('confirm-exit:2:10:0:active:')
   await send('dismiss-close:2')
   assert.equal(await prompt.count(), 1)
   await page.waitForTimeout(250)
@@ -121,44 +125,67 @@ await withPage(async (page, server, browser) => {
   await page.keyboard.press('Enter')
   await response('close-cancel:1')
   assert.equal(await prompt.count(), 0)
-  await send('confirm-close:3:2:2:paused')
+  await send('confirm-exit:3:2:2:paused:')
   await prompt.getByText('队列已暂停', { exact: true }).waitFor()
-  await prompt.getByText(/恢复队列后，任务才会开始/).waitFor()
+  await prompt.getByText(/下次启动后需手动恢复队列/).waitFor()
+  await prompt.getByText(/最小化不会改变队列状态/).waitFor()
   assert.deepEqual(await prompt.locator('.queue-summary strong').allTextContents(), ['0', '2'])
   await page.keyboard.press('Escape')
   await response('close-cancel:3')
-  await send('confirm-close:4:1:0:active')
+  await send('confirm-exit:4:1:0:active:')
   await button('最小化到托盘').click()
   await response('close-tray:4')
-  await send('confirm-close:5:2:1:active')
-  await button('仅关闭窗口').click()
-  await response('close-accept:5')
-  await send('close')
-  await response('close-ready')
+  await send('confirm-exit:5:2:1:active:')
+  await button('停止并退出').click()
+  await response('close-shutdown:5')
+  await send('save-exit:5')
+  await response('close-ready:5')
+  for (const type of ['busy', 'idle']) {
+    await send('service-closing:' + type)
+    const wait = page.locator('dialog.exit-progress[open]')
+    await wait.waitFor()
+    assert.equal(await wait.getAttribute('aria-busy'), 'true')
+    await page.keyboard.press('Escape')
+    assert.equal(await wait.count(), 1)
+    await send('service-close-failed')
+    await wait.waitFor({ state: 'detached' })
+  }
   await page.getByRole('button', { name: '模型管理', exact: true }).click()
   await page.getByRole('button', { name: '新建模型', exact: true }).click()
   const entry = page.locator('.entry-form')
   const title = entry.getByLabel('名称', { exact: true })
   await title.fill('未保存的模型')
-  await send('confirm-close:6:1:0:active')
+  await send('confirm-exit:6:1:0:active:')
   await button('取消').click()
   await response('close-cancel:6')
   assert.equal(await title.inputValue(), '未保存的模型')
-  await send('confirm-close:7:1:0:active')
-  await button('仅关闭窗口').click()
-  await response('close-accept:7')
-  await send('close')
-  await response('unsaved')
+  await send('confirm-exit:7:1:0:active:')
+  await button('停止并退出').click()
+  await response('close-shutdown:7')
+  await send('save-exit:7')
+  await response('close-unsaved:7')
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
   for (const [id, state] of [
-    [8, 'unknown'],
+    [8, 'offline'],
     [9, 'changed'],
-    [10, 'stopping'],
+    [10, 'active'],
   ]) {
-    await send('confirm-close:' + id + ':' + (id === 10 ? 1 : 0) + ':0:' + state)
+    await send(
+      'confirm-exit:' +
+        id +
+        ':' +
+        (id === 10 ? 1 : 0) +
+        ':0:' +
+        state +
+        (id === 10 ? ':' + '任务'.repeat(72) : ':'),
+    )
     await response('close-shown:' + id)
-    if (id !== 10) assert.equal(await prompt.locator('.queue-summary').count(), 0)
+    if (id !== 10) {
+      assert.equal(await prompt.locator('.queue-summary').count(), 0)
+      assert.equal(await button('停止并退出').count(), 0)
+      assert.equal(await button('关闭失效窗口').count(), 1)
+    }
     for (const width of [1440, 640, 375, 320]) {
       await page.setViewportSize({ width, height: 660 })
       assert.ok(
@@ -175,11 +202,11 @@ await withPage(async (page, server, browser) => {
   }
   // Closing the reminder itself always means cancel, including backdrop clicks.
   await page.setViewportSize({ width: 1320, height: 840 })
-  await send('confirm-close:11:3:2:paused')
-  await prompt.getByText(/当前任务会继续执行/).waitFor()
+  await send('confirm-exit:11:3:2:paused:')
+  await prompt.getByText(/尽量保存检查点/).waitFor()
   await prompt.getByRole('button', { name: '关闭对话框', exact: true }).click()
   await response('close-cancel:11')
-  await send('confirm-close:12:3:3:active')
+  await send('confirm-exit:12:3:3:active:')
   await response('close-shown:12')
   await page.mouse.click(4, 4)
   await response('close-cancel:12')

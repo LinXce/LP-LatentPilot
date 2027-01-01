@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { PanelLeftClose, PanelLeftOpen, LibraryBig, ArrowUpRight } from '@lucide/vue'
+import { startOpen } from './setup'
+import { FilePlus2, PanelLeftClose, PanelLeftOpen, LibraryBig, ArrowUpRight } from '@lucide/vue'
 import { navFolded, setNavFolded } from '../theme'
 import { manage, opened, pageBusy, resourcePage, showLibrary } from '../library/state'
 import { readonly } from '../flow/editor'
@@ -21,6 +22,10 @@ function escape(e: KeyboardEvent) {
   if (!overlay.value) return
   e.stopPropagation()
   overlay.value = false
+}
+function beginWorkflow() {
+  overlay.value = false
+  startOpen.value = true
 }
 function preferences() {
   overlay.value = false
@@ -90,6 +95,17 @@ watch(opened, () => {
         <component :is="folded ? PanelLeftOpen : PanelLeftClose" :size="17" />
         <span>工作区</span>
         <i aria-hidden="true" />
+      </button>
+      <button
+        class="rail-new"
+        title="新建工作流"
+        aria-label="新建工作流"
+        aria-haspopup="dialog"
+        :disabled="readonly || pageBusy"
+        @click="beginWorkflow"
+      >
+        <FilePlus2 :size="18" />
+        <span>新建工作流</span>
       </button>
       <nav
         id="workspace-navigation"

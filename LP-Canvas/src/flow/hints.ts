@@ -1,5 +1,6 @@
 import type { Block, Field, Spec, Workflow } from './types.ts'
-import { providers, shareable, grouped, groupScope } from './valueLinks.ts'
+import { mpKey, resolutionKey, validMP } from './size.ts'
+import { providers, providedKeys, shareable, grouped, groupScope } from './valueLinks.ts'
 import { modelProfile } from './layers.ts'
 import { layerPlan } from './layerPlan.ts'
 import { branchIndex, users } from './branches.ts'
@@ -12,7 +13,11 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   const attached = branchIndex(w).incoming.get(n.id) ?? []
   for (const s of spec.inputs) {
     const incoming = attached.filter((e) => e.port === s.id)
-    if (s.required && !incoming.length) items.push({ message: '请连接' + s.label, port: s.id })
+    if (s.required && !incoming.length)
+      items.push({
+        message: s.id === 'data' ? '请连接「数据集处理」的训练数据输出' : '请连接' + s.label,
+        port: s.id,
+      })
     if (!s.many && incoming.length > 1) items.push({ message: s.label + '只能有一个来源', port: s.id })
     if (incoming.some((e) => !s.types.includes(e.out)))
       items.push({ message: s.label + '类型不匹配', port: s.id })
@@ -79,9 +84,9 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
       .filter((s) => !!s)
     const held = subsets.filter((s) => effective(w, s)['data.validation_only'] === true)
     if (held.length && held.length === subsets.length)
-      items.push({ port: 'subset', message: '至少保留一个训练子集' })
+      items.push({ port: 'subset', message: '至少保留一个用于训练的目录' })
     if (held.length && Number(p['data.validation_split']) > 0)
-      items.push({ field: 'data.validation_split', message: '使用独立验证子集时，请将验证集比例设为 0' })
+      items.push({ field: 'data.validation_split', message: '使用独立验证目录时，请将验证集比例设为 0' })
   }
   if (p['training.dynamic_batch_size'] && !p['training.max_batch_tokens'])
     items.push({ field: 'training.max_batch_tokens', message: '动态批次需要正数 Token 预算' })
@@ -102,10 +107,11 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   }
   if (n.kind === 'caption' || n.kind === 'subset') {
     if (p['data.caption_format'] === 'fixed' && !String(p['data.fixed_caption'] ?? '').trim())
-      items.push({ field: 'data.fixed_caption', message: '固定字幕不能为空' })
+      items.push({ field: 'data.fixed_caption', message: '固定提示词不能为空' })
     if (p['data.caption_format'] === 'layout_json')
       for (const k of ['prefix', 'suffix', 'flip'])
-        if (p['data.' + k]) items.push({ field: 'data.' + k, message: '布局字幕不支持前后缀或水平翻转' })
+        if (p['data.' + k])
+          items.push({ field: 'data.' + k, message: '布局 JSON 不支持文本标签前后缀或水平翻转' })
   }
   if (n.kind === 'state') missing('resume.state', '请选择完整保存点')
   if (n.kind === 'weights') missing('resume.weights', '请选择初始化权重')
@@ -124,8 +130,11 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   if (p['lokr.factor'] === 1) items.push({ field: 'lokr.factor', message: 'LoKr 分解因子不能为 1' })
   if (p['lokr.rank'] === 0 && p['lokr.alpha'])
     items.push({ field: 'lokr.alpha', message: '完整第二矩阵需要 Alpha 为 0' })
+  const shared = providers(w, n)
+  if (shared.has(mpKey) && shared.has(resolutionKey))
+    items.push({ port: 'value', message: '分辨率和 MP 只能连接一个共享参数' })
   const bound = new Set([
-    ...providers(w, n).keys(),
+    ...providedKeys(shared),
     ...(grouped(w, n) ? groupScope : []),
     ...parts(w, n).flatMap((p) => (p.source ? p.fields : [])),
   ])
@@ -142,6 +151,8 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
         (f.type === 'int' && !Number.isInteger(value)))
     )
       items.push({ field: key, message: key + ' 超出范围' })
+    else if (key === mpKey && (typeof value !== 'number' || !validMP(value)))
+      items.push({ field: key, message: 'MP 必须是数字，最多保留 6 位小数' })
     else if (f.choices.length && !f.choices.includes(value as string | number | boolean))
       items.push({ field: key, message: key + ' 选项无效' })
   }

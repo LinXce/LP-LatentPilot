@@ -9,6 +9,7 @@ from pathlib import Path
 from lp_trainer.files import fingerprint, plain_path, read_json, write_json
 
 from .errors import Problem, require
+from .library_order import initials, name_key, normalized
 
 ROLES = ("models", "data", "output", "cache", "imports", "restore")
 LABELS = dict(zip(ROLES, ("模型", "数据集", "训练输出", "缓存", "配置文件", "恢复来源"), strict=True))
@@ -137,19 +138,41 @@ class Roots:
         names = "、".join(LABELS[k] for k in roles)
         raise Problem(f"请先在本机绑定{names}目录，未授权的位置 {path}", code="unbound")
 
-    def browse(self, ref, offset):
+    def browse(self, ref, offset, *, q="", extension="", direction=""):
+        require(extension in ("", "dir", ".safetensors", ".csv"), "不支持的文件筛选方式")
+        require(direction in ("", "asc", "desc"), "不支持的名称排序方式")
+        words = normalized(q).split()
         path = self.resolve(ref, ROLES)
         require(path.is_dir(), "只能浏览目录")
         role = self.items[ref[1:].partition("/")[0]]["role"]
         rows = []
-        for child in path.iterdir():
-            if child.name.startswith(".") or child.is_symlink() or child.is_junction():
-                continue
-            folder = child.is_dir()
-            if not folder and child.suffix.lower() not in (".safetensors", ".toml", ".csv", ".json", ".txt"):
-                continue
-            rows.append(dict(name=child.name, ref=ref + "/" + child.name, folder=folder, role=role))
-        rows.sort(key=lambda row: (not row["folder"], row["name"].casefold()))
+        # DirEntry exposes cached directory attributes on Windows. Avoid a
+        # separate stat call per link/type check on large model directories.
+        with os.scandir(path) as scan:
+            for child in scan:
+                if child.name.startswith(".") or child.is_symlink() or (os.name == "nt" and child.is_junction()):
+                    continue
+                folder = child.is_dir(follow_symlinks=False)
+                if not folder:
+                    if extension == "dir":
+                        continue
+                    suffix = os.path.splitext(child.name)[1].lower()
+                    if suffix not in (".safetensors", ".toml", ".csv", ".json", ".txt"):
+                        continue
+                    if extension and suffix != extension:
+                        continue
+                if words:
+                    name = normalized(child.name)
+                    text = name if name.isascii() else name + "\n" + initials(name)
+                    if not all(word in text for word in words):
+                        continue
+                rows.append(dict(name=child.name, ref=ref + "/" + child.name, folder=folder, role=role))
+        # Filter the whole authorized directory before slicing. No recursive scan.
+        if direction:
+            rows.sort(key=lambda row: (name_key(row["name"]), row["name"]), reverse=direction == "desc")
+            rows.sort(key=lambda row: not row["folder"])
+        else:
+            rows.sort(key=lambda row: (not row["folder"], row["name"].casefold()))
         return dict(entries=rows[offset : offset + 200], total=len(rows))
 
     def pick(self, role):

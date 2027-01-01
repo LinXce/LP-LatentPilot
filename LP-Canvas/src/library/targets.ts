@@ -18,7 +18,7 @@ export function useTargets(kind: Ref<Kind>) {
       n.kind === 'model'
         ? display(p[modelKey] ?? 'moss_image_base')
         : n.kind === 'dataset'
-          ? '添加子集'
+          ? '添加数据集'
           : p['data.directory']
             ? resolved(String(p['data.directory'])).split(/[/\\]/).at(-1)
             : '未绑定'

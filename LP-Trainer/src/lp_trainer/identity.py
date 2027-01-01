@@ -6,6 +6,7 @@ from importlib import metadata
 
 from . import __version__
 from .components import registry
+from .data.size import normalize_size
 from .data.tokens import token_limit_key
 from .files import UserError, fingerprint
 
@@ -68,6 +69,7 @@ def settings_digest(cfg):
     else:
         settings.pop("components", None)
     settings["data"] = {**cfg["data"], "max_tokens": token_limit_key(cfg["data"]["max_tokens"])}
+    normalize_size(settings["data"])
     for key in ("validation_every", "validation_limit"):
         settings["data"].pop(key, None)
     settings["runtime"] = {k: v for k, v in cfg["runtime"].items() if k not in (

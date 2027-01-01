@@ -16,7 +16,7 @@ cache_dir = "D:/LP-Demo/cache/models"
 [data]
 directory = "D:/LP-Demo/datasets/demo-8"
 caption_format = "text"
-# 字幕是标签且希望转为布局时，将上面设为 layout_json，并提供分类表。
+# 需要把标签列表转为布局 JSON 时，将上面设为 layout_json，并提供分类表。
 # tag_csv = "D:/LP-Demo/assets/danbooru_tags_classified.csv"
 resolution = 1024
 buckets = true

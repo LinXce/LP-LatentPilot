@@ -152,6 +152,7 @@ def build():
                 SOURCE / "editor.cpp",
                 SOURCE / "monitor.cpp",
                 SOURCE / "summary.cpp",
+                SOURCE / "shutdown.cpp",
                 "app.res",
                 "/link",
                 "/SUBSYSTEM:WINDOWS",

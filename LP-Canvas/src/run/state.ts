@@ -16,6 +16,7 @@ import {
 import { id } from '../flow/graph'
 import type { Workflow } from '../flow/types'
 
+import type { Sample } from './queueHints'
 const storage = 'lp.canvas.observed'
 const retryKey = 'lp.canvas.pending'
 export const comparisonNode = ref('')
@@ -23,6 +24,17 @@ export const connected = computed(
   () => online.value && snapshot.value.capabilities.features.includes('queue'),
 )
 export const activeCount = ref(0)
+export const expanded = ref(false)
+export const compactRun = shallowRef<Sample>()
+export const executing = ref(false)
+export const reachedEnd = ref(false)
+function syncQueue(active: number, running: boolean, sample?: Sample) {
+  if (active || panel.value) reachedEnd.value = false
+  else if (activeCount.value) reachedEnd.value = true
+  activeCount.value = active
+  executing.value = running
+  compactRun.value = active ? sample : undefined
+}
 export const canSubmit = computed(
   () =>
     connected.value &&
@@ -58,7 +70,7 @@ export const busy = ref(false),
   issue = ref('')
 export const pending = shallowRef(readPending())
 export const live = computed(() => runs.value.filter((r) => !finished(r.status)))
-const detail = computed(
+export const detail = computed(
   () => panel.value || doc.value.nodes.some((n) => ['chart', 'artifacts', 'gallery'].includes(n.kind)),
 )
 // Fetch small labels once per workflow, never per training branch.
@@ -147,15 +159,19 @@ export async function refresh(force = false) {
   try {
     const compact = !detail.value && snapshot.value.capabilities.features.includes('monitor')
     if (compact) {
-      const counts = await api<{ active: number; paused: boolean; recent?: RunLabel[] }>(
-        '/monitor?counts=true' + labelQuery.value,
-        undefined,
-        true,
-        signal,
-      )
+      // Idle or paused with no worker: counts are enough. Otherwise use the
+      // existing bounded sample in the same poll. Do not open a second stream.
+      const sample = activeCount.value > 0 && (!paused.value || executing.value)
+      const counts = await api<{
+        active: number
+        queued: number
+        paused: boolean
+        recent?: RunLabel[]
+        run?: Sample
+      }>('/monitor?counts=' + !sample + labelQuery.value, undefined, true, signal)
       if (request !== listing) return
       labels.value = counts.recent
-      activeCount.value = counts.active
+      syncQueue(counts.active, counts.active > counts.queued, counts.run)
       paused.value = counts.paused
       lost.value = false
       return
@@ -166,7 +182,10 @@ export async function refresh(force = false) {
     runs.value = data.runs
     paused.value = data.paused
     total.value = data.total
-    activeCount.value = data.active ?? live.value.length
+    syncQueue(
+      data.active ?? live.value.length,
+      live.value.some((r) => r.status !== 'queued'),
+    )
     lost.value = false
     if (!detail.value) return
     if (!key && data.runs.length) {
@@ -320,9 +339,9 @@ export async function control(run: Run, action: 'cancel' | 'stop') {
   if (actionPending.value) return
   actionPending.value = true
   try {
-    await api('/runs/' + run.id + '/control', { action })
+    await api('/runs/' + run.id + '/control', { action }, true, AbortSignal.timeout(15000))
   } catch (e) {
-    notify(e)
+    notify(e instanceof ApiError ? e : '未收到引擎确认，正在重新核对任务状态。')
   } finally {
     actionPending.value = false
     await refresh(true)
@@ -361,6 +380,17 @@ export function monitor() {
     else if (!online.value && key) void reconnect()
     timer = window.setTimeout(poll, activeCount.value || panel.value ? 4000 : 15000)
   }
+  // The task may have been started by another window while this one was
+  // idle. Switch cadence as soon as the first active response arrives.
+  const wake = watch(activeCount, (count, previous) => {
+    if (!count || previous || panel.value || suspended) return
+    clearTimeout(timer)
+    timer = window.setTimeout(poll, 4000)
+  })
+  const restore = watch([panel, () => doc.value.id], ([shown, docId], [, previous]) => {
+    if (!shown || docId !== previous) expanded.value = false
+    if (shown) reachedEnd.value = false
+  })
   const stop = watch([connected, detail, labelQuery, panel], ([ok, wanted]) => {
     cancelList()
     if (!ok || !wanted) closeStream()
@@ -377,6 +407,8 @@ export function monitor() {
   })
   return () => {
     stop()
+    restore()
+    wake()
     unlisten()
     suspended = true
     clearTimeout(timer)

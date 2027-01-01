@@ -78,6 +78,7 @@ export interface Field {
   maximum: number | null
   multiple_of: number | null
   required: boolean
+  editorOnly?: boolean
 }
 export interface Catalog {
   engine_version: string

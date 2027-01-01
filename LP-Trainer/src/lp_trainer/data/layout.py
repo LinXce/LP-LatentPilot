@@ -26,7 +26,7 @@ def load_tags(path: Path) -> dict:
 def _segments(caption):
     """Protect punctuation in quoted OCR lines before splitting clauses."""
     if "\x00" in caption:
-        raise UserError("字幕含非法字符")
+        raise UserError("文本标签含非法字符")
     quoted = []
 
     def stash(m):

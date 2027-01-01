@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, useId, watch } from 'vue'
-import { activeCount, busy, canSubmit, enqueue, issue, lost, paused, pending, refresh } from '../run/state'
+import { computed, ref, useId } from 'vue'
+import { busy, canSubmit, issue, lost, paused, pending } from '../run/state'
+import { usePreflightSubmit } from './usePreflightSubmit'
+import { attention, focusSetting, prepareOpen } from './setup'
+import PreflightSummary from './PreflightSummary.vue'
 import {
   ListPlus,
   CircleCheck,
@@ -13,33 +16,29 @@ import {
 import BatchReport from './BatchReport.vue'
 import Modal from './Modal.vue'
 import { check as info, dismiss, bytes, checkedFlow } from '../flow/preflight'
-import { download, jump } from '../flow/editor'
-import { label, display } from '../flow/labels'
+import { download } from '../flow/editor'
+import { dataSearchTerm } from '../flow/dataNames'
+import { label, display, megapixels } from '../flow/labels'
 import { specs } from '../client'
-onMounted(() => (issue.value = ''))
 const noticeId = useId()
-const readyToQueue = computed(
-  () =>
-    canSubmit.value &&
-    info.value?.scope === 'train' &&
-    (info.value.state === 'ready' || info.value.state === 'download'),
-)
-// A long preflight may outlast the original task. Refresh once when the result
-// becomes actionable, sharing the regular monitor and its in-flight request.
-watch(
-  readyToQueue,
-  (ready) => {
-    if (ready) void refresh()
-  },
-  { immediate: true },
-)
-const notice = computed(() => {
-  if (!readyToQueue.value) return ''
-  if (lost.value) return '暂时无法确认队列状态。请检查本机服务。'
-  const count = activeCount.value ? `已有 ${activeCount.value} 个未完成的任务。` : ''
-  if (paused.value) return count + '队列已暂停。本次提交会排队，恢复队列后才会开始。'
-  return count ? count + '本次提交会加入队列。' : ''
+const { approved, expired, notice, submit, repeat } = usePreflightSubmit()
+const otherIssues = computed(() => {
+  const error = info.value?.error
+  if (!error || info.value?.scope !== 'train') return []
+  return attention.value.filter(
+    ({ row, issue }) =>
+      row.node.id !== error.node ||
+      (error.field
+        ? issue.field !== error.field
+        : error.port
+          ? issue.port !== error.port
+          : issue.message !== error.message),
+  )
 })
+function prepare() {
+  dismiss()
+  prepareOpen.value = true
+}
 const which = computed(() => {
   const w = checkedFlow.value
   const tasks = w?.nodes.filter((n) => n.kind === 'train') ?? []
@@ -75,12 +74,13 @@ const origin: Record<string, string> = {
   local: '本机',
   pending: '缺失',
 }
-const approved = ref(false)
 const tab = ref('概览'),
   filter = ref('')
 const fields = computed(() => {
   const cfg = info.value?.effective
   if (!cfg) return []
+  const query = filter.value.toLowerCase()
+  const term = dataSearchTerm(query)
   return Object.entries(info.value?.sources || {})
     .filter(([k]) => k.includes('.') && k.split('.').length === 2)
     .map(([k, src]) => {
@@ -95,14 +95,16 @@ const fields = computed(() => {
       const text = Array.isArray(value) ? JSON.stringify(value) : String(value ?? '')
       return { key: k, src, name, text }
     })
-    .filter((x) =>
-      (label(x.key) + x.key + x.name + x.text).toLowerCase().includes(filter.value.toLowerCase()),
+    .filter(
+      (x) =>
+        (label(x.key) + x.key + x.name).toLowerCase().includes(term) ||
+        x.text.toLowerCase().includes(query),
     )
 })
 function locate(id?: string, field?: string) {
   if (id) {
     dismiss()
-    jump(id, field)
+    focusSetting(id, field)
   }
 }
 function saveNative() {
@@ -113,6 +115,7 @@ function saveNative() {
   <Modal
     v-if="info"
     :title="heading"
+    :close-locked="busy"
     class="check"
     :class="{ 'data-check': info.scope === 'preview' }"
     @close="dismiss"
@@ -135,7 +138,7 @@ function saveNative() {
       </span>
     </template>
     <template v-if="info.state === 'checking'">
-      <p>只读扫描图像、字幕和模型。首次校验需要读取完整权重文件。</p>
+      <p>只读扫描图像、文本标签和模型。首次校验需要读取完整权重文件。</p>
       <progress v-if="info.progress" :value="info.progress.bytes" :max="info.progress.total"></progress>
       <progress v-else />
       <p v-if="info.progress">
@@ -148,6 +151,18 @@ function saveNative() {
         定位{{ info.error.field ? label(info.error.field) : '节点' }}
         <ArrowUpRight :size="15" />
       </button>
+      <div v-if="otherIssues.length" class="other-issues">
+        <h4>当前分支还需核对</h4>
+        <button
+          v-for="({ row, issue: item }, i) in otherIssues"
+          :key="i"
+          @click="locate(row.node.id, item.field)"
+        >
+          <span>{{ row.title }} · {{ item.message }}</span>
+          <ArrowUpRight :size="14" />
+        </button>
+      </div>
+      <button v-if="info.scope === 'train'" class="prepare-all" @click="prepare">打开训练准备</button>
     </template>
     <template v-else>
       <p v-if="which && info.scope === 'train'">
@@ -175,6 +190,7 @@ function saveNative() {
         </button>
       </div>
       <div v-if="tab === '概览'">
+        <PreflightSummary v-if="info.scope === 'train'" />
         <p v-if="info.reason" class="error">{{ info.reason }}</p>
         <p v-if="info.state === 'download'">以下文件有缺失，完整模型、目标层和显存检查需要在补齐后进行。</p>
         <div v-if="info.plan && ['train', 'plan_preview'].includes(info.scope)" class="totals">
@@ -201,11 +217,11 @@ function saveNative() {
             {{ info.dataset.image_files }} 张图片
           </h4>
           <p>
-            {{ info.dataset.examples_per_subset.length }} 个子集 ·
+            {{ info.dataset.examples_per_subset.length }} 个数据集 ·
             <template v-if="info.plan && ['train', 'statistics', 'plan_preview'].includes(info.scope)">
               每轮 {{ info.plan?.batches }} 批 ·
             </template>
-            {{ info.dataset.unique_captions }} 条不同字幕 · 最长
+            {{ info.dataset.unique_captions }} 条不同的文本标签 · 最长
             {{ info.dataset.longest_caption_chars }} 字符
           </p>
           <p v-if="info.dataset.validation_files" class="validation-summary">
@@ -218,7 +234,7 @@ function saveNative() {
           <details>
             <summary>{{ info.dataset.buckets.length }} 个分桶</summary>
             <p v-for="b in info.dataset.buckets" :key="b.width + '-' + b.height">
-              {{ b.width }} × {{ b.height }}　{{ b.examples }} 个样本
+              {{ b.width }} × {{ b.height }} · {{ megapixels(b.width, b.height) }} · {{ b.examples }} 个样本
             </p>
           </details>
         </div>
@@ -227,14 +243,14 @@ function saveNative() {
           <div class="preview-overview">
             <strong>{{ info.dataset?.image_files }} 张图片</strong>
             <span v-if="info.dataset?.validation_files">验证 {{ info.dataset.validation_files }} 张</span>
-            <span>{{ info.dataset?.examples_per_subset.length }} 个子集</span>
+            <span>{{ info.dataset?.examples_per_subset.length }} 个数据集</span>
             <span>{{ info.dataset?.buckets.length }} 个分桶</span>
-            <span>{{ info.dataset?.unique_captions }} 条不同字幕</span>
+            <span>{{ info.dataset?.unique_captions }} 条不同的文本标签</span>
           </div>
           <p v-if="info.dataset?.duplicate_files" class="caution">
             按图片内容发现 {{ info.dataset.duplicate_files }} 个重复文件。
           </p>
-          <p>按数据集顺序显示前 {{ info.examples.length }} 个样本，尚未应用训练时的随机字幕丢弃。</p>
+          <p>按数据集顺序显示前 {{ info.examples.length }} 个样本，预览时不会随机丢弃文本标签。</p>
           <div class="preview-grid">
             <figure v-for="(item, i) in info.examples" :key="i">
               <img :src="'data:image/jpeg;base64,' + item.jpeg" :alt="item.name" />
@@ -242,10 +258,13 @@ function saveNative() {
                 <strong>
                   {{ item.name }}{{ item.flip ? ' · 水平翻转' : '' }}{{ item.alpha_mask ? ' · 蒙版' : '' }}
                 </strong>
-                <small>{{ item.size.join(' × ') }} → {{ item.bucket.join(' × ') }}</small>
+                <small>
+                  {{ item.size.join(' × ') }} → {{ item.bucket.join(' × ') }} ·
+                  {{ megapixels(...item.bucket) }}
+                </small>
                 <small v-if="item.validation">仅用于验证 · 按图片内容去重</small>
                 <small v-else>重复 {{ item.repeats }} 次 · 权重 {{ item.weight }}</small>
-                <span>{{ item.prompt || '空字幕' }}</span>
+                <span>{{ item.prompt || '无文本标签' }}</span>
               </figcaption>
             </figure>
           </div>
@@ -327,7 +346,7 @@ function saveNative() {
             Rank {{ g.rank }} · Alpha {{ +g.alpha.toPrecision(6) }} · 基础学习率 {{ g.learning_rate }}
           </p>
         </template>
-        <div v-if="info.preview">
+        <div v-if="info.preview && (info.scope !== 'train' || !info.effective)">
           <h4>输出目录预览</h4>
           <p>{{ info.preview }}</p>
         </div>
@@ -351,15 +370,18 @@ function saveNative() {
         <pre>{{ info.native }}</pre>
       </div>
     </template>
-    <label class="authorize" v-if="info.scope === 'train' && info.state === 'download' && info.models">
-      <input type="checkbox" v-model="approved" />
+    <label
+      class="authorize"
+      v-if="!expired && info.scope === 'train' && info.state === 'download' && info.models"
+    >
+      <input type="checkbox" :disabled="busy" v-model="approved" />
       我允许本次从 Hugging Face 下载上面列出的 {{ info.models.missing.length }} 个缺件（共
       {{ bytes(info.models.download_bytes) }}）。清单扩大时重新确认。
     </label>
     <p v-if="issue" class="error">{{ issue }}</p>
     <template #footer>
       <div v-if="notice" class="queue-notice" :id="noticeId" role="status">
-        <AlertTriangle v-if="lost || paused" :size="16" aria-hidden="true" />
+        <AlertTriangle v-if="lost || paused || expired || pending" :size="16" aria-hidden="true" />
         <ListPlus v-else :size="16" aria-hidden="true" />
         <span>{{ notice }}</span>
       </div>
@@ -370,22 +392,25 @@ function saveNative() {
       <div class="grow" />
       <button class="outline" :disabled="busy" @click="dismiss">返回画布</button>
       <p v-if="!canSubmit && info.scope === 'train'" class="warning">服务缺少训练控制能力，请检查版本。</p>
+      <button v-if="expired && canSubmit" class="primary" :disabled="busy || !!pending" @click="repeat">
+        重新预检
+      </button>
       <button
-        v-if="canSubmit && info.scope === 'train' && info.state === 'download'"
+        v-else-if="canSubmit && info.scope === 'train' && info.state === 'download'"
         class="primary"
         :disabled="!approved || busy || !!pending"
         :aria-describedby="notice ? noticeId : undefined"
-        @click="enqueue(true)"
+        @click="submit"
       >
         <CloudDownload :size="16" />
-        排队补齐并训练
+        {{ busy ? '正在提交' : '排队补齐并训练' }}
       </button>
       <button
-        v-if="canSubmit && info.scope === 'train' && info.state === 'ready'"
+        v-else-if="canSubmit && info.scope === 'train' && info.state === 'ready'"
         class="primary"
         :disabled="busy || !!pending"
         :aria-describedby="notice ? noticeId : undefined"
-        @click="enqueue()"
+        @click="submit"
       >
         <ListPlus :size="16" />
         {{ busy ? '正在提交' : '排队运行' + (which ? ' ' + which : '') }}
@@ -394,6 +419,29 @@ function saveNative() {
   </Modal>
 </template>
 <style scoped>
+.other-issues {
+  display: grid;
+  gap: 4px;
+}
+.other-issues h4 {
+  margin: 18px 0 5px;
+}
+.other-issues button {
+  justify-content: space-between;
+  text-align: left;
+  white-space: normal;
+  background: var(--raised);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.other-issues button svg {
+  flex: none;
+  color: var(--a);
+}
+.prepare-all {
+  color: var(--a);
+  margin-top: 12px;
+}
 .queue-notice {
   display: flex;
   flex: 0 0 100%;

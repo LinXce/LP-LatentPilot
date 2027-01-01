@@ -39,7 +39,7 @@ def prepare(desk):
     return native.replace('parent = "runs"', f'parent = "{(desk.home / "output").as_posix()}"')
 
 
-def submit(api, native):
+def submission(api, native):
     base = next(r["ref"] for r in api("resources")["roots"] if r["role"] == "imports")
     flow = api("workflows/import", {"native": native, "base": base})
     check = api("checks", {"flow": flow, "target": flow["target"]})
@@ -50,8 +50,12 @@ def submit(api, native):
 
     status = wait(checked, 120)
     assert status["state"] == "ready", status.get("error")
-    return api("runs", {"request_id": str(uuid4()), "check_id": check["id"], "flow": flow,
-                        "target": flow["target"], "allow_download": False})
+    return {"request_id": str(uuid4()), "check_id": check["id"], "flow": flow,
+            "target": flow["target"], "allow_download": False}
+
+
+def submit(api, native):
+    return api("runs", submission(api, native))
 
 
 def finish_jobs(desk):

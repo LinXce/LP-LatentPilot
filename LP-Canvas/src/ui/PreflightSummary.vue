@@ -1,0 +1,134 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { display, megapixels } from '../flow/labels'
+import { check, checkedFlow } from '../flow/preflight'
+
+const config = computed(() => check.value?.effective)
+const model = computed(() => {
+  const c = config.value
+  if (!c) return ''
+  const type = String(c.components?.adapter ?? '')
+  const rank = c[type]?.rank
+  return [
+    display(c.components?.base_model),
+    display(type),
+    Number(rank) > 0 && !check.value?.estimates?.groups?.length ? 'Rank ' + rank : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+})
+const compute = computed(() => {
+  const c = config.value
+  if (!c) return ''
+  const t = c.training
+  return [
+    display(c.runtime?.device),
+    String(t?.precision ?? '').toUpperCase(),
+    c.data?.megapixels !== undefined
+      ? `像素上限 ${c.data.megapixels} MP`
+      : c.data?.resolution
+        ? `分辨率 ${c.data.resolution}（上限约 ${megapixels(Number(c.data.resolution))}）`
+        : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+})
+const batch = computed(() => {
+  const t = config.value?.training
+  if (!t?.batch_size || !t.gradient_accumulation_steps) return ''
+  const plan = check.value?.plan
+  const micro =
+    plan?.batch_min && plan?.batch_max && plan.batch_min !== plan.batch_max
+      ? plan.batch_min + '–' + plan.batch_max
+      : t.batch_size
+  return (
+    (t.dynamic_batch_size ? '动态批次 ' : '批量 ') + micro + ' · 梯度累积 ' + t.gradient_accumulation_steps
+  )
+})
+</script>
+<template>
+  <div class="submit-summary" v-if="config" aria-label="本次训练配置">
+    <div class="plan-heading">
+      <strong>{{ config.output?.name || checkedFlow?.name }}</strong>
+      <span>{{ model }}</span>
+    </div>
+    <div class="facts-line">
+      <span>{{ compute }}</span>
+      <span>{{ batch }}</span>
+    </div>
+    <details v-if="check?.preview" class="destination">
+      <summary :title="check.preview">
+        <span>输出目录预览</span>
+        <b dir="rtl">{{ check.preview }}</b>
+      </summary>
+      <p>{{ check.preview }}</p>
+      <small>创建任务时会分配实际序号，每次使用独立目录。</small>
+    </details>
+  </div>
+</template>
+<style scoped>
+.submit-summary {
+  display: grid;
+  gap: 7px;
+  padding: 12px 14px;
+  margin-bottom: 13px;
+  background: var(--raised);
+  border-left: 3px solid var(--a);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.plan-heading,
+.facts-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 5px 18px;
+  flex-wrap: wrap;
+}
+.plan-heading strong {
+  font: 600 15px/1.45 var(--sans);
+}
+.plan-heading span {
+  color: var(--a);
+}
+.facts-line,
+small {
+  color: var(--muted);
+}
+.destination {
+  margin: 0;
+  min-width: 0;
+}
+.destination summary {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  min-width: 0;
+  cursor: pointer;
+}
+.destination summary::before {
+  content: '▸';
+  color: var(--a);
+}
+.destination[open] summary::before {
+  content: '▾';
+}
+.destination summary span {
+  white-space: nowrap;
+}
+.destination b {
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.destination[open] b {
+  display: none;
+}
+.destination p {
+  margin: 4px 0;
+  user-select: all;
+}
+</style>

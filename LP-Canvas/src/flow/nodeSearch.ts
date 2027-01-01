@@ -1,3 +1,4 @@
+import { dataSearchTerm } from './dataNames.ts'
 import { label, values } from './labels.ts'
 import type { Snapshot } from './types.ts'
 import { acceptsField } from './valueLinks.ts'
@@ -37,6 +38,8 @@ export function nodeSearch(snapshot: Snapshot) {
   const index = new Map<string, string>()
   for (const [kind, spec] of Object.entries(snapshot.capabilities.nodes)) {
     const terms = [kind, spec.title]
+    if (kind === 'subset') terms.push('图文对', '图片目录')
+    if (kind === 'dataset' || kind === 'buckets') terms.push('图像大小', '图片大小', '像素', 'megapixel')
     if (kind === 'layer_group' || kind === 'new_lora') terms.push('lora.groups')
     if (kind !== 'value') {
       for (const [key, owner] of fields) {
@@ -48,7 +51,11 @@ export function nodeSearch(snapshot: Snapshot) {
   return (kind: string, text: string) => {
     const terms = index.get(kind)
     if (terms === undefined) return false
-    if (terms.includes(text.trim().toLowerCase())) return true
+    const query = text.trim().toLowerCase()
+    if (['数据子集', '子集'].includes(query)) return kind === 'subset'
+    if (query === '字幕处理') return kind === 'caption'
+    if (query === 'mp') return kind === 'dataset' || kind === 'buckets'
+    if (terms.includes(dataSearchTerm(query))) return true
     if (kind !== 'model') return false
     const key = searchKey(text)
     return !!key && models.some((name) => name.includes(key))

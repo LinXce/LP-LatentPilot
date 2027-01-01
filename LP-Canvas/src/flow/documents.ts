@@ -27,7 +27,7 @@ export function differences(a: Workflow, b: Workflow, tid: string) {
       fields.set(n.id + ' · 节点', n.kind + ' / ' + n.version)
       for (const [key, value] of Object.entries(n.params)) fields.set(n.id + ' · ' + key, value)
       if (n.origin) fields.set(n.id + ' · 恢复身份', n.origin.sha256)
-      if (n.subset_defaults) fields.set(n.id + ' · 子集默认值', n.subset_defaults)
+      if (n.subset_defaults) fields.set(n.id + ' · 数据集默认值', n.subset_defaults)
     }
     for (const e of w.edges) {
       if (!seen.has(e.target)) continue

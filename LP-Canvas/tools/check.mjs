@@ -7,6 +7,8 @@ const checks = [
   'check-editor',
   'check-node-actions',
   'check-close',
+  'check-prepare',
+  'check-results',
   'check-menu',
   'check-catalog',
   'check-models',
@@ -25,7 +27,9 @@ const checks = [
   'check-branches',
   'check-workspace',
   'check-modules',
+  'check-megapixels',
   'check-library',
+  'check-library-order',
   'check-collections',
   'check-lora',
   'check-groups',
@@ -46,9 +50,12 @@ if (suite.some((name) => !['check-file', 'check-catalog'].includes(name)) && !pr
   throw Error('Set LP_PYTHON to a service interpreter')
 if (
   !pick.length ||
+  suite.includes('check-prepare') ||
+  suite.includes('check-results') ||
   suite.includes('check-monitor') ||
   suite.includes('check-logpages') ||
   suite.includes('check-modules') ||
+  suite.includes('check-megapixels') ||
   suite.includes('check-library') ||
   suite.includes('check-collections') ||
   suite.includes('check-budget') ||

@@ -13,7 +13,7 @@ resolution = 768
 caption_dropout = 0.05
 buckets = true
 
-# 使用子集时不填 data.directory，两个子集中的图片名可以相同。
+# 使用多个数据集时不填 data.directory，不同目录中的图片可以同名。
 [[data.subsets]]
 directory = "D:/LP-Demo/datasets/subject"
 recursive = true

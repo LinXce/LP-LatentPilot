@@ -7,13 +7,13 @@ export const labels: Record<string, string> = {
   offline: '仅使用本地模型',
   max_download_gib: '下载上限 (GiB)',
   directory: '数据目录',
-  subsets: '多个子集',
-  caption_format: '字幕格式',
+  subsets: '数据集列表',
+  caption_format: '文本标签格式',
   fixed_caption: '固定提示词',
-  caption_extension: '字幕后缀',
+  caption_extension: '标签文件扩展名',
   tag_csv: '标签分类表',
-  prefix: '字幕前缀',
-  suffix: '字幕后缀',
+  prefix: '文本标签前缀',
+  suffix: '文本标签后缀',
   recursive: '包含子目录',
   validation_only: '仅用于验证',
   validation_split: '验证集比例',
@@ -26,8 +26,9 @@ export const labels: Record<string, string> = {
   weight: '损失倍率',
   flip: '水平翻转',
   alpha_mask: '透明蒙版',
-  caption_dropout: '字幕丢弃率',
+  caption_dropout: '文本标签丢弃率',
   resolution: '分辨率',
+  megapixels: '像素上限 (MP)',
   buckets: '宽高比分桶',
   max_tokens: 'Token 上限',
   precision: '计算精度',
@@ -234,6 +235,14 @@ export const quick: Record<string, string[]> = {
     'training.precision',
   ],
 }
+// data.resolution is the square root of the pixel ceiling. Previews also
+// report the real two-dimensional bucket after crop and stride alignment.
+export function megapixels(width: number, height = width) {
+  const mp = (width * height) / 1_000_000
+  if (!Number.isFinite(mp) || mp <= 0) return '—'
+  return Number(mp.toFixed(mp < 0.001 ? 4 : mp < 0.1 ? 3 : 2)) + ' MP'
+}
+
 export function display(value: unknown) {
   const text = String(value ?? '')
   return Array.isArray(value)

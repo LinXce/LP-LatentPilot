@@ -4,6 +4,7 @@ import type { Params, Workflow } from '../flow/types'
 import { display } from '../flow/labels'
 import type { Collection } from './collections'
 import type { PresetKind } from './bindings'
+import { libraryPageSize, useLibraryOrder } from './order'
 
 export type Kind = PresetKind | 'workflow'
 export const titles = { model: '模型', dataset: '数据集', workflow: '工作流' }
@@ -13,6 +14,9 @@ export const available = computed(
 )
 export const supportsSets = computed(
   () => available.value && snapshot.value.capabilities.features.includes('library_sets'),
+)
+export const canOrder = computed(
+  () => available.value && snapshot.value.capabilities.features.includes('library_sort'),
 )
 export const pageBusy = ref(false)
 export const resourcePage = computed(() => (opened.value?.page ? opened.value.kind : undefined))
@@ -29,6 +33,8 @@ export type Summary = {
   name: string
   revision: number
   updated: number
+  accessed?: number | null
+  initial?: string
   info: Record<string, number | string | boolean>
 }
 export type Item = Summary & {
@@ -59,7 +65,7 @@ export function details(row: Summary) {
   if (row.kind === 'dataset' && Number(i.groups) > 1)
     return (
       i.groups +
-      ' 个子集 · ' +
+      ' 个数据集 · ' +
       (Number(i.groups) - Number(i.validation_count)) +
       ' 训练 / ' +
       i.validation_count +
@@ -77,14 +83,40 @@ export const dateLabel = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
 })
 export const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
-export async function fetchItem(id: string) {
-  return api<Item>('/library/' + id)
+export async function fetchItem(id: string, signal?: AbortSignal) {
+  return api<Item>('/library/' + id, undefined, true, signal)
+}
+
+// An immediately reopened list or a quick switch to "recent" must include
+// the previous selection, even if the view that started it has been closed.
+const visits = new Map<Promise<number | undefined>, Kind>()
+export function visit(row: Summary) {
+  if (!canOrder.value) return Promise.resolve(undefined)
+  const operation = recordVisit(row)
+  visits.set(operation, row.kind)
+  void operation.finally(() => visits.delete(operation))
+  return operation
+}
+async function recordVisit(row: Summary) {
+  try {
+    const stamp = await api<{ accessed: number }>(
+      '/library/visit',
+      { id: row.id, revision: row.revision },
+      true,
+      AbortSignal.timeout(5000),
+    )
+    return stamp.accessed
+  } catch {
+    // A failed usage update must not invalidate a successful edit or open.
+    return
+  }
 }
 export function useRecords(kind: Ref<Kind>) {
+  const { order, sortBy } = useLibraryOrder(kind, canOrder)
   const query = ref(''),
     offset = ref(0),
     total = ref(0),
-    limit = ref(50)
+    limit = ref(libraryPageSize)
   const list = shallowRef<Summary[]>([]),
     selected = shallowRef<Item>()
   const error = ref(''),
@@ -93,12 +125,18 @@ export function useRecords(kind: Ref<Kind>) {
   // A stale response from a different tab/search must never be applied to a target.
   let sequence = 0,
     timer = 0
+  let controller: AbortController | undefined
+  function begin() {
+    controller = new AbortController()
+    return AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
+  }
   function stop() {
+    controller?.abort()
     clearTimeout(timer)
     sequence++
   }
   onScopeDispose(stop)
-  async function select(key: string) {
+  async function select(key: string, explicit = false) {
     stop()
     const request = sequence
     error.value = ''
@@ -107,8 +145,17 @@ export function useRecords(kind: Ref<Kind>) {
     loading.value = !!key
     if (!key) return
     try {
-      const record = await fetchItem(key)
-      if (request === sequence) selected.value = record
+      const record = await fetchItem(key, begin())
+      if (request !== sequence) return
+      selected.value = record
+      // The automatic first-row preview must never count as an access.
+      if (explicit && canOrder.value) {
+        void visit(record).then((at) => {
+          if (!at || request !== sequence || selected.value?.id !== key) return
+          // Keep the row under the pointer until refresh or navigation.
+          list.value = list.value.map((item) => (item.id === key ? { ...item, accessed: at } : item))
+        })
+      }
     } catch (e) {
       if (request === sequence) error.value = message(e)
     } finally {
@@ -129,8 +176,24 @@ export function useRecords(kind: Ref<Kind>) {
     loading.value = true
     try {
       const params = new URLSearchParams({ kind: kind.value, q: query.value.trim(), offset: String(start) })
+      if (canOrder.value) {
+        const [sort, direction] = order.value.split(':')
+        params.set('sort', sort)
+        params.set('direction', direction)
+        if (prefer) params.set('focus', prefer)
+      }
+      if (visits.size && order.value.startsWith('accessed:')) {
+        const pending = [...visits.keys()].filter((op) => visits.get(op) === kind.value)
+        await Promise.all(pending)
+        if (request !== sequence) return
+      }
       const [page] = await Promise.all([
-        api<{ items: Summary[]; total: number; limit: number }>('/library?' + params),
+        api<{ items: Summary[]; total: number; limit: number; offset?: number }>(
+          '/library?' + params,
+          undefined,
+          true,
+          begin(),
+        ),
         refresh ? updateRoots() : undefined,
       ])
       if (request !== sequence) return
@@ -139,7 +202,7 @@ export function useRecords(kind: Ref<Kind>) {
         return
       }
       list.value = page.items
-      offset.value = start
+      offset.value = page.offset ?? start
       total.value = page.total
       limit.value = page.limit
       await select(page.items.find((row) => row.id === prefer)?.id ?? page.items[0]?.id ?? '')
@@ -147,6 +210,7 @@ export function useRecords(kind: Ref<Kind>) {
       if (request === sequence) {
         error.value = message(e)
         list.value = []
+        total.value = offset.value = 0
         loading.value = false
       }
     }
@@ -167,8 +231,12 @@ export function useRecords(kind: Ref<Kind>) {
     { flush: 'sync' },
   )
   watch(
-    [kind, available],
-    () => {
+    [kind, available, canOrder, order],
+    ([next, online, sortable], [previous, wasOnline, wasSortable]) => {
+      if (next === previous && online === wasOnline && sortable === wasSortable) {
+        void load(0)
+        return
+      }
       total.value = 0
       list.value = []
       offset.value = 0
@@ -176,5 +244,20 @@ export function useRecords(kind: Ref<Kind>) {
     },
     { immediate: true },
   )
-  return { query, offset, total, limit, list, selected, active, error, loading, load, select, reload }
+  return {
+    query,
+    offset,
+    total,
+    limit,
+    list,
+    selected,
+    active,
+    error,
+    loading,
+    load,
+    select,
+    reload,
+    order,
+    sortBy,
+  }
 }

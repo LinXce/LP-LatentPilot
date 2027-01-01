@@ -6,11 +6,13 @@ import { display } from '../flow/labels'
 import type { Item } from './state'
 import { representative, type Entry } from './collections'
 import { snapshot } from '../client'
-import { useChoiceList } from './choiceList'
+import { useChoiceFilter, useChoiceList } from './choiceList'
+import GroupFilter from './GroupFilter.vue'
 const props = defineProps<{ row: Item }>()
 const selected = defineModel<number>({ required: true })
 const list = ref<HTMLElement>()
-useChoiceList(list, selected, () => props.row)
+const { query, choices } = useChoiceFilter(() => props.row.collection?.entries ?? [])
+useChoiceList(list, selected, () => choices.value)
 const invalid = computed(() => new Set(props.row.issues.map((issue) => issue.index)))
 const model = computed(() => props.row.kind === 'model')
 const fields = computed(() => Object.values(snapshot.value.catalogs)[0].fields)
@@ -44,19 +46,33 @@ function sample(entry: Entry) {
     <p v-if="row.collection.note" class="resource-note">{{ row.collection.note }}</p>
     <div class="choice-heading">
       <strong>
-        {{ model ? '路径组' : '数据子集' }}
+        {{ model ? '路径组' : '数据集列表' }}
         <b>{{ row.collection.entries.length }}</b>
       </strong>
       <span v-if="row.collection.entries.length > 1">
         {{ model ? '选中一组填入底模' : '按列表顺序添加全部，或选中一项单独使用' }}
       </span>
     </div>
-    <div ref="list" class="collection-choices" role="group" :aria-label="model ? '选择路径组' : '选择子集'">
+    <GroupFilter
+      v-model="query"
+      :model="model"
+      :count="choices.length"
+      :total="row.collection.entries.length"
+      :hidden-selection="
+        choices.some((r) => r.i === selected) ? '' : row.collection.entries[selected]?.name
+      "
+    />
+    <div
+      ref="list"
+      class="collection-choices"
+      role="group"
+      :aria-label="model ? '选择路径组' : '选择数据集'"
+    >
       <button
-        v-for="(entry, i) in row.collection.entries"
+        v-for="{ entry, i } in choices"
         :key="i"
         :aria-pressed="i === selected"
-        :aria-label="(model ? '选择路径组 ' : '选择子集 ') + entry.name"
+        :aria-label="(model ? '选择路径组 ' : '选择数据集 ') + entry.name"
         :title="sample(entry)"
         @click="selected = i"
       >

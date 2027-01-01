@@ -35,7 +35,7 @@ const estimate = computed(() => {
     </details>
     <details v-if="stats" :open="detail" class="token-stats">
       <summary>
-        字幕 Token ·
+        文本标签 Token ·
         <template v-if="stats.source_maximum != null">T5</template>
         中位数 {{ stats.median }}　P95 {{ stats.p95 }}　最长 {{ stats.maximum }}
         <template v-if="stats.source_maximum != null">· Qwen3 最长 {{ stats.source_maximum }}</template>

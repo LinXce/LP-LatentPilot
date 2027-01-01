@@ -44,6 +44,13 @@
   border-top: 1px solid var(--line);
   padding-top: 11px;
 }
+.dataset-order span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .field {
   padding: 6px 0;
   position: relative;
@@ -59,6 +66,17 @@
   align-items: center;
   margin-bottom: 7px;
   min-height: 20px;
+}
+.field .size-control {
+  display: flex;
+  gap: 8px;
+}
+.field .size-control input {
+  flex: 1;
+  min-width: 0;
+}
+.field .mp-limit {
+  margin-top: 5px;
 }
 .field-head button {
   color: var(--sub);

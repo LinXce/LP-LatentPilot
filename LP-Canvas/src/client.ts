@@ -1,6 +1,8 @@
 import { computed, ref, shallowRef } from 'vue'
 import { offline } from './flow/graph'
 import { nodeSearch } from './flow/nodeSearch'
+import { alignDataNames } from './flow/dataNames'
+import { enableSizeEditor } from './flow/size'
 import type { Capabilities, Catalog, Place, Snapshot } from './flow/types'
 
 import { api, resetSession } from './http'
@@ -46,7 +48,10 @@ export async function reconnect() {
       }),
     )
     await updateRoots()
-    snapshot.value = { capabilities: cap, catalogs }
+    const live = { capabilities: cap, catalogs }
+    alignDataNames(live, offline)
+    enableSizeEditor(live, offline)
+    snapshot.value = live
     online.value = true
     reason.value = ''
   } catch (e) {

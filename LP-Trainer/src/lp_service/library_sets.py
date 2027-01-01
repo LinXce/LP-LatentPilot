@@ -1,16 +1,11 @@
 """Named alternatives for one base model and ordered data subsets, separate from training config."""
 
-import unicodedata
-
 from . import library_content as content
 from .errors import Problem, require
+from .library_order import normalized
 
 LIMIT = 256
 MAX_PATHS = 1024
-
-
-def normalized(name):
-    return unicodedata.normalize("NFKC", name).casefold().strip()
 
 
 def _entry(roots, kind, item, base, names, signatures, folders):
@@ -39,7 +34,7 @@ def _entry(roots, kind, item, base, names, signatures, folders):
                     (recursive and directory.is_relative_to(other))
                     or (info["recursive"] and other.is_relative_to(directory))
                 ),
-                "目录与另一个递归子集重叠，请关闭父目录的递归读取或选择其他目录",
+                "目录与另一个递归读取的目录重叠，请关闭父目录的递归读取或选择其他目录",
             )
         folders[directory] = info["recursive"]
     signatures.add(signature)
@@ -50,7 +45,7 @@ def pack(roots, kind, group):
     require(kind in ("model", "dataset"), "只有模型与数据集支持路径组")
     require(isinstance(group, dict) and group.keys() <= {"primary", "entries", "note"}, "路径组格式无效")
     entries, primary, note = group.get("entries"), group.get("primary"), group.get("note", "")
-    require(isinstance(entries, list) and 1 <= len(entries) <= LIMIT, f"请提供 1 到 {LIMIT} 个路径组或子集")
+    require(isinstance(entries, list) and 1 <= len(entries) <= LIMIT, f"请提供 1 到 {LIMIT} 个路径组或数据集")
     require(type(primary) is int and 0 <= primary < len(entries), "默认条目无效")
     require(
         isinstance(note, str) and len(note) <= 2048 and all(c.isprintable() or c in "\r\n\t" for c in note),
@@ -63,7 +58,7 @@ def pack(roots, kind, group):
         try:
             entry, info = _entry(roots, kind, item, base, names, signatures, folders)
         except (ValueError, TypeError, OverflowError) as exc:
-            label = "路径组" if kind == "model" else "子集"
+            label = "路径组" if kind == "model" else "数据集"
             raise Problem(
                 f"第 {index + 1} 个{label} · {exc}",
                 field=exc.info["field"] if isinstance(exc, Problem) else "",

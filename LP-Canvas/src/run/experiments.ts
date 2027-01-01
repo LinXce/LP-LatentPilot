@@ -15,7 +15,7 @@ export function comparisonIssues(x: Experiment, y: Experiment) {
   else if (x.snapshot.model_digest !== y.snapshot.model_digest) notes.push('底模文件或版本不同')
   if ((x.snapshot.initialization_digest ?? null) !== (y.snapshot.initialization_digest ?? null))
     notes.push('初始权重、保存点或通道校准文件不同')
-  if (x.snapshot.input_digest !== y.snapshot.input_digest) notes.push('数据、字幕、预处理或划分不同')
+  if (x.snapshot.input_digest !== y.snapshot.input_digest) notes.push('图片、文本标签、预处理或划分不同')
   if (x.snapshot.config.training?.seed !== y.snapshot.config.training?.seed) notes.push('训练种子不同')
   if (
     [x, y].some(

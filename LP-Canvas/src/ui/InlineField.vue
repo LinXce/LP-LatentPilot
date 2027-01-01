@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import SizeMode from './SizeMode.vue'
+import { isSize, mpKey } from '../flow/size'
 import { catalogFor, commitField } from '../flow/fields'
 import { computeConflicts } from '../flow/conditional'
 import { current, readonly, select } from '../flow/editor'
-import { display, label } from '../flow/labels'
+import { display, label, megapixels } from '../flow/labels'
 import type { Block, Field } from '../flow/types'
 const props = defineProps<{ node: Block; name: string; field: Field }>()
 defineEmits<{ open: [] }>()
@@ -22,7 +24,13 @@ function blur(event: KeyboardEvent) {
 </script>
 <template>
   <div class="prop inline-setting">
-    <button :title="field.detail" @click="$emit('open')">{{ label(name) }}</button>
+    <SizeMode v-if="isSize(name)" :node="node" compact />
+    <button v-if="isSize(name)" class="size-hint" :title="field.detail" @click="$emit('open')">
+      {{ name === mpKey ? (field.editorOnly ? '旧服务' : '上限') : '≈' + megapixels(Number(value)) }}
+    </button>
+    <button v-else :title="field.detail" @click="$emit('open')">
+      {{ label(name) }}
+    </button>
     <select
       v-if="field.choices.length"
       :aria-label="label(name) + ' · 节点内编辑'"
@@ -45,6 +53,7 @@ function blur(event: KeyboardEvent) {
       v-else
       :aria-label="label(name) + ' · 节点内编辑'"
       type="number"
+      :class="{ 'size-input': isSize(name) }"
       step="any"
       :min="field.minimum ?? undefined"
       :max="field.maximum ?? undefined"
@@ -82,6 +91,20 @@ function blur(event: KeyboardEvent) {
 .inline-setting :is(select, input):focus {
   border-color: var(--border);
   background: var(--surface);
+}
+.inline-setting .size-hint {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.inline-setting .size-input {
+  min-width: 0;
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
+}
+.inline-setting .size-input::-webkit-inner-spin-button {
+  appearance: none;
 }
 .inline-setting option {
   background: var(--surface);
