@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { showLibrary } from '../library/state'
 import { LibraryBig } from '@lucide/vue'
+import { motion } from '../theme'
 import { ref, watch } from 'vue'
 import { ChevronDown, Download, FileInput, FilePlus2, FolderOpen, Redo2, Undo2 } from '@lucide/vue'
 import { notify, online, snapshot } from '../client'
@@ -96,47 +97,49 @@ function keydown(e: KeyboardEvent) {
       <span>{{ doc.name }}</span>
       <ChevronDown :size="15" />
     </button>
-    <div v-if="active" id="file-menu" class="file-menu" role="group" aria-label="工作流菜单">
-      <div class="file-actions" @click="($event.target as Element).closest('button') && close()">
-        <label>
-          工作流名称
-          <input ref="nameField" :value="doc.name" @change="rename" @keydown.enter="close" />
-        </label>
-        <button @click="replace(blank())">
-          <FilePlus2 />
-          空白工作流
-        </button>
-        <button @click="picker?.click()">
-          <FolderOpen />
-          打开工作流
-        </button>
-        <button
-          :disabled="!online || !snapshot.capabilities.features.includes('native')"
-          @click="importDialog = true"
-        >
-          <FileInput />
-          导入原生配置
-        </button>
-        <button @click="showLibrary('workflow')">
-          <LibraryBig />
-          工作流管理
-        </button>
-        <button class="save" aria-label="另存工作流" @click="save()">
-          <Download />
-          另存工作流
-          <kbd>Ctrl S</kbd>
-        </button>
-        <button class="small-action" :disabled="!canUndo" @click="undo()">
-          <Undo2 />
-          撤销
-        </button>
-        <button class="small-action" :disabled="!canRedo" @click="undo(false)">
-          <Redo2 />
-          重做
-        </button>
+    <Transition name="dismiss" :css="motion">
+      <div v-if="active" id="file-menu" class="file-menu" role="group" aria-label="工作流菜单">
+        <div class="file-actions" @click="($event.target as Element).closest('button') && close()">
+          <label>
+            工作流名称
+            <input ref="nameField" :value="doc.name" @change="rename" @keydown.enter="close" />
+          </label>
+          <button @click="replace(blank())">
+            <FilePlus2 />
+            空白工作流
+          </button>
+          <button @click="picker?.click()">
+            <FolderOpen />
+            打开工作流
+          </button>
+          <button
+            :disabled="!online || !snapshot.capabilities.features.includes('native')"
+            @click="importDialog = true"
+          >
+            <FileInput />
+            导入原生配置
+          </button>
+          <button @click="showLibrary('workflow')">
+            <LibraryBig />
+            工作流管理
+          </button>
+          <button class="save" aria-label="另存工作流" @click="save()">
+            <Download />
+            另存工作流
+            <kbd>Ctrl S</kbd>
+          </button>
+          <button class="small-action" :disabled="!canUndo" @click="undo()">
+            <Undo2 />
+            撤销
+          </button>
+          <button class="small-action" :disabled="!canRedo" @click="undo(false)">
+            <Redo2 />
+            重做
+          </button>
+        </div>
+        <WorkflowPicker @opened="close" />
       </div>
-      <WorkflowPicker @opened="close" />
-    </div>
+    </Transition>
     <input ref="picker" type="file" hidden accept=".json" @change="loadFile" />
   </div>
 </template>

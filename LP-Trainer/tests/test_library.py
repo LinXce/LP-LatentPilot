@@ -1,4 +1,5 @@
 import copy
+import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -37,6 +38,25 @@ class LibraryTests(unittest.TestCase):
                 {"id": "a", "kind": "future", "version": 8, "params": {}, "x": 0, "y": 1},
             ]}}
         self.enterContext(patch("socket.socket.connect", side_effect=AssertionError("network")))
+
+    def test_shared_resource_contract(self):
+        contract = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())
+        for directory in (self.model / "local" / "parts", self.model / "spare",
+                          self.images / "train", self.images / "validation"):
+            directory.mkdir(parents=True)
+        for sample in contract["library_sets"]:
+            with self.subTest(kind=sample["kind"]):
+                text = json.dumps(sample).replace("@models_pipeline", self.m + "/local")
+                text = text.replace("@models_empty", self.m + "/spare").replace("@data_synthetic", self.d)
+                request = json.loads(text)
+                saved = self.service.save(request)
+                item = self.service.read(saved["id"])
+                group = request["collection"]
+                self.assertEqual(item["issues"], [])
+                self.assertEqual(item["collection"], group)
+                self.assertEqual(item["payload"], group["entries"][group["primary"]]["params"])
+                self.assertEqual(item["info"]["paths"], 3 if sample["kind"] == "model" else 2)
+                self.assertEqual(item["info"]["primary_name"], group["entries"][group["primary"]]["name"])
 
     def test_names_are_unique_by_category_revision_protects_stale_clients(self):
         model = self.service.save(self.paths)
@@ -139,6 +159,88 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue(self.service.save({**self.data, "payload": subset})["info"]["validation_only"])
         self.assertTrue(self.service.inspect(self.paths)["missing"])
         self.assertEqual(list(self.model.iterdir()), [])
+
+    def test_model_groups_keep_a_flat_default_and_legacy_edits_cannot_discard_siblings(self):
+        backup = self.model / "SSD"
+        backup.mkdir()
+        original = self.service.save(self.paths)
+        primary = self.paths["payload"]
+        alternate = {**primary, "model.root": self.m + "/SSD", "model.search_dirs": [self.m]}
+        group = {"primary": 1, "note": "Cold cache\n明天复测", "entries": [
+            {"name": "工作站", "params": primary}, {"name": "移动 SSD", "params": alternate},
+        ]}
+        saved = self.service.save({**original, "collection": group})
+        self.assertEqual(saved["info"]["groups"], 2)
+        self.assertEqual(saved["info"]["paths"], 3)
+        for q in ("移动 ｓｓｄ", "工作站", "ANIMA", "cache"):
+            self.assertEqual(self.service.listing("model", q)["items"], [saved])
+        self.assertNotIn("_keywords", saved["info"])
+        self.assertNotIn("collection", saved)
+        item = Library(Store(self.home), Roots(self.home)).read(saved["id"])
+        self.assertEqual(item["payload"], alternate)
+        self.assertEqual(item["collection"], group)
+        self.assertEqual(item["issues"], [])
+        with self.assertRaises(Problem) as error:
+            self.service.save({**saved, "payload": primary})
+        self.assertEqual(error.exception.status, 409)
+        with self.assertRaises(Problem):
+            self.service.save({**saved, "payload": primary, "collection": group})
+        backup.rename(self.model / "offline")
+        item = self.service.read(saved["id"])
+        self.assertEqual([issue["index"] for issue in item["issues"]], [1])
+        self.assertEqual(item["collection"]["entries"][0]["params"], primary)
+        fixed = self.service.save({**saved, "collection": {"primary": 0, "entries": group["entries"][:1]}})
+        self.assertEqual(self.service.read(fixed["id"])["issues"], [])
+        self.assertEqual(self.service.listing("model", "cache")["total"], 0)
+        self.assertTrue((self.model / "offline").is_dir())
+
+    def test_group_boundaries_and_reject_unauthorized_duplicate_or_mixed_model(self):
+        opts = {"name": "主路径", "params": self.paths["payload"]}
+        folder = self.model / "models"
+        folder.mkdir()
+        ref = self.roots.add("models", folder)
+        spare = {"name": "分件", "params": {**opts["params"], "model.root": self.m + "/models"}}
+        group = {"primary": 0, "entries": [opts, spare]}
+        for change in [
+            {"primary": True}, {"primary": -1}, {"primary": 2}, {"primary": "1"},
+            {"entries": []}, {"entries": [None]}, {"note": "a" * 2049}, {"unknown": 42},
+            {"entries": [opts, {**spare, "name": " 主路径 "}]},
+            {"entries": [opts, {**opts, "name": "重复"}]},
+            {"entries": [spare, {**opts, "params": {**opts["params"], "model.root": ref}}]},
+            *({"entries": [opts, {**spare, "params": {**spare["params"], **extra}}]} for extra in [
+                {"model.root": self.d}, {"model.root": self.m + "/../models"},
+                {"model.offline": True}, {"components.base_model": "krea2"},
+                {"model.vae": "D:/not-granted"}, {"model.search_dirs": [self.m, self.m]},
+            ]),
+        ]:
+            with self.subTest(change=change), self.assertRaises(Problem):
+                self.service.save({"kind": "model", "name": "主机", "collection": {**group, **change}})
+        with self.assertRaises(Problem):
+            self.service.save({**self.flow, "collection": group})
+        self.assertEqual(self.service.listing("model")["total"], 0)
+
+    def test_dataset_groups_select_distinct_subsets_with_independent_settings(self):
+        (self.images / "holdout").mkdir()
+        a = {"name": "训练", "params": {**self.data["payload"], "data.repeats": 3}}
+        b = {"name": "验证", "params": {"data.directory": self.d + "/holdout",
+             "data.validation_only": True, "data.caption_format": "fixed", "data.fixed_caption": "ok"}}
+        body = {"kind": "dataset", "name": "子集组"}
+        parent = {"name": "递归", "params": {**a["params"], "data.recursive": True}}
+        for entries in ([parent, b], [b, parent], [a, {**a, "name": "相同路径"}],
+                        [a, {**b, "params": {**b["params"], "data.repeats": 0}}]):
+            with self.assertRaises(Problem):
+                self.service.save({**body, "collection": {"primary": 1, "entries": entries}})
+        saved = self.service.save({**body, "collection": {"primary": 0, "entries": [a, b]}})
+        self.assertEqual(saved["info"]["validation_count"], 1)
+        item = self.service.read(saved["id"])
+        self.assertEqual(item["payload"], a["params"])
+        self.assertEqual(item["collection"]["entries"], [a, b])
+        self.assertEqual(item["issues"], [])
+        row = self.service.save({**saved, "collection": {"primary": 0, "entries": [b, a]}})
+        with self.assertRaises(Problem) as error:
+            self.service.save(item)
+        self.assertEqual(error.exception.status, 409)
+        self.assertEqual(self.service.read(row["id"])["payload"], b["params"])
 
     def test_draft_storage_is_inert_and_persistent(self):
         original = copy.deepcopy(self.flow)

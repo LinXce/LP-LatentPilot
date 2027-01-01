@@ -1,6 +1,61 @@
 {
   "api": 1,
   "workflow": 1,
+  "library_sets": [
+    {
+      "kind": "model",
+      "name": "MOSS 双盘",
+      "collection": {
+        "primary": 1,
+        "note": "优先使用本机",
+        "entries": [
+          {
+            "name": "移动盘",
+            "params": {
+              "components.base_model": "moss_image_base",
+              "model.root": "@models_empty"
+            }
+          },
+          {
+            "name": "本机",
+            "params": {
+              "components.base_model": "moss_image_base",
+              "model.root": "@models_pipeline",
+              "model.search_dirs": [
+                "@models_pipeline/parts"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "dataset",
+      "name": "建筑场景",
+      "collection": {
+        "primary": 0,
+        "note": "验证目录单列",
+        "entries": [
+          {
+            "name": "白天",
+            "params": {
+              "data.directory": "@data_synthetic/train",
+              "data.repeats": 3,
+              "data.caption_format": "fixed",
+              "data.fixed_caption": "daylight"
+            }
+          },
+          {
+            "name": "黄昏",
+            "params": {
+              "data.directory": "@data_synthetic/validation",
+              "data.validation_only": true
+            }
+          }
+        ]
+      }
+    }
+  ],
   "cases": [
     {
       "id": "modular_preview",

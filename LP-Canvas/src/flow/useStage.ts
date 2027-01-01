@@ -334,7 +334,10 @@ export function useStage() {
     if (readonly.value) return
     popup.value = {
       at: world(p),
-      client: { x: clamp(p.x, 4, size.value.w - 214), y: clamp(p.y, 4, size.value.h - 315) },
+      client: {
+        x: clamp(p.x, 4, Math.max(4, size.value.w - 218)),
+        y: clamp(p.y, 4, Math.max(4, size.value.h - 314)),
+      },
       origin,
     }
   }

@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { doc, inspecting } from '../flow/editor'
 import type { Block } from '../flow/types'
 import { target, tab, panel, observe } from './state'
-import { stageText } from './protocol'
+import { currentStep, stageText } from './protocol'
 import { fileUrl } from './assets'
 import { observation } from './observers'
 import SparkChart from './SparkChart.vue'
@@ -44,7 +44,7 @@ function open() {
     <template v-else-if="run">
       <SparkChart v-if="points.length" small :points="points" />
       <span>
-        {{ run.id.slice(0, 6) }} · {{ stageText(run) }} · {{ run.progress?.step ?? '—' }} /
+        {{ run.id.slice(0, 6) }} · {{ stageText(run) }} · {{ currentStep(run) || '—' }} /
         {{ run.plan.total_steps }} 步
       </span>
     </template>

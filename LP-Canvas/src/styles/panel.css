@@ -84,6 +84,31 @@
 }
 .run-head .tabs {
   margin: 0;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.run-head .light-monitor {
+  color: var(--a);
+  font-size: 13px;
+  padding: 5px 8px;
+}
+@media (max-width: 895px) {
+  .light-monitor span {
+    display: none;
+  }
+}
+@media (max-width: 530px) {
+  .run-head {
+    gap: 3px;
+    padding: 0 6px;
+  }
+  .run-head .tabs > button {
+    padding: 4px;
+  }
+  .run-head button.danger {
+    padding: 4px;
+  }
 }
 .run-body {
   display: flex;
@@ -121,11 +146,11 @@
   margin: 10px 0 7px;
   flex: none;
 }
+/* One paint per progress update. Animating width forces per-frame layout. */
 .run-meter i {
   display: block;
   height: 100%;
   background: var(--a);
-  transition: width 0.23s;
 }
 .run-panel :is(.succeeded, .running) {
   color: var(--a);

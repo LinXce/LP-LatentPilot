@@ -22,6 +22,10 @@ export function resolved(value: string) {
     [entry.path, ...rest].join(entry.path.includes('\\') ? '\\' : '/')
   )
 }
+export function directoryId(ref: string) {
+  const path = resolved(ref)
+  return path.includes('\\') ? path.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase() : path
+}
 export function suffix(key: string) {
   if (
     [

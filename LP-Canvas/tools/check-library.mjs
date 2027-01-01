@@ -231,7 +231,7 @@ await withPage(async (page, server) => {
   await page.reload()
   await page.locator('.connection i.lit').waitFor()
   await page.locator('.flowname').click()
-  await click('工作流管理')
+  await page.locator('.file-menu').getByRole('button', { name: '工作流管理', exact: true }).click()
   await detail.getByText('常用方案', { exact: true }).waitFor()
   await screenshot('dark')
   await click('打开工作流', sheet)

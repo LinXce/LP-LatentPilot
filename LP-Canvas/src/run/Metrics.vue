@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import { metrics, type Metric } from './curves'
 import GradientDetails from './GradientDetails.vue'
 import { points, traces } from './state'
-import { speed, duration, type Run } from './protocol'
+import { currentStep, speed, duration, type Run } from './protocol'
 import Performance from './Performance.vue'
 import SparkChart from './SparkChart.vue'
 defineProps<{ run: Run }>()
@@ -20,7 +20,7 @@ const chart = computed(() => (metric.value === 'validation_loss' ? traces.value.
       </span>
       <span>
         更新步数
-        <b>{{ run.progress?.step ?? (run.start_step || '—') }} / {{ run.plan.total_steps }}</b>
+        <b>{{ currentStep(run) || '—' }} / {{ run.plan.total_steps }}</b>
       </span>
       <span>
         训练速度

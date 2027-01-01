@@ -16,6 +16,7 @@ except ImportError:
 
 from lp_service.errors import Problem
 from lp_service.events import collect
+from lp_service.monitor import summary
 from lp_service.native import import_native
 from lp_service.resources import Roots
 from lp_service.scheduler import Scheduler
@@ -67,6 +68,48 @@ class QueueTests(unittest.TestCase):
             self.add({**self.body, "target": "other"})
         with self.assertRaisesRegex(Problem, "过期"):
             self.add({**self.body, "request_id": uuid.uuid4().hex})
+
+    def test_light_view_matches_dispatch_and_never_returns_event_or_model_details(self):
+        first = self.add()
+        second = self.add({**self.body, "request_id": uuid.uuid4().hex})
+        s = self.store
+        s.pause(True)
+        self.assertEqual(summary(s, counts=True), {
+            "active": 2, "queued": 2, "paused": True, "closing": False,
+        })
+        s.pause(False)
+        actor = s.claim(first)
+        self.assertTrue(s.begin_stage(first, actor, "train"))
+        point = {"step": 3, "epoch": 2, "loss": 0.017, "it_per_sec": 1.1, "eta_seconds": 1}
+        with s.connection(True) as db:
+            db.execute("UPDATE runs SET progress=?, activity=? WHERE id=?", (
+                json.dumps({**point, "gradients": {"layers": ["private"]}}),
+                json.dumps({"event": "sample_progress", "iteration": 1, "iterations": 4,
+                            "file": "private", "message": "private"}), first,
+            ))
+        item = summary(s)
+        self.assertEqual((item["active"], item["queued"]), (2, 1))
+        row = item["run"]
+        self.assertEqual(row["status"], "running")
+        self.assertEqual(row["progress"], point)
+        self.assertEqual(row["activity"], {"event": "sample_progress", "iteration": 1, "iterations": 4})
+        self.assertEqual(row["plan"], {"total_epochs": 2, "total_steps": 4})
+        self.assertFalse(set(row) & {"directory", "id", "error", "result", "workflow", "device"})
+        self.assertNotIn("private", json.dumps(item))
+        workflow = s.get(first)["workflow"]
+        compact = summary(s, counts=True, workflow=workflow)
+        self.assertNotIn("run", compact)
+        self.assertEqual([x["id"] for x in compact["recent"]], [second, first])
+        self.assertEqual(set(compact["recent"][0]), {"id", "workflow", "target", "name", "status"})
+        self.assertEqual(summary(s, counts=True, workflow="absent")["recent"], [])
+        self.assertNotIn("run", summary(s, counts=True))
+        s.verifying(first, actor)
+        self.assertEqual(summary(s)["run"]["status"], "verifying")
+        s.finish(first, actor, "succeeded")
+        self.assertEqual(summary(s)["run"]["status"], "queued")
+        s.control(second, "cancel")
+        self.assertEqual(summary(s)["run"]["status"], "canceled")
+        self.assertEqual(summary(s)["active"], 0)
 
     def test_changed_plan_and_snapshot_separation(self):
         first = self.add()

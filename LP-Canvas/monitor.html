@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/svg+xml" href="./mark.svg" />
+    <title>轻量监视 · LP Canvas</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="./mark.svg" width="30" height="30" alt="LP" />
+        <strong>轻量监视</strong>
+        <a id="canvas" href="./#runs">
+          <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true">
+            <path d="M17 10H3m6-6-6 6 6 6" />
+          </svg>
+          返回画布
+        </a>
+      </header>
+      <p id="warning" role="alert" hidden></p>
+      <article>
+        <div class="summary">
+          <span id="stage" role="status">正在连接</span>
+          <span id="queue"></span>
+        </div>
+        <h1 id="name">正在读取任务</h1>
+        <p id="model"></p>
+        <section id="metrics" aria-label="训练进度" hidden>
+          <div class="progress">
+            <strong id="percent"></strong>
+            <div>
+              <b id="step"></b>
+              /
+              <span id="steps"></span>
+              步
+            </div>
+          </div>
+          <progress max="100" value="0" aria-label="已完成步数占比"></progress>
+          <div class="ticks" aria-hidden="true"></div>
+          <dl>
+            <div>
+              <dt>训练轮次</dt>
+              <dd id="epoch"></dd>
+            </div>
+            <div>
+              <dt>训练速度</dt>
+              <dd id="speed"></dd>
+            </div>
+            <div>
+              <dt>损失值</dt>
+              <dd id="loss"></dd>
+            </div>
+            <div>
+              <dt>预计剩余</dt>
+              <dd id="eta"></dd>
+            </div>
+          </dl>
+        </section>
+        <footer>
+          <span id="frequency"></span>
+          <time id="updated"></time>
+          <button id="refresh" type="button">
+            <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+              <path d="M17 3v5h-5m5 0a7 7 0 1 0-.4 5" />
+            </svg>
+            刷新
+          </button>
+        </footer>
+      </article>
+      <aside>
+        <span>关闭页面后训练会继续。要停止训练，请返回画布。</span>
+        <small id="version"></small>
+      </aside>
+    </main>
+    <script type="module" src="/src/monitor/main.ts"></script>
+  </body>
+</html>

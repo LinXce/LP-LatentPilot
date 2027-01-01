@@ -1,0 +1,114 @@
+import { branchIndex } from '../flow/branches.ts'
+import { newBlock, link, node, offline } from '../flow/graph.ts'
+import { effective } from '../flow/modules.ts'
+import type { Block, Params, Workflow } from '../flow/types.ts'
+import type { Entry } from './collections.ts'
+import { place } from './placement.ts'
+
+const defaults = Object.values(offline.catalogs)[0].fields
+export const subsetKeys = Object.keys(defaults).filter((k) => defaults[k].owner === 'subset')
+export type DirectoryKey = (ref: string) => string
+function directoryCheck(toKey: DirectoryKey) {
+  const seen = new Map<string, boolean>()
+  return (params: Params, existing = false) => {
+    const ref = params['data.directory']
+    if (typeof ref !== 'string' || !ref) {
+      if (existing) return
+      throw Error('数据目录已丢失')
+    }
+    const path = toKey(ref)
+    const recursive = Boolean(params['data.recursive'] ?? defaults['data.recursive'].default)
+    if (!existing) {
+      if (seen.has(path)) throw Error('这个数据集中已经有相同目录，请选择其他子集或目录')
+      for (const [other, nested] of seen) {
+        if ((nested && path.startsWith(other + '/')) || (recursive && other.startsWith(path + '/')))
+          throw Error('目录与递归子集重叠，请检查父目录的递归读取设置')
+      }
+    }
+    seen.set(path, recursive)
+  }
+}
+
+export function siblings(w: Workflow, dataset: string) {
+  const { byId, incoming } = branchIndex(w)
+  return (incoming.get(dataset) ?? []).filter((e) => e.port === 'subset').map((e) => byId.get(e.source))
+}
+
+export function distinct(w: Workflow, host: Block, params: Params, toKey: DirectoryKey) {
+  const { outgoing } = branchIndex(w)
+  const sets =
+    host.kind === 'dataset'
+      ? [host.id]
+      : (outgoing.get(host.id) ?? []).filter((e) => e.port === 'subset').map((e) => e.target)
+  for (const dst of sets) {
+    const add = directoryCheck(toKey)
+    for (const other of siblings(w, dst)) if (other && other.id !== host.id) add(effective(w, other), true)
+    add(params)
+  }
+}
+
+// Only reuse the stock, completely empty, single-owner placeholder.
+// Never overwrite an edited, module-driven or shared subset.
+export function emptySlot(w: Workflow, selected?: Block) {
+  if (!selected || selected.version !== 1 || !['dataset', 'subset'].includes(selected.kind)) return
+  const { outgoing, incoming, byId } = branchIndex(w)
+  const owner =
+    selected.kind === 'dataset' ? selected : byId.get(outgoing.get(selected.id)?.[0]?.target ?? '')
+  if (owner?.kind !== 'dataset' || owner.version !== 1) return
+  const children = siblings(w, owner.id)
+  const empty = children[0]
+  if (children.length !== 1 || empty?.kind !== 'subset' || empty.version !== 1) return
+  if (selected.kind === 'subset' && selected !== empty) return
+  if (
+    empty.label ||
+    empty.origin ||
+    empty.drafts ||
+    empty.inactive ||
+    Object.keys(empty.params).length ||
+    incoming.get(empty.id)?.length ||
+    outgoing.get(empty.id)?.length !== 1
+  )
+    return
+  return { owner, empty }
+}
+
+// Stage the entire operation on copies. Only the caller commits a single edit.
+export function appendSubsets(
+  w: Workflow,
+  items: Entry[],
+  target: string,
+  name: string,
+  toKey: DirectoryKey = (x) => x,
+) {
+  if (!items.length) throw Error('没有可以添加的子集')
+  const selected = target ? node(w, target) : undefined
+  const slot = emptySlot(w, selected)
+  const added = items.length - Number(!!slot)
+  if (w.nodes.length + added + Number(!target) > 1000 || w.edges.length + added > 4000)
+    throw Error('应用后将超出画布容量')
+  const nodes = w.nodes.slice(),
+    edges = w.edges.slice()
+  const host = target ? (slot?.owner ?? selected) : { ...newBlock('dataset', 310, 0), label: name }
+  if (host?.kind !== 'dataset' || host.version !== 1) throw Error('请将目标切换为数据集节点或新建数据集')
+  const add = directoryCheck(toKey)
+  for (const other of siblings(w, host.id)) if (other) add(effective(w, other), true)
+  for (const item of items) {
+    if (Object.keys(item.params).some((k) => !subsetKeys.includes(k)))
+      throw Error('子集包含与节点无关的参数')
+    add(item.params)
+  }
+  if (!target) place(nodes, host)
+  if (slot)
+    nodes[nodes.indexOf(slot.empty)] = {
+      ...slot.empty,
+      label: items[0].name,
+      params: { ...items[0].params },
+    }
+  const cards = items.slice(slot ? 1 : 0).map((item) => ({
+    ...newBlock('subset', host.x - 308, host.y, { ...item.params }),
+    label: item.name,
+  }))
+  place(nodes, ...cards)
+  for (const card of cards) edges.push(link(card.id, host.id, 'subset'))
+  return { nodes, edges, selected: host.id }
+}

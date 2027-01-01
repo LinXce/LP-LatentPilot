@@ -22,7 +22,7 @@ try {
   assert.equal(await page.locator('.block').count(), 6)
   assert.equal(await page.locator('.topbar .primary').isDisabled(), true)
   assert.ok(await page.evaluate(() => document.querySelector('.brand img').naturalWidth > 0))
-  await page.locator('[data-kind=optimizer]').click()
+  await page.locator('[data-kind=optimizer] .choice-add').click()
   assert.equal(await page.locator('.block').count(), 7)
   await page.waitForTimeout(520)
   await page.reload()

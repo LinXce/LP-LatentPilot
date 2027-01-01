@@ -14,6 +14,7 @@ SOURCE = (
     "package.json",
     "package-lock.json",
     "index.html",
+    "monitor.html",
     "tsconfig.json",
     "vite.config.ts",
     ".gitignore",
@@ -62,16 +63,21 @@ def collect(source):
                     raise ValueError(path)
                 include(files, path)
     if not source:
-        html = files["dist/index.html"].decode()
-        scripts = re.findall(r'<script defer src="\./(assets/[^"]+\.js)"', html)
-        if len(scripts) != 1 or VERSION.encode() not in files["dist/" + scripts[0]]:
-            raise ValueError("Build the matching static app with npm run build")
-        if any(
-            name.startswith("dist/")
-            and name not in {"dist/index.html", "dist/mark.svg", "dist/" + scripts[0]}
-            for name in files
-        ):
-            raise ValueError("Unrecognized static asset in dist")
+        allowed = {"dist/mark.svg"}
+        for entry in ("index", "monitor"):
+            page = f"dist/{entry}.html"
+            html = files[page].decode()
+            allowed.add(page)
+            scripts = re.findall(r'<script defer src="\./(assets/[\w-]+\.js)"', html)
+            if (
+                len(scripts) != 1
+                or VERSION.encode() not in files.get("dist/" + scripts[0], b"")
+                or not scripts[0].startswith(f"assets/{entry}-")
+            ):
+                raise ValueError("Build both matching pages with npm run build")
+            allowed.add("dist/" + scripts[0])
+        if {name for name in files if name.startswith("dist/")} != allowed:
+            raise ValueError("Unexpected or missing static asset in dist")
     return files
 
 

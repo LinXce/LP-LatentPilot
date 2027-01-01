@@ -22,6 +22,50 @@ await withPage(async (page, server) => {
   )
   await page.keyboard.press('Escape')
   const caps = await api('/capabilities')
+  // A desktop may reuse a pre-upgrade service for an active training.
+  const single = { ...caps, features: caps.features.filter((f) => f !== 'library_sets') }
+  const path = '**/api/v1/capabilities'
+  await page.route(path, (r) => r.fulfill({ json: single }))
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.reload()
+  await page.locator('.connection i.lit').waitFor()
+  const width = () => page.locator('.nav-rail').evaluate((e) => e.getBoundingClientRect().width)
+  const wide = await width()
+  const toggler = button('折叠侧边栏')
+  assert.ok(
+    await toggler.evaluate((e) =>
+      getComputedStyle(e)
+        .transitionDuration.split(',')
+        .some((t) => parseFloat(t) > 0),
+    ),
+  )
+  await toggler.click()
+  await page.waitForFunction(
+    (w) => document.querySelector('.nav-rail').getBoundingClientRect().width < w * 0.5,
+    wide,
+  )
+  await button('模型管理').click()
+  await page.getByText(/当前服务仅支持单组/).waitFor()
+  await button('新建模型').click()
+  await page.locator('.entry-form .model-bindings').waitFor()
+  assert.equal(await button('添加路径组').count(), 0)
+  await page.keyboard.press('Escape')
+  await page.locator('.entry-form').waitFor({ state: 'detached' })
+  await button('数据集管理').click()
+  await button('新建数据集').click()
+  await page.locator('.entry-form').waitFor()
+  assert.equal(await button('添加子集').count(), 0)
+  await page.keyboard.press('Escape')
+  await page.locator('.entry-form').waitFor({ state: 'detached' })
+  await button('训练画布').click()
+  await button('展开侧边栏').click()
+  await page.waitForFunction(
+    (w) => document.querySelector('.nav-rail').getBoundingClientRect().width === w,
+    wide,
+  )
+  await page.unroute(path)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  console.log('PASS normal motion, collapsed navigation and pre-upgrade single resource mode')
   // A previous engine advertises only its original compact nodes and sockets.
   const legacy = structuredClone(caps)
   legacy.features = legacy.features.filter(
@@ -86,7 +130,7 @@ await withPage(async (page, server) => {
     .waitFor()
   await page.keyboard.press('Escape')
   const previous = await page.locator('.block').count()
-  await page.locator('[data-kind=chart]').click()
+  await page.locator('[data-kind=chart] .choice-add').click()
   assert.equal(await page.locator('.block').count(), previous + 1)
   assert.equal((await api('/runs')).total, 0)
   console.log('PASS diagnostic data boundary, missing control, API v2 fallback and offline edit')

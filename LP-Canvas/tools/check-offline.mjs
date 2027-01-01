@@ -7,7 +7,7 @@ await withPage(async (page) => {
   await page.locator('.flowname').click()
   await page.getByText('空白工作流', { exact: true }).click()
   for (const kind of ['model', 'adapter', 'subset', 'dataset', 'output', 'train'])
-    await page.locator('[data-kind=' + kind + ']').click()
+    await page.locator('[data-kind=' + kind + '] .choice-add').click()
   await page.locator('button[title="自动排布"]').click()
   const connect = async (out, port) => {
     await page

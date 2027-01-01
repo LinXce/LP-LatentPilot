@@ -7,7 +7,9 @@ import { dismissOutside } from './menuDismiss'
 import { active, selected, selectionEdge, view, doc, groupSelection, readonly, jump } from '../flow/editor'
 import OverviewMap from './OverviewMap.vue'
 import DenseCards from './DenseCards.vue'
-import { color, icons, bounds } from '../flow/visual'
+import { useNodeBrowse } from './nodeBrowse'
+import NodeChoice from './NodeChoice.vue'
+import { bounds } from '../flow/visual'
 import type { Block } from '../flow/types'
 import { branchIndex } from '../flow/branches'
 import { matchesNode, specs } from '../client'
@@ -41,7 +43,9 @@ const {
 const needle = ref(''),
   query = ref<HTMLInputElement>(),
   popover = ref<HTMLElement>()
+const { preview, browse } = useNodeBrowse(needle, cancel)
 watch(popup, async (p, _, cleanup) => {
+  preview.value = ''
   if (p) {
     cleanup(dismissOutside(popover, cancel))
     needle.value = ''
@@ -95,6 +99,10 @@ const participants = computed(() => {
 const dense = computed(
   () => view.value.zoom < 0.29 && doc.value.nodes.length >= 160 && visible.value.length >= 90,
 )
+function dropNode(e: DragEvent) {
+  const kind = e.dataTransfer?.getData('lp-kind')
+  if (kind && !readonly.value && Object.hasOwn(specs.value, kind)) place(kind, local(e))
+}
 function doubleClick(e: MouseEvent) {
   const hit = document.elementFromPoint(e.clientX, e.clientY)
   if (!hit || hit.closest('button,input,select,.hud,.port-menu')) return
@@ -131,7 +139,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
     @dblclick.capture="doubleClick"
     @contextmenu.prevent="menu(local($event))"
     @dragover.prevent
-    @drop.prevent="place($event.dataTransfer!.getData('lp-kind'), local($event))"
+    @drop.prevent="dropNode"
   >
     <div class="surface" :style="{ transform }">
       <div
@@ -158,7 +166,10 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
           <path :d="e.d" :stroke="e.stroke" :class="{ faint: doc.target && !participants.has(e.target) }" />
           <path :d="e.d" class="hit" />
         </g>
-        <path v-if="trace" :d="trace" stroke="white" stroke-dasharray="5 5" />
+        <g v-if="trace" class="wire-preview">
+          <path class="wire-halo" :d="trace" />
+          <path class="wire-trace" :d="trace" />
+        </g>
       </svg>
       <DenseCards
         v-if="dense"
@@ -218,18 +229,11 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
       ref="popover"
       class="port-menu pop"
       :style="{ left: popup.client.x + 'px', top: popup.client.y + 'px' }"
-      @keydown.esc="cancel"
+      @keydown="browse"
+      @contextmenu.stop.prevent
     >
-      <input
-        ref="query"
-        v-model="needle"
-        placeholder="搜索兼容节点"
-        @keydown.enter="options.length && place(options[0][0])"
-      />
-      <button v-for="[k, s] in options" :key="k" @click="place(k)">
-        <component :is="icons[k]" :color="color(k)" :size="16" />
-        {{ s.title }}
-      </button>
+      <input ref="query" v-model="needle" placeholder="搜索兼容节点" aria-label="搜索兼容节点" />
+      <NodeChoice v-for="[k] in options" :kind="k" :key="k" v-model="preview" @add="place" />
       <p v-if="!options.length">没有匹配的节点</p>
     </div>
   </div>

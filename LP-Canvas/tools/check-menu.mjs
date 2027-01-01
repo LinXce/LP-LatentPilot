@@ -38,6 +38,33 @@ await withPage(async (page, server) => {
   assert.equal(await page.locator('.topbar .connection, .topbar .themes, .topbar .save').count(), 0)
   assert.equal(await page.locator('.bar .connection i.lit').count(), 1)
   await page.screenshot({ path: 'local/menu-header.png' })
+  const rail = page.locator('.nav-rail')
+  const width = async (el) => (await el.boundingBox()).width
+  assert.equal(await page.locator('.topbar .settings-trigger,.window-commands').count(), 0)
+  const w0 = await width(rail)
+  await button('折叠侧边栏').click()
+  assert.ok((await width(rail)) < w0 * 0.5)
+  await page.reload()
+  await page.locator('.connection i.lit').waitFor()
+  await button('展开侧边栏').click()
+  assert.equal(await width(rail), w0)
+  const board = await page.locator('.stage').elementHandle()
+  for (const name of ['模型管理', '数据集管理', '工作流管理']) {
+    await button(name).click()
+    await page.getByRole('region', { name, exact: true }).waitFor()
+    assert.equal(await button(name).getAttribute('aria-current'), 'page')
+    assert.equal(await page.locator('.editing-deck').evaluate((n) => n.inert), true)
+    await press('Delete')
+    assert.equal(await page.locator('.block').count(), baseline)
+  }
+  await press('Escape')
+  await board.waitForElementState('visible')
+  await button('训练队列').click()
+  await page.locator('.run-panel').waitFor()
+  await button('训练画布').click()
+  assert.equal(await page.locator('.run-panel').count(), 0)
+  assert.equal(await board.evaluate((el) => el === document.querySelector('.stage')), true)
+  lookups = 0
   await settings.click()
   await selected('外观')
   assert.ok(await grid.isChecked())
@@ -166,6 +193,12 @@ await withPage(async (page, server) => {
     [1366, 768],
   ]) {
     await page.setViewportSize({ width, height })
+    if (width === 360) {
+      await button('展开侧边栏').click()
+      await checkBounds('.nav-rail,.rail-toggle')
+      await press('Escape')
+      await button('展开侧边栏').waitFor()
+    }
     await files.click()
     await checkBounds('.file-menu,.topbar,.bar,.menu-tabs')
     if (width === 360) await page.screenshot({ path: 'local/menu-mobile.png' })

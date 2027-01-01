@@ -29,7 +29,7 @@ await withPage(async (page, server) => {
   const quick = page.getByPlaceholder('搜索兼容节点')
   for (const term of ['anima', 'KREA 2']) {
     await quick.fill(term)
-    assert.deepEqual(await page.locator('.port-menu button').allInnerTexts(), ['底模组件'], term)
+    assert.deepEqual(await page.locator('.port-menu .choice-name').allInnerTexts(), ['底模组件'], term)
   }
   await quick.press('Escape')
   const header = page.locator('[data-node=model] header strong')

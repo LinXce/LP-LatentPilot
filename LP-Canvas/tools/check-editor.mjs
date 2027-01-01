@@ -9,7 +9,7 @@ await withPage(async (page, api) => {
   const search = page.getByPlaceholder('搜索兼容节点')
   await search.fill('LORA.RANK')
   assert.deepEqual(
-    (await page.locator('.port-menu button').allInnerTexts()).map((t) => t.trim()).sort(),
+    (await page.locator('.port-menu .choice-name').allInnerTexts()).map((t) => t.trim()).sort(),
     ['新建 LoRA', '分层训练策略', '微调算法'].sort(),
   )
   await search.press('Escape')
@@ -24,7 +24,7 @@ await withPage(async (page, api) => {
   assert.equal(await page.locator('[id="in-lora.rank"]').inputValue(), '16')
   await page.locator('[id="in-components.adapter"]').selectOption('lokr')
   assert.equal(await page.locator('[id="in-lokr.rank"]').inputValue(), '0')
-  await page.locator('[data-kind=optimizer]').click()
+  await page.locator('[data-kind=optimizer] .choice-add').click()
   assert.equal(await count(), 7)
   await page.keyboard.press('Control+z')
   assert.equal(await count(), 6)

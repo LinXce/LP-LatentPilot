@@ -1,37 +1,44 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue'
 import Modal from '../ui/Modal.vue'
-import PresetForm from './PresetForm.vue'
-import Inventory from './Inventory.vue'
+import CollectionEditor from './CollectionEditor.vue'
+import { collectionOf, validateCollection } from './collections'
 import { api } from '../client'
 import { readWorkflow } from '../flow/graph'
 import type { Params, Workflow } from '../flow/types'
-import { type Draft, type Summary, available, message, titles } from './state'
+import { type Draft, type Summary, available, message, titles, supportsSets } from './state'
 const props = defineProps<{ initial: Draft }>()
 const emit = defineEmits<{ close: []; saved: [row: Summary] }>()
 const { kind, id, revision, updating } = props.initial
-const name = ref(props.initial.name),
-  value = shallowRef(props.initial.payload)
+const name = ref(props.initial.name)
+const original =
+  props.initial.collection ??
+  collectionOf(
+    kind === 'model' ? 'model' : 'dataset',
+    kind === 'workflow' ? {} : (props.initial.payload as Params),
+  )
+const group = shallowRef(original)
+const multiple = kind !== 'workflow' && supportsSets.value
 const busy = ref(false),
   error = ref(''),
   discard = ref(false)
-const changed = computed(() => name.value !== props.initial.name || value.value !== props.initial.payload)
+const changed = computed(() => name.value !== props.initial.name || group.value !== original)
 const title = computed(
   () => (updating ? '更新' : id ? '编辑' : kind === 'workflow' ? '保存' : '新建') + titles[kind],
 )
-const data = computed(() => {
-  const params = { ...value.value } as Params
-  if (kind === 'dataset') {
-    if (params['data.caption_format'] !== 'fixed') delete params['data.fixed_caption']
-    if (params['data.caption_format'] === 'layout_json') {
-      delete params['data.prefix']
-      delete params['data.suffix']
-      delete params['data.flip']
-    }
+const graph = computed(() => props.initial.payload as Workflow)
+function content() {
+  if (kind === 'workflow')
+    return { payload: readWorkflow(JSON.stringify({ ...graph.value, name: name.value.trim() })) }
+  const collection = validateCollection(kind, group.value)
+  if (multiple) {
+    if (!supportsSets.value) throw Error('当前服务已改变，请确认版本后重试')
+    return { collection }
   }
-  return params
-})
-const graph = computed(() => value.value as Workflow)
+  if (props.initial.collection || collection.entries.length !== 1)
+    throw Error('此条目需要支持多路径的本机服务')
+  return { payload: collection.entries[0].params }
+}
 function cancel() {
   if (busy.value) return
   if (changed.value) discard.value = true
@@ -42,11 +49,7 @@ async function save() {
   error.value = ''
   busy.value = true
   try {
-    const payload =
-      kind === 'workflow'
-        ? readWorkflow(JSON.stringify({ ...graph.value, name: name.value.trim() }))
-        : data.value
-    const row = await api<Summary>('/library/save', { kind, name: name.value, payload, id, revision })
+    const row = await api<Summary>('/library/save', { kind, name: name.value, id, revision, ...content() })
     emit('saved', row)
   } catch (e) {
     error.value = message(e)
@@ -56,7 +59,13 @@ async function save() {
 }
 </script>
 <template>
-  <Modal :title="title" class="entry-form" @close="cancel">
+  <Modal
+    :title="title"
+    class="entry-form"
+    :class="{ 'group-window': multiple }"
+    :data-unsaved="changed || busy || undefined"
+    @close="cancel"
+  >
     <fieldset :disabled="busy">
       <label class="entry-field">
         名称
@@ -77,10 +86,7 @@ async function save() {
           确认保存后，将用当前画布覆盖库中「{{ initial.name }}」的内容。已提交的训练与历史快照保持原样。
         </p>
       </template>
-      <template v-else>
-        <PresetForm :kind="kind" :params="value as Params" @change="value = $event" />
-        <Inventory :kind="kind" :payload="data" />
-      </template>
+      <CollectionEditor v-else :kind="kind" :multiple="multiple" v-model="group" :active="initial.active" />
     </fieldset>
     <template #footer>
       <p v-if="error" class="error" role="alert">{{ error }}</p>

@@ -119,7 +119,7 @@ await withPage(async (page) => {
   await page.keyboard.press('Enter')
   const baseInput = page.locator('[id="in-components.base_model"]')
   await baseInput.waitFor()
-  await page.locator('.entry[data-kind=output]').click()
+  await page.locator('.entry[data-kind=output] .choice-add').click()
   await page.locator('.toast').filter({ hasText: '超出' }).waitFor()
   assert.ok(await baseInput.isVisible(), 'capacity rejection must keep the selected node')
   assert.match(await page.locator('.bar').innerText(), /1000 个节点/)

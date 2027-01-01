@@ -1,4 +1,6 @@
 import { computed, ref, shallowRef, watch } from 'vue'
+import { current, doc, inspector, readonly } from '../flow/editor'
+import { watchVisibility } from '../visibility'
 import { appendTraces, emptyTraces, historyWindow, type Traces } from './traces'
 import { api, ApiError, notify, online, reconnect, snapshot } from '../client'
 import { checkedFlow, check, dismiss } from '../flow/preflight'
@@ -45,7 +47,7 @@ export async function readMetrics(row: Run, signal?: AbortSignal) {
   return historyWindow(page)
 }
 export const logs = shallowRef<EventRow[]>([])
-export const panel = ref(false),
+export const panel = ref(globalThis.location?.hash === '#runs'),
   tab = ref('指标'),
   paused = ref(false),
   lost = ref(false)
@@ -56,11 +58,27 @@ export const busy = ref(false),
   issue = ref('')
 export const pending = shallowRef(readPending())
 export const live = computed(() => runs.value.filter((r) => !finished(r.status)))
+const detail = computed(
+  () => panel.value || doc.value.nodes.some((n) => ['chart', 'artifacts', 'gallery'].includes(n.kind)),
+)
+// Fetch small labels once per workflow, never per training branch.
+export type RunLabel = Pick<Run, 'id' | 'workflow' | 'target' | 'name' | 'status'>
+export const labels = shallowRef<RunLabel[]>()
+const labelQuery = computed(() =>
+  !detail.value && inspector.value && !readonly.value && current.value?.kind === 'train'
+    ? '&workflow=' + encodeURIComponent(doc.value.id)
+    : '',
+)
 let key = '',
   generation = 0,
+  // A final status event can arrive just before a tab is hidden. Its full
+  // report is only available in the next authoritative task snapshot.
+  awaitingReport = false,
   stream: EventSource | undefined,
   retryTimer = 0,
-  loading = false
+  suspended = false,
+  listing: AbortController | undefined,
+  reading: AbortController | undefined
 type Request = {
   request_id: string
   check_id: string
@@ -84,10 +102,17 @@ function remember(req: Request | null) {
     /* keep in memory */
   }
 }
+function cancelList() {
+  listing?.abort()
+  listing = undefined
+}
 function closeStream() {
+  reading?.abort()
+  reading = undefined
   stream?.close()
   stream = undefined
   window.clearTimeout(retryTimer)
+  retryTimer = 0
   generation++
 }
 function rememberKey(run: Run) {
@@ -105,25 +130,45 @@ function preferred() {
   }
 }
 function autoRetry() {
+  if (suspended) return
   if (retryTimer) window.clearTimeout(retryTimer)
   retryTimer = window.setTimeout(async () => {
     if (lost.value || !online.value) await reconnect()
+    if (suspended) return
     if (connected.value) await refresh(true)
     else if (key || panel.value) autoRetry()
   }, 2200)
 }
 export async function refresh(force = false) {
-  if (loading || !connected.value) return
-  loading = true
+  if (suspended || listing || !connected.value) return
+  const request = (listing = new AbortController())
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15000)])
   const offset = page.value
   try {
-    const data = await api<History>('/runs?limit=25&offset=' + offset)
-    if (page.value !== offset) return
+    const compact = !detail.value && snapshot.value.capabilities.features.includes('monitor')
+    if (compact) {
+      const counts = await api<{ active: number; paused: boolean; recent?: RunLabel[] }>(
+        '/monitor?counts=true' + labelQuery.value,
+        undefined,
+        true,
+        signal,
+      )
+      if (request !== listing) return
+      labels.value = counts.recent
+      activeCount.value = counts.active
+      paused.value = counts.paused
+      lost.value = false
+      return
+    }
+    const data = await api<History>('/runs?limit=25&offset=' + offset, undefined, true, signal)
+    if (request !== listing || page.value !== offset) return
+    labels.value = undefined
     runs.value = data.runs
     paused.value = data.paused
     total.value = data.total
     activeCount.value = data.active ?? live.value.length
     lost.value = false
+    if (!detail.value) return
     if (!key && data.runs.length) {
       const preferredId = preferred()
       key = data.runs.find((r) => r.id === preferredId)?.id || live.value[0]?.id || data.runs[0].id
@@ -133,18 +178,22 @@ export async function refresh(force = false) {
       target.value = { ...target.value, directory: own.directory }
     if (
       key &&
+      !reading &&
       (!target.value ||
         force ||
-        (!stream && !finished(target.value.status)) ||
+        (!stream && (awaitingReport || !finished(target.value.status))) ||
         (own && finished(own.status) && own.seq !== target.value.seq))
     )
       await observe(key)
   } catch {
+    if (request !== listing) return
     lost.value = true
     autoRetry()
   } finally {
-    loading = false
-    if (page.value !== offset) void refresh()
+    if (request === listing) {
+      listing = undefined
+      if (page.value !== offset) void refresh()
+    }
   }
 }
 export async function observe(id: string, open = false) {
@@ -158,12 +207,21 @@ export async function observe(id: string, open = false) {
     logs.value = []
   }
   key = id
+  if (suspended || !detail.value) return
+  const request = (reading = new AbortController())
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(20000)])
   const path = '/runs/' + id
   try {
-    const row = await api<Run>(path)
+    const row = await api<Run>(path, undefined, true, signal)
+    if (turn !== generation) return
     const [log, history] = await Promise.all([
-      api<EventPage>(path + '/events?compact=true&limit=120&before=' + (row.seq + 1)),
-      readMetrics(row),
+      api<EventPage>(
+        path + '/events?compact=true&limit=120&before=' + (row.seq + 1),
+        undefined,
+        true,
+        signal,
+      ),
+      readMetrics(row, signal),
     ])
     if (turn !== generation) return
     target.value = row
@@ -172,7 +230,8 @@ export async function observe(id: string, open = false) {
     logs.value = log.events
     rememberKey(row)
     lost.value = false
-    if (finished(row.status)) return
+    awaitingReport = !finished(row.status)
+    if (!awaitingReport) return
     const source = new EventSource('/api/v1' + path + '/stream?after=' + row.seq)
     stream = source
     source.onmessage = (e) => {
@@ -213,6 +272,8 @@ export async function observe(id: string, open = false) {
       lost.value = true
       autoRetry()
     }
+  } finally {
+    if (request === reading) reading = undefined
   }
 }
 export async function enqueue(approved = false, retry = false) {
@@ -244,6 +305,7 @@ export async function enqueue(approved = false, retry = false) {
     panel.value = true
     tab.value = '指标'
     page.value = 0
+    rememberKey(row)
     await observe(row.id)
     await refresh()
   } catch (e) {
@@ -255,6 +317,7 @@ export async function enqueue(approved = false, retry = false) {
   }
 }
 export async function control(run: Run, action: 'cancel' | 'stop') {
+  if (actionPending.value) return
   actionPending.value = true
   try {
     await api('/runs/' + run.id + '/control', { action })
@@ -266,11 +329,20 @@ export async function control(run: Run, action: 'cancel' | 'stop') {
   }
 }
 export async function pause() {
+  if (actionPending.value || !connected.value || lost.value) return
+  actionPending.value = true
   try {
-    paused.value = (await api<{ paused: boolean }>('/queue', { paused: !paused.value })).paused
+    const state = await api<{ paused: boolean }>(
+      '/queue',
+      { paused: !paused.value },
+      true,
+      AbortSignal.timeout(15000),
+    )
+    paused.value = state.paused
   } catch (e) {
     notify(e)
   } finally {
+    actionPending.value = false
     void refresh()
   }
 }
@@ -280,26 +352,35 @@ export function setPage(offset: number) {
 }
 export function monitor() {
   let timer = 0
-  const stop = watch(
-    connected,
-    (ok) => {
-      if (ok) void refresh(true)
-      else closeStream()
-    },
-    { immediate: true },
-  )
-  const poll = () => {
+  // Refresh the queue while it is useful. Only visible detail views subscribe
+  // to the event stream. The worker and its database cursor stay independent.
+  function poll() {
     clearTimeout(timer)
-    if (connected.value && !document.hidden) void refresh()
-    else if (!online.value && key && !document.hidden) void reconnect()
+    if (suspended) return
+    if (connected.value) void refresh()
+    else if (!online.value && key) void reconnect()
     timer = window.setTimeout(poll, activeCount.value || panel.value ? 4000 : 15000)
   }
-  document.addEventListener('visibilitychange', poll)
-  poll()
+  const stop = watch([connected, detail, labelQuery, panel], ([ok, wanted]) => {
+    cancelList()
+    if (!ok || !wanted) closeStream()
+    if (ok) poll()
+  })
+  const unlisten = watchVisibility((visible) => {
+    suspended = !visible
+    clearTimeout(timer)
+    if (visible) poll()
+    else {
+      cancelList()
+      closeStream()
+    }
+  })
   return () => {
     stop()
+    unlisten()
+    suspended = true
     clearTimeout(timer)
-    document.removeEventListener('visibilitychange', poll)
+    cancelList()
     closeStream()
   }
 }

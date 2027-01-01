@@ -119,7 +119,7 @@ await withPage(
     await close()
     await page.locator('[id="field-runtime.compute_mode"] .modified').click()
     assert.equal(await mode.inputValue(), 'deterministic')
-    await page.locator('[data-kind=runtime]').click()
+    await page.locator('[data-kind=runtime] .choice-add').click()
     await pending.waitFor()
     console.log('PASS compute mode, CUDA and BF16 requirements, effective native config, reset')
     console.log(

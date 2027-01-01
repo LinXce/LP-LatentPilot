@@ -184,7 +184,7 @@ class Store:
             ).fetchall()
             return {
                 "runs": [decode(r) for r in rows],
-                "paused": self._paused(db),
+                "paused": self.paused(db),
                 "total": db.execute("SELECT count(*) FROM runs " + where, params).fetchone()[0],
                 "active": db.execute("SELECT count(*) FROM runs WHERE " + busy).fetchone()[0],
             }
@@ -206,7 +206,7 @@ class Store:
             rows.reverse()
         return rows
 
-    def _paused(self, db):
+    def paused(self, db):
         return bool(db.execute("SELECT 1 FROM options WHERE key='paused' AND value='1'").fetchone())
 
     def pause(self, flag):
@@ -258,7 +258,7 @@ class Store:
         with self.connection() as db:
             row = db.execute("""SELECT id,device,updated,actor,status FROM runs WHERE status IN
              ('starting','running','stopping','verifying') ORDER BY rowid LIMIT 1""").fetchone()
-            if not row and not self._paused(db):
+            if not row and not self.paused(db):
                 row = db.execute(
                     "SELECT id,device,status FROM runs WHERE status='queued' ORDER BY rowid LIMIT 1"
                 ).fetchone()
@@ -269,7 +269,7 @@ class Store:
             row = db.execute(
                 "SELECT id,status FROM runs WHERE status IN ('queued','starting','running','stopping','verifying') ORDER BY rowid LIMIT 1"
             ).fetchone()
-            if self._paused(db) or not row or row["id"] != key or row["status"] != "queued":
+            if self.paused(db) or not row or row["id"] != key or row["status"] != "queued":
                 return None
             actor = uuid.uuid4().hex
             status(db, key, "starting", actor=actor, stage="prepare")

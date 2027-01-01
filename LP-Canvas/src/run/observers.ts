@@ -1,5 +1,5 @@
 import { shallowReactive, watch } from 'vue'
-import { runs, target, points } from './state'
+import { labels, runs, target, points, type RunLabel } from './state'
 import { data } from './assets'
 import type { Progress, Run, Report } from './protocol'
 import { finished } from './protocol'
@@ -25,17 +25,23 @@ export function keepObservations() {
     { flush: 'post' },
   )
 }
-export function recentFor(workflow: string, task: string) {
+function matching<T extends RunLabel>(rows: T[], workflow: string, task: string) {
   const pair = refFor(workflow, task)
-  const recent = runs.value.filter((r) => refFor(r.workflow, r.target) === pair)
+  const recent: (T | Run)[] = rows.filter((r) => refFor(r.workflow, r.target) === pair)
   const chosen = memory.get(pair)?.row
   if (chosen && !recent.some((r) => r.id === chosen.id)) recent.unshift(chosen)
   return recent
 }
+export function recentFor(workflow: string, task: string) {
+  return matching(labels.value ?? runs.value, workflow, task)
+}
+export function selectedRun(workflow: string, task: string) {
+  return memory.get(refFor(workflow, task))?.row.id
+}
 export function observation(workflow: string, task: string) {
   const k = refFor(workflow, task)
   const saved = memory.get(k)
-  const list = recentFor(workflow, task)
+  const list = matching(runs.value, workflow, task)
   const live = saved && list.find((r) => r.id === saved.row.id)
   if (saved && (!live || live.seq <= saved.row.seq || finished(saved.row.status))) return saved
   const row = live ?? list[0]

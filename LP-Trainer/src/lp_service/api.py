@@ -19,7 +19,7 @@ from .scheduler import Scheduler
 from .store import Store
 
 
-def policy(app, port, dev_port):
+def policy(app, port, dev_port, store):
     origins = {f"127.0.0.1:{port}", f"localhost:{port}"}
     if dev_port:
         origins.add(f"127.0.0.1:{dev_port}")
@@ -85,13 +85,17 @@ def policy(app, port, dev_port):
             "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
             "object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
         )
-        if route.startswith("/api/") or route in ("/", "/index.html"):
+        if route.startswith("/api/") or route in ("/", "/index.html", "/monitor.html"):
             response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.get("/api/v1/session")
     def connect():
-        response = JSONResponse({"token": nonce, "api": 1})
+        payload = {"token": nonce, "api": 1}
+        instance = getattr(app.state, "instance", None)
+        if instance:
+            payload.update(instance=instance, closing=store.closing)
+        response = JSONResponse(payload)
         response.set_cookie(cookie, nonce, path="/api/v1", httponly=True, samesite="strict")
         return response
 
@@ -112,7 +116,7 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
 
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, lifespan=lifespan)
     app.state.roots = roots
-    policy(app, port, dev_port)
+    policy(app, port, dev_port, scheduler.store)
 
     @app.get("/api/v1/capabilities")
     def info():

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import PixelGlyph from './PixelGlyph.vue'
-import { current } from '../flow/editor'
-import { Search, ChevronDown, PanelLeftClose, Plus } from '@lucide/vue'
-import { groups, color, icons } from '../flow/visual'
-import { specs, matchesNode } from '../client'
-import { library, readonly } from '../flow/editor'
+import NodeChoice from './NodeChoice.vue'
+import { useNodeBrowse } from './nodeBrowse'
+import { Search, ChevronDown, PanelLeftClose } from '@lucide/vue'
+import { groups } from '../flow/visual'
+import { matchesNode } from '../client'
+import { library, current, readonly } from '../flow/editor'
 const emit = defineEmits<{ place: [kind: string] }>()
 const needle = ref(''),
   closed = ref(new Set<string>())
@@ -17,12 +18,15 @@ const found = computed(() =>
     }))
     .filter((g) => g.kinds.length),
 )
-function drag(e: DragEvent, k: string) {
-  e.dataTransfer?.setData('lp-kind', k)
+const { preview, browse } = useNodeBrowse(needle)
+function toggle(name: string) {
+  if (needle.value) return
+  if (closed.value.has(name)) closed.value.delete(name)
+  else closed.value.add(name)
 }
 </script>
 <template>
-  <aside class="library pane">
+  <aside class="library pane" aria-label="节点库" @keydown="browse">
     <div class="pane-title">
       <i class="pixel-tile"><PixelGlyph name="grid" :size="14" /></i>
       <strong>节点库</strong>
@@ -30,42 +34,36 @@ function drag(e: DragEvent, k: string) {
     </div>
     <label class="filter">
       <Search :size="15" />
-      <input
-        v-model="needle"
-        placeholder="搜索节点"
-        @keydown.enter="found.length && emit('place', found[0].kinds[0])"
-      />
+      <input v-model="needle" placeholder="搜索节点" aria-label="搜索节点" aria-describedby="node-usage" />
     </label>
+    <div id="node-usage" class="node-usage">
+      {{ readonly ? '只读快照 · 可查看节点' : '点名称查看 · 点 + 添加' }}
+    </div>
     <div class="scroll">
       <section v-for="g in found" :key="g.name">
-        <button class="group" @click="closed.has(g.name) ? closed.delete(g.name) : closed.add(g.name)">
-          <ChevronDown :size="14" :class="{ rotated: closed.has(g.name) }" />
+        <button
+          class="group"
+          :aria-expanded="!!needle || !closed.has(g.name)"
+          :disabled="!!needle"
+          @click="toggle(g.name)"
+        >
+          <ChevronDown :size="14" :class="{ rotated: !needle && closed.has(g.name) }" />
           {{ g.name }}
           <small>{{ g.kinds.length }}</small>
         </button>
         <template v-if="!closed.has(g.name) || needle">
-          <button
+          <NodeChoice
             v-for="k in g.kinds"
             :key="k"
-            class="entry"
-            :class="{ highlight: current?.kind === k }"
-            :disabled="readonly"
-            :data-kind="k"
-            :draggable="!readonly"
-            @dragstart="drag($event, k)"
-            @click="emit('place', k)"
-          >
-            <component
-              :is="icons[k]"
-              :size="17"
-              :color="current?.kind === k && !readonly ? 'currentColor' : color(k)"
-            />
-            {{ specs[k].title }}
-            <Plus :size="14" />
-          </button>
+            :kind="k"
+            v-model="preview"
+            library
+            :highlight="current?.kind === k"
+            @add="emit('place', k)"
+          />
         </template>
       </section>
-      <p v-if="!found.length" class="tip">没有符合条件的节点</p>
+      <p v-if="!found.length" class="tip" role="status">没有符合条件的节点</p>
     </div>
   </aside>
 </template>

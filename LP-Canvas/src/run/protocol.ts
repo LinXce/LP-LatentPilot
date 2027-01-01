@@ -166,8 +166,13 @@ export function speed(n?: number) {
   if (!n || n <= 0 || !Number.isFinite(n)) return '—'
   return n >= 1 ? n.toFixed(2) + ' it/s' : (1 / n).toFixed(2) + ' s/it'
 }
-export const percent = (r: Run) => (r.progress ? (100 * r.progress.step) / r.plan.total_steps : 0)
-export function stageText(r: Run) {
+type StepView = { progress: Pick<Progress, 'step'> | null; start_step: number }
+export const currentStep = (r: StepView) => r.progress?.step ?? r.start_step ?? 0
+export function percent(r: StepView & { plan: Pick<Plan, 'total_steps'> }) {
+  const total = r.plan.total_steps
+  return total > 0 ? Math.min(100, Math.max(0, (100 * currentStep(r)) / total)) : 0
+}
+export function stageText(r: Pick<Run, 'stage' | 'status' | 'activity'>) {
   if (r.status !== 'running') return statuses[r.status]
   const a = r.activity
   if (a?.event === 'calibrating') return '通道校准 ' + a.completed + ' / ' + a.total
@@ -175,8 +180,9 @@ export function stageText(r: Run) {
   if (a?.event === 'validating') return '第 ' + a.step + ' 步验证 ' + a.completed + ' / ' + a.total
   if (a?.event === 'saving') return '正在保存第 ' + a.step + ' 步'
   if (a?.event === 'sample_progress') return '采样 ' + a.iteration + ' / ' + a.iterations
-  if (a?.event === 'download') return '补齐 ' + a.file
-  if (a?.event === 'cache') return stages[r.stage] + ' ' + a.items + ' / ' + a.total
+  if (a?.event === 'download') return a.file ? '补齐 ' + a.file : '补齐模型'
+  if (a?.event === 'cache' && (r.stage === 'cache-latents' || r.stage === 'cache-text'))
+    return stages[r.stage] + ' ' + a.items + ' / ' + a.total
   return stages[r.stage] || statuses[r.status]
 }
 export function applyEvents(run: Run, rows: EventRow[], points: Progress[]) {
@@ -187,7 +193,10 @@ export function applyEvents(run: Run, rows: EventRow[], points: Progress[]) {
     if (e.seq !== next.seq + 1) return undefined
     next.seq = e.seq
     if (e.event === 'status' && e.status && e.status in statuses) next.status = e.status!
-    if (e.stage && (e.event === 'stage' || e.event === 'status')) next.stage = e.stage
+    if (e.stage && e.stage !== next.stage && (e.event === 'stage' || e.event === 'status')) {
+      next.stage = e.stage
+      next.activity = null
+    }
     if (e.event === 'progress') {
       const p = e as unknown as Progress
       if (p.step > (next.progress?.step ?? 0)) {

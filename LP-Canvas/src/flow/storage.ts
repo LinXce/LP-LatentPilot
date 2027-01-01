@@ -69,6 +69,15 @@ export function archiveDraft(w: Workflow) {
     notify('暂时无法存储最近工作流，仍可撤销或另存本地文件')
   }
 }
+// A recovery copy can coexist with a newer primary draft from another tab.
+// Switching to a different page is safe only when restore() can find this one.
+export function restorableDraft() {
+  try {
+    return key === primary && localStorage.getItem(primary) === last
+  } catch {
+    return false
+  }
+}
 export function persistDraft(w: Workflow, edited: boolean) {
   const raw = JSON.stringify(w)
   const stored = localStorage.getItem(key)

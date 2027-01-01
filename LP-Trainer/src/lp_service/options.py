@@ -5,6 +5,8 @@ import socket
 
 from lp_trainer.files import UserError, exclusive_lock, plain_path
 
+from .instance import advertise
+
 
 def serve(args):
     try:
@@ -65,5 +67,6 @@ def serve(args):
                     time.sleep(0.05)
 
             threading.Thread(target=open_when_ready, daemon=True).start()
-        server.run(sockets=[sock])
+        with advertise(app, home, args.port, args.canvas):
+            server.run(sockets=[sock])
     return 0

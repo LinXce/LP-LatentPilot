@@ -1,0 +1,197 @@
+:root {
+  --ease: cubic-bezier(0.22, 0.8, 0.25, 1);
+}
+button,
+input,
+select,
+textarea,
+.block,
+.menu-tabs a,
+.connection i,
+:where(.job, .shelf-list > button, .theme-card, .port, .row, .swatch, .grid-switch, .keycap) {
+  transition:
+    color 0.14s ease,
+    background-color 0.14s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    opacity 0.15s ease,
+    scale 0.13s var(--ease);
+}
+button:active:not(:disabled, .nav-shade, .rail-link, .grab, .job, .flowname, .stage button) {
+  scale: 0.96;
+}
+button.primary:active:not(:disabled) {
+  box-shadow: 0 0 var(--offset);
+}
+:is(
+    .flowname,
+    .rail-link,
+    .rail-toggle,
+    .shelf-trigger,
+    .settings-trigger,
+    .hud,
+    .shelf-head,
+    .file-actions,
+    .shelf-action,
+    .connection,
+    .panel-toggle
+  )
+  svg {
+  transition:
+    color 0.16s,
+    translate 0.16s var(--ease),
+    rotate 0.18s var(--ease);
+}
+:is(.rail-link, .rail-toggle, .shelf-trigger, .file-actions button, .shelf-action):hover:not(:disabled)
+  svg {
+  translate: 2px 0;
+}
+.settings-trigger:hover svg {
+  rotate: 45deg;
+}
+.flowname[aria-expanded='true'] svg:last-child {
+  rotate: 180deg;
+}
+:where(.wires g:not(.wire-preview) path:first-child) {
+  transition:
+    stroke-width 0.14s,
+    opacity 0.14s;
+}
+:where(.stage:active, .stage.linking) :is(.block, .wires path, .port) {
+  transition: none;
+}
+:where(
+  .modal[open],
+  .pop,
+  .file-menu,
+  .run-panel,
+  .settings-panel,
+  .shelf-body,
+  .inline-window,
+  .pane,
+  .nav-shade,
+  .shade
+) {
+  animation: arrive 0.18s var(--ease);
+}
+dialog::backdrop {
+  animation: veil 0.16s ease;
+}
+.pane.library {
+  --dx: -10px;
+  --dy: 0px;
+}
+.pane.inspector {
+  --dx: 10px;
+  --dy: 0px;
+}
+.run-panel {
+  --dy: 10px;
+}
+.file-menu,
+.pop {
+  --dy: -6px;
+}
+.nav-shade,
+.shade,
+.inline-window {
+  --dy: 0px;
+}
+.feedback-enter-active,
+.feedback-leave-active {
+  transition:
+    opacity 0.18s,
+    translate 0.18s var(--ease);
+}
+.feedback-enter-from,
+.feedback-leave-to {
+  opacity: 0;
+  translate: 0 8px;
+}
+.dismiss-leave-active {
+  pointer-events: none;
+  animation: none;
+  transition:
+    opacity 0.115s ease,
+    translate 0.13s var(--ease);
+}
+.dismiss-leave-to {
+  opacity: 0;
+  translate: var(--dx, 0px) var(--dy, 6px);
+}
+:where(
+  .topbar,
+  .nav-rail,
+  .bar,
+  .pane-title,
+  .panel-toggle,
+  .shelf-index,
+  .shelf-detail,
+  .modal > header,
+  .modal > footer,
+  .modal-content,
+  .hud,
+  .stage,
+  .record-fields :is(dt, dd),
+  .group-fields,
+  .group-index,
+  .shelf-filter label
+) {
+  transition:
+    background-color 0.16s,
+    border-color 0.16s,
+    box-shadow 0.16s,
+    color 0.14s;
+}
+:where(
+  .entry-form details[open],
+  .inspector details[open] > :not(summary),
+  .group-fields > .model-bindings,
+  .group-fields > .entry-grid,
+  .record-fields,
+  .shelf-detail h2,
+  .collection-choices,
+  .menu-tabs + [role='tabpanel'],
+  .editing-deck:not([inert])
+) {
+  animation: veil 0.15s var(--ease);
+}
+:where(.hud button, .shelf-filter button, .group-options button) svg {
+  transition:
+    rotate 0.18s var(--ease),
+    translate 0.14s var(--ease);
+}
+.shelf-filter button:hover:not(:disabled) svg {
+  rotate: 36deg;
+}
+.group-options button[title='上移']:hover:not(:disabled) svg {
+  translate: 0 -2px;
+}
+.group-options button[title='下移']:hover:not(:disabled) svg {
+  translate: 0 2px;
+}
+.collection-choices button[aria-pressed='true'] i svg {
+  animation: tick 0.18s var(--ease);
+}
+@keyframes tick {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    translate: var(--dx, 0px) var(--dy, 6px);
+  }
+}
+@keyframes veil {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog::backdrop {
+    animation: none;
+  }
+}

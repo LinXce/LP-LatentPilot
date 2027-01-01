@@ -168,6 +168,14 @@ await withPage(async (page, server) => {
   assert.equal(await page.locator('.check pre').innerText(), compact)
   await click('返回画布')
   await select('loss')
+  // In the expanded navigation layout a large graph fits in overview mode.
+  // Exercise the same card zoom an editor uses instead of forcing the viewport.
+  const lossCard = page.locator('.block.loss').first()
+  if (await lossCard.evaluate((el) => el.classList.contains('compact'))) {
+    assert.match(await lossCard.getAttribute('title'), /双击放大/)
+    await lossCard.locator('header strong').dblclick()
+    await page.locator('.block.loss:not(.compact)').first().waitFor()
+  }
   assert.equal(await field('training.loss').inputValue(), 'mae')
   const inlineLoss = page.getByRole('combobox', { name: '损失函数 · 节点内编辑' })
   const delta = page.getByRole('spinbutton', { name: 'Huber 转折点 · 节点内编辑' })
@@ -185,6 +193,7 @@ await withPage(async (page, server) => {
   await field('training.loss').selectOption('huber')
   assert.equal(await delta.inputValue(), '0.35')
   assert.equal(await field('training.huber_delta').inputValue(), '0.35')
+  await page.locator('button[title="适应视图 (F)"]').click()
   await select('runtime')
   await click('全部拆分')
   await select('precision')

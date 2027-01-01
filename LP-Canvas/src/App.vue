@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { motion } from './theme'
 import ComparisonDialog from './run/ComparisonDialog.vue'
 import { comparisonNode } from './run/state'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
@@ -8,7 +9,7 @@ import {
   PanelLeft,
   PanelRight,
   CircleCheck,
-  Settings,
+  ArrowLeft,
   CopyPlus,
   Layers,
   Check,
@@ -16,10 +17,13 @@ import {
   RotateCw,
 } from '@lucide/vue'
 import RunPanel from './run/RunPanel.vue'
-import { panel, activeCount, paused, refresh, pending, busy, enqueue } from './run/state'
+import { panel, activeCount, paused, pending, busy, enqueue } from './run/state'
 import ResourceLibrary from './library/ResourceLibrary.vue'
-import { opened, showLibrary } from './library/state'
-import { LibraryBig } from '@lucide/vue'
+import { opened, resourcePage, titles, pageBusy } from './library/state'
+import NavRail from './ui/NavRail.vue'
+import WindowControls from './ui/WindowControls.vue'
+import { isDesktop, drag, closePrompt } from './desktop'
+import CloseDialog from './ui/CloseDialog.vue'
 import WorkflowMenu from './ui/WorkflowMenu.vue'
 import SettingsDialog from './ui/SettingsDialog.vue'
 import NativeImport from './ui/NativeImport.vue'
@@ -72,6 +76,14 @@ function place(k: string) {
   hideLibrary()
 }
 function keydown(e: KeyboardEvent) {
+  if (resourcePage.value) {
+    if (e.key === 'Escape' && !pageBusy.value && !e.defaultPrevented) opened.value = undefined
+    if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+      e.preventDefault()
+      settings.value = 'appearance'
+    }
+    return
+  }
   if (e.key === 'Escape') {
     board.value?.cancel()
     toast.value = ''
@@ -130,157 +142,157 @@ function openInspector() {
 }
 function togglePanel() {
   panel.value = !panel.value
-  if (panel.value) void refresh()
 }
 </script>
 <template>
-  <div class="app">
-    <header class="topbar" :class="{ readonly }">
-      <div class="brand">
-        <img src="/mark.svg" width="34" alt="" />
-        <strong>LP Canvas</strong>
+  <div class="app" :class="{ desktop: isDesktop }">
+    <NavRail @settings="settings = 'appearance'" />
+    <div class="studio">
+      <header class="topbar" :class="{ readonly }" @mousedown="drag">
+        <template v-if="resourcePage">
+          <button
+            class="return-board"
+            title="返回画布"
+            aria-label="返回画布"
+            :disabled="pageBusy"
+            @click="opened = undefined"
+          >
+            <ArrowLeft />
+          </button>
+          <strong class="page-title">{{ titles[resourcePage] }}管理</strong>
+          <div class="grow" />
+        </template>
+        <template v-else>
+          <WorkflowMenu v-if="!readonly" />
+          <template v-if="readonly">
+            <span class="wide snapshot-label">只读快照 · {{ inspecting.slice(0, 7) }}</span>
+            <button class="outline" @click="leaveSnapshot">回到草稿</button>
+            <button
+              aria-label="复制为新工作流"
+              title="复制为新工作流"
+              :disabled="creating || !online"
+              @click="derive(inspecting)"
+            >
+              <CopyPlus />
+              <span class="wide">复制为新工作流</span>
+            </button>
+          </template>
+          <template v-else>
+            <i class="separator wide" />
+            <button class="wide" title="撤销 (Ctrl Z)" :disabled="!canUndo" @click="undo()">
+              <Undo2 />
+            </button>
+            <button class="wide" title="重做 (Ctrl Y)" :disabled="!canRedo" @click="undo(false)">
+              <Redo2 />
+            </button>
+          </template>
+          <div class="grow" />
+          <select
+            :disabled="readonly"
+            aria-label="训练目标"
+            v-if="targets.length > 1"
+            class="choose-target"
+            :title="chosen?.label || '训练目标'"
+            :value="doc.target"
+            @change="edit({ target: ($event.target as HTMLSelectElement).value })"
+          >
+            <option value="" disabled>选择训练任务</option>
+            <option v-for="(n, i) in targets" :key="n.id" :value="n.id">
+              {{ n.label || '训练 ' + (i + 1) }}
+            </option>
+          </select>
+          <button
+            class="primary"
+            :disabled="
+              readonly ||
+              !online ||
+              !snapshot.capabilities.features.includes('checks') ||
+              (!!previewTarget && !canPreview)
+            "
+            :title="
+              previewTarget ? (canPreview ? '预览数据集' : '请连接支持数据预览的引擎') : '检查所选训练任务'
+            "
+            @click="previewTarget ? preflight('preview', previewTarget.id) : preflight()"
+          >
+            <CircleCheck />
+            {{ previewTarget ? '预览数据' : '预检' }}
+          </button>
+        </template>
+        <WindowControls v-if="isDesktop" />
+      </header>
+      <div class="editing-deck" :inert="!!resourcePage">
+        <div v-if="mismatched" class="compat-message">
+          来源引擎 {{ doc.engine }} · 当前
+          {{ snapshot.capabilities.engine_version }}，未指定的参数将跟随当前引擎，请先核对预检结果。
+        </div>
+        <div class="workspace">
+          <Transition name="dismiss" :css="motion"><Library v-if="library" @place="place" /></Transition>
+          <div v-if="library || inspector" class="shade" @click="closeSides"></div>
+          <main>
+            <Canvas ref="board" />
+            <button v-if="!library" title="打开节点库" class="hud expand-left" @click="openLibrary">
+              <PanelLeft />
+            </button>
+            <button v-if="!inspector" title="打开参数" class="hud expand-right" @click="openInspector">
+              <PanelRight />
+            </button>
+          </main>
+          <Transition name="dismiss" :css="motion"><Inspector v-if="inspector" /></Transition>
+        </div>
+        <RunPanel />
+        <footer class="bar">
+          <button class="panel-toggle" :class="{ running: activeCount, open: panel }" @click="togglePanel">
+            <ListVideo :size="16" />
+            {{ paused ? '队列暂停' : '任务队列' }}{{ activeCount ? ' · ' + activeCount : '' }}
+          </button>
+          <button
+            class="retry"
+            v-if="pending && !busy"
+            @click="enqueue(false, true)"
+            title="沿用原请求编号，避免重复提交"
+          >
+            <RotateCw :size="14" />
+            重试提交
+          </button>
+          <span class="node-count">
+            <Layers :size="14" />
+            {{ doc.nodes.length }} 个节点
+          </span>
+          <span class="edge-count">{{ doc.edges.length }} 条连接</span>
+          <span class="wide">
+            {{
+              selectionEdge
+                ? '已选连接，按 Delete 移除'
+                : selected.length
+                  ? '已选 ' + selected.length + ' 个节点'
+                  : '双击画布添加节点'
+            }}
+          </span>
+          <div class="grow" />
+          <span v-if="saved && !readonly" class="wide">
+            <Check :size="13" />
+            已保存到本机
+          </span>
+          <button
+            class="connection"
+            aria-haspopup="dialog"
+            :title="reason || '本机资源与服务'"
+            @click="settings = 'service'"
+          >
+            <i :class="{ lit: online }" />
+            {{ connecting ? '连接中' : online ? '引擎已连接' : '离线编辑' }}
+          </button>
+        </footer>
       </div>
-      <WorkflowMenu v-if="!readonly" />
-      <template v-if="readonly">
-        <span class="wide snapshot-label">只读快照 · {{ inspecting.slice(0, 7) }}</span>
-        <button class="outline" @click="leaveSnapshot">回到草稿</button>
-        <button
-          aria-label="复制为新工作流"
-          title="复制为新工作流"
-          :disabled="creating || !online"
-          @click="derive(inspecting)"
-        >
-          <CopyPlus />
-          <span class="wide">复制为新工作流</span>
-        </button>
-      </template>
-      <template v-else>
-        <i class="separator wide" />
-        <button class="wide" title="撤销 (Ctrl Z)" :disabled="!canUndo" @click="undo()"><Undo2 /></button>
-        <button class="wide" title="重做 (Ctrl Y)" :disabled="!canRedo" @click="undo(false)">
-          <Redo2 />
-        </button>
-      </template>
-      <div class="grow" />
-      <button
-        v-if="!readonly"
-        class="shelf-trigger"
-        title="管理本机模型、数据集和工作流"
-        aria-label="资源库"
-        aria-haspopup="dialog"
-        @click="showLibrary('model')"
-      >
-        <LibraryBig />
-        <span class="wide">资源库</span>
-      </button>
-      <button
-        class="settings-trigger"
-        aria-label="设置"
-        title="设置 (Ctrl + ,)"
-        aria-haspopup="dialog"
-        @click="settings = 'appearance'"
-      >
-        <Settings />
-        <span class="wide">设置</span>
-      </button>
-      <select
-        :disabled="readonly"
-        aria-label="训练目标"
-        v-if="targets.length > 1"
-        class="choose-target"
-        :title="chosen?.label || '训练目标'"
-        :value="doc.target"
-        @change="edit({ target: ($event.target as HTMLSelectElement).value })"
-      >
-        <option value="" disabled>选择训练任务</option>
-        <option v-for="(n, i) in targets" :key="n.id" :value="n.id">
-          {{ n.label || '训练 ' + (i + 1) }}
-        </option>
-      </select>
-      <button
-        class="primary"
-        :disabled="
-          readonly ||
-          !online ||
-          !snapshot.capabilities.features.includes('checks') ||
-          (!!previewTarget && !canPreview)
-        "
-        :title="
-          previewTarget ? (canPreview ? '预览数据集' : '请连接支持数据预览的引擎') : '检查所选训练任务'
-        "
-        @click="previewTarget ? preflight('preview', previewTarget.id) : preflight()"
-      >
-        <CircleCheck />
-        {{ previewTarget ? '预览数据' : '预检' }}
-      </button>
-    </header>
-    <div v-if="mismatched" class="compat-message">
-      来源引擎 {{ doc.engine }} · 当前
-      {{ snapshot.capabilities.engine_version }}，未指定的参数将跟随当前引擎，请先核对预检结果。
+      <ResourceLibrary v-if="opened && !readonly" :key="resourcePage ?? 'popup'" />
     </div>
-    <div class="workspace">
-      <Library v-if="library" @place="place" />
-      <div v-if="library || inspector" class="shade" @click="closeSides"></div>
-      <main>
-        <Canvas ref="board" />
-        <button v-if="!library" title="打开节点库" class="hud expand-left" @click="openLibrary">
-          <PanelLeft />
-        </button>
-        <button v-if="!inspector" title="打开参数" class="hud expand-right" @click="openInspector">
-          <PanelRight />
-        </button>
-      </main>
-      <Inspector v-if="inspector" />
-    </div>
-    <RunPanel />
-    <footer class="bar">
-      <button class="panel-toggle" :class="{ running: activeCount, open: panel }" @click="togglePanel">
-        <ListVideo :size="16" />
-        {{ paused ? '队列暂停' : '任务队列' }}{{ activeCount ? ' · ' + activeCount : '' }}
-      </button>
-      <button
-        class="retry"
-        v-if="pending && !busy"
-        @click="enqueue(false, true)"
-        title="沿用原请求编号，避免重复提交"
-      >
-        <RotateCw :size="14" />
-        重试提交
-      </button>
-      <span class="node-count">
-        <Layers :size="14" />
-        {{ doc.nodes.length }} 个节点
-      </span>
-      <span class="edge-count">{{ doc.edges.length }} 条连接</span>
-      <span class="wide">
-        {{
-          selectionEdge
-            ? '已选连接，按 Delete 移除'
-            : selected.length
-              ? '已选 ' + selected.length + ' 个节点'
-              : '双击画布添加节点'
-        }}
-      </span>
-      <div class="grow" />
-      <span v-if="saved && !readonly" class="wide">
-        <Check :size="13" />
-        已保存到本机
-      </span>
-      <button
-        class="connection"
-        aria-haspopup="dialog"
-        :title="reason || '本机资源与服务'"
-        @click="settings = 'service'"
-      >
-        <i :class="{ lit: online }" />
-        {{ connecting ? '连接中' : online ? '引擎已连接' : '离线编辑' }}
-      </button>
-    </footer>
-    <ResourceLibrary v-if="opened && !readonly" />
     <SettingsDialog v-if="settings" :initial="settings" @close="settings = undefined" />
     <NativeImport v-if="importDialog" />
     <CheckDialog v-if="showCheck" />
     <ComparisonDialog v-if="comparisonNode" />
-    <div v-if="toast" class="toast" role="status" @click="toast = ''">{{ toast }}</div>
+    <CloseDialog v-if="closePrompt" :key="closePrompt.id" :prompt="closePrompt" />
+    <Transition name="feedback" :css="motion">
+      <div v-if="toast" class="toast" role="status" @click="toast = ''">{{ toast }}</div>
+    </Transition>
   </div>
 </template>

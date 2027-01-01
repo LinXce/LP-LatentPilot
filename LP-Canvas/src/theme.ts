@@ -32,8 +32,15 @@ function preference<T extends string | boolean>(name: string, decode: (raw: stri
 export const [appearance, setTheme] = preference<Mode>('theme', (raw) =>
   raw === 'dark' || raw === 'system' ? raw : 'light',
 )
+export const [navFolded, setNavFolded] = preference('nav-folded', (raw) => raw === 'true')
 export const [grid, setGrid] = preference('grid', (raw) => raw !== 'false')
 export const [minimap, setMinimap] = preference('minimap', (raw) => raw !== 'false')
+
+const reduce = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : undefined
+export const motion = shallowRef(!reduce?.matches)
+reduce?.addEventListener('change', (event) => {
+  motion.value = !event.matches
+})
 
 const system = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : undefined
 const dark = shallowRef(system?.matches ?? false)

@@ -1,8 +1,3 @@
-.topbar .shelf-trigger {
-  font-size: 13px;
-  min-height: 34px;
-  min-width: 34px;
-}
 .inspector .shelf-action {
   margin: 8px 0;
   width: 100%;
@@ -13,6 +8,29 @@
   width: min(1000px, 95vw);
   height: min(720px, 91dvh);
   max-height: 94dvh;
+}
+.modal.resource-window.inline-window {
+  display: flex;
+  flex-direction: column;
+  grid-area: 2/1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  box-shadow: none;
+}
+.shelf-caption {
+  color: var(--muted);
+  font-size: 13px;
+  padding-bottom: 8px;
+  white-space: nowrap;
+}
+.shelf-caption b {
+  font: 600 13px var(--mono);
+  color: var(--a);
+  margin-left: 4px;
 }
 .resource-window > .modal-content {
   display: flex;
@@ -415,9 +433,6 @@
   }
 }
 @media (max-width: 540px) {
-  .topbar .shelf-trigger {
-    display: none;
-  }
   .resource-window > header {
     padding: 5px 12px;
   }

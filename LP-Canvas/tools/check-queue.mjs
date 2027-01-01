@@ -10,15 +10,23 @@ await withPage(async (page, server) => {
   await api('/queue', { paused: true })
   await loadNative(page, opts.native)
   await page.locator('.topbar .primary').click()
+  const notice = page.locator('.queue-notice')
+  await notice.getByText(/队列已暂停/).waitFor()
+  const enqueue = page.getByRole('button', { name: '排队运行', exact: true })
+  assert.equal(await enqueue.getAttribute('aria-describedby'), await notice.getAttribute('id'))
   let request
   page.on('request', (r) => {
     if (r.method() === 'POST' && r.url().endsWith('/runs')) request = r.postDataJSON()
   })
-  await page.getByRole('button', { name: '排队运行', exact: true }).click()
+  await enqueue.click()
   await page.locator('[data-status=queued]').waitFor()
   const id = await page.locator('.run-body').getAttribute('data-current')
   assert.equal((await api('/runs', request)).id, id)
   await api('/runs', { ...request, allow_download: true }, 409)
+  assert.equal((await api('/runs')).total, 1)
+  await page.locator('.topbar .primary').click()
+  await notice.getByText(/已有 1 个未完成的任务。队列已暂停/).waitFor()
+  await page.getByRole('button', { name: '返回画布', exact: true }).click()
   assert.equal((await api('/runs')).total, 1)
   const canceled = await api('/runs', { ...request, request_id: crypto.randomUUID() })
   await page.locator('[title=刷新任务]').click()
@@ -27,8 +35,25 @@ await withPage(async (page, server) => {
   await page.getByRole('button', { name: '确认取消排队', exact: true }).click()
   await page.locator('[data-status=canceled]').waitFor()
   await page.locator('[data-run="' + id + '"]').click()
-  await page.locator('[title=继续出队]').click()
+  const release = Promise.withResolvers()
+  const toggles = []
+  await page.route('**/api/v1/queue', async (route) => {
+    toggles.push(route.request().postDataJSON())
+    await release.promise
+    await route.continue()
+  })
+  const resume = page.locator('[title=继续出队]')
+  try {
+    await resume.dblclick()
+    await waitUntil(async () => toggles.length, 3000)
+    assert.ok(await resume.isDisabled())
+    await resume.dispatchEvent('click', { detail: 1 })
+  } finally {
+    release.resolve()
+  }
   await page.locator('[data-status=running]').waitFor({ timeout: 100000 })
+  assert.deepEqual(toggles, [{ paused: false }])
+  await page.unroute('**/api/v1/queue')
   await page.reload()
   await page.locator('.connection i.lit').waitFor()
   await page.locator('.panel-toggle').click()
@@ -74,7 +99,7 @@ await withPage(async (page, server) => {
   await page.getByRole('button', { name: '日志', exact: true }).click()
   await waitUntil(async () => (await page.locator('.log-line').count()) === row.seq, 10000)
   console.log(
-    'PASS idempotent queue, conflict, cancel, reload, metrics and verified archive',
+    'PASS queue notice, single resume, idempotent queue, conflict, cancel, reload, metrics and verified archive',
     row.id,
     row.seq,
   )

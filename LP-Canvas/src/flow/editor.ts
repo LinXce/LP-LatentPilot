@@ -4,8 +4,9 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { connect, edgeKey, id, newBlock, node, offline, selection, upstream } from './graph'
 import type { Block, Link, Params, Pin, Point, View, Workflow } from './types'
 import { notify, snapshot, specs } from '../client'
-import { archiveDraft, persistDraft, restore } from './storage'
+import { archiveDraft, persistDraft, restorableDraft, restore } from './storage'
 import { exchange } from './documents'
+import { parkHistory, resumeHistory } from './trayHistory'
 import { makePart, parts } from './modules'
 export const doc = shallowRef(restore())
 function firstSelection(w: Workflow) {
@@ -46,7 +47,7 @@ function persist() {
     if (saved.value) edited = false
   } catch {
     saved.value = false
-    notify('浏览器空间不足，请另存工作流')
+    notify('本地存储空间不足，请另存工作流')
   }
 }
 watch(
@@ -61,8 +62,38 @@ watch(
   { flush: 'sync' },
 )
 window.addEventListener('pagehide', persist)
+export function saveBeforeNavigation() {
+  if (readonly.value) return false
+  persist()
+  if (saved.value && restorableDraft()) return true
+  notify('当前草稿无法在返回时自动恢复。请先另存工作流。')
+  return false
+}
 export const inspecting = ref('')
 let prior: { w: Workflow; selected: string[]; edge: string; saved: boolean } | undefined
+export function saveToTray(panel: boolean, tab: string) {
+  if (readonly.value || !restorableDraft()) return false
+  // Even a brand new, untouched default graph needs a stable id on reload.
+  saved.value = false
+  persist()
+  return (
+    saved.value &&
+    restorableDraft() &&
+    parkHistory(doc.value, undoStack, redoStack, {
+      selected: selected.value,
+      edge: selectionEdge.value,
+      library: library.value,
+      inspector: inspector.value,
+      panel,
+      tab,
+    })
+  )
+}
+export function saveBeforeClose() {
+  if (readonly.value) return prior?.saved === true
+  persist()
+  return saved.value
+}
 export function readSnapshot(w: Workflow, run: string) {
   if (!readonly.value) {
     persist()
@@ -102,6 +133,14 @@ function historyFlags() {
   canRedo.value = redoStack.length > 0
   const { byId } = branchIndex(doc.value)
   selected.value = selected.value.filter((k) => byId.has(k))
+}
+export const restoredSession = resumeHistory(doc.value, undoStack, redoStack)
+if (restoredSession) {
+  selected.value = restoredSession.selected
+  selectionEdge.value = restoredSession.edge
+  library.value = restoredSession.library && innerWidth >= 900
+  inspector.value = restoredSession.inspector && innerWidth >= 900
+  historyFlags()
 }
 export function edit(change: Partial<Workflow>) {
   if (readonly.value) return false

@@ -54,6 +54,20 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
         reply = await self.client.post("/api/v1/resources/pick", json={"role": "output"}, headers=auth)
         self.assertEqual(reply.status_code, 403)
 
+    async def test_monitor_is_read_only_authenticated_and_uncached(self):
+        url = "/api/v1/monitor"
+        self.assertEqual((await self.client.get(url)).status_code, 403)
+        auth = await self.session()
+        self.assertIn("monitor", (await self.client.get("/api/v1/capabilities")).json()["features"])
+        response = await self.client.get(url, headers=auth)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.json(), {
+            "active": 0, "queued": 0, "paused": False, "closing": False, "run": None
+        })
+        self.assertEqual((await self.client.post(url, json={}, headers=auth)).status_code, 405)
+        self.assertEqual((await self.client.get(url + "?counts=bogus")).status_code, 422)
+        self.assertNotIn("run", (await self.client.get(url + "?counts=true")).json())
+
     async def test_library_operations_use_session_and_existing_grants_only(self):
         base = "/api/v1/library"
         self.assertEqual((await self.client.get(base + "?kind=model")).status_code, 403)

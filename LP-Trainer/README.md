@@ -1,6 +1,6 @@
 # LP-Trainer
 
-**LP-Trainer 0.4.0.dev10** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
+**LP-Trainer 0.4.0.dev14** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
 
 [版本说明](CHANGELOG.md) · [MOSS](docs/05-MOSS训练指南.md) · [Anima](docs/17-Anima.md) · [Krea 2](docs/18-Krea2.md) · [选择底模](docs/06-底模组件.md) · [微调算法与保存点](docs/07-微调算法与保存点.md) · [LoKr 训练](docs/08-LoKr训练.md) · [诊断与故障恢复](docs/09-诊断与故障恢复.md) · [融合算子实测](experiments/0.4.0-dev9融合算子实测.md) · [多底模与显存验证](experiments/0.4.0-dev8多底模与显存验证.md) · [MOSS 早期加速验证](experiments/0.3.1-dev1训练加速验证.md) · [0.3.0 开发与复查](experiments/0.3.0独立画布联调与复查.md) · [MOSS 实测](experiments/MOSS训练与采样验证.md) · [配置字段](schema.json) · [支持范围](docs/01-项目范围.md)
 
@@ -8,9 +8,9 @@
 
 ## 使用独立画布
 
-配套 LP-Canvas 0.2.0-dev.10 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。底模路径、数据子集和命名工作流保存在服务的 `--home` 下。直接使用 CLI 时仍按原生 TOML 读取。
+配套 LP-Canvas 0.2.0-dev.16 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序编排的数据子集和命名工作流保存在服务的 `--home` 下。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
 
-先按下文[安装与检查](#安装与检查)安装核心依赖和引擎。使用命令行时可跳过本段。以下示例从引擎根目录运行，假定旁边有 LP-Canvas 的构建目录。
+Windows 总项目安装环境、构建画布后可双击 `LP-Training-Suite.exe`，在独立窗口打开桌面画布。默认服务目录为当前用户的 `.lp-trainer`。`--monitor` 直接打开原生轻量监视，`--no-open` 仅启动服务。`--gpu-ui` 允许编辑器使用硬件加速，与引擎训练设备和显存策略无关。下面的独立 CLI 示例通过 `--open` 明确要求打开浏览器，且指定了不同的服务目录。如需用 EXE 连接该实例，请传入同一目录的绝对路径和相同端口。
 
 ```powershell
 uv pip install --python .venv/Scripts/python.exe -r requirements-service-win-cu130.txt
@@ -18,7 +18,7 @@ uv pip check --python .venv/Scripts/python.exe
 .\.venv\Scripts\lp-trainer.exe serve --canvas "..\LP-Canvas\dist" --home ".\local\canvas" --open
 ```
 
-只监听本机 `127.0.0.1:7357`。点击「引擎已连接」登记本机目录，再在底模、子集和保存节点选择相应资源。模板和配置文件不会自行授予目录访问权限。检查不会下载文件，缺件时仅在确认计划后补齐。关浏览器不会终止训练。需要停止时可用队列的「正常停止」，或在连接设置中选择「退出服务」。退出前请等待已提交任务核验结束。
+只监听本机 `127.0.0.1:7357`。点击「引擎已连接」登记本机目录，再在底模、子集和保存节点选择相应资源。模板和配置文件不会自行授予目录访问权限。检查不会下载文件，缺件时仅在确认计划后补齐。关闭桌面窗口或浏览器不会终止训练。需要停止时可用队列的「正常停止」，或在连接设置中选择「退出服务」。退出前请等待已提交任务核验结束。
 
 [独立安装、目录和升级](docs/14-独立安装与验收.md) · [架构](docs/10-双项目架构.md) · [画布节点](docs/11-训练画布与节点.md) · [服务协议](docs/12-本地服务与任务协议.md) · [三轮复查](docs/13-双项目开发与验收.md)
 

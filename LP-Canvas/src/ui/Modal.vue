@@ -1,29 +1,44 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { X } from '@lucide/vue'
-defineProps<{ title: string }>()
+import { Minus, X } from '@lucide/vue'
+import { isDesktop, frame } from '../desktop'
+const props = defineProps<{ title: string; inline?: boolean; hideMinimize?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const layer = ref<HTMLDialogElement>()
-onMounted(() => layer.value?.showModal())
+onMounted(() => {
+  if (!props.inline) layer.value?.showModal()
+})
 // Close before removing the element so the browser can return focus to its opener.
-onBeforeUnmount(() => layer.value?.close())
+onBeforeUnmount(() => {
+  if (!props.inline) layer.value?.close()
+})
 </script>
 <template>
-  <dialog
+  <component
+    :is="inline ? 'section' : 'dialog'"
     ref="layer"
+    :class="{ 'inline-window': inline }"
     class="modal"
     :aria-label="title"
     @cancel.prevent="emit('close')"
-    @keydown.stop
-    @click.self="emit('close')"
+    @keydown="!inline && $event.stopPropagation()"
+    @click.self="!inline && emit('close')"
   >
-    <header>
+    <header v-if="!inline">
       <strong>{{ title }}</strong>
       <slot name="heading" />
       <div class="grow" />
+      <button
+        v-if="isDesktop && !hideMinimize"
+        aria-label="最小化并保留对话框"
+        title="最小化到托盘，保留对话框"
+        @click="frame('minimize')"
+      >
+        <Minus :size="16" />
+      </button>
       <button aria-label="关闭对话框" title="关闭" @click="emit('close')"><X :size="17" /></button>
     </header>
     <div class="modal-content"><slot /></div>
     <footer v-if="$slots.footer"><slot name="footer" /></footer>
-  </dialog>
+  </component>
 </template>

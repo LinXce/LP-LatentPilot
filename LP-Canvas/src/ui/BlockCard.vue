@@ -99,6 +99,7 @@ function chooseTarget() {
 <template>
   <article
     :data-node="n.id"
+    :title="compact ? '双击放大节点查看和编辑参数' : undefined"
     :class="['block', n.kind, { chosen, active, compact, folded: n.folded }]"
     :style="{
       '--tint': color(n.kind),

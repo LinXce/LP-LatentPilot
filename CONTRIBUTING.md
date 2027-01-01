@@ -26,6 +26,32 @@ try {
 - 改协议时，同步两端 `tests/contract-v*.json`。新增不兼容协议须规定旧工作流的读取和错误提示，并覆盖离线编辑与重新连接。
 - 影响服务或界面时按[浏览器联调步骤](LP-Canvas/docs/联调与复查.md)建立独立 CPU 测试目录。检查队列、重启、同名任务、停止、采样与恢复。实机验证另用空闲设备和单独的数据目录。
 
+<a id="launcher"></a>
+
+## 验证 Windows 启动器
+
+总目录的 `LP-Training-Suite.exe` 是 x64 本机构建产物，版本资源跟随 LP-Canvas。快照保留 `tools/launcher/` 下的 C 和 C++ 源码、图标生成器、许可证、构建及验证工具，以及 LP-Trainer 中的启动辅助模块。前端仍构建 `index.html` 和 `monitor.html`，后者供浏览器使用。
+
+在 Windows 安装 MSVC x64 C++20 生成工具和 Windows 11 SDK（含 C++/WinRT）。构建脚本使用 [WebView2 SDK 1.0.4402.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50) 的 x64 静态加载器。首次构建会从 NuGet 下载指定包，先验证 SHA-256 再提取声明的文件。离线构建可预先放入 `local/sdk/microsoft.web.webview2.1.0.4402.50.nupkg`。升级 SDK 时核对 `tools/launcher/sdk.py`、[许可](tools/launcher/licenses/WebView2-LICENSE.txt)与[随附声明](tools/launcher/licenses/WebView2-NOTICE.txt)。完整画布另需本机 WebView2 Evergreen 运行时。见[微软分发说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)。
+
+完成前面的环境安装和画布生产构建，关闭待替换的 EXE 窗口，然后运行下列命令。无需关闭用户的训练服务。
+
+```powershell
+python -B tools\launcher\build.py
+python -B tools\launcher\check.py
+python -B tools\launcher\check_desktop.py
+python -B tools\launcher\check_close.py
+python -B tools\launcher\check_tray.py --measure
+python -B tools\launcher\measure.py
+python -B tools\launcher\measure.py --gpu-ui
+```
+
+- `check.py` 使用 `--no-open --no-picker` 核对启动、复用、冲突、失效记录和脚本兼容性。`check_desktop.py` 在单独的 Windows 桌面上检查原生窗口、唤回、最小化、编辑器切换和关闭。两者使用临时端口和测试目录，退出请求只发往已确认归属的空闲测试服务。
+- `check_close.py` 在独立 Windows 桌面通过 Windows PowerShell 与 UI Automation 操作生产窗口，覆盖画布、原生监视、托盘的关闭提醒和渲染异常回退。用隔离的 CPU 任务核对关窗后的训练步数与产物，无需操作用户桌面或打开浏览器调试端口。构建还会用 Windows SDK 的 `mt.exe` 核对通用控件清单，校验通过才替换 EXE。详见[交互复查](LP-Canvas/docs/联调与复查.md#interaction16)。
+- `check_tray.py` 使用训练器的测试环境构造小型 CPU 模型，在独立 Windows 桌面与临时服务目录验证暂停队列、自动轻量监视、恢复画布和 512 步完整产物。加 `--measure` 时采集与下列脚本相同的界面计数。常规启动不会执行测试。
+- `measure.py` 另需 PowerShell 7 和可用的 Windows GPU 性能计数器。它按进程统计界面私有工作集及显存，排除服务、训练和其他应用。用于对照，不能把某台机器的读数设成所有设备的固定门槛。
+- 浏览器验证见画布 `tools/check-monitor.mjs` 和 `tools/check-launcher.mjs`，前者另需小型 CPU 测试模型。桌面实测条件和已知取舍见[桌面复查](LP-Canvas/docs/联调与复查.md#library14)。
+
 ## 持续维护用户节点手册
 
 统一维护 [LP-Canvas/docs/用户节点手册.md](LP-Canvas/docs/用户节点手册.md)，该文件随画布静态包和源码包分发。节点、端口、模板、参数、校验或操作方式变动时，同步检查手册。生成区内容来自画布内置的各组引擎目录和实际控件名称。底模或算法扩展时按照最新兼容矩阵核对。交互示例、模型文件要求、跨字段规则和排错建议由维护者复核。

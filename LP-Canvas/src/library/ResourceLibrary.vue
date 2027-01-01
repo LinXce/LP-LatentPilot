@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onScopeDispose } from 'vue'
 import {
   Box,
   Database,
@@ -25,7 +25,20 @@ import { doc } from '../flow/editor'
 import { display } from '../flow/labels'
 import { modelKey, readWorkflow } from '../flow/graph'
 import type { Params } from '../flow/types'
-import { available, opened, type Kind, titles, details, dateLabel, useRecords } from './state'
+import { emptySlot } from './subsets'
+import { selectedItem } from './collections'
+import CollectionPicker from './CollectionPicker.vue'
+import {
+  available,
+  supportsSets,
+  pageBusy,
+  opened,
+  type Kind,
+  titles,
+  details,
+  dateLabel,
+  useRecords,
+} from './state'
 import { useTargets } from './targets'
 import { useActions } from './actions'
 import EntryForm from './EntryForm.vue'
@@ -33,6 +46,7 @@ import WorkflowPreview from './WorkflowPreview.vue'
 import PresetPreview from './PresetPreview.vue'
 import Inventory from './Inventory.vue'
 import './styles.css'
+import './collections.css'
 
 const tabs = [
   { id: 'model', label: '模型', icon: Box },
@@ -40,6 +54,7 @@ const tabs = [
   { id: 'workflow', label: '工作流', icon: Workflow },
 ] as const
 const kind = ref<Kind>(opened.value?.kind ?? 'model')
+const inline = !!opened.value?.page
 const {
   query,
   offset,
@@ -57,10 +72,35 @@ const {
 const { host, target, targets, directoryOnly, shared, append } = useTargets(kind)
 const { form, removing, pending, create, revise, importFile, exported, workflow, apply, removeItem } =
   useActions(kind, host, error)
+if (inline) {
+  watch(
+    pending,
+    (value) => {
+      pageBusy.value = !!value
+    },
+    { flush: 'sync' },
+  )
+  onScopeDispose(() => {
+    pageBusy.value = false
+  })
+}
 const file = ref<HTMLInputElement>(),
   side = ref<HTMLElement>(),
   index = ref<HTMLElement>()
 const notice = ref('')
+const choiceIndex = ref(0)
+watch(
+  row,
+  (item) => {
+    choiceIndex.value = item?.collection?.primary ?? 0
+  },
+  { flush: 'sync' },
+)
+const choice = computed(() => row.value && selectedItem(row.value, choiceIndex.value))
+const multiData = computed(
+  () => row.value?.kind === 'dataset' && (row.value.collection?.entries.length ?? 0) > 1,
+)
+const empty = computed(() => multiData.value && emptySlot(doc.value, host.value))
 const graph = computed(() => {
   if (row.value?.kind !== 'workflow') return
   try {
@@ -87,7 +127,7 @@ const action = computed(() =>
           ? '填入数据目录'
           : '应用子集设置',
 )
-const canCapture = computed(() => host.value && !append.value && !workflow.value)
+const canCapture = computed(() => host.value && (!append.value || supportsSets.value) && !workflow.value)
 function close() {
   if (!pending.value) opened.value = undefined
 }
@@ -118,10 +158,19 @@ async function remove() {
 }
 </script>
 <template>
-  <Modal title="资源库" class="resource-window" @close="close">
+  <Modal
+    :inline="inline"
+    :title="inline ? title + '管理' : '资源库'"
+    class="resource-window"
+    @close="close"
+  >
     <template #heading><span class="shelf-tag">本机</span></template>
     <div class="shelf-head" :inert="pending">
-      <MenuTabs id="shelf" v-model="kind" label="资源类型" :items="tabs" />
+      <span v-if="inline" class="shelf-caption">
+        本机{{ title }}
+        <b>{{ total }}</b>
+      </span>
+      <MenuTabs v-else id="shelf" v-model="kind" label="资源类型" :items="tabs" />
       <div class="actions" v-if="available">
         <template v-if="workflow">
           <input ref="file" hidden type="file" accept=".json" @change="importFile" />
@@ -133,10 +182,14 @@ async function remove() {
         <button
           v-else-if="canCapture"
           @click="create(true)"
-          :title="'读取下方选中的' + (kind === 'model' ? '底模' : '子集') + '节点'"
+          :title="
+            append
+              ? '读取目标数据集已连接的所有子集'
+              : '读取下方选中的' + (kind === 'model' ? '底模' : '子集') + '节点'
+          "
         >
           <Save />
-          从节点保存
+          {{ append ? '保存所连子集' : '从节点保存' }}
         </button>
         <button class="primary" @click="create()">
           <Plus />
@@ -144,11 +197,15 @@ async function remove() {
         </button>
       </div>
     </div>
+    <p v-if="available && !workflow && !supportsSets" class="shelf-warn shelf-compat" role="status">
+      当前服务仅支持单组。请在任务结束后从「设置 → 资源与服务」退出旧服务，重新打开启动器即可使用多路径。
+    </p>
     <section
       id="shelf-panel"
       class="shelf-body"
-      role="tabpanel"
-      :aria-labelledby="'shelf-' + kind"
+      :role="inline ? 'region' : 'tabpanel'"
+      :aria-label="inline ? title + '资源' : undefined"
+      :aria-labelledby="inline ? undefined : 'shelf-' + kind"
       :inert="pending"
     >
       <div class="shelf-offline" v-if="!available">
@@ -171,7 +228,7 @@ async function remove() {
                 v-model="query"
                 maxlength="120"
                 type="search"
-                :placeholder="'搜索' + title + '名称'"
+                :placeholder="!workflow && supportsSets ? '搜索名称、组名、备注' : '搜索' + title + '名称'"
                 :aria-label="'搜索' + title"
               />
             </label>
@@ -231,11 +288,11 @@ async function remove() {
                 <time>{{ dateLabel.format(row.updated) }}</time>
               </span>
               <div class="actions">
-                <button @click="revise(row)">
+                <button @click="revise(row, 'edit', choiceIndex)">
                   <Pencil />
                   {{ workflow ? '重命名' : '编辑' }}
                 </button>
-                <button @click="revise(row, 'copy')" :disabled="workflow && !graph">
+                <button @click="revise(row, 'copy', choiceIndex)" :disabled="workflow && !graph">
                   <Copy />
                   复制
                 </button>
@@ -256,8 +313,12 @@ async function remove() {
                 包含当前引擎不支持的节点，打开后请检查连线和节点版本。
               </p>
             </template>
-            <template v-else>
-              <p v-if="host && !row.issues.length" class="shelf-effect">
+            <template v-else-if="choice">
+              <CollectionPicker v-if="row.collection" v-model="choiceIndex" :row="row" />
+              <p v-if="empty" class="shelf-effect">
+                「接入整组」会把首项填入已有的空白子集，并按顺序连接其余子集，可一次撤销。
+              </p>
+              <p v-else-if="host && !choice.issues.length" class="shelf-effect">
                 <template v-if="row.kind === 'model'">
                   将替换目标的全部模型路径。未指定的分件恢复自动查找，离线和下载设置保持不变。
                 </template>
@@ -267,8 +328,15 @@ async function remove() {
                 </template>
                 <template v-else>将替换整个子集的设置，数据集的分辨率和分桶保持不变。</template>
               </p>
-              <PresetPreview :row="row" />
-              <Inventory v-if="!row.issues.length" :kind="row.kind" :payload="row.payload as Params" />
+              <PresetPreview :row="choice" :key="choiceIndex" />
+              <Inventory
+                v-if="!choice.issues.length || (row.collection?.entries.length ?? 0) > 1"
+                :kind="row.kind"
+                :payload="choice.payload as Params"
+                :row="row"
+                :index="choiceIndex"
+                @select="choiceIndex = $event"
+              />
             </template>
           </template>
           <div class="shelf-empty" v-else-if="!error">
@@ -281,7 +349,7 @@ async function remove() {
                     ? '保存常用工作流'
                     : kind === 'model'
                       ? '为模型绑定本机路径'
-                      : '把数据目录存为子集'
+                      : '管理训练集与验证集'
               }}
             </h2>
             <p v-if="!query">
@@ -289,10 +357,18 @@ async function remove() {
                 workflow
                   ? '保存后可从本机服务重新打开，不占用最近工作流的名额。'
                   : kind === 'model'
-                    ? '选择底模类型和本地管线，或单独指定分件。以后可以直接填入底模节点。'
-                    : '保存图片目录、字幕、重复次数和增强设置，可应用到现有子集或添加新子集。'
+                    ? supportsSets
+                      ? '为底模保存一套或多套路径。每套可绑定完整管线，也能指定独立分件。'
+                      : '选择底模类型和本地管线，或单独指定分件。'
+                    : supportsSets
+                      ? '把多个图片目录保存为独立子集，分别配置字幕、重复次数和增强设置。'
+                      : '保存图片目录和子集设置。'
               }}
             </p>
+            <button v-if="!query" class="outline empty-action" @click="create()">
+              <Plus :size="16" />
+              {{ workflow ? '保存此画布' : '创建' + title + '条目' }}
+            </button>
             <button v-if="query" class="outline" @click="query = ''">清除搜索</button>
           </div>
         </div>
@@ -316,9 +392,27 @@ async function remove() {
           <span v-if="different" class="shelf-warn">会切换到 {{ different }} 并恢复相应的底模草稿</span>
         </div>
         <button
+          v-if="multiData && row"
+          class="outline batch-action"
+          :disabled="pending || !!row.issues.length"
+          :title="
+            row.issues.length
+              ? '请先修复失效的子集'
+              : empty
+                ? '填入空白子集并连接其余子集'
+                : append
+                  ? '接到当前数据集末尾，可一次撤销'
+                  : '新建数据集和全部子集，保留现有节点'
+          "
+          @click="apply(row, false, choiceIndex, true)"
+        >
+          <Plus :size="16" />
+          {{ empty ? '接入整组' : append ? '添加全部子集' : '新建整组数据集' }}
+        </button>
+        <button
           class="primary"
-          :disabled="pending || !row || !!row.issues.length"
-          @click="row && apply(row, directoryOnly)"
+          :disabled="pending || !choice || !!choice.issues.length"
+          @click="row && apply(row, directoryOnly, choiceIndex)"
         >
           <ArrowUpRight />
           {{ action }}

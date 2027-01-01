@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, onMounted } from 'vue'
-import { ListPlus } from '@lucide/vue'
-import { busy, canSubmit, enqueue, issue, pending } from '../run/state'
-onMounted(() => (issue.value = ''))
+import { computed, ref, onMounted, useId, watch } from 'vue'
+import { activeCount, busy, canSubmit, enqueue, issue, lost, paused, pending, refresh } from '../run/state'
 import {
+  ListPlus,
   CircleCheck,
   AlertTriangle,
   Download,
@@ -17,6 +16,30 @@ import { check as info, dismiss, bytes, checkedFlow } from '../flow/preflight'
 import { download, jump } from '../flow/editor'
 import { label, display } from '../flow/labels'
 import { specs } from '../client'
+onMounted(() => (issue.value = ''))
+const noticeId = useId()
+const readyToQueue = computed(
+  () =>
+    canSubmit.value &&
+    info.value?.scope === 'train' &&
+    (info.value.state === 'ready' || info.value.state === 'download'),
+)
+// A long preflight may outlast the original task. Refresh once when the result
+// becomes actionable, sharing the regular monitor and its in-flight request.
+watch(
+  readyToQueue,
+  (ready) => {
+    if (ready) void refresh()
+  },
+  { immediate: true },
+)
+const notice = computed(() => {
+  if (!readyToQueue.value) return ''
+  if (lost.value) return '暂时无法确认队列状态。请检查本机服务。'
+  const count = activeCount.value ? `已有 ${activeCount.value} 个未完成的任务。` : ''
+  if (paused.value) return count + '队列已暂停。本次提交会排队，恢复队列后才会开始。'
+  return count ? count + '本次提交会加入队列。' : ''
+})
 const which = computed(() => {
   const w = checkedFlow.value
   const tasks = w?.nodes.filter((n) => n.kind === 'train') ?? []
@@ -335,6 +358,11 @@ function saveNative() {
     </label>
     <p v-if="issue" class="error">{{ issue }}</p>
     <template #footer>
+      <div v-if="notice" class="queue-notice" :id="noticeId" role="status">
+        <AlertTriangle v-if="lost || paused" :size="16" aria-hidden="true" />
+        <ListPlus v-else :size="16" aria-hidden="true" />
+        <span>{{ notice }}</span>
+      </div>
       <button v-if="info.native" class="outline" @click="saveNative">
         <Download :size="15" />
         导出 TOML
@@ -346,6 +374,7 @@ function saveNative() {
         v-if="canSubmit && info.scope === 'train' && info.state === 'download'"
         class="primary"
         :disabled="!approved || busy || !!pending"
+        :aria-describedby="notice ? noticeId : undefined"
         @click="enqueue(true)"
       >
         <CloudDownload :size="16" />
@@ -355,6 +384,7 @@ function saveNative() {
         v-if="canSubmit && info.scope === 'train' && info.state === 'ready'"
         class="primary"
         :disabled="busy || !!pending"
+        :aria-describedby="notice ? noticeId : undefined"
         @click="enqueue()"
       >
         <ListPlus :size="16" />
@@ -364,6 +394,19 @@ function saveNative() {
   </Modal>
 </template>
 <style scoped>
+.queue-notice {
+  display: flex;
+  flex: 0 0 100%;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--fg);
+  line-height: 1.65;
+}
+.queue-notice svg {
+  flex: none;
+  color: var(--warn);
+}
 .authorize {
   display: flex;
   gap: 8px;

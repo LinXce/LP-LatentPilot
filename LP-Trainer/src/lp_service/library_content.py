@@ -1,6 +1,7 @@
 """Validate reusable settings without importing a model, scanning a tree or granting new roots."""
 
 import math
+from pathlib import Path
 
 from lp_trainer import config
 from lp_trainer.components.registry import REGISTRY
@@ -42,7 +43,7 @@ def reference(roots, key, path):
     return ref
 
 
-def _model(roots, payload):
+def _model(roots, payload, bindings=None):
     base = payload.get(BASE)
     require(isinstance(base, str) and any(pair[0] == base for pair in REGISTRY.matrix), "请选择底模类型")
     require(payload.keys() <= {BASE, *MODEL_PATHS}, "模型库只保存底模类型和本机模型路径")
@@ -54,9 +55,13 @@ def _model(roots, payload):
             require(isinstance(value, list) and len(value) <= 256, "搜索目录需要列表，最多 256 项", field=key)
             paths = [resolve_path(roots, key, ref) for ref in value]
             require(len(set(paths)) == len(paths), "附加搜索目录重复", field=key)
+            if bindings is not None:
+                bindings[key] = tuple(paths)
             count += len(paths)
         else:
-            resolve_path(roots, key, value)
+            path = resolve_path(roots, key, value)
+            if bindings is not None:
+                bindings[key] = path
             count += 1
     require(count, "请至少绑定一个本机模型目录或分件")
     return {"base_model": base, "paths": count}
@@ -100,14 +105,16 @@ def _workflow(w):
     return {"nodes": len(nodes), "edges": len(edges), "targets": sum(n["kind"] == "train" for n in nodes)}
 
 
-def validate(roots, kind, payload):
+def validate(roots, kind, payload, *, bindings=None):
     require(isinstance(payload, dict), "条目内容无效")
     if kind == "workflow":
         return _workflow(payload)
     if kind == "model":
-        return _model(roots, payload)
+        return _model(roots, payload, bindings)
     require(kind == "dataset", "不支持的资源类型")
     subset = _subset(roots, payload)
+    if bindings is not None:
+        bindings[DATA_PATH] = Path(subset["directory"])
     return {k: subset[k] for k in ("caption_format", "recursive", "repeats", "validation_only")}
 
 
@@ -116,11 +123,19 @@ def inspect(roots, kind, payload):
     require(isinstance(payload, dict), "条目内容无效")
     if kind == "dataset":
         subset = _subset(roots, payload)
-        return {"images": count_pairs(subset), "caption_format": subset["caption_format"]}
+        images = count_pairs(subset)
+        return {"images": images, "caption_format": subset["caption_format"],
+                "examples": images * subset["repeats"], "validation_only": subset["validation_only"]}
     require(kind == "model", "仅支持检查模型和数据目录")
     _model(roots, payload)
     node = dict(id="model", kind="model", version=1, params={**payload, "model.offline": True})
     cfg = compile_branch(roots, {"format": 1, "nodes": [node], "edges": []}, "model", "model").cfg
     with limited_to(authorized(roots)):
         plan = REGISTRY.resolve(cfg).model.plan(cfg["model"])
-    return {"parts": {k: len(v) for k, v in plan.sources.items()}, "missing": sorted(plan.missing)}
+        summary = plan.summary()
+    found = {
+        k: [str(path) for path, origin in zip(paths, summary["origins"][k], strict=True) if origin != "pending"]
+        for k, paths in plan.sources.items()
+    }
+    return {"parts": {k: len(v) for k, v in found.items()}, "missing": sorted(plan.missing),
+            "files": found, "missing_bytes": summary["download_bytes"]}

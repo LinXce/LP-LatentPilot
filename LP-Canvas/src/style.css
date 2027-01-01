@@ -107,7 +107,6 @@ button.outline {
 }
 .app {
   display: flex;
-  flex-direction: column;
   height: 100dvh;
   isolation: isolate;
 }
@@ -128,40 +127,11 @@ button.outline {
   width: 17px;
   height: 17px;
 }
-.brand {
-  display: flex;
-  flex: none;
-  gap: 9px;
-  align-items: center;
-  min-width: 176px;
-  font: 700 20px/1 var(--mono);
-  letter-spacing: 0.01em;
-  color: var(--fg);
-}
-.brand img {
-  display: block;
-  box-shadow: 2px 2px var(--offset);
-}
-.brand strong {
-  font-weight: 700;
-}
-.brand::after {
-  content: '/';
-  margin-left: 9px;
-  color: var(--border);
-  font: 15px var(--mono);
-}
 .separator {
   height: 19px;
   width: 1px;
   background: var(--line);
   margin: 0 6px;
-}
-.settings-trigger {
-  margin-right: 10px;
-  min-height: 34px;
-  min-width: 34px;
-  font-size: 13px;
 }
 .pop,
 .hud {
@@ -182,15 +152,6 @@ button.outline {
 .pop input {
   width: 100%;
   margin-bottom: 4px;
-}
-.pop button {
-  width: 100%;
-  justify-content: flex-start;
-  padding: 8px;
-  gap: 11px;
-}
-.pop button svg {
-  color: var(--muted);
 }
 .connection {
   font-size: 12px;
@@ -306,8 +267,7 @@ main {
 .library section + section {
   border-top: 1px solid var(--line);
 }
-.library button.group,
-.library .entry {
+.library button.group {
   width: 100%;
   justify-content: flex-start;
 }
@@ -320,46 +280,18 @@ main {
 .rotated {
   transform: rotate(-90deg);
 }
-.library .entry {
-  font-size: 13px;
-  gap: 11px;
-  color: var(--fg);
-  padding: 6px 9px 6px 13px;
-  cursor: grab;
+.library .node-usage {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 12px 6px;
 }
-.entry svg:last-child {
-  margin-left: auto;
-  opacity: 0;
-}
-.entry:hover svg:last-child {
+.library .group:disabled {
   opacity: 1;
 }
 .library .group small {
   margin-left: auto;
   font: 12px var(--mono);
   color: var(--sub);
-}
-.library .entry:hover:not(:disabled) {
-  color: var(--a);
-  background: var(--raised);
-}
-.library .entry.highlight:not(:disabled) {
-  color: white;
-  background: var(--klein);
-  box-shadow: 2px 2px var(--offset);
-}
-.library .entry.highlight:not(:disabled) svg {
-  color: white;
-}
-.entry.highlight:not(:hover)::after {
-  content: '';
-  width: 5px;
-  height: 5px;
-  background: currentColor;
-  margin-right: 4px;
-}
-.entry.highlight:not(:hover) svg:last-child {
-  margin-left: auto;
 }
 .bar {
   background: var(--surface);
@@ -382,6 +314,7 @@ main {
 .toast {
   position: absolute;
   z-index: 90;
+  width: max-content;
   max-width: min(500px, 92vw);
   bottom: 62px;
   left: 50%;
@@ -405,27 +338,11 @@ main {
   .library {
     width: 182px;
   }
-  .brand {
-    min-width: 156px;
-  }
 }
 @media (max-width: 899px) {
-  .brand::after {
-    display: none;
-  }
-  .brand {
-    min-width: 0;
-    margin-right: 8px;
-  }
-  .brand strong {
-    display: none;
-  }
   .topbar {
     padding: 0 10px;
     height: 52px;
-  }
-  .settings-trigger {
-    margin-right: 4px;
   }
   .wide,
   .bar span.wide {
@@ -473,12 +390,6 @@ main {
     padding: 7px 9px;
     font-size: 13px;
   }
-  .brand {
-    margin-right: 3px;
-  }
-  .brand img {
-    width: 25px;
-  }
   .choose-target {
     max-width: clamp(88px, 29vw, 130px);
     margin-right: 2px;
@@ -487,11 +398,6 @@ main {
   }
   .topbar.readonly .choose-target {
     max-width: 22vw;
-  }
-}
-@media (max-width: 352px) {
-  .topbar.readonly .brand {
-    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

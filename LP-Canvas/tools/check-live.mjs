@@ -146,7 +146,7 @@ async function useLibrary(page) {
   await click('空白工作流')
   await page.locator('.block.kernels').waitFor({ state: 'detached' })
   await page.locator('.flowname').click()
-  await click('工作流管理')
+  await page.locator('.file-menu').getByRole('button', { name: '工作流管理', exact: true }).click()
   await heading.waitFor()
   await shelf.getByRole('button', { name: '打开工作流', exact: true }).click()
   await page.locator('.flowname').getByText(title, { exact: true }).waitFor()

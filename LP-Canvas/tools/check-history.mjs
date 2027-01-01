@@ -57,6 +57,11 @@ await withPage(async (page, server) => {
   await inDraft.press('Tab')
   await button('查看运行画布').click()
   await button('回到草稿').waitFor()
+  const row = page.locator('.library .entry[data-kind=model]')
+  await row.locator('.choice-name').click()
+  await row.locator('.node-note').waitFor()
+  assert.equal(await row.locator('.choice-add').isDisabled(), true)
+  assert.equal(await row.locator('.choice-name').getAttribute('draggable'), 'false')
   assert.equal(await inDraft.inputValue(), '4')
   assert.equal(await inDraft.isDisabled(), true)
   assert.equal(await page.locator('.run-body').getAttribute('data-current'), id)
@@ -99,9 +104,27 @@ await withPage(async (page, server) => {
     await button('排队运行').waitFor({ timeout: 20000 })
     const message = await page.locator('.starting-mode').innerText()
     assert.match(message, mode === 'state' ? /下一步 3/ : mode === 'ema' ? /EMA.*第 0 步/ : /第 0 步/)
-    if (mode === 'state') await page.screenshot({ path: 'local/history.png' })
+    if (mode === 'state') {
+      await page.screenshot({ path: 'local/history.png' })
+      await api('/queue', { paused: true })
+    }
     await button('排队运行').click()
     await page.locator('.run-body:not([data-current="' + id + '"])').waitFor()
+    if (mode === 'state') {
+      await page.locator('.run-body[data-status=queued]').waitFor()
+      assert.equal(await body.locator('.run-meter i').evaluate((el) => el.style.width), '50%')
+      assert.match(await body.locator('.facts').innerText(), /2 \/ 4/)
+      const mini = await page.context().newPage()
+      try {
+        await mini.goto(server.url + '/monitor.html')
+        await mini.locator('#stage[data-state=queued]').waitFor()
+        assert.equal(await mini.locator('#step').innerText(), '2')
+        assert.equal(await mini.locator('#percent').innerText(), '50%')
+      } finally {
+        await mini.close()
+        await api('/queue', { paused: false })
+      }
+    }
     const next = await done()
     assert.equal(next.start_step, mode === 'state' ? 2 : 0)
     assert.notEqual(next.directory, original.directory)

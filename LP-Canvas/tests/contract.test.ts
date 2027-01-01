@@ -5,6 +5,42 @@ import { offline, readWorkflow, selection } from '../src/flow/graph.ts'
 import { hints } from '../src/flow/hints.ts'
 import { exchange } from '../src/flow/documents.ts'
 import { effective } from '../src/flow/modules.ts'
+import { selectedItem, validateCollection, type Collection } from '../src/library/collections.ts'
+import type { Item } from '../src/library/state.ts'
+
+test('shared library sets preserve the default, secondary paths, subset order and independent settings', () => {
+  assert.ok(offline.capabilities.features.includes('library_sets'))
+  for (const example of contract.library_sets) {
+    const kind = example.kind
+    assert.ok(kind === 'model' || kind === 'dataset')
+    const group = validateCollection(kind, example.collection as Collection)
+    assert.deepEqual(group, example.collection)
+    const payload = group.entries[group.primary].params
+    const row: Item = {
+      id: 'sample',
+      kind,
+      name: example.name,
+      revision: 1,
+      updated: 0,
+      info: {},
+      collection: group,
+      issues: [],
+      payload,
+    }
+    assert.deepEqual(selectedItem(row, group.primary).payload, payload)
+    if (kind === 'model') {
+      assert.deepEqual(payload['model.search_dirs'], ['@models_pipeline/parts'])
+      assert.equal(
+        (selectedItem(row, 0).payload as Record<string, unknown>)['model.search_dirs'],
+        undefined,
+      )
+    } else {
+      assert.equal(payload['data.repeats'], 3)
+      assert.equal(group.entries[1].params['data.validation_only'], true)
+    }
+  }
+})
+
 test('engine v1 examples retain valid or locally missing resources, flag wrong ports and protect newer documents', () => {
   assert.equal(contract.api, offline.capabilities.api)
   assert.equal(contract.workflow, offline.capabilities.workflow)

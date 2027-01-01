@@ -1,7 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { memorySummary } from '../src/run/logs.ts'
-import { applyEvents, speed, updateRate, type EventRow, type Run } from '../src/run/protocol.ts'
+import {
+  applyEvents,
+  currentStep,
+  percent,
+  stageText,
+  speed,
+  updateRate,
+  type EventRow,
+  type Run,
+} from '../src/run/protocol.ts'
 test('sample iterations, gaps, duplicates and old events do not change optimizer counters', () => {
   const row = { seq: 7, progress: { step: 3 } } as Run
   const events = [
@@ -16,6 +25,31 @@ test('sample iterations, gaps, duplicates and old events do not change optimizer
   assert.equal(a.run.progress!.epoch, 1)
   assert.equal(a.run.activity!.iteration, 99)
   assert.equal(applyEvents(row, [events.at(-1)!], []), undefined)
+})
+test('resumed meter starts at the checkpoint and cache counts end with their stage', () => {
+  const run = {
+    status: 'running',
+    stage: 'cache-text',
+    seq: 4,
+    activity: { event: 'cache', items: 5, total: 5 },
+    progress: null,
+    start_step: 2,
+    plan: { total_steps: 4 },
+  } as Run
+  assert.equal(currentStep(run), 2)
+  assert.equal(percent(run), 50)
+  assert.equal(stageText(run), '文本缓存 5 / 5')
+  assert.equal(stageText({ ...run, stage: 'train' }), '训练')
+  for (const event of ['status', 'stage']) {
+    const next = applyEvents(run, [{ seq: 5, time: 0, event, stage: 'train' }], [])!.run
+    assert.equal(next.activity, null)
+    assert.equal(stageText(next), '训练')
+    assert.equal(percent(next), 50)
+    const after = applyEvents(next, [{ seq: 6, time: 0, event: 'progress', step: 3 }], [])!.run
+    assert.equal(currentStep(after), 3)
+    assert.equal(percent(after), 75)
+  }
+  assert.equal(percent({ ...run, plan: { total_steps: 0 } }), 0)
 })
 test('memory log separates optional activation estimates from actual prefetch', () => {
   const row = { seq: 1, time: 0 }

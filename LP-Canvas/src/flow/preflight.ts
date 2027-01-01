@@ -1,3 +1,4 @@
+import { waitForVisibility } from '../visibility'
 import { computed, ref, shallowRef, watch } from 'vue'
 import type { Workflow, Issue, Params, Origin } from './types'
 import { api, notify, online, snapshot } from '../client'
@@ -167,6 +168,8 @@ export async function preflight(scope = 'train', target = doc.value.target) {
   try {
     const { id } = await api<{ id: string }>('/checks', { flow, target, scope })
     while (current === job) {
+      if (document.hidden) await waitForVisibility()
+      if (current !== job) return
       const data = await api<Check>('/checks/' + id)
       if (current !== job) return
       check.value = data

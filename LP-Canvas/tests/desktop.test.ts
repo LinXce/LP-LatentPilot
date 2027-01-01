@@ -1,0 +1,211 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  connectDesktop,
+  showLightMonitor,
+  maximized,
+  frame,
+  readClosePrompt,
+  closeShown,
+  decideClose,
+  closePrompt,
+} from '../src/desktop.ts'
+import { parkHistory, resumeHistory, forgetParkedHistory, type Session } from '../src/flow/trayHistory.ts'
+import { example } from '../src/flow/graph.ts'
+
+test('native requests commit the focused field, reject unknown messages and preserve unsaved edits', async (t) => {
+  const events: string[] = []
+  class Field {
+    blur() {
+      events.push('blur')
+    }
+  }
+  const webview = Object.assign(new EventTarget(), {
+    postMessage: (message: string) => events.push(message),
+  })
+  Object.assign(globalThis, {
+    HTMLElement: Field,
+    document: { activeElement: new Field(), documentElement: { dataset: { theme: 'dark' } } },
+    window: { chrome: { webview } },
+  })
+  t.after(() => {
+    for (const key of ['HTMLElement', 'document', 'window']) Reflect.deleteProperty(globalThis, key)
+  })
+  const send = async (data: unknown) => {
+    webview.dispatchEvent(new MessageEvent('message', { data }))
+    await Promise.resolve()
+  }
+  let saved = false
+  const disconnect = connectDesktop(() => saved, showLightMonitor)
+  await send({ data: 'close' })
+  await send('service/shutdown')
+  await send('close')
+  saved = true
+  await send('close')
+  await send('monitor')
+  document.documentElement.dataset.theme = 'light'
+  showLightMonitor()
+  disconnect!()
+  await send('close')
+  assert.deepEqual(events, [
+    'ready',
+    'blur',
+    'unsaved',
+    'blur',
+    'close-ready',
+    'blur',
+    'monitor-dark',
+    'monitor-light',
+  ])
+})
+
+test('window close confirmations reject stale and impossible queue counts and are single use', async (t) => {
+  const out: string[] = []
+  const webview = Object.assign(new EventTarget(), { postMessage: (data: string) => out.push(data) })
+  Object.assign(globalThis, {
+    window: { chrome: { webview } },
+    document: { querySelector: () => null },
+    HTMLElement: class {},
+  })
+  const off = connectDesktop(
+    () => true,
+    () => {},
+    undefined,
+    undefined,
+    () => true,
+  )
+  t.after(() => {
+    off?.()
+    for (const k of ['window', 'document', 'HTMLElement']) Reflect.deleteProperty(globalThis, k)
+  })
+  const send = async (data: string) => {
+    webview.dispatchEvent(new MessageEvent('message', { data }))
+    await Promise.resolve()
+  }
+  for (const bad of [
+    'confirm-close:1:0:0:active',
+    'confirm-close:1:1:2:paused',
+    'confirm-close:2:1:0:unknown',
+    'confirm-close:2:1:0:active:more',
+    'confirm-close:4294967296:1:0:active',
+    'confirm-close:1:9999999999:0:active',
+  ])
+    assert.equal(readClosePrompt(bad), undefined)
+  await send('confirm-close:43:5:4:paused')
+  assert.deepEqual(closePrompt.value, { id: '43', running: 1, queued: 4, status: 'paused' })
+  closeShown('42')
+  closeShown('43')
+  await send('dismiss-close:42')
+  await decideClose('tray')
+  await decideClose('accept')
+  await send('close')
+  assert.deepEqual(out, ['ready', 'close-shown:43', 'close-tray:43', 'close-blocked'])
+})
+
+test('normal browsers retain the separate lightweight page', (t) => {
+  const paths: string[] = []
+  Object.assign(globalThis, {
+    window: { chrome: {} },
+    location: { replace: (path: string) => paths.push(path) },
+  })
+  t.after(() => {
+    for (const key of ['window', 'location']) Reflect.deleteProperty(globalThis, key)
+  })
+  assert.equal(
+    connectDesktop(() => true, showLightMonitor),
+    undefined,
+  )
+  showLightMonitor()
+  assert.deepEqual(paths, ['./monitor.html'])
+})
+
+test('only a hidden, saved session acknowledges its exact tray request', async (t) => {
+  const out: string[] = []
+  let modal = false,
+    safe = false
+  const webview = Object.assign(new EventTarget(), { postMessage: (data: string) => out.push(data) })
+  const state = {
+    hidden: false,
+    documentElement: { dataset: { theme: 'light' } },
+    querySelector: () => modal,
+  }
+  Object.assign(globalThis, { window: { chrome: { webview } }, document: state, HTMLElement: class {} })
+  const done = connectDesktop(
+    () => true,
+    () => {},
+    () => safe,
+    () => out.push('cleared'),
+  )
+  t.after(() => {
+    done?.()
+    for (const k of ['window', 'document', 'HTMLElement']) Reflect.deleteProperty(globalThis, k)
+  })
+  async function signal(data: string) {
+    webview.dispatchEvent(new MessageEvent('message', { data }))
+    await Promise.resolve()
+  }
+  frame('minimize')
+  await signal('park:1')
+  state.hidden = true
+  await signal('park:2')
+  modal = true
+  safe = true
+  await signal('park:3')
+  await signal('close')
+  modal = false
+  await signal('park:invalid')
+  await signal('park:4')
+  await signal('maximized')
+  assert.equal(maximized.value, true)
+  await signal('restored')
+  assert.equal(maximized.value, false)
+  assert.deepEqual(out, ['ready', 'minimize', 'unsaved', 'park-light:4', 'cleared', 'cleared'])
+})
+
+test('tray restore is one-shot and cannot apply history from a different draft', (t) => {
+  const store = new Map<string, string>()
+  const place = { hash: '#tray', pathname: '/', search: '' }
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => store.set(key, value),
+    removeItem: (key: string) => store.delete(key),
+  }
+  Object.assign(globalThis, { localStorage: storage, location: place, history: { replaceState: () => {} } })
+  t.after(() => {
+    for (const k of ['localStorage', 'location', 'history']) Reflect.deleteProperty(globalThis, k)
+  })
+  const w = example()
+  const ui: Session = {
+    selected: [w.target],
+    edge: '',
+    library: true,
+    inspector: true,
+    panel: true,
+    tab: '指标',
+  }
+  const prev = [{ ...w, name: 'before' }],
+    next = [{ ...w, name: 'after' }]
+  assert.ok(parkHistory(w, prev, next, ui))
+  assert.equal(resumeHistory({ ...w, revision: w.revision + 1 }, [], []), undefined)
+  assert.equal(store.size, 0)
+  assert.ok(parkHistory(w, prev, next, ui))
+  place.hash = '#runs'
+  assert.equal(resumeHistory(w, [], []), undefined)
+  place.hash = '#tray'
+  const a: typeof prev = [],
+    b: typeof next = []
+  assert.deepEqual(resumeHistory(w, a, b), ui)
+  assert.equal(a[0].name, 'before')
+  assert.equal(b[0].name, 'after')
+  assert.equal(store.size, 0)
+  assert.equal(parkHistory(w, [{ ...w, name: 'x'.repeat(2000001) }], [], ui), false)
+  assert.equal(store.size, 0)
+  storage.setItem('lp.canvas.park.v1', 'invalid')
+  assert.equal(resumeHistory(w, a, b), undefined)
+  assert.equal(a.length, 1)
+  storage.setItem = () => {
+    throw Error('quota')
+  }
+  assert.equal(parkHistory(w, prev, next, ui), false)
+  forgetParkedHistory()
+})

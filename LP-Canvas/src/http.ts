@@ -1,0 +1,50 @@
+import type { Issue } from './flow/types'
+
+const prefix = '/api/v1'
+let token = ''
+let session: Promise<string> | undefined
+export function resetSession() {
+  token = ''
+}
+export class ApiError extends Error {
+  constructor(
+    public issue: Issue,
+    public status: number,
+  ) {
+    super(issue.message)
+  }
+}
+async function handshake() {
+  if (!session)
+    session = fetch(prefix + '/session', {
+      headers: { 'X-LP-Canvas': '1' },
+      signal: AbortSignal.timeout(4500),
+    })
+      .then(async (r) => {
+        if (!r.ok || !r.headers.get('Content-Type')?.includes('json'))
+          throw Error('未连接本地引擎，仍可编辑工作流')
+        const data = await r.json()
+        if (data.api !== 1 || !data.token) throw Error('本地接口版本不兼容')
+        return (token = data.token)
+      })
+      .finally(() => (session = undefined))
+  return session
+}
+export async function api<T>(path: string, body?: unknown, retry = true, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted()
+  const auth = token || (await handshake())
+  const r = await fetch(prefix + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'X-LP-Session': auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: signal ?? AbortSignal.timeout(body === undefined ? 15000 : 200000),
+  })
+  if (r.status === 403 && retry) {
+    if (auth === token) resetSession()
+    return api<T>(path, body, false, signal)
+  }
+  if (!r.headers.get('Content-Type')?.includes('json')) throw Error('未收到引擎响应，请检查服务')
+  const result = await r.json()
+  if (!r.ok) throw new ApiError(result.error || { message: '请求失败 ' + r.status }, r.status)
+  return result as T
+}

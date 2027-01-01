@@ -1,0 +1,55 @@
+import { ref, watch, type Ref } from 'vue'
+
+// Keep browsing independent from the canvas selection, content and undo stack.
+export function useNodeBrowse(search: Ref<string>, dismiss?: () => void) {
+  const preview = ref('')
+  watch(search, () => {
+    preview.value = ''
+  })
+  function browse(e: KeyboardEvent) {
+    if (e.isComposing || e.keyCode === 229) {
+      // Enter and Escape belong to the IME while choosing a candidate.
+      e.stopPropagation()
+      return
+    }
+    const root = e.currentTarget,
+      target = e.target
+    if (!(root instanceof HTMLElement) || !(target instanceof HTMLElement)) return
+    const input = target instanceof HTMLInputElement
+    if (!input && ['Backspace', 'Delete'].includes(e.key)) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
+    if (e.key === 'Escape' && (dismiss || preview.value)) {
+      e.stopPropagation()
+      preview.value = ''
+      dismiss?.()
+      return
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+    if (!input && e.repeat && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault()
+      return
+    }
+    if (input && e.key === 'Enter') {
+      e.preventDefault()
+      const first = root.querySelector<HTMLElement>('.choice-name')
+      if (first) {
+        preview.value = first.closest<HTMLElement>('.entry')?.dataset.kind ?? ''
+        first.focus({ preventScroll: true })
+      }
+      return
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    const edge = target.closest('.choice-add') ? '.choice-add' : '.choice-name'
+    const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>(edge))
+    const i = buttons.indexOf(target as HTMLButtonElement)
+    if (!buttons.length || (!input && i < 0)) return
+    e.preventDefault()
+    const next = e.key === 'ArrowDown' ? i + 1 : input ? buttons.length - 1 : i - 1
+    if (next < 0 || next >= buttons.length) root.querySelector('input')?.focus()
+    else buttons[next].focus()
+  }
+  return { preview, browse }
+}

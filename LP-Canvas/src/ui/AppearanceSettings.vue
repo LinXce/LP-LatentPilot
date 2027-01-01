@@ -64,8 +64,8 @@ const modes = [
       />
     </label>
   </div>
-  <p v-if="temporaryPreferences" role="status">浏览器存储不可用，偏好仅在当前页面生效。</p>
-  <p v-else>偏好自动保存在当前浏览器，导出的工作流不包含这些设置。</p>
+  <p v-if="temporaryPreferences" role="status">本地存储不可用，偏好仅在当前页面生效。</p>
+  <p v-else>偏好自动保存在本机，导出的工作流不包含这些设置。</p>
 </template>
 <style scoped>
 .themes {

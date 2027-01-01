@@ -1,0 +1,250 @@
+// Read only the small queue projection. No event stream, images or training runtime.
+#include "desktop.hpp"
+#include <winhttp.h>
+#include <roapi.h>
+#include <shlwapi.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Data.Json.h>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <memory>
+#include <stdexcept>
+
+using namespace winrt::Windows::Data::Json;
+using std::wstring;
+
+Launch decode(const wchar_t* description) {
+    auto data = JsonObject::Parse(description);
+    double port = data.GetNamedNumber(L"port");
+    wstring id(data.GetNamedString(L"instance")), profile(data.GetNamedString(L"profile"));
+    if (data.GetNamedNumber(L"desktop") != 1 || port < 1 || port > 65535 || trunc(port) != port ||
+        id.size() != 48 || id.find_first_not_of(L"0123456789abcdef") != wstring::npos ||
+        profile.empty() || PathIsRelativeW(profile.c_str()))
+        throw std::invalid_argument("Invalid desktop handoff");
+    auto number = static_cast<unsigned short>(port);
+    return {number, L"http://127.0.0.1:" + std::to_wstring(number) + L"/", id, profile,
+            data.GetNamedBoolean(L"monitor"), data.GetNamedBoolean(L"gpu_ui")};
+}
+
+namespace {
+using Http = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
+void require(bool ok) {
+    if (!ok) throw std::runtime_error("Local service unavailable");
+}
+
+JsonObject read(HINTERNET host, const wchar_t* path, const wchar_t* headers) {
+    Http request(WinHttpOpenRequest(host, L"GET", path, nullptr, nullptr, nullptr,
+                                    WINHTTP_FLAG_REFRESH), WinHttpCloseHandle);
+    DWORD block = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+    require(request && WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &block, sizeof(block)) &&
+        WinHttpSendRequest(request.get(), headers, static_cast<DWORD>(-1), nullptr, 0, 0, 0) &&
+        WinHttpReceiveResponse(request.get(), nullptr));
+    DWORD status = 0, size = sizeof(status);
+    require(WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                nullptr, &status, &size, nullptr) && status == 200);
+    std::string bytes;
+    DWORD count;
+    char blockData[4096];
+    do {
+        require(WinHttpReadData(request.get(), blockData, sizeof(blockData), &count) != FALSE);
+        require(bytes.size() + count <= 65536);
+        bytes.append(blockData, count);
+    } while (count);
+    return JsonObject::Parse(winrt::to_hstring(bytes));
+}
+
+JsonObject child(const JsonObject& data, const wchar_t* key) {
+    auto value = data.GetNamedValue(key, nullptr);
+    if (!value || value.ValueType() != JsonValueType::Object) return nullptr;
+    return value.GetObject();
+}
+
+wstring integer(double number) {
+    return std::to_wstring(static_cast<long long>(std::clamp(number, 0., 9e15)));
+}
+
+wstring amount(const JsonObject& data, const wchar_t* key) {
+    double number = data ? data.GetNamedNumber(key, -1) : -1;
+    return number < 0 ? L"—" : integer(number);
+}
+
+wstring format(double n, const wchar_t* pattern) {
+    wchar_t buffer[80] = {};
+    _snwprintf_s(buffer, _TRUNCATE, pattern, n);
+    return buffer;
+}
+
+wstring duration(double seconds) {
+    if (seconds < 0) return L"—";
+    long long total = static_cast<long long>(std::min(9e15, round(seconds)));
+    auto hours = total / 3600, minutes = (total / 60) % 60;
+    return (hours ? std::to_wstring(hours) + L"时 " : L"") +
+           (hours || minutes ? std::to_wstring(minutes) + L"分 " : L"") +
+           std::to_wstring(total % 60) + L"秒";
+}
+
+wstring stageName(const JsonObject& run, const wstring& status) {
+    const auto stage = run.GetNamedString(L"stage", L"");
+    if (status == L"queued") return L"排队中";
+    if (status == L"starting") return L"启动中";
+    if (status == L"stopping") return L"正在停止";
+    if (status == L"verifying") return L"核验产物";
+    if (status == L"succeeded") return L"已完成";
+    if (status == L"failed") return L"运行失败";
+    if (status == L"canceled") return L"已取消";
+    if (status == L"stopped") return L"已停止";
+    if (status == L"interrupted") return L"已中断";
+    auto a = child(run, L"activity");
+    wstring cache;
+    if (stage == L"cache-latents") cache = L"图像缓存";
+    if (stage == L"cache-text") cache = L"文本缓存";
+    if (a) {
+        auto event = a.GetNamedString(L"event", L"");
+        auto fraction = amount(a, L"completed") + L" / " + amount(a, L"total");
+        if (event == L"calibrating") return L"通道校准 " + fraction;
+        if (event == L"initializing") return L"SVD 初始化 " + fraction;
+        if (event == L"validating") return L"第 " + amount(a, L"step") + L" 步验证 " + fraction;
+        if (event == L"saving") return L"正在保存第 " + amount(a, L"step") + L" 步";
+        if (event == L"sample_progress")
+            return L"采样 " + amount(a, L"iteration") + L" / " + amount(a, L"iterations");
+        if (event == L"download") return L"补齐模型";
+        if (!cache.empty() && event == L"cache")
+            return cache + L" " + amount(a, L"items") + L" / " + amount(a, L"total");
+    }
+    if (!cache.empty()) return cache;
+    if (stage == L"prepare") return L"准备模型与数据";
+    if (stage == L"verify") return L"核验产物";
+    return stage == L"train" ? L"训练中" : L"运行中";
+}
+
+wstring label(const winrt::hstring& key) {
+    if (key == L"moss_image_base") return L"MOSS-Image Base";
+    if (key == L"moss_image_sft") return L"MOSS-Image SFT";
+    if (key == L"anima") return L"Anima Base";
+    if (key == L"krea2") return L"Krea 2";
+    if (key == L"lora") return L"LoRA";
+    if (key == L"lokr") return L"LoKr";
+    return wstring(key);
+}
+
+Sample decodeSample(const JsonObject& body) {
+    Sample sample;
+    const bool paused = body.GetNamedBoolean(L"paused");
+    const double queued = body.GetNamedNumber(L"queued");
+    const double active = body.GetNamedNumber(L"active");
+    require(queued >= 0 && queued <= active && active <= INT_MAX && trunc(queued) == queued && trunc(active) == active);
+    sample.received = true;
+    sample.active = static_cast<unsigned>(active);
+    sample.queued = static_cast<unsigned>(queued);
+    sample.paused = paused;
+    sample.running = active > queued;
+    sample.busy = sample.running || (queued > 0 && !paused);
+    sample.closing = body.GetNamedBoolean(L"closing");
+    sample.queue = (paused ? L"队列已暂停  ·  排队 " : L"排队 ") + integer(queued) + L" 项";
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    wchar_t time[16] = {};
+    swprintf_s(time, L"%02u:%02u:%02u", now.wHour, now.wMinute, now.wSecond);
+    sample.time = time;
+    auto run = child(body, L"run");
+    if (!run) {
+        sample.stage = L"空闲";
+        sample.name = L"暂无训练任务";
+        sample.model = L"返回画布提交任务后，这里会自动显示进度。";
+        return sample;
+    }
+    auto plan = run.GetNamedObject(L"plan"), progress = child(run, L"progress");
+    wstring status(run.GetNamedString(L"status"));
+    sample.name = run.GetNamedString(L"name");
+    sample.stage = stageName(run, status);
+    sample.model = label(run.GetNamedString(L"base_model")) + L"  /  " + label(run.GetNamedString(L"adapter"));
+    double step = progress ? progress.GetNamedNumber(L"step") : run.GetNamedNumber(L"start_step", 0);
+    double total = plan.GetNamedNumber(L"total_steps");
+    sample.percent = total > 0 ? std::clamp(100 * step / total, 0., 100.) : 0;
+    sample.percentText = format(floor(sample.percent * 10) / 10, L"%.4g%%");
+    sample.step = L"Step  " + integer(step) + L" / " + integer(total);
+    sample.epoch = amount(progress, L"epoch") + L" / " + amount(plan, L"total_epochs");
+    double rate = progress ? progress.GetNamedNumber(L"it_per_sec", 0) : 0;
+    sample.speed = rate <= 0 ? L"—" : rate >= 1 ? format(rate, L"%.2f it/s") : format(1. / rate, L"%.2f s/it");
+    double loss = progress ? progress.GetNamedNumber(L"loss", NAN) : NAN;
+    sample.loss = std::isfinite(loss) ? format(loss, L"%.5g") : L"—";
+    sample.eta = progress && (status == L"running" || status == L"verifying" || status == L"starting")
+        ? duration(progress.GetNamedNumber(L"eta_seconds", -1)) : L"—";
+    return sample;
+}
+
+Sample fetch(const Launch& launch, bool countsOnly) {
+    Http client(WinHttpOpen(L"LP Training Suite", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+                WinHttpCloseHandle);
+    require(client && WinHttpSetTimeouts(client.get(), 1200, 1200, 2000, 2500));
+    Http host(WinHttpConnect(client.get(), L"127.0.0.1", launch.port, 0), WinHttpCloseHandle);
+    require(host != nullptr);
+    // A different process can take the same port. Check identity before every read.
+    auto session = read(host.get(), L"/api/v1/session", L"X-LP-Canvas: 1");
+    require(session.GetNamedNumber(L"api") == 1);
+    if (session.GetNamedString(L"instance") != launch.instance) {
+        Sample changed;
+        changed.replaced = true;
+        return changed;
+    }
+    wstring key(session.GetNamedString(L"token"));
+    require(!key.empty() && key.find_first_not_of(
+        L"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_") == wstring::npos);
+    auto headers = L"X-LP-Session: " + key;
+    const auto path = countsOnly ? L"/api/v1/monitor?counts=true" : L"/api/v1/monitor";
+    return decodeSample(read(host.get(), path, headers.c_str()));
+}
+
+// Never block the window thread, even if the server is busy with a large model.
+// Only the UI accesses 'pending'. A late result cannot update a newer view.
+struct Pending {
+    HWND window;
+    Launch launch;
+    bool countsOnly = false;
+    std::atomic_bool done = false;
+    Sample sample;
+};
+// A request to close always gets its own fresh read, even while a tray
+// refresh is in progress. Neither channel can consume the other's result.
+std::shared_ptr<Pending> refresh, counts;
+DWORD WINAPI worker(void* context) {
+    std::unique_ptr<std::shared_ptr<Pending>> owned(static_cast<std::shared_ptr<Pending>*>(context));
+    auto& task = **owned;
+    HRESULT hr = RoInitialize(RO_INIT_MULTITHREADED);
+    if (SUCCEEDED(hr)) {
+        try { task.sample = fetch(task.launch, task.countsOnly); } catch (...) {}
+        RoUninitialize();
+    }
+    task.done.store(true);
+    PostMessageW(task.window, task.countsOnly ? CloseCounts : SampleReady, 0, 0);
+    return 0;
+}
+}
+
+namespace summary {
+bool request(HWND window, const Launch& launch, bool countsOnly) {
+    auto& pending = countsOnly ? counts : refresh;
+    if (pending) return false;
+    pending = std::make_shared<Pending>();
+    pending->window = window;
+    pending->launch = launch;
+    pending->countsOnly = countsOnly;
+    auto holder = new std::shared_ptr<Pending>(pending);
+    if (QueueUserWorkItem(worker, holder, WT_EXECUTEDEFAULT)) return true;
+    delete holder;
+    pending->done.store(true);
+    PostMessageW(window, countsOnly ? CloseCounts : SampleReady, 0, 0);
+    return true;
+}
+
+bool take(Sample& sample, bool countsOnly) {
+    auto& pending = countsOnly ? counts : refresh;
+    if (!pending || !pending->done.load()) return false;
+    sample = std::move(pending->sample);
+    pending.reset();
+    return true;
+}
+
+void discard(bool countsOnly) { (countsOnly ? counts : refresh).reset(); }
+}

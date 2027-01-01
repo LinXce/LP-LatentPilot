@@ -1,15 +1,18 @@
-import type { Block, Params, Workflow, Value } from '../flow/types.ts'
+import type { Block, Params, Workflow } from '../flow/types.ts'
+import type { Collection } from './collections.ts'
 import { branchIndex } from '../flow/branches.ts'
 import { modelKey, node, link, newBlock, offline, id } from '../flow/graph.ts'
 import { parts, effective } from '../flow/modules.ts'
 import { providers } from '../flow/valueLinks.ts'
 import { changeModel, modelPaths } from '../flow/modelSwitch.ts'
-import { height, width } from '../flow/visual.ts'
+import { height } from '../flow/visual.ts'
+import { siblings, distinct, subsetKeys, type DirectoryKey } from './subsets.ts'
+import { place } from './placement.ts'
 
 export type PresetKind = 'model' | 'dataset'
 export { modelPaths }
 const defaults = Object.values(offline.catalogs)[0].fields
-export const subsetKeys = Object.keys(defaults).filter((k) => defaults[k].owner === 'subset')
+export { subsetKeys }
 const allowed = (kind: PresetKind) => (kind === 'model' ? [modelKey, ...modelPaths] : subsetKeys)
 const accepts = (target: Block, kind: PresetKind) =>
   target.version === 1 && target.kind === (kind === 'model' ? 'model' : 'subset')
@@ -23,28 +26,21 @@ export function capture(w: Workflow, host: Block, kind: PresetKind): Params {
   return values
 }
 
-function place(nodes: Block[], card: Block) {
-  const sameColumn = nodes.filter((n) => card.x < n.x + width(n) + 32 && card.x + width(card) + 32 > n.x)
-  for (const n of sameColumn.sort((a, b) => a.y - b.y)) {
-    if (card.y + height(card) + 28 <= n.y) break
-    card.y = Math.max(card.y, n.y + height(n) + 28)
-  }
-  nodes.push(card)
-}
-
-function distinct(w: Workflow, host: Block, directory: Value) {
-  const { incoming, outgoing, byId } = branchIndex(w)
-  const sets =
-    host.kind === 'dataset'
-      ? [host.id]
-      : (outgoing.get(host.id) ?? []).filter((e) => e.port === 'subset').map((e) => e.target)
-  for (const dst of sets)
-    for (const e of incoming.get(dst) ?? []) {
-      if (e.port !== 'subset' || e.source === host.id) continue
-      const other = byId.get(e.source)
-      if (other && effective(w, other)['data.directory'] === directory)
-        throw Error('这个数据集中已经有相同目录，请选择其他子集或目录')
-    }
+export function captureSubsets(w: Workflow, host: Block): Collection {
+  if (host.kind !== 'dataset' || host.version !== 1) throw Error('请选择数据集节点')
+  const seen = new Set<string>()
+  const entries = siblings(w, host.id).map((n, i) => {
+    if (!n) throw Error('请先修复子集连接')
+    const params = capture(w, n, 'dataset')
+    const label = n.label?.trim().slice(0, 72) || '子集 ' + (i + 1)
+    let name = label,
+      suffix = 1
+    while (seen.has(name.normalize('NFKC').toLowerCase())) name = label + ' ' + ++suffix
+    seen.add(name.normalize('NFKC').toLowerCase())
+    return { name, params }
+  })
+  if (!entries.length) throw Error('请先连接数据子集')
+  return { primary: 0, note: '', entries }
 }
 
 // Split changed inputs before switching models. The copy now belongs to a
@@ -137,6 +133,7 @@ export function applyPreset(
   params: Params,
   target: string,
   onlyDirectory = false,
+  toKey: DirectoryKey = (x) => x,
 ) {
   const keys = allowed(kind)
   if (Object.keys(params).some((k) => !keys.includes(k))) throw Error('资源包含与节点无关的参数')
@@ -145,7 +142,13 @@ export function applyPreset(
   if (kind === 'dataset' && !params['data.directory']) throw Error('数据目录已丢失')
   const host = target ? node(w, target) : undefined
   if (target && (!host || host.version !== 1)) throw Error('目标节点已更改，请重新选择')
-  if (host && kind === 'dataset') distinct(w, host, params['data.directory'])
+  if (host && kind === 'dataset') {
+    const actual =
+      onlyDirectory && host.kind === 'subset'
+        ? { ...effective(w, host), 'data.directory': params['data.directory'] }
+        : params
+    distinct(w, host, actual, toKey)
+  }
   if (!host || (host.kind === 'dataset' && kind === 'dataset')) {
     const nodes = w.nodes.slice()
     const card = newBlock(kind === 'model' ? 'model' : 'subset', host ? host.x - 308 : 0, host?.y ?? 0, {

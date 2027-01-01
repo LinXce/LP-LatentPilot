@@ -7,7 +7,7 @@ import time
 from fastapi import Query, Request
 from fastapi.responses import StreamingResponse
 
-from . import measurements
+from . import measurements, monitor
 from .errors import require
 from .store import FINAL, dump
 from .submission import submit
@@ -16,6 +16,10 @@ from .submission import submit
 def register(app, checks, scheduler):
     store = scheduler.store
     root = "/api/v1/runs"
+
+    @app.get("/api/v1/monitor")
+    def summary(counts: bool = False, workflow: str | None = Query(None, min_length=1, max_length=96)):
+        return monitor.summary(store, counts, workflow)
 
     @app.get(root)
     def page(

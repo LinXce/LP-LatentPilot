@@ -28,6 +28,7 @@ class SourceTests(TempCase):
         code = "LP-Trainer/src/lp_trainer/models/model.py"
         for name in (
             "local/notes.md",
+            "LP-Training-Suite.exe",
             "AGENTS.md",
             "LP-Canvas/.env",
             "LP-Canvas/node_modules/m/a.js",
@@ -54,6 +55,10 @@ class SourceTests(TempCase):
 
     def test_reject_nonportable_and_private_archive_names(self):
         for name in (
+            "LP-Training-Suite.exe",
+            "tools/elsewhere.c",
+            "tools/elsewhere.cpp",
+            "tools/launcher/unexpected.hpp",
             "../x.py",
             "/x.py",
             "docs//x.md",
@@ -68,6 +73,25 @@ class SourceTests(TempCase):
         ):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 validate_path(name)
+
+    def test_unexpected_launcher_directory_is_reported(self):
+        (self.base / "LP-Training-Suite.exe").mkdir()
+        with self.assertRaises(ValueError):
+            collect(self.base)
+
+    def test_launcher_source_kept_and_only_the_built_root_exe_is_local(self):
+        source = "tools/launcher/windows.c"
+        file = self.base / source
+        file.parent.mkdir(parents=True)
+        expected = {}
+        for leaf in ("windows.c", "desktop.hpp", "desktop.cpp", "close.cpp", "frame.cpp", "tray.cpp", "editor.cpp", "monitor.cpp", "summary.cpp"):
+            file.with_name(leaf).write_bytes(b"// UTF-8")
+            expected["tools/launcher/" + leaf] = b"// UTF-8"
+        (self.base / "LP-Training-Suite.exe").write_bytes(b"MZ\0")
+        self.assertEqual(collect(self.base), expected)
+        (file.parent / "LP-Training-Suite.exe").write_bytes(b"MZ\0")
+        with self.assertRaises(ValueError):
+            collect(self.base)
 
     def test_reject_unexpected_binary_or_credentials(self):
         for value in (b"\xff", b"x\0", b"hf_" + b"z" * 32, b"ghp_" + b"Z" * 32):

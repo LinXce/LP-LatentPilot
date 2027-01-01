@@ -190,6 +190,8 @@ def capabilities():
             "model_projections",
             "kernel_node",
             "library",
+            "library_sets",
+            "monitor",
         ],
         limits={"nodes": 1000, "edges": 4000},
     )

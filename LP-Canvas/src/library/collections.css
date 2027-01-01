@@ -1,0 +1,344 @@
+/* The group switcher edits in memory until the outer Save succeeds. */
+.modal.entry-form.group-window {
+  width: min(956px, 95vw);
+  max-height: 93dvh;
+}
+.group-window > .modal-content {
+  padding: 0;
+}
+.group-window fieldset > .entry-field {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 22px;
+  align-items: center;
+  background: var(--surface);
+  padding: 14px 21px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+.group-window fieldset > .entry-field input {
+  font-weight: 400;
+}
+.group-editor:not(.single) {
+  display: grid;
+  grid-template-columns: minmax(210px, 26%) minmax(0, 1fr);
+  min-width: 0;
+  background: var(--surface);
+}
+.group-index {
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  padding: 14px;
+  gap: 14px;
+  min-width: 0;
+}
+.group-index-head,
+.choice-heading,
+.group-options,
+.group-edit-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.group-index-head,
+.choice-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.group-index-head span,
+.choice-heading b {
+  color: var(--a);
+  font: 600 13px var(--mono);
+  margin-left: 3px;
+}
+.group-index-head .outline,
+.group-options button {
+  font-size: 13px;
+  gap: 5px;
+  padding: 6px 8px;
+}
+.group-index-head .outline {
+  color: var(--a);
+}
+.group-list {
+  max-height: min(40dvh, 440px);
+  overflow: auto;
+  padding: 2px;
+}
+.group-list button {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  text-align: left;
+  gap: 9px;
+  padding: 9px;
+  border-left: 3px solid transparent;
+  color: var(--muted);
+}
+.group-list button[aria-pressed='true'] {
+  background: var(--raised);
+  color: var(--a);
+  border-left-color: currentColor;
+}
+.group-list span {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.group-list :is(strong, small),
+.choice-info :is(small, strong, .choice-path) {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.group-list strong,
+.choice-info strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.group-list small {
+  color: var(--sub);
+  font-size: 12px;
+}
+.group-index .note {
+  margin: auto 0 0;
+}
+.group-fields {
+  min-width: 0;
+}
+.group-window .group-fields {
+  padding: 18px 24px;
+}
+.group-edit-head {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 15px;
+  align-items: end;
+}
+.group-edit-head .entry-field {
+  flex: 1 1 174px;
+  margin: 0;
+}
+.group-options {
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.group-options button {
+  height: 35px;
+}
+.group-options button.is-default {
+  color: var(--a);
+  opacity: 1;
+}
+.group-options .danger:not(:disabled):hover {
+  background: var(--warn-bg);
+}
+.group-window .model-bindings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 14px;
+}
+.group-window .group-fields .inventory {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  margin-bottom: 0;
+}
+.group-window .group-fields .entry-field .pick-path {
+  min-width: 0;
+}
+.group-fields > p {
+  font-size: 13px;
+}
+.group-fields .shared-base {
+  color: var(--a);
+}
+.group-window .model-bindings > .entry-field {
+  align-content: start;
+}
+.group-window .model-bindings > .entry-field:first-child,
+.group-window .model-bindings > .entry-field:last-child {
+  grid-column: 1/-1;
+}
+.group-window .model-bindings > .entry-field:first-child {
+  padding-top: 6px;
+}
+.group-window .model-bindings > .entry-field:last-child {
+  margin-bottom: 4px;
+}
+.shelf-detail .empty-action {
+  margin-top: 12px;
+  color: var(--a);
+}
+.modal .shelf-compat {
+  padding: 8px 16px;
+  margin: 0;
+  background: var(--warn-bg);
+}
+.resource-window .resource-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 8px 0;
+  max-height: 130px;
+  overflow: auto;
+}
+.choice-heading {
+  margin: 19px 0 11px;
+}
+.choice-heading span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.collection-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 246px), 1fr));
+  max-height: min(290px, 33dvh);
+  overflow: auto;
+  gap: 8px;
+  padding: 3px;
+  margin: -3px -3px 14px;
+}
+.collection-choices button {
+  justify-content: flex-start;
+  align-items: flex-start;
+  text-align: left;
+  min-width: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  gap: 10px;
+}
+.collection-choices button[aria-pressed='true'] {
+  border-color: var(--a);
+  background: var(--raised);
+  color: var(--a);
+}
+.collection-choices i {
+  display: grid;
+  place-items: center;
+  flex: none;
+  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border);
+  color: white;
+  transition: background-color 0.15s ease;
+}
+.collection-choices [aria-pressed='true'] i {
+  background: var(--klein);
+  border-color: var(--klein);
+}
+.collection-choices i svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2;
+}
+.choice-info {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+  gap: 4px 6px;
+}
+.choice-info svg {
+  color: var(--a);
+}
+.choice-info small {
+  font-size: 12px;
+  grid-column: 1/-1;
+  color: var(--muted);
+}
+.choice-path {
+  grid-column: 1/-1;
+  color: var(--sub);
+  font: 12px/1.5 var(--mono);
+  text-align: left;
+}
+.choice-issue {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--error);
+  font-size: 12px;
+}
+.resource-window .batch-action {
+  font-size: 13px;
+  color: var(--a);
+}
+@media (max-width: 850px) {
+  .group-window .group-fields {
+    padding: 15px 16px;
+  }
+  .group-editor:not(.single) {
+    grid-template-columns: minmax(195px, 28%) minmax(0, 1fr);
+  }
+}
+@media (max-width: 700px) {
+  .group-editor:not(.single) {
+    display: block;
+  }
+  .group-window fieldset > .entry-field {
+    padding: 10px 14px;
+  }
+  .group-index {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 12px;
+    gap: 8px;
+  }
+  .group-list {
+    display: flex;
+    gap: 6px;
+  }
+  .group-list button {
+    width: 150px;
+    flex: none;
+    border: 1px solid var(--line);
+    border-left-width: 3px;
+  }
+  .group-index .note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .group-index .note textarea {
+    height: 38px;
+    flex: 1;
+  }
+  .group-options button {
+    padding: 5px;
+  }
+  .group-window .group-fields {
+    padding: 12px 14px;
+  }
+  .group-window .group-edit-head .entry-field {
+    margin-bottom: 3px;
+  }
+  .inline-window > footer {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .inline-window > footer :is(.primary, .batch-action) {
+    font-size: 12px;
+    gap: 4px;
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 480px) {
+  .group-window .model-bindings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .group-window .model-bindings > .entry-field {
+    margin-bottom: 10px;
+  }
+  .collection-choices {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: 250px;
+  }
+  .shelf-target select {
+    max-width: min(62vw, 100%);
+  }
+}

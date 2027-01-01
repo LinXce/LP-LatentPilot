@@ -64,6 +64,11 @@ TEXT = {
     ".rst",
     ".ini",
 }
+LAUNCHER = "LP-Training-Suite.exe"
+NATIVE_LAUNCHER = {
+    "tools/launcher/" + source
+    for source in ("windows.c", "desktop.hpp", "desktop.cpp", "close.cpp", "frame.cpp", "tray.cpp", "editor.cpp", "monitor.cpp", "summary.cpp")
+}
 PUBLIC_FILES = {".gitignore", ".gitattributes", ".editorconfig", "LICENSE", "NOTICE", ".env.example"}
 PRIVATE = re.compile(
     rb"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----"
@@ -139,7 +144,9 @@ def validate_path(name: str) -> None:
     if (
         name.casefold() == "agents.md"
         or ignored(leaf)
-        or (leaf not in PUBLIC_FILES and Path(leaf).suffix.lower() not in TEXT)
+        or (
+            name not in NATIVE_LAUNCHER and leaf not in PUBLIC_FILES and Path(leaf).suffix.lower() not in TEXT
+        )
     ):
         raise ValueError(f"不可归档的文件 {name}。本机文件请放入 local/，新源码类型请复核收集规则。")
 
@@ -167,6 +174,8 @@ def collect(root: Path = ROOT) -> dict[str, bytes]:
         parent = folder.relative_to(root).as_posix()
         for p in sorted(folder.iterdir(), key=lambda s: s.name):
             if parent == "." and p.name.casefold() in {".git", "agents.md"}:
+                continue
+            if parent == "." and p.name.casefold() == LAUNCHER.casefold() and not is_link(p) and p.is_file():
                 continue
             rel = p.relative_to(root).as_posix()
             if private_dir(parent, p.name) or ignored(p.name):

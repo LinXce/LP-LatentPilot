@@ -3,10 +3,21 @@ import { api, notify, snapshot, updateRoots } from '../client'
 import { doc, draft, edit, download, focus, replace, select, readonly } from '../flow/editor'
 import { exchange } from '../flow/documents'
 import { readWorkflow, modelKey, id } from '../flow/graph'
-import { capture, applyPreset } from './bindings'
-import { available, opened, fetchItem, message, type Item, type Draft, type Kind } from './state'
+import { selectedItem } from './collections'
+import { appendSubsets, emptySlot } from './subsets'
+import { captureSubsets, capture, applyPreset } from './bindings'
+import {
+  supportsSets,
+  available,
+  opened,
+  fetchItem,
+  message,
+  type Item,
+  type Draft,
+  type Kind,
+} from './state'
 import type { Block, Params } from '../flow/types'
-import { resolved } from '../flow/resources'
+import { directoryId, resolved } from '../flow/resources'
 import { display } from '../flow/labels'
 
 export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error: Ref<string>) {
@@ -30,6 +41,17 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
         form.value = { kind: 'workflow', name: payload.name, payload }
       } else {
         const n = host.value
+        if (fromNode && n?.kind === 'dataset' && kind.value === 'dataset') {
+          if (!supportsSets.value) throw Error('请先升级本机服务以保存多个子集')
+          const collection = captureSubsets(doc.value, n)
+          form.value = {
+            kind: 'dataset',
+            name: n.label || doc.value.name,
+            collection,
+            payload: collection.entries[0].params,
+          }
+          return
+        }
         const payload: Params =
           fromNode && n
             ? capture(doc.value, n, kind.value)
@@ -44,17 +66,21 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
       error.value = message(e)
     }
   }
-  function revise(row: Item, action: 'copy' | 'edit' | 'update' = 'edit') {
+  function revise(row: Item, action: 'copy' | 'edit' | 'update' = 'edit', active?: number) {
     const payload = action === 'update' ? snapshotDraft() : row.payload
     form.value =
       action === 'copy'
         ? {
             kind: row.kind,
+            collection: row.collection,
+            active,
             name: row.name.slice(0, 114) + ' 副本',
             payload: row.kind === 'workflow' ? { ...payload, id: id() } : payload,
           }
         : {
             kind: row.kind,
+            collection: row.collection,
+            active,
             name: row.name,
             payload,
             id: row.id,
@@ -87,33 +113,51 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
     }
   }
   const workflow = computed(() => kind.value === 'workflow')
-  async function apply(row: Item, onlyDirectory: boolean) {
+  async function apply(row: Item, onlyDirectory: boolean, index = 0, batch = false) {
     if (pending.value || !available.value || readonly.value) return
     pending.value = true
     error.value = ''
     const before = doc.value,
-      target = host.value?.id ?? ''
+      target =
+        batch && host.value?.kind !== 'dataset' && !emptySlot(before, host.value)
+          ? ''
+          : (host.value?.id ?? '')
     try {
       const [latest] = await Promise.all([
         fetchItem(row.id),
         row.kind === 'workflow' ? undefined : updateRoots(),
       ])
       if (!alive || readonly.value || !available.value) return
-      if (row.revision !== latest.revision || latest.issues.length)
+      if (row.revision !== latest.revision || latest.kind !== row.kind)
+        throw Error('条目或本机路径已更改，请刷新后重新选择')
+      const choice = selectedItem(latest, index)
+      if (batch ? latest.issues.length : choice.issues.length)
         throw Error('条目或本机路径已更改，请刷新后重新选择')
       if (before !== doc.value) throw Error('当前画布已经更改，请重新选择')
       if (latest.kind === 'workflow') {
         const w = readWorkflow(JSON.stringify(latest.payload))
         replace(w)
       } else {
-        const change = applyPreset(before, latest.kind, latest.payload as Params, target, onlyDirectory)
+        if (batch && (latest.kind !== 'dataset' || !latest.collection))
+          throw Error('该数据集不支持批量添加')
+        const change =
+          batch && latest.collection
+            ? appendSubsets(before, latest.collection.entries, target, latest.name, directoryId)
+            : applyPreset(before, latest.kind, choice.payload as Params, target, onlyDirectory, directoryId)
         if (change.nodes.length > 1000 || change.edges.length > 4000) throw Error('应用后将超出画布容量')
         if (!edit({ nodes: change.nodes, edges: change.edges })) return
         select(change.selected)
         focus.value = { id: change.selected }
       }
       opened.value = undefined
-      notify((latest.kind === 'workflow' ? '已打开「' : '已应用「') + row.name + '」，可按 Ctrl Z 撤销')
+      const detail = batch
+        ? ' · ' + latest.collection?.entries.length + ' 个子集'
+        : latest.collection && latest.collection.entries.length > 1
+          ? ' · ' + latest.collection.entries[index].name
+          : ''
+      notify(
+        (latest.kind === 'workflow' ? '已打开「' : '已应用「') + row.name + detail + '」，可按 Ctrl Z 撤销',
+      )
     } catch (e) {
       error.value = message(e)
     } finally {

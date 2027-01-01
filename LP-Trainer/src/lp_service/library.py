@@ -4,13 +4,13 @@ import json
 import sqlite3
 import threading
 import time
-import unicodedata
 import uuid
 
 from fastapi import Query
 
 from . import library_content as content
 from .errors import Problem, require
+from .library_sets import normalized, pack, path_issues
 from .store import dump
 
 _SCHEMA = """
@@ -26,14 +26,11 @@ _COLUMNS = "id,kind,name,revision,updated,info"
 _PAGE = 50
 
 
-def _key(name):
-    return unicodedata.normalize("NFKC", name).casefold().strip()
-
-
 def _record(row):
     require(row is not None, "未找到资源库条目，请刷新", status=404, code="missing")
     item = dict(row)
     item["info"] = json.loads(item["info"])
+    item["info"].pop("_keywords", None)
     if "payload" in item:
         item["payload"] = json.loads(item["payload"])
     return item
@@ -62,9 +59,10 @@ class Library:
         require(kind in _TYPES, "不支持的资源类型")
         where = "kind=?"
         args = [kind]
-        if term := _key(q):
-            where += " AND instr(normalized,?)>0"
-            args.append(term)
+        if term := normalized(q):
+            where += (" AND (instr(normalized,?)>0 OR instr(json_extract(info,'$._keywords'),?)>0 "
+                      "OR instr(json_extract(info,'$.base_model'),?)>0)")
+            args.extend([term] * 3)
         with self.store.connection() as db:
             db.execute("BEGIN")
             rows = db.execute(f"SELECT {_COLUMNS} FROM library WHERE {where} "
@@ -76,40 +74,43 @@ class Library:
         with self.store.connection() as db:
             item = _record(db.execute(f"SELECT {_COLUMNS},payload FROM library WHERE id=?", (key,)).fetchone())
         # Missing paths must not trap a user in a broken record. Leave it editable.
-        issues = []
-        if item["kind"] != "workflow":
-            for field, value in item["payload"].items():
-                if field not in (*content.MODEL_PATHS, content.DATA_PATH):
-                    continue
-                for ref in (value if isinstance(value, list) else [value]):
-                    try:
-                        content.resolve_path(self.roots, field, ref)
-                    except Problem as exc:
-                        issues.append({"field": field, "ref": ref, "message": str(exc)})
+        issues = path_issues(self.roots, item)
         return {**item, "issues": issues}
 
     def save(self, body):
         kind, name, payload = body.get("kind"), body.get("name"), body.get("payload")
         require(kind in _TYPES and isinstance(name, str), "请选择类型并输入名称")
         name = name.strip()
-        require(0 < len(name) <= 120 and name.isprintable() and _key(name), "名称需要 1 到 120 个可见字符")
+        require(0 < len(name) <= 120 and name.isprintable() and normalized(name), "名称需要 1 到 120 个可见字符")
         updating = "id" in body or "revision" in body
         key, revision = _version(body) if updating else (uuid.uuid4().hex, 0)
         if kind == "workflow" and isinstance(payload, dict):
             payload = {**payload, "name": name}
         try:
             # Validate outside the write transaction, especially on a slow disk.
-            encoded = dump(payload)
+            if "collection" in body:
+                envelope, info = pack(self.roots, kind, body["collection"])
+                if "payload" in body:
+                    group = envelope["collection"]
+                    require(group["entries"][group["primary"]]["params"] == payload, "默认参数与路径组不匹配")
+                encoded = dump(envelope)
+            else:
+                info = content.validate(self.roots, kind, payload)
+                encoded = dump(payload)
             require(len(encoded.encode()) <= 2**21, "条目内容超过 2 MiB")
-            info = content.validate(self.roots, kind, payload)
         except (Problem, OSError):
             raise
         except (ValueError, OverflowError, TypeError, RecursionError) as exc:
             raise Problem(f"资源内容无效 {exc}") from exc
         try:
             with self.store.connection(True) as db:
-                values = (name, _key(name), revision + 1, time.time_ns() // 1_000_000, dump(info), encoded, key, kind)
+                values = (name, normalized(name), revision + 1, time.time_ns() // 1_000_000, dump(info), encoded, key, kind)
                 if updating:
+                    if kind != "workflow" and "collection" not in body:
+                        previous = db.execute("SELECT info FROM library WHERE id=? AND kind=? AND revision=?",
+                                              (key, kind, revision)).fetchone()
+                        require(not previous or "groups" not in json.loads(previous["info"]),
+                                "请用支持路径组的新版画布编辑此条目", status=409, code="conflict")
                     _changed(db.execute(
                         "UPDATE library SET name=?,normalized=?,revision=?,updated=?,info=?,payload=? "
                         "WHERE id=? AND kind=? AND revision=?", (*values, revision)))

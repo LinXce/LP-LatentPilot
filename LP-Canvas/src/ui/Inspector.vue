@@ -46,7 +46,7 @@ import { modelProfile } from '../flow/layers'
 import { specs, notify, online, snapshot } from '../client'
 import { label, display, quick } from '../flow/labels'
 import { icons, color } from '../flow/visual'
-import { observation, recentFor } from '../run/observers'
+import { selectedRun, recentFor } from '../run/observers'
 import { observe } from '../run/state'
 import { statuses } from '../run/protocol'
 import { hints } from '../flow/hints'
@@ -309,7 +309,7 @@ function duplicateSelection() {
         <label v-if="records.length && !readonly" class="branch-info">
           画布观察记录
           <select
-            :value="observation(doc.id, current.id)?.row.id"
+            :value="selectedRun(doc.id, current.id) ?? records[0]?.id"
             @change="observe(($event.target as HTMLSelectElement).value, true)"
           >
             <option v-for="r in records" :value="r.id" :key="r.id">
