@@ -41,6 +41,8 @@ export function fragment(
       if (portable(k, field)) params[k] = v
     }
     const block: Block = { id: n.id, x: n.x - left, y: n.y - top, kind: n.kind, version: n.version, params }
+    if (n.kind === 'runtime' && n.acceleration && (nodes.length > 1 || !single))
+      block.acceleration = n.acceleration
     if (n.label) block.label = n.label
     return block
   })

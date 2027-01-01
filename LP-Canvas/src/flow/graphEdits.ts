@@ -1,7 +1,7 @@
 import { remapSubsetKeys } from './branches.ts'
 import { placeCard } from './dimensions.ts'
 import { connect, edgeKey, id, newBlock, node } from './graph.ts'
-import { makePart, parts } from './modules.ts'
+import { makePart, parts, partSeed } from './modules.ts'
 import type { Block, Capabilities, Pin, Point, Workflow } from './types.ts'
 import { exceedsCapacity } from './workflowSize.ts'
 
@@ -27,7 +27,7 @@ export function planAddition(
     y = Math.round(at.y)
   const block =
     host && slot
-      ? makePart(slot.source ?? host, kind, slot.fields, x, y)
+      ? makePart(slot.source ?? partSeed(w, host, kind), kind, slot.fields, x, y)
       : newBlock(kind, x, y, kind === 'value' ? { 'training.batch_size': 1 } : {})
   const occupied = visible === w.nodes ? visible : [...w.nodes, ...visible]
   Object.assign(block, placeCard(occupied, block))

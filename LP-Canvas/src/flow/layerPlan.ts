@@ -20,7 +20,12 @@ function rankOf(v: unknown, minimum = 1) {
 }
 
 // Actual model dimensions, allocator reserves and activations belong to preflight.
-export function layerPlan(w: Workflow, host: Block, snapshot: Snapshot = offline): Plan | undefined {
+export function layerPlan(
+  w: Workflow,
+  host: Block,
+  snapshot: Snapshot = offline,
+  visit?: (count: number, rank: number, dimensions: [number, number]) => void,
+): Plan | undefined {
   if (host.kind !== 'new_lora' && host.kind !== 'adapter') return
   const layout = modelProfile(w, host, snapshot)
   if (!layout) return
@@ -36,6 +41,7 @@ export function layerPlan(w: Workflow, host: Block, snapshot: Snapshot = offline
   if (!rankOf(mod, 0) || (mod && !layout.modulation)) return
   const [input, output] = layout.modulation ?? [0, 0]
   const plan: Plan = { count: mod ? 1 : 0, parameters: Number(mod) * (input + output) }
+  if (mod) visit?.(1, Number(mod), [input, output])
   const layerIds = Array.from({ length: layout.depth }, (_, i) => i)
   const owner = new Map<string, number>()
   for (let i = 0; i < Math.max(1, groups.length); i++) {
@@ -69,29 +75,64 @@ export function layerPlan(w: Workflow, host: Block, snapshot: Snapshot = offline
     }
     plan.count += names.length * ids.length
     plan.parameters += estimateLoRA(ids.length, names, Number(rank), layout)
+    if (visit) for (const name of names) visit(ids.length, Number(rank), layout.sizes[name])
   }
   return plan
+}
+
+// Component profiles provide projection dimensions for the offline estimate.
+// Both halves of a LoRA can have a different quantization threshold outcome.
+function compressedBuffers(w: Workflow, host: Block, snapshot: Snapshot) {
+  let quantized = 0,
+    muon = 0,
+    factored = 0
+  const plan = layerPlan(w, host, snapshot, (count, rank, dimensions) => {
+    for (const width of dimensions) {
+      const n = rank * width
+      quantized += count * (n < 4096 ? n * 4 : n + 4 * Math.ceil(n / 256))
+      muon += count * (n + 4 * Math.ceil(n / 32))
+      factored += count * (width + rank + 1) * 4
+    }
+  })
+  if (!plan || plan.conflict) return
+  return { adamw8bit: quantized * 2, lion8bit: quantized, adafactor: factored, muon }
 }
 
 export function stateSize(w: Workflow, host: Block, parameters: number, snapshot: Snapshot = offline) {
   const { incoming, byId } = branchIndex(w)
   const targets = users(w, host.id)
   if (!targets.length) return
-  const copies = new Set<number>()
+  const totals = new Set<number>()
+  const weights = parameters * 4
+  let compressed: ReturnType<typeof compressedBuffers>
   for (const train of targets) {
     const edge = incoming.get(train.id)?.find((e) => e.port === 'optimizer')
     const optimizer = edge && byId.get(edge.source)
+    const update = optimizer && effective(w, optimizer)
     const kind =
-      (optimizer && effective(w, optimizer)['training.optimizer']) ??
+      update?.['training.optimizer'] ??
       branchCatalog(w, train, snapshot).fields['training.optimizer']?.default
-    if (!['adamw', 'lion', 'muon'].includes(String(kind))) return
+    let buffers: number
+    if (
+      kind === 'adamw8bit' ||
+      kind === 'lion8bit' ||
+      kind === 'adafactor' ||
+      (kind === 'muon' && update?.['training.muon_momentum_precision'] === 'int8')
+    ) {
+      compressed ??= compressedBuffers(w, host, snapshot)
+      if (!compressed) return
+      buffers = compressed[kind]
+    } else if (kind === 'prodigy') buffers = weights * 4
+    else if (kind === 'adamw') buffers = weights * 2
+    else if (kind === 'lion' || kind === 'muon') buffers = weights
+    else return
     const options = effective(w, train)
     const withEMA =
       options['training.ema_device'] === 'device' && Number(options['training.ema_window']) > 0
     // FP32 parameters + gradients + optimizer buffers + device-resident EMA.
-    copies.add(2 + (kind === 'adamw' ? 2 : 1) + Number(withEMA))
+    totals.add(weights * (2 + Number(withEMA)) + buffers)
   }
-  return [...copies].sort().map((n) => (parameters * n * 4) / 2 ** 20)
+  return [...totals].sort((a, b) => a - b).map((n) => n / 2 ** 20)
 }
 
 export function parentAdapters(w: Workflow, n: Block) {

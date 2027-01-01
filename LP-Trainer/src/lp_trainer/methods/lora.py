@@ -33,6 +33,7 @@ class LoRALinear(nn.Module):
         self.compute_dtype = compute_dtype(precision)
         self.fused_add = False
         self.int8_up = None
+        self.down_plan = None
         self.cache_rows = 0
 
     def reduce_input(self, x):
@@ -46,6 +47,7 @@ class LoRALinear(nn.Module):
 
     def prepare_input(self, x):
         """Keep dW on the checkpointed linear edge. Only move the dX contribution."""
+        down = None
         if (self.int8_up and getattr(self.base, "lora_grad", None) is not None
                 and not (self.dropout or self.rank_dropout or self.module_dropout)
                 and self.compute_dtype in (None, x.dtype) and x.requires_grad and self.down.requires_grad
@@ -56,7 +58,13 @@ class LoRALinear(nn.Module):
             # Autograd adds the two V gradients, then K, then Q. Regrouping
             # these sums would change rounding. Keep all three on that path.
             if not shared(x) and self.base.lora_grad.accepts(x, self.down):
-                return self.reduce_input(x.detach()), self.down.detach()
+                down = self.down.detach()
+        if self.down_plan and self.training:
+            prepared = self.down_plan.single(self, x, down)
+            if prepared is not None:
+                return prepared
+        if down is not None:
+            return self.reduce_input(x.detach()), down
         return self.reduce_input(x)
 
     def forward(self, x, *, reduced=None):
@@ -70,14 +78,18 @@ class LoRALinear(nn.Module):
             # base(x) + addmm. This preserves BF16 accumulation order across Q/K/V.
             frozen_input = x.view_as(x) if x.requires_grad else x
         prepared = self.prepare_input(x) if reduced is None else reduced
-        low, down = prepared if isinstance(prepared, tuple) else (prepared, None)
+        activation = None
+        if isinstance(prepared, tuple) and len(prepared) == 3:
+            low, down, activation = prepared
+        else:
+            low, down = prepared if isinstance(prepared, tuple) else (prepared, None)
         up = self.up.to(low.dtype)
         if fused_up is not None:
             from .lora_int8 import fused, supported
 
             rank, plan = fused_up
             if supported(x, low, up, self.base, rank):
-                return fused(x, frozen_input, low, up, self.base, self.scale, plan, self.cache_rows, down)
+                return fused(x, frozen_input, low, up, self.base, self.scale, plan, self.cache_rows, down, activation)
             frozen = self.base(x)
         if down is not None:
             # A hook or unsupported layout declined the fused upper projection.
@@ -142,12 +154,16 @@ class LoRABinding:
         self.layer_count = len(self.targets)
         self.preserve_rng = uses_dropout(args)
 
-    def report_execution(self):
+    def forward_summary(self):
         plans = {layer.int8_up[1] for layer in self.targets.values() if layer.int8_up}
         if plans:
-            self.run.emit("lora_up_summary", decisions=sum(len(p.decisions) for p in plans),
-                          fused_calls=sum(p.fused_calls for p in plans),
-                          fallback_calls=sum(p.fallback_calls for p in plans))
+            return dict(decisions=sum(len(p.decisions) for p in plans),
+                        fused_calls=sum(p.fused_calls for p in plans),
+                        fallback_calls=sum(p.fallback_calls for p in plans))
+
+    def report_execution(self):
+        if report := LoRABinding.forward_summary(self):
+            self.run.emit("lora_up_summary", **report)
 
     def prepare(self, reader, session, device):
         if self.run.cfg["lora"].get("down_init", "kaiming") != "kaiming":

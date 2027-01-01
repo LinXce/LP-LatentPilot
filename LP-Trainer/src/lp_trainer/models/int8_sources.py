@@ -66,12 +66,7 @@ __device__ __forceinline__ void rotate_group(float *v) {
 
 # Scale by 1/16 before the sums. Round to BF16 *before* choosing the
 # per-token quantization scale, as in the original rotated activation.
-ENCODE = _ROTATION + r"""
-__device__ __forceinline__ float warp_max(float x) {
-    #pragma unroll
-    for (int d = 16; d; d >>= 1) x = fmaxf(x, __shfl_xor_sync(0xffffffff, x, d));
-    return x;
-}
+_ENCODE = r"""
 extern "C" __global__ void __launch_bounds__(1024) lp_convrot_encode(
         const uint4 *x, uint4 *codes, float *steps) {
     int t = threadIdx.x, index = blockIdx.x * blockDim.x + t;
@@ -87,6 +82,18 @@ extern "C" __global__ void __launch_bounds__(1024) lp_convrot_encode(
         }
     }
     rotate_group(v);
+    quantize16(v, codes, steps);
+}
+"""
+
+QUANTIZE16 = _ROTATION + r"""
+__device__ __forceinline__ float warp_max(float x) {
+    #pragma unroll
+    for (int d = 16; d; d >>= 1) x = fmaxf(x, __shfl_xor_sync(0xffffffff, x, d));
+    return x;
+}
+__device__ __forceinline__ void quantize16(float *v, uint4 *codes, float *steps) {
+    int t = threadIdx.x, index = blockIdx.x * blockDim.x + t;
     float peak = 0.f;
     #pragma unroll
     for (int j = 0; j < 16; ++j) {
@@ -110,6 +117,8 @@ extern "C" __global__ void __launch_bounds__(1024) lp_convrot_encode(
     codes[index] = make_uint4(packed[0], packed[1], packed[2], packed[3]);
 }
 """
+
+ENCODE = QUANTIZE16 + _ENCODE
 
 # dY is already scaled by the frozen weights when encoded. Apply only its
 # row step to the INT32 accumulator, round, then apply the inverse rotation.

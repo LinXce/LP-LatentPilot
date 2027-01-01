@@ -4,8 +4,8 @@ from functools import lru_cache
 
 import torch
 
-# Whole half-warps (butterfly) and at least eight groups per final MMA tile.
-CONVROT_WIDTHS = (3072, 6144, 8192, 16384)
+from .formats import CONVROT_WIDTHS
+
 _MAX_ELEMENTS = 2**31 - 1
 
 
@@ -76,10 +76,14 @@ def decode(accum, steps, scale, backward, kernels, rotation, *, out=None):
     if ("decode4" not in kernels or width < 2048 or width % 4 or scale.device != accum.device
             or scale.dtype != torch.float32 or not scale.is_contiguous()
             or (not backward and (scale.numel() not in (1, width) or scale.data_ptr() % 16))):
+        if usage := kernels.get("decode_usage"):
+            usage.skipped += 1
         return None
     if out is None:
         out = torch.empty_like(accum, dtype=torch.bfloat16)
     columns = width // 4
     kernels["decode4"](grid=((columns + 127) // 128, rows, 1), block=(128, 1, 1),
                        args=[accum, steps, scale, 0 if backward else scale.numel(), out, columns])
+    if usage := kernels.get("decode_usage"):
+        usage.used += 1
     return out

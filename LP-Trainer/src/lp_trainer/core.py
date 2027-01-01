@@ -16,7 +16,8 @@ from .evaluation import Validation
 from .files import UserError, plain_path, write_json
 from .gradients import Gradients
 from .kernels.profile import StepProfile
-from .kernels.registry import allows, describe
+from .kernels.registry import allows, candidates
+from .kernels.reporting import emit_dispatch
 from .offload import PagedUpdates
 from .optimization import Average, make_optimizer
 from .plan import cursor, epoch_batches, exports_ema, learning_rate, preview_due, save_due, training_plan
@@ -26,18 +27,21 @@ from .safety import AUTOMATIC, CheckpointPolicy
 
 
 def update(session: TrainingSession, params, optimizer, args, reader, group, device, generator, *,
-           schedule=None, monitor=None, offload=None, profile=None, pending_ema=None):
+           schedule=None, monitor=None, offload=None, profile=None, pending_ema=None, another_step=False):
     optimizer.zero_grad(set_to_none=True)
     reduced = torch.zeros((), device=device)
     count = sum(len(indices) for indices in group)
     if profile:
         profile.mark("prepare")
+    window = getattr(session, "prefetch_window", None)
     with (offload.capture(params.values()) if offload is not None else nullcontext()) as staged:
         for pos, indices in enumerate(group):
             if schedule:
                 schedule(pos)
             stream = getattr(session, "projection_stream", None)
             with stream.batch() if stream else nullcontext():
+                if window:
+                    window.begin_batch()
                 loss = session.loss(reader, indices, generator)
                 if pos == 0 and pending_ema is not None:
                     pending_ema.finish(during_forward=True)
@@ -48,6 +52,8 @@ def update(session: TrainingSession, params, optimizer, args, reader, group, dev
                 if profile:
                     profile.mark("forward")
                 (loss * factor).backward()
+                if window:
+                    window.end_batch(pos + 1 < len(group) or another_step)
             reduced.add_(loss.detach(), alpha=factor)
             if profile:
                 profile.mark("backward")
@@ -64,23 +70,6 @@ def update(session: TrainingSession, params, optimizer, args, reader, group, dev
     if profile:
         profile.mark("paged_update" if offload is not None else "optimizer")
     return reduced.item(), norm.item(), count
-
-
-def _dispatch_report(session, adapter, optimizer, attention):
-    """Use the same evidence for the durable log and for local measurements."""
-    operators = {}
-    for owner, attribute, name in ((session, "gemm_plan", "int8_gemm"), (adapter, "grad_plan", "lora_backward"),
-                                   (session, "nvfp4_plan", "nvfp4_backward"),
-                                   (adapter, "mix_plan", "lokr_mix"),
-                                   (session, "projection_stream", "weight_prefetch"),
-                                   (optimizer, "kernel_plan", "muon_update")):
-        if plan_used := getattr(owner, attribute, None):
-            operators[name] = plan_used.summary()
-    if attention:
-        operators["attention"] = attention.summary()
-    if (report := getattr(session, "transfer_report", None)) and "weight_prefetch" not in operators:
-        operators["weight_prefetch"] = report
-    return operators
 
 
 def train(run, *, probe=None, probe_batches=None):
@@ -123,11 +112,11 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
 
         attention = getattr(session, "attention_plan", None) or Attention(cfg["runtime"].get("attention_backend", "auto"))
     parameter_groups = getattr(adapter, "optimizer_groups", None) or params.values()
-    optimizer = make_optimizer(parameter_groups, args, fused=accelerated)
+    optimizer = make_optimizer(parameter_groups, args, fused=accelerated and allows(cfg, "adamw_update"))
     if accelerated and allows(cfg, "muon_update"):
         from .kernels.muon_update import build
 
-        optimizer.kernel_plan = build(device, run.emit, auto=args.get("muon_update", "auto") == "auto")
+        optimizer.kernel_plan = build(device, run.emit, auto=args.get("muon_update", "auto") == "auto", options=args)
     offload = None
     if cfg["runtime"].get("low_vram") and device.type == "cuda":
         offload = PagedUpdates(run.emit, pin=getattr(session.model, "pin_checkpoints", False))
@@ -152,6 +141,10 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
             "validation_files": plan.validation_files, "validation_examples": len(validation.indices),
             "batches": plan.batches, "steps_per_epoch": plan.steps_per_epoch,
             "total_steps": target, "total_epochs": plan.total_epochs}
+    if args["optimizer"] == "muon":
+        from .optimizer_spec import muon_precisions
+
+        info.update(muon_precisions(args))
     if accelerated:
         info["kernel_mode"] = cfg["runtime"].get("kernel_mode", "auto")
     setup_seconds = time.monotonic() - started
@@ -162,8 +155,9 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
     if probe is None:
         write_json(run.directory / "training.started", {"run_id": run.run_id, **info}, replace=False)
     profile = StepProfile.optional(cfg["runtime"], device)
+    eligible = candidates(cfg, run.parts.get("transformer"), run.resources) if accelerated else {}
     if accelerated:
-        run.emit("kernel_plan", candidates=describe(cfg))
+        run.emit("kernel_plan", candidates=eligible)
     meter = Meter()
     microbatches = Counter()
     saved = exported = None
@@ -250,7 +244,8 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
         with training_math(accelerated, attention):
             loss, norm, count = update(session, params, optimizer, args, reader, group, device, generator,
                                        schedule=schedule, monitor=record, offload=offload, profile=active,
-                                       pending_ema=average if average.transfer is not None else None)
+                                       pending_ema=average if average.transfer is not None else None,
+                                       another_step=step + 1 < target)
         average.update(params, defer=step + 1 < target and offload is None)
         if active:
             active.end(ema=average.enabled)
@@ -303,7 +298,7 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
 
     if probe is not None:
         average.finish()
-        run.emit("kernel_dispatch", operators=_dispatch_report(session, adapter, optimizer, attention))
+        emit_dispatch(run, session, adapter, optimizer, attention, eligible, step - start_step, probe=True)
         return 0 if step == target else 130
     # A stop arriving while rendering a preview must still save this exact update.
     complete = step == target and exported == target and not run.stopping()
@@ -312,9 +307,7 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
     report_execution = getattr(adapter, "report_execution", None)
     if report_execution:
         report_execution()
-    operators = _dispatch_report(session, adapter, optimizer, attention)
-    if operators:
-        run.emit("kernel_dispatch", operators=operators)
+    emit_dispatch(run, session, adapter, optimizer, attention, eligible, step - start_step)
     diagnostic = {}
     if profile:
         timeline = profile.report()

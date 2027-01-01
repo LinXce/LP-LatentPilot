@@ -1,4 +1,5 @@
 import { display } from '../flow/labels.ts'
+import { rotationStatus } from './operatorEvents.ts'
 import { stages, statuses, type EventRow } from './protocol'
 const kinds: Record<string, string> = {
   training: '开始训练',
@@ -21,7 +22,7 @@ const kinds: Record<string, string> = {
   error: '错误',
   tokens: '文本长度',
   memory_plan: '显存计划',
-  low_vram: '显存优先',
+  low_vram: '极低显存模式',
   acceleration: '训练加速',
   activation_policy: '动态激活缓存',
   nvfp4_backward: 'NVFP4 反向',
@@ -71,6 +72,7 @@ type MemoryEvent = EventRow & {
   split_down?: number
   convrot_projections?: number
   convrot_impl?: string
+  convrot_status?: string
   kv_bytes_per_condition?: number
 }
 
@@ -105,7 +107,7 @@ export function memorySummary(e: MemoryEvent) {
     return items.join(' · ')
   }
   if (e.event === 'low_vram') {
-    const items = ['显存优先', '按需换入 ' + (e.projections ?? 0) + ' 个投影']
+    const items = ['极低显存模式', '按需换入 ' + (e.projections ?? 0) + ' 个投影']
     if (e.checkpoint_host_bytes) items.push('激活内存预计 ' + mib(e.checkpoint_host_bytes))
     if (e.gradient_host_bytes) items.push('梯度内存预计 ' + mib(e.gradient_host_bytes))
     if (e.optimizer_host_bytes) items.push('优化器内存预计 ' + mib(e.optimizer_host_bytes))
@@ -139,7 +141,10 @@ export function memorySummary(e: MemoryEvent) {
     if (e.vector_gradient) items.push('并行梯度量化')
     if (e.convrot_projections) {
       const impl = e.convrot_impl === 'mma' ? 'Tensor Core ' : e.convrot_impl === 'butterfly' ? '蝶形 ' : ''
-      items.push('ConvRot ' + impl + '融合 ' + e.convrot_projections + ' 个投影')
+      items.push('ConvRot ' + impl + '可用投影 ' + e.convrot_projections + ' 个')
+    } else {
+      const status = rotationStatus(e.convrot_status)
+      if (status) items.push(status)
     }
     return items.join(' · ')
   }

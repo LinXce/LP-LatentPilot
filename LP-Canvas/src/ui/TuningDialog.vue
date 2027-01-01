@@ -12,6 +12,8 @@ const props = defineProps<{ node: Block }>()
 const emit = defineEmits<{ close: [] }>()
 const {
   context,
+  planning,
+  baseline,
   job,
   fast,
   fourBit,
@@ -42,7 +44,7 @@ const done = computed(() => job.value?.phase === 'complete')
 const work = computed(() => job.value?.work)
 const hardware = computed(() => {
   const machine = job.value?.machine
-  if (!machine) return context.value.cuda ? 'CUDA' : 'CPU'
+  if (!machine) return baseline.value?.machine?.name ?? (context.value.cuda ? 'CUDA' : 'CPU')
   return machine.device === 'cpu' && machine.threads ? 'CPU · ' + machine.threads + ' 线程' : machine.name
 })
 const progress = computed(() => {
@@ -119,6 +121,7 @@ function back() {
     </div>
     <p class="error" v-if="context.reason">{{ context.reason }}</p>
     <template v-else-if="!running && !done">
+      <p v-if="baseline">以当前策略的规则方案为基准。匹配的本机测速可供智能自动和速度优先在预检时选用。</p>
       <p>
         默认测试当前分支负载最重的分桶。每个分桶先预热 2 步，再计时 5 步。只测更新速度，不采样、不导出权重。
       </p>
@@ -135,7 +138,7 @@ function back() {
       <label v-if="context.canOptimize" class="speed-option">
         <input type="checkbox" v-model="optimize" />
         自动调优
-        <span>根据首轮数据最多加测 3 组，手动确认后应用</span>
+        <span>根据首轮算子调用和显存最多加测 3 组</span>
       </label>
       <label v-if="context.fast" class="speed-option">
         <input type="checkbox" v-model="fast" />
@@ -281,6 +284,7 @@ function back() {
           </div>
           <p v-if="trial.id === 'current'">维持当前运行设置。</p>
           <p v-if="plan?.change?.isolated">应用时会为当前分支复制共享节点，其他任务保持原设置。</p>
+          <p v-if="plan?.change && job?.acceleration">应用后将当前分支切换为「自定义」，固定测速方案。</p>
           <p v-if="over(trial)" class="speed-warning">峰值已保留显存超出规划预算，正式训练可能显存不足。</p>
         </div>
         <p v-if="!job.recommended" class="speed-warning">没有在预算内完成的方案，暂不推荐调整。</p>
@@ -315,7 +319,7 @@ function back() {
       </template>
       <template v-else>
         <button type="button" class="outline" @click="emit('close')">返回</button>
-        <button type="button" class="primary" :disabled="!!context.reason" @click="start()">
+        <button type="button" class="primary" :disabled="planning || !!context.reason" @click="start()">
           <Gauge :size="15" />
           开始测速
         </button>

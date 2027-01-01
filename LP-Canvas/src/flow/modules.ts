@@ -1,5 +1,12 @@
-import { enabled, operatorKeys } from './conditional.ts'
+import { enabled, muonPrecisionKeys, operatorKeys } from './conditional.ts'
 import { branchIndex } from './branches.ts'
+import {
+  directKernel,
+  operatorSource,
+  routeConflict,
+  validateOperatorRoutes,
+  mayPlanBF16,
+} from './acceleration.ts'
 import { epochs } from './duration.ts'
 import { warmupRatio, warmupSteps, warmupKey } from './warmup.ts'
 import { branchCatalog, link, newBlock, offline } from './graph.ts'
@@ -12,8 +19,10 @@ const bundled = offline.capabilities.nodes
 const conditionalOperators = new Set([
   'runtime.kernel_mode',
   ...operatorKeys,
+  ...muonPrecisionKeys,
   'training.muon_batch',
   'training.muon_update',
+  'training.adamw_update',
 ])
 
 export { acceptsField } from './valueLinks.ts'
@@ -24,13 +33,15 @@ export function parts(w: Workflow, host: Block, specs: Specs = bundled) {
   if (!spec || spec.version !== host.version || !spec.inputs.some((p) => p.module)) return []
   const { incoming, byId } = branchIndex(w)
   const edges = incoming.get(host.id)
-  return spec.inputs.flatMap((pin) => {
+  const slots = spec.inputs.flatMap((pin) => {
     const kind = pin.id
     const part = specs[kind]?.module
     if (
       !pin.module ||
       !part ||
-      (part.host !== host.kind && !(host.kind === 'layer_group' && kind === 'layers'))
+      (part.host !== host.kind &&
+        !part.hosts?.includes(host.kind) &&
+        !(host.kind === 'layer_group' && kind === 'layers'))
     )
       return []
     if (kind === 'layers' && grouped(w, host)) return []
@@ -43,8 +54,26 @@ export function parts(w: Workflow, host: Block, specs: Specs = bundled) {
       source.kind === kind &&
       source.version === specs[kind].version &&
       edge?.out === kind
-    return [{ kind, fields: part.fields, source: valid ? source : undefined, invalid: !!edge && !valid }]
+    const conflict = routeConflict(w, host, kind, part.fields)
+    return [
+      {
+        kind,
+        fields: part.fields,
+        source: valid ? source : undefined,
+        invalid: (!!edge && !valid) || conflict,
+      },
+    ]
   })
+  if (host.kind === 'runtime') {
+    const precision = slots.find((p) => p.kind === 'precision')
+    const direct = new Set(slots.flatMap((p) => (p.source && directKernel(p.kind) ? p.fields : [])))
+    if (precision && direct.size) precision.fields = precision.fields.filter((k) => !direct.has(k))
+  }
+  return slots
+}
+
+export function partSeed(w: Workflow, host: Block, kind: string) {
+  return (host.kind === 'runtime' && directKernel(kind) && operatorSource(w, host)) || host
 }
 
 // Keep the compact values in the local draft. Only the connected source owns a
@@ -112,9 +141,12 @@ export function expandParts(w: Workflow, host: Block, specs: Specs, only?: strin
   if (!slots.length) throw Error('没有可拆分的组件')
   const nodes = w.nodes.slice(),
     edges = w.edges.slice()
+  const splitting = new Set(slots.flatMap((p) => (directKernel(p.kind) ? p.fields : [])))
   let y = host.y - Math.max(0, slots.length - 1) * 112
-  for (const { kind, fields } of slots) {
-    const child = makePart(host, kind, fields, host.x - 306, y)
+  for (const slot of slots) {
+    const kind = slot.kind
+    const fields = kind === 'precision' ? slot.fields.filter((k) => !splitting.has(k)) : slot.fields
+    const child = makePart(partSeed(w, host, kind), kind, fields, host.x - 306, y)
     child.y = freeColumnY(nodes, child)
     y = child.y + height(child) + 30
     nodes.push(child)
@@ -127,6 +159,8 @@ export function expandParts(w: Workflow, host: Block, specs: Specs, only?: strin
     }
     edges.push(link(child.id, host.id, kind))
   }
+  if (['runtime', 'kernels', 'precision'].includes(host.kind))
+    validateOperatorRoutes({ ...w, nodes, edges }, specs)
   return { nodes, edges }
 }
 
@@ -149,14 +183,38 @@ export function exposeKernels(w: Workflow, runtime: Block, specs: Specs) {
 export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string, snapshot = offline) {
   const selected = parts(w, host, specs).filter((p) => p.source && (!only || p.kind === only))
   if (!selected.length) throw Error('没有可合并的组件')
-  const params = { ...host.params },
-    inactive = { ...host.inactive },
-    drafts = { ...host.drafts }
+  // A direct operator merged back into an older tree belongs to the surviving
+  // precision/kernels component. Never edit another branch's shared settings.
+  let destination = host
+  if (host.kind === 'runtime' && only && directKernel(only)) {
+    const parent = operatorSource(w, host)
+    if (parent) {
+      const precision = parts(w, host, specs).find((p) => p.kind === 'precision')!.source!
+      if ([precision, parent].some((n) => (branchIndex(w).outgoing.get(n.id)?.length ?? 0) > 1))
+        throw Error('计算或融合设置由多个节点共用，请先拆分共享来源。')
+      destination = parent
+    }
+  }
+  const params = { ...destination.params },
+    inactive = { ...destination.inactive },
+    drafts = { ...destination.drafts }
   const remove = new Set<string>(),
     ports = new Set<string>()
   const { outgoing, incoming } = branchIndex(w)
-  for (const { kind, fields, source } of selected) {
+  for (const { kind, fields: assigned, source } of selected) {
     const child = source!
+    // A direct operator may already have taken a local override before the
+    // precision group was split. Only replace its fallback if the group has one.
+    const fields =
+      kind === 'precision'
+        ? specs[kind].module!.fields.filter(
+            (k) =>
+              assigned.includes(k) ||
+              k in child.params ||
+              Object.hasOwn(child.inactive ?? {}, k) ||
+              Object.values(child.drafts ?? {}).some((draft) => Object.hasOwn(draft, k)),
+          )
+        : assigned
     if (incoming.get(child.id)?.some((e) => e.port !== 'value'))
       throw Error('请先在「' + specs[kind].title + '」合并下一级组件')
     if (incoming.has(child.id)) throw Error('组件接有共享参数，请先断开共享参数连线再合并')
@@ -172,10 +230,11 @@ export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string
     // just merged, without changing sibling providers or shared nodes.
     const switches = fields.filter((key) => conditionalOperators.has(key) && key in params)
     if (switches.length) {
-      const merged = withValues(w, { ...host, params })
-      const defaults = branchCatalog(w, host, snapshot).fields
+      const merged = withValues(w, { ...destination, params })
+      const defaults = branchCatalog(w, destination, snapshot).fields
+      const planned = mayPlanBF16(w, destination, merged)
       for (const key of switches) {
-        if (!enabled(key, merged, host.kind, defaults)) {
+        if (!enabled(key, merged, destination.kind, defaults, planned)) {
           inactive[key] = params[key]
           delete params[key]
         }
@@ -190,13 +249,13 @@ export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string
     ports.add(kind)
   }
   const next = {
-    ...host,
+    ...destination,
     params,
     inactive: Object.keys(inactive).length ? inactive : undefined,
     drafts: Object.keys(drafts).length ? drafts : undefined,
   }
   return {
-    nodes: w.nodes.filter((n) => !remove.has(n.id)).map((n) => (n.id === host.id ? next : n)),
+    nodes: w.nodes.filter((n) => !remove.has(n.id)).map((n) => (n.id === destination.id ? next : n)),
     edges: w.edges.filter((e) => !(e.target === host.id && ports.has(e.port)) && !remove.has(e.target)),
   }
 }

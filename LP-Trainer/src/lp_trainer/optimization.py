@@ -4,6 +4,9 @@ from contextlib import contextmanager
 
 import torch
 
+from .files import UserError
+from .optimizer_spec import EIGHT_BIT, MIN_8BIT_SIZE, MUON_DEFAULTS, check_dependency, muon_precisions
+
 
 class Lion(torch.optim.Optimizer):
     """Sign-based update with one FP32 momentum tensor per FP32 adapter parameter."""
@@ -41,18 +44,47 @@ def make_optimizer(parameters, args, *, fused=False):
     kind = args["optimizer"]
     if kind == "muon":
         from .muon import MatrixMuon
-        cls = MatrixMuon if args.get("muon_batch", True) else torch.optim.Muon
-        return cls(parameters, **kw, eps=args.get("eps") or 1e-7,
-                   momentum=args.get("momentum", 0.95), nesterov=args.get("nesterov", True),
-                   ns_steps=args.get("ns_steps", 5),
-                   adjust_lr_fn=args.get("adjust_lr_fn", "match_rms_adamw"))
+        precision = muon_precisions(args)
+        batched = args.get("muon_batch", True)
+        kw.update(eps=args.get("eps") or 1e-7, momentum=args.get("momentum", 0.95),
+                  nesterov=args.get("nesterov", True), ns_steps=args.get("ns_steps", 5),
+                  adjust_lr_fn=args.get("adjust_lr_fn", "match_rms_adamw"))
+        if not batched and precision == MUON_DEFAULTS:
+            return torch.optim.Muon(parameters, **kw)
+        return MatrixMuon(parameters, **kw, batched=batched, precision=precision)
+    if kind == "adafactor":
+        from transformers.optimization import Adafactor
+
+        # The trainer owns warmup, decay and per-projection learning rates.
+        return Adafactor(parameters, **kw, relative_step=False, scale_parameter=False,
+                         eps=(args.get("eps") or 1e-30, 1e-3),
+                         clip_threshold=args.get("adafactor_clip_threshold", 1.))
     beta2 = args.get("beta2", -1)
     if beta2 == -1:
-        beta2 = 0.99 if kind == "lion" else 0.999
+        beta2 = 0.99 if kind in ("lion", "lion8bit") else 0.999
     kw["betas"] = (args.get("beta1", 0.9), beta2)
     if kind == "lion":
         return Lion(parameters, **kw)
-    return torch.optim.AdamW(parameters, **kw, eps=args.get("eps") or 1e-8, foreach=False, fused=fused)
+    eps = args.get("eps") or 1e-8
+    if kind == "adamw":
+        return torch.optim.AdamW(parameters, **kw, eps=eps, foreach=False, fused=fused)
+    if kind in EIGHT_BIT:
+        check_dependency(kind)
+        try:
+            from bitsandbytes.optim import AdamW8bit, Lion8bit
+        except (ImportError, OSError, RuntimeError) as exc:
+            raise UserError(f"无法加载 {kind}，请检查 bitsandbytes 与当前训练环境是否匹配") from exc
+        kw["min_8bit_size"] = MIN_8BIT_SIZE
+        if kind == "lion8bit":
+            return Lion8bit(parameters, **kw)
+        return AdamW8bit(parameters, **kw, eps=eps)
+    if kind == "prodigy":
+        from .prodigy import Prodigy
+
+        return Prodigy(parameters, **kw, eps=eps, d_coef=args.get("prodigy_d_coef", 1.),
+                       bias_correction=args.get("prodigy_bias_correction", True),
+                       safeguard_warmup=args.get("prodigy_safeguard_warmup", True))
+    raise UserError(f"不支持的优化器 {kind}")
 
 
 class Average:

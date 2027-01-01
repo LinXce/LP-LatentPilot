@@ -37,6 +37,8 @@ test('runtime through precision to policy has one owner, preserves the old local
 test('split preserves shared values and inactive strategy across deterministic recipients', () => {
   const w = example()
   const r = newBlock('runtime', 0, 0, {}, 'runtime')
+  // Older workflows without a strategy use the deterministic engine default.
+  delete r.acceleration
   r.inactive = { [policy]: 'experimental' }
   w.nodes.push(r)
   const graph = { ...w, ...exposeKernels(w, r, specs) }

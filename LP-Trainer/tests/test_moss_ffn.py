@@ -2,13 +2,14 @@
 
 import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
 from torch.nn.attention import SDPBackend, sdpa_kernel
 from torch.utils.checkpoint import checkpoint
 
-from lp_trainer.kernels import lora_grad
+from lp_trainer.kernels import lora_grad, moss_gate
 from lp_trainer.methods import lora_int8
 from lp_trainer.methods.lora import LoRALinear
 from lp_trainer.models import cuda_ops, int8_kernels, moss_ffn
@@ -53,8 +54,67 @@ class FFNCheckpoints(unittest.TestCase):
         int8_kernels.enable(block, self.device, silent)
         return block
 
+    def test_convrot_input_and_lora_share_codes_during_checkpoint_replay(self):
+        from lp_trainer.kernels import lora_down, moss_input
+        from lp_trainer.runtime import training_math
+
+        self.enterContext(torch.random.fork_rng(devices=[self.device.index]))
+        self.enterContext(training_math(True))
+        self.enterContext(sdpa_kernel(SDPBackend.MATH))
+        torch.manual_seed(254)
+        block = self.block()
+        model = SimpleNamespace(layers=[block])
+        report = int8_kernels.enable(block, self.device, silent, experimental=True)
+        down = lora_down.enable(model, self.device, dict(lora_down="shared_int8"), silent)
+        fused = moss_input.enable(model, self.device, silent)
+        self.assertIsNotNone(fused.kernel)
+        x = torch.randn(1, 67, 3072, dtype=torch.bfloat16, device=self.device, requires_grad=True)
+        mod = torch.randn(1, 6, 3072, dtype=x.dtype, device=self.device)
+        phase = torch.randn(1, 67, 1, 64, dtype=x.dtype, device=self.device)
+        targets = (x, *(p for p in block.parameters() if p.requires_grad))
+        ref = block(x, (phase.cos(), phase.sin()), mod, cache_gate=True)
+        expected = torch.autograd.grad(ref.float().square().mean(), targets)
+        gate = moss_gate.enable(model, self.device, silent)
+        for retain in (False, True):
+            block.retain_projections = retain
+            prev = down.used
+            gate_calls = gate.used
+            y = block(x, (phase.cos(), phase.sin()), mod, cache_gate=True)
+            grads = torch.autograd.grad(y.float().square().mean(), targets)
+            self.assertEqual(gate.used - gate_calls, 2)
+            self.assertFalse(gate.fallbacks)
+            torch.testing.assert_close(y, ref, rtol=0, atol=0)
+            torch.testing.assert_close(grads, expected, rtol=0, atol=0)
+            self.assertTrue(all(torch.isfinite(g).all() for g in grads))
+            self.assertGreater(down.used - prev, 6)
+            self.assertEqual(down.used, down.shared)
+            self.assertEqual(down.rotated, down.used)
+            self.assertGreater(fused.attention, 0)
+            self.assertGreater(fused.ffn, 0)
+            self.assertGreaterEqual(report.used, fused.rotated)
+            self.assertFalse(down.fallbacks or fused.fallbacks)
+
+        # Compare the new normalized-input checkpoint with the same packed
+        # reduction and gate layout. Eliminate SDPA backend nondeterminism.
+        self.assertTrue(moss_ffn.compact_qkv(block))
+        with sdpa_kernel(SDPBackend.MATH):
+            for gate in (True, False):
+                reference = block(x, (phase.cos(), phase.sin()), mod, cache_gate=gate)
+                expected = torch.autograd.grad(reference.float().square().mean(), targets)
+                actual = block(x, (phase.cos(), phase.sin()), mod, cache_gate=gate,
+                               cache_projection=True, compact_qkv=True)
+                gradients = torch.autograd.grad(actual.float().square().mean(), targets)
+                torch.testing.assert_close(actual, reference, rtol=0, atol=0)
+                for grad, ref in zip(gradients, expected, strict=True):
+                    torch.testing.assert_close(grad, ref, rtol=0, atol=0)
+
     def test_lokr_fusion_and_gate_replay_preserve_block_gradients(self):
-        from lp_trainer.kernels import int8_gemm, lokr
+        for factor, rank in ((8, 32), (16, 0), (16, 32)):
+            with self.subTest(factor=factor, rank=rank):
+                self.check_lokr_replay(factor, rank)
+
+    def check_lokr_replay(self, factor, rank):
+        from lp_trainer.kernels import int8_gemm, lokr, moss_input
         from lp_trainer.methods.lokr import LoKrLinear
         from lp_trainer.runtime import training_math
 
@@ -65,10 +125,11 @@ class FFNCheckpoints(unittest.TestCase):
         block = self.block()
         gemm = int8_gemm.Plan(self.device, silent, False)
         for key, original in block.proj.items():
-            layer = LoKrLinear(original.base, dict(factor=8, rank=32, alpha=80, dropout=0.), self.device)
+            opts = dict(factor=factor, rank=rank, alpha=80 if rank else 0, dropout=0.)
+            layer = LoKrLinear(original.base, opts, self.device)
             layer.base.gemm_plan = gemm
             with torch.no_grad():
-                layer.lokr_w2_a.normal_(std=.01)
+                (layer.lokr_w2_a if rank else layer.lokr_w2).normal_(std=.01)
             block.proj[key] = layer
         x = torch.randn(2, 65, 3072, device=self.device, dtype=torch.bfloat16, requires_grad=True)
         phase = torch.randn(2, 65, 1, 64, device=self.device, dtype=x.dtype)
@@ -101,6 +162,26 @@ class FFNCheckpoints(unittest.TestCase):
                     torch.testing.assert_close(grad, target, rtol=0, atol=0)
         self.assertGreater(plan.summary()["used"], 0)
         self.assertGreater(plan.summary()["fused_projections"], 0)
+        self.assertEqual(plan.summary()["factor16_used"], plan.summary()["used"] if factor == 16 else 0)
+
+        # Input fusion is a MOSS option even on LoKr. Its checkpointed result
+        # must match the same numerical path without replay, including dX.
+        int8_kernels.enable(block, self.device, silent, experimental=True)
+        fused = moss_input.enable(SimpleNamespace(layers=[block]), self.device, silent)
+        self.assertIsNotNone(fused.kernel)
+        ordinary = block(*inputs)
+        expected = torch.autograd.grad(ordinary, params, dy)
+        gate = moss_gate.enable(SimpleNamespace(layers=[block]), self.device, silent)
+        actual = block(*inputs, cache_gate=True)
+        gradients = torch.autograd.grad(actual, params, dy)
+        self.assertEqual(gate.used, 1)
+        self.assertFalse(gate.fallbacks)
+        self.assertGreater(fused.attention, 0)
+        self.assertGreater(fused.ffn, 0)
+        self.assertLess((ordinary.float() - ref.float()).norm() / ref.float().norm(), .02)
+        torch.testing.assert_close(actual, ordinary, rtol=0, atol=0)
+        for grad, target in zip(gradients, expected, strict=True):
+            torch.testing.assert_close(grad, target, rtol=0, atol=0)
 
     def test_attention_only_avoids_replaying_frozen_output(self):
         from lp_trainer.models.residual import checkpoint_residual

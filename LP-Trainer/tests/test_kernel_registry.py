@@ -3,11 +3,66 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from lp_trainer.kernels.profile import StepProfile
-from lp_trainer.kernels.registry import allows, describe
+from lp_trainer.kernels.registry import allows, candidates, describe
 from lp_trainer.kernels.validation import Dispatch
 
 
 class RegistryTests(unittest.TestCase):
+    def test_chunk_limit_only_displaces_gate_cache_if_rows_exceed_it(self):
+        cfg = dict(runtime=dict(device="cuda", compute_mode="fast_int8", ffn_chunk_rows=2048),
+                   components=dict(adapter="lora"), training=dict(gradient_checkpointing=True))
+        for rows in (2047, 2048, 2049):
+            with self.subTest(rows=rows):
+                states = candidates(cfg, resources={"microbatch_token_rows": rows})
+                self.assertEqual(states["ffn_chunks"], "within_limit" if rows <= 2048 else "candidate")
+                self.assertEqual(states["ffn_gate"], "candidate" if rows <= 2048 else "chunked")
+
+    def test_headers_narrow_estimates_without_changing_switches_or_weights(self):
+        runtime = dict(device="cuda", compute_mode="fast_int8", base_storage="int8")
+        cfg = dict(runtime=runtime, training=dict(optimizer="adamw"))
+        self.assertEqual(candidates(cfg)["convrot"], "candidate")
+        part = dict(quantization={})
+        self.assertEqual(candidates(cfg, part)["convrot"], "unrotated")
+        layout = dict(format="int8_tensorwise", rotation=0, shape=[3072, 3072])
+        part["quantization"]["attn.weight"] = layout
+        self.assertEqual(candidates(cfg, part)["convrot"], "unrotated")
+        layout["rotation"] = 64
+        self.assertEqual(candidates(cfg, part)["convrot"], "unsupported")
+        layout.update(rotation=256, shape=[3072, 2048])
+        self.assertEqual(candidates(cfg, part)["convrot"], "unsupported")
+        layout["shape"] = [3072, 3072]
+        self.assertEqual(candidates(cfg, part)["convrot"], "candidate")
+        runtime.update(convrot="legacy")
+        self.assertEqual(candidates(cfg, part)["convrot"], "disabled")
+        self.assertEqual(candidates(cfg, part)["int8_decode"], "candidate")
+        runtime.update(compute_mode="fast_bf16", base_storage="native")
+        self.assertEqual(candidates(cfg, part)["fp8_decode"], "no_fp8")
+        layout.update(format="float8_e4m3fn", rotation=0)
+        self.assertEqual(candidates(cfg, part)["fp8_decode"], "candidate")
+        runtime.update(base_storage="fp8", kernel_mode="legacy")
+        self.assertEqual(candidates(cfg, dict(quantization={}))["fp8_decode"], "candidate")
+        self.assertEqual(candidates(cfg)["adamw_update"], "candidate")
+        runtime["fp8_decode"] = "legacy"
+        cfg["training"]["adamw_update"] = "legacy"
+        self.assertEqual(candidates(cfg, part)["fp8_decode"], "disabled")
+        self.assertEqual(candidates(cfg)["adamw_update"], "disabled")
+
+    def test_lokr_projection_and_gate_dependencies(self):
+        cfg = dict(runtime=dict(compute_mode="fast_int8", device="cuda", lokr_mix="legacy"),
+                   training=dict(gradient_checkpointing=True), components=dict(adapter="lokr"),
+                   lokr=dict(rank=32, factor=8))
+        self.assertEqual(candidates(cfg)["lokr_mix"], "disabled")
+        self.assertEqual(candidates(cfg)["lokr_projection"], "candidate")
+        self.assertEqual(candidates(cfg)["ffn_gate"], "candidate")
+        cfg["lokr"]["rank"] = 48
+        self.assertEqual(candidates(cfg)["ffn_gate"], "cache_shape")
+        cfg["lokr"].update(rank=32, targets="attn")
+        self.assertEqual(candidates(cfg)["ffn_gate"], "targets")
+        cfg["runtime"].update(int8_gemm="legacy", lokr_mix="auto")
+        self.assertEqual(candidates(cfg)["lokr_mix"], "candidate")
+        self.assertEqual(candidates(cfg)["lokr_projection"], "gemm_disabled")
+        self.assertEqual(candidates(cfg)["ffn_gate"], "forward_disabled")
+
     def test_capabilities_are_not_measured_launches(self):
         runtime = dict(device="cuda", compute_mode="fast_int8")
         cfg = dict(runtime=runtime, components=dict(base_model="anima", adapter="lora"),

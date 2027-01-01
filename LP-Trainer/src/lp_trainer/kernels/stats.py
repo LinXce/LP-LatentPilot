@@ -1,8 +1,25 @@
 """Small scalar summaries of existing dispatch events. No GPU or tensor imports."""
 
-_OPERATORS = ("int8_gemm", "lora_backward", "lokr_mix", "muon_update", "nvfp4_backward", "weight_prefetch")
+_OPERATORS = ("int8_gemm", "convrot", "int8_decode", "fp8_decode", "norm_rope", "lora_down",
+              "moss_input", "moss_gate", "lora_backward", "lora_forward", "lokr_mix", "lokr_projection",
+              "muon_update", "adamw_update", "nvfp4_backward", "weight_prefetch", "ffn_chunks", "ffn_gate")
+_SUBSETS = {
+    "lora_backward": ("nvfp4_inverse", "lora_nvfp4_inverse"),
+    "int8_gemm": ("grouped", "int8_grouped"),
+}
 _BACKENDS = ("cudnn", "flash", "efficient", "math")
 _INITIAL = ("prefetched_blocks", "retained_attention_blocks", "retained_blocks", "retained_projections", "cached_gates")
+
+
+class Usage:
+    """Per-session Python counters. Never put one in the shared compiled-kernel cache."""
+
+    def __init__(self):
+        self.used = self.skipped = 0
+
+    def summary(self):
+        return dict(used=self.used, calls=self.used + self.skipped,
+                    fallbacks={"layout": self.skipped} if self.skipped else {})
 
 
 def _count(value):
@@ -22,6 +39,22 @@ def initial_metrics(event, prefetch_host_bytes=None):
     return metrics
 
 
+def _record(result, name, op, *, limit=None):
+    if not isinstance(op, dict):
+        return None
+    used, calls = op.get("used"), op.get("calls")
+    if not _count(used) or not _count(calls) or calls == 0 or used > calls or (limit is not None and calls > limit):
+        return None
+    result[f"op_{name}_used"] = used
+    result[f"op_{name}_calls"] = calls
+    fallbacks = op.get("fallbacks")
+    if isinstance(fallbacks, dict):
+        mismatch = fallbacks.get("mismatch")
+        if _count(mismatch) and 0 < mismatch <= calls - used:
+            result[f"op_{name}_mismatch"] = mismatch
+    return used
+
+
 def dispatch_metrics(operators):
     """Both the journal reader and the transient speed probe use the same whitelist."""
     result = {}
@@ -29,19 +62,15 @@ def dispatch_metrics(operators):
         return result
     for name in _OPERATORS:
         op = operators.get(name)
-        if not isinstance(op, dict):
+        used = _record(result, name, op)
+        if used is None:
             continue
-        used, calls = op.get("used"), op.get("calls")
-        if not _count(used) or not _count(calls) or calls == 0 or used > calls:
-            continue
-        result[f"op_{name}_used"] = used
-        result[f"op_{name}_calls"] = calls
-        fallbacks = op.get("fallbacks")
-        if isinstance(fallbacks, dict):
-            mismatch = fallbacks.get("mismatch")
-            if _count(mismatch) and 0 < mismatch <= calls - used:
-                result[f"op_{name}_mismatch"] = mismatch
-        if name == "lokr_mix":
+        if name in _SUBSETS:
+            key, label = _SUBSETS[name]
+            _record(result, label, op.get(key), limit=used)
+        if name == "lokr_projection" and used:
+            result["op_lokr_projections"] = used
+        if name == "lokr_mix" and "lokr_projection" not in operators:
             # A separate count of fused residuals, independent of the W1 mix.
             fused = op.get("fused_projections")
             if _count(fused) and fused:

@@ -19,6 +19,7 @@ from .files import UserError, validate_name
 from .files import plain_path as plain_path
 from .kernels.settings import MUON_UPDATE as MUON_UPDATE
 from .kernels.settings import validate_requests
+from .optimizer_spec import check_dependency, muon_precisions, unused_options
 
 SUBSET_FIELDS = {"directory", "caption_format", "fixed_caption", "caption_extension",
                  "prefix", "suffix", "recursive", "repeats", "weight", "flip", "alpha_mask", "validation_only"}
@@ -102,9 +103,9 @@ def _validate_training(config, items):
     if 0 < train["eps"] < 1e-30:
         raise UserError("training.eps 过小，请设为 0 或至少 1e-30")
     kind = train["optimizer"]
-    prohibited = (("beta1", "beta2") if kind == "muon" else
-                  ("momentum", "nesterov", "ns_steps", "adjust_lr_fn", "muon_batch", "muon_update"))
-    for k in (*prohibited, *(("eps",) if kind == "lion" else ())):
+    if kind == "prodigy" and "training.learning_rate" not in items:
+        train["learning_rate"] = 1.
+    for k in unused_options(kind):
         if train[k] != COMMON_FIELDS["training." + k].default:
             raise UserError(f"training.{k} 不用于 {kind} 优化器")
     if train["max_epochs"] and "training.max_steps" in items:
@@ -197,19 +198,27 @@ def _resolve_values(items, fields: dict[str, Field], selected: Selection, base):
 
 
 def _resume_optimizer(config, fields, items):
-    # Older sparse MOSS files can resume AdamW. Only use a verified header
-    # as a hint when the user hasn't selected an optimizer explicitly.
-    resume = config["resume"]
-    if not resume["state"] or resume["weights"] or "training.optimizer" in items:
+    # A full resume may omit the optimizer or Muon's storage and compute modes.
+    # Weight-only initialization always follows the new task's settings.
+    resume, train = config["resume"], config["training"]
+    explicit = "training.optimizer" in items
+    if not resume["state"] or resume["weights"] or (explicit and train["optimizer"] != "muon"):
         return
     from .checkpoint import state_header
 
     path = Path(resume["state"])
-    if (path / "state.json").is_file():
-        prior = state_header(path).get("optimizer_name")
-        if prior is not None:
-            config["training"]["optimizer"] = parse_value(
-                "training.optimizer", fields["training.optimizer"], prior)
+    if not (path / "state.json").is_file():
+        return
+    state = state_header(path)
+    prior = state.get("optimizer_name")
+    if prior is not None and not explicit:
+        train["optimizer"] = parse_value("training.optimizer", fields["training.optimizer"], prior)
+    if prior == train["optimizer"] == "muon":
+        for key, value in muon_precisions(state.get("optimizer")).items():
+            if "training." + key in items and train[key] != value:
+                raise UserError(f"training.{key} 完整续训需匹配检查点的 {value.upper()}，"
+                                "要变更精度请用权重初始化")
+            train[key] = value
 
 
 def parse(raw, base, *, models_only=False, data_only=False, base_model=None, adapter=None) -> dict:
@@ -242,6 +251,7 @@ def parse(raw, base, *, models_only=False, data_only=False, base_model=None, ada
         config["runtime"].update(auto_offload=True, activation_offload=True,
                                  activation_cache_mib=0, adaptive_cache=False, vae_tiling=True)
     selected.validate_choices(config)
+    check_dependency(config["training"]["optimizer"])
     validate_requests(config)
     selected.model.validate_config(config, set(items))
     selected.adapter.validate_options(config[selected.adapter.id], set(items))

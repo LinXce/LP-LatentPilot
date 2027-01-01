@@ -6,6 +6,7 @@ import sys
 from importlib import metadata
 
 from . import __version__
+from .optimizer_spec import BNB_VERSION, bnb_version
 from .runtime import offline
 
 # Fallback for an unpacked source tree or an incomplete installation.
@@ -51,6 +52,12 @@ def diagnose(*, cuda=False):
             name = req.name.lower()
             if name in versions and not req.specifier.contains(versions[name], prereleases=True):
                 errors.append(f"{name} {versions[name]} 不满足 {req.specifier}")
+    # Existing optimizers remain usable when upgrading an older checkout.
+    bnb = bnb_version()
+    if bnb:
+        versions["bitsandbytes"] = bnb
+    if bnb != BNB_VERSION:
+        warnings.append(f"AdamW8bit 和 Lion8bit 需要 bitsandbytes=={BNB_VERSION}，其他优化器可独立使用")
     if not (3, 12) <= sys.version_info[:2] < (3, 14) or struct.calcsize("P") != 8:
         errors.append("需要 64 位 Python 3.12 或 3.13")
     if sys.platform != "win32" or sys.version_info[:2] != (3, 12):

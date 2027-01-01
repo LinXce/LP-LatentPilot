@@ -23,34 +23,77 @@ export const placementKeys = [
 ]
 const int8Keys = [
   'runtime.int8_gemm',
+  'runtime.int8_decode',
+  'runtime.convrot',
+  'runtime.lokr_projection',
   'runtime.nvfp4_backward',
+  'runtime.moss_input_fusion',
   'runtime.lora_forward',
+  'runtime.lora_down',
+  'runtime.lora_int8_projections',
   'runtime.lora_backward',
   'runtime.ffn_gate_cache',
 ]
-export const operatorKeys = ['runtime.attention_backend', 'runtime.ffn_chunk_rows', ...int8Keys]
+export const muonPrecisionKeys = [
+  'training.muon_momentum_precision',
+  'training.muon_orthogonalization_precision',
+]
+export const operatorKeys = [
+  'runtime.attention_backend',
+  'runtime.norm_rope',
+  'runtime.fp8_decode',
+  'runtime.lokr_mix',
+  'runtime.ffn_chunk_rows',
+  ...int8Keys,
+]
 const fast = (p: Params) =>
   p['runtime.compute_mode'] === 'fast_int8' || p['runtime.compute_mode'] === 'fast_bf16'
-export function enabled(key: string, p: Params, kind?: string, fields?: Catalog['fields']) {
+export function enabled(
+  key: string,
+  p: Params,
+  kind?: string,
+  fields?: Catalog['fields'],
+  planned = false,
+) {
   if (p['runtime.low_vram'] && placementKeys.includes(key)) return false
-  if (key === 'runtime.kernel_mode') return kind === 'kernels' || fast(p)
+  if (key === 'runtime.kernel_mode') return kind === 'kernels' || fast(p) || planned
   // A separate provider can feed several recipients with different compute modes.
   if (operatorKeys.includes(key)) {
+    if (key === 'runtime.fp8_decode')
+      return (
+        kind === 'kernels' || kind === 'int8_kernel' || p['runtime.compute_mode'] === 'fast_bf16' || planned
+      )
     if (p['runtime.kernel_mode'] === 'legacy') return false
+    if (key === 'runtime.lokr_projection' && p['runtime.int8_gemm'] === 'legacy') return false
     // The same gate switch can also serve a downstream LoKr branch.
-    if (key === 'runtime.lora_backward' && p['runtime.lora_forward'] === 'legacy') return false
+    if (
+      ['runtime.lora_backward', 'runtime.lora_down', 'runtime.lora_int8_projections'].includes(key) &&
+      p['runtime.lora_forward'] === 'legacy'
+    )
+      return false
+    if (key === 'runtime.lora_int8_projections' && p['runtime.lora_down'] !== 'shared_int8') return false
+    if (
+      key === 'runtime.moss_input_fusion' &&
+      kind !== 'int8_kernel' &&
+      p['runtime.kernel_mode'] !== 'experimental'
+    )
+      return false
     if (kind === 'kernels' || kind?.endsWith('_kernel')) return true
-    return int8Keys.includes(key) ? p['runtime.compute_mode'] === 'fast_int8' : fast(p)
+    return int8Keys.includes(key) ? p['runtime.compute_mode'] === 'fast_int8' : fast(p) || planned
   }
   // Weight transfer and the optimizer live outside the precision component.
   // The compact parent may receive its compute mode via another input.
   const optimizer = p['training.optimizer'] ?? fields?.['training.optimizer']?.default
+  if (key === 'training.adamw_update') return kind === 'muon_kernel' || optimizer === 'adamw'
   const muon = optimizer === 'muon'
+  if (muonPrecisionKeys.includes(key)) return kind === 'muon_kernel' || muon
   if (key === 'training.muon_update')
     return (kind === 'muon_kernel' || muon) && p['training.muon_batch'] !== false
   if (key === 'training.muon_batch' && kind === 'muon_kernel') return true
   if (key === 'lora.mod_alpha') return Number(p['lora.mod_rank']) > 0
-  if (['training.beta1', 'training.beta2'].includes(key)) return !muon
+  if (key.startsWith('training.prodigy_')) return optimizer === 'prodigy'
+  if (key === 'training.adafactor_clip_threshold') return optimizer === 'adafactor'
+  if (['training.beta1', 'training.beta2'].includes(key)) return !muon && optimizer !== 'adafactor'
   if (
     [
       'training.momentum',
@@ -61,7 +104,7 @@ export function enabled(key: string, p: Params, kind?: string, fields?: Catalog[
     ].includes(key)
   )
     return muon
-  if (key === 'training.eps') return optimizer !== 'lion'
+  if (key === 'training.eps') return optimizer !== 'lion' && optimizer !== 'lion8bit'
   if (svdKeys.includes(key) || calibration.includes(key)) {
     // A detached calibration can feed several LoRAs with separate initialization nodes.
     const method = p['lora.down_init']
@@ -88,7 +131,9 @@ const dependents: Record<string, string[]> = {
   'data.caption_format': captionDependents,
   'runtime.compute_mode': ['runtime.kernel_mode', ...operatorKeys],
   'runtime.kernel_mode': operatorKeys,
-  'runtime.lora_forward': ['runtime.lora_backward'],
+  'runtime.int8_gemm': ['runtime.lokr_projection'],
+  'runtime.lora_forward': ['runtime.lora_down', 'runtime.lora_int8_projections', 'runtime.lora_backward'],
+  'runtime.lora_down': ['runtime.lora_int8_projections'],
   'training.muon_batch': ['training.muon_update'],
   'runtime.low_vram': placementKeys,
   'lora.targets': ['lora.projections'],
@@ -100,12 +145,19 @@ const dependents: Record<string, string[]> = {
     'beta1',
     'beta2',
     'eps',
+    'adafactor_clip_threshold',
+    'prodigy_d_coef',
+    'prodigy_bias_correction',
+    'prodigy_safeguard_warmup',
+    'muon_momentum_precision',
+    'muon_orthogonalization_precision',
     'momentum',
     'nesterov',
     'ns_steps',
     'adjust_lr_fn',
     'muon_batch',
     'muon_update',
+    'adamw_update',
   ].map((k) => 'training.' + k),
   'training.loss': ['training.huber_delta'],
   'training.schedule': [
@@ -119,6 +171,17 @@ const dependents: Record<string, string[]> = {
   'lokr.rank': ['lokr.alpha', 'lokr.rank_dropout'],
   [epochsKey]: [stepKey],
 }
+// A Prodigy multiplier and an ordinary LR share a TOML key but have very
+// different magnitudes. Keep the alternate value in the local draft.
+const rate = 'training.learning_rate'
+export function swapRates(params: Params, inactive: Params) {
+  const current = params[rate]
+  if (rate in inactive) params[rate] = inactive[rate]
+  else delete params[rate]
+  if (current !== undefined) inactive[rate] = current
+  else delete inactive[rate]
+}
+
 // Only an intentional mode change parks an explicit override. Imported conflicts remain visible.
 export function updateMode(
   values: Params,
@@ -127,14 +190,41 @@ export function updateMode(
   value?: Value,
   kind?: string,
   fields?: Catalog['fields'],
+  planned = false,
 ) {
   const params = { ...values },
     inactive = { ...draft }
   if (value === undefined || value === '') delete params[key]
   else params[key] = value
-  delete inactive[key]
-  for (const dependent of dependents[key] ?? []) {
-    const usable = enabled(dependent, params, key === 'lora.svd_drop_loud' ? 'calibration' : kind, fields)
+  if (key !== rate || kind !== 'optimizer') delete inactive[key]
+  if (key === 'training.optimizer' && kind === 'optimizer') {
+    const wasMultiplier = (values[key] ?? fields?.[key]?.default) === 'prodigy'
+    const multiplier = (params[key] ?? fields?.[key]?.default) === 'prodigy'
+    if (wasMultiplier !== multiplier) swapRates(params, inactive)
+  }
+  reconcileFields(
+    params,
+    inactive,
+    dependents[key] ?? [],
+    key === 'lora.svd_drop_loud' ? 'calibration' : kind,
+    fields,
+    planned,
+  )
+  return { params, inactive }
+}
+
+// The caller owns both drafts. Process the controlling switch before its
+// dependent fields, including after a model or adapter draft is restored.
+export function reconcileFields(
+  params: Params,
+  inactive: Params,
+  keys: readonly string[],
+  kind?: string,
+  fields?: Catalog['fields'],
+  planned = false,
+) {
+  for (const dependent of keys) {
+    const usable = enabled(dependent, params, kind, fields, planned)
     if (!usable && dependent in params) {
       inactive[dependent] = params[dependent]
       delete params[dependent]
@@ -143,7 +233,6 @@ export function updateMode(
       delete inactive[dependent]
     }
   }
-  return { params, inactive }
 }
 
 // Read current runtime requirements from the active engine, even when offline.

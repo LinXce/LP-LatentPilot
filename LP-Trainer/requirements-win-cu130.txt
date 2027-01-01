@@ -2,6 +2,7 @@
 -r requirements-torch-cu130.txt
 annotated-doc==0.0.5
 anyio==4.15.1
+bitsandbytes==0.51.0
 certifi==2026.11.20
 charset-normalizer==3.5.3
 click==8.5.0

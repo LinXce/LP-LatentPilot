@@ -184,7 +184,7 @@ function reset(item: Setting, e: KeyboardEvent) {
   </div>
   <button v-if="canAttach" class="attach" @click="attach">
     <Plus :size="15" />
-    添加并连接运行资源
+    添加并连接训练加速
   </button>
 </template>
 <style scoped>

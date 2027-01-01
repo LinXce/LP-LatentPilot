@@ -1,8 +1,10 @@
+import { mayPlanBF16 } from './acceleration'
+import { operatorFilter } from './operatorContext'
 import { promptList } from './promptRows'
 import { resetOverride } from './graph'
 import { users } from './branches'
 import { fallback, inheritedKeys } from './groupValues'
-import { computeConflicts, placementKeys } from './conditional'
+import { computeConflicts, muonPrecisionKeys, placementKeys } from './conditional'
 import { enabled, fieldsFor, shortKey } from './fields'
 import { activeUnit, unitSearch } from './parameterUnits'
 import { intervalState, intervalKeys, intervalVisible, type IntervalState } from './intervals'
@@ -10,7 +12,7 @@ import { requiredParameter, editorDefault } from './parameterInfo'
 import { acceptsField, effective, parts } from './modules'
 import { grouped, groupScope, providers, providedKeys } from './valueLinks'
 import { budgetKey } from './vramPresets'
-import { matchesVramTier } from './nodeSearch'
+import { matchesMuonMomentum, matchesOptimizer, matchesVramTier } from './nodeSearch'
 import { dataSearchTerm } from './dataNames'
 import { quick, label } from './labels'
 import { doc } from './editor'
@@ -61,6 +63,8 @@ export function primaryKeys(n: Block, values: Params, interval?: IntervalState) 
     else keys = ['data.caption_format', 'data.prefix', 'data.suffix']
   }
   if (interval) keys = intervalKeys(interval, keys)
+  if (['lora_kernel', 'muon_kernel', 'ffn_kernel'].includes(n.kind))
+    keys = keys.filter(operatorFilter(doc.value, n, fieldsFor(n)))
   return [...new Set(keys.map((key) => shortKey(n, activeUnit(key, values))))]
 }
 
@@ -102,43 +106,65 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
   const fields = fieldsFor(n)
   const interval = intervalState(n, fields, bound)
   const common = primaryKeys(n, values, interval)
+  const planned = mayPlanBF16(w, n, values)
+  const relevant = operatorFilter(w, n, fields)
   const prompts = n.kind === 'sample' ? promptList(values['sample.prompts']) : []
   const inheritedSize = prompts.length
     ? prompts.some((item) => typeof item === 'string')
     : !bound.has('sample.prompts')
-  return ownedEntries(n, spec)
-    .filter(
-      ([key]) =>
-        (n.kind !== 'value' || Object.hasOwn(n.params, key)) &&
-        !bound.has(key) &&
-        intervalVisible(interval, key) &&
-        (inheritedSize || !['sample.width', 'sample.height'].includes(key)) &&
-        (n.kind === 'value' || activeUnit(key, values) === key) &&
-        !(values['runtime.low_vram'] && placementKeys.includes(key)),
-    )
-    .map(([key, f]) => {
-      const inherited = n.kind === 'layer_group' && inheritedKeys.includes(key)
-      const position = common.indexOf(key)
-      const needsEma = key === 'sample.use_ema' || (key === 'output.export_ema' && n.kind === 'output')
-      const available = !needsEma || hasEmaSource(n)
-      const preset = resetOverride(key)
-      const value =
-        key === 'output.export_ema' && !available ? false : (n.params[key] ?? (inherited ? '' : f.default))
-      return {
-        key,
-        f,
-        interval: interval?.primary === key ? interval : undefined,
-        secondInterval: interval?.mode === 'both' && key === interval.epochs ? interval : undefined,
-        resetValue: preset ?? editorDefault(key, f),
-        required: requiredParameter(n.kind, key, f, values),
-        modified: preset === undefined ? Object.hasOwn(n.params, key) : value !== preset,
-        value,
-        placeholder: inherited ? fallback(w, n, key, snapshot.value) : undefined,
-        allowed: (n.kind === 'value' || enabled(key, values, n.kind, fields)) && available,
-        order: n.kind === 'value' ? 0 : position < 0 ? 99 : position,
-      }
-    })
-    .sort((a, b) => a.order - b.order)
+  return (
+    ownedEntries(n, spec)
+      .filter(
+        ([key]) =>
+          (n.kind !== 'value' || Object.hasOwn(n.params, key)) &&
+          !bound.has(key) &&
+          (relevant(key) || Object.hasOwn(n.params, key)) &&
+          intervalVisible(interval, key) &&
+          (inheritedSize || !['sample.width', 'sample.height'].includes(key)) &&
+          (n.kind === 'value' || activeUnit(key, values) === key) &&
+          !(values['runtime.low_vram'] && placementKeys.includes(key)),
+      )
+      .map(([key, f]) => {
+        const inherited = n.kind === 'layer_group' && inheritedKeys.includes(key)
+        const position = common.indexOf(key)
+        const needsEma = key === 'sample.use_ema' || (key === 'output.export_ema' && n.kind === 'output')
+        const available = !needsEma || hasEmaSource(n)
+        const preset = resetOverride(key)
+        const value =
+          key === 'output.export_ema' && !available
+            ? false
+            : (n.params[key] ?? (inherited ? '' : f.default))
+        return {
+          key,
+          f,
+          interval: interval?.primary === key ? interval : undefined,
+          secondInterval: interval?.mode === 'both' && key === interval.epochs ? interval : undefined,
+          resetValue: preset ?? editorDefault(key, f),
+          required: requiredParameter(n.kind, key, f, values),
+          modified: preset === undefined ? Object.hasOwn(n.params, key) : value !== preset,
+          value,
+          placeholder: inherited ? fallback(w, n, key, snapshot.value) : undefined,
+          allowed: (n.kind === 'value' || enabled(key, values, n.kind, fields, planned)) && available,
+          order: n.kind === 'value' ? 0 : position < 0 ? 99 : position,
+        }
+      })
+      // Keep imported conflicts visible so they can be reset. Do not add
+      // disabled optimizer-specific settings to unrelated drafts.
+      .filter(
+        (row) =>
+          row.allowed ||
+          row.modified ||
+          !(
+            row.key.startsWith('training.prodigy_') ||
+            row.key === 'training.adafactor_clip_threshold' ||
+            row.key === 'training.adamw_update' ||
+            muonPrecisionKeys.includes(row.key)
+          ),
+      )
+      .sort(
+        (a, b) => a.order - b.order || (n.kind === 'optimizer' ? Number(b.allowed) - Number(a.allowed) : 0),
+      )
+  )
 }
 export type ParameterRow = ReturnType<typeof parameterRows>[number]
 
@@ -186,10 +212,12 @@ export function matchingRows(rows: ParameterRow[], query: string) {
           .join(' ')
           .toLowerCase()
           .includes(search)) ||
+      (key === 'training.optimizer' && matchesOptimizer(search, f.choices)) ||
+      (key === 'training.muon_momentum_precision' && matchesMuonMomentum(search)) ||
       (key === budgetKey && matchesVramTier(search)) ||
       (key === 'data.validation_only' && '数据集用途 参与训练 仅用于验证'.includes(search)) ||
       (key === 'data.validation_split' && '验证集来源 验证集比例 按比例 独立目录'.includes(search)) ||
       unitSearch(key, search) ||
-      (key + label(key) + f.detail).toLowerCase().includes(search),
+      (key + (f.editorLabel ?? label(key)) + f.detail).toLowerCase().includes(search),
   )
 }

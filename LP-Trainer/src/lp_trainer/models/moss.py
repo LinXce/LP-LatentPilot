@@ -12,8 +12,9 @@ from torch import nn
 from torch.nn import functional as F
 from torch.utils.checkpoint import checkpoint
 
+from ..data.batches import PrefixMask
 from ..files import UserError
-from ..kernels.attention import sdpa
+from ..kernels.attention import aligned_moss_query, sdpa
 from ..kernels.ffn import checkpoint_chunks, partition
 from . import cuda_ops
 from .attention import joint_scope
@@ -80,15 +81,21 @@ class AttentionBlock(nn.Module):
         # Q/K are normalized separately for each head before rotary embedding.
         shape = (self.heads, -1)
         kernels = self.kernels if self.training else None
-        q = normalized_rotary(q.unflatten(-1, shape), self.q_norm, angles, kernels)
+        # Checkpoint replay may run in another thread. Use the same per-block
+        # plan before allocating Q and again when dispatching attention.
+        plan = self.attention_plan if self.training else None
+        tail = plan.query_tail(q, k, v, self.heads, mask) if plan and kernels and "norm_rope" in kernels else 0
+        q = normalized_rotary(q.unflatten(-1, shape), self.q_norm, angles, kernels, query_tail=tail)
         k = normalized_rotary(k.unflatten(-1, shape), self.k_norm, angles, kernels)
         v = v.unflatten(-1, shape)
         query, key, value = (t.transpose(1, 2) for t in (q, k, v))
         with joint_scope():
-            # CUDA autograd may replay a checkpoint on another Python thread.
-            # Keep structural decisions such as query padding on the block.
-            plan = self.attention_plan if self.training else None
-            out = sdpa(query, key, value, attn_mask=mask, plan=plan)
+            if tail and query.size(2) == key.size(2) + tail:
+                out = aligned_moss_query(plan, query, key, value)
+            else:
+                # Native normalization, hooks or a trainable gain may have
+                # declined the optional tail. Fall back to normal dispatch.
+                out = sdpa(query, key, value, attn_mask=mask, plan=plan)
         return out.transpose(1, 2).flatten(2)
 
 
@@ -125,36 +132,56 @@ class JointBlock(AttentionBlock):
     def __init__(self, dim, heads, hidden):
         super().__init__(dim, heads)
         self.retain_projections = False
+        self.qkv_plan = None
+        self.input_plan = None
+        self.gate_plan = None
         self.proj = nn.ModuleDict({k: nn.Linear(dim, dim, bias=False) for k in "qkvo"})
         self.proj["ffn_up_gate"] = nn.Linear(dim, hidden * 2, bias=False)
         self.proj["ffn_down"] = nn.Linear(hidden, dim, bias=False)
 
     def attention_input(self, x, mod, fast):
+        if fast and self.input_plan is not None:
+            fused = self.input_plan.apply(x, mod, self.norm1, 0, self.proj["q"])
+            if fused is not None:
+                return fused
         offset, scale = mod.chunk(6, dim=1)[:2]
         add_product = torch.addcmul if fast else _add_product
-        return add_product(offset, self.norm1(x), 1 + scale)
+        return add_product(offset, self.norm1(x), 1 + scale), None
 
     def attention_residual(self, x, angles, mod, mask, fast):
         gain = mod.chunk(6, dim=1)[2]
         add_product = torch.addcmul if fast else _add_product
-        y = self.attention_input(x, mod, fast)
-        with cuda_ops.share_input(y) if fast else nullcontext():
-            q, k, v = (self.proj[key](y) for key in "qkv")
+        y, seed = self.attention_input(x, mod, fast)
+        q, k, v = self.project_qkv(y, fast, seed)
+        del y, seed
         return add_product(x, self.proj["o"](self.attend(q, k, v, angles, mask)), gain)
 
+    def project_qkv(self, y, fast, seed=None):
+        with cuda_ops.share_input(y, seed) if fast else nullcontext():
+            if fast and self.qkv_plan is not None:
+                layers = tuple(self.proj[key] for key in "qkv")
+                low = self.qkv_plan.qkv(y, layers)
+                if low is not None:
+                    return tuple(layer(y, reduced=value) for layer, value in zip(layers, low, strict=True))
+            return tuple(self.proj[key](y) for key in "qkv")
+
     def _feed_input(self, x, mod, fast):
+        if fast and self.input_plan is not None:
+            fused = self.input_plan.apply(x, mod, self.norm2, 3, self.proj["ffn_up_gate"])
+            if fused is not None:
+                return fused[0], mod[:, 5:6], fused[1]
         f_offset, f_scale, f_gain = mod.chunk(6, dim=1)[3:]
         add_product = torch.addcmul if fast else _add_product
-        return add_product(f_offset, self.norm2(x), 1 + f_scale), f_gain
+        return add_product(f_offset, self.norm2(x), 1 + f_scale), f_gain, None
 
     def forward(self, x, angles, mod, mask=None, *, cache_gate=None, split_rng=None,
-                ffn_width=0, retain=False, defer_down=False):
+                ffn_width=0, retain=False, defer_down=False, cache_projection=None, compact_qkv=False):
         if ffn_width:
             return checkpoint_chunks(self, x, angles, mod, mask, ffn_width, retain)
         if cache_gate is not None:
             from .moss_ffn import checkpoint_ffn
 
-            return checkpoint_ffn(self, x, angles, mod, mask, cache_gate)
+            return checkpoint_ffn(self, x, angles, mod, mask, cache_gate, cache_projection, compact_qkv)
         fast = self.kernels is not None and self.training and torch.is_grad_enabled()
         if split_rng is not None:
             # Offload one extra hidden state so Q/K/V and the packed FFN
@@ -168,8 +195,17 @@ class JointBlock(AttentionBlock):
 
     def feed_residual(self, x, mod, fast, *, defer_down=False):
         add_product = torch.addcmul if fast else _add_product
-        y, f_gain = self._feed_input(x, mod, fast)
-        packed = self.proj["ffn_up_gate"](y)
+        y, f_gain, seed = self._feed_input(x, mod, fast)
+        with cuda_ops.share_input(y, seed, grouped=False) if seed else nullcontext():
+            packed = self.proj["ffn_up_gate"](y)
+        del y, seed
+        if fast and self.gate_plan and not defer_down:
+            down = self.proj["ffn_down"]
+            fused = self.gate_plan.apply(packed, self.kernels, down)
+            if fused is not None:
+                activated, seed = fused
+                with cuda_ops.share_input(activated, seed, grouped=False):
+                    return add_product(x, down(activated), f_gain)
         if fast and self.kernels and cuda_ops.can_gate(packed):
             activated = cuda_ops.PackedGate.apply(packed, self.kernels)
         else:
@@ -211,9 +247,11 @@ class MossDiT(nn.Module):
         self.retain_attention = False
         self.uncheckpointed_prefix = 0
         self.cached_gates = 0
+        self.replay_budget = None
         self.split_checkpoint = False
         self.ffn_chunk_rows = 0
         self.chunked_blocks = 0
+        self.gate_blocks = 0
 
     def adapter_layout(self, targets, blocks, dropout):
         from .moss_layout import projections
@@ -252,11 +290,26 @@ class MossDiT(nn.Module):
         offset, scale = self.video_head_modulation(t).view(batch, 2, -1).chunk(2, dim=1)
 
         image = self.video_embedder(latent.flatten(2).transpose(1, 2).contiguous().to(dtype))
+        lengths = ()
+        if isinstance(context_mask, PrefixMask):
+            context_mask, lengths = context_mask
         text, angles, mask = self._condition(context, h, w, dtype, context_mask, preview_cache)
         sequence = torch.cat((image, text), dim=1)
         mask = F.pad(mask, (h*w, 0), value=True) if mask is not None else None
+        if lengths and self.training and torch.is_grad_enabled() and not self.activation_offload:
+            plan = self.layers[0].attention_plan
+            if plan is not None and plan.variable_moss:
+                mask = plan.prepare_mask(mask, h * w, lengths)
         chunk = (partition(batch, sequence.size(1), self.ffn_chunk_rows)
                  if self.training and not self.preserve_rng else 0)
+        cache = None
+        if (self.replay_budget is not None and self.gradient_checkpointing and not chunk
+                and self.training and torch.is_grad_enabled() and not self.activation_offload):
+            length = sequence.size(1)
+            plan = self.layers[self.uncheckpointed_prefix].attention_plan
+            padded = plan.query_rows(length) if plan else length
+            cache = self.replay_budget.select(batch * length, batch * padded, batch=batch)
+        gates = self.cached_gates if cache is None else cache.gates
         for index, block in enumerate(self.layers):
             if index == skip_layer:
                 continue
@@ -268,9 +321,15 @@ class MossDiT(nn.Module):
                         sequence = block(sequence, angles, mod, mask, ffn_width=chunk, retain=self.retain_attention)
                     self.chunked_blocks += 1
                     continue
-                if self.cached_gates and self.training and not self.activation_offload:
-                    keep = index - self.uncheckpointed_prefix < self.cached_gates
-                    sequence = block(sequence, angles, mod, mask, cache_gate=keep)
+                if gates and self.training and not self.activation_offload:
+                    position = index - self.uncheckpointed_prefix
+                    retain = None if cache is None else (
+                        position < cache.projections and self.replay_budget.retain_group(block, sequence)
+                    )
+                    sequence = block(sequence, angles, mod, mask, cache_gate=position < gates,
+                                     cache_projection=retain,
+                                     compact_qkv=cache is not None and self.replay_budget.compact)
+                    self.gate_blocks += position < gates
                     continue
                 # Offload checkpoint inputs only. Nested tensors of the frozen RoPE
                 # grid are shared by all blocks, avoiding a second large model copy.
@@ -279,7 +338,7 @@ class MossDiT(nn.Module):
                     if offload and self.split_checkpoint:
                         sequence = block(sequence, angles, mod, mask, split_rng=self.preserve_rng)
                         continue
-                    options = {"context_fn": _retain_attention} if self.retain_attention else {}
+                    options = {"context_fn": _retain_attention} if self.retain_attention and cache is None else {}
                     fast = block.kernels is not None and block.training and not mod.requires_grad
                     down = block.proj["ffn_down"] if fast and not offload else None
                     sequence = checkpoint_residual(block, sequence, angles, mod, mask, down=down,

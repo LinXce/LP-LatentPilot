@@ -68,7 +68,7 @@ const compute = computed(() => {
   const t = c.training
   return [
     display(c.runtime?.device),
-    c.runtime?.low_vram ? '显存优先' : '',
+    c.runtime?.low_vram ? '极低显存模式' : '',
     c.runtime?.device === 'cuda' && !c.runtime.low_vram && Number(c.runtime.vram_budget_gib) > 0
       ? `预算 ${c.runtime.vram_budget_gib} GiB`
       : '',
@@ -99,7 +99,14 @@ const optimizer = computed(() => {
   ].filter(Boolean)
   return [
     display(t.optimizer),
-    '学习率 ' + t.learning_rate,
+    t.optimizer === 'muon' &&
+    (t.muon_momentum_precision === 'int8' || t.muon_orthogonalization_precision === 'fp32')
+      ? '动量 ' +
+        display(t.muon_momentum_precision ?? 'fp32') +
+        ' · 正交化 ' +
+        display(t.muon_orthogonalization_precision ?? 'bf16')
+      : '',
+    (t.optimizer === 'prodigy' ? '学习率倍率 ' : '学习率 ') + t.learning_rate,
     display(t.schedule),
     t.schedule === 'cosine_restarts' ? t.lr_cycles + ' 个周期' : '',
     t.schedule === 'polynomial' ? '指数 ' + t.lr_power : '',

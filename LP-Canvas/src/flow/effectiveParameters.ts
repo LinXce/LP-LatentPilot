@@ -37,12 +37,20 @@ export function effectiveParameters(
     const field = controlled ? 'runtime.low_vram' : key
     const src = controlled ? (sources[field] ?? 'default') : source
     const name = controlled
-      ? '显存优先'
-      : source === 'default'
-        ? '引擎默认'
-        : source === 'service'
-          ? '本机服务'
-          : (specs[kinds.get(source) ?? '']?.title ?? source)
+      ? '极低显存模式'
+      : parts[0] === 'runtime' &&
+          report.acceleration &&
+          Object.hasOwn(report.acceleration.changes, parts[1])
+        ? '训练加速 · ' +
+          (report.acceleration.source === 'history' &&
+          Object.hasOwn(report.acceleration.evidence?.changes ?? {}, parts[1])
+            ? '本机测速'
+            : '策略')
+        : source === 'default'
+          ? '引擎默认'
+          : source === 'service'
+            ? '本机服务'
+            : (specs[kinds.get(source) ?? '']?.title ?? source)
     const text = controlled
       ? placementValue(key, value, report.estimates?.offloaded_blocks)
       : Array.isArray(value)

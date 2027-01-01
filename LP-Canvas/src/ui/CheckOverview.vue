@@ -6,6 +6,8 @@ import type { Workflow } from '../flow/types'
 import { display, label, megapixels } from '../flow/labels'
 import { bytes } from '../format'
 import PreflightSummary from './PreflightSummary.vue'
+import AccelerationDetails from './AccelerationDetails.vue'
+import OperatorCandidates from './OperatorCandidates.vue'
 import RunForecast from './RunForecast.vue'
 import PreviousSettings from './PreviousSettings.vue'
 import BatchReport from './BatchReport.vue'
@@ -42,6 +44,8 @@ const origin: Record<string, string> = {
 <template>
   <div>
     <PreflightSummary v-if="info.scope === 'train'" :check="info" :workflow-name="flow?.name" />
+    <AccelerationDetails v-if="info.acceleration" :plan="info.acceleration" />
+    <OperatorCandidates v-else-if="info.operator_candidates" :states="info.operator_candidates" />
     <RunForecast
       v-if="info.forecast"
       :key="info.id"
@@ -178,7 +182,7 @@ const origin: Record<string, string> = {
           预估设备内存 {{ bytes(info.estimates.estimated_device_bytes) }}
           {{
             info.effective?.runtime?.low_vram
-              ? '（显存优先，含预留）'
+              ? '（极低显存模式，含预留）'
               : info.estimates.budget_device_bytes
                 ? '（按预算规划，含预留）'
                 : info.effective?.runtime?.auto_offload

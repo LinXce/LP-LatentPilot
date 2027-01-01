@@ -1,5 +1,10 @@
 <script setup lang="ts">
-const props = defineProps<{ projections: string[]; values: string[]; disabled: boolean }>()
+const props = defineProps<{
+  projections: string[]
+  values: string[]
+  disabled: boolean
+  optionalAll?: boolean
+}>()
 const emit = defineEmits<{ change: [values: string[]] }>()
 function toggle(id: string) {
   const chosen = new Set(props.values)
@@ -13,6 +18,14 @@ function toggle(id: string) {
 </script>
 <template>
   <div class="pick-projections">
+    <button
+      v-if="optionalAll"
+      :aria-pressed="!values.length"
+      :disabled="disabled"
+      @click="emit('change', [])"
+    >
+      全部训练投影
+    </button>
     <button
       v-for="key in projections"
       :key="key"

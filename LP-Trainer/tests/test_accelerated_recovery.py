@@ -27,6 +27,29 @@ from tests.fixtures import tiny_pipeline
 
 
 class ExecutionTests(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available()
+                         and torch.cuda.is_bf16_supported() and not torch.version.hip, "opt-in CUDA BF16")
+    def test_fp8_decode_and_adamw_switches_reach_training_and_report(self):
+        self.enterContext(redirect_stdout(io.StringIO()))
+        self.enterContext(patch("socket.socket.connect", side_effect=AssertionError("network")))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        path = tiny_pipeline(root)
+        for decode, update in (("auto", "legacy"), ("legacy", "auto")):
+            with self.subTest(decode=decode, update=update):
+                cfg = config.load(path)
+                cfg["runtime"].update(device="cuda", compute_mode="fast_bf16", base_storage="fp8",
+                                      kernel_mode="legacy", fp8_decode=decode)
+                cfg["training"].update(max_steps=2, precision="bf16", optimizer="adamw", adamw_update=update)
+                run = prepare(cfg)
+                for kind in ("latents", "text"):
+                    with run.stage("cache-" + kind):
+                        self.assertEqual(encode(run, kind), 0)
+                with run.stage("train"):
+                    self.assertEqual(train(run), 0)
+                measured = summarize_run(run.directory)["metrics"]
+                self.assertEqual(measured.get("op_adamw_update_used", 0), 2 if update == "auto" else 0)
+                self.assertEqual(measured.get("op_fp8_decode_used", 0) > 0, decode == "auto")
+
     def test_supported_modes_check_the_same_plan_and_optimizer(self):
         args = dict(optimizer="muon", ema_window=.5, gradient_accumulation_steps=2)
         folder = Path("step_00000001")

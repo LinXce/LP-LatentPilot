@@ -63,6 +63,8 @@ interface Dataset {
 }
 export type CheckState = 'checking' | 'failed' | 'ready' | 'download' | 'blocked'
 export interface Check {
+  acceleration?: import('./acceleration').AccelerationPlan
+  operator_candidates?: Record<string, string>
   examples?: {
     name: string
     jpeg: string

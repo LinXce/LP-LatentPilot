@@ -30,7 +30,14 @@ await withPage(async (page, server) => {
   assert.equal(await check.locator('.other-issues button').count(), 2)
   await button('打开训练准备', check).click()
   await form.getByText('3 项待核对').waitFor()
+  // Existing six-node workflows can still add acceleration from preparation.
+  const focused = (locator) => locator.evaluate((el) => el === document.activeElement)
+  assert.ok(await input('运行设备').isDisabled())
+  await button('添加并连接训练加速').click()
+  assert.ok(await focused(input('运行设备')))
   await close(form)
+  await page.keyboard.press('Control+z')
+  await page.locator('.block.runtime').waitFor({ state: 'detached' })
 
   const before = await page.locator('.page-tab[aria-selected=true]').innerText()
   await button('新建工作流').click()
@@ -117,7 +124,7 @@ await withPage(async (page, server) => {
   await button('新建工作流').click()
   await query.fill('Krea 2 4GB')
   assert.equal(await start.locator('.intro h3').innerText(), 'Krea 2 RAW · 快速试训')
-  assert.match(await start.locator('.template-hint').innerText(), /运行资源.*4 GB/)
+  assert.match(await start.locator('.template-hint').innerText(), /训练加速.*4 GB/)
   await start.getByLabel('新工作流名称').fill('我的第一个训练')
   await page.screenshot({ path: 'local/4gb-vram-narrow.png' })
   assert.ok(
@@ -142,7 +149,6 @@ await withPage(async (page, server) => {
     ),
   )
   await page.setViewportSize(viewport)
-  const focused = (locator) => locator.evaluate((el) => el === document.activeElement)
   assert.ok(await focused(form.locator('#setup-model')))
   const paths = page.locator('dialog.paths')
   // A delayed response for a dismissed picker cannot overwrite the reopened picker.
@@ -196,13 +202,12 @@ await withPage(async (page, server) => {
   await input('输出名称').fill('放弃此编辑')
   await input('输出名称').press('Escape')
   assert.equal(await input('输出名称').inputValue(), '第一个训练')
-  assert.ok(await input('运行设备').isDisabled())
-  await button('添加并连接运行资源').click()
-  assert.ok(await focused(input('运行设备')))
+  // All new quick-start templates already expose the acceleration strategy.
+  assert.ok(await input('运行设备').isEnabled())
   await input('Batch Size').fill('3')
   await input('Batch Size').press('Enter')
   assert.ok(await focused(input('Batch Size')))
-  assert.equal(await button('添加并连接运行资源').count(), 0)
+  assert.equal(await button('添加并连接训练加速').count(), 0)
   const run = button('开始预检', form)
   await input('Batch Size').fill('0')
   assert.ok(await run.isDisabled())

@@ -1,5 +1,9 @@
 """Common per-bucket memory estimates and single-device placement, without importing torch."""
 
+from collections import Counter
+from math import prod
+
+from ..optimizer_spec import buffer_bytes, muon_blocks
 
 UPDATE_BATCH_BYTES = 8 * 2**20
 
@@ -28,7 +32,12 @@ def device_space(device, runtime):
     return free, min(free - headroom, max(0, budget - torch.cuda.memory_reserved(device)))
 
 
-def budget_updates(plan, largest):
+def muon_batch_limit(elements):
+    """MatrixMuon pages and stacks only equal shapes, never splitting a matrix."""
+    return max(1, UPDATE_BATCH_BYTES // (4 * elements))
+
+
+def budget_updates(plan, largest, kind, *, shapes=(), options=None):
     """Limit gradient and optimizer staging to one update batch.
 
     A single large tensor cannot be split across two optimizer calls. Include
@@ -37,8 +46,19 @@ def budget_updates(plan, largest):
     """
     weight = plan["trainable_bytes"]
     group = min(weight, max(UPDATE_BATCH_BYTES, largest))
-    slots = plan["optimizer_bytes"] // weight if weight else 0
-    live = plan["persistent_training_bytes"] + (1 + slots) * group
+    # A mixture of small FP32 and large U8 matrices cannot be budgeted by
+    # rounding an average number of FP32 buffers down to an integer.
+    staged = min(plan["optimizer_bytes"], buffer_bytes(kind, group // 4, options=options))
+    if kind == "muon" and shapes and (options or {}).get("muon_momentum_precision") == "int8":
+        # Different LR groups can only reduce these upper bounds. Each
+        # matrix needs its own tail scale, including in a batched update.
+        group = staged = 0
+        for shape, count in Counter(shapes).items():
+            n = prod(shape)
+            batch = min(count, muon_batch_limit(n)) if options.get("muon_batch", True) else 1
+            group = max(group, batch * 4 * n)
+            staged = max(staged, batch * (n + 4 * muon_blocks(n)))
+    live = plan["persistent_training_bytes"] + group + staged
     # Allow for stacked matrices and intermediate orthogonalization in Muon.
     backward = plan["persistent_training_bytes"] + plan["backward_workspace_bytes"]
     reserve = max(backward, live + 10 * group) + 256 * 2**20
@@ -47,9 +67,8 @@ def budget_updates(plan, largest):
 
 
 def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed, scratch,
-                  *, extra_checkpoint_after=None):
+                  *, extra_checkpoint_after=None, optimizer_bytes=None):
     """Budget per-bucket activations, caches, trainable tensors, gradients and optimizer."""
-    from collections import Counter
 
     args, runtime = cfg["training"], cfg["runtime"]
     element = 2 if args["precision"] == "bf16" else 4
@@ -90,7 +109,8 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
     # backends and temporary allocator workspaces can change the true peak.
     activations = saved - host_activations if args["gradient_checkpointing"] else 12 * sequence * depth
     weight = 4 * (trainable or 0)
-    optimizer = weight * (2 if args["optimizer"] == "adamw" else 1)
+    optimizer = (buffer_bytes(args["optimizer"], trainable or 0, options=args)
+                 if optimizer_bytes is None else optimizer_bytes)
     ema = weight if args["ema_window"] else 0
     train = 2 * weight + optimizer + (ema if args["ema_device"] == "device" else 0)
     scratch = max(512 * 2**20, 16 * sequence, scratch)
@@ -120,7 +140,7 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
                     backward_workspace_bytes=activations + max(scratch, 32 * sequence, 2 * max(layer_bytes, default=0)))
         # The model alone does not know adapter shapes. Selection refines the
         # upper bound with the actual layout before preflight or training.
-        budget_updates(plan, weight)
+        budget_updates(plan, weight, args["optimizer"], options=args)
     if limit := device_budget(runtime):
         # Preflight is CUDA-free. The live session can evict more if the actual
         # free memory is smaller, starting at the first still-resident layer.

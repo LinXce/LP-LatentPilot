@@ -142,6 +142,11 @@ class FrozenProjection(nn.Module):
         # Keep the ordinary conversion available for these unbound states.
         if try_decode := getattr(self.fp8_decoder, "try_decode", None):
             decoded = try_decode(weight, scale, dtype)
+            if self.training and (usage := getattr(self, "fp8_usage", None)):
+                if decoded is None:
+                    usage.skipped += 1
+                else:
+                    usage.used += 1
             if decoded is not None:
                 return decoded
         # FP8 cannot use mixed-dtype multiplication. Limit scratch to 16 MiB

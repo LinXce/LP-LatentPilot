@@ -7,7 +7,6 @@ from lp_trainer.data.size import SIZE_FIELDS, inactive_size
 from ..catalog import BASE, DATA_FIELDS, MODEL_PATHS
 from ..errors import require
 from ..graph import Graph
-from ..modules import MODULES
 
 _DURATION = ("training.max_steps", "training.max_epochs")
 
@@ -40,13 +39,16 @@ def active_node(graph, node):
 def _owner(graph, start, field):
     path = []
     while True:
+        if source_id := graph.module_source(start, field):
+            start = source_id
+            path.append(start)
+            continue
         for edge in graph.incoming[start]:
             source = graph.index[edge["source"]]
-            part = MODULES.get(source["kind"])
             shared = source["kind"] == "value" and (
                 field in source["params"] or (field in _DURATION and any(k in source["params"] for k in _DURATION))
             )
-            if (part and field in part.fields) or shared:
+            if shared:
                 start = source["id"]
                 path.append(start)
                 break

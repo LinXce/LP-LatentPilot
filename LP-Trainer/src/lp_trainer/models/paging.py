@@ -129,6 +129,49 @@ class _Window:
         self.producer = torch.cuda.Stream(device=device)
         self.slots = [_Slot(size, device, self.producer, dtype, staging) for _ in range(2)]
         self.current = None
+        self.prefix = 0
+        self.batch_active = False
+        self.profile = None
+        self.copies = self.requests = self.hits = self.primed = self.batches = 0
+
+    def configure(self, first, *, profile=False):
+        # Only an immutable, fully pinned host copy may outlive a microbatch.
+        # Staging slots need CPU refilling, which would stall the optimizer.
+        if self.slots[0].host is None and 0 < first < len(self.sources):
+            self.prefix = first
+        if profile:
+            from ..kernels.profile import TransferProfile
+
+            self.profile = TransferProfile()
+
+    def begin_batch(self):
+        self.batch_active = True
+        if self.profile:
+            self.profile.begin(self.batches)
+
+    def end_batch(self, more):
+        """All backward uses have been submitted. Never overwrite a live borrowed view."""
+        self.batch_active = False
+        self.batches += 1
+        if self.prefix and more and torch.cuda.current_stream(self.consumer.device) == self.consumer:
+            # Reuse the existing two slots. The producer waits for the final dX
+            # before either slot can be reused. Real requests still check layer IDs.
+            self.current = None
+            before = self.copies
+            with torch.cuda.stream(self.producer):
+                self._enqueue(0)
+                self._enqueue(1)
+            self.primed += self.copies - before
+        if self.profile:
+            self.profile.end()
+
+    def summary(self):
+        out = dict(copies=self.copies, copy_bytes=self.copies * self.slots[0].data.nbytes,
+                   layer_requests=self.requests, slot_hits=self.hits, primed=self.primed,
+                   microbatches=self.batches)
+        if self.profile:
+            out.update(self.profile.summary())
+        return out
 
     def _enqueue(self, layer):
         slot = self.slots[layer % 2]
@@ -147,8 +190,12 @@ class _Window:
                 source = slot.host
             # Do not overwrite a view still being consumed by a previous matmul.
             self.producer.wait_stream(self.consumer)
+            timing = self.profile and self.profile.start("copy", self.producer)
             slot.data.copy_(source, non_blocking=True)
+            if timing:
+                timing.record(self.producer)
             slot.ready.record(self.producer)
+            self.copies += 1
             slot.layer = layer
         return slot
 
@@ -156,12 +203,18 @@ class _Window:
         if device.type != "cuda" or torch.cuda.current_stream(device) != self.consumer:
             return weight.to(device)
         if layer != self.current:
-            direction = 1 if self.current is None or self.current < layer else -1
+            direction = 1 if self.current is None or self.current < layer or layer == 0 else -1
+            self.requests += 1
+            self.hits += self.slots[layer % 2].layer == layer
             with torch.cuda.stream(self.producer):
                 slot = self._enqueue(layer)
+                timing = self.profile and self.profile.start("wait", self.consumer)
                 self.consumer.wait_event(slot.ready)
+                if timing:
+                    timing.record(self.consumer)
                 future = layer + direction
-                if 0 <= future < len(self.sources):
+                done = self.batch_active and direction < 0 and layer == self.prefix
+                if not done and 0 <= future < len(self.sources):
                     self._enqueue(future)
             self.current = layer
         buf = self.slots[layer % 2].data
@@ -217,4 +270,4 @@ def enable_prefetch(model, count, device, emit, *, groups=None, staging=False):
         return False
     for p, weight, scale, page in bindings:
         p.weight, p.scale, p.page = weight, scale, page
-    return True
+    return window

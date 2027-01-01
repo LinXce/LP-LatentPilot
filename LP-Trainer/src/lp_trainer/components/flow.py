@@ -1,6 +1,7 @@
 """Common flow-matching fields and session methods. Static catalogs never import torch."""
 
 from ..kernels.settings import RUNTIME_FIELDS
+from ..optimizer_spec import OPTIMIZERS
 from .base import Field, Requirement, Support
 
 FAST_MODES = ("fast_bf16", "fast_int8")
@@ -27,7 +28,7 @@ def flow_fields(depth):
         "runtime.kernel_mode": Field(
             "auto",
             "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。"
-            "MOSS LoKr 在实际分解因子为 8 时尝试加速因子混合，INT8 加速还可合并残差。"
+            "MOSS LoKr 在实际分解因子为 8 或 16 时尝试加速因子混合，INT8 加速还可合并残差。"
             "INT8 加速可并行量化逐通道梯度。MOSS LoRA 和 LoKr 可按缓存预算减少前馈层重算。"
             "256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。"
             "实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，"
@@ -36,7 +37,7 @@ def flow_fields(depth):
         ),
         **RUNTIME_FIELDS,
         "runtime.low_vram": Field(
-            False, "显存优先。CUDA 上逐层换入冻结权重和文本编码器，开启激活卸载、VAE 分块，关闭额外激活缓存"
+            False, "极低显存模式。CUDA 上逐层换入冻结权重和文本编码器，开启激活卸载、VAE 分块，关闭额外激活缓存"
             "和整层预取，梯度与优化器状态暂存到内存。SVD 初始化与自动解码用 CPU。"
             "需要梯度重算，增加内存与传输开销。"
             "不降低分辨率、批量、训练层数或精度。",
@@ -54,13 +55,13 @@ def flow_fields(depth):
         "runtime.auto_offload": Field(False, "按可用显存和预留量增加 CPU 卸载层数"),
         "runtime.vram_budget_gib": Field(
             0.0, "CUDA 显存规划预算（GiB）。0 跟随实际可用量。正值限制文本层驻留、预取和可选缓存，"
-            "开启自动卸载时也用于分配训练层。显存优先和 CPU 忽略此项。不会限制进程或保证峰值。", (), 0, 128),
+            "开启自动卸载时也用于分配训练层。极低显存模式和 CPU 忽略此项。不会限制进程或保证峰值。", (), 0, 128),
         "runtime.train_reserve_gib": Field(4.5, "自动卸载时为激活、优化器和临时权重预留显存", (), 1, 128),
         "runtime.vae_tiling": Field(False, "大图分块编码与解码，降低 VAE 峰值显存"),
         "sample.steps": Field(50, "Euler 去噪步数", (), 1, 200),
         "sample.guidance": Field(3.0, "CFG 引导系数，1 关闭负向分支", (), 1, 30),
         "sample.shift": Field(5.0, "采样时间偏移", (), 0.1, 50),
-        "sample.decode_device": Field("auto", "解码设备，auto 在显存优先时使用 CPU，其余情况下显存不足时回退 CPU",
+        "sample.decode_device": Field("auto", "解码设备，auto 在极低显存模式时使用 CPU，其余情况下显存不足时回退 CPU",
                                       ("auto", "cpu", "cuda")),
     }
 
@@ -77,13 +78,13 @@ _FAST_REQUIREMENTS = tuple(
 
 def flow_support():
     return tuple(Support(
-        method, optimizers=("adamw", "lion", "muon"), storage=("native", "int8", "fp8"), objective="flow_matching", sampler="euler",
+        method, optimizers=OPTIMIZERS, storage=("native", "int8", "fp8"), objective="flow_matching", sampler="euler",
         requirements=(
             *_FAST_REQUIREMENTS,
             Requirement("runtime.low_vram", True, "runtime.device", "cuda",
-                        "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"),
+                        "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"),
             Requirement("runtime.low_vram", True, "training.gradient_checkpointing", True,
-                        "显存优先需要开启梯度重算"),
+                        "极低显存模式需要开启梯度重算"),
             Requirement("sample.decode_device", "cuda", "runtime.device", "cuda",
                         "CPU 训练需要使用 CPU 或自动解码"),
             Requirement("runtime.activation_offload", True, "training.gradient_checkpointing", True,
@@ -98,13 +99,15 @@ def flow_support():
 class FlowSession:
     """The architecture supplies its backbone, placement, encoders and preview schedule."""
 
+    keep_caption_lengths = False
+
     def warn_memory(self, free, need):
         if free is None or need <= free:
             return
         if self.run.cfg["runtime"].get("low_vram"):
-            hint = "已启用显存优先，全部冻结块均按需换入。可减小单次批量或分辨率，或将 EMA 放在 CPU。"
+            hint = "已启用极低显存模式，全部冻结块均按需换入。可减小单次批量或分辨率，或将 EMA 放在 CPU。"
         else:
-            hint = "可在运行资源中开启显存优先，或减小单次批量。"
+            hint = "可在训练加速中开启极低显存模式，或减小单次批量。"
         budgeted = self.run.resources.get("budget_device_bytes")
         limit = "规划预算或实际可用量" if budgeted else "可用量"
         self.run.emit("warning", message=f"预计训练显存需求超过{limit}。" + hint + "仍按当前配置继续。")
@@ -113,12 +116,21 @@ class FlowSession:
         runtime = self.run.cfg["runtime"]
         if self.device.type == "cuda" and runtime.get("compute_mode", "deterministic") != "deterministic":
             from ..kernels.registry import allows
+            from ..kernels.stats import Usage
             from ..models import fp8_decode, int8_kernels
 
-            fp8_decode.enable(self.model, self.device, self.run.emit)
+            if allows(self.run.cfg, "fp8_decode"):
+                usage = Usage()
+                if fp8_decode.enable(self.model, self.device, self.run.emit, usage=usage):
+                    self.fp8_usage = usage
             policy = runtime.get("kernel_mode", "auto")
-            if allows(self.run.cfg, "int8_decode"):
-                int8_kernels.enable(self.model, self.device, self.run.emit, experimental=policy == "experimental")
+            if runtime.get("compute_mode") == "fast_int8" and policy != "legacy":
+                # Turning off a vector epilogue must not disable gradient
+                # quantization or the independent rotation path (and vice versa).
+                self.rotation_plan = int8_kernels.enable(
+                    self.model, self.device, self.run.emit, experimental=policy == "experimental",
+                    vector=allows(self.run.cfg, "int8_decode"), convrot=allows(self.run.cfg, "convrot"))
+                self.decode_usage = getattr(self.rotation_plan, "decode_usage", None)
             if allows(self.run.cfg, "int8_gemm"):
                 from ..kernels import int8_gemm
 
@@ -140,7 +152,7 @@ class FlowSession:
         from ..data.batches import batch
 
         values = batch(reader, self.run.inputs, indices, self.device, generator,
-                       self.run.cfg["data"]["caption_dropout"])
+                       self.run.cfg["data"]["caption_dropout"], keep_lengths=self.keep_caption_lengths)
         return objectives.flow_loss(self.model, **values, generator=generator,
                                     settings=self.run.cfg["training"])
 

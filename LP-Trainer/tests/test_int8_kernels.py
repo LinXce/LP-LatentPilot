@@ -52,6 +52,20 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(self.events[0][0], "warning")
         self.assertNotIn("convrot_encode", self.regular)
 
+    def test_vector_and_rotation_are_independent_session_local_options(self):
+        rotation = {"convrot_impl": "butterfly", "convrot_encode": 11, "convrot_backward": 12}
+        with patch.object(int8_kernels, "_compile", side_effect=[{"decode4": 42}, rotation]) as compile_kernel:
+            first, second = self.layers
+            a = int8_kernels.enable(first, torch.device("cuda"), self.emit, convrot=False)
+            b = int8_kernels.enable(second, torch.device("cuda"), self.emit, vector=False, experimental=True)
+            self.assertEqual([call.args[1] for call in compile_kernel.call_args_list], ["vector", "butterfly"])
+            self.assertNotIn("convrot_encode", first.kernels)
+            self.assertEqual(a.status, "disabled")
+            self.assertIs(first.kernels["decode_usage"], a.decode_usage)
+            self.assertEqual(b.impl, "butterfly")
+            self.assertNotIn("decode4", second.kernels)
+            self.assertNotIn("decode_usage", self.regular)
+
     def test_gradient_compiler_is_optional_and_does_not_replace_the_original_quantizer(self):
         layer = FrozenProjection(torch.ones(3072, 8, dtype=torch.int8), scale=torch.ones(3072))
         layer.kernels = self.regular
@@ -69,13 +83,32 @@ class DispatchTests(unittest.TestCase):
             int8_kernels.enable(self.layers, torch.device("cuda"), self.emit)
             compiler.assert_called_once_with(torch.device("cuda"), "vector")
         self.assertNotIn("convrot_encode", self.layers[0].kernels)
+        self.assertEqual(self.events[-1][1]["convrot_status"], "unrotated")
+
+    def test_activation_counts_actual_calls_only_once_across_qkv(self):
+        pair = (torch.empty(2, 3072, dtype=torch.int8), torch.ones(2, 1))
+        x = torch.ones(2, 3072, dtype=torch.bfloat16)
+        with patch.object(int8_kernels, "_compile", side_effect=[
+                {"decode4": 42}, {"convrot_impl": "butterfly", "convrot_encode": 1}]):
+            report = int8_kernels.enable(self.layers, torch.device("cuda"), self.emit, experimental=True)
+        self.assertEqual(report.summary()["calls"], 0)
+        with patch.object(cuda_ops.int8_ops, "encode", return_value=pair) as encode, cuda_ops.share_input(x):
+            for layer in self.layers:
+                self.assertIs(cuda_ops._activation(x, layer, layer.scale), pair)
+            encode.assert_called_once()
+        cuda_ops._activation(x, self.layers[0], self.layers[0].scale)
+        self.assertEqual(report.summary()["used"], 1)
+        self.assertEqual(report.summary()["calls"], 2)
+        self.assertEqual(report.summary()["fallbacks"], {"layout": 1})
+        self.assertEqual(report.summary()["inverse"], {})
 
     def test_partial_compile_preserves_other_session_and_shared_input(self):
         with patch.object(int8_kernels, "_compile", side_effect=[{"decode4": 123}, RuntimeError("no JIT")]):
             self.enable()
         self.assertEqual([k for k, _ in self.events], ["warning", "int8_kernels"])
         self.assertEqual(self.events[-1][1], {"vector_decode": True, "vector_gradient": False,
-                                               "convrot_projections": 0, "convrot_impl": None})
+                                               "convrot_projections": 0, "convrot_impl": None,
+                                               "convrot_status": "compiler"})
         self.assertIs(self.layers[0].kernels, self.layers[1].kernels)
         self.assertNotIn("decode4", self.regular)
         self.assertEqual(self.layers[0].kernels["decode4"], 123)

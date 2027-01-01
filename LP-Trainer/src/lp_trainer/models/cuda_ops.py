@@ -84,6 +84,12 @@ def can_gate(x):
     return _bf16_cuda(x) and x.ndim > 0 and x.is_contiguous() and x.size(-1) == 16384
 
 
+def gate_gradient(x, grad, kernel):
+    result = torch.empty_like(x)
+    _launch(kernel, grad.numel(), x, grad.contiguous(), result)
+    return result
+
+
 class PackedGate(torch.autograd.Function):
     @staticmethod
     def forward(ctx, x, kernels):
@@ -99,17 +105,19 @@ class PackedGate(torch.autograd.Function):
     @once_differentiable
     def backward(ctx, grad):
         x, = ctx.saved_tensors
-        result = torch.empty_like(x)
-        _launch(ctx.kernel, grad.numel(), x, grad.contiguous(), result)
-        return result, None
+        return gate_gradient(x, grad, ctx.kernel), None
 
 
-def _encode(x, scale, backward, kernels, rotation=0):
+def _encode(x, scale, backward, kernels, rotation=0, report=None):
     if rotation:
         if rotation == 256:
             pair = int8_ops.encode(x, kernels)
             if pair is not None:
+                if report:
+                    report.used += 1
                 return pair
+        if report:
+            report.miss(rotation, x.size(-1))
         x = int8_ops.rotate_groups(x, rotation)
     rows = x.reshape(-1, x.size(-1)).contiguous()
     n, width = rows.shape
@@ -163,21 +171,25 @@ def _backward_weight(weight, kernels):
 class _EncodedInput:
     """Only the current projection group owns these two scratch tensors."""
 
-    def __init__(self, tensor):
+    def __init__(self, tensor, seed, grouped):
         self.input = tensor
+        self.grouped = grouped
         self.key = self.pair = None
+        if seed is not None:
+            rotation, table, self.pair = seed
+            self.key = (tensor._version, rotation, table)
 
 
 _active = ContextVar("lp_projection_input", default=None)
 
 
 @contextmanager
-def share_input(x):
-    """Reuse only the frozen forward activation. Adapters still see the original x."""
+def share_input(x, seed=None, *, grouped=True):
+    """One activation per input and basis. Only opt-in LoRA reductions read its codes."""
     if not torch.is_grad_enabled() or x.is_inference():
         yield
         return
-    token = _active.set(_EncodedInput(x))
+    token = _active.set(_EncodedInput(x, seed, grouped))
     try:
         yield
     finally:
@@ -186,7 +198,12 @@ def share_input(x):
 
 def shared(x):
     current = _active.get()
-    return current is not None and current.input is x
+    return current is not None and current.input is x and current.grouped
+
+
+def _encode_input(x, module, scale):
+    report = getattr(module, "rotation_plan", None) if module.rotation else None
+    return _encode(x, scale, False, module.kernels, module.rotation, report)
 
 
 def _activation(x, module, scale):
@@ -194,15 +211,15 @@ def _activation(x, module, scale):
     # width or weight scales. Never share dY, which depends on both.
     current = _active.get()
     if current is None or current.input is not x:
-        return _encode(x, scale, False, module.kernels, module.rotation)
+        return _encode_input(x, module, scale)
     key = (x._version, module.rotation, id(module.kernels))
     if current.key != key:
-        current.pair = _encode(x, scale, False, module.kernels, module.rotation)
+        current.pair = _encode_input(x, module, scale)
         current.key = key
     return current.pair
 
 
-def int8_operands(x, module, backward):
+def int8_operands(x, module, backward, *, activation=None):
     """Forward uses X @ W.T. Backward uses (dY * weight_scale) @ W_codes."""
     if (module.scale is None or module.weight.ndim != 2 or not x.ndim or not x.numel()
             or any(n % 8 or not 0 < n <= 65536 for n in module.weight.shape)):
@@ -213,7 +230,8 @@ def int8_operands(x, module, backward):
     if (x.dtype != torch.bfloat16 or x.size(-1) != expected or weight.dtype != torch.int8
             or scale.dtype != torch.float32 or scale.shape not in ((1, 1), (weight.size(0), 1))):
         raise UserError("INT8 加速的输入、权重或缩放形状不匹配")
-    codes, steps = (_encode(x, scale, True, module.kernels) if backward else _activation(x, module, scale))
+    codes, steps = (_encode(x, scale, True, module.kernels) if backward else
+                    activation if activation is not None else _activation(x, module, scale))
     # Column-major RHS is much faster on CUDA. Transpose just this projection,
     # never retain a full second copy of the backbone, including when offloaded.
     rhs = _backward_weight(weight, module.kernels) if backward else weight.contiguous().T
@@ -239,7 +257,7 @@ def int8_tile_rows(width):
     return max(64, (2**22 // width) // 64 * 64)
 
 
-def _tiled_result(codes, rhs, steps, scale, backward, kernels, rotation):
+def _tiled_result(codes, rhs, steps, scale, backward, kernels, rotation, report=None):
     """Limit INT32 storage to 16 MiB. Always reduce over the full input width.
 
     Decode directly to disjoint views of a single output, including inverse
@@ -250,6 +268,7 @@ def _tiled_result(codes, rhs, steps, scale, backward, kernels, rotation):
     tile = int8_tile_rows(width)
     out = torch.empty((rows, width), device=codes.device, dtype=torch.bfloat16)
     inverse = int8_ops.has_inverse(kernels, width, rotation)
+    fused = inverse
     for start in range(0, rows, tile):
         r = slice(start, start + tile)
         accum = int8_mm(codes[r], rhs)
@@ -258,36 +277,53 @@ def _tiled_result(codes, rhs, steps, scale, backward, kernels, rotation):
                            rotation if inverse else 0, out=target) is None:
             decoded = _decode(accum, steps[r], scale, backward, kernels)
             if inverse:
+                fused = False
                 decoded = int8_ops.rotate_groups(decoded, rotation)
             target.copy_(decoded)
             del decoded
         del accum
+    if report:
+        report.inverse["decode" if fused else "native"] += 1
     if rotation and not inverse:
         matrix = int8_ops.rotation_matrix(rotation, out.device, out.dtype)
         return (out.reshape(-1, rotation) @ matrix.T).reshape_as(out)
     return out
 
 
-def int8_product(x, module, backward, *, parts=None):
+def int8_product(x, module, backward, *, parts=None, lora=None):
+    rotation = module.rotation if backward else 0
+    report = getattr(module, "rotation_plan", None) if rotation else None
     if backward and parts is None and (fp4 := getattr(module, "nvfp4_plan", None)) is not None:
-        out = fp4.input_gradient(x, module)
+        out = fp4.input_gradient(x, module, lora=lora)
         if out is not None:
+            if report:
+                report.inverse["nvfp4"] += 1
             return out
+    out = _int8_result(x, module, backward, parts, rotation, report)
+    if lora is not None:
+        # A short sequence or rejected FP4 layout still owns this gradient edge.
+        module.lora_grad.add_input(out, lora)
+    return out
+
+
+def _int8_result(x, module, backward, parts, rotation, report):
     codes, rhs, steps, scale = parts if parts is not None else int8_operands(x, module, backward)
     if module.training and (plan := getattr(module, "gemm_plan", None)) is not None:
         out = plan.project((codes, rhs, steps, scale), module, backward)
         if out is not None:
+            if report:
+                report.inverse["int8_gemm"] += 1
             return out.view(*x.shape[:-1], -1)
     if (getattr(module, "low_vram", False) and codes.is_cuda
             and codes.size(0) * rhs.size(1) > 2**22):
-        result = _tiled_result(codes, rhs, steps, scale, backward, module.kernels,
-                               module.rotation if backward else 0)
+        result = _tiled_result(codes, rhs, steps, scale, backward, module.kernels, rotation, report)
         return result.view(*x.shape[:-1], -1)
     accum = int8_mm(codes, rhs)
     del codes, rhs
-    rotation = module.rotation if backward else 0
     result = (int8_ops.decode(accum, steps, scale, True, module.kernels, rotation)
               if rotation else None)
+    if report:
+        report.inverse["decode" if result is not None else "native"] += 1
     if result is None:
         result = _decode(accum, steps, scale, backward, module.kernels)
         if rotation:

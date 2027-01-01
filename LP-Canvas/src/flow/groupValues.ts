@@ -17,7 +17,11 @@ export function inherited(w: Workflow, n: Block, key: string, snapshot: Snapshot
   const parents = rates
     ? (targets.get(n.id) ?? []).map((task) => {
         const optimizer = byId.get(incoming.get(task.id)?.find((e) => e.port === 'optimizer')?.source ?? '')
-        return (optimizer && effective(w, optimizer)[key]) ?? inheritedDefault(w, task, key, snapshot)
+        const values = optimizer && effective(w, optimizer)
+        return (
+          values?.[key] ??
+          (values?.['training.optimizer'] === 'prodigy' ? 1 : inheritedDefault(w, task, key, snapshot))
+        )
       })
     : (outgoing.get(n.id) ?? [])
         .filter((e) => e.port === 'group')

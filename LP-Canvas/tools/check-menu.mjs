@@ -283,7 +283,7 @@ await withPage(async (page, server) => {
   assert.deepEqual(await titles(), ['MOSS-Image Base · 常规训练'])
   assert.match(
     await page.locator('.workflow-picker .template-hint').innerText(),
-    /运行资源.*显存档位.*16 GB/,
+    /训练加速.*显存档位.*16 GB/,
   )
   await filter.fill('Krea 2 4GB')
   assert.deepEqual(await titles(), ['Krea 2 RAW · 快速试训'])

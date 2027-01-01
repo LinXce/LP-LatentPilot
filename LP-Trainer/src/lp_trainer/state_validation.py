@@ -7,6 +7,7 @@ import re
 from safetensors import SafetensorError, safe_open
 
 from .files import UserError, validate_name
+from .optimizer_spec import muon_precisions, prodigy_progress, slot_layout
 
 
 def validate_cursor(state):
@@ -62,7 +63,8 @@ def _shapes(path, expected, dtype="F32", step=None):
             for key in tensors.keys():
                 info = tensors.get_slice(key)
                 shape = tuple(info.get_shape())
-                if info.get_dtype() != dtype or any(n <= 0 for n in shape):
+                precision = dtype[key] if isinstance(dtype, dict) else dtype
+                if info.get_dtype() != precision or any(n <= 0 for n in shape):
                     raise UserError(f"保存点张量形状或精度无效 {path.name} {key}")
                 if (step is not None and key.endswith(".step")
                         and (shape or tensors.get_tensor(key).item() != step)):
@@ -73,13 +75,22 @@ def _shapes(path, expected, dtype="F32", step=None):
         raise UserError(f"保存点张量文件损坏 {path.name}") from exc
 
 
-def validate_payloads(directory, names, slots, state):
+def validate_payloads(directory, names, kind, state):
     """Read all tensor headers, plus only the scalar optimizer counters."""
     validate_cursor(state)
     params = _shapes(directory / names[1], state["params"])
-    expected = {f"{key}.{slot}": () if slot == "step" else shape
-                for key, shape in params.items() for slot in slots}
-    if _shapes(directory / names[2], expected, step=state["step"]) != expected:
+    if kind == "prodigy":
+        prodigy_progress(state)
+    if kind == "muon":
+        modes = muon_precisions(state["optimizer"])
+        if any(muon_precisions(entry) != modes for entry in state.get("optimizer_groups", ())):
+            raise UserError("保存点 Muon 精度与优化器分组不一致")
+    expected, dtypes = {}, {}
+    for key, shape in params.items():
+        for slot, (dtype, size) in slot_layout(kind, shape, state["optimizer"]).items():
+            name = f"{key}.{slot}"
+            expected[name], dtypes[name] = size, dtype
+    if _shapes(directory / names[2], expected, dtypes, step=state["step"]) != expected:
         raise UserError("保存点优化器张量形状与训练参数不符")
     if len(names) > 4 and _shapes(directory / names[4], params) != params:
         raise UserError("保存点 EMA 张量形状与训练参数不符")

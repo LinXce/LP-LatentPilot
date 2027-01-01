@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import catalog from '../src/catalog.json' with { type: 'json' }
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { withPage } from './with-engine.mjs'
@@ -35,7 +36,11 @@ await withPage(async (page, server) => {
     await page.locator('.workflow-picker .more-examples').click()
     await page.locator('.file-menu').getByRole('button', { name, exact: true }).click()
   }
-  assert.equal(await page.locator('.library .entry').count(), 52)
+  const library = page.locator('.library .entry')
+  assert.deepEqual(
+    (await library.evaluateAll((items) => items.map((item) => item.dataset.kind))).sort(),
+    Object.keys(catalog.capabilities.nodes).sort(),
+  )
   await click('设置')
   await click('深色主题')
   await page.reload()
@@ -107,6 +112,8 @@ await withPage(async (page, server) => {
     ['字幕处理', ['caption']],
     ['数据集处理', ['dataset']],
     ['MP', ['dataset', 'buckets']],
+    ['LoRA 前向与反向', ['lora_kernel']],
+    ['归一化与位置编码', ['norm_kernel']],
   ]) {
     await query.fill(term)
     assert.deepEqual(

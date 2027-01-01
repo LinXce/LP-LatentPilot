@@ -139,6 +139,34 @@ await withPage(async (page, server) => {
       const inspect = () => page.locator('.field[id^=field-]').evaluateAll(readFields)
       const lines = await inspect()
       if (lines.length) reference.set(kind, lines.slice())
+      if (kind === 'optimizer') {
+        const select = page.locator('.inspector [id="in-training.optimizer"]')
+        const precision = ['training.muon_momentum_precision', 'training.muon_orthogonalization_precision']
+        if (scoped.fields['training.optimizer'].default !== 'muon') {
+          assert.ok(!lines.some((l) => precision.includes(l.key)))
+          await select.selectOption('muon')
+          const options = (await inspect()).filter((l) => precision.includes(l.key))
+          assert.equal(options.length, precision.length)
+          lines.push(...options)
+          await page.keyboard.press('Control+z')
+          assert.deepEqual(await inspect(), reference.get(kind))
+        }
+        for (const name of ['adafactor', 'prodigy']) {
+          const prefix = 'training.' + name + '_'
+          assert.ok(!lines.some((l) => l.key.startsWith(prefix)))
+          await select.selectOption(name)
+          const other = await inspect()
+          lines.push(...other.filter((l) => l.key.startsWith(prefix)))
+          if (name === 'prodigy') {
+            const rate = other.find((l) => l.key === 'training.learning_rate')
+            assert.equal(rate.name, '学习率倍率')
+            assert.equal(rate.value, '1')
+            assert.match(rate.detail, /默认值 1/)
+          }
+          await page.keyboard.press('Control+z')
+          assert.deepEqual(await inspect(), reference.get(kind))
+        }
+      }
       if (kind === 'train') {
         const mode = page.locator('.inspector .duration-mode')
         assert.equal(

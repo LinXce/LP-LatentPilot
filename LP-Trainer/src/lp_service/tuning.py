@@ -13,6 +13,7 @@ from lp_trainer.files import fingerprint, plain_path
 from lp_trainer.identity import measured_inputs
 from lp_trainer.tuning import FIELDS, candidates
 
+from . import acceleration_history
 from .compiler import compile_branch
 from .errors import Problem, require
 from .forecasts import measured_key
@@ -35,7 +36,7 @@ def _compile(roots, body):
         raise
     except (TypeError, ValueError, KeyError, RecursionError, IndexError, OverflowError) as exc:
         raise Problem(f"测速工作流无效 {exc}") from exc
-    require(branch.branch.groups["runtime"], "请先为训练任务连接运行资源")
+    require(branch.branch.groups["runtime"], "请先为训练任务连接训练加速")
     require(not branch.cfg["resume"]["state"], "完整续训需沿用原设置，请先断开续训保存点")
     return branch
 
@@ -70,11 +71,13 @@ class Tuner:
                     "仅启用融合算子的 MOSS INT8 加速可额外对比 NVFP4 反向")
             require(not body.get("optimize") or (cfg["runtime"]["device"] == "cuda"
                     and cfg["runtime"]["compute_mode"] != "deterministic" and not cfg["runtime"]["low_vram"]),
-                    "自动调优需要 CUDA 加速训练并关闭显存优先")
+                    "自动调优需要 CUDA 加速训练并关闭极低显存模式")
             self.stopped = False
             self.touched = time.monotonic()
             self.config = cfg
             self.view = {"id": uuid.uuid4().hex, "phase": "starting", "target": body["target"]}
+            if branch.acceleration:
+                self.view["acceleration"] = branch.acceleration
             known = [] if body.get("refresh") else [k for k, report in self.reports.items()
                                                       if time.time() - report["measured_at"] < 86400]
             data = {"config": cfg, "known": known, "multi_bucket": body.get("multi_bucket", False),
@@ -85,7 +88,8 @@ class Tuner:
 
     def _update(self, **values):
         with self.lock:
-            self.view = {"id": self.view["id"], "target": self.view["target"], **values}
+            self.view = {**{k: self.view[k] for k in ("id", "target", "acceleration") if k in self.view},
+                         **values}
 
     def _canceled(self):
         with self.lock:
@@ -118,6 +122,7 @@ class Tuner:
                 return item[1]
 
     def _remember(self, config, result):
+        acceleration_history.remember(self.roots.home, config, result)
         for row in result["results"]:
             if row.get("inactive") or row.get("error") or not row.get("it_per_sec"):
                 continue
@@ -143,7 +148,10 @@ class Tuner:
             result = {"phase": "failed", "error": "测速失败，请查看本机服务日志"}
         with self.lock:
             if result.get("phase") == "complete" and not self.stopped:
-                self._remember(data["config"], result)
+                try:
+                    self._remember(data["config"], result)
+                except (KeyError, TypeError, ValueError, OSError, RecursionError):
+                    logging.exception("本次测速已完成，但无法更新本机记录")
             self._update(**({"phase": "canceled"} if self.stopped else result))
 
     def get(self, key, stop=False):
@@ -179,6 +187,12 @@ class Tuner:
 
 
 def register(app, tuner):
+    @app.post("/api/v1/tuning/plan")
+    def plan(body: dict):
+        # Static preview only. No training, weight hashing or directory scan.
+        branch = _compile(tuner.roots, body)
+        return {"acceleration": branch.acceleration}
+
     @app.post("/api/v1/tuning", status_code=202)
     def start(body: dict):
         return tuner.start(body)

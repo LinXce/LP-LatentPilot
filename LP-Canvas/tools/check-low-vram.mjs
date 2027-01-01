@@ -35,7 +35,7 @@ await withPage(async (page, server) => {
   // The six-node starter deliberately keeps optional settings off the canvas.
   await button('展开训练面板').click()
   const starter = page.locator('.training-panel')
-  await button('添加运行资源', starter).click()
+  await button('添加训练加速', starter).click()
   await starter.getByLabel('搜索训练参数').fill('显存档位')
   const added = starter.locator('.vram-select')
   assert.equal(await added.inputValue(), 'auto')
@@ -201,7 +201,7 @@ await withPage(async (page, server) => {
     const search = dialog.getByLabel('搜索工作流模板')
     const title = ultra ? 'MOSS · 512 试训' : 'MOSS-Image Base · 常规训练'
     await search.fill(ultra ? '极限样例' : 'MOSS · 低显存')
-    if (!ultra) assert.match(await dialog.locator('.template-hint').innerText(), /显存优先/)
+    if (!ultra) assert.match(await dialog.locator('.template-hint').innerText(), /极低显存模式/)
     await page.screenshot({ path: 'local/' + tag + '-vram-picker.png' })
     assert.equal(await dialog.locator('.template-choices button').count(), 1)
     assert.equal(await dialog.locator('.template-choices button').getAttribute('aria-label'), title)
@@ -296,7 +296,7 @@ await withPage(async (page, server) => {
     const check = page.locator('dialog.check')
     await check.locator('.check-tag.ready,.check-tag.failed').waitFor({ timeout: 30000 })
     assert.equal(await check.locator('.check-tag.failed').count(), 0, await check.innerText())
-    assert.match(await check.locator('.submit-summary').innerText(), /显存优先/)
+    assert.match(await check.locator('.submit-summary').innerText(), /极低显存模式/)
     assert.equal((await check.locator('.submit-summary').innerText()).includes('CPU 编码图像'), ultra)
     await page.screenshot({ path: 'local/' + tag + '-vram-check.png' })
     await check.locator('.memory-estimate summary').click()
@@ -322,7 +322,7 @@ await withPage(async (page, server) => {
       await filter.fill(key)
       const row = check.locator('.source-row').filter({ hasText: key })
       assert.equal(await row.locator('span').nth(1).innerText(), value, key)
-      assert.equal(await row.locator('button').innerText(), '显存优先')
+      assert.equal(await row.locator('button').innerText(), '极低显存模式')
     }
     await button('原生 TOML', check).click()
     const native = await check.locator('pre').innerText()

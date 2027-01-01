@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Protocol
 
+from ..optimizer_spec import OPTIMIZERS
+
 LR_SCHEDULES = ("constant", "linear", "cosine", "cosine_restarts", "polynomial")
 
 
@@ -21,9 +23,9 @@ class Field:
 
 
 def optimizer_field(default: str) -> Field:
-    return Field(default, "AdamW 使用两组矩估计，Lion 仅保留一组动量。"
-                 "Muon 对二维矩阵做正交化更新，可批量处理同形矩阵",
-                 ("adamw", "lion", "muon"))
+    return Field(default, "AdamW 使用两组矩估计，Lion 仅保留一组动量。两者的 8bit 版从每个张量 4096 个元素起压缩。"
+                 "Muon 可独立选择动量存储精度与正交化计算精度。Adafactor 按行列分解二阶矩。Prodigy 自适应估计步长，"
+                 "学习率为倍率，建议从 1 开始。", OPTIMIZERS)
 
 
 @dataclass(frozen=True)
@@ -155,6 +157,10 @@ class BaseModel(ABC):
         """Family-specific fields and overrides of training defaults."""
         return {}
 
+    def adapter_runtime_fields(self, adapter: str) -> dict[str, Field]:
+        """Execution options supported only by this model and adapter together."""
+        return {}
+
     def validate_config(self, cfg: dict, explicit: set[str]) -> None:
         """Validate family-specific options before resolving or downloading assets."""
         return None
@@ -175,7 +181,7 @@ class BaseModel(ABC):
     def targets(self, cfg: dict, parts: dict, options: dict) -> dict[str, tuple[int, int]]:
         """Return ordered adapter paths and their (input, output) sizes without torch."""
 
-    def estimate(self, cfg, parts, samples, trainable, tokens):
+    def estimate(self, cfg, parts, samples, trainable, tokens, *, optimizer_bytes=None):
         """Optional torch-free resource estimates, refined after text encoding."""
         return {"trainable": trainable}
 

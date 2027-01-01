@@ -75,7 +75,7 @@ test('CPU, low-memory mode and incomplete capabilities never partially apply a p
   assert.equal(select(cpu, 'g8').nodes, cpu.nodes)
   const parked = reload(w)
   Object.assign(rt(parked), updateMode(rt(parked).params, undefined, 'runtime.low_vram', true))
-  assert.match(info(parked).blocked, /显存优先/)
+  assert.match(info(parked).blocked, /极低显存模式/)
   assert.equal(select(parked, 'g4').nodes, parked.nodes)
   Object.assign(rt(parked), updateMode(rt(parked).params, rt(parked).inactive, 'runtime.low_vram', false))
   assert.equal(info(parked).choice, 'g16')

@@ -9,8 +9,10 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+from lp_trainer.checkpoint import state_header
 from lp_trainer.cli import main
 from lp_trainer.files import UserError, fingerprint, plain_path, read_json
+from lp_trainer.optimizer_spec import slot_layout
 from lp_trainer.runtime import offline
 
 
@@ -23,6 +25,19 @@ def digest(values):
         stream.update(f"{key} {value.dtype} {tuple(value.shape)} ".encode())
         stream.update(value.reshape(-1).view(torch.uint8).cpu().numpy())
     return stream.hexdigest()
+
+
+def optimizer_digest(optimizer, params, kind):
+    import torch
+
+    def slots():
+        for name, p in params.items():
+            for key in sorted(slot_layout(kind, p.shape, optimizer.param_groups[0])):
+                value = optimizer.state[p][key]
+                yield f"{name}/{key}", torch.as_tensor(value) if isinstance(value, int) else value
+
+    summary = digest(slots())
+    return fingerprint([summary, optimizer.progress]) if kind == "prodigy" else summary
 
 
 def rng(generator, device):
@@ -45,16 +60,21 @@ def instrument(args):
         raise UserError("请将验证日志写到任务目录外的新文件")
     original = core.update
 
-    def update(session, params, optimizer, settings, reader, group, device, generator):
+    # Count completed training updates. Muon has no per-tensor step and
+    # Prodigy may skip its internal estimator at the end of a decay curve.
+    source = binding["config"]["resume"]["state"]
+    step = state_header(Path(source))["step"] if source else 0
+
+    def update(session, params, optimizer, settings, reader, group, device, generator, **kwargs):
+        nonlocal step
         before = rng(generator, device)
-        result = original(session, params, optimizer, settings, reader, group, device, generator)
-        step = int(optimizer.state[next(iter(params.values()))]["step"].item())
-        slots = ((f"{name}/{slot}", t) for name, p in params.items()
-                 for slot, t in sorted(optimizer.state[p].items()))
+        result = original(session, params, optimizer, settings, reader, group, device, generator, **kwargs)
+        step += 1
         entry = {"step": step, "batches": [list(ids) for ids in group],
                  "lr": optimizer.param_groups[0]["lr"], "loss": result[0], "grad_norm": result[1],
                  "rng_in": before, "rng_out": rng(generator, device),
-                 "parameters": digest(params.items()), "optimizer": digest(slots)}
+                 "parameters": digest(params.items()),
+                 "optimizer": optimizer_digest(optimizer, params, settings["optimizer"])}
         log.write(json.dumps(entry, allow_nan=False, separators=(",", ":")) + "\n")
         log.flush()
         if args.stop_after and step == args.stop_after:

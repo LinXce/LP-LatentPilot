@@ -69,7 +69,7 @@ const hz = (v: number) => Number(v.toPrecision(4)).toString()
       <div v-if="cost.fastest && cost.slowest && cost.slowest - cost.fastest >= 2">
         按历史快慢范围约 {{ readable(cost.fastest) }} 至 {{ readable(cost.slowest) }}。
       </div>
-      <div v-if="!value.rate">可先在运行资源中执行「本机测速」再预检，也可输入参考速度。</div>
+      <div v-if="!value.rate">可先在训练加速中执行「本机测速」再预检，也可输入参考速度。</div>
       <label>
         参考速度
         <input

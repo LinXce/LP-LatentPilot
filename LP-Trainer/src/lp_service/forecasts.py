@@ -115,11 +115,21 @@ def output_space(cfg, estimate, counts):
 def profile(cfg):
     """Ignore output names, target length, sampling and optimizer scalar hyperparameters."""
     runtime = {k: v for k, v in cfg["runtime"].items() if k not in ("cache_dir", "kernel_profile")}
+    for key in ("lokr_mix", "lokr_projection", "norm_rope", "int8_decode", "fp8_decode", "convrot"):
+        if runtime.get(key) == "auto":
+            del runtime[key]
     args, data = cfg["training"], cfg["data"]
     batch = {k: args.get(k) for k in (
         "batch_size", "gradient_accumulation_steps", "max_batch_tokens", "token_bucketing",
         "dynamic_batch_size", "drop_last", "precision", "adapter_precision", "gradient_checkpointing",
         "optimizer", "muon_update", "muon_batch", "ema_device")}
+    # Preserve historical speed matches for the original FP32/BF16 combination.
+    if args.get("optimizer") == "muon":
+        from lp_trainer.optimizer_spec import MUON_DEFAULTS
+
+        batch.update({k: args[k] for k, v in MUON_DEFAULTS.items() if args.get(k, v) != v})
+    elif args.get("optimizer") == "adamw" and args.get("adamw_update", "auto") != "auto":
+        batch["adamw_update"] = args["adamw_update"]
     batch["ema"] = bool(args.get("ema_window"))
     method = cfg["components"]["adapter"]
     sizes = {k: data.get(k) for k in ("resolution", "megapixels", "buckets", "max_tokens")}
@@ -127,7 +137,15 @@ def profile(cfg):
 
 
 def measured_key(cfg):
-    return fingerprint([profile(cfg), cfg["data"], cfg["model"]])
+    # Automatic operator selection needs stricter equivalence than an ETA.
+    # Do not reuse timings across different update costs or sampled batches.
+    args = cfg["training"]
+    work = {key: args.get(key) for key in (
+        "seed", "max_grad_norm", "gradient_every", "gradient_top_k", "timestep", "loss", "weighting",
+    )}
+    if args.get("optimizer") == "muon":
+        work.update(ns_steps=args.get("ns_steps"), nesterov=args.get("nesterov"))
+    return fingerprint([profile(cfg), cfg["data"], cfg["model"], work])
 
 
 def _positive(x):

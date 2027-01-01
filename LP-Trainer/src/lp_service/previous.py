@@ -12,6 +12,8 @@ _SECTIONS = {
                  "min_lr_ratio lr_cycles lr_power weight_decay max_grad_norm precision adapter_precision "
                  "gradient_checkpointing max_batch_tokens token_bucketing dynamic_batch_size drop_last "
                  "seed beta1 beta2 eps momentum nesterov ns_steps adjust_lr_fn muon_batch muon_update "
+                 "muon_momentum_precision muon_orthogonalization_precision adamw_update "
+                 "adafactor_clip_threshold prodigy_d_coef prodigy_safeguard_warmup prodigy_bias_correction "
                  "timestep time_shift sigma_mu sigma_std sigma_cutoff uniform_mix full_noise_prob weighting "
                  "loss huber_delta gradient_every gradient_top_k "
                  "ema_window ema_device save_every save_every_epochs checkpoint_every checkpoint_every_epochs "
@@ -24,6 +26,8 @@ _SECTIONS = {
     "runtime": ("compute_mode base_storage kernel_mode weight_prefetch prefetch_batches low_vram auto_offload "
                 "offload_blocks activation_offload activation_cache_mib adaptive_cache vram_budget_gib "
                 "train_reserve_gib attention_backend int8_gemm nvfp4_backward lora_forward lora_backward "
+                "lora_down lora_int8_projections moss_input_fusion lokr_mix lokr_projection "
+                "norm_rope int8_decode convrot fp8_decode "
                 "ffn_chunk_rows ffn_gate_cache vae_tiling vae_batch_size text_encoder_batch_size "
                 "ram_cache_mib text_reserve_gib vae_encode_cpu kernel_profile"),
     "output": "precision export_ema",

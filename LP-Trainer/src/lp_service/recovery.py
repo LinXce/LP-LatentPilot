@@ -22,7 +22,7 @@ _CASES = (
     ("host", r"defaultcpuallocator|paging file|页面文件|主内存|内存分配失败|cannot allocate memory",
      "系统内存可能不足", "检查可用内存和分页文件，减少内存缓存、预取及编码批量。显存卸载也要占用系统内存。"),
     ("vram", r"cuda.*alloc.*fail|\boom\b|out of memory|显存不足|显存溢出|显存不够|可用显存.*不足",
-     "可能超出显存预算", "先关闭占用同一显卡的程序。若仍不足，可开启显存优先或减小批量。采样阶段出错时，优先降低采样尺寸。"),
+     "可能超出显存预算", "先关闭占用同一显卡的程序。若仍不足，可开启极低显存模式或减小批量。采样阶段出错时，优先降低采样尺寸。"),
     ("state", r"保存点|检查点|resume\.state|完整恢复|完整续训|数据游标",
      "续训条件或检查点需要核对", "核对底模、数据、精度、原训练目标和优化器。文件不完整时，在产物中选择更早的可用检查点，或用导出权重重新开始。"),
     ("cache", r"缓存|cache[-_/ ](?:text|latent)|encoding cache",
@@ -54,7 +54,7 @@ def _change(kind, cfg, roots):
     runtime = cfg.get("runtime", {})
     if kind == "vram" and runtime.get("device") == "cuda" and not runtime.get("low_vram"):
         return {"key": "runtime.low_vram", "value": True, "restart": True,
-                "label": "开启显存优先，保留原批量和学习率。引擎将接管显存卸载与 VAE 分块。"}
+                "label": "开启极低显存模式，保留原批量和学习率。引擎将接管显存卸载与 VAE 分块。"}
     if kind == "nonfinite":
         lr = cfg.get("training", {}).get("learning_rate")
         if type(lr) in (float, int) and lr >= 2e-12:

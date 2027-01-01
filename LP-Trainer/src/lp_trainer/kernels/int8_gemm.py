@@ -5,11 +5,12 @@ import torch
 
 from ..models import convrot_mma, int8_ops
 from ..models.nvrtc import compile_kernel
+from . import gemm_order
 from .validation import Dispatch
 
 
-@lru_cache(maxsize=16)
-def _compile(device, kind):
+@lru_cache(maxsize=32)
+def _compile(device, kind, grouped=False):
     from .gemm_source import SOURCE
 
     with torch.cuda.device(device):
@@ -18,10 +19,10 @@ def _compile(device, kind):
         narrow = isinstance(kind, tuple)
         rank = kind[0] if narrow else (0 if kind == "lokr" else kind)
         header = f"#define RANK {rank}\n#define LOKR {int(kind == 'lokr')}\n#define LP_LORA_K8 {int(narrow)}\n"
-        return compile_kernel(header + SOURCE, "lp_int8_gemm")
+        return compile_kernel(header + f"#define LP_GROUPED {int(grouped)}\n" + SOURCE, "lp_int8_gemm")
 
 
-def _launch(kernel, codes, rhs, steps, scale, out, backward, low=None, up=None, alpha=1., *, lokr=False):
+def _launch(kernel, codes, rhs, steps, scale, out, backward, low=None, up=None, alpha=1., *, lokr=False, group=0):
     rows, cols = out.shape
     args = [codes, rhs, steps, scale, out, rows, cols, codes.size(1) // 16,
             0 if backward else scale.numel()]
@@ -29,7 +30,9 @@ def _launch(kernel, codes, rhs, steps, scale, out, backward, low=None, up=None, 
         args.append(float(alpha))
     elif up is not None:
         args.extend((low, up, float(alpha)))
-    kernel(grid=(cols // 128, (rows + 127) // 128, 1), block=(128, 1, 1), args=args)
+    tiles = (rows + 127) // 128
+    grid = (group, cols // 128, (tiles + group - 1) // group) if group else (cols // 128, tiles, 1)
+    kernel(grid=grid, block=(128, 1, 1), args=args)
 
 
 def _valid(codes, rhs, steps, scale, backward, rank):
@@ -56,11 +59,15 @@ def _auto(rows, inner, cols, rank, low_vram):
             (inner <= 4096 or (low_vram and inner <= 8192 and rank <= 32)))
 
 
-def _probe(kernel, parts, backward, kernels, inverse, adapter, factor, narrow=False):
+def _probe(kernel, parts, backward, kernels, inverse, adapter, factor, narrow=False, *, group=0):
     """Bound workspace to 129 rows. Do not advance the training generator."""
     from ..models import cuda_ops
 
     codes, rhs, steps, scale = parts
+    # This reference product only validates the GEMM. It is never evidence
+    # that training used a separate vector decode.
+    if kernels and "decode_usage" in kernels:
+        kernels = {k: v for k, v in kernels.items() if k != "decode_usage"}
     rng = torch.Generator(device=codes.device).manual_seed(1273)
     rows = min(codes.size(0), 129)
     accum = cuda_ops.int8_mm(codes[:rows], rhs)
@@ -70,7 +77,7 @@ def _probe(kernel, parts, backward, kernels, inverse, adapter, factor, narrow=Fa
         frozen = cuda_ops._decode(accum, steps[:rows], scale, False, kernels)
         trial.normal_(generator=rng)
         ref = frozen + trial * alpha
-        _launch(kernel, codes, rhs, steps, scale, trial, False, alpha=alpha, lokr=True)
+        _launch(kernel, codes, rhs, steps, scale, trial, False, alpha=alpha, lokr=True, group=group)
     elif adapter:
         from ..methods.lora_int8 import _launch as up_projection
 
@@ -80,11 +87,11 @@ def _probe(kernel, parts, backward, kernels, inverse, adapter, factor, narrow=Fa
         up = torch.randn(up.shape, **options)
         ref = torch.empty_like(trial)
         up_projection(plan.narrow if narrow else plan.kernel, accum, steps, scale, low, up, ref, alpha)
-        _launch(kernel, codes, rhs, steps, scale, trial, False, low, up, alpha)
+        _launch(kernel, codes, rhs, steps, scale, trial, False, low, up, alpha, group=group)
     else:
         ref = (int8_ops.decode(accum, steps[:rows], scale, True, kernels, 256)
                if inverse else cuda_ops._decode(accum, steps[:rows], scale, backward, kernels))
-        _launch(kernel, codes, rhs, steps, scale, trial, backward)
+        _launch(kernel, codes, rhs, steps, scale, trial, backward, group=group)
         if inverse:
             inverse(trial, steps, trial)
     return ref is not None and torch.equal(trial, ref)
@@ -98,15 +105,20 @@ class Plan:
         self.forward = self.backward = self.adapted = 0
         self.separate_addmm = 0
         self.narrow_calls = 0
+        self.hardware = None
+        self.grouped = Dispatch()
+        self.grouped_shapes = {}
 
-    def _get(self, key):
+    def _get(self, kind, grouped=False):
+        key = ("grouped", kind) if grouped else kind
         if key not in self.compiled:
             try:
-                self.compiled[key] = _compile(self.device, key)
+                self.compiled[key] = _compile(self.device, kind, grouped)
             except torch.cuda.OutOfMemoryError:
                 raise
             except (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
-                self.emit("warning", message=f"INT8 融合矩阵算子编译失败（{type(exc).__name__}），沿用分步计算")
+                fallback = "沿用原遍历顺序" if grouped else "沿用分步计算"
+                self.emit("warning", message=f"INT8 融合矩阵算子编译失败（{type(exc).__name__}），{fallback}")
                 self.compiled[key] = None
         return self.compiled[key]
 
@@ -116,7 +128,7 @@ class Plan:
         cols = rhs.size(1)
         rank = adapter[1].size(1) if adapter and factor == 1 else 0
         if factor != 1:
-            if not adapter or factor != 8 or backward or cols % factor:
+            if not adapter or factor not in (8, 16) or backward or cols % factor:
                 return self.dispatch.skip("factor")
             low, up = adapter[:2]
             if (low.dtype != torch.bfloat16 or up.dtype != low.dtype or low.device != codes.device
@@ -159,19 +171,36 @@ class Plan:
         if not self.dispatch.accept(signature, lambda: _probe(
                 kernel, parts, backward, base.kernels, inverse, adapter, factor, narrow)):
             return None
+        group = 0
+        if self.hardware:
+            group = gemm_order.group_size(self.hardware, (rows + 127) // 128, inner, cols)
+        if group:
+            kind = "lokr" if factor != 1 else ((rank, 8) if narrow else rank)
+            candidate = self._get(kind, grouped=True)
+            # Probe two adjacent slabs in the same 129-row workspace. On
+            # mismatch only the new order is rejected, not the validated GEMM.
+            if candidate is None:
+                self.grouped.skip("compiler")
+                group = 0
+            elif self.grouped.accept(signature, lambda: _probe(
+                    candidate, parts, backward, base.kernels, inverse, adapter, factor, narrow, group=1)):
+                kernel = candidate
+                self.grouped_shapes[inner] = self.grouped_shapes.get(inner, 0) + 1
+            else:
+                group = 0
         if adapter:
             if factor != 1:
                 # Keep BLAS's full-shape reduction order. The projection writes
                 # into the final BF16 buffer. Dequantization consumes it in place.
                 torch.mm(low.view(-1, up.size(1)), up.T, out=out.view(-1, up.size(0)))
-                _launch(kernel, codes, rhs, steps, scale, out, False, alpha=alpha, lokr=True)
+                _launch(kernel, codes, rhs, steps, scale, out, False, alpha=alpha, lokr=True, group=group)
             else:
-                _launch(kernel, codes, rhs, steps, scale, out, False, low.flatten(0, -2), up, alpha)
+                _launch(kernel, codes, rhs, steps, scale, out, False, low.flatten(0, -2), up, alpha, group=group)
             self.adapted += 1
             self.narrow_calls += int(narrow)
             plan.fused_calls += 1
         else:
-            _launch(kernel, codes, rhs, steps, scale, out, backward)
+            _launch(kernel, codes, rhs, steps, scale, out, backward, group=group)
             if inverse:
                 inverse(out, steps, out)
             if native_addmm:
@@ -186,8 +215,14 @@ class Plan:
         return out
 
     def summary(self):
-        return dict(**self.dispatch.summary(), forward=self.forward, backward=self.backward,
-                    adapted=self.adapted, separate_addmm=self.separate_addmm, k8_calls=self.narrow_calls)
+        stats = dict(**self.dispatch.summary(), forward=self.forward, backward=self.backward,
+                     adapted=self.adapted, separate_addmm=self.separate_addmm, k8_calls=self.narrow_calls,
+                     grouped_calls=self.grouped.counts["used"])
+        if self.hardware:
+            shapes = {f"{k}x3072": v for k, v in self.grouped_shapes.items()}
+            stats["grouped"] = dict(**self.grouped.summary(), sm=self.hardware.sm, l2_bytes=self.hardware.l2,
+                                    shapes=shapes)
+        return stats
 
 
 def enable(model, device, runtime, emit):
@@ -202,6 +237,11 @@ def enable(model, device, runtime, emit):
         emit("kernel_fallback", operator="int8_gemm", reason="device")
         return None
     plan = Plan(device, emit, auto)
+    if cap == (12, 0) and runtime.get("kernel_mode") == "experimental":
+        from ..models.moss import MossDiT
+
+        if isinstance(model, MossDiT):
+            plan.hardware = gemm_order.hardware(device)
     count = 0
     for p in model.modules():
         if (type(p) is FrozenProjection and p.kernels and p.weight.dtype == torch.int8

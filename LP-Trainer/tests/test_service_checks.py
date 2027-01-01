@@ -155,11 +155,46 @@ class ServiceChecks(unittest.TestCase):
                     self.assertEqual(tomllib.loads(compiled.native)["training"]["optimizer"], expected)
                     self.assertEqual(self.compile(import_native(self.roots, compiled.native)).cfg, compiled.cfg)
                 self.assertEqual(optimizer["params"], {})
-                for other in ("adamw", "lion", "muon"):
+                for other in ("adamw", "lion", "muon", "adamw8bit", "lion8bit", "adafactor", "prodigy"):
                     optimizer["params"]["training.optimizer"] = other
                     compiled = self.compile(flow)
                     self.assertEqual(compiled.sources["training.optimizer"], "optimizer")
                     self.assertEqual(compiled.cfg["training"]["optimizer"], other)
+                    self.assertEqual(self.compile(import_native(self.roots, compiled.native)).cfg, compiled.cfg)
+                    if other == "prodigy":
+                        self.assertEqual(compiled.cfg["training"]["learning_rate"], 1.)
+                        self.assertEqual(tomllib.loads(compiled.native)["training"]["learning_rate"], 1.)
+
+    def test_muon_checkpoint_precision_is_pinned_to_native_and_errors_point_to_override(self):
+        modes = {"muon_momentum_precision": "int8", "muon_orthogonalization_precision": "fp32"}
+        with tempfile.TemporaryDirectory(dir=self.folder / "runs") as folder:
+            (Path(folder) / "state.json").touch()
+            raw = dict(self.raw, resume={"state": folder})
+            flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
+            original = copy.deepcopy(flow)
+            header = {"optimizer_name": "muon", "optimizer": modes}
+            with patch("lp_trainer.checkpoint.state_header", return_value=header):
+                compiled = self.compile(flow)
+                portable = tomllib.loads(compiled.native)["training"]
+                for key, value in modes.items():
+                    self.assertEqual(portable[key], value)
+                    self.assertEqual(compiled.cfg["training"][key], value)
+                    self.assertEqual(compiled.sources["training." + key], compiled.sources["resume.state"])
+                self.assertEqual(flow, original)
+                self.assertEqual(self.compile(import_native(self.roots, compiled.native)).cfg, compiled.cfg)
+                raw["training"] = dict(raw["training"], muon_momentum_precision="fp32")
+                conflicting = import_native(self.roots, tomli_w.dumps(raw), self.base)
+                with self.assertRaisesRegex(Problem, "完整续训") as caught:
+                    self.compile(conflicting)
+                self.assertEqual(caught.exception.info["field"], "training.muon_momentum_precision")
+                self.assertEqual(blocks(conflicting)[caught.exception.info["node"]]["kind"], "optimizer")
+
+    def test_native_8bit_aliases_use_one_canonical_choice(self):
+        for name in ("adaw8bit", "AdamW8bit", "ADAMW8BIT"):
+            text = self.file.read_text(encoding="utf8").replace("[training]", f'[training]\noptimizer = "{name}"')
+            flow = import_native(self.roots, text, self.base)
+            self.assertEqual(blocks(flow)["optimizer"]["params"]["training.optimizer"], "adamw8bit")
+            self.assertEqual(self.compile(flow).cfg["training"]["optimizer"], "adamw8bit")
 
     @staticmethod
     def expand(w, host, kind, key=None):
@@ -187,11 +222,14 @@ class ServiceChecks(unittest.TestCase):
                     warmup_start_ratio=0.1, weight_decay=0.02, max_grad_norm=0.7,
                     adapter_precision="fp32", gradient_every=2,
                 )
-                raw["training"].update(optimizer="muon", muon_batch=True, muon_update="legacy")
+                raw["training"].update(optimizer="muon", muon_batch=True, muon_update="legacy",
+                                       muon_momentum_precision="int8", muon_orthogonalization_precision="fp32")
                 raw[adapter].update(rank_dropout=0.1, module_dropout=0.15)
                 raw["output"].update(precision="fp16", export_ema=False)
                 raw["runtime"].update(cache_dir="cache/enc", ram_cache_mib=120, kernel_mode="auto",
                                       kernel_profile=True, lora_forward="legacy", lora_backward="legacy",
+                                      lokr_mix="legacy", lokr_projection="legacy", norm_rope="legacy",
+                                      int8_decode="legacy", convrot="legacy", fp8_decode="legacy",
                                       int8_gemm="legacy", ffn_chunk_rows=0, ffn_gate_cache=False,
                                       attention_backend="auto", weight_prefetch="off")
                 raw["sample"] = dict(prompts=["sky"], negative_prompt="text", at_end=True)
@@ -206,8 +244,13 @@ class ServiceChecks(unittest.TestCase):
                 self.assertEqual((after.native, after.cfg, after.key), (before.native, before.cfg, before.key))
                 for key, kind in (("runtime.kernel_profile", "kernels"), ("runtime.lora_backward", "lora_kernel"),
                                   ("runtime.int8_gemm", "int8_kernel"), ("runtime.ffn_gate_cache", "ffn_kernel"),
+                                  ("runtime.norm_rope", "norm_kernel"), ("runtime.convrot", "int8_kernel"),
+                                  ("runtime.int8_decode", "int8_kernel"), ("runtime.fp8_decode", "int8_kernel"),
+                                  ("runtime.lokr_mix", "lora_kernel"), ("runtime.lokr_projection", "lora_kernel"),
                                   ("runtime.attention_backend", "attention_kernel"),
-                                  ("training.muon_update", "muon_kernel"), ("runtime.weight_prefetch", "transfer")):
+                                  ("training.muon_update", "muon_kernel"), ("runtime.weight_prefetch", "transfer"),
+                                  ("training.muon_momentum_precision", "muon_kernel"),
+                                  ("training.muon_orthogonalization_precision", "muon_kernel")):
                     self.assertEqual(after.sources[key], kind)
                 self.assertEqual(after.sources["training.huber_delta"], "loss")
                 self.assertEqual(after.sources["training.warmup_start_ratio"], "warmup")

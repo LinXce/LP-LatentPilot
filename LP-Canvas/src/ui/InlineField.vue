@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ParamSelect from './ParamSelect.vue'
+import { canFollowPolicy, followsPolicy } from '../flow/acceleration'
 import { computed, useId } from 'vue'
 import { ChevronRight, Folder, Cable } from '@lucide/vue'
 import ParameterMode from './ParameterMode.vue'
@@ -37,10 +38,12 @@ const props = defineProps<{
 const emit = defineEmits<{ open: [] }>()
 const id = useId()
 const source = computed(() => props.node.id !== props.host.id)
+const automatic = computed(() => followsPolicy(props.node, props.name, doc.value))
 const showTier = computed(
   () => props.name === budgetKey && !!vramContext(doc.value, props.node, snapshot.value),
 )
-const caption = computed(() => label(props.name))
+const caption = computed(() => props.field.editorLabel ?? label(props.name))
+const shortCaption = computed(() => props.field.editorLabel ?? inlineLabel(props.name))
 const accessibleName = computed(
   () =>
     caption.value +
@@ -88,7 +91,7 @@ function toggle() {
       :aria-label="accessibleName"
       @click="open"
     >
-      <span>{{ caption }}</span>
+      <span>{{ shortCaption }}</span>
       <b :class="{ missing: field.path && !summary }">
         {{ summary || (field.path ? (acceptsDirectory(name) ? '选择目录' : '选择文件') : '未设置') }}
       </b>
@@ -114,7 +117,7 @@ function toggle() {
       :aria-checked="Boolean(value)"
       @click="toggle"
     >
-      <span>{{ caption }}</span>
+      <span>{{ shortCaption }}</span>
       <i class="toggle" :class="{ on: value }" />
     </button>
     <div v-else class="prop inline-setting">
@@ -135,7 +138,7 @@ function toggle() {
                 ? '旧服务'
                 : '上限'
               : '≈' + megapixels(Number(value))
-            : inlineLabel(name)
+            : shortCaption
         }}
       </label>
       <ParamSelect
@@ -143,11 +146,12 @@ function toggle() {
         :id="id"
         :aria-label="accessibleName"
         :disabled="readonly"
-        :value="value"
-        :title="display(value)"
+        :value="automatic ? '' : value"
+        :title="automatic ? '预检时跟随加速策略选择' : display(value)"
         @focus="focus"
         @change="commitField(node, name, $event)"
       >
+        <option v-if="canFollowPolicy(node, name, doc)" value="">跟随策略</option>
         <option
           v-for="item in field.choices"
           :key="String(item)"

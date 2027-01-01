@@ -261,10 +261,16 @@ export function useStage(resume = false) {
         Math.abs(p.y - n.y - socketY(n, side, 0, 'value')) < 13
       )
         return { node: n.id, side, id: 'value' }
-      const s = slots.find(
-        (slot, i) =>
-          (side !== 'in' || slot.id !== 'value') && Math.abs(p.y - n.y - socketY(n, side, i, slot.id)) < 13,
-      )
+      let nearest = 13
+      let s
+      for (const [i, slot] of slots.entries()) {
+        if (side === 'in' && slot.id === 'value') continue
+        const distance = Math.abs(p.y - n.y - socketY(n, side, i, slot.id))
+        if (distance < nearest) {
+          nearest = distance
+          s = slot
+        }
+      }
       if (s) return { node: n.id, side, id: s.id }
     }
   }

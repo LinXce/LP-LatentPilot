@@ -22,6 +22,10 @@
 
 对照 [Anima LoRA 固定版本的 MOSS 参数](https://github.com/sorryhyun/anima_lora/blob/e99db8903dcafa8b45dcb0c765b40b1cf66f2d62/library/moss/requests.py)和[初始化约定](https://github.com/sorryhyun/anima_lora/blob/e99db8903dcafa8b45dcb0c765b40b1cf66f2d62/library/lines/adapters.py)，使用 PyTorch 的矩阵运算实现 SVD 切片、输入均值投影和高激活列排除。自动校准在用户本机进行，使用 LP 自己的样本选择和固定噪声分层，不分发上游的校准数据。Muon 逐矩阵模式调用 PyTorch，按形状分组的实现采用相同的动量、正交化系数和更新缩放，限制单组矩阵总元素数，以控制临时内存。
 
+- AdamW8bit 和 Lion8bit 通过 [bitsandbytes](https://huggingface.co/docs/bitsandbytes/optimizers) 的 0.51.0 版运行。发行包按 [MIT 许可](https://github.com/bitsandbytes-foundation/bitsandbytes/blob/main/LICENSE) 单独安装。LP 按其块大小和最小张量阈值保存状态，固定查表由运行库重建。
+- Adafactor 使用已安装的 [Transformers 优化器](https://huggingface.co/docs/transformers/main_classes/optimizer_schedules)，关闭内部相对步长和参数缩放，使用 LP 的学习率曲线。
+- Prodigy 参考 [Mishchenko 与 Defazio 的算法](https://arxiv.org/abs/2306.06101)和[作者参考实现](https://github.com/konstmish/prodigy)。LP 用 PyTorch 实现单设备全局步长估计、LoRA 投影分组与分页更新。只在数值对照中使用 `prodigyopt 1.1.2`，运行时不依赖该包。
+
 ## 可选 CUDA 训练算子
 
 - [KohakuMossTrainer 的量化设计](https://github.com/KohakuBlueleaf/KohakuMossTrainer/blob/main/docs/internals/quant-kernels.md)和[开发说明](https://github.com/KohakuBlueleaf/KohakuMossTrainer/blob/main/docs/internals/kernel-dev.md)用于研究旋转与量化融合、按形状选择执行路径和性能对照。LP 自行实现 NVRTC 源码、分派、梯度与测试，未引入上游内核包。

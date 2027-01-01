@@ -9,6 +9,8 @@ from ...models.moss_layout import PROJECTIONS
 from ..adapters.base import uses_dropout
 from ..memory import activation_budget, estimate_flow, prefetch_window
 from ..memory import place as place
+from .lokr_cache import cache_factor
+from .replay import fixed_bytes, projection_bytes
 
 MIB = 2**20
 
@@ -34,7 +36,7 @@ def _layers(part, element_bytes, storage):
             for n, scales in zip(compressed, scale_bytes, strict=True)]
 
 
-def estimate(cfg, part, samples, trainable, tokens, stride):
+def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=None):
     """Estimate resident tensors and checkpoint inputs separately from temporary storage."""
     dit = part["config"]
     dim, hidden, depth = dit["dim"], dit["ffn_dim"], dit["num_layers"]
@@ -57,7 +59,7 @@ def estimate(cfg, part, samples, trainable, tokens, stride):
     from ...kernels.ffn import chunk_limit
     threshold = 0 if parked else (chunk_limit(cfg) or None)
     plan = estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed - parked, scratch,
-                         extra_checkpoint_after=threshold)
+                         extra_checkpoint_after=threshold, optimizer_bytes=optimizer_bytes)
     if parked:
         plan["conditioning_host_bytes"] = parked
     return plan
@@ -163,7 +165,7 @@ def gate_retention(plan, cfg, dit, keep, reserved):
     """Replace eager blocks only within their existing activation budget.
 
     A gate checkpoint saves BF16 [hidden, gate] in place of a full block. Both
-    projections also keep their small low-rank output and cast up weight.
+    projections also keep the adapter result and cast output matrix.
     Count both even in blocks where only the down projection is split.
     """
     runtime = cfg["runtime"]
@@ -175,9 +177,11 @@ def gate_retention(plan, cfg, dit, keep, reserved):
     opts = cfg[method]
     depth = dit["num_layers"] - first_adapted(opts)
     width, channels = dit["dim"], 2 * dit["ffn_dim"]
+    factor = 1
     if method == "lokr":
         blocks = opts.get("blocks") or range(dit["num_layers"])
-        if (opts.get("rank") not in (16, 32, 64) or opts.get("factor", 0) not in (0, 8)
+        factor = cache_factor(opts.get("factor", 0), opts.get("rank"))
+        if (not factor
                 or opts.get("projections") or opts.get("targets", "all") not in ("all", "ffn")
                 or set(blocks) != set(range(first_adapted(opts), dit["num_layers"]))):
             return 0, reserved
@@ -186,38 +190,38 @@ def gate_retention(plan, cfg, dit, keep, reserved):
             or (width, channels, dit["num_heads"]) != (3072, 16384, 24)):
         return 0, reserved
     rows = plan["microbatch_token_rows"]
-    # Each LoKr branch saves eight reduced rows per token but only one
-    # shared W2 projection with 1/8 of the output channels.
-    factor = 8 if method == "lokr" else 1
-    fixed = depth * (attention_bytes(plan, dit)
-                     + 2 * max_rank(opts) * (2 * rows * factor + (channels + width) // factor))
+    fixed = fixed_bytes(depth, rows, attention_bytes(plan, dit), width, channels, max_rank(opts), factor)
     gate = 2 * rows * channels
     count = min(depth, (reserved - fixed) // gate) if gate else 0
     return (count, fixed + count * gate) if count > 0 else (0, reserved)
 
 
-def projection_retention(plan, cfg, dit, gates, used, reserved):
-    """Cache Q/K/V/O only after the complete gate plan fits in the budget."""
+def projection_factor(cfg, dit):
+    """Return the row fanout of a dense, uniformly adapted suffix, or zero."""
     method = cfg["components"]["adapter"]
-    if not gates or method not in ("lora", "lokr") or used >= reserved:
-        return 0, used
     opts = cfg.get(method, {})
-    if method == "lokr" and opts.get("factor", 0) not in (0, 8):
-        return 0, used
+    if method not in ("lora", "lokr"):
+        return 0
     depth = dit["num_layers"]
     blocks = opts.get("blocks") or range(depth)
     if (opts.get("targets", "all") != "all" or opts.get("projections") or opts.get("groups")
-            or opts.get("rank") not in (16, 32, 64) or gates != len(blocks)
+            or (method == "lora" and opts.get("rank") not in (16, 32, 64))
             or set(blocks) != set(range(min(blocks), depth))):
+        return 0
+    return cache_factor(opts.get("factor", 0), opts.get("rank")) if method == "lokr" else 1
+
+
+def projection_retention(plan, cfg, dit, gates, used, reserved):
+    """The static policy uses the remaining budget after the full gate plan."""
+    if not gates or used >= reserved or not (factor := projection_factor(cfg, dit)):
+        return 0, used
+    opts = cfg[cfg["components"]["adapter"]]
+    if gates != len(opts.get("blocks") or range(dit["num_layers"])):
         return 0, used
     rows, width, rank = plan["microbatch_token_rows"], dit["dim"], opts["rank"]
-    # In addition to SDPA, retain the shared input, Q/K/V and the residual for the
-    # FFN checkpoint. LoKr keeps both sides of its W1 mix (eight rows each),
-    # the cast W1 and the two smaller rank projections. Count them for Q/K/V/O.
-    adapter = rank * (rows + 2 * width)
-    if method == "lokr":
-        adapter = 8 * 8 + rank * (2 * 8 * rows + 2 * width // 8)
-    per_block = 2 * ((4 * rows + plan.get("attention_rows", rows)) * width + 4 * adapter)
+    per_block = projection_bytes(rows, plan.get("attention_rows", rows), width, rank, factor,
+                                 multiple=plan.get("microbatch_items", 1) > 1,
+                                 segmented=plan.get("segmented_attention", False))
     count = min(gates, (reserved - used) // per_block)
     return count, used + count * per_block
 
@@ -236,14 +240,17 @@ def balance(plan, cfg, dit, free, host, count, need):
     the full training reserve. The session checks actual kernel eligibility.
     """
     runtime = cfg["runtime"]
-    opts = cfg.get(cfg.get("components", {}).get("adapter", "lora"), {})
+    method = cfg.get("components", {}).get("adapter", "lora")
+    opts = cfg.get(method, {})
+    supported = (cache_factor(opts.get("factor", 0), opts.get("rank")) if method == "lokr"
+                 else opts.get("rank") in (16, 32, 64))
     rows = plan["microbatch_token_rows"]
     if (free is None or not runtime["auto_offload"] or runtime.get("weight_prefetch") == "off"
             or runtime["activation_offload"] or runtime.get("activation_cache_mib", -1) >= 0
             or not allows(cfg, "ffn_gate")
             or not cfg["training"]["gradient_checkpointing"] or rows < 2048
             or opts.get("mod_rank") or uses_dropout(opts) or opts.get("groups")
-            or opts.get("rank") not in (16, 32, 64) or opts.get("targets", "all") not in ("all", "ffn")
+            or not supported or opts.get("targets", "all") not in ("all", "ffn")
             or opts.get("projections") or runtime.get("ffn_chunk_rows", -1) > 0):
         return count, need
     depth = dit["num_layers"]

@@ -18,7 +18,10 @@ def block(key, kind, x, y, **params):
     require(kind in NODES, f"未知节点类型 {kind}", node=key)
     if kind == "output":
         params.setdefault("output.export_ema", False)
-    return dict(id=key, kind=kind, version=NODES[kind]["version"], x=x, y=y, params=params)
+    result = dict(id=key, kind=kind, version=NODES[kind]["version"], x=x, y=y, params=params)
+    if kind == "runtime":
+        result["acceleration"] = "auto"
+    return result
 
 
 def starter():

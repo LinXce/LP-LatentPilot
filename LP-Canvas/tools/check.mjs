@@ -10,7 +10,10 @@ const checks = [
   'check-parameter-modes',
   'check-card-details',
   'check-muon',
+  'check-optimizers',
   'check-operators',
+  'check-acceleration',
+  'check-operator-families',
   'check-low-vram',
   'check-parameter-panel',
   'check-node-actions',
@@ -88,7 +91,10 @@ if (
   suite.includes('check-tuning') ||
   suite.includes('check-card-details') ||
   suite.includes('check-muon') ||
+  suite.includes('check-optimizers') ||
   suite.includes('check-operators') ||
+  suite.includes('check-acceleration') ||
+  suite.includes('check-operator-families') ||
   suite.includes('check-low-vram') ||
   suite.includes('check-prepare') ||
   suite.includes('check-quick-run') ||

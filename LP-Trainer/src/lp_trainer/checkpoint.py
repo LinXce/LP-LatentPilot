@@ -6,11 +6,12 @@ from pathlib import Path
 
 from .files import UserError, fingerprint, plain_path, read_json, sha256, write_json
 from .identity import EXECUTIONS, check_metadata, verify_identity, verify_resume
+from .optimizer_spec import OPTIMIZERS
+from .optimizer_state import pack_optimizer, restore_optimizer
 from .plan import learning_rate, training_plan
 from .state_validation import validate_payloads
 
 STATE_VERSION = 2
-SLOTS = {"muon": ("momentum_buffer",), "adamw": ("step", "exp_avg", "exp_avg_sq"), "lion": ("step", "exp_avg")}
 
 
 def inspect_only(state):
@@ -19,7 +20,7 @@ def inspect_only(state):
 
 
 def payloads(kind, ema):
-    if not isinstance(kind, str) or kind not in SLOTS or type(ema) is not bool:
+    if not isinstance(kind, str) or kind not in OPTIMIZERS or type(ema) is not bool:
         raise UserError("保存点含有不支持的优化器或 EMA 标记")
     names = ("state.json", "trainable.safetensors", f"optimizer/{kind}.safetensors",
              "rng/streams.safetensors")
@@ -74,7 +75,7 @@ def inspect_state(directory: Path, identity=None):
         raise UserError("版本 1 保存点仅支持完整性检查")
     if identity is not None:
         verify_identity(state["identity"], identity)
-    validate_payloads(directory, names, SLOTS[kind], state)
+    validate_payloads(directory, names, kind, state)
     return state
 
 
@@ -143,10 +144,7 @@ def save(run, params, optimizer, generator, device, step, epoch, offset, average
     if groups := _group_settings(optimizer, params):
         state["optimizer_groups"] = groups
     _save_tensors(partial / names[1], {k: _cpu(p) for k, p in params.items()})
-    slots = {f"{name}.{slot}": _cpu(optimizer.state[p][slot])
-             for name, p in params.items() for slot in SLOTS[kind]}
-    _save_tensors(partial / names[2], slots)
-    del slots
+    _save_tensors(partial / names[2], pack_optimizer(optimizer, params, state))
     if average.enabled:
         if average.shadow.keys() != params.keys():
             raise UserError("EMA 保存点缺少适配器权重")
@@ -199,21 +197,8 @@ def restore(source, run, params, optimizer, generator, device, average):
     if average.enabled:
         average.shadow = {k: torch.empty_like(p, device=average.device) for k, p in params.items()}
         restore_parameters(load_file(source / names[4]), average.shadow)
-    slots = load_file(source / names[2])
-    expected = {f"{name}.{slot}" for name in params for slot in SLOTS[kind]}
-    if set(slots) != expected:
-        raise UserError(f"{kind} 保存点的参数槽不完整")
-    for name, p in params.items():
-        for slot in SLOTS[kind]:
-            value = slots[f"{name}.{slot}"]
-            if (value.dtype != torch.float32 or not torch.isfinite(value).all()
-                    or (slot == "step" and (value.ndim != 0 or value.item() != state["step"]))
-                    or (slot != "step" and value.shape != p.shape)):
-                raise UserError(f"{kind} 状态无效 {name}.{slot}")
-            # Fused AdamW expects the update counter on the parameter device.
-            host_step = slot == "step" and not group.get("fused")
-            parked = slot != "step" and run.cfg["runtime"].get("low_vram")
-            optimizer.state[p][slot] = value if host_step or parked else value.to(device)
+    restore_optimizer(optimizer, params, state, load_file(source / names[2]),
+                      parked=run.cfg["runtime"].get("low_vram", False))
     streams = load_file(source / names[3])
     generator.set_state(streams["flow"])
     torch.random.set_rng_state(streams["cpu"])

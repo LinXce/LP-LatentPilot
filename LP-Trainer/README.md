@@ -1,8 +1,14 @@
 # LP-Trainer
 
-**LP-Trainer 0.4.17** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
+**LP-Trainer 0.4.30** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
 
 MOSS-Image Base 和 SFT 默认使用 Muon，Anima Base 和 Krea 2 默认使用 AdamW。LoRA、LoKr 采用同一规则。手动指定的 `training.optimizer` 优先。旧版 MOSS 配置未写优化器时，新训练采用 Muon。若要沿用旧设置，请指定 `optimizer = "adamw"`。完整续训从检查点读取原优化器，仍需通过一致性校验。
+
+Muon 默认保持 FP32 动量与 BF16 正交化。可以只将动量存储改为 INT8（每 32 个元素一组），也可单独将正交化改为 FP32。参见[配置与续训](docs/15-精细化训练与验证.md#optimizer-options)。
+
+MOSS 的 INT8 加速现在分别记录普通 INT8、ConvRot 和实际旋转次数。LoRA 可试用 BF16 合并 QKV 或按投影共享 INT8 激活。输入融合需单独启用。
+
+四种底模和两种微调算法均支持 `adamw`、`adamw8bit`、`lion`、`lion8bit`、`muon`、`adafactor`、`prodigy`。用法见[优化器与学习率](docs/15-精细化训练与验证.md#optimizer-options)。升级旧的 Windows 环境时，先关闭空闲服务，在 LP-Trainer 目录执行 `uv pip install --python .venv/Scripts/python.exe --no-deps bitsandbytes==0.51.0`，再执行 `uv pip check --python .venv/Scripts/python.exe`。完整新装已包含此依赖。现有优化器无需加载 8 位后端。
 
 本机服务支持[隔离测速](docs/12-本地服务与任务协议.md#local-tuning)、[数据集质量检查](docs/12-本地服务与任务协议.md#dataset-quality)和[存储统计与共享编码清理](docs/12-本地服务与任务协议.md#storage)。
 
@@ -10,13 +16,15 @@ MOSS-Image Base 和 SFT 默认使用 Muon，Anima Base 和 Krea 2 默认使用 A
 
 在 CUDA 上使用 BF16 训练时，可通过 `runtime.compute_mode` 选择 `fast_bf16` 或实验性 `fast_int8`。默认 `deterministic` 保留旧配置的计算方式。加速会改变浮点计算顺序，INT8 还会量化冻结投影的输入与反向梯度。融合算子默认按本机能力自动选择，用 `runtime.kernel_mode = "legacy"` 保留上一版路径，`"experimental"` 可额外试用 ConvRot 蝶形变换。请按[训练计算模式](docs/05-MOSS训练指南.md#训练计算模式)设置底模和显存选项。
 
-可以[按算子单独控制](docs/05-MOSS训练指南.md#operator-options) LoRA 前向与反向、INT8 矩阵融合、前馈分块和缓存、注意力优先级、权重预取与 Muon 更新。MOSS 的 INT8 加速还可手动开启 `runtime.nvfp4_backward`，用支持 NVFP4 的 Blackwell 显卡加速冻结投影的输入梯度。默认关闭，完整续训须保持原开关。需要诊断时在 `[runtime]` 设置 `kernel_profile = true`，训练结束后从日志或 `tools/measure_speed.py` 查看阶段均值。
+可以[按算子单独控制](docs/05-MOSS训练指南.md#operator-options) LoRA / LoKr、低精度计算、前馈分块与缓存、注意力、归一化与位置编码、权重预取，以及 Muon 和 AdamW 更新。MOSS 的 INT8 加速还可手动开启 `runtime.nvfp4_backward`，用支持 NVFP4 的 Blackwell 显卡加速冻结投影的输入梯度。默认关闭，完整续训须保持原开关。需要诊断时在 `[runtime]` 设置 `kernel_profile = true`，训练结束后从日志或 `tools/measure_speed.py` 查看阶段均值。
 
-## 显存优先
+在 LP-Canvas 的「训练加速」选择策略和显存预算，可将六类算子并排接入。优化器算子跟随「优化器与学习率」。正式预检才会参考通过校验的本机测速，命令行继续使用原生 TOML。参见[MOSS 算子设置](docs/05-MOSS训练指南.md#operator-options)。
+
+## 极低显存模式
 
 需要降低显存峰值时，在已有 TOML 的 `[runtime]` 下加入 `low_vram = true`。适用于 CUDA、开启梯度重算的训练。使用更多系统内存和传输，训练速度会下降。默认关闭。参见[设置与取舍](docs/05-MOSS训练指南.md#low-vram)。
 
-在 `[runtime]` 中设置 `auto_offload = true` 和 `vram_budget_gib = 6.0`，可按 6 GiB 预算规划卸载。预算默认 0，跟随可用量。正值只影响显存规划，不能保证实际峰值。CPU 和显存优先模式忽略预算。显存紧张时，在画布的「运行资源」里选择合适的显存档位。
+在 `[runtime]` 中设置 `auto_offload = true` 和 `vram_budget_gib = 6.0`，可按 6 GiB 预算规划卸载。预算默认 0，跟随可用量。正值只影响显存规划，不能保证实际峰值。CPU 和极低显存模式忽略预算。显存紧张时，在画布的「训练加速」里选择合适的显存档位。
 
 若在图像准备阶段显存不足，可单独设置 `runtime.vae_encode_cpu = true`。图片改用 CPU 和 FP32 编码，训练、文本编码和采样解码设备各自保持原设置。「MOSS · 512 试训」默认启用 CPU 图像编码，使用 512 分辨率、Rank 16 和 Alpha 64。详见[节点手册](../LP-Canvas/docs/用户节点手册.md#low-vram)。
 
@@ -30,7 +38,7 @@ MOSS-Image Base 和 SFT 默认使用 Muon，Anima Base 和 Krea 2 默认使用 A
 
 命名工作流默认保存在套件根目录的 `workflows` 下，可在「设置 → 存储空间」迁移。独立引擎或自定义服务数据目录默认使用 `<home>/workflows`，每个文件的后缀为 `.lpflow.json`。升级时自动备份并迁移旧库，SQLite 保留搜索索引、修订号和访问记录。可直接在工作流目录中调整分组，详见[工作流文件和恢复](docs/12-本地服务与任务协议.md#workflow-files)。
 
-配套 LP-Canvas 0.2.7 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和工作流索引保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。[数据集图库](docs/12-本地服务与任务协议.md#dataset-gallery)可按需读取本机图片和文本标签。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
+配套 LP-Canvas 0.2.28 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和工作流索引保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。[数据集图库](docs/12-本地服务与任务协议.md#dataset-gallery)可按需读取本机图片和文本标签。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
 
 Windows 总项目安装环境、构建画布后可双击 `LP-LatentPilot.exe`，在独立窗口打开桌面画布。套件在项目根目录使用 `user/` 存放服务配置和任务库，`output/` 存放默认输出，`cache/` 存放共享缓存。旧版用户可先[复制原工作区](docs/14-独立安装与验收.md#portable-home)。`--monitor` 直接打开原生轻量监视，`--no-open` 仅启动服务。`--gpu-ui` 允许编辑器使用硬件加速，与引擎训练设备和显存策略无关。下面的独立 CLI 示例通过 `--open` 明确要求打开浏览器，且指定了不同的服务目录。如需用 EXE 连接该实例，请传入同一目录的绝对路径和相同端口。
 

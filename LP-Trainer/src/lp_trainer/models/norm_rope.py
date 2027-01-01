@@ -20,10 +20,16 @@ struct __align__(8) Vec4 { unsigned short v[4]; };
 
 extern "C" __global__ void lp_norm_rope(
         const Vec4 *x, const Vec4 *w, const Vec4 *cos, const Vec4 *sin,
-        const Vec4 *dy, float *inv, Vec4 *out, int rows, int heads, int period, int reverse) {
+        const Vec4 *dy, float *inv, Vec4 *out, int rows, int heads, int period, int reverse,
+        int output_rows) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     int row = idx >> 5;
-    if (row >= rows) return;
+    if (row >= rows) {
+        // Only the single-image Q path requests tail rows. Never read an
+        // angle, input or inverse RMS for these synthetic queries.
+        if (row < output_rows) out[idx] = Vec4{};
+        return;
+    }
     int lane = idx & 31;
     int pos = row / heads;
     int angle = (period ? pos % period : pos) * 16 + (lane & 15);
@@ -93,7 +99,7 @@ def _matches_native(device, kernel, rotate_kernel):
     cos, sin = phase.cos(), phase.sin()
     ref = torch.nn.functional.rms_norm(x, (128,), gain, 1e-6)
     ref = cuda_ops.Rotate.apply(ref, cos, sin, rotate_kernel)
-    actual = _NormRoPE.apply(x, gain, cos, sin, kernel)
+    actual = _NormRoPE.apply(x, gain, cos, sin, kernel, 0)
     return (torch.equal(actual, ref) and
             torch.equal(torch.autograd.grad(actual, x, dy)[0], torch.autograd.grad(ref, x, dy)[0]))
 
@@ -110,25 +116,30 @@ def extend(kernels, device, emit):
     if not _matches_native(device, kernel, kernels["rotate"]):
         emit("warning", message="Q/K 归一化旋转融合与本机原算子对照不一致，继续分别执行")
         return kernels
+    from ..kernels.stats import Usage
+
     emit("norm_rope", head_width=128)
-    return {**kernels, "norm_rope": kernel}
+    return {**kernels, "norm_rope": kernel, "norm_usage": Usage()}
 
 
-def _launch(kernel, x, weight, cos, sin, inv, dy=None):
-    out = torch.empty_like(x)
+def _launch(kernel, x, weight, cos, sin, inv, dy=None, *, tail=0):
+    out = x.new_empty((1, x.size(1) + tail, *x.shape[2:])) if tail else torch.empty_like(x)
     rows = inv.numel()
+    output_rows = rows + tail * x.size(2)
     period = x.size(1) if cos.size(0) == 1 and x.size(0) > 1 else 0
-    kernel(grid=((rows + 7) // 8, 1, 1), block=(256, 1, 1),
+    kernel(grid=((output_rows + 7) // 8, 1, 1), block=(256, 1, 1),
            args=[x, weight, cos, sin, x if dy is None else dy, inv, out,
-                 rows, x.size(2), period, int(dy is not None)])
+                 rows, x.size(2), period, int(dy is not None), output_rows])
     return out
 
 
 class _NormRoPE(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x, weight, cos, sin, kernel):
+    def forward(ctx, x, weight, cos, sin, kernel, tail):
+        if tail and (x.size(0) != 1 or not 0 < tail < 64):
+            raise ValueError("Aligned queries require a single image and less than 64 extra rows")
         inv = x.new_empty(x.shape[:-1], dtype=torch.float32)
-        out = _launch(kernel, x, weight, cos, sin, inv)
+        out = _launch(kernel, x, weight, cos, sin, inv, tail=tail)
         ctx.kernel = kernel
         ctx.save_for_backward(x, weight, cos, sin, inv)
         return out
@@ -139,8 +150,10 @@ class _NormRoPE(torch.autograd.Function):
         grad = grad.contiguous()
         if grad.data_ptr() % 8:
             grad = grad.clone()
+        # The original inverse RMS length excludes any padded suffix. For
+        # one image the valid part of a contiguous BSHD gradient is a prefix.
         dx = _launch(ctx.kernel, *ctx.saved_tensors, grad)
-        return dx, None, None, None, None
+        return dx, None, None, None, None, None
 
 
 def _supported(x, norm, angles):
@@ -155,11 +168,17 @@ def _supported(x, norm, angles):
                  or getattr(norm, "fused", False)))
 
 
-def normalized_rotary(x, norm, angles, kernels):
+def normalized_rotary(x, norm, angles, kernels, *, query_tail=0):
     """Fold only frozen head gains. Other widths and trainable norms keep native autograd."""
     fast = kernels and torch.is_grad_enabled()
-    if fast and "norm_rope" in kernels and _supported(x, norm, angles):
-        return _NormRoPE.apply(x, norm.weight, *angles, kernels["norm_rope"])
+    if fast and "norm_rope" in kernels:
+        usage = kernels.get("norm_usage")
+        if _supported(x, norm, angles):
+            if usage:
+                usage.used += 1
+            return _NormRoPE.apply(x, norm.weight, *angles, kernels["norm_rope"], query_tail)
+        if usage:
+            usage.skipped += 1
     x = norm(x)
     if fast and cuda_ops.can_rotate(x, angles):
         return cuda_ops.Rotate.apply(x, *angles, kernels["rotate"])

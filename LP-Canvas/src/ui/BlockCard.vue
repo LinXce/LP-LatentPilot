@@ -25,6 +25,7 @@ import { isObserver } from '../run/observers'
 import { comparisonNode } from '../run/state'
 import { branchIndex } from '../flow/branches'
 import InlineField from './InlineField.vue'
+import StrategyPicker from './StrategyPicker.vue'
 import ResizeGrip from './ResizeGrip.vue'
 import {
   ChevronDown,
@@ -239,6 +240,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
         :class="{ 'has-details': editable && fields.extra.length }"
       >
         <div v-if="rows.length" :class="training ? 'train-meta' : 'properties'">
+          <StrategyPicker v-if="n.kind === 'runtime'" :node="n" compact />
           <InlineField
             v-for="r in rows"
             :key="r.owner.id + '-' + (r.interval?.steps ?? parameterSlot(r.key))"

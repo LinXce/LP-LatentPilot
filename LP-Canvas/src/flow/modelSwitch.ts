@@ -1,8 +1,10 @@
-import { operatorKeys, placementKeys, updateMode } from './conditional.ts'
+import { operatorKeys, placementKeys, reconcileFields, swapRates, updateMode } from './conditional.ts'
+import { mayPlanBF16 } from './acceleration.ts'
+import { operatorAdapter } from './operatorContext.ts'
 import { providers } from './valueLinks.ts'
-import { branchIndex } from './branches.ts'
+import { branchIndex, users } from './branches.ts'
 import { adapterKey, before, modelKey, offline, selection } from './graph.ts'
-import type { Block, Params, Workflow } from './types.ts'
+import type { Block, Catalog, Params, Workflow } from './types.ts'
 
 // Resolve ownership only on a model change. Shared components must stay intact,
 // including a layer picker connected to an adapter without a training target.
@@ -44,6 +46,7 @@ const specific = new Set([
   ...operatorKeys,
   'runtime.weight_prefetch',
   'training.muon_update',
+  'training.adamw_update',
   'runtime.base_storage',
   'runtime.low_vram',
   ...placementKeys,
@@ -80,7 +83,9 @@ function migrate(params: Params, base: string) {
     const field = fields[k]
     if (
       paths.has(k) ||
-      (k.startsWith('runtime.ffn_') && !base.startsWith('moss_image_')) ||
+      ((k.startsWith('runtime.ffn_') || k.startsWith('runtime.lokr_')) &&
+        !base.startsWith('moss_image_')) ||
+      (k === 'runtime.norm_rope' && base === 'krea2') ||
       !field ||
       (typeof v === 'number' &&
         ((field.maximum !== null && v > field.maximum) || (field.minimum !== null && v < field.minimum)))
@@ -119,10 +124,17 @@ function profile(n: Block, from: string, to: string): Block {
     return result
   }
   const method = n.kind === 'adapter' ? String(n.params[adapterKey] ?? 'lora') : ''
-  const params = update(n.params, method)
+  // Model-specific drafts always store ordinary rates in the active slot,
+  // even if the user changed models while editing a Prodigy multiplier.
+  const prodigy = n.kind === 'optimizer' && n.params['training.optimizer'] === 'prodigy'
+  const active = prodigy ? { ...n.params } : n.params
+  const parked = prodigy ? { ...n.inactive } : n.inactive
+  if (prodigy) swapRates(active, parked!)
+  const params = update(active, method)
   if (n.kind === 'model') params[modelKey] = to
   const hidden = 'hidden_' + method
-  const inactive = n.inactive || hidden + to in drafts ? update(n.inactive ?? {}, hidden) : undefined
+  const inactive = parked || hidden + to in drafts ? update(parked ?? {}, hidden) : undefined
+  if (prodigy) swapRates(params, inactive!)
   if (method) {
     const other = method === 'lora' ? 'lokr' : 'lora'
     if (drafts[other]) drafts[other] = update(drafts[other], other)
@@ -148,7 +160,9 @@ export function changeModel(w: Workflow, model: Block, next: string, snapshot = 
       return n
     const updated = profile(n, current, next)
     const key = 'training.optimizer'
-    if (n.kind !== 'optimizer' || key in n.params || providers(w, n).has(key)) return updated
+    if (!['optimizer', 'muon_kernel'].includes(n.kind)) return updated
+    const owner = n.kind === 'optimizer' ? n : optimizerOwner(w, n)
+    if (!owner || key in owner.params || providers(w, owner).has(key)) return updated
     // An implicit optimizer follows its base. Apply the same conditional field
     // rules as a manual change without turning the new default into an override.
     const method = selection(w, n)[1]
@@ -158,7 +172,7 @@ export function changeModel(w: Workflow, model: Block, next: string, snapshot = 
     }
     const defaults = fields(next)
     if (!defaults || fields(current)?.[key]?.default === defaults[key]?.default) return updated
-    const mode = updateMode(updated.params, updated.inactive, key, undefined, n.kind, defaults)
+    const mode = updateMode(updated.params, updated.inactive, key, undefined, 'optimizer', defaults)
     return { ...updated, ...mode, inactive: Object.keys(mode.inactive).length ? mode.inactive : undefined }
   })
 }
@@ -167,4 +181,65 @@ export function changeMethod(n: Block, next: string) {
   const current = String(n.params[adapterKey] ?? 'lora')
   const drafts = { ...n.drafts, [current]: n.params, ['hidden_' + current]: n.inactive ?? {} }
   return { params: { ...drafts[next], [adapterKey]: next }, inactive: drafts['hidden_' + next], drafts }
+}
+
+function optimizerOwner(w: Workflow, n: Block) {
+  const { outgoing, byId } = branchIndex(w)
+  const edges = outgoing.get(n.id)
+  if (edges?.length === 1 && edges[0].port === 'muon_kernel') return byId.get(edges[0].target)
+}
+
+export function updateOptimizerPart(w: Workflow, owner: Block, next: Params, fields: Catalog['fields']) {
+  const child = before(w, owner.id, 'muon_kernel')
+  if (!child || optimizerOwner(w, child)?.id !== owner.id) return
+  const key = 'training.optimizer'
+  const { params, inactive } = updateMode(child.params, child.inactive, key, next[key], 'optimizer', fields)
+  delete params[key]
+  return { ...child, params, inactive: Object.keys(inactive).length ? inactive : undefined }
+}
+
+// A change on one branch must never rewrite an operator used by another.
+// Preserve both the selected and the already parked values of the old method.
+export function changeAdapter(w: Workflow, adapter: Block, next: string) {
+  const from = String(adapter.params[adapterKey] ?? 'lora')
+  const tasks = new Set(users(w, adapter.id))
+  if (from === next) return w.nodes
+  return w.nodes.map((n) => {
+    if (n === adapter || n.id === adapter.id) return { ...n, ...changeMethod(n, next) }
+    if (!['runtime', 'precision', 'kernels', 'lora_kernel', 'ffn_kernel'].includes(n.kind)) return n
+    const receivers = users(w, n.id)
+    if (!receivers.length || !receivers.every((t) => tasks.has(t))) return n
+    const drafts = { ...n.drafts }
+    let changed = false
+    function swap(values: Params, prefix: string) {
+      const parked = Object.entries(values).filter(([k]) => operatorAdapter(k) === from)
+      const restore = drafts[prefix + next]
+      if (!parked.length && !restore) return values
+      changed = true
+      if (parked.length) drafts[prefix + from] = Object.fromEntries(parked)
+      delete drafts[prefix + next]
+      const result = { ...values }
+      for (const [key] of parked) delete result[key]
+      for (const [k, value] of Object.entries(restore ?? {}))
+        if (operatorAdapter(k) === next && !(k in result)) result[k] = value
+      return result
+    }
+    const [base] = selection(w, n)
+    // Model profiles can be restored after a later method change. Rotate their
+    // parked fields too, so they never reintroduce the other adapter's knobs.
+    for (const { id } of offline.capabilities.components.base_models ?? []) {
+      if (id === base) continue
+      for (const prefix of ['', 'hidden_']) {
+        const name = prefix + id
+        if (drafts[name]) drafts[name] = swap(drafts[name], 'operator_' + name + '_')
+      }
+    }
+    const params = { ...swap(n.params, 'operator_' + base + '_') }
+    const inactive = { ...swap(n.inactive ?? {}, 'operator_hidden_' + base + '_') }
+    if (!changed) return n
+    // Precision or fusion policy can change while the other adapter is active.
+    const keys = operatorKeys.filter((key) => operatorAdapter(key) === next)
+    reconcileFields(params, inactive, keys, n.kind, undefined, mayPlanBF16(w, n, params))
+    return { ...n, params, inactive: Object.keys(inactive).length ? inactive : undefined, drafts }
+  })
 }

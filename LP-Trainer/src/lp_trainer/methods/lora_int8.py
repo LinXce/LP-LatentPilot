@@ -175,11 +175,11 @@ def _project_tiles(parts, low, up, base, alpha, plan, cache_rows):
     return out
 
 
-def fused(x, frozen_input, low, up, base, alpha, plan, cache_rows=0, down=None):
+def fused(x, frozen_input, low, up, base, alpha, plan, cache_rows=0, down=None, activation=None):
     # Keep the original tensor identity for share_input. The view is only the
     # autograd edge for dX. No copy or separate quantization for each sibling.
     with torch.no_grad():
-        parts = cuda_ops.int8_operands(x, base, False)
+        parts = cuda_ops.int8_operands(x, base, False, activation=activation)
     return Up.apply(frozen_input, low, up, base, alpha, plan, parts, cache_rows, down)
 
 
@@ -224,9 +224,6 @@ class Up(torch.autograd.Function):
         if ctx.needs_input_grad[2]:
             dup = (grad2.T @ low.flatten(0, -2)).mul_(ctx.alpha)
         if ctx.needs_input_grad[0]:
-            if down is not None:
-                prepared = ctx.base.lora_grad.prepare(dlow, down)
-            dx = cuda_ops.int8_product(grad, ctx.base, True)
-            if down is not None:
-                ctx.base.lora_grad.add_input(dx, prepared)
+            prepared = ctx.base.lora_grad.prepare(dlow, down) if down is not None else None
+            dx = cuda_ops.int8_product(grad, ctx.base, True, lora=prepared)
         return dx, dlow, dup, None, None, None, None, None, None

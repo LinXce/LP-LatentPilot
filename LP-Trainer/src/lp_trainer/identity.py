@@ -10,6 +10,7 @@ from .config_fields import fields_for
 from .data.size import normalize_size
 from .data.tokens import token_limit_key
 from .files import UserError, fingerprint
+from .optimizer_spec import MUON_DEFAULTS
 
 # Revisions change only when the respective behavior or tensor layout changes.
 # The package version records provenance and cannot establish compatibility alone.
@@ -60,8 +61,11 @@ OPTIONAL_DEFAULTS = {
                 "text_encoder_batch_size": 1, "prefetch_batches": 0,
                 "activation_cache_mib": -1, "adaptive_cache": False, "kernel_mode": "auto",
                 "kernel_profile": False, "nvfp4_backward": False, "int8_gemm": "auto", "lora_forward": "auto",
-                "lora_backward": "auto", "ffn_chunk_rows": -1, "ffn_gate_cache": True,
-                "weight_prefetch": "auto", "attention_backend": "auto"},
+                "lora_backward": "auto", "lora_down": "legacy", "lora_int8_projections": [],
+                "moss_input_fusion": False, "ffn_chunk_rows": -1, "ffn_gate_cache": True,
+                "weight_prefetch": "auto", "attention_backend": "auto", "norm_rope": "auto",
+                "lokr_mix": "auto", "lokr_projection": "auto", "int8_decode": "auto",
+                "convrot": "auto", "fp8_decode": "auto"},
     "training": {"extra_steps": 0, "checkpoint_every": -1, "checkpoint_every_epochs": -1, "checkpoint_at_end": True,
                  "checkpoint_minutes": 0, "checkpoint_keep": 0, "checkpoint_reserve_gib": 0.,
                  "adapter_precision": "auto", "warmup_start_ratio": 0., "hold_steps": 0,
@@ -69,7 +73,9 @@ OPTIONAL_DEFAULTS = {
                  "drop_last": False, "gradient_every": 0, "gradient_top_k": 3,
                  "beta1": 0.9, "beta2": -1., "eps": 0., "momentum": 0.95, "nesterov": True,
                  "ns_steps": 5, "adjust_lr_fn": "match_rms_adamw", "muon_batch": True,
-                 "muon_update": "auto"},
+                 "muon_update": "auto", "adamw_update": "auto", **MUON_DEFAULTS,
+                 "adafactor_clip_threshold": 1., "prodigy_d_coef": 1.,
+                 "prodigy_bias_correction": True, "prodigy_safeguard_warmup": True},
     "lokr": {"projections": [], "rank_dropout": 0., "module_dropout": 0.},
 }
 
@@ -253,6 +259,16 @@ def verify_identity(stored, expected, *, preflight=False, cfg=None):
         # Older checkpoints bind the full configuration by digest without
         # storing the policy separately. Suggest a field only on an exact match.
         fields = fields_for(registry.REGISTRY.resolve(cfg))
+        if "runtime.moss_input_fusion" in fields:
+            enabled = not cfg["runtime"].get("moss_input_fusion", False)
+            runtime = {**cfg["runtime"], "moss_input_fusion": enabled}
+            if settings_digest({**cfg, "runtime": runtime}) == stored["settings"]:
+                raise UserError("完整恢复请" + ("开启" if enabled else "关闭") + " MOSS 输入融合（runtime.moss_input_fusion）")
+        if down := fields.get("runtime.lora_down"):
+            for mode in down.choices:
+                runtime = {**cfg["runtime"], "lora_down": mode, "lora_int8_projections": []}
+                if settings_digest({**cfg, "runtime": runtime}) == stored["settings"]:
+                    raise UserError(f"完整恢复请将 runtime.lora_down 设为 {mode}，并清空共享 INT8 的投影选择")
         if "runtime.nvfp4_backward" in fields:
             enabled = not cfg["runtime"].get("nvfp4_backward", False)
             runtime = {**cfg["runtime"], "nvfp4_backward": enabled}

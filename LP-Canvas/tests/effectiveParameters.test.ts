@@ -73,7 +73,7 @@ test('low-memory placement reports its controlling field and effective count wit
   for (const row of rows.slice(0, 3)) {
     assert.equal(row.field, 'runtime.low_vram')
     assert.equal(row.src, 'resource')
-    assert.equal(row.name, '显存优先')
+    assert.equal(row.name, '极低显存模式')
   }
   assert.deepEqual(filterParameters(rows, '引擎默认'), [])
   assert.deepEqual(report, before)

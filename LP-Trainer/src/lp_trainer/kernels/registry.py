@@ -17,6 +17,9 @@ class Operator:
     adapters: tuple = ()
     optimizer: str = ""
     switch: str = ""
+    # These standard accelerated implementations predate kernel_mode. Preserve
+    # their defaults in older graphs, including graphs using legacy fusion.
+    independent: bool = False
 
     def reason(self, cfg):
         runtime = cfg["runtime"]
@@ -25,7 +28,7 @@ class Operator:
             return "cpu"
         if runtime.get("compute_mode", "deterministic") not in self.modes:
             return "mode"
-        if runtime.get("kernel_mode", "auto") == "legacy":
+        if not self.independent and runtime.get("kernel_mode", "auto") == "legacy":
             return "legacy"
         settings = cfg.get("training", {}) if self.optimizer else runtime
         if self.switch and settings.get(self.switch) in ("legacy", "off", False):
@@ -45,14 +48,19 @@ MOSS = ("moss_image_base", "moss_image_sft")
 INT8 = ("fast_int8",)
 OPERATORS = MappingProxyType({
     "muon_update": Operator("Muon 动量和参数更新", optimizer="muon", switch="muon_update"),
+    "adamw_update": Operator("AdamW 融合更新", optimizer="adamw", switch="adamw_update", independent=True),
     "attention": Operator("注意力后端"),
     "weight_prefetch": Operator("权重预取", switch="weight_prefetch"),
-    "norm_rope": Operator("Q/K 归一化与旋转", models=(*MOSS, "anima")),
+    "norm_rope": Operator("Q/K 归一化与旋转", models=(*MOSS, "anima"), switch="norm_rope"),
     "int8_gemm": Operator("INT8 矩阵乘法与反量化", modes=INT8, switch="int8_gemm"),
     "nvfp4_backward": Operator("NVFP4 冻结层反向", modes=INT8, models=MOSS, switch="nvfp4_backward"),
-    "int8_decode": Operator("INT8 向量反量化", modes=INT8),
-    "lokr_mix": Operator("LoKr 因子混合", models=MOSS, adapters=("lokr",)),
-    "lokr_projection": Operator("LoKr 残差融合", models=MOSS, modes=INT8, adapters=("lokr",), switch="int8_gemm"),
+    "int8_decode": Operator("INT8 向量反量化", modes=INT8, switch="int8_decode"),
+    "convrot": Operator("ConvRot 旋转融合", modes=INT8, switch="convrot"),
+    "fp8_decode": Operator("FP8 权重解码", modes=("fast_bf16",), switch="fp8_decode", independent=True),
+    "lora_down": Operator("LoRA 下投影", modes=INT8, models=MOSS, adapters=("lora",), switch="lora_down"),
+    "moss_input": Operator("MOSS 输入融合", modes=INT8, models=MOSS, switch="moss_input_fusion"),
+    "lokr_mix": Operator("LoKr 因子混合", models=MOSS, adapters=("lokr",), switch="lokr_mix"),
+    "lokr_projection": Operator("LoKr 残差融合", models=MOSS, modes=INT8, adapters=("lokr",), switch="lokr_projection"),
     "lora_backward": Operator("LoRA 输入梯度融合", modes=INT8, adapters=("lora",), switch="lora_backward"),
     "lora_forward": Operator("LoRA 上投影融合", modes=INT8, adapters=("lora",), switch="lora_forward"),
     "ffn_chunks": Operator("分块前馈", models=MOSS, adapters=("lora",)),
@@ -69,6 +77,18 @@ def reason(cfg, key):
         return why
     if key == "nvfp4_backward" and not cfg["runtime"].get("nvfp4_backward"):
         return "disabled"
+    if key == "lora_down":
+        if cfg["runtime"].get("lora_down", "legacy") == "legacy":
+            return "disabled"
+        if uses_dropout(cfg.get("lora", {})):
+            return "dropout"
+        if not allows(cfg, "lora_forward"):
+            return "forward_disabled"
+    if key == "moss_input":
+        if not cfg["runtime"].get("moss_input_fusion"):
+            return "disabled"
+        if cfg["runtime"].get("kernel_mode") != "experimental" or cfg.get("lora", {}).get("mod_rank"):
+            return "mode"
     if key in ("lora_forward", "lora_backward", "lokr_mix", "lokr_projection", "ffn_gate"):
         if cfg.get("training", {}).get("adapter_precision") == "fp32":
             return "adapter_precision"
@@ -76,13 +96,15 @@ def reason(cfg, key):
         if opts.get("rank_dropout") or opts.get("module_dropout"):
             return "dropout"
     if key in ("lokr_mix", "lokr_projection"):
+        if key == "lokr_projection" and not allows(cfg, "int8_gemm"):
+            return "disabled"
         opts = cfg.get("lokr", {})
         if uses_dropout(opts):
             return "dropout"
-        if opts.get("factor", 0) not in (0, 8):
+        if opts.get("factor", 0) not in (0, 8, 16):
             return "factor"
         rank = opts.get("rank", 16)
-        if rank % 16 or rank > 2048:
+        if rank % 16 or not 0 <= rank <= 2048:
             return "rank"
     if key in ("lora_backward", "ffn_gate"):
         lokr = cfg.get("components", {}).get("adapter") == "lokr"
@@ -96,3 +118,64 @@ def reason(cfg, key):
 def describe(cfg):
     """Report eligibility separately from measured launches and fallbacks."""
     return {key: reason(cfg, key) or "candidate" for key in OPERATORS}
+
+
+def _weight_candidates(states, runtime, transformer):
+    """Narrow candidates only when the verified tensor header is available."""
+    from ..models.formats import CONVROT_WIDTHS
+
+    layouts = transformer.get("quantization")
+    if layouts is None:
+        return
+    if states["convrot"] == "candidate":
+        rotated = [p for p in layouts.values() if p.get("format") == "int8_tensorwise" and p.get("rotation")]
+        if not rotated:
+            states["convrot"] = "unrotated"
+        elif not any(p["rotation"] == 256 and p["shape"][-1] in CONVROT_WIDTHS for p in rotated):
+            states["convrot"] = "unsupported"
+    if states["fp8_decode"] == "candidate" and runtime.get("base_storage") != "fp8":
+        if not any(p.get("format") == "float8_e4m3fn" for p in layouts.values()):
+            states["fp8_decode"] = "no_fp8"
+
+
+def candidates(cfg, transformer=None, resources=None):
+    """Apply whole-run dependencies after basic eligibility. No I/O or CUDA probes."""
+    from .ffn import chunk_limit
+
+    states = describe(cfg)
+    runtime = cfg["runtime"]
+    if transformer:
+        _weight_candidates(states, runtime, transformer)
+    chunks = chunk_limit(cfg)
+    # The same microbatch bound controls the worker's choice between retaining
+    # gates and splitting the FFN. A configured limit alone does not force a split.
+    rows = (resources or {}).get("microbatch_token_rows")
+    if states["ffn_chunks"] == "candidate":
+        if chunks and rows is not None and rows <= chunks:
+            states["ffn_chunks"] = "within_limit"
+        elif not cfg["training"].get("gradient_checkpointing"):
+            states["ffn_chunks"] = "checkpointing"
+        elif uses_dropout(cfg.get("lora", {})):
+            states["ffn_chunks"] = "dropout"
+        elif not chunks:
+            states["ffn_chunks"] = "no_chunks"
+    if states["ffn_gate"] == "candidate":
+        from ..components.moss_image.lokr_cache import cache_factor
+
+        method = cfg.get("components", {}).get("adapter", "lora")
+        opts = cfg.get(method, {})
+        if uses_dropout(opts):
+            states["ffn_gate"] = "dropout"
+        elif method == "lokr" and not cache_factor(opts.get("factor", 0), opts.get("rank", 16)):
+            states["ffn_gate"] = "cache_shape"
+        elif method == "lokr" and (opts.get("projections") or opts.get("targets", "all") not in ("all", "ffn")):
+            states["ffn_gate"] = "targets"
+        elif chunks and rows is not None and rows > chunks:
+            states["ffn_gate"] = "chunked"
+        elif not cfg["training"].get("gradient_checkpointing"):
+            states["ffn_gate"] = "checkpointing"
+        elif runtime.get("activation_offload") or runtime.get("low_vram") or not runtime.get("activation_cache_mib", -1):
+            states["ffn_gate"] = "cache"
+    if states["lokr_projection"] == "disabled" and runtime.get("lokr_projection", "auto") == "auto":
+        states["lokr_projection"] = "gemm_disabled"
+    return states

@@ -80,6 +80,7 @@ class AnimaSession(FlowSession):
         kernels = build_kernels(device, int8, run.emit) if fast else None
         if kernels and allows(cfg, "norm_rope"):
             kernels = norm_rope.extend(kernels, device, run.emit)
+            self.norm_usage = kernels.get("norm_usage")
         self.fused = bool(kernels)
         physical, free = device_space(device, runtime)
         self.offloaded, need = place(plan, runtime, free)

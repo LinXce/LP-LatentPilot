@@ -37,7 +37,7 @@ class Anima(BaseModel):
             "model.vae": Field("", "Qwen-Image VAE，16 通道，非 2.1 版", path=True),
             "data.max_tokens": Field(0, "Qwen3 和 T5 分别检查上限，T5 含结束符。0 不限，超限报错。"
                                       "批次预算的 512 行下限不参与上限检查。", minimum=0),
-            "training.learning_rate": Field(2e-5, "Anima 每次更新的学习率", (), 1e-12, 1.0),
+            "training.learning_rate": Field(2e-5, "Anima 每次更新的学习率。Prodigy 使用学习率倍率，未指定时为 1", (), 1e-12, 1.0),
             "sample.steps": Field(35, "Euler 去噪步数", (), 1, 200),
             "sample.guidance": Field(4., "CFG 引导，1 关闭负向分支", (), 1, 30),
             "sample.shift": Field(3., "Anima 采样时间偏移", (), 0.1, 50),
@@ -82,7 +82,7 @@ class Anima(BaseModel):
         return resolve_assets(plan or self.plan(model), full=full, acquire=acquire, emit=emit,
                               inspect=assets.inspect)
 
-    def estimate(self, cfg, parts, samples, trainable, tokens):
+    def estimate(self, cfg, parts, samples, trainable, tokens, *, optimizer_bytes=None):
         # Only the ten targetable projections per block are packed or paged.
         # Both text networks live exclusively in the caption worker.
         size = 2 if cfg["training"]["precision"] == "bf16" else 4
@@ -97,7 +97,7 @@ class Anima(BaseModel):
             layer = projected + sum(dst for _, dst in projections().values()) * 4
         plan = estimate_flow(cfg, samples, trainable, max(tokens or 0, CONTEXT_FLOOR), self.stride,
                              BASE.width, BASE.depth, [layer] * BASE.depth, fixed - parked,
-                             scratch=BASE.width**2 * 4 * (4 + size))
+                             scratch=BASE.width**2 * 4 * (4 + size), optimizer_bytes=optimizer_bytes)
         if parked:
             plan["conditioning_host_bytes"] = parked
         return plan

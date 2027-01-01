@@ -38,7 +38,7 @@ def snapshot(run: Path, step: int):
     files.update({"export-ema" if k else "export": v for k, v in exports.items()})
     # Paths, preview settings and the run ID are expected to differ after resume.
     fields = ("state_version", "step", "epoch", "offset", "params", "optimizer",
-              "optimizer_name", "ema", "schedule", "python_random")
+              "optimizer_name", "optimizer_groups", "prodigy", "ema", "schedule", "python_random")
     return {k: state.get(k) for k in fields}, files
 
 

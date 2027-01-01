@@ -1,7 +1,7 @@
 """Accumulate the BF16 LoRA input gradient without a transpose or a full dX temporary."""
 from ..models.cuda_sources import _CONVERT, _MMA
 
-DX = _CONVERT + _MMA + r"""
+BF16_PAIR = r"""
 __device__ __forceinline__ unsigned pack(float x, float y) {
     unsigned u;
     asm("cvt.rn.bf16x2.f32 %0, %1, %2;" : "=r"(u) : "f"(y), "f"(x));
@@ -18,6 +18,9 @@ __device__ __forceinline__ unsigned add(unsigned x, unsigned y) {
 #endif
 }
 
+"""
+
+DX = _CONVERT + _MMA + BF16_PAIR + r"""
 extern "C" __global__ void lp_lora_dx(const unsigned *low, const float *weight,
                                        unsigned *out, int rows, int cols) {
     // 128 threads, 128x128 output. Pack the FP32 parameter once in shared

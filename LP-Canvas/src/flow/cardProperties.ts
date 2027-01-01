@@ -29,7 +29,9 @@ export function item(
       summary = hint.split(/[/\\]/).filter(Boolean).at(-1)
     } else if (specs.value[owner.kind].module?.host === 'model') summary = '自动查找'
   } else if (Array.isArray(value)) {
-    summary = key.endsWith('.blocks') ? ranges(value as number[]) || '全部层' : display(value)
+    if (key.endsWith('.blocks')) summary = ranges(value as number[]) || '全部层'
+    else if (key === 'runtime.lora_int8_projections' && !value.length) summary = '全部训练投影'
+    else summary = display(value)
     hint =
       value
         .map((row) => (validPrompt(row) ? row.width + ' × ' + row.height + ' · ' + row.prompt : row))
@@ -66,7 +68,8 @@ function commonRows(n: Block) {
       const placeholder = inherited ? fallback(w, owner, key, snapshot.value) : undefined
       return [item(owner, key, field, value, placeholder, interval?.primary === key ? interval : undefined)]
     })
-    .slice(0, rowLimit(n))
+    .filter((row) => n.kind !== 'runtime' || !catalog.runtime?.strategies || row.key !== 'runtime.device')
+    .slice(0, rowLimit(n) - (n.kind === 'runtime' && catalog.runtime?.strategies ? 1 : 0))
 }
 
 export function cardSettings(n: Block) {

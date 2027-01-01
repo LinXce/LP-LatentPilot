@@ -90,6 +90,22 @@ class ForecastTests(unittest.TestCase):
         self.assertTrue(data["changed_model"] and data["changed_data"] and data["changed_groups"])
         self.assertNotIn("private", repr(data))
 
+    def test_muon_forecasts_keep_default_history_but_separate_changed_precision(self):
+        from lp_service.forecasts import profile
+        from lp_service.previous import compare
+
+        old = dict(components={"adapter": "lora"}, lora={}, data={}, runtime={}, training={"optimizer": "muon"})
+        row = dict(id="id", name="n", status="succeeded", updated=9, dataset="old")
+        modes = set()
+        for storage, compute in itertools.product(("fp32", "int8"), ("bf16", "fp32")):
+            current = dict(old, training=dict(old["training"], muon_momentum_precision=storage,
+                                              muon_orthogonalization_precision=compute))
+            modes.add(profile(current))
+            changes = compare(row, old, current, {}, {})["changes"]
+            self.assertEqual(len(changes), int(storage != "fp32") + int(compute != "bf16"))
+            self.assertEqual(profile(old) == profile(current), not changes)
+        self.assertEqual(len(modes), 4)
+
     def test_change_of_duration_contract(self):
         import json
         from pathlib import Path

@@ -48,7 +48,7 @@ class LoKrLinear(nn.Module):
         if self.training and (self.rank_dropout or self.module_dropout):
             h = mask_residual(h, self.rank_dropout, self.module_dropout)
         weight = self.lokr_w1.to(x.dtype)
-        if self.mix_plan is not None and self.training and torch.is_grad_enabled():
+        if self.mix_plan is not None and self.mix_plan.kernels and self.training and torch.is_grad_enabled():
             mixed = self.mix_plan.mix(h, weight)
             if mixed is not None:
                 return mixed
@@ -56,7 +56,7 @@ class LoKrLinear(nn.Module):
 
     def forward(self, x, *, reduced=None):
         fuse = (self.mix_plan is not None and self.training and torch.is_grad_enabled()
-                and lokr.can_project(self, x))
+                and self.mix_plan.record_projection(self, x))
         if fuse:
             frozen_input = x.view_as(x) if x.requires_grad else x
         else:
@@ -75,8 +75,9 @@ class LoKrBinding:
         options = run.cfg[run.adapter.id]
         precision = run.cfg.get("training", {}).get("adapter_precision", "auto")
         self.targets = attach_projections(backbone, layout, lambda base: LoKrLinear(base, options, device, precision=precision))
-        if allows(run.cfg, "lokr_mix"):
-            self.mix_plan = lokr.enable(self.targets.values(), device, run.emit)
+        mix, projection = allows(run.cfg, "lokr_mix"), allows(run.cfg, "lokr_projection")
+        if mix or projection:
+            self.mix_plan = lokr.enable(self.targets.values(), device, run.emit, mix=mix, projection=projection)
         self.params = parameters(self.targets)
         self.layer_count = len(self.targets)
         self.preserve_rng = uses_dropout(options)

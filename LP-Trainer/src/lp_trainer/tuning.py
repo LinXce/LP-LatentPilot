@@ -10,9 +10,13 @@ from .plan import buckets
 WARMUP = 2
 MEASURE = 5
 MIN_GAIN = 0.03
+# May only try the unfused alternative when this workload actually ran the
+# accelerated implementation. Never change quantization or optimizer precision.
+NATIVE_ALTERNATIVES = ("lokr_mix", "lokr_projection", "norm_rope", "int8_decode")
 FIELDS = (
     "auto_offload", "activation_cache_mib", "activation_offload", "weight_prefetch",
     "prefetch_batches", "attention_backend", "compute_mode", "nvfp4_backward", "ffn_gate_cache",
+    "int8_gemm", "lora_backward", *NATIVE_ALTERNATIVES,
 )
 
 
@@ -91,6 +95,14 @@ def refinement(cfg, results, budget_gib):
             add("midpoint", activation_cache_mib=midpoint)
     if baseline.get("gates") and allows(cfg, "ffn_gate"):
         add("gates", ffn_gate_cache=False)
+    counters = baseline.get("execution") or {}
+    # Spend at most one of the three slots on the most frequently used LoKr
+    # path before optional changes to placement or combined trials.
+    lokr = [k for k in ("lokr_mix", "lokr_projection")
+            if counters.get(f"op_{k}_used") and allows(cfg, k)]
+    if lokr:
+        key = max(lokr, key=lambda k: counters[f"op_{k}_used"])
+        add(key + "_native", **{key: "legacy"})
     if not baseline.get("prefetch") and runtime.get("weight_prefetch") != "overlap":
         add("prefetch_on", weight_prefetch="overlap")
     # Only combine measured changes that individually improved rate or
@@ -107,6 +119,19 @@ def refinement(cfg, results, budget_gib):
     if len(choices) >= 2:
         first, second = sorted(choices, key=lambda s: -s["it_per_sec"])[:2]
         add("combined", **(first["changes"] | second["changes"]))
+    # Spend any remaining slots on the actual workload. Do not disable a
+    # fusion which never ran, or force a path that failed a numerical guard.
+    if allows(cfg, "int8_gemm"):
+        if counters.get("op_int8_gemm_used"):
+            add("gemm_native", int8_gemm="legacy")
+        elif (counters.get("op_int8_gemm_calls") and not counters.get("op_int8_gemm_mismatch")
+              and runtime.get("int8_gemm") == "auto"):
+            add("gemm_fused", int8_gemm="fused")
+    if counters.get("op_lora_backward_used") and allows(cfg, "lora_backward"):
+        add("backward_native", lora_backward="legacy")
+    for key in NATIVE_ALTERNATIVES:
+        if counters.get(f"op_{key}_used") and allows(cfg, key):
+            add(key + "_native", **{key: "legacy"})
     return extra
 
 
@@ -185,6 +210,19 @@ def probe_config(cfg, work):
 def dispatch_issue(choice, stats, current):
     """Do not recommend a requested kernel if the worker used a fallback."""
     patch = choice["changes"]
+    execution = stats.get("execution") or {}
+    if any(v for k, v in execution.items() if k.endswith("_mismatch")):
+        return "算子未通过本次数值校验，已排除该方案"
+    for key in NATIVE_ALTERNATIVES:
+        if patch.get(key) == "legacy":
+            if not ((current or {}).get("execution") or {}).get(f"op_{key}_used"):
+                return "基准批次未命中该算子，无需关闭"
+            if execution.get(f"op_{key}_used"):
+                return "关闭后仍有调用，未采用该方案"
+    if patch.get("int8_gemm") == "fused" and not execution.get("op_int8_gemm_used"):
+        return "本次没有实际调用 INT8 矩阵融合"
+    if patch.get("ffn_gate_cache") is False and current and not current.get("gates"):
+        return "当前批次没有使用门控缓存"
     if patch.get("weight_prefetch") == "overlap" and not stats.get("prefetch"):
         return "本机当前放置方案无法启用权重预取"
     if (choice.get("id") == "midpoint" and current and

@@ -63,7 +63,7 @@
 | 计划训练量 | 默认 `max_steps = 100`。按轮次时省略显式 `max_steps`，改设正数 `max_epochs`。`batch_size` 和 `gradient_accumulation_steps` 分别控制实际微批大小和累积次数 |
 | 时间步 | 默认 `moss` 为带均匀混合的截断离散分布。也支持 `uniform` 和 `logit_normal`。`time_shift` 控制训练时间偏移，与采样的 `sample.shift` 独立 |
 | 流匹配 | 浮点潜变量与噪声线性插值，速度目标为噪声减干净样本。`loss` 支持 `mse`、`mae`、`huber`。`weighting` 默认 `none`，`x0` 乘 σ²，`eps` 乘 (1−σ)² |
-| 优化器 | Base 和 SFT 的 LoRA、LoKr 默认用 `muon`，可批量更新同形矩阵。`adamw` 保留两组矩估计。`lion` 使用一组动量和符号更新。切换优化器时建议单独验证学习率 |
+| 优化器 | Base 和 SFT 的 LoRA、LoKr 默认用 `muon`，可批量更新同形矩阵。`adamw` 保留两组矩估计。`lion` 使用一组动量和符号更新。另支持 `adamw8bit`、`lion8bit`、`adafactor` 和 `prodigy`。切换时核对[学习率或倍率](15-精细化训练与验证.md#optimizer-options) |
 | 学习率 | `schedule` 可选 `constant`、`linear`、`cosine`，`warmup_steps` 按更新次数预热，`warmup_ratio` 按总更新次数的比例线性预热，两项不能同时为正。`min_lr_ratio` 控制衰减下限。`max_grad_norm = 0` 关闭裁剪，仍检查非有限梯度 |
 | 平滑权重 | `ema_window` 默认 0。大于 0 时用首次更新初始化，后续每次按 `1 / max(1, ema_window × 总步数)` 向新值移动。`ema_device` 默认 `cpu`，也可用 `device` |
 | 权重输出 | `save_every` 按更新次数，`save_every_epochs` 按完整轮次。0 关闭该间隔。正常完成时始终导出最终权重 |
@@ -103,16 +103,16 @@ seed = 0
 
 <a id="low-vram"></a>
 
-### 显存优先
+### 显存预算与极低显存模式
 
-在画布中先选 Base 或 SFT 的「常规训练」，再到「运行资源」按显卡标称容量选择 24、16、8、4 GB。四档都按 50 轮训练第 10–41 层，默认使用 Muon、1024、Rank 32 和 Alpha 128，8 GB 和 4 GB 档把 EMA 移到 CPU。「MOSS · 512 试训」使用 512、Rank 16、Alpha 64 和 CPU 图像编码。详见[档位与恢复方式](../../LP-Canvas/docs/用户节点手册.md#low-vram)。
+在画布中先选 Base 或 SFT 的「常规训练」，再到「训练加速」按显卡标称容量选择 24、16、8、4 GB。四档都按 50 轮训练第 10–41 层，默认使用 Muon、1024、Rank 32 和 Alpha 128，8 GB 和 4 GB 档把 EMA 移到 CPU。「MOSS · 512 试训」使用 512、Rank 16、Alpha 64 和 CPU 图像编码。详见[档位与恢复方式](../../LP-Canvas/docs/用户节点手册.md#low-vram)。
 
-`runtime.vram_budget_gib` 默认 0，继续跟随可用量。四档依次设为 21、13、6、2.75 GiB。正值用于规划文本编码层、训练层和可选缓存。开启自动卸载后，预检按预算估算需要卸载的层数，运行时再按当前可用量调整。训练预留计入预算，人工指定的最低卸载层数始终保留。CPU 和显存优先模式忽略此值。VAE、临时分配、驱动及其他程序都可能改变峰值。请用小批量试跑，确认可用后再扩展。
+`runtime.vram_budget_gib` 默认 0，继续跟随可用量。四档依次设为 21、13、6、2.75 GiB。正值用于规划文本编码层、训练层和可选缓存。开启自动卸载后，预检按预算估算需要卸载的层数，运行时再按当前可用量调整。训练预留计入预算，人工指定的最低卸载层数始终保留。CPU 和极低显存模式忽略此值。VAE、临时分配、驱动及其他程序都可能改变峰值。请用小批量试跑，确认可用后再扩展。
 
 沿用自己的训练参数时，在已有的 `[runtime]` 段里加入 `low_vram = true`。先确认设备是 CUDA，并保留 `training.gradient_checkpointing = true`。无需修改计算精度、训练层、批量或优化器。EMA 默认保留当前放置方式，启用 EMA 时可单独选择 `training.ema_device = "cpu"`。
 
 - **编码阶段**　文本编码器逐层换入，图像 VAE 分块。编码批量仍由 `vae_batch_size` 和 `text_encoder_batch_size` 控制。资源紧张请从 1 开始。
-- **图像编码放到 CPU**　在已有的 `[runtime]` 段里加 `vae_encode_cpu = true`，仅训练和验证图片的编码改用 CPU 和 FP32。可独立于显存优先启用，比如在保留 1024 和原有秩的情况下减少图像准备阶段的显存。首次准备较慢。两种编码设备使用各自的图像缓存，文本缓存不受此选项影响。完整续训请保留原编码设备。
+- **图像编码放到 CPU**　在已有的 `[runtime]` 段里加 `vae_encode_cpu = true`，仅训练和验证图片的编码改用 CPU 和 FP32。可独立于极低显存模式启用，比如在保留 1024 和原有秩的情况下减少图像准备阶段的显存。首次准备较慢。两种编码设备使用各自的图像缓存，文本缓存不受此选项影响。完整续训请保留原编码设备。
 - **初始化阶段**　启用 SVD 时，在 CPU 上用所选求解器分解权重，再传回低秩基。完整分解会消耗较多内存，CPU 和 CUDA 求解器的结果可能有微小差异。
 - **训练阶段**　全部冻结块按需换入，关闭权重预取与额外激活缓存。重算输入和反向已完成的梯度暂存到系统内存，各微批仍按样本数加权。先按原始参数顺序计算一次全局梯度范数，确认有限后，按组换入梯度和优化器状态。所有组使用同一个裁剪系数。单组参数通常不超过 8 MiB，若单个矩阵更大，按整个矩阵计算。此预算不包含优化器状态和计算工作区。
 - **采样阶段**　`sample.decode_device = "auto"` 直接在 CPU 解码。指定 CUDA 时仍用显卡。提高采样分辨率会增加去噪时的显存需求。
@@ -122,7 +122,9 @@ seed = 0
 
 ### 训练计算模式
 
-仅对新任务选择计算模式。旧配置和工作流缺少 `runtime.compute_mode` 时使用 `deterministic`，无需重写。画布入口在「运行资源」的「训练计算模式」。若模板中没有该节点，请添加它并连到「训练任务」的「运行资源」输入。命令行用户可合并以下字段到已有 TOML 的对应分组。
+新建「训练加速」节点默认选「智能自动」。预检根据本机显卡、底模和预算决定可用的加速路径，校验模型与数据后再参考本机测速。「显存优先」保留预算，单独的「极低显存模式」会接管卸载。LoRA、INT8、前馈、注意力和权重搬运可以直连训练加速。详见[接线与参数优先级](../../LP-Canvas/docs/用户节点手册.md#node-runtime)。
+
+仅对新任务选择计算模式。旧配置和工作流缺少 `runtime.compute_mode` 时使用 `deterministic`，无需重写。画布入口在「训练加速」的「训练计算模式」。若模板中没有该节点，请添加它并连到「训练任务」的「训练加速」输入。命令行用户可合并以下字段到已有 TOML 的对应分组。
 
 ```toml
 [training]
@@ -150,27 +152,31 @@ auto_offload = true
 
 #### 查看算子与训练耗时
 
-在「融合算子」打开「训练阶段计时」、在 `[runtime]` 设置 `kernel_profile = true` 或在启动训练进程前设置环境变量 `LP_KERNEL_PROFILE=1`，完成后用 `python tools/measure_speed.py <任务目录>` 查看 `kernels.kernel_profile`。默认关闭。使用同一条计算流上的 CUDA 事件或 CPU 单调时钟统计，通常跳过首步后最多记录 32 次更新。前向包含取批次与损失，反向包含激活重算，显存优先将分组裁剪、更新和状态搬运合并记为 `paged_update`。分段计时包含相应等待，其他流的拷贝时间可能与计算重叠。超长累积遇到事件上限会标出 `truncated` 并省略均值。正式吞吐对照时关闭计时，使用 `update_it_s` 和 `steady_it_s`。
+在「融合算子」打开「训练阶段计时」、在 `[runtime]` 设置 `kernel_profile = true` 或在启动训练进程前设置环境变量 `LP_KERNEL_PROFILE=1`，完成后用 `python tools/measure_speed.py <任务目录>` 查看 `kernels.kernel_profile`。默认关闭。使用同一条计算流上的 CUDA 事件或 CPU 单调时钟统计，通常跳过首步后最多记录 32 次更新。前向包含取批次与损失，反向包含激活重算，极低显存模式将分组裁剪、更新和状态搬运合并记为 `paged_update`。分段计时包含相应等待，其他流的拷贝时间可能与计算重叠。超长累积遇到事件上限会标出 `truncated` 并省略均值。正式吞吐对照时关闭计时，使用 `update_it_s` 和 `steady_it_s`。
 
 `kernel_plan` 的 `candidate` 表示模式、模型和微调算法允许尝试。实际使用情况以加载后的实现、按形状的自检与执行统计为准。
+
+**如何核对 MOSS 加速**　`kernel_dispatch.operators` 中的 `weight_prefetch.primed` 记录提前为后续微批搬运的层数。开启计时后，可从 `copy_ms` 和 `wait_ms` 分别查看复制与计算流等待。它们有重叠。使用动态激活缓存时，`moss_cache.expected_replays` 统计预算内微批需要重算的投影。超出尺寸和显存压力下停用的批次单列。
+
+`moss_gate` 统计门控融合，包含重算时的再次编码。`lora_backward.nvfp4_inverse` 只统计 NVFP4 反向同时合并逆旋转和 LoRA 梯度写回的调用。没有启用 NVFP4、没有旋转，或未启用 LoRA 输入梯度融合时均可缺少该项。
 
 ### 多图微批与动态激活缓存
 
 从 0.4.17 起，MOSS 的 INT8 训练按实际分桶和 Token 限制估算同时驻留的图像数量。遇到多图微批时，会先为额外的中间结果和不同尺寸的工作区留出空间。正数 `runtime.activation_cache_mib` 仍表示上限。增加梯度累积不会成倍增加这个预算。查看 `memory_plan` 中的 `microbatch_token_rows`、`activation_headroom_bytes` 和 `retention_bytes` 可核对峰值行数、预留空间与可选缓存计划。
 
-开启 `runtime.adaptive_cache` 后，首次出现更大的微批会提前检查显存。低余量优先释放缓存，连续三次检查通过才恢复。MOSS 缩减档保留注意力和约一半的门控或完整块，释放投影缓存。恢复按两档之间的新增字节数加安全余量判断。
+开启 `runtime.adaptive_cache` 后，首次出现更大的微批会提前检查显存。低余量优先释放缓存，连续三次检查通过才恢复。常规缩减档保留注意力和约一半的门控或完整块，释放投影缓存。实验融合下，连续训练末段全部投影时，改用本批行数、查询对齐和门控容量计算缓存组合。缩减后允许保留部分 Q/K/V/O 以减少重算。恢复按两档之间的新增字节数加安全余量判断。
 
 多图训练有可用缩减档时，在显存和剩余步数充足的情况下做一次吞吐量对照。跳过开头 8 步和切档后的 2 步，每档取 16 步。仅比较微批大小组合和面积分组匹配的更新。至少匹配 8 对，且缩减档快 3% 以上，才会优先保留缩减档。没有新增的训练步、存档或采样。显存压力随时可以中止对照。判断收益请使用真实张数与整轮用时，短尾批会让每步处理的图片数不同。
 
 ## 融合算子策略
 
-在「计算与精度」或「运行资源」里选择。旧任务缺少 `runtime.kernel_mode` 时按 `auto` 读取。确定性模式不启用新算子，保持默认即可。
+在「计算与精度」或「训练加速」里选择。旧任务缺少 `runtime.kernel_mode` 时按 `auto` 读取。确定性模式不启用新算子，保持默认即可。
 
 | 策略 | 适合的用法 | 路径 |
 | --- | --- | --- |
 | `auto` 自动 | 日常加速 | Q/K 的 RMSNorm 与旋转位置编码合并。INT8 加速还会尝试向量反量化、Tensor Core ConvRot 和 LoRA 上投影融合。Q/K 和 ConvRot 启动时先对照本机既有计算，未通过就保留原路径。 |
 | `legacy` 原有算子 | 回测同一配置 | 保留旧版加速，包括高效注意力、已有门控、量化以及预取，关闭这一版增加的融合。 |
-| `experimental` 实验融合 | 显式试验旋转底模 | 用蝶形变换实现 256 通道 ConvRot。减少运算量，会改变求和顺序与取整结果，先小步对照损失和样图。没有 ConvRot 时与自动用同一套计算。 |
+| `experimental` 实验融合 | 核对特定硬件和配置下的速度 | 旋转底模可使用 256 通道 ConvRot 蝶形变换。分片和旋转底模均可尝试动态分配缓存和输入融合。浮点运算顺序可能改变，先用短任务核对吞吐、显存和样图。 |
 
 LoRA 上投影融合适用于 Rank 16、32、64，输出宽度至少 2048 且可被 16 整除，输入必须符合 CUDA BF16 布局要求。首次遇到对应形状时会用局部样本与本机 addmm 核对，结果在同一任务的各层间共享。单行输入、核对不一致的形状和其他秩沿用 addmm。LoKr 可以使用冻结投影和注意力优化。看日志中的 `norm_rope`、`lora_up`、`int8_kernels` 核对可用路径。`lora_up_summary` 汇总本次训练中候选投影的融合与回退次数，包含梯度重算，不包含训练前的自检、采样和常规投影。详情见[融合算子实测](../experiments/0.4.0-dev9融合算子实测.md)。
 
@@ -183,6 +189,8 @@ LoRA 上投影融合适用于 Rank 16、32、64，输出宽度至少 2048 且可
 - `int8_kernels.vector_gradient` 标识具备并行梯度量化能力。通道数、输入布局和权重缩放满足条件时，按四个相邻通道读取。前馈层的宽投影按行分块，LoRA 上投影对照失败时仍使用原始完整形状的 addmm。
 - 较宽的 LoRA 上投影和输入梯度先验证每组 16 个值的归约顺序，必要时再验证每组 8 个值的实现。校验仍要求抽样值逐元素相等。两者都不通过时，LoRA 保留原生计算，已验证的底模 INT8 融合仍可独立使用。算子日志的 `k8_calls` 为第二种实现的实际调用数，`separate_addmm` 为单独执行原生 LoRA 叠加的次数。
 - 支持查询对齐的 MOSS 自动注意力可处理多图微批和逐图文本补齐掩码。仅补齐查询并裁回原长，保留各图有效键值。指定其他注意力后端、使用逐查询掩码或确定性模式时，沿用原计算。
+- 在本机验证的 SM 12.0、cuDNN 可用且 PyTorch 未编入 Flash 注意力的环境，`fast_int8` 加 `kernel_mode = "experimental"` 和自动注意力可对 BF16、24 头、每头宽 128、单图长度 2048～65535 的联合序列做进一步优化。单图优先由归一化与旋转算子直接写入补齐后的 Q。2～8 张图且文本长度不同时，使用丢弃文本后的真实长度，按图分别计算 K/V 有效前缀。后者在极低显存模式、激活卸载或无可信长度时保留原路径。无需改动图片分桶、文本上限和训练批量。
+- 同一设备的实验性 INT8 融合在部分长矩阵上按 SM 数、共享内存和 L2 容量选择遍历顺序，优先级仍服从 INT8 形状策略与 NVFP4 反向。查看 `kernel_dispatch.operators.int8_gemm.grouped` 的命中与回退，`attention.fused_queries`、`variable_calls` 和 `removed_keys` 记录单图合并补齐、变长多图调用及累计跳过的填充键数。计数包含重算，不等于图片数。
 - 用 `tools/measure_speed.py` 对照 `peak_allocated_mib` 与 `peak_reserved_mib`。前者是活跃张量的峰值，后者包括 PyTorch 为重用保留的内存。两项均不涵盖其他进程与 CUDA 驱动的显存。
 
 <a id="operator-options"></a>
@@ -196,13 +204,23 @@ LoRA 上投影融合适用于 Rank 16、32、64，输出宽度至少 2048 且可
 optimizer = "muon"
 muon_batch = true
 muon_update = "auto"
+muon_momentum_precision = "fp32"
+muon_orthogonalization_precision = "bf16"
 
 [runtime]
 kernel_mode = "auto"
 kernel_profile = false
 lora_forward = "auto"
 lora_backward = "auto"
+# 以下两个字段仅用于 LoRA
+lora_down = "legacy"
+lora_int8_projections = []
+moss_input_fusion = false
 int8_gemm = "auto"
+int8_decode = "auto"
+convrot = "auto"
+fp8_decode = "auto"
+norm_rope = "auto"
 nvfp4_backward = false
 ffn_chunk_rows = -1
 ffn_gate_cache = true
@@ -210,11 +228,19 @@ attention_backend = "auto"
 weight_prefetch = "auto"
 ```
 
-- `muon_update` 可改为 `legacy`，保持同形矩阵分组并使用原有更新。自动模式先让行数大于列数的矩阵尝试融合。选 `fused` 时也会尝试其他形状。关闭分组后使用 PyTorch 的逐矩阵 Muon。
+- 普通 AdamW 在 CUDA 加速下默认使用 PyTorch 融合更新。切换优化器后，可设置 `training.adamw_update = "legacy"` 逐张量更新。此开关不控制 AdamW8bit 或 Muon。
+- `muon_update` 可改为 `legacy`，保持同形矩阵分组并使用原有更新。自动模式在 FP32 动量下对行数大于列数的矩阵尝试融合，使用 INT8 动量或选择 `fused` 时也尝试其他形状。关闭分组后逐矩阵计算，两项精度仍然有效。
+- `muon_momentum_precision` 选 `int8` 时，动量按每 32 个元素共享一个 FP32 缩放值压缩。需要提高正交化计算精度时，可单独设置 `muon_orthogonalization_precision = "fp32"`。详见[精度与续训](15-精细化训练与验证.md#optimizer-options)。
 - `lora_forward` 和 `lora_backward` 都可设为 `legacy` 做对照。上投影融合停用时，依赖它的输入梯度和门控复用一起停用。参数梯度仍由原生计算。LoKr 使用独立微调路径。
+- 使用 MOSS LoKr 时可分别设 `runtime.lokr_mix` 和 `runtime.lokr_projection`。前者控制因子混合，后者控制 INT8 投影输出的残差融合。两项默认 `auto`，可按需改为 `legacy`。详见 [LoKr 加速](08-LoKr训练.md)。
+- `lora_down` 默认为 `legacy`。在 MOSS 的 INT8 加速下，LoRA 可先试 `packed_qkv`，合并同秩 Q、K、V 的 BF16 下投影。选 `shared_int8` 时，`lora_int8_projections` 指定哪些投影复用底模输入，如 `["q", "v"]`，空列表代表全部符合条件的投影。前向量化，反向近似求导，适配器仍按原格式导出。
+- `moss_input_fusion` 将 RMSNorm、调制、可选 ConvRot 与量化合并，并对支持的 SiTU 前馈层合并门控和逐行编码。仅在 `fast_int8` 和 `experimental` 下启用，不支持同时训练共享调制层。完整续训保留上述设置。普通动态 INT8 无需旋转，看到 `convrot_projections = 0` 属正常情况。原生 ConvRot 实际执行情况查看 `kernel_dispatch`。
 - `int8_gemm` 可选 `auto`、`legacy`、`fused`。自动按设备和形状选择，优先融合仍要通过布局和本机数值检查。单次校验只覆盖特定输入和实现，无法保证整轮训练逐位一致。
 - `nvfp4_backward` 默认为 `false`。使用 MOSS Base 或 SFT、CUDA、BF16、`fast_int8` 与非 `legacy` 的融合算子策略时，可以设为 `true` 测速。需要原生 NVFP4 的 NVIDIA Blackwell 显卡和支持分块缩放矩阵乘法的 PyTorch、CUDA。无需转换模型文件。冻结层前向仍走 INT8，反向计算输入梯度时才临时将梯度与权重打包为四位。LoRA、LoKr 的参数和导出精度保持原设置，训练轨迹会改变。完整恢复时保持原开关。硬件或数值探测不通过时，关闭该项后重试。训练结束看 `kernel_dispatch` 的 `nvfp4_backward.used` 和 `fallbacks`，仅启动时列出的可用投影数无法说明实际加速次数。
-- `ffn_chunk_rows` 设为 0 关闭。正数指定整个微批每段的目标行数，每张图至少保留一行。自动模式只对显存优先的大输入尝试分块。手动分块需要 MOSS LoRA 加速、梯度重算且 dropout 和 mod_rank 均为 0。使用分块会放弃相应的门控缓存，通常建议先从自动开始。
+- `ffn_chunk_rows` 设为 0 关闭。正数指定整个微批每段的目标行数，每张图至少保留一行。自动模式只对极低显存模式的大输入尝试分块。手动分块需要 MOSS LoRA 加速、梯度重算且 dropout 和 mod_rank 均为 0。使用分块会放弃相应的门控缓存，通常建议先从自动开始。
+- `norm_rope` 控制 Q/K 的归一化和旋转位置编码融合，适用于 MOSS 和 Anima 的 128 维注意力头。选 `legacy` 时分步计算。
+- `int8_decode` 控制 INT8 向量反量化。矩阵融合已完成反量化时，可能没有单独的调用。`convrot` 控制带旋转权重的专用路径。改为 `legacy` 仍会执行模型要求的旋转。普通 INT8 无需旋转。
+- `fp8_decode` 用于 BF16 加速下的 FP8 E4M3 投影。设为 `legacy` 时改用分块转换。该设置不改底模存储格式。FP8 解码和普通 AdamW 融合更新沿用各自的加速开关，不受融合总策略 `legacy` 控制。
 - `attention_backend` 可优先尝试 `flash`、`cudnn`、`efficient` 或 `math`，仍保留兼容实现。长输入使用数学实现可能显著增加峰值。查看实际抽样后端再判断。在实测支持的 MOSS INT8 环境下，自动模式会为无掩码的短文本选择高效实现，并按需补齐长输入的查询行。文本和图像的有效长度保持不变。手动指定优先级会停用这两项自动选择。
 - `weight_prefetch` 可选 `auto`、`off`、`overlap`。合适时可多卸载部分层，利用异步搬运留出显存复用门控，系统内存可能增加。手动激活预算和卸载下限继续生效。这里的预取独立于数据批次预读。
 

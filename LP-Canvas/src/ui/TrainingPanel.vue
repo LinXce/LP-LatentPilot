@@ -24,7 +24,7 @@ import { online, specs } from '../client'
 import { preflight } from '../flow/preflight'
 import { modes, useTrainingPanel } from './useTrainingPanel'
 import ParameterFields from './ParameterFields.vue'
-import TuningButton from './TuningButton.vue'
+import AccelerationPanel from './AccelerationPanel.vue'
 import { focusSetting, runTarget } from './setup'
 import './trainingPanel.css'
 
@@ -243,7 +243,6 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
                   <ClipboardCheck :size="14" />
                   {{ entry.node.kind === 'model' ? '检查模型' : '检查数据集' }}
                 </button>
-                <TuningButton v-if="entry.node.kind === 'runtime'" :node="entry.node" />
                 <button
                   v-if="!search.trim() && mode === 'common' && entry.extra"
                   class="form-more"
@@ -256,6 +255,7 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
                   <component :is="entry.showAll ? ChevronUp : ChevronDown" :size="14" />
                 </button>
               </header>
+              <AccelerationPanel v-if="entry.node.kind === 'runtime'" :node="entry.node" />
               <p v-for="(issue, i) in entry.warnings" :key="i" class="form-warning">
                 {{ issue.message }}
                 <button

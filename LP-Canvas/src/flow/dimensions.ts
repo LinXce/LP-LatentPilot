@@ -15,7 +15,7 @@ export const width = (n: Block) => cardWidth(n) * cardScale(n)
 // Use the same dimensions for hit testing, automatic layout and SVG sockets.
 const heights = new Map<string, number>()
 for (const [px, kinds] of [
-  [136, 'value dit text_encoder tokenizer vae attention_kernel transfer'],
+  [136, 'value dit text_encoder tokenizer vae attention_kernel norm_kernel transfer'],
   // The two start modes share a footprint so a switch cannot cover the next card.
   [176, 'int8_kernel state weights'],
   [
@@ -23,7 +23,7 @@ for (const [px, kinds] of [
     'adapter layer_group layers kernels model subset runtime checkpoint schedule noise loss caption validation prompts dtypes warmup',
   ],
   [210, 'preview plan_preview batch cache'],
-  [244, 'new_lora optimizer output precision sample'],
+  [244, 'new_lora optimizer output precision sample muon_kernel'],
   [282, 'statistics'],
   [420, 'train'],
 ] as const)

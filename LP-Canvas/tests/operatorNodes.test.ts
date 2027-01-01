@@ -7,7 +7,8 @@ import { operatorIssues } from '../src/flow/operatorChecks.ts'
 import { enabled, updateMode } from '../src/flow/conditional.ts'
 import { fieldOwner, reviewBranch } from '../src/flow/preparation.ts'
 import { height, layout, socketY } from '../src/flow/visual.ts'
-import { changeModel } from '../src/flow/modelSwitch.ts'
+import { changeAdapter, changeModel, updateOptimizerPart } from '../src/flow/modelSwitch.ts'
+import { operatorFilter, optimizerFor } from '../src/flow/operatorContext.ts'
 import type { Workflow } from '../src/flow/types.ts'
 
 test('LoRA switches preserve the shared LoKr gate control', () => {
@@ -30,9 +31,12 @@ const runtime = {
   'runtime.int8_gemm': 'fused',
   'runtime.nvfp4_backward': true,
   'runtime.attention_backend': 'flash',
+  'runtime.norm_rope': 'legacy',
 }
 const optimizer = {
   'training.optimizer': 'muon',
+  'training.muon_momentum_precision': 'int8',
+  'training.muon_orthogonalization_precision': 'fp32',
   'training.muon_batch': true,
   'training.muon_update': 'fused',
 }
@@ -61,8 +65,170 @@ function splitAll() {
   return w
 }
 const get = (w: Workflow, kind: string) => w.nodes.find((n) => n.kind === kind)!
-test('all six operator nodes split once, stay upstream and merge with identical native values', () => {
+const method = (w: Workflow, next: string) => ({ ...w, nodes: changeAdapter(w, get(w, 'adapter'), next) })
+const model = (w: Workflow, next: string) => ({ ...w, nodes: changeModel(w, get(w, 'model'), next) })
+
+test('LoRA and LoKr overrides belong to the current adapter and base, including nested and merged parts', () => {
+  const original = splitAll()
+  Object.assign(get(original, 'lora_kernel').params, {
+    'runtime.lora_down': 'shared_int8',
+    'runtime.lora_int8_projections': ['q', 'v'],
+  })
+  const before = structuredClone(effective(original, get(original, 'runtime')))
+  let w = method(original, 'lokr')
+  const lo = get(w, 'lora_kernel')
+  const relevant = operatorFilter(w, lo, branchCatalog(w, lo).fields)
+  assert.equal(relevant('runtime.lora_down'), false)
+  assert.equal(relevant('runtime.lokr_projection'), true)
+  assert.equal(relevant('runtime.ffn_chunk_rows'), false)
+  assert.deepEqual(lo.params, {})
+  assert.deepEqual(get(w, 'ffn_kernel').params, { 'runtime.ffn_gate_cache': false })
+  assert.equal(
+    exchange(w, 'test').nodes.some((n) => 'runtime.lora_backward' in n.params),
+    false,
+  )
+  lo.params['runtime.lokr_mix'] = 'legacy'
+  w = model(w, 'anima')
+  assert.equal(get(w, 'lora_kernel').params['runtime.lokr_mix'], undefined)
+  w = method(w, 'lora')
+  assert.equal(get(w, 'lora_kernel').params['runtime.lora_down'], undefined)
+  w = model(w, 'moss_image_base')
+  assert.deepEqual(effective(w, get(w, 'runtime')), before)
+  w = { ...w, ...mergeParts(w, get(w, 'kernels'), specs) }
+  w = method(w, 'lokr')
+  const r = effective(w, get(w, 'runtime'))
+  assert.equal(r['runtime.lokr_mix'], 'legacy')
+  assert.equal(r['runtime.ffn_chunk_rows'], undefined)
+  assert.equal(r['runtime.lora_down'], undefined)
+  w = method(w, 'lora')
+  assert.deepEqual(effective(w, get(w, 'runtime')), before)
+  assert.deepEqual(effective(original, get(original, 'runtime')), before)
+})
+
+test('switching precision while another adapter is selected reconciles active and parked operators', () => {
+  const source = example()
+  const key = 'runtime.lora_down'
+  const scope = 'runtime.lora_int8_projections'
+  const mode = 'runtime.compute_mode'
+  source.nodes.push(
+    newBlock(
+      'runtime',
+      0,
+      0,
+      {
+        [mode]: 'fast_int8',
+        [key]: 'shared_int8',
+        [scope]: ['q', 'v'],
+      },
+      'runtime',
+    ),
+  )
+  source.edges.push(link('runtime', 'train', 'runtime'))
+  const selectMode = (flow: Workflow, value?: string) => {
+    const r = get(flow, 'runtime')
+    const settings = updateMode(r.params, r.inactive, mode, value, 'runtime')
+    return { ...flow, nodes: flow.nodes.map((n) => (n.id === r.id ? { ...n, ...settings } : n)) }
+  }
+  for (const selected of ['fast_bf16', 'deterministic', undefined]) {
+    let w = method(source, 'lokr')
+    w = method(selectMode(w, selected), 'lora')
+    assert.equal(get(w, 'runtime').params[key], undefined)
+    assert.equal(get(w, 'runtime').inactive?.[key], 'shared_int8')
+    assert.deepEqual(get(w, 'runtime').inactive?.[scope], ['q', 'v'])
+    w = method(selectMode(method(w, 'lokr'), 'fast_int8'), 'lora')
+    assert.equal(get(w, 'runtime').params[key], 'shared_int8')
+    assert.deepEqual(get(w, 'runtime').params[scope], ['q', 'v'])
+    assert.equal(get(w, 'runtime').inactive?.[scope], undefined)
+  }
+})
+
+test('changing a branch does not rewrite a shared operator', () => {
+  const w = splitAll()
+  const lo = get(w, 'lora_kernel')
+  const r = newBlock('runtime', 0, 0, {}, 'sibling')
+  const t = newBlock('train', 0, 0, {}, 'other')
+  const shared = {
+    ...w,
+    nodes: [...w.nodes, r, t],
+    edges: [...w.edges, link(r.id, t.id, 'runtime'), link(lo.id, r.id, 'lora_kernel')],
+  }
+  const changed = method(shared, 'lokr')
+  assert.equal(get(changed, 'lora_kernel'), lo)
+  assert.equal(get(changed, 'ffn_kernel').params['runtime.ffn_chunk_rows'], undefined)
+})
+
+test('optimizer component follows the connected optimizer without overwriting the other family', () => {
   let w = splitAll()
+  const update = (name: string) => {
+    const owner = get(w, 'optimizer')
+    const params = { 'training.optimizer': name }
+    const child = updateOptimizerPart(w, owner, params, branchCatalog(w, owner).fields)!
+    w = {
+      ...w,
+      nodes: w.nodes.map((n) => (n.id === owner.id ? { ...n, params } : n.id === child.id ? child : n)),
+    }
+    const fields = branchCatalog(w, child).fields
+    assert.equal(optimizerFor(w, child, fields), name)
+    const show = operatorFilter(w, child, fields)
+    assert.equal(show('training.muon_update'), name === 'muon')
+    assert.equal(show('training.adamw_update'), name === 'adamw')
+    return child
+  }
+  const initial = structuredClone(get(w, 'muon_kernel').params)
+  const adam = update('adamw')
+  assert.deepEqual(adam.params, {})
+  adam.params['training.adamw_update'] = 'legacy'
+  assert.deepEqual(update('adamw8bit').params, {})
+  assert.deepEqual(update('muon').params, initial)
+  assert.deepEqual(update('adamw').params, { 'training.adamw_update': 'legacy' })
+})
+
+test('MOSS input and LoRA down projection choices survive operator splits and mode changes', () => {
+  const w = splitAll()
+  const lo = get(w, 'lora_kernel')
+  const down = 'runtime.lora_down'
+  const selected = 'runtime.lora_int8_projections'
+  const fusion = 'runtime.moss_input_fusion'
+  const forward = 'runtime.lora_forward'
+  get(w, 'kernels').params['runtime.kernel_mode'] = 'experimental'
+  get(w, 'int8_kernel').params[fusion] = true
+  lo.params[down] = 'shared_int8'
+  lo.params[selected] = ['q', 'v']
+  assert.deepEqual(operatorIssues(w, get(w, 'train'), specs), [])
+  const values = effective(w, get(w, 'runtime'), specs)
+  assert.equal(values[fusion], true)
+  assert.deepEqual(values[selected], ['q', 'v'])
+  assert.deepEqual(get(exchange(w, 'test'), 'lora_kernel').params[selected], ['q', 'v'])
+  for (const [key, mode, restore] of [
+    [down, 'packed_qkv', 'shared_int8'],
+    [forward, 'legacy', 'auto'],
+  ] as const) {
+    const off = updateMode(lo.params, undefined, key, mode, lo.kind)
+    assert.equal(off.params[selected], undefined)
+    assert.equal(enabled(selected, off.params, lo.kind), false)
+    const on = updateMode(off.params, off.inactive, key, restore, lo.kind)
+    assert.deepEqual(on.params, lo.params)
+  }
+  get(w, 'kernels').params['runtime.kernel_mode'] = 'auto'
+  assert.deepEqual(
+    operatorIssues(w, get(w, 'train'), specs).map((i) => i.field),
+    [fusion],
+  )
+})
+
+test('all seven operator nodes split once, stay upstream and merge with identical native values', () => {
+  let w = splitAll()
+  for (const kind of [
+    'lora_kernel',
+    'int8_kernel',
+    'attention_kernel',
+    'ffn_kernel',
+    'transfer',
+    'norm_kernel',
+    'muon_kernel',
+  ]) {
+    assert.equal(w.nodes.filter((n) => n.kind === kind).length, 1, kind)
+  }
   const sent = exchange(w, 'test')
   const placed = layout(w)
   for (const kind of ['runtime', 'optimizer']) {
@@ -120,6 +286,11 @@ test('changing mode and optimizer parks only incompatible compact fields and res
   )
   const e = updateMode(optimizer, undefined, 'training.muon_batch', false, 'muon_kernel')
   assert.equal(e.inactive['training.muon_update'], 'fused')
+  for (const k of ['training.muon_momentum_precision', 'training.muon_orthogonalization_precision']) {
+    assert.equal(enabled(k, e.params, 'muon_kernel'), true)
+    assert.equal(enabled(k, { 'training.optimizer': 'adamw' }, 'optimizer'), false)
+    assert.ok(k in e.params)
+  }
   assert.deepEqual(
     updateMode(e.params, e.inactive, 'training.muon_batch', true, 'muon_kernel').params,
     optimizer,
@@ -128,7 +299,12 @@ test('changing mode and optimizer parks only incompatible compact fields and res
 test('implicit optimizer switches with the model, respects manual values and restores hidden parameters', () => {
   const w = example()
   const key = 'training.optimizer'
-  const extras = { 'training.momentum': 0.8, 'training.muon_update': 'legacy' }
+  const extras = {
+    'training.momentum': 0.8,
+    'training.muon_update': 'legacy',
+    'training.muon_momentum_precision': 'int8',
+    'training.muon_orthogonalization_precision': 'fp32',
+  }
   const opt = newBlock('optimizer', 0, 0, extras, 'optimizer')
   w.nodes.push(opt)
   w.edges.push(link('optimizer', 'train', 'optimizer'))
@@ -178,6 +354,15 @@ test('a shared optimizer picks the receiving model for validation and merging re
   )
   assert.deepEqual(operatorIssues(w, node(w, 'train')!, specs), [])
   assert.equal(operatorIssues(w, other, specs)[0].field, 'training.muon_batch')
+  for (const [k, v] of [
+    ['training.muon_momentum_precision', 'int8'],
+    ['training.muon_orthogonalization_precision', 'fp32'],
+  ]) {
+    kernel.params = { [k]: v }
+    assert.equal(operatorIssues(w, other, specs)[0].field, k)
+    assert.deepEqual(operatorIssues(w, get(w, 'train'), specs), [])
+  }
+  kernel.params = { 'training.muon_batch': false }
   const merged = { ...w, ...mergeParts(w, opt, specs, 'muon_kernel') }
   assert.equal(get(merged, 'optimizer').params['training.muon_batch'], false)
 })
@@ -186,7 +371,7 @@ test('a shared kernel is checked per destination and review points to the third-
   const w = splitAll()
   const other = newBlock('train', 1200, 300, {}, 'other'),
     r = newBlock('runtime', 900, 300, {}, 'other_runtime')
-  const p = newBlock('precision', 620, 300, {}, 'other_precision')
+  const p = newBlock('precision', 620, 300, { 'runtime.compute_mode': 'deterministic' }, 'other_precision')
   const both = {
     ...w,
     nodes: [...w.nodes, other, r, p],

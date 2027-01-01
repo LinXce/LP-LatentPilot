@@ -21,7 +21,7 @@ export async function splitOperatorNodes(page) {
     await field('runtime.kernel_profile').click()
   assert.equal(await field('runtime.kernel_profile').getAttribute('aria-checked'), 'true')
   await button('全部拆分').click()
-  for (const kind of ['lora_kernel', 'int8_kernel', 'attention_kernel', 'ffn_kernel'])
+  for (const kind of ['lora_kernel', 'int8_kernel', 'attention_kernel', 'ffn_kernel', 'norm_kernel'])
     await block(kind).waitFor()
   await pick('runtime')
   await split('transfer')

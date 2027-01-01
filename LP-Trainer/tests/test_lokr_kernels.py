@@ -93,6 +93,41 @@ class LoKrPolicy(unittest.TestCase):
             with patch.dict(self.opts, {key: value}):
                 self.assertEqual(count(), 0)
 
+    def test_factor16_full_and_decomposed_cache_boundaries(self):
+        rows, padded, width, hidden = 4217, 4352, 3072, 8192
+        plan = dict(microbatch_token_rows=rows, attention_rows=padded)
+        dit = dict(dim=width, ffn_dim=hidden, num_heads=24, num_layers=42)
+        self.opts.update(factor=16)
+        gate = rows * 16384 * 2
+        for rank in (0, 16, 32, 64, 128, 192):
+            with self.subTest(rank=rank):
+                self.opts["rank"] = rank
+                for key in ("lokr_mix", "lokr_projection", "ffn_gate"):
+                    self.assertEqual(describe(self.cfg)[key], "candidate")
+                adapter = (rank * (32 * rows + 1216) if rank
+                           else rows * (3072 + 8192) + 3 * 192 * 512)
+                fixed = 32 * (padded * (6144 + 96) + 2 * adapter)
+                for n in (1, 12, 32):
+                    limit = fixed + n * gate
+                    self.assertEqual(gate_retention(plan, self.cfg, dit, 0, limit), (n, limit))
+                    self.assertEqual(gate_retention(plan, self.cfg, dit, 0, limit - 1)[0], n - 1)
+                q = 256 + (rank * (32 * rows + 384) if rank else 2 * rows * width + 192 ** 2)
+                group = 2 * ((4 * rows + padded) * width + 4 * q)
+                used = fixed + 32 * gate
+                for count in (0, 3, 31):
+                    limit = used + count * group
+                    self.assertEqual(projection_retention(plan, self.cfg, dit, 32, used, limit + group - 1),
+                                     (count, limit))
+                    self.assertEqual(retention(plan, self.cfg, dit, limit + 256 * MIB, 0, fused=True),
+                                     (True, 0, limit))
+        for patch_opts in (dict(factor=4), dict(rank=17), dict(dropout=.1), dict(rank_dropout=.1),
+                           dict(module_dropout=.1), dict(blocks=[3, 25])):
+            with patch.dict(self.opts, patch_opts):
+                self.assertEqual(gate_retention(plan, self.cfg, dit, 0, 20000 * MIB)[0], 0)
+        with patch.dict(self.cfg["training"], adapter_precision="fp32"):
+            self.assertEqual(describe(self.cfg)["lokr_mix"], "adapter_precision")
+            self.assertEqual(gate_retention(plan, self.cfg, dit, 0, 20000 * MIB)[0], 0)
+
 
 @unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available(), "CUDA opt-in")
 class LoKrCUDA(unittest.TestCase):
@@ -108,8 +143,8 @@ class LoKrCUDA(unittest.TestCase):
         self.base.kernels = cuda_ops.build_kernels(self.device, True, silent)
         self.base.gemm_plan = int8_gemm.Plan(self.device, silent, False)
 
-    def layer(self, rank):
-        opts = dict(rank=rank, alpha=0 if not rank else 1.25*rank, factor=8, dropout=0.)
+    def layer(self, rank, factor=8):
+        opts = dict(rank=rank, alpha=0 if not rank else 1.25*rank, factor=factor, dropout=0.)
         layer = LoKrLinear(self.base, opts, self.device)
         with torch.no_grad():
             (layer.lokr_w2_a if rank else layer.lokr_w2).normal_(std=.015)
@@ -119,9 +154,10 @@ class LoKrCUDA(unittest.TestCase):
         stream = torch.cuda.Stream(device=self.device)
         stream.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(stream):
-            for rank in (0, 16, 32, 64):
-                with self.subTest(rank=rank):
-                    layer = self.layer(rank)
+            for factor, rank in ((8, 0), (8, 16), (8, 32), (8, 64),
+                                 (16, 0), (16, 16), (16, 32), (16, 64), (16, 128), (16, 192)):
+                with self.subTest(factor=factor, rank=rank):
+                    layer = self.layer(rank, factor)
                     x = torch.randn(1, 131, 3072, device=self.device, dtype=torch.bfloat16, requires_grad=True)
                     dy = torch.randn_like(x)
                     params = (x, *(p for p in layer.parameters() if p.requires_grad))
@@ -135,11 +171,76 @@ class LoKrCUDA(unittest.TestCase):
                     for a, b in zip(torch.autograd.grad(actual, params, dy), gradients, strict=True):
                         torch.testing.assert_close(a, b, rtol=0, atol=0)
                     self.assertEqual(plan.summary()["used"], 1)
+                    self.assertEqual(plan.summary()["factor16_used"], int(factor == 16))
                     self.assertEqual(plan.summary()["fused_projections"], 1)
         stream.synchronize()
 
+    def test_independent_mixing_and_projection_match_native_output_and_gradients(self):
+        for mix, project in ((False, True), (True, False), (True, True), (False, False)):
+            for factor, rank in ((8, 32), (16, 0), (16, 32)):
+                with self.subTest(mix=mix, project=project, factor=factor, rank=rank):
+                    layer = self.layer(rank, factor)
+                    x = torch.randn(1, 129, 3072, device=self.device, dtype=torch.bfloat16, requires_grad=True)
+                    dy = torch.randn_like(x)
+                    params = (x, *(p for p in layer.parameters() if p.requires_grad))
+                    ref = layer(x)
+                    expected = torch.autograd.grad(ref, params, dy)
+                    with patch.object(lokr, "_compile", wraps=lokr._compile) as compile_kernel:
+                        plan = lokr.enable([layer], self.device, silent, mix=mix, projection=project)
+                        self.assertEqual(compile_kernel.called, mix)
+                    actual = layer(x)
+                    torch.testing.assert_close(actual, ref, rtol=0, atol=0)
+                    for grad, want in zip(torch.autograd.grad(actual, params, dy), expected, strict=True):
+                        torch.testing.assert_close(grad, want, rtol=0, atol=0)
+                    if not (mix or project):
+                        self.assertIsNone(plan)
+                        continue
+                    self.assertEqual(plan.summary()["used"], int(mix))
+                    self.assertEqual(plan.fused_calls, int(project))
+                    if project:
+                        self.assertEqual(plan.projection.summary()["used"], 1)
+                        self.assertEqual(plan.projection.summary()["calls"], 1)
+                    else:
+                        self.assertIsNone(plan.projection)
+
+    def test_factor_probe_is_independent_and_dropout_or_precision_can_opt_out(self):
+        a, b, c, d = (self.layer(32, factor) for factor in (8, 16, 16, 16))
+        c.module_dropout = .1
+        d.compute_dtype = torch.float32
+        plan = lokr.enable([a, b, c, d], self.device, silent)
+        self.assertIsNone(c.mix_plan)
+        self.assertIsNone(d.mix_plan)
+        x = torch.randn(1, 67, 3072, device=self.device, dtype=torch.bfloat16)
+        with patch.object(lokr, "_matches", side_effect=[False, True]) as probe:
+            for _ in range(2):
+                a(x)
+                b(x)
+            self.assertEqual(probe.call_count, 2)
+        self.assertEqual(plan.summary()["signatures"], 2)
+        self.assertEqual(plan.summary()["fallbacks"], {"mismatch": 2})
+        self.assertEqual(plan.summary()["factor16_used"], 2)
+        self.assertEqual(plan.summary()["fused_projections"], 2)
+
+    def test_wide_full_matrix_delays_dx_and_handles_frozen_inputs(self):
+        plan = lokr.enable([self.layer(0, 16)], self.device, silent)
+        for require_dx in (False, True):
+            x = torch.randn(1, 131, 16, 512, device=self.device, dtype=torch.bfloat16, requires_grad=require_dx)
+            w = torch.randn(16, 16, device=self.device, dtype=x.dtype, requires_grad=True)
+            params = (x, w) if require_dx else (w,)
+            dy = torch.randn_like(x)
+            ref = torch.nn.functional.linear(x.mT, w).mT
+            actual = plan.mix(x, w)
+            self.assertTrue(torch.equal(actual, ref))
+            torch.testing.assert_close(torch.autograd.grad(actual, params, dy), torch.autograd.grad(ref, params, dy),
+                                       rtol=0, atol=0)
+
     def test_rejection_keeps_native_gradients_and_no_sampling_dispatch(self):
-        layer = self.layer(16)
+        for factor, rank in ((8, 16), (16, 0), (16, 32)):
+            with self.subTest(factor=factor, rank=rank):
+                self.check_rejection(factor, rank)
+
+    def check_rejection(self, factor, rank):
+        layer = self.layer(rank, factor)
         x = torch.randn(1, 129, 3072, device=self.device, dtype=torch.bfloat16, requires_grad=True)
         params = (x, *[p for p in layer.parameters() if p.requires_grad])
         ref = layer(x)
@@ -159,7 +260,7 @@ class LoKrCUDA(unittest.TestCase):
             layer.eval()(x)
         self.assertEqual(plan.summary()["calls"], 2)
         with patch.object(lokr, "_compile", side_effect=OSError("no compiler")):
-            self.assertIsNone(lokr.enable([self.layer(16)], self.device, silent))
+            self.assertIsNone(lokr.enable([self.layer(rank, factor)], self.device, silent))
         with patch.object(lokr, "_compile", side_effect=torch.cuda.OutOfMemoryError()):
             with self.assertRaises(torch.cuda.OutOfMemoryError):
-                lokr.enable([self.layer(16)], self.device, silent)
+                lokr.enable([self.layer(rank, factor)], self.device, silent)

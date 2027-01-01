@@ -42,6 +42,9 @@ class MossImage(BaseModel):
     def fields(self):
         return settings.FIELDS.copy()
 
+    def adapter_runtime_fields(self, adapter):
+        return settings.LORA_RUNTIME if adapter == "lora" else {}
+
     def validate_config(self, cfg, explicit):
         settings.validate(cfg, explicit)
 
@@ -71,10 +74,11 @@ class MossImage(BaseModel):
             validate_int8(parts["transformer"], cfg["runtime"]["base_storage"])
         return resolve_layout(dit, options, cfg.get("training", {}).get("learning_rate", 1e-4))
 
-    def estimate(self, cfg, parts, samples, trainable, tokens):
+    def estimate(self, cfg, parts, samples, trainable, tokens, *, optimizer_bytes=None):
         from .memory import estimate
 
-        return estimate(cfg, parts["transformer"], samples, trainable, tokens, self.stride)
+        return estimate(cfg, parts["transformer"], samples, trainable, tokens, self.stride,
+                        optimizer_bytes=optimizer_bytes)
 
     def measure_tokens(self, cfg, parts, samples, *, bind=False, check=None, conditions=None):
         from ...models.token_plan import Unsupported, measure

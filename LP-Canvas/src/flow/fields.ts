@@ -1,4 +1,5 @@
 import { errorMessage } from '../format'
+import { canFollowPolicy, followsPolicy, mayPlanBF16 } from './acceleration'
 import { isSize, mpKey, sizeKey, sizeChange, validMP, type SizeKey } from './size'
 import {
   durationChange,
@@ -20,7 +21,7 @@ import type { Block, Field, Value, PromptList } from './types'
 import type { PromptCell } from './pages'
 import { promptKey } from './promptRows'
 import { clearRejection, rejectField, rejection, rememberIssue } from './fieldIssues'
-import { changeMethod, changeModel } from './modelSwitch'
+import { changeAdapter, changeModel, updateOptimizerPart } from './modelSwitch'
 import { adapterKey, branchCatalog, modelKey, resetOverride } from './graph'
 import { activePage, doc, edit, patch, readonly } from './editor'
 import { trackDraftInput } from './draftInput'
@@ -105,7 +106,7 @@ export function setField(source: Block, key: string, value?: Value) {
       next = String(value ?? base)
     if (prev === next) return
     if (key === modelKey) edit({ nodes: changeModel(doc.value, n, next, snapshot.value) })
-    else patch(n.id, changeMethod(n, next))
+    else edit({ nodes: changeAdapter(doc.value, n, next) })
     return
   }
   // Default only the first directory picked in an unbound dataset. A supplied
@@ -119,7 +120,21 @@ export function setField(source: Block, key: string, value?: Value) {
     !providers(doc.value, n).has('data.recursive')
   )
     params['data.recursive'] = true
-  const next = updateMode(params, n.inactive, key, value, n.kind, fieldsFor(n))
+  const followMode = key === 'runtime.compute_mode' && !value
+  if (followMode) delete params[key]
+  const planned = (followMode || key === 'runtime.kernel_mode') && mayPlanBF16(doc.value, n, params)
+  const next = updateMode(params, n.inactive, key, value, n.kind, fieldsFor(n), planned)
+  if (n.kind === 'optimizer' && key === 'training.optimizer') {
+    const child = updateOptimizerPart(doc.value, n, next.params, fieldsFor(n))
+    if (child) {
+      edit({
+        nodes: doc.value.nodes.map((it) =>
+          it.id === child.id ? child : it.id === n.id ? { ...it, ...next } : it,
+        ),
+      })
+      return
+    }
+  }
   if (n.origin && key === 'resume.' + n.kind && params[key] !== next.params[key])
     patch(n.id, { ...next, origin: undefined })
   else patch(n.id, next)
@@ -184,11 +199,13 @@ export function fieldKeydown(e: KeyboardEvent, n: Block, key: string, previous: 
 export function commitField(n: Block, key: string, e: Event) {
   const input = e.target as HTMLInputElement
   const f = fieldsFor(n)[key]
-  const previous =
-    n.params[key] ??
-    (n.kind === 'layer_group' && ['lora.rank', 'lora.alpha', 'training.learning_rate'].includes(key)
-      ? ''
-      : f.default)
+  if (canFollowPolicy(n, key, doc.value) && !input.value) return setField(n, key)
+  const previous = followsPolicy(n, key, doc.value)
+    ? ''
+    : (n.params[key] ??
+      (n.kind === 'layer_group' && ['lora.rank', 'lora.alpha', 'training.learning_rate'].includes(key)
+        ? ''
+        : f.default))
   try {
     if (input.validity.badInput || input.validity.stepMismatch) throw Error('请输入有效数字')
     let v = parsed(input.value, f, key)

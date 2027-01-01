@@ -6,6 +6,10 @@ import re
 
 from ..files import UserError
 
+# Whole half-warps (butterfly) and at least eight groups per final MMA tile.
+# The service and the training worker must agree without importing torch here.
+CONVROT_WIDTHS = (3072, 6144, 8192, 16384)
+
 
 def open_header(path):
     from safetensors import SafetensorError, safe_open

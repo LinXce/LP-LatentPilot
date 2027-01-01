@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 
 from ..files import UserError
+from ..optimizer_spec import EIGHT_BIT, buffer_bytes
 from .adapters.base import Adapter, Layout
 from .base import BaseModel, Field, Support
 
@@ -30,7 +31,7 @@ class Selection:
         if options.keys() & selectors.keys():
             raise ValueError(f"投影选项与算法字段重复 {self.ids}")
         scoped = {f"{self.adapter.id}.{k}": v for k, v in (options | selectors).items()}
-        model_fields = self.model.fields()
+        model_fields = self.model.fields() | self.model.adapter_runtime_fields(self.adapter.id)
         if scoped.keys() & model_fields.keys():
             raise ValueError(f"底模不得直接覆盖算法参数，请使用 option_overrides {self.ids}")
         fields = common | scoped | model_fields
@@ -70,13 +71,22 @@ class Selection:
         return layout
 
     def estimate(self, cfg, parts, samples, layout, *, tokens=None):
-        count = self.adapter.parameter_count(cfg[self.adapter.id], layout)
-        result = self.model.estimate(cfg, parts, samples, count, tokens)
+        options = cfg[self.adapter.id]
+        count = self.adapter.parameter_count(options, layout)
+        kind = cfg["training"]["optimizer"]
+        # Keep the original component call signature for count-only estimates.
+        costs = {}
+        shapes = ()
+        if count and (kind in EIGHT_BIT or kind == "adafactor"
+                      or (kind == "muon" and cfg["training"].get("muon_momentum_precision") == "int8")):
+            shapes = tuple(self.adapter.parameter_shapes(options, layout))
+            costs["optimizer_bytes"] = buffer_bytes(kind, count, shapes, cfg["training"])
+        result = self.model.estimate(cfg, parts, samples, count, tokens, **costs)
         if result.get("low_vram") and count:
             from .memory import budget_updates
 
-            sizes = self.adapter.parameter_sizes(cfg[self.adapter.id], layout)
-            budget_updates(result, 4 * max(sizes, default=count))
+            sizes = self.adapter.parameter_sizes(options, layout)
+            budget_updates(result, 4 * max(sizes, default=count), kind, shapes=shapes, options=cfg["training"])
         if groups := getattr(layout, "groups", None):
             result["groups"] = groups
         return result

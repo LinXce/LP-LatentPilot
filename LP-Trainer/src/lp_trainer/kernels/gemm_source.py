@@ -58,9 +58,16 @@ extern "C" __global__ void __launch_bounds__(128) lp_int8_gemm(
 #endif
         ) {
     int t = threadIdx.x, lane = t & 31;
+#if LP_GROUPED
+    // A slab keeps only gridDim.x token tiles live as we visit the columns.
+    // The final slab may contain padding blocks. The whole CTA exits together.
+    int r = (blockIdx.z * gridDim.x + blockIdx.x) * 128, c = blockIdx.y * 128;
+    if (r >= rows) return;
+#else
     // Reuse the same projection weights across adjacent token tiles.
     int id = blockIdx.y * gridDim.x + blockIdx.x;
     int r = (id % gridDim.y) * 128, c = (id / gridDim.y) * 128;
+#endif
     int wm = (t >> 6) * 64, wn = ((t >> 5) & 1) * 64;
     a += r * k4;
     b += c * k4;

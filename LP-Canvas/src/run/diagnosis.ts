@@ -106,6 +106,6 @@ export function executionDiagnosis(stats: Record<string, number>) {
     initial,
     prefetchMemory,
     mismatch: rows.reduce((n, r) => n + r.mismatch, 0),
-    fused: count(fused) ? fused : 0,
+    fused: count(fused) && !rows.some((row) => row.key === 'lokr_projection') ? fused : 0,
   }
 }

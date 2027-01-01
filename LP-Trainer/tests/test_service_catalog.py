@@ -14,7 +14,7 @@ from lp_trainer.config import schema
 class ServiceCatalog(unittest.TestCase):
     def test_eight_contracts_cover_native_schema_and_ports(self):
         snap = snapshot()
-        self.assertEqual((len(snap["catalogs"]), len(NODES)), (8, 52))
+        self.assertEqual((len(snap["catalogs"]), len(NODES)), (8, 53))
         for feature in ("output_sink", "training_sinks", "prompt_sizes", "device_monitor"):
             self.assertIn(feature, snap["capabilities"]["features"])
         train, output = NODES["train"], NODES["output"]
@@ -34,7 +34,7 @@ class ServiceCatalog(unittest.TestCase):
         self.assertEqual(output["outputs"], [])
         self.assertEqual(output["inputs"][0]["id"], "output")
         self.assertTrue(output["inputs"][0]["many"])
-        self.assertEqual(len(MODULES), 30)
+        self.assertEqual(len(MODULES), 31)
         for kind, module in MODULES.items():
             inputs = {p["id"]: p for p in NODES[module.host]["inputs"]}
             self.assertTrue(inputs[kind]["module"])
@@ -42,6 +42,8 @@ class ServiceCatalog(unittest.TestCase):
             self.assertFalse(inputs[kind]["many"])
             self.assertEqual(NODES[kind]["module"]["fields"], module.fields)
         for key in ("runtime.lora_forward", "runtime.lora_backward", "runtime.int8_gemm",
+                    "runtime.lokr_mix", "runtime.lokr_projection", "runtime.norm_rope",
+                    "runtime.int8_decode", "runtime.convrot", "runtime.fp8_decode",
                     "runtime.ffn_chunk_rows", "runtime.ffn_gate_cache", "runtime.attention_backend"):
             self.assertIn(key, MODULES["precision"].fields)
             self.assertIn(key, MODULES["kernels"].fields)

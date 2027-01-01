@@ -26,8 +26,8 @@ export function previousPlacement(items: Entry[], query: string) {
 export function templateHint(items: Entry[], query: string) {
   const setting = previousPlacement(items, query)
   if (!setting) return ''
-  if (setting === 'low') return '创建后在「运行资源」开启「显存优先」。'
-  return '创建后在「运行资源 → 显存档位」选择 ' + setting.slice(1) + ' GB。'
+  if (setting === 'low') return '创建后在「训练加速」开启「极低显存模式」。'
+  return '创建后在「训练加速 → 显存档位」选择 ' + setting.slice(1) + ' GB。'
 }
 
 export function filterTemplates<T extends Entry>(items: T[], query: string) {

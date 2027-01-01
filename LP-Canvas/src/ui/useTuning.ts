@@ -5,6 +5,7 @@ import { doc, edit, readonly, select } from '../flow/editor'
 import { exchange } from '../flow/documents'
 import { engineFlow } from '../flow/outputLinks'
 import { applyTrial, tuningContext, type Tuning, type Strategy } from '../flow/tuning'
+import { policyOf, type AccelerationPlan } from '../flow/acceleration'
 import type { Block, Workflow } from '../flow/types'
 
 // Narrowing the workspace can unmount an inspector or a node editor. Keep
@@ -22,6 +23,15 @@ function payload(flow: Workflow, target: string) {
   return { flow: engineFlow(exchange({ ...flow, target }, cap.engine_version), cap), target }
 }
 
+export async function previewPlan(flow: Workflow, target: string) {
+  const result = await api<{ acceleration?: AccelerationPlan }>(
+    '/tuning/plan',
+    payload(flow, target),
+    false,
+  )
+  return result.acceleration
+}
+
 const finished = (job: Tuning) => ['complete', 'failed', 'canceled'].includes(job.phase)
 function cancel(id: string) {
   return api('/tuning/' + id + '/cancel', {}, false)
@@ -29,7 +39,8 @@ function cancel(id: string) {
 
 export function useTuning(host: Block, close: () => void) {
   const base = shallowRef(doc.value)
-  const context = computed(() => tuningContext(base.value, host, snapshot.value))
+  const baseline = shallowRef<AccelerationPlan>()
+  const context = computed(() => tuningContext(base.value, host, snapshot.value, baseline.value))
   const job = shallowRef<Tuning>()
   const error = ref('')
   const running = ref(false)
@@ -41,6 +52,25 @@ export function useTuning(host: Block, close: () => void) {
   const optimize = ref(false)
   const selected = ref<Strategy>()
   let disposed = false
+  const target = context.value.target?.id
+  const planning = ref(false)
+  if (
+    target &&
+    policyOf(host) !== 'custom' &&
+    snapshot.value.capabilities.features.includes('acceleration_policy')
+  ) {
+    planning.value = true
+    void previewPlan(base.value, target)
+      .then((result) => {
+        if (!disposed) baseline.value = result
+      })
+      .catch((e) => {
+        if (!disposed) error.value = errorMessage(e)
+      })
+      .finally(() => {
+        planning.value = false
+      })
+  }
   let timer: ReturnType<typeof setTimeout> | undefined
   let wake: (() => void) | undefined
   onScopeDispose(() => {
@@ -51,7 +81,7 @@ export function useTuning(host: Block, close: () => void) {
   })
   async function start(refresh = false) {
     const target = context.value.target?.id
-    if (running.value || saving.value || !target || readonly.value) return
+    if (planning.value || running.value || saving.value || !target || readonly.value) return
     if (doc.value !== base.value) {
       error.value = '工作流已变化，请重新打开本机测速。'
       return
@@ -116,7 +146,16 @@ export function useTuning(host: Block, close: () => void) {
     if (!candidate || !job.value || candidate.id === 'current' || job.value.phase !== 'complete') return
     try {
       if (base.value !== doc.value || readonly.value) throw Error('工作流已变化，请重新打开本机测速。')
-      return { change: applyTrial(base.value, host, job.value.target, snapshot.value, candidate) }
+      return {
+        change: applyTrial(
+          base.value,
+          host,
+          job.value.target,
+          snapshot.value,
+          candidate,
+          job.value.acceleration,
+        ),
+      }
     } catch (e) {
       return { error: errorMessage(e) }
     }
@@ -149,6 +188,8 @@ export function useTuning(host: Block, close: () => void) {
   }
   return {
     context,
+    planning,
+    baseline,
     job,
     fast,
     fourBit,

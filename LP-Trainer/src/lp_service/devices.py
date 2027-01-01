@@ -5,6 +5,7 @@ import os
 import sys
 import threading
 import time
+from importlib import metadata
 from pathlib import Path
 
 
@@ -92,6 +93,46 @@ def devices(lib):
         if _read(lib, "nvmlDeviceGetTemperature", handle, 0, ct.byref(value)):
             item["temperature"] = value.value
         yield item
+
+
+def accelerator():
+    """Identify CUDA:0 without creating a context. Never guess among different adapters."""
+    mask = os.environ.get("CUDA_VISIBLE_DEVICES")
+    first = mask.split(",")[0].strip() if mask is not None else "0"
+    if not first or first == "-1":
+        return None
+    lib = load_nvml()
+    if not lib:
+        return None
+    try:
+        count = ct.c_uint()
+        if not _read(lib, "nvmlDeviceGetCount_v2", ct.byref(count)):
+            return None
+        handle = ct.c_void_p()
+        if first.startswith("GPU-"):
+            if not _read(lib, "nvmlDeviceGetHandleByUUID", first.encode(), ct.byref(handle)):
+                return None
+        elif first != "0" or count.value != 1 or not _read(
+                lib, "nvmlDeviceGetHandleByIndex_v2", 0, ct.byref(handle)):
+            # CUDA ordinals and NVML indices can differ. A conservative plan
+            # is preferable to replaying another card's measurements.
+            return None
+        name = ct.create_string_buffer(256)
+        major, minor, driver = ct.c_int(), ct.c_int(), ct.c_int()
+        mem = (ct.c_uint64 * 3)()
+        if not (_read(lib, "nvmlDeviceGetName", handle, name, len(name))
+                and _read(lib, "nvmlDeviceGetCudaComputeCapability", handle, ct.byref(major), ct.byref(minor))
+                and _read(lib, "nvmlDeviceGetMemoryInfo", handle, ct.byref(mem))
+                and 0 < mem[0] < 2**63 and mem[1] <= mem[0]):
+            return None
+        _read(lib, "nvmlSystemGetCudaDriverVersion_v2", ct.byref(driver))
+        return dict(device="cuda", name=name.value.decode("utf-8", "replace"),
+                    capability=[major.value, minor.value], driver=driver.value,
+                    total_mib=mem[0] >> 20, free_mib=mem[1] >> 20, torch=metadata.version("torch"))
+    except (OSError, ValueError, metadata.PackageNotFoundError):
+        return None
+    finally:
+        _read(lib, "nvmlShutdown")
 
 
 class Monitor:

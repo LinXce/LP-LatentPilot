@@ -6,7 +6,7 @@ from collections import defaultdict
 from .catalog import BASE, DEPENDENCIES, NAMES, NODES, OUTPUTS, SINKS, catalog
 from .errors import Problem, require
 from .graph_limits import within_graph_limits
-from .modules import MODULES
+from .modules import ACCELERATION, KERNEL_PARTS, MODULES
 
 
 def identifier(key):
@@ -76,6 +76,32 @@ class Graph:
                 delegated.update(part.fields)
         return delegated
 
+    def module_source(self, key, field):
+        """A separately wired operator owns its fields before the larger precision group."""
+        owner = None
+        for edge in self.incoming[key]:
+            part = MODULES.get(edge["port"])
+            if part and field in part.fields:
+                if edge["port"] in KERNEL_PARTS:
+                    return edge["source"]
+                owner = edge["source"]
+        return owner
+
+    def _check_routes(self, key, attached):
+        # An inline value on a shared precision block can be overridden locally.
+        # Two wired sources for the same operation must never depend on edge order.
+        direct = {kind for kind in KERNEL_PARTS if attached.get(kind)}
+        if not direct or not attached.get("precision"):
+            return
+        precision = next(iter(attached["precision"]))
+        for parent in [precision, *(e["source"] for e in self.incoming[precision] if e["port"] == "kernels")]:
+            for edge in self.incoming[parent]:
+                for kind in direct:
+                    conflict = edge["port"] == kind or (edge["port"] == "value" and
+                        set(KERNEL_PARTS[kind].fields).intersection(self.index[edge["source"]]["params"]))
+                    require(not conflict, f"「{KERNEL_PARTS[kind].title}」已有连线，请仅保留一条算子路径",
+                            node=key, port=kind)
+
     def _visit(self, key, pending, *, draft=False):
         require(key not in pending and len(pending) < 30, "发现循环依赖或依赖过深", node=key)
         if key in self.visited:
@@ -92,6 +118,8 @@ class Graph:
             node=key,
         )
         require(isinstance(n.get("params"), dict), "节点参数无效", node=key)
+        if "acceleration" in n:
+            require(n["kind"] == "runtime" and n["acceleration"] in ACCELERATION, "无效的训练加速策略", node=key)
         pins = {p["id"]: p for p in spec["inputs"]}
         attached = defaultdict(set)
         pending.add(key)
@@ -112,6 +140,8 @@ class Graph:
                 **detail,
             )
             attached[port].add(source)
+        if n["kind"] == "runtime":
+            self._check_routes(key, attached)
         for name, pin in pins.items():
             if not draft and pin["required"] and not attached[name]:
                 message = ("请从右侧「保存」连接到「权重输出」" if name == "output"

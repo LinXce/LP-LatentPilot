@@ -7,6 +7,7 @@ from collections import OrderedDict
 
 from . import checkpoint
 from .files import UserError, plain_path, read_json, sha256, write_json
+from .optimizer_spec import buffer_bytes
 
 AUTOMATIC = ("scheduled", "timer")
 _GIB = 2**30
@@ -16,10 +17,10 @@ def save_bytes(params, args, output):
     """Allow room for one state and matching exports, including metadata and small scalar tensors."""
     count = sum(p.numel() for p in params.values())
     averaged = bool(args.get("ema_window"))
-    slots = 2 if args["optimizer"] == "adamw" else 1
-    state = 4 * (1 + slots + int(averaged))
+    buffers = buffer_bytes(args["optimizer"], count, [p.shape for p in params.values()], args)
+    state = 4 * (1 + int(averaged))
     weights = (4 if output["precision"] == "fp32" else 2) * (1 + int(averaged and output.get("export_ema", True)))
-    return count * (state + weights) + 4096 * len(params) + 2**20
+    return count * (state + weights) + buffers + 4096 * len(params) + 2**20
 
 
 def _files(path, manifest):

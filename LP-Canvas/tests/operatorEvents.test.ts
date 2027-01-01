@@ -73,6 +73,132 @@ test('phase diagnosis ignores missing counters, honors warmup and separates wait
   assert.match(diagnosis({ ...stats, profile_updates: 2 })!.tip, /较少/)
 })
 const row = { seq: 1, time: 1 }
+test('independent operator counts and unused candidates retain the real reason', () => {
+  const summary = operatorReport({
+    ...row,
+    event: 'kernel_dispatch',
+    operators: {
+      lokr_mix: { used: 6, calls: 6 },
+      lokr_projection: { used: 4, calls: 5, fallbacks: { gemm_fallback: 1 } },
+      int8_decode: { used: 0, calls: 0 },
+      adamw_update: { used: 3, calls: 3 },
+    },
+    unused: { fp8_decode: 'no_fp8', lokr_projection: 'not_observed' },
+  })!
+  assert.equal(summary.lines.length, 5)
+  assert.match(summary.lines[1], /LoKr 残差融合.*4 \/ 5.*INT8 投影回退/)
+  assert.match(summary.lines[2], /未单独调用/)
+  assert.match(summary.lines[3], /融合更新 3 步/)
+  assert.match(summary.lines[4], /没有可解码的 FP8 投影/)
+  const execution = executionDiagnosis({
+    op_lokr_mix_used: 6,
+    op_lokr_mix_calls: 6,
+    op_lokr_projections: 4,
+    op_lokr_projection_used: 4,
+    op_lokr_projection_calls: 5,
+  })!
+  // The compatibility-only residual counter must not be shown a second time.
+  assert.equal(execution.fused, 0)
+  assert.deepEqual(
+    execution.rows.map((r) => [r.key, r.used, r.calls]),
+    [
+      ['lokr_mix', 6, 6],
+      ['lokr_projection', 4, 5],
+    ],
+  )
+  assert.equal(execution.rows.length, 2)
+})
+
+test('reports shape-specific optimizations independently of total GEMM calls', () => {
+  const event = operatorReport({
+    ...row,
+    event: 'kernel_dispatch',
+    operators: {
+      int8_gemm: {
+        used: 28,
+        calls: 32,
+        grouped: { sm: 84, l2_bytes: 64 * 2 ** 20, used: 5, calls: 6, fallbacks: { compiler: 1 } },
+      },
+      attention: {
+        preference: 'auto',
+        aligned_queries: 23,
+        fused_queries: 12,
+        variable_calls: 9,
+        removed_keys: 81,
+      },
+      lokr_mix: { used: 44, calls: 45, fused_projections: 40, factor16_used: 33 },
+    },
+  })!
+  assert.match(event.lines[0], /28 \/ 32.*分组遍历 5 \/ 6 次.*编译不可用 1.*84 个 SM.*L2 64 MiB/)
+  assert.match(event.lines[1], /查询补齐 23.*直接补齐 12.*变长注意力 9.*81 个填充位置/)
+  assert.match(event.lines[2], /44 \/ 45.*残差融合 40.*因子 16 命中 33 次/)
+  const legacy = operatorReport({
+    ...row,
+    event: 'kernel_dispatch',
+    operators: { int8_gemm: { used: 5, calls: 5 } },
+  })!
+  assert.doesNotMatch(legacy.lines[0], /分组遍历/)
+})
+test('MOSS diagnostics count work and keep overlapped transfers separate', () => {
+  const report = operatorReport({
+    ...row,
+    event: 'kernel_dispatch',
+    operators: {
+      moss_cache: {
+        microbatches: 2,
+        cached_gates: 56,
+        cached_qkvo: 43,
+        expected_replays: 92,
+        planned_peak_bytes: 10485760,
+      },
+      moss_gate: { used: 20, calls: 21, rotated: 18, fallbacks: { layout: 1 } },
+      weight_prefetch: {
+        initial_blocks: 20,
+        selected_blocks: 24,
+        prefetched_blocks: 24,
+        copies: 42,
+        copy_bytes: 2 ** 30,
+        primed: 2,
+        profile_batches: 4,
+        wait_ms: 0.081,
+        copy_ms: 118.9,
+      },
+      lora_backward: {
+        used: 24,
+        calls: 24,
+        nvfp4_inverse: { used: 16, calls: 18, fallbacks: { compiler: 2 } },
+      },
+    },
+  })!
+  assert.match(report.lines[0], /2 个微批.*56 层.*43 组.*预计额外投影 92 次.*计划峰值 10 MiB/)
+  assert.match(report.lines[1], /SiTU.*20 \/ 21.*ConvRot 18.*数据布局 1/)
+  assert.match(report.lines[2], /搬运 42.*1.00 GiB.*跨批预取 2.*复制 118.90 ms.*计算流等待 0.08 ms/)
+  assert.match(report.lines[3], /24 \/ 24.*逆旋转合并 16 \/ 18 次.*编译不可用 2/)
+})
+test('rotation diagnostics separate base format, actual encoding and inverse transforms', () => {
+  const report = (op: object) =>
+    operatorReport({
+      ...row,
+      event: 'kernel_dispatch',
+      operators: { convrot: op },
+    })!.lines[0]
+  assert.match(report({ status: 'unrotated', calls: 0 }), /普通 INT8，底模无需旋转/)
+  const extra = operatorReport({
+    ...row,
+    event: 'kernel_dispatch',
+    operators: {
+      lora_down: { calls: 9, used: 9, packed: 3, shared: 9, rotated: 9 },
+      moss_input: { calls: 6, used: 5, attention: 3, ffn: 2, fallbacks: { layout: 1 } },
+    },
+  })!
+  assert.match(extra.lines[0], /合并 QKV 3 组.*共享 INT8 9 次.*ConvRot 9 次/)
+  assert.match(extra.lines[1], /注意力 3 次.*前馈 2 次.*数据布局 1/)
+  assert.match(report({ status: 'compiler', calls: 3, used: 0 }), /编译不可用.*前向编码 0 \/ 3/)
+  assert.match(
+    report({ calls: 3, used: 2, fallbacks: { layout: 1 }, inverse: { nvfp4: 4 } }),
+    /前向编码 2 \/ 3.*数据布局 1.*逆旋转 NVFP4 4/,
+  )
+})
 test('diagnostics distinguish planned, used, skipped and sampled operators', () => {
   const plan = operatorReport({
     ...row,

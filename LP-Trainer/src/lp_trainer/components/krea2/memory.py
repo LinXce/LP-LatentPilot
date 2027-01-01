@@ -6,7 +6,7 @@ from ..memory import activation_budget, estimate_flow, place, prefetch_window
 from .spec import DEPTH, FFN, WIDTH, dimensions, dit_key, dit_shapes, projection, stage_conditioning
 
 
-def estimate(cfg, part, samples, trainable, tokens, stride):
+def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=None):
     element = 2 if cfg["training"]["precision"] == "bf16" else 4
     storage = cfg["runtime"]["base_storage"]
     quantized = {dit_key(name): item["format"] for name, item in part.get("quantization", {}).items()}
@@ -36,7 +36,8 @@ def estimate(cfg, part, samples, trainable, tokens, stride):
     if cfg["runtime"].get("low_vram"):
         parked = sum(math.prod(s) for key, s in shapes.items() if stage_conditioning(key)) * element
         scratch = max(scratch, 6 * WIDTH * WIDTH * element)
-    plan = estimate_flow(cfg, samples, trainable, tokens, stride, WIDTH, DEPTH, layers, fixed - parked, scratch)
+    plan = estimate_flow(cfg, samples, trainable, tokens, stride, WIDTH, DEPTH, layers, fixed - parked, scratch,
+                         optimizer_bytes=optimizer_bytes)
     if parked:
         plan["conditioning_host_bytes"] = parked
         if cfg["runtime"]["compute_mode"] != "deterministic" and cfg["runtime"].get("kernel_mode") != "legacy":

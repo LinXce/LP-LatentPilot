@@ -5,17 +5,64 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import torch
 from torch.utils.checkpoint import checkpoint
 
+from lp_trainer.kernels.attention import Attention
 from lp_trainer.models import cuda_ops, norm_rope
-from lp_trainer.models.attention import rotate
-from lp_trainer.models.moss import Norm
+from lp_trainer.models.attention import retain_joint_attention, rotate
+from lp_trainer.models.moss import AttentionBlock, Norm
+from lp_trainer.runtime import training_math
 
 
 class GuardTests(unittest.TestCase):
+    def test_automatic_alignment_stays_opt_in(self):
+        runtime = {"compute_mode": "fast_int8"}
+        cfg = {"components": {"base_model": "moss_image_base"}, "runtime": runtime}
+        device = torch.device("cuda:0")
+        with patch.object(torch.cuda, "get_device_capability", return_value=(12, 0)), \
+                patch.object(torch.backends.cuda, "is_flash_attention_available", return_value=False), \
+                patch.object(torch.backends.cudnn, "is_available", return_value=True), \
+                patch.object(torch.version, "hip", None):
+            self.assertFalse(Attention.for_run(cfg, device).fuse_query)
+            runtime["kernel_mode"] = "experimental"
+            self.assertTrue(Attention.for_run(cfg, device).fuse_query)
+            runtime["attention_backend"] = "efficient"
+            self.assertFalse(Attention.for_run(cfg, device).fuse_query)
+            runtime.update(attention_backend="auto", compute_mode="deterministic")
+            self.assertFalse(Attention.for_run(cfg, device).fuse_query)
+            runtime["compute_mode"] = "fast_int8"
+            cfg["components"]["base_model"] = "anima"
+            self.assertFalse(Attention.for_run(cfg, device).fuse_query)
+
+    def test_query_tail_only_applies_to_eligible_single_image_projections(self):
+        def tensor(rows=4257, batch=1, dtype=torch.bfloat16):
+            shape = (batch, rows, 3072)
+            return Mock(ndim=3, shape=shape, size=shape.__getitem__, dtype=dtype,
+                        is_cuda=True, device=torch.device("cuda:0"))
+
+        def tail(plan, x, heads=24, mask=None):
+            return plan.query_tail(x, x, x, heads, mask)
+
+        x = tensor()
+        policy = Attention(optimize_moss=True, fuse_query=True)
+        with patch.object(torch, "are_deterministic_algorithms_enabled", return_value=False):
+            self.assertEqual(tail(policy, x), 31)
+            self.assertEqual(tail(policy, tensor(2049)), 63)
+            for t in (tensor(batch=2), tensor(2047), tensor(4096), tensor(65537), tensor(dtype=torch.float16)):
+                self.assertFalse(tail(policy, t))
+            self.assertFalse(tail(policy, x, mask=object()))
+            self.assertFalse(tail(policy, x, heads=12))
+            self.assertFalse(policy.query_tail(x, x, tensor(4097), 24, None))
+            self.assertFalse(tail(Attention("cudnn", optimize_moss=True, fuse_query=True), x))
+            self.assertFalse(tail(Attention(optimize_moss=True), x))
+            with torch.no_grad():
+                self.assertFalse(tail(policy, x))
+        with patch.object(torch, "are_deterministic_algorithms_enabled", return_value=True):
+            self.assertFalse(tail(policy, x))
+
     def test_compile_failure_or_self_check_mismatch_keeps_original_table(self):
         original = {"rotate": object()}
         messages = []
@@ -41,7 +88,7 @@ class GuardTests(unittest.TestCase):
         norm = torch.nn.RMSNorm(128, eps=1e-6)
         a = torch.randn(1, 4, 1, 64, requires_grad=True)
         phases = (a.cos(), a.sin())
-        result = norm_rope.normalized_rotary(x, norm, phases, {"norm_rope": self.fail})
+        result = norm_rope.normalized_rotary(x, norm, phases, {"norm_rope": self.fail}, query_tail=60)
         torch.testing.assert_close(result, rotate(norm(x), phases))
         result.sum().backward()
         for tensor in (x, norm.weight, a):
@@ -67,6 +114,52 @@ class NormRoPETests(unittest.TestCase):
 
     def rand(self, *shape):
         return torch.randn(*shape, device=self.device, dtype=torch.bfloat16)
+
+    def test_query_tail_writes_zeros_without_changing_forward_or_gradient(self):
+        for rows in (65, 127):
+            x = self.rand(1, rows, 24, 128).requires_grad_()
+            phase = self.rand(1, rows, 1, 64)
+            a = phase.cos(), phase.sin()
+            ref = norm_rope.normalized_rotary(x, self.norm, a, self.kernels)
+            out = norm_rope.normalized_rotary(x, self.norm, a, self.kernels, query_tail=128 - rows)
+            torch.testing.assert_close(out[:, :rows], ref, rtol=0, atol=0)
+            self.assertEqual(out.size(1), 128)
+            self.assertEqual(out[:, rows:].count_nonzero(), 0)
+            grad = self.rand(1, 24, 128, 128).transpose(1, 2)
+            dx, = torch.autograd.grad(out, x, grad)
+            expected, = torch.autograd.grad(ref, x, grad[:, :rows])
+            torch.testing.assert_close(dx, expected, rtol=0, atol=0)
+
+    def test_single_image_query_alignment_and_checkpoint_replay(self):
+        if not torch.backends.cudnn.is_available():
+            self.skipTest("cuDNN required")
+        block = AttentionBlock(3072, 24).to(self.device, torch.bfloat16).requires_grad_(False)
+        block.kernels = self.kernels
+        block.q_norm.fused = block.k_norm.fused = True
+        inputs = tuple(self.rand(1, 2049, 3072).requires_grad_() for _ in range(3))
+        dy = self.rand(*inputs[0].shape)
+        phase = self.rand(1, 2049, 1, 64)
+        angles = phase.cos(), phase.sin()
+
+        def run(policy):
+            block.attention_plan = policy
+            with training_math(True, policy):
+                out = checkpoint(block.attend, *inputs, angles, use_reentrant=False,
+                                 preserve_rng_state=False, context_fn=retain_joint_attention)
+                return out, torch.autograd.grad(out, inputs, dy)
+
+        original, grads = run(Attention(optimize_moss=True))
+        policy = Attention(optimize_moss=True, fuse_query=True)
+        actual, found = run(policy)
+        self.assertEqual(policy.summary()["fused_queries"], 2)
+        self.assertEqual(policy.aligned, 2)
+        torch.testing.assert_close(original, actual, rtol=0, atol=0)
+        for a, b in zip(grads, found, strict=True):
+            torch.testing.assert_close(a, b, rtol=0.03, atol=0.008)
+        with block.q_norm.register_forward_hook(lambda *args: None):
+            run(policy)
+        self.assertEqual(policy.fused_queries, 2)
+        self.assertEqual(policy.aligned, 4)
 
     def test_gate_does_not_advance_either_rng_or_change_cached_table(self):
         before = (torch.get_rng_state(), torch.cuda.get_rng_state(self.device))

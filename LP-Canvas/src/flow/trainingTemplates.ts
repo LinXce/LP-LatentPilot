@@ -190,6 +190,8 @@ type Purpose = '快速试训' | '常规训练'
 
 function mossTrial(base: 'moss_image_base' | 'moss_image_sft') {
   const w = example()
+  w.nodes.push(newBlock('runtime', 0, 0, {}, 'runtime'))
+  w.edges.push(link('runtime', 'train', 'runtime'))
   node(w, 'model')!.params['model.offline'] = true
   node(w, 'train')!.params['training.max_steps'] = trialSteps
   node(w, 'output')!.params['output.name'] =

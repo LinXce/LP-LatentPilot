@@ -8,6 +8,8 @@ from torch.nn import functional as F
 from torch.nn.attention import SDPBackend, sdpa_kernel
 from torch.utils._python_dispatch import TorchDispatchMode
 
+from . import moss_varlen
+
 _ACTIVE = ContextVar("lp_sdpa_plan", default=None)
 _BACKENDS = {
     "flash": SDPBackend.FLASH_ATTENTION,
@@ -52,14 +54,34 @@ class Attention:
                     and not torch.version.hip and torch.cuda.get_device_capability(device) == (12, 0)
                     and torch.backends.cudnn.is_available()
                     and not torch.backends.cuda.is_flash_attention_available())
-        return cls(preference, optimize_moss=optimize)
+        plan = cls(preference, optimize_moss=optimize, fuse_query=r.get("kernel_mode") == "experimental")
+        plan.variable_moss = plan.fuse_query and not r.get("low_vram")
+        return plan
 
-    def __init__(self, preference="auto", *, optimize_moss=False):
+    def __init__(self, preference="auto", *, optimize_moss=False, fuse_query=False):
         self.preference = preference
         self.observed = Counter()
         self.signatures = set()
         self.optimize_moss = optimize_moss and preference == "auto"
+        self.fuse_query = self.optimize_moss and fuse_query
         self.aligned = self.short = self.multibatch = 0
+        self.fused_queries = 0
+        self.variable_moss = False
+        self.variable_calls = self.removed_keys = 0
+
+    @staticmethod
+    def prepare_mask(mask, image_tokens, lengths):
+        return moss_varlen.prepare(mask, image_tokens, lengths)
+
+    def query_tail(self, q, k, v, heads, mask):
+        """Offer Q-only alignment before MOSS splits the projected channels."""
+        if (self.fuse_query and mask is None and heads == 24 and q.is_cuda
+                and q.ndim == 3 and q.shape == k.shape == v.shape
+                and q.size(0) == 1 and q.size(2) == 3072 and 2048 <= q.size(1) <= 65535
+                and q.device == k.device == v.device and q.dtype == k.dtype == v.dtype == torch.bfloat16
+                and torch.is_grad_enabled() and not torch.are_deterministic_algorithms_enabled()):
+            return _aligned_rows(q.size(1)) - q.size(1)
+        return 0
 
     def query_rows(self, rows, batch_size=1):
         """Upper bound retained by a cropped SDPA output for this bucket."""
@@ -93,8 +115,12 @@ class Attention:
         report = dict(preference=self.preference, probes=len(self.signatures), observed=dict(self.observed))
         if self.optimize_moss:
             report.update(aligned_queries=self.aligned, short_sequences=self.short)
+            if self.fused_queries:
+                report["fused_queries"] = self.fused_queries
             if self.multibatch:
                 report["multibatch_queries"] = self.multibatch
+            if self.variable_calls:
+                report.update(variable_calls=self.variable_calls, removed_keys=self.removed_keys)
         return report
 
 
@@ -107,6 +133,9 @@ def _key_padding(mask, q):
 
 def sdpa(q, k, v, attn_mask=None, *, enable_gqa=False, plan=None):
     plan = plan or _ACTIVE.get()
+    segments = None
+    if isinstance(attn_mask, moss_varlen.Segments):
+        attn_mask, segments = attn_mask
     if (plan is not None and plan.optimize_moss and q.is_cuda and not enable_gqa
             and q.ndim == 4 and q.shape == k.shape == v.shape and q.size(0) > 0 and q.size(1) == 24
             and _key_padding(attn_mask, q)
@@ -123,6 +152,13 @@ def sdpa(q, k, v, attn_mask=None, *, enable_gqa=False, plan=None):
             with sdpa_kernel([SDPBackend.EFFICIENT_ATTENTION, *order], set_priority=True):
                 return _dispatch(plan, q, k, v, None, False)
         if 2048 <= length <= 65535:
+            if segments and plan.variable_moss and len(segments) == q.size(0) and max(segments) == length:
+                plan.variable_calls += 1
+                plan.removed_keys += length * q.size(0) - sum(segments)
+                plan.multibatch += 1
+                plan.aligned += int(length % 64 != 0)
+                return moss_varlen.segmented(q, k, v, segments,
+                                             lambda x, y, z: _dispatch(plan, x, y, z, None, False))
             return _aligned(plan, q, k, v, frozen, attn_mask)
     return _dispatch(plan, q, k, v, attn_mask, enable_gqa)
 
@@ -137,6 +173,18 @@ def _aligned(plan, q, k, v, frozen, attn_mask=None):
     if tail := _aligned_rows(length) - length:
         q = F.pad(q.transpose(1, 2), (0, 0, 0, 0, 0, tail)).transpose(1, 2)
         plan.aligned += 1
+    return _dispatch_aligned(plan, q, k, v, frozen, length, attn_mask)
+
+
+def aligned_moss_query(plan, q, k, v):
+    """The fused RMSNorm/rotary kernel wrote zeros to the extra Q rows."""
+    plan.aligned += 1
+    plan.fused_queries += 1
+    frozen = not (q.requires_grad or k.requires_grad or v.requires_grad)
+    return _dispatch_aligned(plan, q, k, v, frozen, k.size(2), None)
+
+
+def _dispatch_aligned(plan, q, k, v, frozen, length, attn_mask):
     if frozen:
         # Request the same cuDNN training plan in the frozen prefix and
         # adapted suffix. The temporary leaf is not connected to the model.
@@ -144,7 +192,7 @@ def _aligned(plan, q, k, v, frozen, attn_mask=None):
     out = _dispatch(plan, q, k, v, attn_mask, False)
     if frozen:
         out = out.detach()
-    return out[:, :, :length] if tail else out
+    return out[:, :, :length] if q.size(2) != length else out
 
 
 def _dispatch(plan, q, k, v, attn_mask, enable_gqa):

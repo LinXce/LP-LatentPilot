@@ -29,6 +29,7 @@ test('expanded cards displace only obstructed columns, including subsequent card
   assert.deepEqual(nodes, before)
   assert.equal(detailLayout(nodes, new Map()), nodes)
   assert.equal(rowLimit(newBlock('new_lora', 0, 0)), 3)
+  assert.equal(rowLimit(newBlock('muon_kernel', 0, 0)), 4)
 })
 
 test('folding hides details and a drag commits only coordinates, never display properties', () => {

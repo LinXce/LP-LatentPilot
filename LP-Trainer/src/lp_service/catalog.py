@@ -9,7 +9,7 @@ from lp_trainer.config import schema
 
 from .errors import Problem
 from .graph_limits import MAX_EDGES, MAX_NODES
-from .modules import MODULES
+from .modules import ACCELERATION, KERNEL_PARTS, MODULES
 
 NAMES = {
     "model": "底模组件",
@@ -20,7 +20,7 @@ NAMES = {
     "subset": "数据集",
     "dataset": "数据集处理",
     "optimizer": "优化器与学习率",
-    "runtime": "运行资源",
+    "runtime": "训练加速",
     "output": "权重输出",
     "checkpoint": "续训检查点",
     "sample": "采样出图",
@@ -44,7 +44,7 @@ OUTPUTS = {
     "subset": ("subset", NAMES["subset"]),
     "dataset": ("data", "训练数据"),
     "optimizer": ("optimizer", "更新策略"),
-    "runtime": ("runtime", "资源"),
+    "runtime": ("runtime", "加速"),
     "output": ("output", "保存"),
     "checkpoint": ("checkpoint", "检查点"),
     "sample": ("sample", "采样"),
@@ -60,6 +60,8 @@ OBSERVERS = {
 OPTIM = {
     "optimizer",
     "beta1", "beta2", "eps", "momentum", "nesterov", "ns_steps", "adjust_lr_fn", "muon_batch", "muon_update",
+    "muon_momentum_precision", "muon_orthogonalization_precision", "adamw_update",
+    "adafactor_clip_threshold", "prodigy_d_coef", "prodigy_bias_correction", "prodigy_safeguard_warmup",
     "learning_rate",
     "weight_decay",
     "max_grad_norm",
@@ -144,7 +146,7 @@ def dependency_nodes():
         socket(*OUTPUTS["dataset"]),
         socket("output", "保存"),
         socket("optimizer", "更新策略", optional=True),
-        socket("runtime", "运行资源", optional=True),
+        socket("runtime", NAMES["runtime"], optional=True),
         socket(*OUTPUTS["sample"], optional=True),
         socket(*OUTPUTS["checkpoint"], optional=True),
         socket("initial", "起点", "state", "weights", optional=True),
@@ -163,6 +165,12 @@ def dependency_nodes():
             module={"host": part.host, "fields": part.fields},
         )
         result[part.host]["inputs"].append(dict(socket(kind, part.label, optional=True), module=True))
+    # Older workflows can still route operators through kernels → precision.
+    # Each direct input is typed and single-source, just like its nested peer.
+    result["runtime"]["strategies"] = ACCELERATION
+    for kind, part in KERNEL_PARTS.items():
+        result[kind]["module"]["hosts"] = ("runtime", part.host)
+        result["runtime"]["inputs"].append(dict(socket(kind, part.label, optional=True), module=True))
     result["layer_group"]["inputs"].append(dict(socket("layers", "训练范围", optional=True), module=True))
     result["layer_group"]["fields"] = [*MODULES["layers"].fields, "lora.rank", "lora.alpha",
                                       "training.learning_rate"]
@@ -259,6 +267,7 @@ def capabilities():
             "local_tuning",
             "multi_bucket_tuning",
             "adaptive_tuning",
+            "acceleration_policy",
             "node_presets",
             "browse_filter",
             "monitor",

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ParamSelect from './ParamSelect.vue'
+import { canFollowPolicy, followsPolicy } from '../flow/acceleration'
 import { computed, nextTick, watch } from 'vue'
 import { Cable, CircleHelp, RotateCcw } from '@lucide/vue'
 import { snapshot } from '../client'
@@ -60,6 +61,8 @@ watch(
   },
 )
 const layerSpec = computed(() => modelProfile(doc.value, props.current, snapshot.value))
+const isProjection = (key: string) =>
+  key.endsWith('.projections') || key === 'runtime.lora_int8_projections'
 const layerParams = computed(() => selectionValues(doc.value, props.current, snapshot.value))
 const unavailable = computed(() => {
   const n = props.current
@@ -105,12 +108,16 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
       >
         <label
           :for="
-            o.f.choices.length || o.f.type === 'bool' || (o.key.endsWith('.projections') && layerSpec)
+            o.f.choices.length || o.f.type === 'bool' || (isProjection(o.key) && layerSpec)
               ? undefined
               : prefix + 'in-' + o.key
           "
         >
-          {{ o.interval && o.interval.mode !== 'both' ? o.interval.title : parameterHeading(o.key) }}
+          {{
+            o.interval && o.interval.mode !== 'both'
+              ? o.interval.title
+              : (o.f.editorLabel ?? parameterHeading(o.key))
+          }}
         </label>
         <span v-if="o.required" class="mandatory" title="必填" aria-hidden="true">*</span>
         <button
@@ -121,7 +128,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
             '\n' +
             fieldExplanation(o.key, o.f)
           "
-          :aria-label="label(o.key) + ' 参数详情'"
+          :aria-label="(o.f.editorLabel ?? label(o.key)) + ' 参数详情'"
           :aria-expanded="help === slotFor(o)"
           :aria-controls="help === slotFor(o) ? prefix + 'info-' + o.key : undefined"
           @click="toggleHelp(o, $event)"
@@ -153,7 +160,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         CPU。占用更多内存，训练较慢。关闭后恢复原显存设置。
       </p>
       <p v-if="o.key === 'runtime.vae_encode_cpu' && o.value && help !== o.key" class="detail">
-        图像在 CPU 上编码，首次准备较慢。此选项独立于显存优先，不影响文本编码和训练设备。
+        图像在 CPU 上编码，首次准备较慢。此选项独立于极低显存模式，不影响文本编码和训练设备。
       </p>
       <p
         v-if="o.key === 'runtime.compute_mode' && modeReasons"
@@ -220,10 +227,11 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           v-else-if="o.f.choices.length"
           :aria-label="label(o.key)"
           :id="prefix + 'in-' + o.key"
-          :value="o.value"
+          :value="followsPolicy(current, o.key, doc) ? '' : o.value"
           :disabled="readonly || !o.allowed"
           @change="commitField(current, o.key, $event)"
         >
+          <option v-if="canFollowPolicy(current, o.key, doc)" value="">跟随策略</option>
           <option
             v-for="v in o.f.choices"
             :key="String(v)"
@@ -252,12 +260,13 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           @change="(v) => setField(current, o.key, v)"
         />
         <ProjectionPicker
-          v-else-if="o.key.endsWith('.projections') && layerSpec"
+          v-else-if="isProjection(o.key) && layerSpec"
           :id="prefix + 'in-' + o.key"
           role="group"
           :aria-label="label(o.key)"
           tabindex="-1"
           :projections="layerSpec.targets.all"
+          :optional-all="o.key === 'runtime.lora_int8_projections'"
           :values="o.value as string[]"
           :disabled="readonly || !o.allowed"
           @change="(v) => setField(current, o.key, v)"

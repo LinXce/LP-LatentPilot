@@ -38,6 +38,7 @@ export function differences(a: Workflow, b: Workflow, tid: string) {
     for (const n of w.nodes) {
       if (!seen.has(n.id)) continue
       fields.set(n.id + ' · 节点', n.kind + ' / ' + n.version)
+      if (n.kind === 'runtime') fields.set(n.id + ' · 加速策略', n.acceleration ?? 'custom')
       for (const [key, value] of Object.entries(n.params)) fields.set(n.id + ' · ' + key, value)
       if (n.origin) fields.set(n.id + ' · 恢复身份', n.origin.sha256)
       if (n.subset_defaults) fields.set(n.id + ' · 数据集默认值', n.subset_defaults)

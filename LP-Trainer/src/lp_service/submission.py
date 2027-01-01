@@ -10,6 +10,7 @@ from lp_trainer.files import UserError, atomic_file, fingerprint, plain_path, wr
 from lp_trainer.plan import uses_tokens
 from lp_trainer.run import reserve
 
+from .acceleration import freeze
 from .compiler import compile_branch
 from .errors import Problem, require
 from .graph import identifier
@@ -43,8 +44,11 @@ def submit(store, checks, body):
     require(
         flow.get("target") == target == view["target"], "当前任务与预检目标不一致，请重新预检", status=409
     )
+    decision = view.get("acceleration")
+    flow = freeze(flow, decision)
     compiled = compile_branch(checks.roots, flow, target)
-    require(compiled.key == rec["identity"]["config"], "生效配置已改变，请重新预检", status=409)
+    require(not compiled.acceleration and compiled.key == rec["identity"]["config"],
+            "生效配置已改变，请重新预检", status=409)
     plan = view.get("plan")
     if plan is not None:
         # Keep UI-only distributions out of durable queue records and status polls.
@@ -71,6 +75,8 @@ def submit(store, checks, body):
         approved=approved,
         start_step=view.get("start_step", 0),
     )
+    if decision:
+        record["acceleration"] = decision
     return store.enqueue(request, digest, record)
 
 

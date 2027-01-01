@@ -13,6 +13,7 @@ from .compiler import compile_branch
 from .errors import Problem, require
 from .graph import identifier
 from .graph_limits import within_graph_limits
+from .modules import ACCELERATION
 from .presets import bundle_settings, preset_info
 from .resources import authorized, path_role
 
@@ -99,6 +100,8 @@ def _workflow(w):
                 and all(type(node.get(k)) in (int, float) and abs(node[k]) < 1e7 and math.isfinite(node[k])
                         for k in ("x", "y")), "工作流节点格式不正确")
         # Canvas-only metadata. Keep it alongside coordinates, never in params.
+        if "acceleration" in node:
+            require(node["kind"] == "runtime" and node["acceleration"] in ACCELERATION, "无效的训练加速策略")
         if "bundle" in node:
             bundle_settings(node)
         scale = node.get("card_scale", 1)

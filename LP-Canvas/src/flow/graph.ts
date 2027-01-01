@@ -1,4 +1,5 @@
-import { bindingIssue, providers, grouped, groupScope } from './valueLinks.ts'
+import { bindingIssue, providers, grouped, groupScope, withValues } from './valueLinks.ts'
+import { policies, validateOperatorRoutes } from './acceleration.ts'
 import { mpKey, resolutionKey } from './size.ts'
 import { branchIndex, targetFor } from './branches.ts'
 import { isSinkLink, migrateSaveLinks } from './outputLinks.ts'
@@ -6,7 +7,7 @@ import { validPrompt, promptKey } from './promptRows.ts'
 import { exceedsCapacity, fitsWorkflow } from './workflowSize.ts'
 import { maxCardWidth, minCardWidth, validCardScale } from './dimensions.ts'
 import { offline, modelKey, adapterKey } from './catalog.ts'
-import type { Block, Link, Params, Pin, Snapshot, Spec, Workflow } from './types.ts'
+import type { Block, Catalog, Link, Params, Pin, Snapshot, Spec, Workflow } from './types.ts'
 
 export { offline, modelKey, adapterKey }
 const inputTypes = new Map(
@@ -26,6 +27,7 @@ export const newBlock = (kind: string, x: number, y: number, params: Params = {}
   x,
   y,
   params: kind === 'output' ? { ...outputDefaults, ...params } : params,
+  ...(kind === 'runtime' ? { acceleration: 'auto' as const } : {}),
 })
 export function blank(name = '未命名工作流'): Workflow {
   return { id: id(), format: 1, name, revision: 1, target: '', nodes: [], edges: [] }
@@ -111,7 +113,9 @@ export function selection(w: Workflow, focus?: Block) {
       : adapter?.params[adapterKey]
   return [typeof base === 'string' ? base : 'moss_image_base', typeof method === 'string' ? method : 'lora']
 }
-export function branchCatalog(w: Workflow, n: Block, snapshot: Snapshot = offline) {
+// Preserve catalog identity for the field cache without mutating the model's defaults.
+const multiplierCatalogs = new WeakMap<Catalog, Catalog>()
+export function branchCatalog(w: Workflow, n: Block, snapshot: Snapshot = offline): Catalog {
   const [model, method] = selection(w, n)
   const adapter =
     n.kind === 'value' && Object.keys(n.params)[0]?.startsWith('lokr.')
@@ -121,7 +125,20 @@ export function branchCatalog(w: Workflow, n: Block, snapshot: Snapshot = offlin
         : method
   const catalogs = snapshot.catalogs
   const pair = model + '/' + adapter
-  return catalogs[pair] ?? offline.catalogs[pair] ?? Object.values(catalogs)[0]
+  const catalog = catalogs[pair] ?? offline.catalogs[pair] ?? Object.values(catalogs)[0]
+  if (n.kind === 'optimizer' && withValues(w, n)['training.optimizer'] === 'prodigy') {
+    const cached = multiplierCatalogs.get(catalog)
+    if (cached) return cached
+    const key = 'training.learning_rate'
+    const field = catalog.fields[key]
+    if (field) {
+      const rate = { ...field, default: 1, editorLabel: '学习率倍率' }
+      const result = { ...catalog, fields: { ...catalog.fields, [key]: rate } }
+      multiplierCatalogs.set(catalog, result)
+      return result
+    }
+  }
+  return catalog
 }
 // Use the destination's model and adapter for both previews and actual connections.
 export function valueInputIssue(w: Workflow, src: Block, dst: Block, specs: Record<string, Spec>) {
@@ -160,7 +177,10 @@ export function connect(w: Workflow, a: Pin, b: Pin, specs: Record<string, Spec>
       ...w.edges.filter((e) => !(e.source === from.node && e.out === edge.out && isSinkLink(e))),
       edge,
     ]
-  return [...w.edges.filter((e) => input.many || e.target !== to.node || e.port !== to.id), edge]
+  const edges = [...w.edges.filter((e) => input.many || e.target !== to.node || e.port !== to.id), edge]
+  if (dst && ['runtime', 'precision', 'kernels'].includes(dst.kind))
+    validateOperatorRoutes({ ...w, edges }, specs)
+  return edges
 }
 export function readWorkflow(raw: string): Workflow {
   if (!fitsWorkflow(raw)) throw Error('工作流超过 2 MiB')
@@ -230,6 +250,13 @@ export function readWorkflow(raw: string): Workflow {
     )
       throw Error('节点数据异常或编号重复')
     const spec = offline.capabilities.nodes[n.kind]
+    if (
+      n.acceleration !== undefined &&
+      (n.kind !== 'runtime' ||
+        typeof n.acceleration !== 'string' ||
+        !Object.hasOwn(policies, n.acceleration))
+    )
+      throw Error('无效的训练加速策略')
     if (n.bundle !== undefined) {
       const b = n.bundle
       if (

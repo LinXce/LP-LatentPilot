@@ -67,9 +67,13 @@ class Adapter(ABC):
     def check_layout(self, options: dict, layout: Layout, weights: Path | None) -> None:
         """Check target sizes and optional initialization weights without importing torch."""
 
+    def parameter_shapes(self, options: dict, layout: Layout) -> Iterable[tuple[int, int]]:
+        """Individual update matrices for quantized and factored optimizer estimates."""
+        return ()
+
     def parameter_sizes(self, options: dict, layout: Layout) -> Iterable[int]:
         """Scalar counts of individually updated tensors, if statically known."""
-        return ()
+        return (rows * cols for rows, cols in self.parameter_shapes(options, layout))
 
     def parameter_count(self, options: dict, layout: Layout) -> int | None:
         """Exact scalar count when the adapter can derive it without loading torch."""

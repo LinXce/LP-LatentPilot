@@ -22,8 +22,8 @@ const connections = computed(() => {
   if (required.length) rows.push({ label: '必接', names: required.map((p) => p.label) })
   else if (inputs.length) rows.push({ label: '输入', names: inputs.map((p) => p.label) })
   if (outputs.length) rows.push({ label: '输出', names: outputs.map((p) => p.label) })
-  else if (module && specs.value[module.host])
-    rows.push({ label: '接入', names: [specs.value[module.host].title] })
+  if (module && specs.value[module.host])
+    rows.push({ label: '接入', names: (module.hosts ?? [module.host]).map((k) => specs.value[k].title) })
   return rows
 })
 

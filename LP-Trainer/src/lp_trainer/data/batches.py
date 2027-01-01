@@ -1,10 +1,18 @@
 """Load a single resolution bucket and preserve per-example prompt lengths."""
 
+from typing import NamedTuple
+
 import torch
 from torch.nn.utils.rnn import pad_sequence
 
 
-def batch(reader, inputs, indices, device, generator, dropout):
+class PrefixMask(NamedTuple):
+    """Only the collation step can certify right padding without reading GPU memory."""
+    mask: torch.Tensor
+    lengths: tuple[int, ...]
+
+
+def batch(reader, inputs, indices, device, generator, dropout, *, keep_lengths=False):
     selected = [inputs["samples"][i] for i in indices]
     has_mask = any("mask" in s for s in selected)
     latents, contexts, masks = [], [], []
@@ -28,6 +36,8 @@ def batch(reader, inputs, indices, device, generator, dropout):
         context = pad_sequence(contexts, batch_first=True)
         attention = torch.arange(context.shape[1], device=device) < torch.tensor(
             lengths, device=device).unsqueeze(-1)
+        if keep_lengths:
+            attention = PrefixMask(attention, tuple(lengths))
     mask = masks[0] if len(masks) == 1 else torch.cat(masks) if has_mask else None
     values = dict(latent=torch.cat(latents) if len(latents) > 1 else latents[0],
                 context=context, context_mask=attention, mask=mask,

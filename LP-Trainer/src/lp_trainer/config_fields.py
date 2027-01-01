@@ -9,6 +9,7 @@ from .components.selection import Selection
 from .data.size import mp_pixels
 from .files import UserError
 from .kernels.settings import MUON_UPDATE
+from .optimizer_spec import MUON_DEFAULTS, MUON_PRECISIONS
 
 COMMON_FIELDS = {
     "schema_version": Field(1, "配置格式版本", (1,), required=True),
@@ -44,18 +45,33 @@ COMMON_FIELDS = {
     "data.max_tokens": Field(0, "含聊天模板的 token 上限，0 不限制。设置正整数后超限报错，不截断", minimum=0),
     "training.precision": Field("bf16", "底模的计算精度。加速模式使用 BF16，确定性模式也支持 FP32", ("bf16", "fp32")),
     "training.adapter_precision": Field(
-        "auto", "LoRA 或 LoKr 分支的矩阵计算精度。自动跟随底模输入。主权重和优化器更新保留 FP32。"
+        "auto", "LoRA 或 LoKr 分支的矩阵计算精度。自动跟随底模输入。微调主权重保留 FP32，优化器状态和正交化精度单独设置。"
                 "单独使用 FP32 会增加开销，不能复用依赖 BF16 的微调融合算子", ("auto", "bf16", "fp32")),
     "training.optimizer": optimizer_field("adamw"),
-    "training.beta1": Field(0.9, "AdamW 与 Lion 的第一动量系数", (), 0, 0.99999999),
-    "training.beta2": Field(-1.0, "第二动量系数，-1 自动采用 AdamW 0.999 或 Lion 0.99", (), -1, 0.99999999),
-    "training.eps": Field(0.0, "数值稳定项，0 使用 AdamW 1e-8 或 Muon 1e-7", (), 0, 1),
+    "training.beta1": Field(0.9, "AdamW、Lion、对应 8bit 版和 Prodigy 的第一动量系数", (), 0, 0.99999999),
+    "training.beta2": Field(-1.0, "第二动量系数，-1 自动采用 Lion 系列 0.99、AdamW 系列或 Prodigy 0.999", (), -1, 0.99999999),
+    "training.eps": Field(0.0, "数值稳定项，0 使用 AdamW 系列与 Prodigy 1e-8、Muon 1e-7 或 Adafactor 1e-30", (), 0, 1),
+    "training.adafactor_clip_threshold": Field(1., "Adafactor 对分解后的更新按均方根裁剪，独立于全局梯度裁剪", (), 1e-8, 1e6),
+    "training.prodigy_d_coef": Field(1., "Prodigy 步长估计系数，调小可减缓自适应步长的增长", (), 1e-8, 1e6),
+    "training.prodigy_bias_correction": Field(True, "Prodigy 对前期一阶、二阶矩进行偏差修正"),
+    "training.prodigy_safeguard_warmup": Field(True, "Prodigy 估计步长时保护预热阶段，避免较小的初始学习率放大估计"),
     "training.momentum": Field(0.95, "Muon 动量", (), 0, 0.99999999),
     "training.nesterov": Field(True, "Muon 使用 Nesterov 动量"),
+    "training.muon_momentum_precision": Field(
+        MUON_DEFAULTS["muon_momentum_precision"], "Muon 跨步保存的动量。FP32 保留原精度，INT8 每 32 个元素共享一个 "
+        "FP32 缩放值，更新时还原为 FP32。会引入量化误差，不改变导出权重精度。完整续训需与检查点一致。",
+        MUON_PRECISIONS["muon_momentum_precision"]),
+    "training.muon_orthogonalization_precision": Field(
+        MUON_DEFAULTS["muon_orthogonalization_precision"], "Muon 的 Newton–Schulz 归一化与矩阵迭代精度。"
+        "BF16 为默认值。FP32 可减少舍入误差，可能增加耗时和临时显存。完整续训需与检查点一致。",
+        MUON_PRECISIONS["muon_orthogonalization_precision"]),
     "training.ns_steps": Field(5, "Muon 的 Newton–Schulz 迭代次数", (), 1, 99),
     "training.adjust_lr_fn": Field("match_rms_adamw", "Muon 按矩阵形状缩放更新",
                                    ("match_rms_adamw", "original")),
     "training.muon_update": MUON_UPDATE,
+    "training.adamw_update": Field(
+        "auto", "AdamW 在 CUDA 加速模式下沿用 PyTorch 融合更新，选择原有算子可改用逐张量更新。"
+        "仅适用于普通 AdamW，AdamW 8bit 使用自己的实现。完整续训沿用原设置。", ("auto", "legacy")),
     "training.muon_batch": Field(True, "Muon 将同形状的矩阵分组更新，关闭时逐矩阵更新"),
     "training.schedule": Field("constant", "学习率曲线。预热和保持结束后，按剩余更新次数衰减", LR_SCHEDULES),
     "training.warmup_steps": Field(0, "线性预热更新次数，使用预热比例时设为 0", (), 0, 100000000),
@@ -67,7 +83,7 @@ COMMON_FIELDS = {
     "training.min_lr_ratio": Field(0.0, "衰减结束时学习率占峰值的比例，如 0.1 表示保留 10%", (), 0, 1),
     "training.ema_window": Field(0.0, "EMA 平均窗口占总更新次数的比例，0 关闭", (), 0, 1),
     "training.ema_device": Field("cpu", "EMA 保存位置", ("cpu", "device")),
-    "training.learning_rate": Field(0.0001, "每次更新的学习率", (), 1e-12, 1.0),
+    "training.learning_rate": Field(0.0001, "每次更新的学习率。Prodigy 使用学习率倍率，未指定时为 1", (), 1e-12, 1.0),
     "training.weight_decay": Field(0.01, "解耦权重衰减", (), 0, 1),
     "training.max_grad_norm": Field(1.0, "梯度范数上限，0 表示不裁剪", (), 0, 1000),
     "training.batch_size": Field(1, "Batch Size，每个分桶的微批大小上限", (), 1, 64),
@@ -144,6 +160,11 @@ def fields_for(selection: Selection) -> dict[str, Field]:
 
 
 def parse_value(key, field, value):
+    if key == "training.optimizer" and isinstance(value, str):
+        value = value.casefold()
+        # Accept the historical shorthand on import, expose one canonical choice.
+        if value == "adaw8bit":
+            value = "adamw8bit"
     typ = type(field.default)
     if typ is float and type(value) is int:
         value = float(value)

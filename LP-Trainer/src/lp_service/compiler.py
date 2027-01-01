@@ -8,7 +8,9 @@ import tomli_w
 
 from lp_trainer import config
 from lp_trainer.files import UserError, fingerprint
+from lp_trainer.optimizer_spec import MUON_DEFAULTS
 
+from . import acceleration
 from .bindings import assemble, bind_block, field_node
 from .catalog import BASE, has_model_source
 from .catalog import field_object as field_object
@@ -23,6 +25,7 @@ class Compiled:
     native: str
     sources: dict
     branch: Branch
+    acceleration: dict | None = None
 
     @property
     def key(self):
@@ -180,6 +183,24 @@ def _training_paths(roots, branch, flat, *, tuning):
     require(not target_path.exists() or target_path.is_dir(), "输出位置必须是目录", **output)
 
 
+def apply_measurement(roots, comp):
+    """A verified local measurement can refine the initial, already validated plan."""
+    decision = comp.acceleration
+    if not decision or not decision.get("evidence"):
+        return
+    changes = decision["evidence"]["changes"]
+    if any(comp.cfg["runtime"].get(k) != v for k, v in changes.items()):
+        raw = {**comp.raw, "runtime": {**comp.raw.get("runtime", {}), **changes}}
+        raw["runtime"] = dict(sorted(raw["runtime"].items()))
+        native = tomli_w.dumps(raw)
+        try:
+            cfg = config.parse(tomllib.loads(native), roots.home)
+        except (UserError, ValueError, TypeError, OverflowError) as exc:
+            raise located(comp.branch, str(exc), comp.sources) from exc
+        comp.cfg, comp.raw, comp.native = cfg, raw, native
+    acceleration.describe(comp)
+
+
 def compile_branch(roots, flow, target, scope="train", *, tuning=False):
     branch = Branch(flow, target, scope)
     sources = {}
@@ -189,8 +210,14 @@ def compile_branch(roots, flow, target, scope="train", *, tuning=False):
     data_only = scope in ("dataset", "preview") or (scope == "statistics" and not branch.groups["model"])
     if not data_only:
         _model_defaults(roots, branch, flat)
+    decision = None
     if scope == "train":
         _training_paths(roots, branch, flat, tuning=tuning)
+        decision = acceleration.plan(branch, flat)
+        if decision:
+            for key, value in decision["changes"].items():
+                flat["runtime." + key] = value
+                sources["runtime." + key] = decision["node"]
     raw = {"schema_version": 1}
     for key in sorted(flat):
         group, sub = key.split(".")
@@ -208,11 +235,25 @@ def compile_branch(roots, flow, target, scope="train", *, tuning=False):
         ) from exc
     except (UserError, ValueError, TypeError, OverflowError) as exc:
         raise located(branch, str(exc), sources) from exc
-    if scope == "train" and "training.optimizer" not in flat:
-        # Pin the actual optimizer in portable TOML, even with no optimizer node.
-        # Leave the editable graph sparse so other branches use their own model.
-        training = {**raw.get("training", {}), "optimizer": cfg["training"]["optimizer"]}
-        raw["training"] = dict(sorted(training.items()))
-        native = tomli_w.dumps(raw)
-        sources["training.optimizer"] = sources.get("resume.state", "default")
-    return Compiled(cfg, raw, native, sources, branch)
+    if scope == "train":
+        # Pin model- and optimizer-specific defaults in portable TOML. Keep
+        # the editable graph sparse so each branch retains its own defaults.
+        options = cfg["training"]
+        pin = {}
+        if "training.optimizer" not in flat:
+            pin["optimizer"] = options["optimizer"]
+            sources["training.optimizer"] = sources.get("resume.state", "default")
+        if options["optimizer"] == "muon":
+            for key, default in MUON_DEFAULTS.items():
+                if "training." + key not in flat and options[key] != default:
+                    pin[key] = options[key]
+                    sources["training." + key] = sources.get("resume.state", "default")
+        if options["optimizer"] == "prodigy" and "training.learning_rate" not in flat:
+            pin["learning_rate"] = options["learning_rate"]
+            sources["training.learning_rate"] = "default"
+        if pin:
+            raw["training"] = dict(sorted((raw.get("training", {}) | pin).items()))
+            native = tomli_w.dumps(raw)
+    result = Compiled(cfg, raw, native, sources, branch, decision)
+    acceleration.describe(result)
+    return result

@@ -5,6 +5,49 @@ import time
 from collections import defaultdict
 
 
+def requested(runtime):
+    return runtime.get("kernel_profile") or os.environ.get("LP_KERNEL_PROFILE") == "1"
+
+
+class TransferProfile:
+    """Copy and consumer wait intervals overlap. Never sum the two totals."""
+
+    def __init__(self):
+        self.active = False
+        self.samples = 0
+        self.events = []
+
+    def begin(self, completed):
+        self.active = 0 < completed <= 4
+
+    def start(self, kind, stream):
+        if not self.active or len(self.events) >= 1024:
+            return None
+        import torch
+
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+        start.record(stream)
+        self.events.append((kind, start, end))
+        return end
+
+    def end(self):
+        self.samples += int(self.active)
+        self.active = False
+
+    def summary(self):
+        if not self.samples or not self.events or len(self.events) >= 1024:
+            return {}
+        # Wait only at final reporting, for each stream's last measured event.
+        for end in {key: end for key, _, end in self.events}.values():
+            end.synchronize()
+        totals = {"copy": 0., "wait": 0.}
+        for key, start, end in self.events:
+            totals[key] += start.elapsed_time(end)
+        return dict(profile_batches=self.samples,
+                    **{key + "_ms": round(ms / self.samples, 4) for key, ms in totals.items()})
+
+
 class StepProfile:
     """Record a bounded window on the consumer stream, including its waits.
 
@@ -26,7 +69,7 @@ class StepProfile:
 
     @classmethod
     def optional(cls, runtime, device):
-        if runtime.get("kernel_profile") or os.environ.get("LP_KERNEL_PROFILE") == "1":
+        if requested(runtime):
             return cls(device)
         return None
 

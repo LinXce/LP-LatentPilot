@@ -134,7 +134,7 @@ await withPage(
     assert.ok(await fast.isDisabled())
     await field('training.precision').selectOption('bf16')
     assert.ok(await fast.isEnabled())
-    const pending = page.getByText(/将「资源」输出连到训练任务/)
+    const pending = page.getByText(/将「加速」输出连到训练任务的「训练加速」输入/)
     assert.equal(await pending.count(), 0)
     await mode.selectOption('fast_int8')
     assert.ok(await kernels.isEnabled())

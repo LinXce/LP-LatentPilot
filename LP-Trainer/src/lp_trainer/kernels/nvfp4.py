@@ -130,7 +130,7 @@ class Plan:
             raise UserError("NVFP4 反向没有可用的 MOSS INT8 投影，请关闭此选项")
         return count
 
-    def input_gradient(self, grad, layer):
+    def input_gradient(self, grad, layer, *, lora=None):
         n, k = layer.out_features, layer.in_features
         if (not layer.training or torch.are_deterministic_algorithms_enabled()
                 or grad.device != self.device or grad.dtype != torch.bfloat16 or not grad.ndim
@@ -151,9 +151,14 @@ class Plan:
         operands = _gradient(values, self.gradient)
         packed = _weight(raw, row, layer.nvfp4_alpha, self.weight)
         out = _multiply(operands, packed)
-        if layer.rotation:
+        del packed, operands, raw, values  # Release scratch before the optional inverse/LoRA probe.
+        if layer.rotation and lora is not None and layer.lora_grad.add_rotated(out, lora, self.inverse):
+            lora = None  # The two rounded contributions are already in out.
+        elif layer.rotation:
             # This variant consumes BF16 in-place. Its scale pointer is unused.
             self.inverse(out, layer.nvfp4_alpha, out)
+        if lora is not None:
+            layer.lora_grad.add_input(out, lora)
         self.dispatch.counts["used"] += 1
         self.dispatch.seen[(n, k, row.numel(), layer.rotation)] = "used"
         return out.view(*grad.shape[:-1], k)

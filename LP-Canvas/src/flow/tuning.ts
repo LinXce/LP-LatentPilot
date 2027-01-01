@@ -1,4 +1,5 @@
 import { branchIndex, isolate, users } from './branches.ts'
+import type { AccelerationPlan } from './acceleration.ts'
 import { fieldOwner } from './preparation.ts'
 import { selection } from './graph.ts'
 import { effective } from './modules.ts'
@@ -14,6 +15,12 @@ export const fieldsForTuning = [
   'compute_mode',
   'nvfp4_backward',
   'ffn_gate_cache',
+  'int8_gemm',
+  'lora_backward',
+  'lokr_mix',
+  'lokr_projection',
+  'norm_rope',
+  'int8_decode',
 ] as const
 
 export const strategies = {
@@ -30,6 +37,13 @@ export const strategies = {
   gates: '关闭门控缓存',
   prefetch_on: '启用权重预取',
   combined: '组合方案',
+  gemm_native: '原生 INT8 矩阵乘法',
+  gemm_fused: '优先融合 INT8 矩阵乘法',
+  backward_native: '原生 LoRA 输入梯度',
+  lokr_mix_native: '原生 LoKr 因子混合',
+  lokr_projection_native: '原生 LoKr 残差相加',
+  norm_rope_native: '分步归一化与旋转',
+  int8_decode_native: '原生 INT8 反量化',
 }
 export type Strategy = keyof typeof strategies
 interface BucketCase {
@@ -65,6 +79,7 @@ export interface Trial {
   setup_seconds?: number
 }
 export interface Tuning {
+  acceleration?: AccelerationPlan
   id: string
   phase: 'starting' | 'checking' | 'latents' | 'text' | 'testing' | 'complete' | 'failed' | 'canceled'
   target: string
@@ -99,13 +114,14 @@ export interface Tuning {
   budget_gib?: number
   recommended?: Strategy | null
 }
-export function tuningContext(w: Workflow, host: Block, snapshot: Snapshot) {
+export function tuningContext(w: Workflow, host: Block, snapshot: Snapshot, plan?: AccelerationPlan) {
   const targets = users(w, host.id)
   const target = targets.find((t) => t.id === w.target) ?? (targets.length === 1 ? targets[0] : undefined)
   const [base, method] = selection(w, host)
   const fields = snapshot.catalogs[base + '/' + method]?.fields
   const values = effective(w, host, snapshot.capabilities.nodes)
-  const setting = (k: string) => values[k] ?? fields?.[k]?.default
+  const setting = (k: string) =>
+    (k.startsWith('runtime.') ? plan?.changes[k.slice(8)] : undefined) ?? values[k] ?? fields?.[k]?.default
   const mode = setting('runtime.compute_mode')
   const cuda = setting('runtime.device') === 'cuda'
   return {
@@ -129,12 +145,19 @@ export function tuningContext(w: Workflow, host: Block, snapshot: Snapshot) {
     reason: target
       ? ''
       : targets.length
-        ? '请先选中使用这份运行资源的训练任务。'
-        : '请先将运行资源接入训练任务。',
+        ? '请先选中使用这份训练加速的训练任务。'
+        : '请先将训练加速接入训练任务。',
   }
 }
 
-export function applyTrial(w: Workflow, host: Block, target: string, snapshot: Snapshot, trial: Trial) {
+export function applyTrial(
+  w: Workflow,
+  host: Block,
+  target: string,
+  snapshot: Snapshot,
+  trial: Trial,
+  plan?: AccelerationPlan,
+) {
   if (trial.error || trial.inactive || !trial.it_per_sec || !Object.keys(trial.changes).length)
     throw Error('没有可应用的设置')
   if (!users(w, host.id).some((t) => t.id === target)) throw Error('训练分支已变化，请重新测速')
@@ -144,13 +167,31 @@ export function applyTrial(w: Workflow, host: Block, target: string, snapshot: S
     const { parents, byId } = branchIndex(next)
     const link = parents.get(target)?.find((e) => e.port === 'runtime')
     const node = link && byId.get(link.source)
-    if (!node || node.kind !== 'runtime') throw Error('请检查运行资源连线')
+    if (!node || node.kind !== 'runtime') throw Error('请检查训练加速连线')
     return node
   }
-  if (runtime().id !== host.id) throw Error('运行资源来源已变化，请重新测速')
-  for (const [name, value] of Object.entries(trial.changes)) {
-    if (!fieldsForTuning.some((k) => k === name) || Array.isArray(value)) throw Error('无法应用此测速参数')
+  if (runtime().id !== host.id) throw Error('训练加速来源已变化，请重新测速')
+  if (plan) {
+    if (plan.node !== host.id || plan.strategy !== host.acceleration)
+      throw Error('加速策略已变化，请重新测速')
+    if (users(next, host.id).length > 1) {
+      const split = isolate(next, host.id)
+      next = { ...next, nodes: split.nodes, edges: split.edges }
+      isolated = true
+    }
+    const current = runtime()
+    next = { ...next, nodes: next.nodes.map((n) => (n === current ? { ...n, acceleration: 'custom' } : n)) }
+  }
+  const catalog = snapshot.catalogs[selection(w, host).join('/')]?.fields
+  // The strategy may have selected a value in a legacy kernel container.
+  // Route both the baseline and the timed overrides to their actual owners.
+  for (const [name, value] of Object.entries({ ...plan?.changes, ...trial.changes })) {
+    const baseline =
+      !Object.hasOwn(trial.changes, name) &&
+      ['adaptive_cache', 'kernel_mode', 'ffn_chunk_rows', 'vae_tiling'].includes(name)
     const key = 'runtime.' + name
+    if ((!baseline && !fieldsForTuning.some((k) => k === name)) || !catalog?.[key] || Array.isArray(value))
+      throw Error('无法应用此测速参数')
     const owner = fieldOwner(next, runtime(), key, snapshot.capabilities.nodes)
     if (owner.kind === 'value') throw Error('参数由共享值提供，请在来源节点调整。')
     let id = owner.id

@@ -47,6 +47,7 @@ class Plan:
         self.alternate = {}
         self.narrow_shapes = set()
         self.narrow_calls = 0
+        self.convrot = None
 
     def _select(self, key, kernel, weight):
         rows, width, rank = key
@@ -91,6 +92,16 @@ class Plan:
             kernel = self.alternate[rank]
         return low, weight, kernel
 
+    def add_rotated(self, dx, prepared, inverse):
+        low, weight, kernel = prepared
+        if not kernel or self.convrot is None:
+            return False
+        narrow = kernel is self.alternate.get(low.size(1))
+        if not self.convrot.apply(dx, low, weight, narrow, inverse, kernel):
+            return False
+        self.narrow_calls += int(narrow)
+        return True
+
     def add_input(self, dx, prepared):
         low, weight, kernel = prepared
         if kernel and dx.is_contiguous() and not dx.data_ptr() % 4:
@@ -109,6 +120,8 @@ class Plan:
         report = self.dispatch.summary()
         if self.narrow_calls:
             report["k8_calls"] = self.narrow_calls
+        if self.convrot is not None and self.convrot.dispatch.counts:
+            report["nvfp4_inverse"] = self.convrot.dispatch.summary()
         # Only publish shapes, with a small fixed bound even for long runs.
         examples = []
         for (rows, width, rank), reason in self.dispatch.seen.items():
@@ -127,6 +140,10 @@ def enable(layers, device, runtime, emit):
     kernels = {}
     failed = set()
     plan = Plan(kernels)
+    if runtime.get("kernel_mode") == "experimental" and runtime.get("nvfp4_backward"):
+        from . import convrot_grad
+
+        plan.convrot = convrot_grad.Plan()
     for layer in layers:
         if not layer.int8_up or layer.dropout:
             continue

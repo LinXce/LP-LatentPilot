@@ -1,3 +1,5 @@
+import { muonPrecisionKeys } from './conditional.ts'
+import { mayPlanBF16 } from './acceleration.ts'
 import { before, branchCatalog, selection } from './graph.ts'
 import { effective, type Specs } from './modules.ts'
 import type { Block, Workflow } from './types.ts'
@@ -16,7 +18,10 @@ export function operatorIssues(
   const optimizer = before(w, task.id, 'optimizer')
   const r = runtime ? effective(w, runtime, specs) : {}
   const mode = r['runtime.compute_mode']
-  const fast = ['fast_int8', 'fast_bf16'].includes(String(mode)) && r['runtime.kernel_mode'] !== 'legacy'
+  // Only preflight knows the GPU. Never infer an INT8 conversion from the strategy.
+  const planned = runtime && mayPlanBF16(w, runtime, r)
+  const fast =
+    (planned || ['fast_int8', 'fast_bf16'].includes(String(mode))) && r['runtime.kernel_mode'] !== 'legacy'
   if (runtime) {
     const issue = (field: string, message: string) =>
       issues.push({ host: runtime, field: 'runtime.' + field, message })
@@ -26,6 +31,29 @@ export function operatorIssues(
       const [base] = selection(w, task)
       if (!base.startsWith('moss_image_') || !fast || mode !== 'fast_int8' || r['runtime.device'] === 'cpu')
         issue('nvfp4_backward', 'NVFP4 反向需要 MOSS、CUDA、INT8 加速和融合算子，可关闭该选项')
+    }
+    if (r['runtime.moss_input_fusion'] || (r['runtime.lora_down'] && r['runtime.lora_down'] !== 'legacy')) {
+      const [base, method] = selection(w, task)
+      const adapter = before(w, task.id, 'adapted')
+      const a = adapter ? effective(w, adapter, specs) : {}
+      const supported =
+        base.startsWith('moss_image_') && fast && mode === 'fast_int8' && r['runtime.device'] !== 'cpu'
+      if (
+        r['runtime.moss_input_fusion'] &&
+        (!supported || r['runtime.kernel_mode'] !== 'experimental' || a['lora.mod_rank'])
+      )
+        issue('moss_input_fusion', 'MOSS 输入融合需要 INT8 加速和实验融合，请关闭共享调制层训练')
+      if (r['runtime.lora_down'] && r['runtime.lora_down'] !== 'legacy') {
+        if (
+          !supported ||
+          method !== 'lora' ||
+          r['runtime.lora_forward'] === 'legacy' ||
+          r['training.adapter_precision'] === 'fp32'
+        )
+          issue('lora_down', '下投影加速需要 MOSS LoRA、INT8 加速、上投影融合及自动或 BF16 适配器精度')
+        else if (a['lora.dropout'] || a['lora.rank_dropout'] || a['lora.module_dropout'])
+          issue('lora_down', '下投影加速需要将 LoRA 的所有 Dropout 设为 0')
+      }
     }
     if (r['runtime.attention_backend'] && r['runtime.attention_backend'] !== 'auto' && !fast)
       issue('attention_backend', '指定注意力优先级需要加速和启用融合算子，可先恢复自动')
@@ -52,10 +80,20 @@ export function operatorIssues(
     const t = effective(w, optimizer, specs)
     const muon = (t['training.optimizer'] ?? fields['training.optimizer']?.default) === 'muon'
     const changed = t['training.muon_update'] && t['training.muon_update'] !== 'auto'
-    if (!muon && (changed || t['training.muon_batch'] === false))
+    const precision = muonPrecisionKeys.find((k) => k in t && t[k] !== fields[k]?.default)
+    if (
+      (t['training.optimizer'] ?? fields['training.optimizer']?.default) !== 'adamw' &&
+      t['training.adamw_update'] === 'legacy'
+    )
       issues.push({
         host: optimizer,
-        field: changed ? 'training.muon_update' : 'training.muon_batch',
+        field: 'training.adamw_update',
+        message: '当前优化器未使用普通 AdamW，请恢复 AdamW 融合更新默认值或断开组件',
+      })
+    else if (!muon && (changed || t['training.muon_batch'] === false || precision))
+      issues.push({
+        host: optimizer,
+        field: changed ? 'training.muon_update' : (precision ?? 'training.muon_batch'),
         message: '当前优化器未使用 Muon，请恢复 Muon 更新默认值或断开组件',
       })
     else if (t['training.muon_update'] === 'fused' && (!fast || t['training.muon_batch'] === false))

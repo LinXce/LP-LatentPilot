@@ -68,11 +68,11 @@ export function vramState(w: Workflow, host: Block, snapshot: Snapshot) {
   let blocked = ''
   if ((values['runtime.device'] ?? fields['runtime.device']?.default) !== 'cuda')
     blocked = '显存档位仅用于 CUDA。'
-  else if (values['runtime.low_vram']) blocked = '请先关闭显存优先。'
+  else if (values['runtime.low_vram']) blocked = '请先关闭极低显存模式。'
   else if (managedKeys.some((k) => sources.has(k)))
     blocked = '档位参数已接入共享值，请在来源节点调整或先断开连线。'
   else if (targets.some((t) => selection(w, t)[0] !== base))
-    blocked = '此节点连接了不同底模，请先为当前分支复制运行资源。'
+    blocked = '此节点连接了不同底模，请先为当前分支复制训练加速。'
   if (!blocked && isMoss(base)) {
     for (const task of targets) {
       if (parts(w, task, specs).some((p) => p.kind === 'ema' && p.invalid)) {

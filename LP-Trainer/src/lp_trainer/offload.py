@@ -1,6 +1,6 @@
 """Host-backed training state for memory-first CUDA runs."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 
 import torch
@@ -80,11 +80,11 @@ class PagedUpdates:
     @staticmethod
     def _batches(optimizer, params):
         # Preserve MatrixMuon's native shape grouping and batch boundaries.
-        # The other supported optimizers update each dense parameter independently.
-        from .muon import MatrixMuon, matrix_batches
+        # Prodigy reduces statistics across these batches before updating weights.
+        from .muon import MatrixMuon
 
         if isinstance(optimizer, MatrixMuon):
-            yield from matrix_batches(params)
+            yield from optimizer.batches(params)
             return
         batch, size = [], 0
         for param in params:
@@ -102,9 +102,25 @@ class PagedUpdates:
             for key, value in optimizer.state.get(param, {}).items():
                 # Keep scalar counters where the optimizer expects them. In
                 # particular, fused AdamW uses CUDA counters and Lion uses CPU.
-                if isinstance(value, torch.Tensor) and value.ndim:
+                # The tiny 8-bit codebooks are immutable and shared by all parameters.
+                if isinstance(value, torch.Tensor) and value.ndim and key not in ("qmap1", "qmap2"):
                     optimizer.state[param][key] = (value.to(param.device, non_blocking=True)
                                                    if to_device else value.cpu())
+
+    def _pages(self, optimizer, groups, saved, max_norm, norm):
+        for group in groups:
+            active = (p for p in group["params"] if p in saved.tensors)
+            for batch in self._batches(optimizer, active):
+                try:
+                    for p in batch:
+                        p.grad = saved.tensors.pop(p).to(p.device, non_blocking=self.pin)
+                    torch.nn.utils.clip_grads_with_norm_(batch, max_norm, norm)
+                    self._move(optimizer, batch, to_device=True)
+                    yield group, batch
+                    self._move(optimizer, batch, to_device=False)
+                finally:
+                    for p in batch:
+                        p.grad = None
 
     @torch.no_grad()
     def step(self, optimizer, params, saved, max_norm, monitor=None):
@@ -119,20 +135,13 @@ class PagedUpdates:
         norm = saved.total_norm(params)
         groups = optimizer.param_groups
         try:
-            for group in groups:
-                active = (p for p in group["params"] if p in saved.tensors)
-                for batch in self._batches(optimizer, active):
-                    try:
-                        for p in batch:
-                            p.grad = saved.tensors.pop(p).to(p.device, non_blocking=self.pin)
-                        torch.nn.utils.clip_grads_with_norm_(batch, max_norm, norm)
-                        self._move(optimizer, batch, to_device=True)
+            with closing(self._pages(optimizer, groups, saved, max_norm, norm)) as pages:
+                if hasattr(optimizer, "step_pages"):
+                    optimizer.step_pages(pages)
+                else:
+                    for group, batch in pages:
                         optimizer.param_groups = [{**group, "params": batch}]
                         optimizer.step()
-                        self._move(optimizer, batch, to_device=False)
-                    finally:
-                        for p in batch:
-                            p.grad = None
         finally:
             optimizer.param_groups = groups
         return norm

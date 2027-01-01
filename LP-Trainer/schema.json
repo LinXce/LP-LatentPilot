@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.4.17",
+  "engine_version": "0.4.30",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -351,8 +351,12 @@
           ],
           "training.optimizer": [
             "adamw",
+            "adamw8bit",
             "lion",
-            "muon"
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
           ],
           "training.schedule": [
             "constant",
@@ -427,7 +431,7 @@
             "requires": {
               "runtime.device": "cuda"
             },
-            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
           },
           {
             "when": {
@@ -436,7 +440,7 @@
             "requires": {
               "training.gradient_checkpointing": true
             },
-            "detail": "显存优先需要开启梯度重算"
+            "detail": "极低显存模式需要开启梯度重算"
           },
           {
             "when": {
@@ -472,8 +476,12 @@
           ],
           "training.optimizer": [
             "adamw",
+            "adamw8bit",
             "lion",
-            "muon"
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
           ],
           "training.schedule": [
             "constant",
@@ -548,7 +556,7 @@
             "requires": {
               "runtime.device": "cuda"
             },
-            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
           },
           {
             "when": {
@@ -557,7 +565,7 @@
             "requires": {
               "training.gradient_checkpointing": true
             },
-            "detail": "显存优先需要开启梯度重算"
+            "detail": "极低显存模式需要开启梯度重算"
           },
           {
             "when": {
@@ -593,8 +601,12 @@
           ],
           "training.optimizer": [
             "adamw",
+            "adamw8bit",
             "lion",
-            "muon"
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
           ],
           "training.schedule": [
             "constant",
@@ -669,7 +681,7 @@
             "requires": {
               "runtime.device": "cuda"
             },
-            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
           },
           {
             "when": {
@@ -678,7 +690,7 @@
             "requires": {
               "training.gradient_checkpointing": true
             },
-            "detail": "显存优先需要开启梯度重算"
+            "detail": "极低显存模式需要开启梯度重算"
           },
           {
             "when": {
@@ -714,8 +726,12 @@
           ],
           "training.optimizer": [
             "adamw",
+            "adamw8bit",
             "lion",
-            "muon"
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
           ],
           "training.schedule": [
             "constant",
@@ -790,7 +806,7 @@
             "requires": {
               "runtime.device": "cuda"
             },
-            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
           },
           {
             "when": {
@@ -799,7 +815,7 @@
             "requires": {
               "training.gradient_checkpointing": true
             },
-            "detail": "显存优先需要开启梯度重算"
+            "detail": "极低显存模式需要开启梯度重算"
           },
           {
             "when": {
@@ -835,8 +851,12 @@
           ],
           "training.optimizer": [
             "adamw",
+            "adamw8bit",
             "lion",
-            "muon"
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
           ],
           "training.schedule": [
             "constant",
@@ -911,7 +931,7 @@
             "requires": {
               "runtime.device": "cuda"
             },
-            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
           },
           {
             "when": {
@@ -920,7 +940,7 @@
             "requires": {
               "training.gradient_checkpointing": true
             },
-            "detail": "显存优先需要开启梯度重算"
+            "detail": "极低显存模式需要开启梯度重算"
           },
           {
             "when": {
@@ -965,8 +985,12 @@
           ],
           "training.optimizer": [
             "adamw",
+            "adamw8bit",
             "lion",
-            "muon"
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
           ],
           "training.schedule": [
             "constant",
@@ -1041,7 +1065,7 @@
             "requires": {
               "runtime.device": "cuda"
             },
-            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
           },
           {
             "when": {
@@ -1050,7 +1074,7 @@
             "requires": {
               "training.gradient_checkpointing": true
             },
-            "detail": "显存优先需要开启梯度重算"
+            "detail": "极低显存模式需要开启梯度重算"
           },
           {
             "when": {
@@ -1095,8 +1119,12 @@
           ],
           "training.optimizer": [
             "adamw",
+            "adamw8bit",
             "lion",
-            "muon"
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
           ],
           "training.schedule": [
             "constant",
@@ -1171,7 +1199,7 @@
             "requires": {
               "runtime.device": "cuda"
             },
-            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
           },
           {
             "when": {
@@ -1180,7 +1208,7 @@
             "requires": {
               "training.gradient_checkpointing": true
             },
-            "detail": "显存优先需要开启梯度重算"
+            "detail": "极低显存模式需要开启梯度重算"
           },
           {
             "when": {
@@ -1216,8 +1244,12 @@
           ],
           "training.optimizer": [
             "adamw",
+            "adamw8bit",
             "lion",
-            "muon"
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
           ],
           "training.schedule": [
             "constant",
@@ -1292,7 +1324,7 @@
             "requires": {
               "runtime.device": "cuda"
             },
-            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
           },
           {
             "when": {
@@ -1301,7 +1333,7 @@
             "requires": {
               "training.gradient_checkpointing": true
             },
-            "detail": "显存优先需要开启梯度重算"
+            "detail": "极低显存模式需要开启梯度重算"
           },
           {
             "when": {
@@ -1339,8 +1371,12 @@
       ],
       "training.optimizer": [
         "adamw",
+        "adamw8bit",
         "lion",
-        "muon"
+        "lion8bit",
+        "muon",
+        "adafactor",
+        "prodigy"
       ],
       "training.schedule": [
         "constant",
@@ -1415,7 +1451,7 @@
         "requires": {
           "runtime.device": "cuda"
         },
-        "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+        "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
       },
       {
         "when": {
@@ -1424,7 +1460,7 @@
         "requires": {
           "training.gradient_checkpointing": true
         },
-        "detail": "显存优先需要开启梯度重算"
+        "detail": "极低显存模式需要开启梯度重算"
       },
       {
         "when": {
@@ -1797,7 +1833,7 @@
     },
     "training.adapter_precision": {
       "default": "auto",
-      "detail": "LoRA 或 LoKr 分支的矩阵计算精度。自动跟随底模输入。主权重和优化器更新保留 FP32。单独使用 FP32 会增加开销，不能复用依赖 BF16 的微调融合算子",
+      "detail": "LoRA 或 LoKr 分支的矩阵计算精度。自动跟随底模输入。微调主权重保留 FP32，优化器状态和正交化精度单独设置。单独使用 FP32 会增加开销，不能复用依赖 BF16 的微调融合算子",
       "choices": [
         "auto",
         "bf16",
@@ -1812,11 +1848,15 @@
     },
     "training.optimizer": {
       "default": "muon",
-      "detail": "AdamW 使用两组矩估计，Lion 仅保留一组动量。Muon 对二维矩阵做正交化更新，可批量处理同形矩阵",
+      "detail": "AdamW 使用两组矩估计，Lion 仅保留一组动量。两者的 8bit 版从每个张量 4096 个元素起压缩。Muon 可独立选择动量存储精度与正交化计算精度。Adafactor 按行列分解二阶矩。Prodigy 自适应估计步长，学习率为倍率，建议从 1 开始。",
       "choices": [
         "adamw",
+        "adamw8bit",
         "lion",
-        "muon"
+        "lion8bit",
+        "muon",
+        "adafactor",
+        "prodigy"
       ],
       "minimum": null,
       "maximum": null,
@@ -1827,7 +1867,7 @@
     },
     "training.beta1": {
       "default": 0.9,
-      "detail": "AdamW 与 Lion 的第一动量系数",
+      "detail": "AdamW、Lion、对应 8bit 版和 Prodigy 的第一动量系数",
       "choices": [],
       "minimum": 0,
       "maximum": 0.99999999,
@@ -1838,7 +1878,7 @@
     },
     "training.beta2": {
       "default": -1.0,
-      "detail": "第二动量系数，-1 自动采用 AdamW 0.999 或 Lion 0.99",
+      "detail": "第二动量系数，-1 自动采用 Lion 系列 0.99、AdamW 系列或 Prodigy 0.999",
       "choices": [],
       "minimum": -1,
       "maximum": 0.99999999,
@@ -1849,7 +1889,7 @@
     },
     "training.eps": {
       "default": 0.0,
-      "detail": "数值稳定项，0 使用 AdamW 1e-8 或 Muon 1e-7",
+      "detail": "数值稳定项，0 使用 AdamW 系列与 Prodigy 1e-8、Muon 1e-7 或 Adafactor 1e-30",
       "choices": [],
       "minimum": 0,
       "maximum": 1,
@@ -1857,6 +1897,50 @@
       "required": false,
       "multiple_of": null,
       "type": "float"
+    },
+    "training.adafactor_clip_threshold": {
+      "default": 1.0,
+      "detail": "Adafactor 对分解后的更新按均方根裁剪，独立于全局梯度裁剪",
+      "choices": [],
+      "minimum": 1e-08,
+      "maximum": 1000000.0,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "training.prodigy_d_coef": {
+      "default": 1.0,
+      "detail": "Prodigy 步长估计系数，调小可减缓自适应步长的增长",
+      "choices": [],
+      "minimum": 1e-08,
+      "maximum": 1000000.0,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "training.prodigy_bias_correction": {
+      "default": true,
+      "detail": "Prodigy 对前期一阶、二阶矩进行偏差修正",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "training.prodigy_safeguard_warmup": {
+      "default": true,
+      "detail": "Prodigy 估计步长时保护预热阶段，避免较小的初始学习率放大估计",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
     },
     "training.momentum": {
       "default": 0.95,
@@ -1879,6 +1963,34 @@
       "required": false,
       "multiple_of": null,
       "type": "bool"
+    },
+    "training.muon_momentum_precision": {
+      "default": "fp32",
+      "detail": "Muon 跨步保存的动量。FP32 保留原精度，INT8 每 32 个元素共享一个 FP32 缩放值，更新时还原为 FP32。会引入量化误差，不改变导出权重精度。完整续训需与检查点一致。",
+      "choices": [
+        "fp32",
+        "int8"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "training.muon_orthogonalization_precision": {
+      "default": "bf16",
+      "detail": "Muon 的 Newton–Schulz 归一化与矩阵迭代精度。BF16 为默认值。FP32 可减少舍入误差，可能增加耗时和临时显存。完整续训需与检查点一致。",
+      "choices": [
+        "bf16",
+        "fp32"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
     },
     "training.ns_steps": {
       "default": 5,
@@ -1907,11 +2019,25 @@
     },
     "training.muon_update": {
       "default": "auto",
-      "detail": "Muon 分组更新时融合动量与权重写回，保留原有的 Newton–Schulz 迭代。自动优先处理高矩阵。优先融合也尝试宽矩阵，校验失败则沿用原有分组更新。",
+      "detail": "Muon 分组更新时融合动量与权重写回。自动模式下 FP32 动量仅尝试行数大于列数的矩阵，INT8 动量也尝试方阵和宽矩阵。优先融合尝试所有形状，校验失败保留分组更新和所选精度。",
       "choices": [
         "auto",
         "legacy",
         "fused"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "training.adamw_update": {
+      "default": "auto",
+      "detail": "AdamW 在 CUDA 加速模式下沿用 PyTorch 融合更新，选择原有算子可改用逐张量更新。仅适用于普通 AdamW，AdamW 8bit 使用自己的实现。完整续训沿用原设置。",
+      "choices": [
+        "auto",
+        "legacy"
       ],
       "minimum": null,
       "maximum": null,
@@ -2052,7 +2178,7 @@
     },
     "training.learning_rate": {
       "default": 0.0001,
-      "detail": "每次更新的学习率",
+      "detail": "每次更新的学习率。Prodigy 使用学习率倍率，未指定时为 1",
       "choices": [],
       "minimum": 1e-12,
       "maximum": 1.0,
@@ -2947,7 +3073,7 @@
     },
     "runtime.kernel_mode": {
       "default": "auto",
-      "detail": "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。MOSS LoKr 在实际分解因子为 8 时尝试加速因子混合，INT8 加速还可合并残差。INT8 加速可并行量化逐通道梯度。MOSS LoRA 和 LoKr 可按缓存预算减少前馈层重算。256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，可能影响训练轨迹。完整续训沿用原策略。",
+      "detail": "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。MOSS LoKr 在实际分解因子为 8 或 16 时尝试加速因子混合，INT8 加速还可合并残差。INT8 加速可并行量化逐通道梯度。MOSS LoRA 和 LoKr 可按缓存预算减少前馈层重算。256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，可能影响训练轨迹。完整续训沿用原策略。",
       "choices": [
         "auto",
         "legacy",
@@ -2999,9 +3125,93 @@
       "multiple_of": null,
       "type": "str"
     },
+    "runtime.lokr_mix": {
+      "default": "auto",
+      "detail": "MOSS LoKr 在 BF16 或 INT8 加速下融合小因子矩阵乘法。需要实际因子 8 或 16、无 Dropout 和自动或 BF16 适配器精度。关闭后仍可独立使用残差融合。",
+      "choices": [
+        "auto",
+        "legacy"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "runtime.lokr_projection": {
+      "default": "auto",
+      "detail": "在 MOSS LoKr 的 INT8 投影中合并残差缩放与相加。需要 INT8 矩阵融合，关闭后也停用依赖它的前馈门控缓存。不影响因子混合。",
+      "choices": [
+        "auto",
+        "legacy"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "runtime.norm_rope": {
+      "default": "auto",
+      "detail": "MOSS 和 Anima 在加速模式下尝试融合 Q/K 归一化与旋转位置编码。仅支持符合条件的 128 维注意力头。关闭后仍会分别执行归一化与位置编码。",
+      "choices": [
+        "auto",
+        "legacy"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "runtime.int8_decode": {
+      "default": "auto",
+      "detail": "INT8 矩阵计算产生独立的整数结果时，尝试向量化反量化。已融合反量化的矩阵乘法无需走此路径。关闭不影响梯度量化和 ConvRot。",
+      "choices": [
+        "auto",
+        "legacy"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "runtime.convrot": {
+      "default": "auto",
+      "detail": "对自带 256 通道旋转的 INT8 权重尝试融合激活编码和逆旋转。普通 INT8 无需此项。关闭后按原步骤执行必要的旋转，NVFP4 仍使用自身的反向计算。",
+      "choices": [
+        "auto",
+        "legacy"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "runtime.fp8_decode": {
+      "default": "auto",
+      "detail": "使用 FP8 E4M3 权重时尝试直接解码为 BF16。沿用原有加速模式的独立开关，不转换底模存储格式。关闭后按块转换。",
+      "choices": [
+        "auto",
+        "legacy"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
     "runtime.int8_gemm": {
       "default": "auto",
-      "detail": "INT8 加速下，将矩阵乘法和反量化合并，省去完整的 INT32 中间结果。自动只选已验证的设备和形状。MOSS LoKr 可在输出缓冲区内合并缩放与相加。优先融合会尝试更多形状，仍须通过本机数值校验。",
+      "detail": "INT8 加速下，将矩阵乘法和反量化合并，省去完整的 INT32 中间结果。自动只选已验证的设备和形状。MOSS LoKr 可在输出缓冲区内合并缩放与相加。优先融合会尝试更多形状，仍须通过本机数值校验。启用实验融合时，MOSS 在已适配的设备上还会按矩阵尺寸与 L2 容量选择分组遍历。",
       "choices": [
         "auto",
         "legacy",
@@ -3027,7 +3237,7 @@
     },
     "runtime.ffn_gate_cache": {
       "default": true,
-      "detail": "MOSS 在 INT8 加速下复用前馈门控激活，减少重算。需要 LoRA 上投影融合或 LoKr 残差融合、梯度重算和可用的激活缓存。LoKr 支持分解因子 8、Rank 16/32/64 和连续末段前馈投影。分块或卸载激活时不复用门控。",
+      "detail": "MOSS 在 INT8 加速下复用前馈门控激活，减少重算。需要 LoRA 上投影融合或 LoKr 残差融合、梯度重算和可用的激活缓存。LoKr 需连续覆盖末段前馈投影。因子 8 支持 Rank 16/32/64，因子 16 支持 Rank 0 或 16 至 192 间的 16 的倍数。分块或卸载激活时不复用门控。",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -3038,7 +3248,7 @@
     },
     "runtime.attention_backend": {
       "default": "auto",
-      "detail": "加速训练使用的 PyTorch 注意力后端优先级。设备、数据类型或掩码不支持时会自动换用可用实现。数学实现处理长序列会占用更多显存。",
+      "detail": "加速训练使用的 PyTorch 注意力后端优先级。设备、数据类型或掩码不支持时会自动换用可用实现。MOSS 在适配设备上使用自动后端、INT8 加速和实验融合时，可合并单图查询补齐或按图跳过变长文本的填充键。数学实现处理长序列会占用更多显存。",
       "choices": [
         "auto",
         "flash",
@@ -3055,7 +3265,7 @@
     },
     "runtime.weight_prefetch": {
       "default": "auto",
-      "detail": "加速训练时提前搬运下一份冻结权重。自动按设备、显存和主存余量决策。优先重叠允许 MOSS 在更多设备上尝试用额外卸载换取门控复用。显存优先下仅尝试 INT8 投影预取。关闭不影响数据批次预读。",
+      "detail": "加速训练时提前搬运下一份冻结权重。自动按设备、显存和主存余量决策。优先重叠允许 MOSS 在更多设备上尝试用额外卸载换取门控复用。极低显存模式下仅尝试 INT8 投影预取。关闭不影响数据批次预读。",
       "choices": [
         "auto",
         "off",
@@ -3070,7 +3280,7 @@
     },
     "runtime.low_vram": {
       "default": false,
-      "detail": "显存优先。CUDA 上逐层换入冻结权重和文本编码器，开启激活卸载、VAE 分块，关闭额外激活缓存和整层预取，梯度与优化器状态暂存到内存。SVD 初始化与自动解码用 CPU。需要梯度重算，增加内存与传输开销。不降低分辨率、批量、训练层数或精度。",
+      "detail": "极低显存模式。CUDA 上逐层换入冻结权重和文本编码器，开启激活卸载、VAE 分块，关闭额外激活缓存和整层预取，梯度与优化器状态暂存到内存。SVD 初始化与自动解码用 CPU。需要梯度重算，增加内存与传输开销。不降低分辨率、批量、训练层数或精度。",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -3151,7 +3361,7 @@
     },
     "runtime.vram_budget_gib": {
       "default": 0.0,
-      "detail": "CUDA 显存规划预算（GiB）。0 跟随实际可用量。正值限制文本层驻留、预取和可选缓存，开启自动卸载时也用于分配训练层。显存优先和 CPU 忽略此项。不会限制进程或保证峰值。",
+      "detail": "CUDA 显存规划预算（GiB）。0 跟随实际可用量。正值限制文本层驻留、预取和可选缓存，开启自动卸载时也用于分配训练层。极低显存模式和 CPU 忽略此项。不会限制进程或保证峰值。",
       "choices": [],
       "minimum": 0,
       "maximum": 128,
@@ -3217,7 +3427,7 @@
     },
     "sample.decode_device": {
       "default": "auto",
-      "detail": "解码设备，auto 在显存优先时使用 CPU，其余情况下显存不足时回退 CPU",
+      "detail": "解码设备，auto 在极低显存模式时使用 CPU，其余情况下显存不足时回退 CPU",
       "choices": [
         "auto",
         "cpu",
@@ -3230,9 +3440,20 @@
       "multiple_of": null,
       "type": "str"
     },
+    "runtime.moss_input_fusion": {
+      "default": false,
+      "detail": "实验性融合 MOSS 的 RMSNorm、时间调制、可选 ConvRot 和逐行 INT8 量化。支持的前馈层还会合并 SiTU 门控和逐行编码，本机数值核对失败时保留分步计算。需要实验融合、INT8 加速，且不训练共享调制层。改变浮点归约顺序，完整续训保持一致。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
     "runtime.nvfp4_backward": {
       "default": false,
-      "detail": "实验性 NVFP4 反向加速。仅在 MOSS 的 INT8 加速模式下，将冻结投影的输入梯度矩阵乘法改为原生四位计算。需支持 NVFP4 的 NVIDIA Blackwell 和匹配的 PyTorch、CUDA。前向、适配器参数与导出精度不变，训练轨迹会改变。完整续训须保持原开关，不支持时请关闭。",
+      "detail": "实验性 NVFP4 反向加速。仅在 MOSS 的 INT8 加速模式下，将冻结投影的输入梯度矩阵乘法改为原生四位计算。实验融合下，兼容的 ConvRot 权重还可合并逆旋转和 LoRA 输入梯度相加。需支持 NVFP4 的 NVIDIA Blackwell 和匹配的 PyTorch、CUDA。前向、适配器参数与导出精度不变，训练轨迹会改变。完整续训须保持原开关，不支持时请关闭。",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -3317,6 +3538,32 @@
       "required": false,
       "multiple_of": null,
       "type": "int"
+    },
+    "runtime.lora_down": {
+      "default": "legacy",
+      "detail": "MOSS LoRA 下投影。合并 QKV 使用一次 BF16 矩阵乘法，可能改变梯度累加顺序。共享 INT8 额外复用底模的逐行量化输入，按底模格式自动匹配 ConvRot。仅前向量化，反向使用原 BF16 输入和权重近似求导。需要 INT8 加速、上投影融合、零 Dropout，支持 Rank 16/32/64。完整续训沿用原选择。",
+      "choices": [
+        "legacy",
+        "packed_qkv",
+        "shared_int8"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "runtime.lora_int8_projections": {
+      "default": [],
+      "detail": "哪些 LoRA 下投影共享 INT8。留空表示所有已训练的联合块投影，未选中的保留 BF16。支持 q、k、v、o、ffn_up_gate、ffn_down。只改变计算精度，不添加训练层。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "list"
     },
     "components.base_model": {
       "default": "moss_image_base",

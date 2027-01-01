@@ -109,16 +109,22 @@ extern "C" __global__ void dequantize(const int *accum, const float *scale, cons
 
 # One packed [hidden, gate] input for the 8192-channel MOSS feed-forward layer.
 # The gradient kernel writes both halves directly, avoiding a large concatenation.
-GATE = _CONVERT + r"""
+SITU = r"""
+__device__ __forceinline__ unsigned short situ_bf(unsigned short hidden, unsigned short gate) {
+    float h = read_bf(hidden), g = read_bf(gate);
+    float a = tanhf(g * .25f);
+    float b = 1.f / (1.f + __expf(-g));
+    float c = tanhf(h * .04f);
+    return write_bf(100.f * a * b * c);
+}
+"""
+
+GATE = _CONVERT + SITU + r"""
 extern "C" __global__ void gate(const unsigned short *x, unsigned short *y, int n) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     int j = i + (i & ~8191);
-    float h = read_bf(x[j]), g = read_bf(x[j + 8192]);
-    float a = tanhf(g * .25f);
-    float b = 1.f / (1.f + __expf(-g));
-    float c = tanhf(h * .04f);
-    y[i] = write_bf(100.f * a * b * c);
+    y[i] = situ_bf(x[j], x[j + 8192]);
 }
 """
 

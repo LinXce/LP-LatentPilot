@@ -11,7 +11,7 @@ from .errors import require
 from .graph import Graph, identifier
 from .library_order import normalized
 
-_NODE = {"kind", "id", "version", "x", "y", "params", "group", "bundle", "label"}
+_NODE = {"kind", "id", "version", "x", "y", "params", "group", "bundle", "label", "acceleration"}
 _FLOW = {"format", "id", "revision", "name", "target", "nodes", "edges"}
 _PRIVATE = {"data.subsets", "model.search_dirs", "training.extra_steps", "lora.groups"}
 

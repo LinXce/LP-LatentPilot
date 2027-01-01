@@ -14,13 +14,16 @@ from .nvrtc import compile_kernel
 # For H4 the sign flips when two indices XOR to 3. H16 = H4 x H4, so an
 # odd number of flips occurs at XOR values 3, 7, 11, 12, 13, 14 (0x7888).
 # H256 factors again into high and low nibbles. 0x3d80 is BF16 +1/16.
-_SOURCE = _CONVERT + _MMA + r"""
+SIGNS = r"""
 __device__ __forceinline__ unsigned signs(int index) {
     unsigned a = 0x7888u >> index;
     unsigned b = 0x7888u >> (index ^ 1);
     return 0x3d803d80u ^ ((a & 1u) << 15) ^ ((b & 1u) << 31);
 }
 
+"""
+
+_SOURCE = _CONVERT + _MMA + SIGNS + r"""
 __device__ __forceinline__ unsigned read_pair(const unsigned *x, int i, float s) {
 #if REVERSE == 1
     int2 z = ((const int2 *)x)[i];

@@ -1,4 +1,5 @@
 import type { Component } from 'vue'
+import { directKernel, directOperators, kernelKinds } from './acceleration.ts'
 import { cardScale, defaultCardWidth, height, width } from './dimensions.ts'
 export { height, width } from './dimensions.ts'
 import { theme } from '../theme.ts'
@@ -20,6 +21,7 @@ import {
   Grid2x2,
   Rows3,
   Focus,
+  Orbit,
   RefreshCw,
   MemoryStick,
   Spline,
@@ -74,15 +76,7 @@ export const groups = [
   },
   {
     name: '训练算子',
-    kinds: [
-      'kernels',
-      'lora_kernel',
-      'int8_kernel',
-      'ffn_kernel',
-      'attention_kernel',
-      'muon_kernel',
-      'transfer',
-    ],
+    kinds: [...directOperators, 'muon_kernel', 'kernels'],
   },
   { name: '恢复训练', kinds: ['state', 'weights'] },
   { name: '运行结果', kinds: ['plan_preview', 'chart', 'comparison', 'gallery', 'artifacts'] },
@@ -108,6 +102,7 @@ export const icons: Record<string, Component> = {
   int8_kernel: Grid2x2,
   ffn_kernel: Rows3,
   attention_kernel: Focus,
+  norm_kernel: Orbit,
   muon_kernel: RefreshCw,
   transfer: MemoryStick,
   schedule: Spline,
@@ -151,7 +146,7 @@ const palette = [
     '#985316',
     '#f6bc80',
   ],
-  ['lora_kernel int8_kernel ffn_kernel attention_kernel', '#985316', '#f6bc80'],
+  [kernelKinds.join(' '), '#985316', '#f6bc80'],
   ['output artifacts', '#926000', '#ffd16b'],
   ['checkpoint', '#00766b', '#58d8cb'],
   ['sample prompts gallery previews', '#ae3562', '#ffabba'],
@@ -170,14 +165,18 @@ export const localSocketY = (n: Block, side: 'in' | 'out', index: number, id?: s
     if (n.kind === 'train') return side === 'in' ? 6 + index * 3.5 : 6 + index * 7
     if (n.kind === 'sample' && side === 'in') return 14 + index * 20
     if (side === 'in' && n.kind === 'new_lora') return 10 + index * 8
-    if (side === 'in' && ['model', 'kernels'].includes(n.kind)) return 9 + index * 10
-    if (side === 'in' && ['statistics', 'dataset', 'runtime'].includes(n.kind)) return 9 + index * 15
+    if (side === 'in' && n.kind === 'model') return 9 + index * 10
+    if (side === 'in' && n.kind === 'kernels') return 8 + index * 8
+    if (side === 'in' && n.kind === 'runtime') return 6.5 + index * 5
+    if (side === 'in' && ['statistics', 'dataset'].includes(n.kind)) return 9 + index * 15
     if (side === 'in' && n.kind === 'optimizer') return 9 + index * 10
     if (side === 'in' && ['subset', 'precision'].includes(n.kind)) return 12 + index * 14
     if (side === 'in' && n.kind === 'schedule') return 18
     return 24
   }
   if (n.kind === 'train') return 67 + index * (side === 'in' ? 23 : 26)
+  if (side === 'in' && n.kind === 'runtime') return 56 + index * 20
+  if (side === 'in' && n.kind === 'kernels') return 62 + index * 33
   if (side === 'in') return 68 + index * 36
   return 68
 }
@@ -391,13 +390,21 @@ export function layout(w: Graph): Block[] {
     return one
   }
   const withGroups = w.nodes.some((n) => n.kind === 'layer_group')
+  // A direct kernel belongs immediately to the left of training acceleration.
+  // Shared kernels feeding a legacy chain must stay upstream of that chain.
+  const runtimes = new Set(w.nodes.filter((n) => n.kind === 'runtime').map((n) => n.id))
+  const nested = new Set(
+    w.edges.filter((e) => directKernel(e.port) && !runtimes.has(e.target)).map((e) => e.source),
+  )
+  const operatorKinds = ' ' + kernelKinds.join(' ')
   const order = [
     'value',
-    'lora_kernel int8_kernel ffn_kernel attention_kernel dtypes warmup',
+    'dtypes warmup' + operatorKinds,
     'dit text_encoder tokenizer vae caption augment kernels' + (withGroups ? ' layers' : ''),
     'model lora_init calibration ' +
       (withGroups ? 'layer_group' : 'layers') +
-      ' subset buckets validation schedule update_limits muon_kernel precision cache transfer',
+      ' subset buckets validation schedule update_limits muon_kernel cache precision transfer' +
+      operatorKinds,
     'new_lora adapter dataset optimizer runtime state weights noise loss ema batch grad_monitor',
     'statistics train prompts preview',
     'output checkpoint sample chart gallery artifacts plan_preview comparison',
@@ -409,7 +416,11 @@ export function layout(w: Graph): Block[] {
     const items =
       col === '?'
         ? w.nodes.filter((n) => !positioned.has(n.id))
-        : kinds.flatMap((k) => w.nodes.filter((n) => n.kind === k))
+        : kinds.flatMap((k) =>
+            w.nodes.filter(
+              (n) => n.kind === k && (!directKernel(k) || nested.has(n.id) === kinds.includes('dtypes')),
+            ),
+          )
     if (!items.length) continue
     const h = items.reduce((sum, n) => sum + height(n) + 42, 0)
     let y = Math.round((660 - h) / 2)

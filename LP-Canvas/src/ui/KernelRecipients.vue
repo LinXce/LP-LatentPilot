@@ -6,14 +6,21 @@ import { doc, jump } from '../flow/editor'
 import { effective } from '../flow/modules'
 import { fieldsFor } from '../flow/fields'
 import { branchIndex } from '../flow/branches'
+import { canFollowPolicy } from '../flow/acceleration'
+import { optimizerFor } from '../flow/operatorContext'
 import { display } from '../flow/labels'
 import type { Block } from '../flow/types'
 const props = defineProps<{ node: Block }>()
-const muon = computed(() => props.node.kind === 'muon_kernel')
-const destination = computed(() =>
-  muon.value ? 'optimizer' : props.node.kind === 'transfer' ? 'runtime' : 'precision',
+const optimizerNode = computed(() => props.node.kind === 'muon_kernel')
+const optimizer = computed(() => optimizerFor(doc.value, props.node, fieldsFor(props.node)))
+const lokr = computed(() => fieldsFor(props.node)['components.adapter']?.default === 'lokr')
+const moss = computed(() =>
+  String(fieldsFor(props.node)['components.base_model']?.default).startsWith('moss_image_'),
 )
-const key = computed(() => (muon.value ? 'training.optimizer' : 'runtime.compute_mode'))
+const destination = computed(() =>
+  optimizerNode.value ? 'optimizer' : props.node.kind === 'transfer' ? 'runtime' : 'precision',
+)
+const key = computed(() => (optimizerNode.value ? 'training.optimizer' : 'runtime.compute_mode'))
 const connections = computed(() => {
   const w = doc.value
   const { outgoing, byId } = branchIndex(w)
@@ -23,7 +30,11 @@ const connections = computed(() => {
     for (const edge of outgoing.get(source.id) ?? []) {
       if (edge.port !== source.kind || edge.out !== source.kind) continue
       const parent = byId.get(edge.target)
-      if (parent?.kind === destination.value) found.set(parent.id, parent)
+      if (
+        parent &&
+        (parent.kind === destination.value || (!optimizerNode.value && parent.kind === 'runtime'))
+      )
+        found.set(parent.id, parent)
       else if (!nested && parent?.kind === 'kernels') visit(parent, true)
     }
   }
@@ -31,28 +42,60 @@ const connections = computed(() => {
   return [...found.values()].map((parent) => {
     const p = effective(w, parent, specs.value)
     const mode = p[key.value] ?? fieldsFor(parent)[key.value]?.default
-    const label = muon.value
+    const label = optimizerNode.value
       ? display(mode)
-      : mode === 'deterministic'
-        ? '确定性 · 不启用'
-        : p['runtime.kernel_mode'] === 'legacy' && props.node.kind !== 'transfer'
-          ? '原有算子'
-          : display(mode)
+      : canFollowPolicy(parent, key.value, w) && !(key.value in p)
+        ? '跟随策略'
+        : mode === 'deterministic'
+          ? '确定性 · 不启用'
+          : p['runtime.kernel_mode'] === 'legacy' && props.node.kind !== 'transfer'
+            ? '原有算子'
+            : display(mode)
     return { parent, label }
   })
 })
 </script>
 <template>
   <section class="kernel-targets">
-    <p v-if="muon" class="tip">同形分组可单独开启。融合更新还需要使用加速模式。</p>
+    <p v-if="optimizerNode && optimizer === 'adamw'" class="tip">
+      普通 AdamW 在 CUDA 加速模式下自动使用融合更新。
+    </p>
+    <p v-else-if="optimizerNode && optimizer && optimizer !== 'muon'" class="tip">
+      {{ display(optimizer) }} 使用自身的更新方式，无需额外设置。
+    </p>
+    <p v-else-if="optimizerNode && !optimizer" class="tip">
+      连接「优化器与学习率」后，显示所选优化器的对应设置。
+    </p>
+    <p v-else-if="optimizerNode" class="tip">
+      Muon 的两项精度可独立选择。融合更新需要开启同形分组和加速模式。
+    </p>
     <p v-else-if="node.kind === 'kernels'" class="tip">
       融合只在加速模式下生效。训练日志会记录实际使用和回退次数。
     </p>
-    <p v-else-if="node.kind === 'ffn_kernel'" class="tip">
-      MOSS LoRA 分块行数设为 -1 自动选择，设为 0 关闭。
+    <p v-else-if="node.kind === 'ffn_kernel' && !moss" class="tip">
+      前馈分块和门控缓存仅适用于 MOSS，当前底模使用自身的前馈计算。
     </p>
-    <p v-else-if="node.kind === 'lora_kernel' || node.kind === 'int8_kernel'" class="tip">
-      需要 INT8 加速。未通过本机校验的形状沿用原有算子。
+    <p v-else-if="node.kind === 'ffn_kernel'" class="tip">
+      {{
+        lokr
+          ? 'MOSS LoKr 的门控缓存需要残差融合、梯度重算和可用的激活缓存。'
+          : 'MOSS LoRA 分块行数设为 -1 自动选择，设为 0 关闭。'
+      }}
+    </p>
+    <p v-else-if="node.kind === 'lora_kernel' && lokr && !moss" class="tip">
+      当前底模使用原生 LoKr 计算，因子混合和残差融合仅适用于 MOSS。
+    </p>
+    <p v-else-if="node.kind === 'lora_kernel' && lokr" class="tip">
+      MOSS LoKr 可独立调节因子混合与残差融合。残差融合需要 INT8 矩阵融合，关闭后也会停用门控缓存。
+    </p>
+    <p v-else-if="node.kind === 'lora_kernel'" class="tip">
+      需要 INT8 加速。MOSS 可合并 QKV 或按投影共享 INT8。下投影精度会影响训练，续训保持原设置。
+    </p>
+    <p v-else-if="node.kind === 'int8_kernel'" class="tip">
+      FP8 解码用于 BF16 加速。ConvRot 仅用于带旋转的 INT8 权重。这里的开关不改变底模存储格式。
+    </p>
+    <p v-else-if="node.kind === 'norm_kernel'" class="tip">
+      MOSS 与 Anima 可融合 128 维注意力头的归一化和旋转。关闭后分步计算。
     </p>
     <p v-else-if="node.kind === 'transfer'" class="tip">
       预取会增加系统内存占用。可在日志中核对实际搬运情况。

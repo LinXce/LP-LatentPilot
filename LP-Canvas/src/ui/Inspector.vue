@@ -20,7 +20,7 @@ import { roleKey } from '../flow/validationMode'
 import { hasInterval } from '../flow/intervals'
 import { showLibrary } from '../library/state'
 import DatasetPreviewButton from '../library/DatasetPreviewButton.vue'
-import TuningButton from './TuningButton.vue'
+import AccelerationPanel from './AccelerationPanel.vue'
 import { resolved } from '../flow/resources'
 import { LibraryBig, FileSearch } from '@lucide/vue'
 import { available as canInspect, inspectWeights } from '../weights/state'
@@ -140,6 +140,8 @@ function reorder(i: number, delta: number) {
 }
 const bound = computed(() => (current.value ? boundKeys(current.value) : new Set<string>()))
 const moduleHost = computed(() => {
+  const hosts = current.value && specs.value[current.value.kind]?.module?.hosts
+  if (hosts) return hosts.map((s) => specs.value[s].title).join('或')
   const kind = current.value && specs.value[current.value.kind]?.module?.host
   if (current.value?.kind === 'layers') return '新建 LoRA 或分层训练策略'
   return kind && specs.value[kind]?.title
@@ -209,7 +211,9 @@ function reset() {
   const hidden = Object.entries(n.inactive ?? {}).filter(([k]) => bound.value.has(k))
   const drafts = { ...n.drafts }
   if (hasInterval(n)) delete drafts.interval
+  if (n.kind === 'runtime') delete drafts.acceleration_mode
   patch(n.id, {
+    ...(n.kind === 'runtime' && specs.value.runtime?.strategies ? { acceleration: 'auto' as const } : {}),
     params,
     drafts: Object.keys(drafts).length ? drafts : undefined,
     inactive: hidden.length ? Object.fromEntries(hidden) : undefined,
@@ -287,7 +291,7 @@ function duplicateSelection() {
           v-if="current.kind === 'subset' && current.version === specs[current.kind]?.version"
           :params="effective(doc, current, specs)"
         />
-        <TuningButton v-if="current.kind === 'runtime'" :node="current" />
+        <AccelerationPanel v-if="current.kind === 'runtime'" :node="current" />
         <button
           v-if="current.kind === 'weights' && canInspect"
           class="outline"
@@ -343,7 +347,7 @@ function duplicateSelection() {
         </p>
         <p v-for="(h, i) in warnings" :key="'warning' + i" class="warning hint">{{ h.message }}</p>
         <p v-if="current.kind === 'runtime' && !affected.length" class="warning hint">
-          将「资源」输出连到训练任务的「运行资源」输入，设置才会生效。
+          将「加速」输出连到训练任务的「训练加速」输入，设置才会生效。
         </p>
         <div v-if="records.length && !readonly" class="branch-info">
           画布观察记录

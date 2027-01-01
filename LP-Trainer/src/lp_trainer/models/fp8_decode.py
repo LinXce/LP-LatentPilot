@@ -63,7 +63,7 @@ def decode(weight, scale, state):
     return result
 
 
-def enable(model, device, emit):
+def enable(model, device, emit, *, usage=None):
     projections = [
         m for m in model.modules()
         if type(m) is FrozenProjection and m.weight.dtype == torch.float8_e4m3fn
@@ -82,5 +82,6 @@ def enable(model, device, emit):
         return 0
     for m in projections:
         m.fp8_decoder = decoder
+        m.fp8_usage = usage
     emit("fp8_decode", projections=len(projections))
     return len(projections)

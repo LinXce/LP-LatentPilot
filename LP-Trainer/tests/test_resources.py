@@ -23,6 +23,22 @@ CFG = {
 
 
 class ResourceTests(unittest.TestCase):
+    def test_compressed_muon_pages_include_each_matrix_tail(self):
+        selected = registry.REGISTRY.resolve({}, adapter="lora")
+        layout = {str(i): (65, 65) for i in range(5)}
+        for batched in (False, True):
+            with self.subTest(batched=batched):
+                config = {**CFG, "runtime": dict(CFG["runtime"], low_vram=True), "lora": {"rank": 3},
+                          "training": dict(CFG["training"], optimizer="muon", muon_batch=batched,
+                                           muon_momentum_precision="int8")}
+                plan = selected.estimate(config, {"transformer": PART}, SAMPLES, layout)
+                # The two transposed shapes do not share a batch or a tail scale.
+                weight, slots = 4 * 195, 195 + 4 * 7
+                batch = 5 if batched else 1
+                self.assertEqual(plan["optimizer_host_bytes"], 10 * slots)
+                self.assertEqual(plan["update_batch_bytes"], batch * weight)
+                self.assertEqual(plan["training_device_bytes"], 10 * weight + batch * (weight + slots))
+
     def test_compact_update_window_accounts_for_unsplittable_matrices(self):
         runtime = {**CFG["runtime"], "low_vram": True}
         for method, options, layout, expected in (

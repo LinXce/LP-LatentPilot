@@ -4,7 +4,7 @@ from lp_trainer import config
 
 from .catalog import accepts, field_object, shareable
 from .errors import Problem, require
-from .modules import MODULES
+from .modules import KERNEL_PARTS, MODULES
 from .resources import path_role, required_at_binding
 
 
@@ -64,6 +64,8 @@ def assemble(branch, host, roots, sources):
     # Reserve all module fields before any shared values, independent of link order.
     owned = branch.delegated_fields(host["id"])
     owned.update(host["params"])
+    direct = {key for edge in branch.incoming[host["id"]] if edge["port"] in KERNEL_PARTS
+              for key in KERNEL_PARTS[edge["port"]].fields} if host["kind"] == "runtime" else set()
     for edge in branch.incoming[host["id"]]:
         src = branch.index[edge["source"]]
         if src["kind"] == "layer_group":
@@ -90,7 +92,14 @@ def assemble(branch, host, roots, sources):
                 key not in host["params"], f"{key} 已由「{part.title}」提供，请移除重复设置",
                 node=host["id"], field=key, port=edge["port"],
             )
-        values.update(assemble(branch, src, roots, sources))
+        if direct and src["kind"] == "precision":
+            # Do not erase the shared component's inline fallback for other branches.
+            origins = {}
+            inherited = assemble(branch, src, roots, origins)
+            values.update((k, v) for k, v in inherited.items() if k not in direct)
+            sources.update((k, v) for k, v in origins.items() if k not in direct)
+        else:
+            values.update(assemble(branch, src, roots, sources))
     if groups:
         require(not (set(MODULES["layers"].fields) & owned),
                 "分组与独立训练范围不能共用，请把选择器连接到分层训练策略", node=host["id"], port="group")
@@ -101,8 +110,6 @@ def assemble(branch, host, roots, sources):
 
 def field_node(branch, host, key):
     """A missing field has no explicit source but can still belong to a connected input."""
-    for edge in branch.incoming[host["id"]]:
-        part = MODULES.get(edge["port"])
-        if part and key in part.fields:
-            return field_node(branch, branch.index[edge["source"]], key)
+    if source := branch.module_source(host["id"], key):
+        return field_node(branch, branch.index[source], key)
     return host["id"]

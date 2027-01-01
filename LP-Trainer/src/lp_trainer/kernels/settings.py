@@ -14,27 +14,48 @@ RUNTIME_FIELDS = {
     "runtime.lora_backward": Field(
         "auto", "LoRA 上投影融合启用时，尝试将低秩分支的输入梯度直接累加到独占的底模梯度。参数梯度仍由原算子计算。",
         ("auto", "legacy")),
+    "runtime.lokr_mix": Field(
+        "auto", "MOSS LoKr 在 BF16 或 INT8 加速下融合小因子矩阵乘法。需要实际因子 8 或 16、无 Dropout 和自动或 BF16 适配器精度。"
+        "关闭后仍可独立使用残差融合。", ("auto", "legacy")),
+    "runtime.lokr_projection": Field(
+        "auto", "在 MOSS LoKr 的 INT8 投影中合并残差缩放与相加。需要 INT8 矩阵融合，关闭后也停用依赖它的前馈门控缓存。"
+        "不影响因子混合。", ("auto", "legacy")),
+    "runtime.norm_rope": Field(
+        "auto", "MOSS 和 Anima 在加速模式下尝试融合 Q/K 归一化与旋转位置编码。仅支持符合条件的 128 维注意力头。"
+        "关闭后仍会分别执行归一化与位置编码。", ("auto", "legacy")),
+    "runtime.int8_decode": Field(
+        "auto", "INT8 矩阵计算产生独立的整数结果时，尝试向量化反量化。已融合反量化的矩阵乘法无需走此路径。"
+        "关闭不影响梯度量化和 ConvRot。", ("auto", "legacy")),
+    "runtime.convrot": Field(
+        "auto", "对自带 256 通道旋转的 INT8 权重尝试融合激活编码和逆旋转。普通 INT8 无需此项。"
+        "关闭后按原步骤执行必要的旋转，NVFP4 仍使用自身的反向计算。", ("auto", "legacy")),
+    "runtime.fp8_decode": Field(
+        "auto", "使用 FP8 E4M3 权重时尝试直接解码为 BF16。沿用原有加速模式的独立开关，不转换底模存储格式。"
+        "关闭后按块转换。", ("auto", "legacy")),
     "runtime.int8_gemm": Field(
         "auto", "INT8 加速下，将矩阵乘法和反量化合并，省去完整的 INT32 中间结果。自动只选已验证的设备和形状。"
-        "MOSS LoKr 可在输出缓冲区内合并缩放与相加。优先融合会尝试更多形状，仍须通过本机数值校验。", ("auto", "legacy", "fused")),
+        "MOSS LoKr 可在输出缓冲区内合并缩放与相加。优先融合会尝试更多形状，仍须通过本机数值校验。"
+        "启用实验融合时，MOSS 在已适配的设备上还会按矩阵尺寸与 L2 容量选择分组遍历。", ("auto", "legacy", "fused")),
     "runtime.ffn_chunk_rows": Field(
         -1, "MOSS LoRA 使用梯度重算时的前馈分块行数。-1 自动，0 关闭，正数按微批内的总 Token 行数分块，"
         "每个样本至少一行。只切分前馈计算，保留完整注意力。过小会增加重算和搬运开销。", minimum=-1),
     "runtime.ffn_gate_cache": Field(
         True, "MOSS 在 INT8 加速下复用前馈门控激活，减少重算。需要 LoRA 上投影融合或 LoKr 残差融合、梯度重算和可用的激活缓存。"
-        "LoKr 支持分解因子 8、Rank 16/32/64 和连续末段前馈投影。分块或卸载激活时不复用门控。"),
+        "LoKr 需连续覆盖末段前馈投影。因子 8 支持 Rank 16/32/64，因子 16 支持 Rank 0 或 16 至 192 间的 16 的倍数。"
+        "分块或卸载激活时不复用门控。"),
     "runtime.attention_backend": Field(
         "auto", "加速训练使用的 PyTorch 注意力后端优先级。设备、数据类型或掩码不支持时会自动换用可用实现。"
+        "MOSS 在适配设备上使用自动后端、INT8 加速和实验融合时，可合并单图查询补齐或按图跳过变长文本的填充键。"
         "数学实现处理长序列会占用更多显存。", ("auto", "flash", "cudnn", "efficient", "math")),
     "runtime.weight_prefetch": Field(
         "auto", "加速训练时提前搬运下一份冻结权重。自动按设备、显存和主存余量决策。优先重叠允许 MOSS 在更多设备上"
-        "尝试用额外卸载换取门控复用。显存优先下仅尝试 INT8 投影预取。关闭不影响数据批次预读。",
+        "尝试用额外卸载换取门控复用。极低显存模式下仅尝试 INT8 投影预取。关闭不影响数据批次预读。",
         ("auto", "off", "overlap")),
 }
 
 MUON_UPDATE = Field(
-    "auto", "Muon 分组更新时融合动量与权重写回，保留原有的 Newton–Schulz 迭代。自动优先处理高矩阵。"
-    "优先融合也尝试宽矩阵，校验失败则沿用原有分组更新。", ("auto", "legacy", "fused"))
+    "auto", "Muon 分组更新时融合动量与权重写回。自动模式下 FP32 动量仅尝试行数大于列数的矩阵，"
+    "INT8 动量也尝试方阵和宽矩阵。优先融合尝试所有形状，校验失败保留分组更新和所选精度。", ("auto", "legacy", "fused"))
 
 
 def validate_requests(cfg):
@@ -44,6 +65,11 @@ def validate_requests(cfg):
         raise UserError("training.muon_update 优先融合需要加速模式、启用融合算子并开启 Muon 分组更新")
     if r.get("nvfp4_backward") and not allows(cfg, "nvfp4_backward"):
         raise UserError("runtime.nvfp4_backward 需要 MOSS、CUDA、INT8 加速并启用融合算子")
+    if r.get("lora_down", "legacy") != "legacy" and not allows(cfg, "lora_down"):
+        raise UserError("runtime.lora_down 需要 MOSS LoRA、CUDA、INT8 加速、上投影融合、自动或 BF16 适配器精度，"
+                        "并将 LoRA 的所有 dropout 设为 0")
+    if r.get("moss_input_fusion") and not allows(cfg, "moss_input"):
+        raise UserError("runtime.moss_input_fusion 需要 MOSS、CUDA、INT8 加速和实验融合，且不能训练共享调制层")
     if r.get("int8_gemm") == "fused" and not allows(cfg, "int8_gemm"):
         raise UserError("runtime.int8_gemm 优先融合需要 INT8 加速并启用融合算子")
     if r.get("weight_prefetch") == "overlap" and not allows(cfg, "weight_prefetch"):

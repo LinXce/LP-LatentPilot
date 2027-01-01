@@ -121,7 +121,7 @@ test('memory log separates optional activation estimates from actual prefetch', 
       pinned_bytes: 0,
       optimizer_host_bytes: 2 ** 26,
     })!,
-    /显存优先.*252.*64.0 MiB.*普通内存/,
+    /极低显存模式.*252.*64.0 MiB.*普通内存/,
   )
   assert.match(
     memorySummary({
@@ -167,7 +167,11 @@ test('memory log separates optional activation estimates from actual prefetch', 
       convrot_projections: 252,
       convrot_impl: 'mma',
     }),
-    'INT8 算子 · 向量反量化 · ConvRot Tensor Core 融合 252 个投影',
+    'INT8 算子 · 向量反量化 · ConvRot Tensor Core 可用投影 252 个',
+  )
+  assert.equal(
+    memorySummary({ ...row, event: 'int8_kernels', convrot_status: 'unrotated' }),
+    'INT8 算子 · 普通 INT8，底模无需旋转',
   )
   assert.equal(
     memorySummary({ ...row, event: 'lora_up', ranks: [16, 32], projections: 192 }),

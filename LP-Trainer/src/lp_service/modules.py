@@ -12,13 +12,20 @@ class Module:
 
 
 KERNEL_PARTS = {
-    "lora_kernel": Module("kernels", "LoRA 前向与反向", "LoRA", ("runtime.lora_forward", "runtime.lora_backward")),
-    "int8_kernel": Module("kernels", "INT8 矩阵融合", "INT8", ("runtime.int8_gemm", "runtime.nvfp4_backward")),
-    "ffn_kernel": Module("kernels", "前馈分块与缓存", "前馈", ("runtime.ffn_chunk_rows", "runtime.ffn_gate_cache")),
+    # Stable v1 socket IDs keep editable graphs, presets and shared parameters intact.
+    "lora_kernel": Module("kernels", "LoRA / LoKr 算子", "LoRA / LoKr", (
+        "runtime.lora_forward", "runtime.lora_down", "runtime.lora_int8_projections", "runtime.lora_backward",
+        "runtime.lokr_mix", "runtime.lokr_projection")),
+    "int8_kernel": Module("kernels", "低精度计算", "低精度", (
+        "runtime.int8_gemm", "runtime.int8_decode", "runtime.convrot", "runtime.fp8_decode",
+        "runtime.moss_input_fusion", "runtime.nvfp4_backward")),
+    "ffn_kernel": Module("kernels", "FFN 分块与缓存", "前馈", ("runtime.ffn_chunk_rows", "runtime.ffn_gate_cache")),
     "attention_kernel": Module("kernels", "注意力后端", "注意力", ("runtime.attention_backend",)),
+    "norm_kernel": Module("kernels", "归一化与位置编码", "归一化与旋转", ("runtime.norm_rope",)),
 }
 KERNEL_FIELDS = ("runtime.kernel_mode", "runtime.kernel_profile",
                  *(key for part in KERNEL_PARTS.values() for key in part.fields))
+ACCELERATION = ("auto", "speed", "memory", "precision", "compatible", "custom")
 
 
 DTYPE_FIELDS = ("training.precision", "training.adapter_precision", "runtime.base_storage")
@@ -62,7 +69,9 @@ MODULES = {
     "kernels": Module("precision", "融合算子", "算子", KERNEL_FIELDS),
     **KERNEL_PARTS,
     "transfer": Module("runtime", "权重搬运", "搬运", ("runtime.weight_prefetch",)),
-    "muon_kernel": Module("optimizer", "Muon 更新", "Muon", ("training.muon_batch", "training.muon_update")),
+    "muon_kernel": Module("optimizer", "优化器算子", "优化器算子", (
+        "training.adamw_update", "training.muon_batch", "training.muon_update",
+        "training.muon_momentum_precision", "training.muon_orthogonalization_precision")),
     "schedule": Module("optimizer", "学习率调度", "调度", (
         "training.schedule", *WARMUP_FIELDS, "training.min_lr_ratio", "training.hold_steps",
         "training.lr_cycles", "training.lr_power",

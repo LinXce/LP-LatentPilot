@@ -10,19 +10,20 @@ from .validation import Dispatch
 
 
 @lru_cache(maxsize=8)
-def _compile(device):
+def _compile(device, factor):
     from .lokr_source import MIX
 
     with torch.cuda.device(device):
-        return compile_kernel(MIX, "lp_lokr_mix")
+        return compile_kernel(f"#define LP_LOKR_FACTOR {factor}\n" + MIX, "lp_lokr_mix")
 
 
 def _mix(kernel, x, weight, saved=None):
-    channels = x.numel() // 8
+    factor = weight.size(0)
+    channels = x.numel() // factor
     out = torch.empty_like(x)
     backward = saved is not None
     if backward:
-        grad = x.new_empty((channels, 8))
+        grad = x.new_empty((channels, factor))
         rows = torch.empty_like(grad)
     else:
         saved = grad = rows = x  # unused kernel arguments
@@ -44,17 +45,25 @@ class _Mix(torch.autograd.Function):
     @once_differentiable
     def backward(ctx, grad):
         x, weight = ctx.saved_tensors
-        dx, dy, rows = _mix(ctx.kernel, grad.contiguous(), weight, x)
+        grad = grad.contiguous()
+        if weight.size(0) == 16 and (not ctx.needs_input_grad[0] or x.size(-1) >= 512):
+            # Full W2 on the 8192-wide down projection would otherwise keep
+            # dX alongside two full transposes. Finish dW first so dX can
+            # reuse their memory. Its contraction is still a single MMA.
+            dw = grad.mT.contiguous().view(-1, 16).T @ x.mT.contiguous().view(-1, 16)
+            dx = _mix(ctx.kernel, grad, weight.T.contiguous()) if ctx.needs_input_grad[0] else None
+            return dx, dw, None
+        dx, dy, rows = _mix(ctx.kernel, grad, weight, x)
         return dx, dy.T @ rows, None
 
 
-def _matches(kernel, width, device):
+def _matches(kernel, factor, width, device):
     """Bound the probe and use a private generator, including nonzero gradients."""
     rng = torch.Generator(device=device).manual_seed(910)
     opts = dict(device=device, dtype=torch.bfloat16, generator=rng)
-    x = torch.randn(17, 8, width, **opts)
+    x = torch.randn(17, factor, width, **opts)
     grad = torch.randn(x.shape, **opts)
-    w = torch.randn(8, 8, **opts)
+    w = torch.randn(factor, factor, **opts)
     actual = _mix(kernel, x, w)
     dx, dy, rows = _mix(kernel, grad, w, x)
     return (torch.equal(actual, F.linear(x.mT, w).mT)
@@ -64,27 +73,40 @@ def _matches(kernel, width, device):
 
 
 class Plan:
-    def __init__(self, kernel, device):
-        self.kernel, self.device = kernel, device
+    def __init__(self, kernels, device, *, projection=True):
+        self.kernels, self.device = kernels, device
         self.dispatch = Dispatch()
+        self.projection = Dispatch() if projection else None
         self.fused_calls = 0
+        self.factor16_calls = 0
 
     def mix(self, x, weight):
         if x.ndim < 2:
             return self.dispatch.skip("layout")
-        width = x.size(-1)
+        factor, width = x.shape[-2:]
+        kernel = self.kernels.get(factor)
         if (not x.is_cuda or x.dtype != torch.bfloat16 or x.device != self.device
-                or not x.is_contiguous() or x.size(-2) != 8 or not 16 <= width <= 2048
+                or not x.is_contiguous() or kernel is None or not 16 <= width <= 2048
                 or width % 16 or not 0 < x.numel() < 2**31 or weight.device != x.device
-                or weight.shape != (8, 8) or weight.dtype != x.dtype or not weight.is_contiguous()
+                or weight.shape != (factor, factor) or weight.dtype != x.dtype or not weight.is_contiguous()
                 or torch.are_deterministic_algorithms_enabled()):
             return self.dispatch.skip("layout")
-        if self.dispatch.accept(width, lambda: _matches(self.kernel, width, x.device)):
-            return _Mix.apply(x, weight, self.kernel)
+        if self.dispatch.accept((factor, width), lambda: _matches(kernel, factor, width, x.device)):
+            self.factor16_calls += int(factor == 16)
+            return _Mix.apply(x, weight, kernel)
         return None
 
     def summary(self):
-        return dict(**self.dispatch.summary(), fused_projections=self.fused_calls)
+        return dict(**self.dispatch.summary(), fused_projections=self.fused_calls, factor16_used=self.factor16_calls)
+
+    def record_projection(self, layer, x):
+        """Track only training calls. No probes, no extra tensor work or device reads."""
+        if self.projection is None:
+            return False
+        if can_project(layer, x):
+            return True
+        self.projection.skip("layout" if getattr(layer.base, "gemm_plan", None) else "gemm_unavailable")
+        return False
 
 
 def can_project(layer, x):
@@ -93,7 +115,7 @@ def can_project(layer, x):
 
     base = layer.base
     gemm = getattr(base, "gemm_plan", None)
-    if type(base) is not FrozenProjection or layer.factor != 8 or x.ndim < 2 or gemm is None:
+    if type(base) is not FrozenProjection or layer.factor not in (8, 16) or x.ndim < 2 or gemm is None:
         return False
     if gemm.auto and not _auto(x.numel() // base.in_features, base.in_features,
                                base.out_features, 0, base.low_vram):
@@ -113,6 +135,10 @@ def project(layer, x, frozen_input, reduced, up):
     # the gradient edge uses the earlier view to preserve addition order.
     with torch.no_grad():
         parts = int8_operands(x, layer.base, False)
+    # Native W1 returns a transpose. Pack it only for projection-only mode.
+    # A failed W1 validation must keep the original unfused fallback intact.
+    if not layer.mix_plan.kernels:
+        reduced = reduced.contiguous()
     return _Projection.apply(frozen_input, reduced, up, layer.base, layer.scale,
                              layer.mix_plan, parts, layer.cache_rows)
 
@@ -125,9 +151,11 @@ class _Projection(torch.autograd.Function):
         ctx.base, ctx.scale = base, scale
         ctx.save_for_backward(low, up)
         out = base.gemm_plan.project(parts, base, False, (low, up, scale, plan),
-                                     0 if base.low_vram else cache_rows, factor=8)
+                                     0 if base.low_vram else cache_rows, factor=low.size(-2))
         if out is not None:
+            plan.projection.counts["used"] += 1
             return out.view(*x.shape[:-1], base.out_features)
+        plan.projection.skip("gemm_fallback")
         # The streamed weight was already fetched. Never consume the next
         # prefetch slot or recompute a shared activation on rejection.
         frozen = int8_product(x, base, False, parts=parts)
@@ -151,22 +179,29 @@ class _Projection(torch.autograd.Function):
         return dx, dlow, dup, None, None, None, None, None
 
 
-def enable(layers, device, emit):
-    if device.type != "cuda" or torch.version.hip or torch.cuda.get_device_capability(device)[0] < 8:
+def enable(layers, device, emit, *, mix=True, projection=True):
+    if not (mix or projection) or device.type != "cuda" or torch.version.hip or torch.cuda.get_device_capability(device)[0] < 8:
         return None
-    layers = [p for p in layers if p.factor == 8 and not p.dropout
-              and (p.rank or p.base.in_features // 8) % 16 == 0
-              and 16 <= (p.rank or p.base.in_features // 8) <= 2048]
+    layers = [p for p in layers if p.factor in (8, 16)
+              and not (p.dropout or p.rank_dropout or p.module_dropout)
+              and p.compute_dtype in (None, torch.bfloat16)
+              and 16 <= (width := p.rank or p.base.in_features // p.factor) <= 2048 and width % 16 == 0]
     if not layers:
         return None
     device = layers[0].lokr_w1.device
-    try:
-        plan = Plan(_compile(device), device)
-    except torch.cuda.OutOfMemoryError:
-        raise
-    except (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
-        emit("warning", message=f"LoKr 混合算子编译失败（{type(exc).__name__}），沿用原生计算")
+    kernels = {}
+    factors = sorted({p.factor for p in layers}) if mix else ()
+    for factor in factors:
+        try:
+            kernels[factor] = _compile(device, factor)
+        except torch.cuda.OutOfMemoryError:
+            raise
+        except (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+            emit("warning", message=f"LoKr 因子 {factor} 混合算子编译失败（{type(exc).__name__}），沿用原生计算")
+    if mix and not kernels:
         return None
+    plan = Plan(kernels, device, projection=projection)
     for layer in layers:
-        layer.mix_plan = plan
+        if not mix or layer.factor in kernels:
+            layer.mix_plan = plan
     return plan

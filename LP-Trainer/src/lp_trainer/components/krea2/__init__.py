@@ -84,10 +84,11 @@ class Krea2(BaseModel):
             validate_fast_int8(parts["transformer"], runtime["base_storage"])
         return POLICY.layout(options, cfg["training"]["learning_rate"])
 
-    def estimate(self, cfg, parts, samples, trainable, tokens):
+    def estimate(self, cfg, parts, samples, trainable, tokens, *, optimizer_bytes=None):
         from .memory import estimate
 
-        return estimate(cfg, parts["transformer"], samples, trainable, tokens, self.stride)
+        return estimate(cfg, parts["transformer"], samples, trainable, tokens, self.stride,
+                        optimizer_bytes=optimizer_bytes)
 
     def measure_tokens(self, cfg, parts, samples, *, bind=False, check=None, conditions=None):
         from ...models.token_plan import measure

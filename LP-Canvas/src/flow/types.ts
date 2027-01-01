@@ -1,3 +1,4 @@
+import type { Policy } from './acceleration.ts'
 export type Scalar = string | number | boolean
 export type PromptRow = { prompt: string; width: number; height: number }
 export type PromptList = (string | PromptRow)[]
@@ -22,6 +23,7 @@ export interface Block extends Point {
   kind: string
   version: number
   params: Params
+  acceleration?: Policy
   label?: string
   origin?: Origin
   group?: string
@@ -67,7 +69,8 @@ export interface Socket {
 }
 export interface Spec {
   fields?: string[]
-  module?: { host: string; fields: string[] }
+  module?: { host: string; hosts?: string[]; fields: string[] }
+  strategies?: Policy[]
   title: string
   version: number
   inputs: Socket[]
@@ -85,6 +88,7 @@ export interface Field {
   multiple_of: number | null
   required: boolean
   editorOnly?: boolean
+  editorLabel?: string
 }
 export interface Catalog {
   engine_version: string

@@ -42,10 +42,9 @@ class LoKr(Adapter):
         names = {key: key for key in next(iter(shapes.values()), {})}
         return ProjectionExport(names, shapes, effective_alpha(options), getattr(layout, "export_names", None))
 
-    def parameter_sizes(self, options, layout):
+    def parameter_shapes(self, options, layout):
         for dims in layout.values():
-            for rows, cols in factor_shapes(*dims, options).values():
-                yield rows * cols
+            yield from factor_shapes(*dims, options).values()
 
     def bind(self, run, backbone, layout, device):
         from ...methods.lokr import LoKrBinding

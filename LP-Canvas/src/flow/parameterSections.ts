@@ -48,6 +48,7 @@ const sections = [
     'int8_kernel',
     'ffn_kernel',
     'attention_kernel',
+    'norm_kernel',
     'transfer',
     'cache',
     'output',

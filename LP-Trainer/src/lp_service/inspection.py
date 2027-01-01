@@ -17,7 +17,8 @@ from lp_trainer.models.scope import limited_to
 from lp_trainer.plan import training_plan, uses_tokens
 from lp_trainer.validation import adapter_digests, preflight, resume_digest
 
-from .compiler import located
+from . import acceleration, acceleration_history
+from .compiler import apply_measurement, located
 from .resources import authorized
 
 
@@ -111,6 +112,7 @@ def _model_check(selection, cfg, plan, result, identity, emit, check):
         except (KeyError, TypeError, AttributeError, ArithmeticError):
             # Future encoders may have different cache layouts. Never block preflight.
             pass
+    return checked.parts.get("transformer")
 
 
 def _inspect(roots, comp, scope, emit, check):
@@ -140,10 +142,11 @@ def _inspect(roots, comp, scope, emit, check):
         output = cfg["output"]
         preview = f"{output['name']}-{date.today():%Y%m%d}-NNN"
         result.update(native=comp.native, preview=str(Path(output["parent"]) / preview))
+    transformer = None
     if scope not in ("dataset", "preview", "statistics"):
         with limited_to(authorized(roots)):
             plan = selection.model.plan(cfg["model"])
-            _model_check(selection, cfg, plan, result, identity, emit, check)
+            transformer = _model_check(selection, cfg, plan, result, identity, emit, check)
     if scope != "model" and "dataset" not in result:
         tags = tag_digest(cfg["data"])
         rows = scan(cfg["data"], stride=selection.model.stride, check=check)
@@ -180,6 +183,23 @@ def _inspect(roots, comp, scope, emit, check):
     if scope == "plan_preview" and result["state"] == "download":
         result.update(state="blocked", reason="计划预览不下载模型，请先用训练预检补齐缺件")
     if scope == "train":
+        if comp.acceleration:
+            if result["state"] == "ready":
+                # Only trusted, verified model/data digests can unlock a stored
+                # measurement. Replayable choices do not change memory estimates.
+                acceleration_history.select(roots.home, comp, identity)
+                apply_measurement(roots, comp)
+                cfg = comp.cfg
+                acceleration.describe_operators(comp.acceleration, cfg, transformer, result.get("estimates"))
+            result.update(acceleration=comp.acceleration, effective=cfg, native=comp.native, signature=comp.key)
+            result["sources"].update({k: v for k, v in comp.sources.items() if k not in inactive})
+            identity["config"] = comp.key
+        else:
+            # Manual and legacy workflows still need an explanation. Do not
+            # synthesize an automatic decision or change their frozen values.
+            from lp_trainer.kernels.registry import candidates
+
+            result["operator_candidates"] = candidates(cfg, transformer, result.get("estimates"))
         for kind in ("state", "weights"):
             if comp.branch.groups.get(kind):
                 origin = comp.branch.groups[kind][0].get("origin")

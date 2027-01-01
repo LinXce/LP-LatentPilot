@@ -1,11 +1,13 @@
 """Optional vector epilogues and 256-channel ConvRot for fast INT8 training."""
 
+from collections import Counter
 from functools import lru_cache
 
 import torch
 
+from ..kernels.stats import Usage
 from . import convrot_mma, int8_sources
-from .int8_ops import CONVROT_WIDTHS as _WIDTHS
+from .formats import CONVROT_WIDTHS as _WIDTHS
 from .int8_ops import decode as decode
 from .int8_ops import encode as encode
 from .int8_ops import has_inverse as has_inverse
@@ -13,6 +15,33 @@ from .nvrtc import compile_kernel
 from .quant import FrozenProjection
 
 _ERRORS = (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError)
+
+
+class RotationPlan:
+    """Count real activation encodes, excluding probes, weight packing and QKV cache hits."""
+
+    def __init__(self, layers, eligible):
+        self.rotated = sum(bool(m.rotation) for m in layers)
+        self.eligible = eligible
+        self.status = "ready" if eligible else ("unsupported" if self.rotated else "unrotated")
+        self.impl = None
+        self.used = 0
+        self.fallbacks = Counter()
+        self.inverse = Counter()
+
+    def miss(self, rotation, width):
+        if rotation != 256:
+            reason = "group"
+        elif width not in _WIDTHS:
+            reason = "width"
+        else:
+            reason = "layout" if self.impl else self.status
+        self.fallbacks[reason] += 1
+
+    def summary(self):
+        return dict(status=self.status, implementation=self.impl, rotated=self.rotated, eligible=self.eligible,
+                    used=self.used, calls=self.used + sum(self.fallbacks.values()),
+                    fallbacks=dict(self.fallbacks), inverse=dict(self.inverse))
 
 
 @lru_cache(maxsize=12)
@@ -35,7 +64,7 @@ def _compile(device, kind):
         return {"decode4": compile_kernel(int8_sources.DECODE, "lp_int8_decode")}
 
 
-def enable(model, device, emit, *, experimental=False):
+def enable(model, device, emit, *, experimental=False, vector=True, convrot=True):
     """Extend this session's dispatch tables only. Preserve sharing across Q/K/V."""
     if device.type != "cuda":
         return
@@ -44,10 +73,16 @@ def enable(model, device, emit, *, experimental=False):
     if not layers:
         return
     widths = [m.in_features for m in layers if m.rotation == 256 and m.in_features in _WIDTHS]
+    report = RotationPlan(layers, len(widths))
+    if not convrot and report.rotated:
+        report.status = "disabled"
+    for layer in layers:
+        if layer.rotation:
+            layer.rotation_plan = report
     extra = {}
     variant = "butterfly" if experimental else "mma"
-    candidates = {"vector": "INT8 向量反量化"}
-    if widths:
+    candidates = {"vector": "INT8 向量反量化"} if vector else {}
+    if widths and convrot:
         candidates[variant] = "ConvRot"
     if any(m.out_features in int8_sources.GRAD_WIDTHS and m.scale is not None
            and m.scale.numel() == m.out_features for m in layers):
@@ -58,6 +93,8 @@ def enable(model, device, emit, *, experimental=False):
         except torch.cuda.OutOfMemoryError:
             raise
         except _ERRORS as exc:
+            if kind == variant:
+                report.status = "compiler"
             emit("warning", message=f"{name} 算子编译失败（{type(exc).__name__}），此项沿用原运算")
             continue
         if kind == "mma":
@@ -66,11 +103,15 @@ def enable(model, device, emit, *, experimental=False):
                 device, tuple(sorted(set(widths))), compiled["convrot_encode"], compiled["convrot_backward"],
                 original["quantize"], original["dequantize"],
             ):
+                report.status = "mismatch"
                 emit("warning", message="ConvRot 融合与本机原算子对照不一致，沿用原旋转和量化路径")
                 continue
         extra.update(compiled)
     if not extra:
-        return
+        return report
+    report.impl = extra.get("convrot_impl")
+    if "decode4" in extra:
+        report.decode_usage = extra["decode_usage"] = Usage()
     tables = {}
     for layer in layers:
         key = id(layer.kernels)
@@ -79,4 +120,5 @@ def enable(model, device, emit, *, experimental=False):
         layer.kernels = tables[key]
     emit("int8_kernels", vector_decode="decode4" in extra, vector_gradient="gradient4" in extra,
          convrot_projections=len(widths) if "convrot_encode" in extra else 0,
-         convrot_impl=extra.get("convrot_impl"))
+         convrot_impl=report.impl, convrot_status=report.status)
+    return report

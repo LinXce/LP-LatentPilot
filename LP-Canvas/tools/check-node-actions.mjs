@@ -1,5 +1,6 @@
 import { withPage } from './with-engine.mjs'
 import assert from 'node:assert/strict'
+import catalog from '../src/catalog.json' with { type: 'json' }
 
 await withPage(async (page) => {
   const library = page.locator('.library')
@@ -16,7 +17,8 @@ await withPage(async (page) => {
   const before = await graph()
   assert.equal(initial, 6)
   assert.equal(await selected.getAttribute('data-node'), 'train')
-  assert.equal(await library.locator('.choice-add').count(), 52)
+  assert.equal(await library.locator('.choice-add').count(), Object.keys(catalog.capabilities.nodes).length)
+  assert.equal(await library.locator('[data-kind=norm_kernel] .choice-add').count(), 1)
   assert.equal(await plus.getAttribute('aria-label'), '添加底模组件')
   await name.dblclick()
   await name.locator('svg').click()
