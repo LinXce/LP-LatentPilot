@@ -1,0 +1,83 @@
+"""Map file-backed tensors into uninitialized modules without a second full copy."""
+
+import torch
+from safetensors import safe_open
+from torch import nn
+
+from ..files import UserError
+from .inputs import canonical_key
+from .quant import FrozenProjection, compress
+
+
+def tensors(part, kind):
+    auxiliary = set(part.get("auxiliary", ()))
+    for filename in part["shards"]:
+        with safe_open(filename, framework="pt", device="cpu") as f:
+            for key in f.keys():
+                name = canonical_key(kind, key)
+                if name is None or key in auxiliary:
+                    continue
+                value = f.get_tensor(key)
+                if (kind == "vae" and ".mid.attn_1." in key and value.ndim == 4
+                        and value.shape[-2:] == (1, 1)):
+                    value = value[:, :, 0, 0]
+                layout = part.get("quantization", {}).get(key)
+                extras = {}
+                if layout:
+                    extras = {role: f.get_tensor(k) for role, k in layout["tensors"].items()}
+                rotation = layout["rotation"] if layout else 0
+                if kind == "transformer" and name.endswith(".proj.qkv.weight"):
+                    prefix = name.removesuffix("qkv.weight")
+                    rows = value.shape[0] // 3
+                    for i, proj in enumerate("qkv"):
+                        sl = slice(i * rows, (i + 1) * rows)
+                        split = {k: (v[sl] if k != "levels" and v.numel() > 1 else v)
+                                 for k, v in extras.items()}
+                        yield prefix + proj + ".weight", value[sl], rotation, split
+                else:
+                    yield name, value, rotation, extras
+
+
+def assign(model, part, kind, *, device="cpu", dtype=None, on_cpu=(), storage="native"):
+    expected = {key: v.shape for key, v in model.state_dict().items()}
+    state, replacements = {}, {}
+    model.requires_grad_(False)
+    for key, value, rotation, extras in tensors(part, kind):
+        shape = value.shape
+        if "relative" in extras:
+            shape = (shape[0], shape[1] * 2)
+        if (key not in expected or key in state or key in replacements or expected[key] != shape):
+            raise UserError(f"{kind} 中的张量未匹配 {key} {tuple(shape)}")
+        paged = key.startswith(on_cpu)
+        where = "cpu" if paged else device
+        target = torch.float32 if key == "rope.bands" else dtype or value.dtype
+        if not extras and not value.is_floating_point():
+            target = value.dtype
+        quantize = (kind == "transformer" and storage != "native"
+                    and key.startswith("layers.") and ".proj." in key)
+        if extras or paged or quantize:
+            leaf = model.get_submodule(key.removesuffix(".weight"))
+            embed = isinstance(leaf, nn.Embedding)
+            if not (isinstance(leaf, nn.Linear) and leaf.bias is None or embed):
+                raise UserError(f"不支持压缩含偏置或非线性投影 {key}")
+            if embed and "relative" in extras:
+                raise UserError("词嵌入仅支持 INT8 / FP8 或浮点权重")
+            if extras:
+                value = value.to(where)
+                extras = {k: v.to(where) for k, v in extras.items()}
+            elif quantize:
+                value, extras["scale"] = compress(value.to(where), storage)
+            else:
+                value = value.to(device=where, dtype=target)
+            replacements[key] = FrozenProjection(value, rotation=rotation, embedding=embed,
+                                                  dtype=target, **extras)
+        else:
+            state[key] = value.to(device=where, dtype=target)
+    if missing := expected.keys() - state.keys() - replacements.keys():
+        raise UserError(f"{kind} 缺少张量 {', '.join(sorted(missing)[:5])}")
+    result = model.load_state_dict(state, strict=False, assign=True)
+    if set(result.missing_keys) != set(replacements) or result.unexpected_keys:
+        raise UserError(f"{kind} 权重不完整 {result}")
+    for key, projection in replacements.items():
+        model.set_submodule(key.removesuffix(".weight"), projection, strict=True)
+    return model.eval()

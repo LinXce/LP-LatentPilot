@@ -1,0 +1,155 @@
+# LP-Trainer
+
+**LP-Trainer 0.3.0** 支持单卡上的 MOSS-Image Base、SFT 和 LoRA、LoKr 四种组合。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、分阶段缓存、训练中采样、完整续训和权重导出。
+
+[版本说明](CHANGELOG.md) · [训练指南](docs/05-MOSS训练指南.md) · [选择底模](docs/06-底模组件.md) · [微调算法与保存点](docs/07-微调算法与保存点.md) · [LoKr 训练](docs/08-LoKr训练.md) · [诊断与故障恢复](docs/09-诊断与故障恢复.md) · [本轮开发与复查](experiments/0.3.0独立画布联调与复查.md) · [MOSS 实测](experiments/MOSS训练与采样验证.md) · [配置字段](schema.json) · [支持范围](docs/01-项目范围.md)
+
+## 使用独立画布
+
+先按下文[安装与检查](#安装与检查)安装核心依赖和引擎。使用命令行时可跳过本段。以下示例从引擎根目录运行，假定旁边有 LP-Canvas 的构建目录。
+
+```powershell
+uv pip install --python .venv/Scripts/python.exe -r requirements-service-win-cu130.txt
+uv pip check --python .venv/Scripts/python.exe
+.\.venv\Scripts\lp-trainer.exe serve --canvas "..\LP-Canvas\dist" --home ".\local\canvas" --open
+```
+
+只监听本机 `127.0.0.1:7357`。点击「引擎已连接」登记本机目录，再在底模、子集和保存节点选择相应资源。模板和配置文件不会自行授予目录访问权限。检查不会下载文件，缺件时仅在确认计划后补齐。关浏览器不会终止训练。需要停止时可用队列的「正常停止」，或在连接设置中选择「退出服务」。退出前请等待已提交任务核验结束。
+
+[独立安装、目录和升级](docs/14-独立安装与验收.md) · [架构](docs/10-双项目架构.md) · [14 类节点](docs/11-训练画布与节点.md) · [服务协议](docs/12-本地服务与任务协议.md) · [三轮复查](docs/13-双项目开发与验收.md)
+
+## 选择底模和微调算法
+
+在 `schema_version = 1` 下方、`[model]` 前面选择底模。Base 使用 `moss_image_base`，SFT 使用 `moss_image_sft`。两种底模均支持 LoRA 和 LoKr。
+
+```toml
+[components]
+base_model = "moss_image_base"
+adapter = "lora"
+```
+
+`lp-trainer components` 列出已注册底模、微调算法和兼容矩阵。`lp-trainer schema --base-model moss_image_sft --adapter lora` 查看所选组合的参数表。未指定算法时默认使用 LoRA。旧配置的 `[lora]`、`architecture`、`variant` 及本地路径推断继续可用。命令行选择与配置中的显式选择须一致。详见[微调算法与保存点](docs/07-微调算法与保存点.md)。
+
+## 开始一次训练
+
+新环境先按[安装与检查](#安装与检查)准备依赖。解压本地交付包后可在 `verification.json` 查看验收结果，在 `SHA256SUMS.txt` 核对包内文件摘要。包内未附带 Python、PyTorch、模型或训练数据。
+
+选择示例并另存为 `run.local.toml`。请把里面的示例路径改成本机路径。相对路径均从配置文件所在目录解析，Windows TOML 路径可以使用正斜杠。
+
+| 当前条件 | 使用示例 |
+| --- | --- |
+| 完整管线，或希望本地优先并自动补齐 | [Base 单数据集](examples/config.native.toml) |
+| 16 GB 单卡、Base INT8 与 Qwen W4A8 | [1024 档离线示例](examples/config.16gb.toml) |
+| 已有独立的 DiT、Qwen3.5、Flux2 VAE | [SFT 分件与严格离线](examples/config.comfy.toml) |
+| Kronecker 分解微调 | [LoKr 配置](examples/config.lokr.toml) |
+| 多目录、重复次数、固定字幕、EMA | [混合数据集](examples/config.subsets.toml) |
+| 暂时没有数据集，先检查或安装模型 | [独立模型配置](examples/model.sft.toml) |
+
+```powershell
+$trainer = ".\.venv\Scripts\lp-trainer.exe"
+& $trainer --version
+& $trainer doctor
+& $trainer dataset --config .\run.local.toml
+& $trainer plan --config .\run.local.toml
+& $trainer verify --config .\run.local.toml
+& $trainer check --config .\run.local.toml
+& $trainer run --config .\run.local.toml
+```
+
+`dataset` 独立检查图文配对、分桶及批次。`verify` 只读核验本地模型和分件，不需要数据集。缺件时可先用 `fetch` 补齐。`plan` 只读取本地文件，`origins` 按文件顺序说明选择依据。`download_bytes` 是缺件总大小，`remaining_bytes` 扣除了可续传的部分。已找到全部组件时不会请求远端。默认允许 `run`、`prepare` 和 `fetch` 补齐缺件，下载前会报告来源、固定版本、文件和字节数。第一次从空目录补齐一整套官方模型约需 25.35 GiB。设置 `model.offline = true` 可完全禁止联网，旧配置里的离线设置继续有效。
+
+若要自动补齐，优先填写 `model.root` 或 `model.search_dirs`。显式指定的自定义分件路径失效时会提示修正，避免静默换成不同精度或变体的权重。仅想允许小文件下载时，可设置 `model.max_download_gib = 0.1`。
+
+希望先把模型准备好，可以单独运行以下两条命令。只有 `check` 需要训练数据。`check` 遇到缺件会列出缺项并返回非零退出码。
+
+```powershell
+& $trainer fetch --config .\run.local.toml
+& $trainer check --config .\run.local.toml
+```
+
+字幕和采样提示词默认保留完整长度。省略 `[data]` 中的 `max_tokens` 或设为 `0` 都不限制 token 数。需要主动限制显存开销时可填正整数，长度统计包含聊天模板，超出时会提示并停止。详见[训练指南](docs/05-MOSS训练指南.md)。
+
+## 在哪里看结果
+
+`prepared` 事件给出独占目录。使用 `output.parent` 时自动分配 `名称-YYYYMMDD-序号`。使用 `output.directory` 时省略 `output.parent`，指定的目录须尚未创建。改名、续训和权重初始化都会创建新目录。
+
+| 路径 | 用途 |
+| --- | --- |
+| `resolved.json`、`inputs.json` | 实际配置、模型路径与摘要、图文配对、分桶、训练及采样条件 |
+| `events.jsonl`、`result.json` | 阶段、更新进度、保存、完成或停止状态及采样错误计数 |
+| `samples/*.png` | 固定种子的预览，内嵌 `lp_trainer` 元数据 |
+| `exports/*.safetensors` | 可用于 ComfyUI 的 LoRA 或 LoKr。开启 EMA 会另外导出 `-ema` 文件 |
+| `checkpoints/step_XXXXXXXX/` | 训练状态、优化器、随机数流、游标、可选 EMA 和完整性清单 |
+
+训练的 `step` 只在优化器更新后增加一次。`it_per_sec` 以更新次数计，扣除编码、保存和预览耗时。一个分桶的尾批会保留。一个轮次结束时，剩余微批按实际样本量完成一次更新。`sample_progress` 只报告出图进度。
+
+## 停止和恢复
+
+在运行终端按 Ctrl+C，或向该运行目录发送正常停止请求。训练会在更新边界保存，采样能在去噪过程中响应停止。首次更新前或缓存阶段停止时没有新训练状态。等待 `stopped` 和 `saved`，再检查对应目录。`stop_requested` 仅表示已投递。停止请求绑定运行编号、进程和本次阶段的唯一标记。`run` 在两个阶段之间也可接收停止。
+
+```powershell
+& $trainer stop --run-dir "D:/LP-Demo/runs/demo-20261221-001"
+& $trainer report --run-dir "D:/LP-Demo/runs/demo-20261221-001"
+& $trainer inspect --state "D:/LP-Demo/runs/demo-20261221-001/checkpoints/step_00000010"
+```
+
+- **完整恢复**时在原配置增加 `[resume]` 和 `state = "…/checkpoints/step_00000010"`。保持训练目标与参数一致，重新运行 `run`。允许调整保存频率、采样设置和缓存位置，模型与训练数据按内容核验。
+- **从权重新训练**时使用 `weights = "…/exports/demo.safetensors"`。秩、缩放与目标投影应匹配。步数、优化器和随机数流重新初始化。
+- 两种恢复方式互斥。旧开发版 `state_version = 1` 保存点可用 `inspect` 检查，保持其原训练轨迹需用原版本。新版完整保存点为 `state_version = 2`。当前版本可完整恢复 dev1 起的 MOSS `deterministic-v2` 保存点，仍需通过组件、设置、输入和环境校验。少量 dev1 试验保存点虽然使用第二代文件格式，但计算顺序为 `deterministic-v1`，仅支持只读检查。
+
+## 分阶段运行
+
+日常使用 `run` 即可。分阶段运行时将配置改成独占的 `output.directory`，各阶段使用同一配置和运行编号。
+
+```powershell
+foreach ($stage in @("prepare", "cache-latents", "cache-text", "train")) {
+    & $trainer $stage --config .\run.local.toml --run-id demo-001
+    if ($LASTEXITCODE -ne 0) { break }
+}
+```
+
+使用自动目录名时，在 `prepare` 后给其余三个阶段传入 `--run-dir`。开始训练前修改了图文对，可以给第一个缓存命令加 `--refresh`，再依次执行两次编码。首次训练启动后，原运行目录禁止复用。
+
+## 重新导出
+
+如果保存点已经提交，但权重意外丢失，可在新目录重新导出。需要有原任务的 `resolved.json`、`inputs.json` 和完整保存点。该命令不加载底模、不开启训练，普通与 EMA 权重按原设置生成。详见[诊断与故障恢复](docs/09-诊断与故障恢复.md)。
+
+```powershell
+& $trainer export --state "D:/LP-Demo/runs/demo-20261221-001/checkpoints/step_00000010" --output "D:/LP-Demo/recovered-10"
+```
+
+## 安装与检查
+
+已有环境直接运行 `.\.venv\Scripts\lp-trainer.exe --version`。以下命令用于新建 Windows CUDA 13.0 环境。依赖安装需要对应包源，本地软件包齐全时 uv 支持 `--offline`。
+
+```powershell
+uv venv --python 3.12 .venv
+uv pip install --python .venv/Scripts/python.exe --index-url https://download.pytorch.org/whl/cu130 --no-deps -r requirements-torch-cu130.txt
+uv pip install --python .venv/Scripts/python.exe -r requirements-win-cu130.txt
+# 源码开发使用此命令。使用本地交付包时，可改用下方的 wheel 安装方式。
+uv pip install --python .venv/Scripts/python.exe --no-build-isolation --no-deps -e .
+uv pip check --python .venv/Scripts/python.exe
+.\.venv\Scripts\python.exe -m unittest discover -v
+```
+
+使用本地交付包时，先安装上面的两组依赖，再选择 wheel 安装命令。以下路径从交付包解压后的目录起算。仅运行训练不需要源码验证工具。
+
+```powershell
+uv pip install --python .venv/Scripts/python.exe --no-deps .\wheels\lp_trainer-0.3.0-py3-none-any.whl
+uv pip check --python .venv/Scripts/python.exe
+.\.venv\Scripts\lp-trainer.exe doctor
+```
+
+[依赖版本](requirements-win-cu130.txt) · [第三方来源](THIRD_PARTY.md) · [路线](ROADMAP.md) · [架构](docs/02-技术架构.md) · [管理器接入](docs/03-管理器接入.md) · [验收方案](docs/04-验收方案.md)
+
+源码仓库提供以下可选验证工具，训练本身不依赖它们。使用方法与实测结果见[本版验证记录](experiments/0.3.0独立画布联调与复查.md)和[早期实验](experiments/MOSS训练与采样验证.md)。
+
+- [生成管理器使用的源码目录和参数描述](tools/manager_package.py)
+- [对照管理器导出配置和引擎解析结果](tools/manager_roundtrip.py)
+- [比较保存点和出图像素](tools/compare_runs.py)
+- [固定噪声评估拟合程度](tools/evaluate_fit.py)
+- [对照 Anima 与 Kohaku 的数值行为](tools/verify_reference.py)
+- [用真实 ComfyUI 节点加载 LoRA 和 LoKr](tools/verify_comfy.py)
+- [生成独立验收用图文](tools/make_validation_set.py)
+- [记录实际取样与优化器对照摘要](tools/trace_updates.py)
+- [对照连续与中断恢复的更新记录](tools/compare_traces.py)

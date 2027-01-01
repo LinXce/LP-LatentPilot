@@ -1,0 +1,101 @@
+<script setup lang="ts">
+import { computed, watch, ref, shallowRef, nextTick } from 'vue'
+import { api, notify } from '../client'
+import { logs, target } from './state'
+import type { EventRow, EventPage } from './protocol'
+import { eventText } from './logs'
+const previous = shallowRef<EventRow[]>(),
+  area = ref<HTMLElement>(),
+  loading = ref(false)
+const rows = computed(() => previous.value || logs.value)
+async function earlier() {
+  if (!target.value) return
+  const id = target.value.id
+  loading.value = true
+  try {
+    const data = await api<EventPage>('/runs/' + id + '/events?limit=120&before=' + rows.value[0].seq)
+    if (id === target.value?.id) {
+      previous.value = data.events
+      await nextTick()
+      area.value?.scrollTo(0, 0)
+    }
+  } catch (e) {
+    notify(e)
+  } finally {
+    loading.value = false
+  }
+}
+async function showLatest() {
+  previous.value = undefined
+  await nextTick()
+  area.value?.scrollTo(0, area.value.scrollHeight)
+}
+watch(() => target.value?.id, showLatest)
+watch(
+  rows,
+  async () => {
+    const el = area.value
+    const bottom = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 50
+    await nextTick()
+    if (!previous.value && bottom) area.value?.scrollTo(0, area.value.scrollHeight)
+  },
+  { immediate: true },
+)
+</script>
+<template>
+  <div class="log-lines" ref="area">
+    <div class="log-nav">
+      <button v-if="rows[0]?.seq > 1" :disabled="loading" @click="earlier">前 120 条</button>
+      <button v-if="previous" @click="showLatest">返回最新</button>
+    </div>
+    <div v-for="e in rows" :key="e.seq" class="log-line" :class="e.event">
+      <small>{{ e.seq }}</small>
+      <time>{{ new Date(e.time * 1000).toLocaleTimeString('zh-CN', { hour12: false }) }}</time>
+      <span>{{ eventText(e) }}</span>
+    </div>
+  </div>
+</template>
+<style scoped>
+.log-lines {
+  position: relative;
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.log-nav {
+  position: sticky;
+  top: 0;
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  background: var(--panel);
+}
+.log-nav button {
+  font-size: 12px;
+  padding: 4px 8px;
+  color: var(--a);
+}
+.log-line {
+  padding: 4px 3px;
+  display: grid;
+  grid-template-columns: 40px 68px 1fr;
+  gap: 9px;
+  overflow-wrap: anywhere;
+  font:
+    12px/1.7 Consolas,
+    monospace;
+}
+.log-line small,
+.log-line time {
+  color: var(--sub);
+  font-size: 12px;
+}
+.log-line.warning,
+.log-line.sample_error {
+  color: var(--warn);
+}
+.log-line.checkpoint,
+.log-line.export {
+  color: var(--a);
+}
+</style>

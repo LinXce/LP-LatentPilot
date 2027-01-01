@@ -1,0 +1,37 @@
+# CPython 3.12, Windows x64, CUDA 13.0
+-r requirements-torch-cu130.txt
+annotated-doc==0.0.5
+anyio==4.15.1
+certifi==2026.11.20
+charset-normalizer==3.5.3
+click==8.5.0
+colorama==0.4.6
+diffusers==0.40.0
+filelock==4.7.0
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.6.0
+httpcore==1.0.9
+httpx==0.28.1
+huggingface-hub==1.32.0
+idna==3.22
+importlib-metadata==9.0.1
+markdown-it-py==4.2.0
+mdurl==0.1.2
+numpy==2.5.3
+packaging==26.4
+pygments==2.21.0
+pyyaml==6.0.5
+regex==2026.12.19
+requests==2.34.2
+rich==15.0.0
+safetensors==0.8.0
+setuptools==84.2.1
+shellingham==1.5.4
+tokenizers==0.23.3
+tqdm==4.70.2
+transformers==5.17.0
+typer==0.27.2
+typing-extensions==4.16.0
+urllib3==2.8.1
+zipp==4.1.0

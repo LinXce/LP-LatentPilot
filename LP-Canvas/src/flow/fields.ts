@@ -1,0 +1,47 @@
+import { updateMode } from './conditional'
+export { enabled } from './conditional'
+import type { Block, Field, Value } from './types'
+import { adapterKey, modelKey, selection } from './graph'
+import { doc, patch } from './editor'
+import { snapshot } from '../client'
+export function fieldsFor(n: Block) {
+  const [model, adapter] = selection(doc.value, n)
+  const catalogs = snapshot.value.catalogs
+  return (catalogs[model + '/' + adapter] ?? Object.values(catalogs)[0]).fields
+}
+export function shortKey(n: Block, key: string) {
+  if (key === 'rank' || key === 'alpha') return String(n.params[adapterKey] ?? 'lora') + '.' + key
+  if (key === 'training.max_steps' && Number(n.params['training.max_epochs']) > 0)
+    return 'training.max_epochs'
+  return key
+}
+export function setField(n: Block, key: string, value?: Value) {
+  const params = { ...n.params }
+  if (key === adapterKey || key === modelKey) {
+    const base = key === adapterKey ? 'lora' : 'moss_image_base'
+    const prev = String(params[key] ?? base),
+      next = String(value ?? base)
+    if (prev === next) return
+    const drafts = { ...n.drafts, [prev]: params }
+    const options = { ...drafts[next], [key]: next }
+    patch(n.id, { params: options, drafts })
+    return
+  }
+  const next = updateMode(params, n.inactive, key, value)
+  if (n.origin && key === 'resume.' + n.kind && params[key] !== next.params[key])
+    patch(n.id, { ...next, origin: undefined })
+  else patch(n.id, next)
+}
+export function parsed(text: string, f: Field): Value | undefined {
+  if (!text) return undefined
+  if (f.type === 'int' || f.type === 'float') {
+    const value = Number(text)
+    if (!Number.isFinite(value) || (f.type === 'int' && !Number.isSafeInteger(value)))
+      throw Error('请输入有效数字')
+    if (f.minimum !== null && value < f.minimum) throw Error('最小值为 ' + f.minimum)
+    if (f.maximum !== null && value > f.maximum) throw Error('最大值为 ' + f.maximum)
+    if (f.multiple_of && value % f.multiple_of !== 0) throw Error('请输入 ' + f.multiple_of + ' 的倍数')
+    return value
+  }
+  return text
+}

@@ -1,0 +1,177 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from PIL import Image
+
+from lp_trainer import config
+from lp_trainer.data.layout import load_tags, to_layout
+from lp_trainer.data.samples import build_manifest, check_data, scan
+from lp_trainer.files import UserError, atomic_file, validate_name
+from lp_trainer.models.discovery import plan_models
+from lp_trainer.run import reserve
+
+
+class ConfigTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        (self.root / "model").mkdir()
+        self.ds = self.root / "图 文"
+        self.ds.mkdir()
+        self.path = self.root / "cfg.toml"
+        self.body = """schema_version = 1
+[model]
+root = "model"
+[data]
+directory = "图 文"
+[output]
+name = "测试 LoRA"
+"""
+
+    def cfg(self, extra=""):
+        self.path.write_text(self.body + extra, encoding="utf8")
+        return config.load(self.path)
+
+    def sample(self, name="a", caption="one tree"):
+        Image.new("RGB", (171, 123), color="orange").save(self.ds / (name + ".png"))
+        (self.ds / (name + ".txt")).write_text(caption, encoding="utf8")
+
+    def test_defaults_and_explicit_values(self):
+        cfg = self.cfg('[training]\nsave_every=0\ngradient_checkpointing=false')
+        self.assertEqual(cfg["training"]["save_every"], 0)
+        self.assertFalse(cfg["training"]["gradient_checkpointing"])
+        self.assertEqual(cfg["data"]["directory"], str(self.ds))
+        self.assertEqual(cfg["lora"]["rank"], 16)
+        self.assertEqual(config.schema()["fields"]["training.save_every"]["minimum"], 0)
+
+    def test_max_tokens_is_an_optional_user_limit(self):
+        field = config.schema()["fields"]["data.max_tokens"]
+        self.assertEqual((field["default"], field["minimum"], field["maximum"]), (0, 0, None))
+        self.assertEqual(self.cfg()["data"]["max_tokens"], 0)
+        body = self.body
+        for n in (0, 1, 4096, 4097, 8192, 16384, 131072):
+            with self.subTest(limit=n):
+                self.body = body.replace("[data]", f"[data]\nmax_tokens={n}")
+                self.assertEqual(self.cfg()["data"]["max_tokens"], n)
+        for value in ("-1", "1.5", "true", '"8192"'):
+            self.body = body.replace("[data]", f"[data]\nmax_tokens={value}")
+            with self.subTest(value=value), self.assertRaisesRegex(UserError, "data.max_tokens"):
+                self.cfg()
+
+    def test_errors_do_not_create_outputs(self):
+        invalid = ['[training]\nlearning_rate=nan', '[training]\nlearning_rate=-1',
+                   '[training]\nbatch_size=true', '[training]\nmax_steps=0',
+                   '[lora]\nrank=0', '[lora]\nalpha=inf', '[lora]\nunknown=1',
+                   '[resume]\nstate="model"\nweights="model"', 'directory="model/results"',
+                   'directory="图 文/results"', 'directory=""', 'directory="a"\nparent="b"']
+        for extra in invalid:
+            with self.subTest(extra), self.assertRaises(UserError):
+                self.cfg(extra)
+        for name in ("..", "CON", "x/../a", "x\\y", "abc.", "a:b", "lpt1.txt"):
+            with self.subTest(name), self.assertRaises(UserError):
+                validate_name(name, "out")
+        self.assertFalse((self.root / "runs").exists())
+
+    def test_local_files_only(self):
+        self.body = self.body.replace('root = "model"', 'root = ""')
+        with self.assertRaisesRegex(UserError, "model.root"):
+            self.cfg()
+        self.body = self.body.replace('root = ""', 'root = "model"\noffline=false')
+        self.assertFalse(self.cfg()["model"]["offline"])
+        p = self.root / "model/model.safetensors.index.json"
+        for bad in ("../other.safetensors", "C:/other.safetensors", "lost.safetensors"):
+            p.write_text(json.dumps({"weight_map": {"weight": bad}}))
+            with self.assertRaises(UserError):
+                plan_models({**self.cfg()["model"], "transformer": str(p.parent)})
+
+    def test_pairing_and_cache_keys(self):
+        self.sample("b")
+        self.sample("a")
+        cfg = self.cfg()
+        parts = {k: {"digest": k} for k in ("vae", "tokenizer", "text_encoder")}
+        old = build_manifest(cfg, parts)
+        first, second = old["samples"]
+        self.assertEqual(first["image"], "a.png")
+        self.assertEqual(first["bucket"], [160, 112])
+        (self.ds / "a.txt").write_text("changed", encoding="utf8")
+        with self.assertRaises(UserError):
+            check_data(cfg["data"], old)
+        changed = build_manifest(cfg, parts)["samples"]
+        self.assertNotEqual(changed[0]["text"], first["text"])
+        self.assertEqual(changed[0]["latents"], first["latents"])
+        self.assertEqual(changed[1], second)
+        Image.new("RGB", (171, 123), "blue").save(self.ds / "a.png")
+        updated = build_manifest(cfg, parts)["samples"][0]
+        self.assertNotEqual(changed[0]["latents"], updated["latents"])
+        self.assertEqual(changed[0]["text"], updated["text"])
+        Image.new("RGB", (50, 50)).save(self.ds / "a.jpg")
+        with self.assertRaisesRegex(UserError, "同名"):
+            scan(cfg["data"])
+
+    def test_invalid_images_captions_and_layout(self):
+        self.sample()
+        (self.ds / "a.txt").unlink()
+        with self.assertRaisesRegex(UserError, "缺少"):
+            scan(self.cfg()["data"])
+        self.sample(caption=" ")
+        with self.assertRaisesRegex(UserError, "为空"):
+            scan(self.cfg()["data"])
+        (self.ds / "a.png").write_bytes(b"broken")
+        (self.ds / "a.txt").write_text("text")
+        with self.assertRaisesRegex(UserError, "解码"):
+            scan(self.cfg()["data"])
+        table = self.root / "tags.csv"
+        table.write_text("name,category\nsky,0\ntest_person,4\n", encoding="utf8")
+        text = 'safe, test person, 1girl, sky. On the left, test person, blue. Japanese text reads as "hi, sky"'
+        result = json.loads(to_layout(text, load_tags(table)))
+        self.assertEqual(result["summary"], {"meta": ["sfw"], "characters": ["test person"],
+                                              "caption": "1girl, sky"})
+        self.assertEqual(result["items"][0]["position"], "left")
+        self.assertEqual(result["items"][1]["text"], "hi, sky")
+
+    def test_exclusive_concurrent_directories(self):
+        out = self.cfg()["output"]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            dirs = list(pool.map(lambda _: reserve(out, False), range(8)))
+        self.assertEqual(len(set(dirs)), 8)
+        path = dirs[0] / "old.safetensors"
+        path.write_bytes(b"old")
+        with self.assertRaises(UserError):
+            reserve({"directory": str(dirs[0])}, False)
+        with self.assertRaises(UserError):
+            reserve({"directory": str(dirs[0])}, True)
+        with self.assertRaises(OSError):
+            with atomic_file(path, replace=False) as tmp:
+                tmp.write_bytes(b"new")
+        self.assertEqual(path.read_bytes(), b"old")
+
+    def test_output_inside_history_rejected(self):
+        old = self.root / "old"
+        old.mkdir()
+        for p in ("resolved.json", "inputs.json"):
+            (old / p).write_text("{}", encoding="utf8")
+        with self.assertRaisesRegex(UserError, "历史任务"):
+            self.cfg('directory="old/new"')
+        with self.assertRaisesRegex(UserError, "历史任务"):
+            self.cfg('[runtime]\ncache_dir="old/cache"')
+        self.body = self.body.replace('root = "model"', 'root="model"\ncache_dir="old/models"')
+        with self.assertRaisesRegex(UserError, "历史任务"):
+            self.cfg()
+        with self.assertRaisesRegex(UserError, "历史任务"):
+            config.load(self.path, models_only=True)
+
+    def test_cli_schema_no_torch(self):
+        proc = subprocess.run([sys.executable, "-c",
+            'import sys; from lp_trainer.cli import main; main(["schema"]); '
+            'assert "torch" not in sys.modules and "transformers" not in sys.modules'],
+            capture_output=True, check=True)
+        schema = json.loads(proc.stdout)
+        self.assertEqual(schema["engine_id"], "lp_trainer")
+        static = Path(__file__).resolve().parents[1] / "schema.json"
+        self.assertEqual(schema, json.loads(static.read_text(encoding="utf8")))

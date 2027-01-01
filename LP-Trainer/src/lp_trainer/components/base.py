@@ -1,0 +1,172 @@
+"""Static component contract and the runtime boundary for image fine-tuning."""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from pathlib import Path
+from typing import ClassVar, Protocol
+
+
+@dataclass(frozen=True)
+class Field:
+    default: object
+    detail: str
+    choices: tuple = ()
+    minimum: float | None = None
+    maximum: float | None = None
+    path: bool = False
+    required: bool = False
+    multiple_of: int | None = None
+
+
+@dataclass(frozen=True)
+class CacheKeys:
+    """Prefixes identify the encoder, preprocessing revision and compatible inputs."""
+
+    latents: tuple
+    text: tuple
+    mask: tuple
+
+
+class AssetPlan(Protocol):
+    def summary(self) -> dict: ...
+
+
+class TrainingSession(Protocol):
+    """Model-specific computation. An independent adapter binds the trainable parameters."""
+
+    model: object
+    offloaded: int
+
+    def enable_training(self, *, preserve_rng: bool) -> None: ...
+    def loss(self, reader, indices, generator): ...
+    def preview(self, reader, step: int, epoch: int) -> int: ...
+
+
+@dataclass(frozen=True)
+class Requirement:
+    """The same conditional constraint drives the static catalog and preflight."""
+
+    when: str
+    value: object
+    requires: str
+    expected: object
+    detail: str
+
+    def describe(self):
+        return {"when": {self.when: self.value}, "requires": {self.requires: self.expected},
+                "detail": self.detail}
+
+    def satisfied(self, cfg):
+        group, key = self.when.split(".")
+        required_group, required_key = self.requires.split(".")
+        return cfg[group][key] != self.value or cfg[required_group][required_key] == self.expected
+
+
+@dataclass(frozen=True)
+class Support:
+    """One supported model/adapter pair and the actual choices available to that pair."""
+
+    adapter: str
+    precisions: tuple[str, ...] = ("bf16", "fp32")
+    devices: tuple[str, ...] = ("cuda", "cpu")
+    optimizers: tuple[str, ...] = ("adamw", "lion")
+    schedules: tuple[str, ...] = ("constant", "linear", "cosine")
+    storage: tuple[str, ...] = ()
+    objective: str | None = None
+    sampler: str | None = None
+    memory_fields: tuple[str, ...] = ()
+    requirements: tuple[Requirement, ...] = ()
+    option_overrides: tuple[tuple[str, Field], ...] = ()
+
+    def choices(self):
+        result = {"training.precision": self.precisions, "runtime.device": self.devices,
+                  "training.optimizer": self.optimizers, "training.schedule": self.schedules}
+        if self.storage:
+            result["runtime.base_storage"] = self.storage
+        return result
+
+    def describe(self, model_id):
+        return {"base_model": model_id, "adapter": self.adapter,
+                "choices": {k: list(v) for k, v in self.choices().items()},
+                "objective": self.objective, "sampler": self.sampler,
+                "memory_fields": list(self.memory_fields),
+                "requirements": [rule.describe() for rule in self.requirements]}
+
+
+@dataclass(frozen=True)
+class BaseModel(ABC):
+    """An immutable, trusted model choice. Keep heavy imports inside worker hooks."""
+
+    id: str
+    label: str
+    architecture: str
+    variant: str
+    stride: int
+    revision: ClassVar[int] = 1
+    support: ClassVar[tuple[Support, ...]] = ()
+
+    def describe(self) -> dict:
+        return {"id": self.id, "label": self.label, "architecture": self.architecture,
+                "variant": self.variant, "stride": self.stride, "revision": self.revision,
+                "adapters": [item.adapter for item in self.support],
+                "default_adapter": self.support[0].adapter}
+
+    def infer_variant(self, model: dict, base: Path) -> str | None:
+        """Optional legacy inference from explicit local paths, without opening files."""
+        return None
+
+    def fields(self) -> dict[str, Field]:
+        """Family-specific fields and overrides of training defaults."""
+        return {}
+
+    def validate_config(self, cfg: dict, explicit: set[str]) -> None:
+        """Validate family-specific options before resolving or downloading assets."""
+        return None
+
+    def projection_fields(self) -> dict[str, Field]:
+        """Target selectors scoped to the active adapter's TOML table."""
+        return {}
+
+    @abstractmethod
+    def plan(self, model: dict) -> AssetPlan:
+        """Compute a read-only plan including local sources and missing files."""
+
+    @abstractmethod
+    def resolve(self, model: dict, *, full: bool, acquire=False, emit=None, plan=None) -> dict:
+        """Resolve and verify assets. Only acquire=True may install missing files."""
+
+    @abstractmethod
+    def targets(self, cfg: dict, parts: dict, options: dict) -> dict[str, tuple[int, int]]:
+        """Return ordered adapter paths and their (input, output) sizes without torch."""
+
+    def estimate(self, cfg, parts, samples, trainable, tokens):
+        """Optional torch-free resource estimates, refined after text encoding."""
+        return {"trainable": trainable}
+
+    def validate_prompts(self, sample: dict, parts: dict) -> None:
+        """Check model-dependent prompt restrictions without encoding or executing templates."""
+        return None
+
+    def preview_prompts(self, sample: dict) -> dict[str, str]:
+        """Extra text conditions to cache for previews, independent of training."""
+        return {str(i): text for i, text in enumerate(sample["prompts"])}
+
+    @abstractmethod
+    def cache_keys(self, cfg: dict, parts: dict) -> CacheKeys:
+        """Include all inputs that change the encoded tensors."""
+
+    def cache_dtype(self, kind: str) -> str:
+        """Safetensors dtype for a single cached tensor."""
+        return "F32"
+
+    @abstractmethod
+    def valid_shape(self, cfg: dict, parts: dict, sample: dict, kind: str, shape) -> bool:
+        """Check cached dimensions against this model's actual input contract."""
+
+    @abstractmethod
+    def encoder(self, kind: str, run, device, pending: list[dict]):
+        """Prepare a callable encoder on the first cache miss for this worker."""
+
+    @abstractmethod
+    def build(self, run, device) -> TrainingSession:
+        """Load the backbone inside the training worker, before adapter injection."""

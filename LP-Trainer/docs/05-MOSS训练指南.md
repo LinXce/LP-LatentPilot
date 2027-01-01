@@ -1,0 +1,107 @@
+# MOSS-Image 训练指南
+
+[项目首页](../README.md) · [完整参数描述](../schema.json) · [底模组件](06-底模组件.md) · [微调算法](07-微调算法与保存点.md) · [MOSS 实测](../experiments/MOSS训练与采样验证.md)
+
+## 先确定会用哪些文件
+
+`lp-trainer plan --config run.local.toml` 可以只用模型配置。查看 `files` 的实际路径和 `missing`，确认变体、底模与文本编码器。`plan` 只盘点文件，`check` 会再校验张量头、数据集和训练计划。`fetch` 仅安装并校验模型，`run` 自动完成剩余步骤。
+
+| 情况 | 行为 |
+| --- | --- |
+| 已有完整的 `MOSS-Image-Base` 或 `MOSS-Image-SFT` | 选择 `components.base_model`，微调算法 `components.adapter` 默认使用 `lora`，填写 `model.root`。没有指定组件或变体时根据 DiT 文件名和管线目录推断，无法识别时使用 `moss_image_base` |
+| 有多个副本 | 使用 `model.transformer`、`model.text_encoder`、`model.vae`、`model.tokenizer` 固定组件。显式文件路径失效会报错，避免误用其他权重 |
+| 只有 ComfyUI 分件 | `root` 可以指向 `ComfyUI/models`。识别 `diffusion_models`、`unet`、`text_encoders`、`clip`、`vae` 及其下一层子目录中的常用文件名。若在子目录发现多个匹配项，请指定具体文件。已验证的分件结构可用内置的官方小配置 |
+| 官方 DiT 或 Qwen 只剩权重分片 | 同一组件目录内的完整原名分片可按锁定清单识别。在 `fetch` 或训练准备时逐片校验 SHA-256。无需为丢失的分片索引或结构配置联网 |
+| 组件分散在不同盘 | 使用 `model.search_dirs = ["D:/models", "E:/ComfyUI/models"]` 或 `LP_TRAINER_MODELS`。环境变量在 Windows 以分号分隔，路径应为绝对路径 |
+| 只有缓存 | 检查本机的官方 Hugging Face 快照、ModelScope 标准目录和引擎的内容寻址缓存。完整本地命中不发送远程请求 |
+| 要切换 Base 和 SFT | 两个固定版本共用文本编码器、VAE、分词器和结构配置。DiT 的三个权重分片独立选取，禁止将明确命名的相反变体作为指定文件 |
+| 所有权重均缺失 | `offline = false` 时只补齐官方目录中用于训练的权重、索引、JSON 和模板。`model.max_download_gib` 可限制缺件总大小，默认 0 表示无限制 |
+
+会先检查本地管线，也会查相邻的 `MOSS-Image-Base` 和 `MOSS-Image-SFT` 目录。完整管线优先使用同一目录内的 VAE。如果官方分词器文件不齐，且没有显式指定分词器，引擎会尝试匹配 ComfyUI 的 `comfy/text_encoders/qwen35_tokenizer`。只有经验证的词表、合并表和模板配置摘要全部相符时才自动选用。
+
+需要用量化文件时，直接指定那一份文件最明确。自定义命名的权重建议显式填写。程序不会扫描整台电脑。显式提供的本地权重可以是兼容的自定义模型，名称与形状校验无法证明其训练来源。启动前应核对 `plan`。
+
+下载清单来自 [Base 固定版本](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base/tree/85975793d8b3d432f1b6e27f352abaa4c2a4c0d3) 和 [SFT 固定版本](https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT/tree/f972bd4b4b9e3852133cc5da954d87bc32cd8fb9)。完整清单见 [catalog.json](../src/lp_trainer/models/catalog.json)。默认下载缓存为 `HF_HOME/lp-trainer`，未指定 `HF_HOME` 时按 Hugging Face 本地缓存惯例解析。可以把 `model.cache_dir` 放到空间充足的盘。
+
+- `model.offline = true`、`HF_HUB_OFFLINE=1`、`TRANSFORMERS_OFFLINE=1` 任一生效都会禁用远端补件。编码、训练和采样子进程始终离线。
+- 下载前检查缺件总量和可用空间。`.part` 保存未完成的下载。重试时请求 Range，若服务端忽略 Range 则从头写入。发布到缓存前校验长度以及 SHA-256 或 Git blob 摘要。已有的错误文件会指出具体路径，用户原始文件不被覆盖。
+- 在命令行下载期间按 Ctrl+C 可保留断点。重新执行同一命令即可重试。训练目录在准备阶段完成模型和输入校验后分配，独立 `stop` 请求适用于已启动的缓存或训练阶段。
+- 下载器只请求固定的公开资源。运行时不执行模型仓库的 Python 文件。下载缓存、编码缓存、训练数据和输出建议使用不同目录。
+
+## 数据与缓存
+
+`data.directory` 选择单目录。多个目录使用 `[[data.subsets]]`，与单目录互斥。子集可分别设置 `directory`、`caption_format`、`caption_extension`、`fixed_caption`、`prefix`、`suffix`、`recursive`、`repeats`、`weight`、`alpha_mask` 和 `flip`，其余使用 `[data]` 的公共参数。
+
+| 字幕方式 | 文件与处理 |
+| --- | --- |
+| `text` | 同名 UTF-8 字幕，默认扩展名 `.txt`，也可设为 `.caption` 或 `.json`。保留原文及句式 |
+| `tags` | 按逗号或换行整理重复标签。提供 `tag_csv` 时优先放置质量、分数、元数据、年份、角色、作品与作者，保留引号内文字和位置描述 |
+| `layout_json` | 已含 `summary` 的布局对象可直接使用。从标签生成布局时需要带 `name,category` 列的本地 `tag_csv`。布局模式禁用前后缀和左右翻转 |
+| `fixed` | 每张图使用同一条非空 `fixed_caption`，不要求同名字幕 |
+
+`resolution` 是目标面积的平方根。默认按比例分桶，对齐到 16 的倍数，不放大小图。关闭 `buckets` 时取正方形中心裁切。方向采用 EXIF 校正结果。开启 `alpha_mask` 时使用透明度图计算损失，透明区域用中性底色合成，缺失或全透明的蒙版会报错。`flip` 为每张图额外生成水平翻转训练项，注意图中可能有方向性文字。
+
+- `repeats` 改变每轮训练次数。`weight` 只改变该子集的损失倍率。组批在相同潜空间形状内进行，短批保留。每轮更新数等于各桶微批数之和除以梯度累积数再向上取整。
+- 提示词使用 Qwen3.5 聊天模板。`[data]` 下的 `max_tokens` 可省略，默认值 `0` 表示不限制长度。填写任意正整数可自行设限，包含聊天模板在内的长度等于上限时仍可使用。训练字幕、采样正负提示和缓存读取共用此规则。超限时会报告来源和实际长度，保留原文，不截断。`caption_dropout` 开启时预缓存空提示。
+- 旧配置中显式填写的 `max_tokens = 4096` 仍然生效。要取消上限，可以删除该行或改成 `max_tokens = 0`。引擎不强制设置上限，实际能处理的长度仍受模型上下文和可用内存、显存影响。
+- 图像特征和文本特征独立复用。配置 `runtime.cache_dir` 后，可从跨任务缓存复用相同内容。每次使用都会验证键、文件摘要、张量类型和维度，再复制到独占运行目录。原任务的缓存文件保持独立。
+- 改学习率、LoRA 或 LoKr 的秩通常可复用两类编码。改一张图会重算它的图像特征。改一条字幕会重算变化后的文本条件。切换 VAE、分词器、编码器及相关组件版本时，受影响的特征会生成新缓存键。
+
+## 训练选择
+
+| 目的 | 参数 |
+| --- | --- |
+| 指定训练范围 | `lora.targets` 可选 `all`、`attention`、`ffn`、`qv`。`lora.blocks = [0, 1, 10]` 指定从 0 开始的层号。空列表覆盖全部联合块 |
+| 控制适配器 | `rank`、`alpha` 默认均为 16，系数为 `alpha / rank`。`lora.dropout` 仅在训练时作用于低秩分支。初始增量为零，适配器使用 FP32 主参数 |
+| 计划训练量 | 默认 `max_steps = 100`。按轮次时省略显式 `max_steps`，改设正数 `max_epochs`。`batch_size` 和 `gradient_accumulation_steps` 分别控制实际微批大小和累积次数 |
+| 时间步 | 默认 `moss` 为带均匀混合的截断离散分布。也支持 `uniform` 和 `logit_normal`。`time_shift` 控制训练时间偏移，与采样的 `sample.shift` 独立 |
+| 流匹配 | 浮点潜变量与噪声线性插值，速度目标为噪声减干净样本。`loss` 支持 `mse`、`mae`、`huber`。`weighting` 默认 `none`，`x0` 乘 σ²，`eps` 乘 (1−σ)² |
+| 优化器 | `adamw` 默认保留两组矩估计。`lion` 使用一组动量和符号更新。切换优化器时建议单独验证学习率 |
+| 学习率 | `schedule` 可选 `constant`、`linear`、`cosine`，`warmup_steps` 按更新次数预热，`min_lr_ratio` 控制衰减下限。`max_grad_norm = 0` 关闭裁剪，仍检查非有限梯度 |
+| 平滑权重 | `ema_window` 默认 0。大于 0 时用首次更新初始化，后续每次按 `1 / max(1, ema_window × 总步数)` 向新值移动。`ema_device` 默认 `cpu`，也可用 `device` |
+| 保存 | `save_every` 按更新次数，`save_every_epochs` 按完整轮次。0 关闭对应间隔。正常结束或收到停止请求后，有新更新便保存，同一步去重 |
+
+## 显存和速度
+
+1. 在 16 GB 单卡先从 `batch_size = 1`、BF16 计算、梯度重算、`auto_offload = true`、`vae_tiling = true` 开始。需要更大有效批量时可先增加梯度累积。各阶段在独立进程中运行，峰值取最大值。
+2. **图像编码或解码**可启用 VAE 分块。分块可能引入小的数值差异，所以图像缓存按分块开关区分。`sample.decode_device = "auto"` 在显存紧张时改用 CPU 解码，`cpu` 可强制在 CPU 解码。
+3. **文本编码**使用 CPU 词嵌入，按 `text_reserve_gib` 为激活和流式传入的层留空间。增大预留量可让更多层留在 CPU。已验证的 W4A8 码本格式可以按块展开，减少常驻显存。
+4. **训练**的 `offload_blocks` 是手工指定的冻结块卸载数量。启用 `auto_offload` 时，按加载时可用显存、模型尺寸和 `train_reserve_gib` 估算额外卸载量，结果写入 `training.offloaded`。`activation_offload` 需要梯度重算，会增加主存和主机传输开销。估算无法保证随后的其他进程不会占用显存。
+5. **存储精度**默认 `base_storage = "native"`。`int8` 或 `fp8` 在加载时逐行量化浮点 DiT 联合块投影。磁盘权重不变，现成量化层保留原格式。计算前只展开当次投影，反向传播重新展开。量化改变数值，不承诺速度提升。训练精度由 `training.precision` 单独控制。
+
+### 读取资源和耗时
+
+`check` 返回的 `estimates` 含训练参数个数、权重、优化器、EMA、底模存储和预留字节数。此时还没有编码字幕，`max_text_tokens` 为空。训练阶段的 `memory_plan` 按实际缓存中最长的训练字幕重新计算，单独的预览提示不计入训练长度。`estimated_device_bytes` 是只按手动卸载计算的估计，`estimated_after_offload_bytes` 计入实际选定的卸载块。空闲量不足时会给出提示。显存估计没有包含其他应用和驱动的后续内存变化。
+
+`train_reserve_gib` 为自动卸载预留量的下限，估算同时考虑实际微批、梯度重算、激活卸载、优化器和 EMA。`runtime.auto_offload = false` 时保留手动设置。显存和进程内存的实测值以各阶段结束事件为准。
+
+- `peak_allocated_mib` 和 `peak_reserved_mib` 表示 PyTorch 分配峰值和保留峰值，`peak_process_mib` 表示当前进程的峰值工作集。各阶段独立启动，不能直接把多个峰值相加。
+- `progress.it_per_sec` 是每秒优化器更新数，`images_per_sec` 是每秒实际处理样本数，使用最近最多 20 次更新。`eta_seconds` 不计保存和预览开销。
+- `result.json` 记录本次更新数、实际样本数、准备、更新、保存、采样及训练进程内的总耗时。缓存阶段另有 `seconds`。恢复任务的 `step` 计入已完成的步数，`updated` 只计本次执行的更新。
+
+## 训练中采样
+
+`sample.prompts` 非空时默认在结束时出图。`at_start`、`every_steps` 和 `every_epochs` 可增加触发点。多个条件同时命中只生成一组。第一个提示词使用 `seed`，后续依次加一。每次预览重复使用同一组种子，便于纵向比较。
+
+采样采用 FP32 初始噪声、离散时间网格、Euler 更新和 FP32 CFG 合成。默认 `guidance = 3.0`、`shift = 5.0`。`guidance = 1` 跳过负向分支，`skip_layer = -1` 关闭负向跳层。默认负向跳过索引 22。开启 `use_ema` 后，采样临时切换适配器，结束或出错都会还原。
+
+每张预览在去噪期间复用正负提示的文本投影和位置编码，解码前释放。文件名包含更新步、提示词序号和种子。PNG 内嵌底模与算法 ID、架构、正负提示、变体、分辨率、引导参数、EMA 使用情况、解码设备和引擎版本。`steps` 为请求步数，`iterations` 为时间网格去重后的实际步数。分享前请检查图片中的元数据。
+
+正常输出发出 `sample` 事件，包含相对路径。采样遇到可恢复的解码或写入错误时发出 `sample_error` 并继续训练，最终报告保留 `sample_errors` 计数。停止时只保留完整写出的图片。
+
+## 续训边界
+
+同一运行中使用准备时绑定的配置和底模组件。完整恢复不能更换底模或微调算法。修改预览设置、保存间隔、缓存或模型来源后，需要从完整保存点在**新目录**恢复。即使换了路径，四个模型组件的内容摘要仍须一致。更换训练集、学习率、目标层或训练总量时，请用 `resume.weights` 新开任务。恢复完整状态时还会核对执行约定、组件修订号、库版本、硬件、优化器参数、数据游标和随机数流。
+
+## 分开排查模型、数据和缓存
+
+- `dataset --config run.toml` 完成实际配对、解码、布局校验和分桶，输出文件数、重复内容数、翻转数、不同提示词数、每子集样本数与训练计划。最长文本以字符计。不会加载模型、输出完整字幕或发起下载。
+- `plan` 查看实际文件和来源。`verify` 离线完整读取模型，适合更换模型文件后确认各分件的完整性。显式路径错误、空目录和 tokenizer 词表不匹配须先修正。`check` 结合模型、数据与训练设置检查目标和预算。以上命令都不分配输出目录。
+- `runtime.ram_cache_mib` 默认 256，设为 0 可关闭训练进程内的 CPU 缓存。该额度只计算保留的张量，不含批次、模型和文件系统缓存。`cache_reads`、`ram_cache_hits` 和 `ram_cache_peak_bytes` 分别记录磁盘读取、内存命中和缓存张量峰值。切换容量不影响续训身份。
+- 更换图片或裁切会重算潜变量。更换 VAE 不会重算文本。更换字幕、编码器、分词器或 token 限制影响文本缓存。修改标签表后需要重新准备，转换后提示词相同的条目仍可复用。
+- 对长提示词，CUDA 上满足因果注意力条件的 Qwen 编码会按 KV 头分组计算，每组都能看到完整上下文。此优化仅作用于文本编码。训练阶段仍需为实际文本长度、图像分辨率和批次保留显存。显存不足时可主动限制 `data.max_tokens`。
+- 标签转布局可识别人物位置及 `Japanese text reads as` 和 `Japanese SFX reads as`。逗号分隔不同文字，双引号内的逗号会保留，`\n` 表示换行。日文直角引号保留为正文。转换主要依据本地分类表，不推断文字框坐标。如有精确布局，直接使用带 `summary` 对象和可选 `items` 对象数组的 JSON。
+
+### 刷新被中断怎么办
+
+在开始训练前，向缓存命令传 `--refresh` 可重新读取同一配置对应的数据。若上次刷新中断，普通启动拒绝混用两份清单。保留 `.inputs.before-refresh.json`，在确认数据正确后向同一任务再次执行 `--refresh`，引擎会在持锁后验证上次提交的摘要，再重扫。任务已经开始训练、按完整保存点恢复或仍有进程在用时，不能刷新。更改分辨率、底模、目标层等配置需另建目录。

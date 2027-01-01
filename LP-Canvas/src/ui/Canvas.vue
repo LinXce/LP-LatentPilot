@@ -1,0 +1,213 @@
+<script setup lang="ts">
+import { computed, ref, watch, nextTick } from 'vue'
+import { Minus, Plus, Maximize, LayoutDashboard, MousePointer2, Hand, Group, Ungroup } from '@lucide/vue'
+import { useStage } from '../flow/useStage'
+import { active, selected, selectionEdge, view, doc, groupSelection, readonly, jump } from '../flow/editor'
+import OverviewMap from './OverviewMap.vue'
+import DenseCards from './DenseCards.vue'
+import { color, icons, bounds } from '../flow/visual'
+import type { Block } from '../flow/types'
+import { branchIndex } from '../flow/branches'
+import { specs } from '../client'
+import BlockCard from './BlockCard.vue'
+const {
+  size,
+  visible,
+  items,
+  moving,
+  wires,
+  compact,
+  trace,
+  pin,
+  popup,
+  tool,
+  transform,
+  fitAll,
+  zoomAt,
+  wheel,
+  place,
+  menu,
+  start,
+  move,
+  end,
+  cancel,
+  arrange,
+  box,
+  local,
+} = useStage()
+const needle = ref(''),
+  query = ref<HTMLInputElement>()
+watch(popup, async (p) => {
+  if (p) {
+    needle.value = ''
+    await nextTick()
+    query.value?.focus()
+  }
+})
+const selectedIds = computed(() => new Set(selected.value))
+const options = computed(() => {
+  const from = popup.value?.origin
+  const kind = doc.value.nodes.find((n) => n.id === from?.node)?.kind ?? ''
+  return Object.entries(specs.value).filter(([k, s]) => {
+    if (!(s.title + k).toLowerCase().includes(needle.value.toLowerCase())) return false
+    if (!from) return true
+    if (from.side === 'out') return s.inputs.some((i) => i.types.includes(from.id))
+    const types = specs.value[kind]?.inputs.find((i) => i.id === from.id)?.types ?? []
+    return s.outputs.some((o) => types.includes(o.id))
+  })
+})
+const clusters = computed(() => {
+  const map = new Map<string, Block[]>()
+  for (const n of items.value)
+    if (n.group) {
+      if (!map.has(n.group)) map.set(n.group, [])
+      map.get(n.group)!.push(n)
+    }
+  return [...map].map(([key, nodes]) => ({ key, ...bounds(nodes), count: nodes.length }))
+})
+const grouped = computed(() => items.value.some((n) => n.group && selectedIds.value.has(n.id)))
+const participants = computed(() => {
+  const set = new Set(active.value)
+  for (const edge of branchIndex(doc.value).outgoing.get(doc.value.target) ?? []) set.add(edge.target)
+  return set
+})
+const dense = computed(
+  () => view.value.zoom < 0.29 && doc.value.nodes.length >= 160 && visible.value.length >= 90,
+)
+function doubleClick(e: MouseEvent) {
+  const hit = document.elementFromPoint(e.clientX, e.clientY)
+  if (!hit || hit.closest('button,input,select,.hud,.port-menu')) return
+  const n = hit.closest<HTMLElement>('[data-node]')?.dataset.node
+  if (n) {
+    e.stopPropagation()
+    jump(n)
+  } else if (hit === e.currentTarget) menu(local(e))
+}
+const spacing = computed(
+  () => 24 * view.value.zoom * (view.value.zoom < 0.24 ? 4 : view.value.zoom < 0.55 ? 2 : 1),
+)
+defineExpose({ place, menu, cancel, fitAll, arrange })
+</script>
+<template>
+  <div
+    class="stage"
+    ref="stage"
+    tabindex="0"
+    :class="{ linking: !!pin }"
+    aria-label="工作流画布"
+    :style="{
+      backgroundPosition: view.x + 'px ' + view.y + 'px',
+      backgroundSize: spacing + 'px ' + spacing + 'px',
+    }"
+    @wheel="wheel"
+    @pointerdown="start"
+    @pointermove="move"
+    @pointerup="end"
+    @pointercancel="cancel"
+    @dblclick.capture="doubleClick"
+    @contextmenu.prevent="menu(local($event))"
+    @dragover.prevent
+    @drop.prevent="place($event.dataTransfer!.getData('lp-kind'), local($event))"
+  >
+    <div class="surface" :style="{ transform }">
+      <div
+        v-for="(g, i) in clusters"
+        :key="g.key"
+        class="cluster"
+        :style="{
+          left: g.x - 20 + 'px',
+          top: g.y - 48 + 'px',
+          width: g.w + 40 + 'px',
+          height: g.h + 70 + 'px',
+        }"
+      >
+        <button :data-cluster="g.key" title="拖动分组">分组 {{ i + 1 }} · {{ g.count }}</button>
+      </div>
+      <svg class="wires" aria-hidden="true">
+        <g
+          v-for="e in wires"
+          :key="e.key"
+          v-memo="[e, selectionEdge === e.key, participants.has(e.target)]"
+          :data-edge="e.key"
+          :class="{ picked: selectionEdge === e.key }"
+        >
+          <path :d="e.d" :stroke="e.stroke" :class="{ faint: !participants.has(e.target) }" />
+          <path :d="e.d" class="hit" />
+        </g>
+        <path v-if="trace" :d="trace" stroke="white" stroke-dasharray="5 5" />
+      </svg>
+      <DenseCards
+        v-if="dense"
+        :visible="visible"
+        :moving="moving"
+        :picked="selectedIds"
+        :participants="participants"
+        :size="size"
+      />
+      <BlockCard
+        v-else
+        v-for="n in visible"
+        :key="n.id"
+        :n="n"
+        :chosen="selectedIds.has(n.id)"
+        :active="participants.has(n.id)"
+        :class="{ dim: doc.target && !participants.has(n.id) }"
+        :compact="compact"
+      />
+    </div>
+    <div
+      v-if="box"
+      class="marquee"
+      :style="{ left: box.x + 'px', top: box.y + 'px', width: box.w + 'px', height: box.h + 'px' }"
+    ></div>
+    <button v-if="!items.length" class="empty" @click="menu()">
+      <Plus :size="18" />
+      添加第一个节点
+    </button>
+    <div class="hud tools">
+      <button aria-label="平移" title="平移" :class="{ picked: tool === 'pan' }" @click="tool = 'pan'">
+        <Hand />
+      </button>
+      <button
+        aria-label="框选"
+        title="框选 (Shift)"
+        :class="{ picked: tool === 'select' }"
+        @click="tool = 'select'"
+      >
+        <MousePointer2 />
+      </button>
+      <i />
+      <button aria-label="缩小" @click="zoomAt(0.83)"><Minus /></button>
+      <button title="恢复 100%" @click="zoomAt(1 / view.zoom)">{{ Math.round(view.zoom * 100) }}%</button>
+      <button aria-label="放大" @click="zoomAt(1.2)"><Plus /></button>
+      <i />
+      <button title="适应视图 (F)" @click="fitAll"><Maximize /></button>
+      <button v-if="selected.length > 1 && !readonly" title="组成分组 (Ctrl G)" @click="groupSelection()">
+        <Group />
+      </button>
+      <button v-if="grouped && !readonly" title="取消分组 (Ctrl Shift G)" @click="groupSelection(true)">
+        <Ungroup />
+      </button>
+      <button :disabled="readonly" title="自动排布" @click="arrange"><LayoutDashboard /></button>
+    </div>
+    <OverviewMap v-if="items.length" :items="items" :picked="selectedIds" :size="size" />
+    <div
+      v-if="popup"
+      class="port-menu pop"
+      :style="{ left: popup.client.x + 'px', top: popup.client.y + 'px' }"
+      @keydown.esc="cancel"
+    >
+      <input
+        ref="query"
+        v-model="needle"
+        placeholder="搜索兼容节点"
+        @keydown.enter="options.length && place(options[0][0])"
+      />
+      <button v-for="[k, s] in options" :key="k" @click="place(k)">
+        <component :is="icons[k]" :color="color(k)" :size="16" />
+        {{ s.title }}
+      </button>
+      <p v-if="!options.length">没有匹配的节点</p>
+    </div>
+  </div>
+</template>

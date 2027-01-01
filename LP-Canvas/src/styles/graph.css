@@ -1,0 +1,358 @@
+.stage {
+  isolation: isolate;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  outline: 0;
+  touch-action: none;
+  user-select: none;
+  background-color: #14171e;
+  background-image: radial-gradient(circle, #3a3e49 1px, transparent 1.3px);
+  cursor: grab;
+}
+.stage:focus-visible {
+  outline: 0;
+}
+.stage:active {
+  cursor: grabbing;
+}
+.surface,
+.wires {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 1px;
+  width: 1px;
+  overflow: visible;
+  transform-origin: 0 0;
+}
+.surface {
+  will-change: transform;
+}
+.wires path {
+  stroke-width: 2.3;
+  fill: none;
+  stroke-linecap: round;
+  opacity: 0.86;
+}
+.wires path.hit {
+  stroke: transparent;
+  stroke-width: 15;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.wires path.faint {
+  opacity: 0.4;
+}
+.wires g.picked path:first-child,
+.wires g:hover path:first-child {
+  stroke-width: 4;
+  opacity: 1;
+}
+.block {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 1px solid #444b5a;
+  border-radius: 13px;
+  box-shadow: 0 4px 13px #04060b40;
+  background: #242935;
+  cursor: grab;
+  font-size: 14px;
+  transition: border-color 0.12s;
+}
+.block:hover {
+  border-color: #687286;
+}
+.block:active {
+  cursor: grabbing;
+}
+.block.chosen {
+  outline: 1.6px solid var(--tint);
+  outline-offset: 2px;
+  z-index: 2;
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--tint) 8%, transparent),
+    0 8px 20px #0003;
+}
+.block > header {
+  display: flex;
+  height: 46px;
+  gap: 10px;
+  align-items: center;
+  background: color-mix(in srgb, var(--tint) 9%, #212532);
+  border-bottom: 1px solid #ffffff0e;
+  padding: 0 11px 0 15px;
+  border-radius: 12px 12px 0 0;
+  color: var(--tint);
+}
+.block > header strong {
+  color: #f1f3fa;
+  font-size: 15px;
+  font-weight: 600;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.block > header button {
+  color: var(--muted);
+  padding: 4px;
+}
+.block .pin {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  transform: translate(-50%, -50%);
+  padding: 0;
+  z-index: 3;
+  border-radius: 50%;
+  cursor: crosshair;
+  font-size: 13px;
+}
+.block .pin.in {
+  left: -1px;
+}
+.block .pin.out {
+  left: calc(100% + 1px);
+}
+.pin::before {
+  content: '';
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--wire);
+  box-shadow: 0 0 0 3px #1c2029;
+  transition: transform 0.12s;
+}
+.block .pin:hover::before,
+.linking .pin:hover::before {
+  transform: scale(1.5);
+}
+.pin span {
+  pointer-events: none;
+  position: absolute;
+  color: #c7cede;
+}
+.pin.in span {
+  left: 29px;
+}
+.pin.out span {
+  right: 29px;
+}
+.pin b {
+  font-weight: 400;
+  color: #edab93;
+  margin-left: 4px;
+}
+.block .properties {
+  position: absolute;
+  left: 13px;
+  right: 13px;
+  bottom: 13px;
+  display: grid;
+  gap: 6px;
+}
+.block .prop {
+  padding: 5px 9px;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  background: #191e28;
+  height: 32px;
+  font-size: 12.5px;
+  border-radius: 6px;
+  color: #aab4c7;
+}
+.block .prop:hover {
+  background: #303746;
+}
+.block .prop b,
+.train-meta b {
+  font-weight: 500;
+  color: var(--fg);
+  flex: 1;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+}
+.block .prop b.missing {
+  color: #8cbbe4;
+}
+.block .prop .toggle {
+  margin-left: auto;
+}
+.train-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  position: absolute;
+  left: 13px;
+  right: 13px;
+  bottom: 45px;
+  gap: 8px;
+}
+.train-meta button {
+  min-width: 0;
+  font-size: 13px;
+  padding: 6px 8px;
+  background: #191e28;
+}
+.train-meta small {
+  font-size: 12px;
+  color: #aeb7ca;
+}
+.block .target {
+  position: absolute;
+  bottom: 7px;
+  left: 10px;
+  right: 10px;
+  color: var(--a);
+  font-size: 13px;
+  justify-content: flex-start;
+  gap: 9px;
+}
+.target svg {
+  margin-left: auto;
+}
+.observe {
+  margin: 44px 14px 12px;
+  padding: 19px 0;
+  background: var(--deep);
+  border-radius: 7px;
+  color: var(--sub);
+  font-size: 13px;
+  text-align: center;
+}
+.block.train.folded .pin {
+  pointer-events: none;
+  height: 5px;
+}
+.block.train.folded .pin::before {
+  width: 7px;
+  height: 5px;
+  border-radius: 1px;
+  box-shadow: none;
+}
+.folded header {
+  border-radius: 12px;
+}
+.block.compact:not(.folded) header {
+  height: 100%;
+  border-radius: 12px;
+}
+.block.compact:not(.folded) header strong {
+  font-size: 23px;
+}
+.marquee {
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid var(--a);
+  background: #76dece19;
+}
+.hud {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: #b5bfd1;
+  z-index: 3;
+}
+button.hud:hover:not(:disabled) {
+  background: var(--raised);
+}
+.tools {
+  bottom: 17px;
+  left: 17px;
+  padding: 4px;
+  font-size: 12px;
+  cursor: default;
+}
+.tools button {
+  height: 31px;
+  min-width: 31px;
+}
+.tools button.picked {
+  background: #76dece1a;
+  color: var(--a);
+}
+.tools i {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 3px;
+}
+.expand-left {
+  left: 14px;
+  top: 14px;
+}
+.expand-right {
+  right: 14px;
+  top: 14px;
+}
+.mini {
+  bottom: 17px;
+  right: 17px;
+  width: 119px;
+  height: 74px;
+  background: #1b1f2a;
+  color: #333;
+  cursor: crosshair;
+}
+.port-menu {
+  max-height: 310px;
+}
+.stage .empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border: 1px dashed var(--border);
+  padding: 14px 21px;
+}
+@container (max-width:470px) {
+  .mini {
+    display: none;
+  }
+}
+main {
+  container-type: inline-size;
+}
+
+.cluster {
+  pointer-events: none;
+  position: absolute;
+  background: #90b5de06;
+  border: 1px dashed #728cb26b;
+  border-radius: 15px;
+}
+.cluster button {
+  pointer-events: auto;
+  cursor: grab;
+  font-size: 14px;
+  color: #a8bbd2;
+  position: absolute;
+  top: 4px;
+  left: 9px;
+}
+.block.dim:not(.chosen) {
+  opacity: 0.72;
+}
+.block > header button.count {
+  border-radius: 10px;
+  color: var(--warn);
+  background: #e1a96624;
+  font-size: 12px;
+  padding: 1px 6px;
+  cursor: help;
+}
+.block.compact > header .count {
+  font-size: 20px;
+}
+
+.hint {
+  margin: 3px 0 10px;
+  font-size: 12px;
+}

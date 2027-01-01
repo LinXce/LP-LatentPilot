@@ -1,0 +1,299 @@
+import copy
+import json
+import os
+import shutil
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+try:
+    import tomli_w
+except ImportError:
+    raise unittest.SkipTest("lp-trainer[service] only") from None
+
+from lp_service.compiler import compile_branch
+from lp_service.errors import Problem
+from lp_service.inspection import check_inputs, inspect_branch
+from lp_service.native import import_native
+from lp_service.resources import Roots
+from lp_trainer import config
+from lp_trainer.components.registry import REGISTRY
+from lp_trainer.files import UserError
+from lp_trainer.validation import preflight
+from tests.fixtures import tiny_pipeline
+
+
+def blocks(flow):
+    return {n["id"]: n for n in flow["nodes"]}
+
+
+class ServiceChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.folder = p = Path(temp.name).resolve() / "画布 工作流"
+        cls.file = tiny_pipeline(p)
+        cls.raw = tomllib.loads(cls.file.read_text(encoding="utf8"))
+        for name in ("runs", "empty", "cache"):
+            (p / name).mkdir()
+        shutil.copytree(p / "data", p / "second")
+        grants = [
+            (k, p / v)
+            for k, v in [
+                ("output", "runs"),
+                ("models", "empty"),
+                ("models", "model"),
+                ("data", "data"),
+                ("data", "second"),
+                ("cache", "cache"),
+                ("imports", "."),
+            ]
+        ]
+        cls.roots = Roots(p / "home", grants)
+        cls.base = cls.roots.reference(p, ["imports"])
+
+    def test_shared_canvas_contract(self):
+        contract = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())
+        self.assertEqual((contract["api"], contract["workflow"]), (1, 1))
+        aliases = {
+            "@models_pipeline": ("models", "model"),
+            "@models_empty": ("models", "empty"),
+            "@data_synthetic": ("data", "data"),
+            "@output_runs": ("output", "runs"),
+        }
+        for case in contract["cases"]:
+            with self.subTest(case=case["id"]):
+                flow = case["flow"]
+                for n in flow["nodes"]:
+                    for field, value in n["params"].items():
+                        if isinstance(value, str) and value.startswith("@"):
+                            role, directory = aliases[value]
+                            n["params"][field] = self.roots.reference(self.folder / directory, [role])
+                if case["state"] == "failed":
+                    with self.assertRaises(Problem):
+                        self.compile(flow)
+                else:
+                    compiled = self.compile(flow)
+                    report, _ = inspect_branch(self.roots, compiled)
+                    self.assertEqual(report["state"], case["state"])
+                    self.assertEqual(report["plan"]["total_steps"], 4)
+
+    def setUp(self):
+        self.flow = import_native(self.roots, tomli_w.dumps(self.raw), self.base)
+
+    def compile(self, w=None):
+        return compile_branch(self.roots, self.flow if w is None else w, "train")
+
+    def test_eight_round_trips(self):
+        for model, method in REGISTRY.matrix:
+            for configured in (False, True):
+                with self.subTest(pair=(model, method, configured)):
+                    raw = {
+                        "schema_version": 1,
+                        "components": {"base_model": model, "adapter": method},
+                        "model": {"root": "model", "cache_dir": "cache/models"},
+                        "data": {"directory": "data"},
+                        "runtime": {"cache_dir": "cache/encode"},
+                        "output": {"parent": "runs"},
+                    }
+                    if configured:
+                        raw["training"] = dict(
+                            loss="huber",
+                            huber_delta=0.25,
+                            max_epochs=5,
+                            ema_window=0.1,
+                            precision="fp32",
+                            seed=129,
+                            schedule="linear",
+                            min_lr_ratio=0.1,
+                        )
+                        raw["data"].update(caption_format="fixed", fixed_caption="x", max_tokens=8192)
+                        raw.update(sample=dict(prompts=["red"], use_ema=True, at_end=True))
+                        raw[method] = {"rank": 0 if method == "lokr" else 4, "blocks": [0, 1]}
+                    orig = self.folder / "source.toml"
+                    orig.write_text(tomli_w.dumps(raw), encoding="utf8")
+                    expected = config.load(orig)
+                    w = import_native(self.roots, orig.read_text(encoding="utf8"), self.base)
+                    first = self.compile(w)
+                    self.assertEqual(first.cfg, expected)
+                    again = self.compile(import_native(self.roots, first.native))
+                    self.assertEqual(again.cfg, expected)
+                    self.assertEqual(again.native, first.native)
+                    self.assertNotIn("max_steps", first.native)
+                    self.assertNotIn("huber_delta", first.native if not configured else "")
+
+    def test_branch_order_and_other_targets(self):
+        c = self.compile()
+        w = self.flow
+        w["nodes"].append(dict(id="future", kind="unknown", version=9, params={}))
+        w["nodes"].append(dict(id="other", kind="train", version=1, params={}))
+        w["edges"].append(dict(source="future", target="other", port="a", out="b"))
+        w["nodes"][0].update(x=910, label="moved")
+        self.assertEqual(c.key, self.compile().key)
+        with self.assertRaises(Problem):
+            compile_branch(self.roots, w, "other")
+        for field, bad in [("source", "gone"), ("port", "not_port"), ("out", "bogus")]:
+            invalid = copy.deepcopy(w)
+            invalid["edges"][0][field] = bad
+            with self.assertRaises(Problem):
+                self.compile(invalid)
+        for link in (w["edges"][0], dict(source="train", target="model", port="base", out="base")):
+            with self.assertRaises(Problem):
+                self.compile({**w, "edges": [*w["edges"], link]})
+        with self.assertRaises(Problem):
+            self.compile({**w, "format": 2})
+        with self.assertRaises(Problem):
+            self.compile({**w, "edges": []})
+
+    def test_ordered_subsets_inherit_without_overwriting(self):
+        raw = copy.deepcopy(self.raw)
+        raw["data"] = dict(
+            resolution=64, repeats=2, subsets=[{"directory": "second"}, {"directory": "data", "repeats": 1}]
+        )
+        flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        comp = self.compile(flow)
+        self.assertEqual(comp.cfg, self.compile(import_native(self.roots, comp.native)).cfg)
+        info, _ = inspect_branch(self.roots, comp)
+        self.assertEqual(info["dataset"]["examples_per_subset"], [6, 3])
+        flow["edges"].reverse()
+        info, _ = inspect_branch(self.roots, self.compile(flow))
+        self.assertEqual(info["dataset"]["examples_per_subset"], [3, 6])
+        by_id = blocks(flow)
+        by_id["set0"]["params"]["data.directory"] = by_id["set1"]["params"]["data.directory"]
+        with self.assertRaisesRegex(Problem, "重复"):
+            self.compile(flow)
+
+    def test_preserve_long_text_and_reject_conflicts(self):
+        n = blocks(self.flow)
+        for count in (0, 4097, 8192):
+            n["dataset"]["params"]["data.max_tokens"] = count
+            self.assertEqual(self.compile().cfg["data"]["max_tokens"], count)
+        for key, v in [
+            ("training.max_epochs", 5),
+            ("training.huber_delta", 4),
+            ("training.max_steps", 0),
+            ("training.max_steps", True),
+            ("output.directory", "x"),
+            ("training.unknown", 4),
+        ]:
+            w = copy.deepcopy(self.flow)
+            blocks(w)["train"]["params"][key] = v
+            with self.assertRaises(Problem) as caught:
+                self.compile(w)
+            self.assertEqual(caught.exception.info["node"], "train")
+        for key in ("fixed", "layout_json"):
+            n["set0"]["params"].update({"data.caption_format": key, "data.flip": True})
+            with self.assertRaises(Problem):
+                self.compile()
+
+    def test_no_fallback_for_bad_inputs_and_no_resume_downgrade(self):
+        for path in ("", "not-a-binding", self.base + "/../model", self.base):
+            blocks(self.flow)["model"]["params"]["model.root"] = path
+            with self.assertRaises(Problem):
+                self.compile()
+        for body in ("[resume]\nstate='missing'", "[extra]\nhello=1"):
+            with self.assertRaises(ValueError):
+                import_native(self.roots, tomli_w.dumps(self.raw) + "\n" + body, self.base)
+
+    def test_missing_model_never_downloads_or_creates_run(self):
+        n = blocks(self.flow)["model"]
+        n["params"]["model.root"] = self.roots.reference(self.folder / "empty", ["models"])
+        with (
+            patch.dict(os.environ, HF_HUB_OFFLINE="0", TRANSFORMERS_OFFLINE="0"),
+            patch("lp_trainer.models.discovery.download", side_effect=AssertionError("network")),
+        ):
+            for offline, cap, expected in [
+                (True, 0, "blocked"),
+                (False, 0.5, "blocked"),
+                (False, 0, "download"),
+            ]:
+                n["params"].update({"model.offline": offline, "model.max_download_gib": cap})
+                result, _ = inspect_branch(self.roots, self.compile())
+                self.assertEqual(result["state"], expected)
+                self.assertTrue(result["models"]["missing"])
+                self.assertGreater(result["models"]["download_bytes"], 2**30)
+        self.assertFalse(list((self.folder / "runs").iterdir()))
+        self.assertFalse(list((self.folder / "home/cache").iterdir()))
+
+    def test_real_check_pins_content_and_has_no_side_effects(self):
+        c = self.compile()
+        with patch("lp_trainer.models.discovery.download", side_effect=AssertionError("network")):
+            info, identity = inspect_branch(self.roots, c)
+        self.assertEqual(info["plan"]["steps_per_epoch"], 2)
+        self.assertEqual(info["plan"]["total_steps"], 4)
+        self.assertEqual(info["models"]["download_bytes"], 0)
+        self.assertEqual(info["sources"]["lora.rank"], "adapter")
+        parsed = preflight(c.cfg, verify_files=True)
+        check_inputs(identity, parsed)
+        with self.assertRaises(UserError):
+            check_inputs({**identity, "hashes": dict.fromkeys(identity["hashes"], "different")}, parsed)
+        parsed.samples[0]["prompt"] = "x"
+        with self.assertRaises(UserError):
+            check_inputs(identity, parsed)
+        self.assertFalse(list((self.folder / "runs").iterdir()))
+
+    def test_inherited_subset_reset_and_location(self):
+        data = copy.deepcopy(self.raw)
+        data["data"].pop("directory")
+        data["data"].update(repeats=6, subsets=[{"directory": "data"}, {"directory": "second"}])
+        flow = import_native(self.roots, tomli_w.dumps(data), self.base)
+        self.assertEqual(self.compile(flow).raw["data"]["subsets"][1].keys(), {"directory"})
+        p = blocks(flow)["set1"]["params"]
+        del p["data.repeats"]
+        compiled = self.compile(flow)
+        self.assertEqual(compiled.cfg["data"]["subsets"][1]["repeats"], 1)
+        self.assertEqual(compiled.cfg["data"]["repeats"], 6)
+        p.update({"data.caption_format": "layout_json", "data.flip": True})
+        with self.assertRaises(Problem) as err:
+            self.compile(flow)
+        self.assertEqual(err.exception.info["node"], "set1")
+        self.assertEqual(err.exception.info["field"], "data.flip")
+
+    def test_negative_condition_depends_on_template_and_guidance(self):
+        raw = copy.deepcopy(self.raw)
+        raw.update(sample=dict(prompts=["blue"], guidance=3, skip_layer=-1))
+        flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        with self.assertRaisesRegex(Problem, "negative_prompt") as err:
+            inspect_branch(self.roots, self.compile(flow))
+        self.assertEqual(err.exception.info["node"], "sample")
+        blocks(flow)["sample"]["params"]["sample.guidance"] = 1.0
+        result, _ = inspect_branch(self.roots, self.compile(flow))
+        self.assertEqual(result["state"], "ready")
+
+    def test_connected_empty_start_is_always_blocked(self):
+        for kind in ("state", "weights"):
+            flow = copy.deepcopy(self.flow)
+            flow["nodes"].append(dict(kind=kind, id=kind, version=1, params={}))
+            flow["edges"].append(dict(target="train", port="initial", source=kind, out=kind))
+            with self.assertRaises(Problem) as error:
+                self.compile(flow)
+            self.assertEqual(error.exception.info["node"], kind)
+            self.assertEqual(error.exception.info["field"], "resume." + kind)
+
+    def test_branch_isolation_with_separate_bad_target(self):
+        w = self.flow
+        w["nodes"].append(dict(id="b", kind="train", version=1, params={"training.max_steps": 0}))
+        # Both see the same inputs but only b has an invalid explicit parameter.
+        w["edges"].extend([{**e, "target": "b"} for e in w["edges"] if e["target"] == "train"])
+        self.assertEqual(self.compile(w).cfg["training"]["max_steps"], 4)
+        with self.assertRaises(Problem) as error:
+            compile_branch(self.roots, w, "b")
+        self.assertEqual(error.exception.info["node"], "b")
+
+    def test_missing_registered_roots_stay_missing_on_restart(self):
+        home = self.folder / "missing-default"
+        roots = Roots(home)
+        refs = {r["role"]: r["ref"] for r in roots.describe()}
+        for role in ("cache", "output"):
+            (home / role).rmdir()
+        again = Roots(home)
+        self.assertFalse(any(r["available"] for r in again.describe()))
+        for role in ("cache", "output"):
+            self.assertFalse((home / role).exists())
+            with self.assertRaises(Problem):
+                again.resolve(refs[role], (role,), must_exist=False)
+        with self.assertRaises(Problem):
+            again.default_cache("encoding")

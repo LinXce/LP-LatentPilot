@@ -1,0 +1,16 @@
+import { chromium } from 'playwright-core'
+import { existsSync } from 'node:fs'
+export async function browser() {
+  const path = [
+    process.env.CHROME_PATH,
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    '/usr/bin/chromium',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ].find((p) => p && existsSync(p))
+  return chromium.launch({
+    executablePath: path,
+    headless: true,
+    args: ['--disable-background-timer-throttling'],
+  })
+}

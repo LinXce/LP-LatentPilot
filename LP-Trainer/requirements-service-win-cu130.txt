@@ -1,0 +1,10 @@
+# Optional LP-Canvas service. Install after the core training requirements.
+annotated-types==0.8.0
+fastapi==0.168.4
+opentelemetry-api==1.46.2
+pydantic==2.14.4
+pydantic-core==2.50.5
+starlette==1.11.2
+tomli-w==1.2.0
+typing-inspection==0.4.5
+uvicorn==0.58.0

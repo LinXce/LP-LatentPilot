@@ -1,0 +1,332 @@
+"""The same options drive TOML parsing, validation, schema and the run snapshot."""
+
+import math
+import os
+import tomllib
+from dataclasses import asdict, replace
+from pathlib import Path
+
+from . import __version__
+from .components import registry
+from .components.base import Field
+from .components.selection import Selection
+from .files import UserError, plain_path, validate_name
+
+COMMON_FIELDS = {
+    "schema_version": Field(1, "配置格式版本", (1,), required=True),
+    "model.root": Field("", "本地模型管线、ComfyUI 模型根目录或待补齐的目录", path=True),
+    "model.search_dirs": Field([], "额外的本地模型搜索目录，按顺序匹配"),
+    "model.cache_dir": Field("", "引擎下载缓存目录，不修改原模型目录", path=True),
+    "model.offline": Field(False, "严格离线，禁止自动补齐缺失文件"),
+    "model.max_download_gib": Field(0.0, "允许自动补齐的缺件总大小上限，0 不限制", (), 0, 1024),
+    "data.directory": Field("", "同名图像与 UTF-8 字幕目录，也可改用 subsets", path=True),
+    "data.subsets": Field([], "多个数据子集，各自配置目录、字幕、重复数和损失权重"),
+    "data.caption_format": Field("text", "文本、标签、布局或固定提示",
+                                 ("text", "tags", "layout_json", "fixed")),
+    "data.fixed_caption": Field("", "fixed 模式共用的非空提示词，不需要字幕文件"),
+    "data.caption_extension": Field(".txt", "与图片同名的字幕扩展名", (".txt", ".caption", ".json")),
+    "data.tag_csv": Field("", "将标签转布局或分类排序时使用的本地 CSV，已有布局 JSON 可省略", path=True),
+    "data.prefix": Field("", "文本或标签前缀，包含分隔符"),
+    "data.suffix": Field("", "文本或标签后缀，包含分隔符"),
+    "data.recursive": Field(False, "递归扫描子目录，忽略链接和目录联接"),
+    "data.repeats": Field(1, "每轮内每个样本出现次数", (), 1, 1000),
+    "data.weight": Field(1.0, "该数据集的损失倍率", (), 0.0001, 100),
+    "data.flip": Field(False, "同时训练水平翻转版本，含方向或文字的图片慎用"),
+    "data.alpha_mask": Field(False, "使用图像透明度作为损失区域权重"),
+    "data.caption_dropout": Field(0.0, "训练时随机使用空提示的概率", (), 0, 1),
+    "data.resolution": Field(1024, "目标面积的平方根", (), 64, 2048),
+    "data.buckets": Field(True, "按宽高比选择分桶，关闭时取正方形中心裁切"),
+    "data.max_tokens": Field(0, "含聊天模板的 token 上限，0 不限制。设置正整数后超限报错，不截断", minimum=0),
+    "training.precision": Field("bf16", "模型计算精度，CPU 测试可用 fp32", ("bf16", "fp32")),
+    "training.optimizer": Field("adamw", "优化器，Lion 仅保留一组动量", ("adamw", "lion")),
+    "training.schedule": Field("constant", "学习率曲线", ("constant", "linear", "cosine")),
+    "training.warmup_steps": Field(0, "线性预热更新次数", (), 0, 100000000),
+    "training.min_lr_ratio": Field(0.0, "线性或余弦衰减的最低学习率比例", (), 0, 1),
+    "training.ema_window": Field(0.0, "EMA 平均窗口占总更新次数的比例，0 关闭", (), 0, 1),
+    "training.ema_device": Field("cpu", "EMA 保存位置", ("cpu", "device")),
+    "training.learning_rate": Field(0.0001, "每次更新的学习率", (), 1e-12, 1.0),
+    "training.weight_decay": Field(0.01, "解耦权重衰减", (), 0, 1),
+    "training.max_grad_norm": Field(1.0, "梯度范数上限，0 表示不裁剪", (), 0, 1000),
+    "training.batch_size": Field(1, "每个分桶的微批大小，尾批保留", (), 1, 64),
+    "training.gradient_accumulation_steps": Field(1, "每次更新的微批数，轮末可不足", (), 1, 65536),
+    "training.gradient_checkpointing": Field(True, "反向时重算模型模块以节省显存"),
+    "training.max_steps": Field(100, "包含续训已完成步数的全程更新目标", (), 1, 100000000),
+    "training.max_epochs": Field(0, "按完整轮次训练，正数时请省略 max_steps", (), 0, 1000000),
+    "training.save_every": Field(10, "按更新次数保存完整状态与微调权重，0 关闭间隔保存", (), 0, 100000000),
+    "training.save_every_epochs": Field(0, "按完整轮次保存，0 关闭此项", (), 0, 1000000),
+    "training.seed": Field(42, "固定初始化、噪声与每轮样本顺序", (), 0, 2**32 - 1),
+    "runtime.device": Field("cuda", "单设备执行", ("cuda", "cpu")),
+    "runtime.cache_dir": Field("", "可选跨任务编码缓存，只复用校验通过的相同内容", path=True),
+    "runtime.ram_cache_mib": Field(256, "训练时复用最近读取的图文张量，按主存 MiB 计。0 关闭", minimum=0),
+    "sample.prompts": Field([], "采样正向提示列表，空列表关闭采样"),
+    "sample.negative_prompt": Field("", "CFG 的负向提示"),
+    "sample.seed": Field(42, "各次采样沿用同一组独立种子", (), 0, 2**32 - 1),
+    "sample.width": Field(1024, "采样宽度", (), 64, 2048),
+    "sample.height": Field(1024, "采样高度", (), 64, 2048),
+    "sample.every_steps": Field(0, "每隔多少次优化器更新出图，0 关闭", (), 0, 100000000),
+    "sample.every_epochs": Field(0, "每隔多少个完整轮次出图，0 关闭", (), 0, 1000000),
+    "sample.use_ema": Field(False, "使用移动平均权重采样，首次更新前使用初始权重"),
+    "sample.at_start": Field(False, "训练前使用初始或恢复权重出图"),
+    "sample.at_end": Field(True, "训练正常完成时出图，与间隔触发去重"),
+    "resume.state": Field("", "完整保存点目录，接续全局步与优化器状态", path=True),
+    "resume.weights": Field("", "仅用兼容的微调权重初始化新任务", path=True),
+    "output.directory": Field("", "显式指定尚未创建的独占目录", path=True),
+    "output.parent": Field("", "自动分配名称、日期与序号的输出根目录", path=True),
+    "output.name": Field("lora", "导出文件名，不含目录或扩展名"),
+}
+
+
+def fields_for(selection: Selection) -> dict[str, Field]:
+    models = registry.REGISTRY.models
+    component = selection.model
+    fields = selection.fields(COMMON_FIELDS)
+    fields["output.name"] = replace(fields["output.name"], default=selection.adapter.id)
+    for key in ("data.resolution", "sample.width", "sample.height"):
+        field = fields[key]
+        fields[key] = replace(field, multiple_of=component.stride,
+                              detail=f"{field.detail}，必须为 {component.stride} 的倍数")
+    fields["components.base_model"] = Field(component.id, "训练使用的底模组件", tuple(models))
+    fields["components.adapter"] = Field(selection.adapter.id, "训练使用的微调算法",
+                                         tuple(item.adapter for item in component.support))
+    fields["architecture"] = Field(component.architecture, "旧版架构选择，已由底模组件确定",
+                                   tuple(dict.fromkeys(m.architecture for m in models.values())))
+    fields["variant"] = Field(component.variant, "旧版变体选择，已由底模组件确定",
+                              tuple(m.variant for m in models.values()
+                                    if m.architecture == component.architecture))
+    return fields
+
+
+SUBSET_FIELDS = {"directory", "caption_format", "fixed_caption", "caption_extension",
+                 "prefix", "suffix", "recursive", "repeats", "weight", "flip", "alpha_mask"}
+
+
+class SubsetError(UserError):
+    def __init__(self, index, field, message):
+        super().__init__(message)
+        self.index = index
+        self.field = "data." + field
+
+
+def _validate_data(data, base, fields):
+    if bool(data["directory"]) == bool(data["subsets"]):
+        raise UserError("data.directory 与 data.subsets 需要且只能指定一个")
+    dirs = []
+    uses_tags = False
+    for index, raw in enumerate(data["subsets"] or [data]):
+        if raw is not data:
+            if not isinstance(raw, dict) or not raw.get("directory") or raw.keys() - SUBSET_FIELDS:
+                raise UserError(f"data.subsets 子集需要 directory，允许字段 {sorted(SUBSET_FIELDS)}")
+            for k, v in raw.items():
+                raw[k] = parse_value(f"data.subsets.{k}", fields["data." + k], v)
+            if (not raw["directory"].strip() or "\0" in raw["directory"]
+                    or (Path(raw["directory"]).drive and not Path(raw["directory"]).is_absolute())):
+                raise UserError("data.subsets.directory 路径无效")
+            raw["directory"] = str((base / raw["directory"]).resolve())
+        subset = {**data, **raw}
+        folder = Path(subset["directory"])
+        if not folder.is_dir() or str(folder) in dirs:
+            raise UserError(f"数据集目录不存在或重复 {folder}")
+        dirs.append(str(folder))
+        if any("\0" in subset[key] for key in ("fixed_caption", "prefix", "suffix")):
+            raise UserError("字幕输入含非法字符")
+        if (subset["caption_format"] == "fixed") != bool(subset["fixed_caption"].strip()):
+            raise SubsetError(index, "fixed_caption", "fixed 模式须指定非空 fixed_caption，其他模式请移除此项")
+        if subset["caption_format"] in ("tags", "layout_json"):
+            uses_tags = True
+        if subset["caption_format"] == "layout_json":
+            if subset["prefix"] or subset["suffix"] or subset["flip"]:
+                field = next(k for k in ("prefix", "suffix", "flip") if subset[k])
+                raise SubsetError(index, field, "布局字幕含空间信息，不支持前后缀和水平翻转")
+    if data["tag_csv"] and (not uses_tags or not Path(data["tag_csv"]).is_file()):
+        raise UserError("标签分类表必须是 layout_json 或 tags 使用的本地 CSV 文件")
+    return dirs
+
+
+def _validate_sample(sample):
+    if any(not isinstance(p, str) or not p.strip() or "\0" in p for p in sample["prompts"]):
+        raise UserError("sample.prompts 需要非空字符串列表")
+    if "\0" in sample["negative_prompt"]:
+        raise UserError("sample.negative_prompt 含非法字符")
+    triggers = sample["every_steps"] or sample["every_epochs"] or sample["at_start"]
+    if triggers and not sample["prompts"]:
+        raise UserError("设置了出图时间但未指定 sample.prompts")
+    if sample["prompts"] and not (triggers or sample["at_end"]):
+        raise UserError("请指定至少一种采样时机")
+
+
+def _validate_training(config, items):
+    train = config["training"]
+    if train["max_epochs"] and "training.max_steps" in items:
+        raise UserError("training.max_epochs 与显式 max_steps 只能选择一个")
+    if train["schedule"] == "constant" and train["min_lr_ratio"]:
+        raise UserError("恒定学习率不使用 min_lr_ratio")
+    if config["sample"]["use_ema"] and not train["ema_window"]:
+        raise UserError("sample.use_ema 需要启用 training.ema_window")
+
+
+def schema(base_model=None, adapter=None) -> dict:
+    selected = registry.REGISTRY.resolve({}, base_model=base_model, adapter=adapter)
+    fields = fields_for(selected)
+    return {"engine_id": "lp_trainer", "engine_version": __version__, "schema_version": 1,
+            **selected.ids, "components": registry.REGISTRY.catalog(),
+            "compatibility": selected.support.describe(selected.model.id),
+            "legacy_selectors": ["architecture", "variant"],
+            "fields": {k: {**asdict(f), "type": type(f.default).__name__}
+                       for k, f in fields.items()},
+            "exclusive": [["resume.state", "resume.weights"], ["output.directory", "output.parent"]],
+            "requires": {"data.caption_format=fixed": ["data.fixed_caption"]},
+            "one_of": [["data.directory", "data.subsets"]],
+            "subset_fields": sorted(SUBSET_FIELDS)}
+
+
+def parse_value(key, field, value):
+    typ = type(field.default)
+    if typ is float and type(value) is int:
+        value = float(value)
+    if type(value) is not typ or (typ is float and not math.isfinite(value)):
+        raise UserError(f"{key} 需要有效的 {typ.__name__} 值")
+    if field.choices and value not in field.choices:
+        raise UserError(f"{key} 仅支持 {field.choices}")
+    if field.minimum is not None and value < field.minimum:
+        raise UserError(f"{key} 不能小于 {field.minimum}")
+    if field.maximum is not None and value > field.maximum:
+        raise UserError(f"{key} 不能大于 {field.maximum}")
+    if field.multiple_of is not None and value % field.multiple_of:
+        raise UserError(f"{key} 必须是 {field.multiple_of} 的倍数")
+    return value
+
+
+def load(path: Path, *, models_only=False, data_only=False, base_model=None, adapter=None) -> dict:
+    path = path.resolve(strict=True)
+    raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    return parse(raw, path.parent, models_only=models_only, data_only=data_only,
+                 base_model=base_model, adapter=adapter)
+
+
+def parse(raw, base, *, models_only=False, data_only=False, base_model=None, adapter=None) -> dict:
+    """Resolve a native document already parsed in memory, using an explicit base."""
+    from copy import deepcopy
+
+    if not isinstance(base, Path) or not base.is_absolute():
+        raise UserError("配置基准位置必须为绝对目录")
+    raw = deepcopy(raw)
+    selected = registry.REGISTRY.resolve(raw, base_model=base_model, adapter=adapter, base=base)
+    fields = fields_for(selected)
+    items = {}
+    groups = {k.split(".")[0] for k in fields if "." in k}
+    for k, v in raw.items():
+        if k in groups and isinstance(v, dict):
+            items.update((f"{k}.{sub}", value) for sub, value in v.items())
+        elif k in fields and "." not in k:
+            items[k] = v
+        else:
+            raise UserError(f"不支持的配置项 {k}")
+    unknown = items.keys() - fields.keys()
+    if unknown:
+        raise UserError("不支持的配置项 " + ", ".join(sorted(unknown)))
+
+    if models_only:
+        # Planning and model installation should work before a dataset is ready.
+        items = {k: v for k, v in items.items()
+                 if k.startswith(("model.", "components.")) or "." not in k}
+    elif data_only:
+        items = {k: v for k, v in items.items()
+                 if k.startswith(("components.", "data.", "training.")) or "." not in k}
+    config = {}
+    for key, field in fields.items():
+        if field.required and key not in items:
+            raise UserError(f"缺少 {key}")
+        value = parse_value(key, field, items.get(key, field.default))
+        if isinstance(value, list):
+            value = value.copy()
+        if field.path and key in items:
+            if not value.strip() or "\0" in value:
+                raise UserError(f"{key} 路径为空或无效")
+            dest = Path(value)
+            if dest.drive and not dest.is_absolute():
+                raise UserError(f"{key} 不能使用驱动器相对路径")
+            dest = base / dest
+            if key.startswith("output.") or key in ("model.cache_dir", "runtime.cache_dir"):
+                value = str(plain_path(dest))
+            elif key == "model.root":
+                value = str(dest.resolve())
+            else:
+                if not dest.exists():
+                    raise UserError(f"{key} 不存在 {dest}")
+                value = str(dest.resolve(strict=True))
+        if key == "model.search_dirs":
+            dirs = []
+            for item in value:
+                if (not isinstance(item, str) or not item.strip() or "\0" in item
+                        or (Path(item).drive and not Path(item).is_absolute())):
+                    raise UserError("model.search_dirs 需要非空目录名")
+                dest = base / item
+                if not dest.is_dir():
+                    raise UserError(f"model.search_dirs 中的目录不存在 {dest}")
+                dirs.append(str(dest.resolve()))
+            value = list(dict.fromkeys(dirs))
+        if "." in key:
+            group, name = key.split(".")
+            config.setdefault(group, {})[name] = value
+        else:
+            config[key] = value
+
+    data, out, resume = config["data"], config["output"], config["resume"]
+    if data_only:
+        _validate_data(data, base, fields)
+        _validate_training(config, items)
+        return config
+    validate_name(out["name"], "output.name")
+    model = config["model"]
+    if not model["root"]:
+        model["root"] = str((base / "models").resolve())
+    if model["root"] and Path(model["root"]).exists() and not Path(model["root"]).is_dir():
+        raise UserError("model.root 必须是目录")
+    for folder in (model["cache_dir"], config["runtime"]["cache_dir"]):
+        if not folder:
+            continue
+        cache = Path(folder)
+        if cache.exists() and not cache.is_dir():
+            raise UserError(f"缓存路径必须为目录 {cache}")
+        for ancestor in (cache, *cache.parents):
+            if (ancestor / "resolved.json").is_file() and (ancestor / "inputs.json").is_file():
+                raise UserError(f"共享缓存不能指向历史任务目录 {ancestor}")
+    if models_only:
+        return config
+    directories = _validate_data(data, base, fields)
+    _validate_sample(config["sample"])
+    _validate_training(config, items)
+    selected.validate_choices(config)
+    selected.model.validate_config(config, set(items))
+    selected.adapter.validate_options(config[selected.adapter.id], set(items))
+    if resume["state"] and resume["weights"]:
+        raise UserError("resume.state 和 resume.weights 只能选择一种")
+    if out["directory"] and out["parent"]:
+        raise UserError("output.directory 和 output.parent 不能同时指定")
+    if not (out["directory"] or out["parent"]):
+        out["parent"] = str(plain_path(base / "runs"))
+    target = Path(out["directory"] or out["parent"])
+    protected = directories.copy()
+    protected.extend(v for k, v in model.items() if fields["model." + k].path and v)
+    protected.extend(v for v in resume.values() if v)
+    for ck in (config["runtime"]["cache_dir"], model["cache_dir"]):
+        if not ck:
+            continue
+        cache = Path(ck)
+        if any(cache.is_relative_to(Path(d)) for d in directories):
+            raise UserError(f"缓存目录无效或位于数据集内 {cache}")
+        if out["directory"] and cache.is_relative_to(target):
+            raise UserError(f"缓存目录不能位于独占输出目录内 {cache}")
+    for source in protected:
+        src = Path(source)
+        if target.is_relative_to(src.parent if src.is_file() else src):
+            raise UserError(f"输出不得位于输入目录内 {target}")
+    for ancestor in (target, *target.parents):
+        if (ancestor / "resolved.json").is_file() and (ancestor / "inputs.json").is_file():
+            # The dedicated staged entry points intentionally reopen their own
+            # explicit output, but cannot create a child run in a historical run.
+            if ancestor != target or not out["directory"]:
+                raise UserError(f"输出目录位于历史任务内 {ancestor}")
+    if out["directory"] and os.path.lexists(target) and not target.is_dir():
+        raise UserError(f"输出目录无效 {target}")
+    return config

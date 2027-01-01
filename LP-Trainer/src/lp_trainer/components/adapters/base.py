@@ -1,0 +1,61 @@
+"""Contracts shared by low-rank and future projection-based fine-tuning methods."""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from ..base import BaseModel, Field
+
+type Layout = dict[str, tuple[int, int]]
+
+
+class BoundAdapter(Protocol):
+    """A single run's named parameters and weight format, including EMA exports."""
+
+    params: dict
+    layer_count: int
+    preserve_rng: bool
+
+    def initialize(self, path: Path) -> None: ...
+    def export(self, step: int, final: bool, ema: dict | None) -> Path: ...
+
+
+@dataclass(frozen=True)
+class Adapter(ABC):
+    id: str
+    label: str
+    revision: int = 1
+
+    def describe(self) -> dict:
+        return {"id": self.id, "label": self.label, "revision": self.revision}
+
+    @abstractmethod
+    def fields(self) -> dict[str, Field]:
+        """Fields relative to the adapter's own configuration table."""
+
+    def validate_options(self, options: dict, explicit: set[str]) -> None:
+        """Validate interactions among method-specific options before resolving models."""
+        return None
+
+    @abstractmethod
+    def check_source(self, path: Path, model: BaseModel) -> None:
+        """Reject incompatible initialization weights before any asset acquisition."""
+
+    @abstractmethod
+    def check_layout(self, options: dict, layout: Layout, weights: Path | None) -> None:
+        """Check target sizes and optional initialization weights without importing torch."""
+
+    def parameter_count(self, options: dict, layout: Layout) -> int | None:
+        """Exact scalar count when the adapter can derive it without loading torch."""
+        return None
+
+    def projection_export(self, options: dict, layout: Layout):
+        """Optional native name and shape mapping for offline recovery."""
+        from ...files import UserError
+
+        raise UserError(f"{self.label} 不支持脱离底模重新导出")
+
+    @abstractmethod
+    def bind(self, run, backbone, layout: Layout, device) -> BoundAdapter:
+        """Inject into a fresh backbone and expose only this method's trainable parameters."""

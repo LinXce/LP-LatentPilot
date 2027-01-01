@@ -1,0 +1,12 @@
+# 仅供 plan 和 fetch。在没有训练集时也能查看本地文件与缺件。
+schema_version = 1
+
+[components]
+base_model = "moss_image_sft"
+adapter = "lora"
+
+[model]
+root = "D:/ComfyUI/models"
+cache_dir = "D:/LP-Demo/cache/models"
+offline = false
+# max_download_gib = 1.0

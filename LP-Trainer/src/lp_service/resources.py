@@ -1,0 +1,163 @@
+"""Explicit local roots. Workflow files cannot grant filesystem permissions."""
+
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+from lp_trainer.files import fingerprint, plain_path, read_json, write_json
+
+from .errors import Problem, require
+
+ROLES = ("models", "data", "output", "cache", "imports", "restore")
+LABELS = dict(zip(ROLES, ("模型", "数据集", "训练输出", "缓存", "配置文件", "恢复来源"), strict=True))
+
+
+def path_role(key):
+    if key in ("model.cache_dir", "runtime.cache_dir"):
+        return ("cache",)
+    return {"data": ("data",), "model": ("models",), "output": ("output",), "resume": ("restore", "output")}[
+        key.split(".")[0]
+    ]
+
+
+def safe_root(raw):
+    root = Path(raw)
+    require(
+        str(raw).strip() and root.is_absolute() and root.is_dir() and root != Path(root.anchor),
+        f"请选择存在的绝对目录，不能直接使用磁盘根目录 {raw}",
+        code="root",
+    )
+    return plain_path(root)
+
+
+class Roots:
+    def __init__(self, home: Path, supplied=(), *, picker=False, existing=False):
+        self.home = plain_path(home)
+        if not existing:
+            self.home.mkdir(parents=True, exist_ok=True)
+        self.path = self.home / "resources.json"
+        self.lock = threading.RLock()
+        self.allow_picker = picker
+        self.picking = threading.Lock()
+        self.items = read_json(plain_path(self.path)) if self.path.is_file() else {}
+        if existing:
+            require(self.path.is_file(), "资源登记信息已丢失")
+            return
+        for key in ("output", "cache"):
+            base = plain_path(self.home / key)
+            if not any(v["role"] == key and Path(v["path"]) == base for v in self.items.values()):
+                base.mkdir(exist_ok=True)
+                self.add(key, base)
+        for role, raw in supplied:
+            self.add(role, raw)
+
+    def add(self, role, raw):
+        require(role in ROLES, "不支持的目录类型")
+        folder = safe_root(raw)
+        rid = role + "_" + fingerprint(os.path.normcase(str(folder)))[:16]
+        with self.lock:
+            if rid not in self.items:
+                entry = {"id": rid, "role": role, "name": folder.name, "path": str(folder)}
+                items = {**self.items, rid: entry}
+                write_json(self.path, items)
+                self.items = items
+        return "@" + rid
+
+    def describe(self):
+        result = []
+        for item in self.items.values():
+            try:
+                safe_root(item["path"])
+                available = True
+            except (OSError, ValueError):
+                available = False
+            result.append({**item, "ref": "@" + item["id"], "available": available})
+        return result
+
+    def default_cache(self, kind):
+        base = self.home / "cache"
+        ref = self.reference(base, ("cache",))
+        return self.resolve(ref + "/" + kind, ("cache",), must_exist=False)
+
+    def resolve(self, value, roles, *, must_exist=True):
+        require(
+            isinstance(value, str) and value.startswith("@") and "\\" not in value and "\0" not in value,
+            "请先绑定本机资源",
+            code="resource",
+        )
+        rid, _, relative = value[1:].partition("/")
+        entry = self.items.get(rid)
+        require(entry and entry["role"] in roles, "资源未绑定或类型不匹配，请重新选择", code="resource")
+        base = safe_root(entry["path"])
+        if relative:
+            require(
+                not Path(relative).anchor
+                and ":" not in relative
+                and all(
+                    s not in (".", "..", "") and s == s.strip() and not s.endswith(".")
+                    for s in relative.split("/")
+                ),
+                "资源相对路径无效",
+                code="path",
+            )
+        file = plain_path(base / relative)
+        require(file.resolve().is_relative_to(base.resolve()), "资源目录越界", code="path")
+        if must_exist:
+            require(file.exists(), f"已绑定的文件或目录丢失 {file.name}", code="missing")
+        return file
+
+    def reference(self, file, roles, *, exists=True):
+        require(
+            isinstance(file, (str, Path)) and str(file).strip() and Path(file).is_absolute(),
+            "请提供已授权根目录中的绝对路径",
+        )
+        path = Path(os.path.abspath(file))
+        candidates = sorted(
+            (x for x in self.items.values() if x["role"] in roles), key=lambda x: len(x["path"]), reverse=True
+        )
+        for entry in candidates:
+            base = Path(entry["path"])
+            if path.is_relative_to(base):
+                ref = "@" + entry["id"] + ("/" + path.relative_to(base).as_posix() if path != base else "")
+                self.resolve(ref, roles, must_exist=exists)
+                return ref
+        names = "、".join(LABELS[k] for k in roles)
+        raise Problem(f"请先在本机绑定{names}目录，未授权的位置 {path}", code="unbound")
+
+    def browse(self, ref, offset):
+        path = self.resolve(ref, ROLES)
+        require(path.is_dir(), "只能浏览目录")
+        role = self.items[ref[1:].partition("/")[0]]["role"]
+        rows = []
+        for child in path.iterdir():
+            if child.name.startswith(".") or child.is_symlink() or child.is_junction():
+                continue
+            folder = child.is_dir()
+            if not folder and child.suffix.lower() not in (".safetensors", ".toml", ".csv", ".json", ".txt"):
+                continue
+            rows.append(dict(name=child.name, ref=ref + "/" + child.name, folder=folder, role=role))
+        rows.sort(key=lambda row: (not row["folder"], row["name"].casefold()))
+        return dict(entries=rows[offset : offset + 200], total=len(rows))
+
+    def pick(self, role):
+        require(
+            self.allow_picker and role in ROLES, "本机选目录功能未启用，请使用启动参数指定目录", status=403
+        )
+        require(self.picking.acquire(False), "已有目录选择器打开", status=409)
+        try:
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", "-X", "utf8", "-m", "lp_service.picker", role],
+                capture_output=True,
+                timeout=180,
+                encoding="utf8",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            require(not result.returncode, "无法打开系统目录选择器，请用启动参数绑定目录")
+            folder = result.stdout.strip()
+            return {"ref": self.add(role, folder) if folder else None}
+        except subprocess.TimeoutExpired as exc:
+            raise Problem("目录选择已超时") from exc
+        finally:
+            self.picking.release()

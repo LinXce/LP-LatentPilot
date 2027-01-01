@@ -1,0 +1,264 @@
+import copy
+import io
+import json
+import tempfile
+import time
+import unittest
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+
+try:
+    from lp_service.checks import Checks
+except ImportError:
+    raise unittest.SkipTest("lp-trainer[service] only") from None
+
+from lp_service.errors import Problem
+from lp_service.events import collect
+from lp_service.native import import_native
+from lp_service.resources import Roots
+from lp_service.scheduler import Scheduler
+from lp_service.store import Store
+from lp_service.submission import allocate, submit, verify_config
+from tests.fixtures import tiny_pipeline
+
+
+class QueueTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.p = p = Path(temp.name).resolve()
+        cls.native = tiny_pipeline(p).read_text(encoding="utf8")
+        (p / "runs").mkdir()
+
+    def setUp(self):
+        p = self.p
+        self.home = p / uuid.uuid4().hex
+        self.roots = Roots(
+            self.home, [("data", p / "data"), ("output", p / "runs"), ("imports", p), ("models", p / "model")]
+        )
+        self.store = Store(self.home)
+        self.inspector = Checks(self.roots)
+        self.addCleanup(self.inspector.close)
+        flow = import_native(self.roots, self.native, self.roots.reference(p, ["imports"]))
+        self.body = {"flow": flow, "request_id": uuid.uuid4().hex, "target": "train"}
+        cid = self.inspector.begin(self.body)["id"]
+        self.body["check_id"] = cid
+        deadline = time.monotonic() + 15
+        while self.inspector.get(cid)["view"]["state"] == "checking":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        self.assertEqual(self.inspector.get(cid)["view"]["state"], "ready")
+
+    def add(self, body=None):
+        return submit(self.store, self.inspector, body or self.body)
+
+    def test_concurrent_retries_response_loss_and_expiry(self):
+        with ThreadPoolExecutor(6) as pool:
+            keys = set(pool.map(self.add, [self.body] * 13))
+        self.assertEqual(len(keys), 1)
+        self.inspector.records.clear()
+        self.store = Store(self.home)
+        self.assertIn(self.add(), keys)
+        self.assertEqual(self.store.page()["total"], 1)
+        with self.assertRaisesRegex(Problem, "同一提交编号"):
+            self.add({**self.body, "target": "other"})
+        with self.assertRaisesRegex(Problem, "过期"):
+            self.add({**self.body, "request_id": uuid.uuid4().hex})
+
+    def test_changed_plan_and_snapshot_separation(self):
+        first = self.add()
+        changed = copy.deepcopy(self.body)
+        changed["request_id"] = uuid.uuid4().hex
+        changed["flow"]["nodes"][0]["x"] = 70
+        second = self.add(changed)
+        self.assertNotEqual(first, second)
+        self.assertNotEqual(self.store.snapshot(first)["flow"], self.store.snapshot(second)["flow"])
+        changed["request_id"] = uuid.uuid4().hex
+        next(n for n in changed["flow"]["nodes"] if n["kind"] == "train")["params"]["training.max_steps"] = 13
+        with self.assertRaisesRegex(Problem, "生效配置已改变"):
+            self.add(changed)
+
+    def test_pause_cancel_and_stale_stop(self):
+        s = self.store
+        a = self.add()
+        b = self.add({**self.body, "request_id": uuid.uuid4().hex})
+        s.pause(True)
+        self.assertIsNone(Store(self.home).claim(a))
+        s.pause(False)
+        self.assertIsNone(s.claim(b))
+        actor = s.claim(a)
+        self.assertIsNotNone(actor)
+        with self.assertRaises(Problem):
+            s.control(a, "cancel")
+        s.control(a, "stop")
+        self.assertFalse(s.begin_stage(a, actor, "train"))
+        s.finish(a, actor, "stopped")
+        self.assertIsNotNone(s.claim(b))
+        s.control(a, "stop")
+        self.assertEqual(s.state(b), "starting")
+        with self.assertRaises(Problem):
+            s.finish(b, actor, "succeeded")
+
+    def test_tamper_actual_config_and_missing_receipt_not_success(self):
+        key = self.add()
+        data = self.store.snapshot(key)
+        job = self.home / "jobs" / key
+        job.mkdir()
+        directory = allocate(self.store, key, data)
+        verify_config(self.store, key, data, directory)
+        path = job / "config.toml"
+        path.write_text(
+            path.read_text(encoding="utf8").replace("max_steps = 4", "max_steps = 19"), encoding="utf8"
+        )
+        with self.assertRaisesRegex(Problem, "启动配置"):
+            verify_config(self.store, key, data, directory)
+        with self.store.connection(True) as db:
+            db.execute("UPDATE submissions SET data='{}' WHERE id=?", (key,))
+        with self.assertRaisesRegex(Problem, "损坏"):
+            self.store.snapshot(key)
+
+    def test_rollback_and_process_creation_failure(self):
+        s = self.store
+        with (
+            patch("lp_service.store.append", side_effect=OSError(28, "no space")),
+            self.assertRaises(OSError),
+        ):
+            self.add()
+        self.assertEqual(s.page()["total"], 0)
+        key = self.add()
+        with (
+            patch("lp_service.scheduler.occupied", return_value=False),
+            patch("lp_service.scheduler.spawn", side_effect=OSError("No worker")),
+        ):
+            Scheduler(s).tick()
+        self.assertEqual(s.get(key)["status"], "failed")
+
+    def test_live_owner_and_dead_recovery(self):
+        s = self.store
+        key = self.add()
+        s.claim(key)
+        with s.connection(True) as db:
+            db.execute("UPDATE runs SET updated=1 WHERE id=?", (key,))
+        with patch("lp_service.scheduler.lock_held", return_value=True):
+            Scheduler(s).tick()
+        self.assertEqual(s.state(key), "starting")
+        with patch("lp_service.scheduler.occupied", return_value=False):
+            Scheduler(s).tick()
+        self.assertEqual(s.state(key), "interrupted")
+
+    def test_progress_cursor_is_durable_and_checked(self):
+        key = self.add()
+        s = self.store
+        actor = s.claim(key)
+        s.begin_stage(key, actor, "train")
+        valid = dict(
+            run_id=key,
+            event="progress",
+            step=1,
+            epoch=1,
+            total_epochs=2,
+            total_steps=4,
+            loss=0.1,
+            lr=0.02,
+            it_per_sec=5,
+            eta_seconds=9,
+            v=1,
+        )
+
+        def line(**kwargs):
+            return ("[LP_EVENT] " + json.dumps({**valid, **kwargs}) + "\n").encode()
+
+        buffer = io.BytesIO(
+            b"unparsed\n"
+            + line()
+            + line()
+            + line(run_id="other")
+            + line(step=2, loss=float("inf"))
+            + line(step=3, epoch=1)
+            + line(step=2, stage="cache-text")
+            + line(step=2, token="secret")
+            + line(event="sample_progress", iteration=999)
+        )
+        collect(s, key, actor, "train", s.get(key)["plan"], buffer, finished=True)
+        rows = s.events(key)
+        self.assertNotIn("secret", str(rows))
+        self.assertEqual(s.get(key)["progress"]["step"], 2)
+        self.assertEqual([e["step"] for e in s.events(key, metrics=True)], [1, 2])
+        self.assertEqual(rows[2:], s.events(key, after=2))
+        self.assertEqual(rows[1:3], s.events(key, before=4, limit=2))
+        self.assertEqual(rows[-1]["seq"], s.get(key)["seq"])
+
+    def test_exit_verifies_reviewed_runs_before_stopping(self):
+        s = self.store
+        first = self.add()
+        actor = s.claim(first)
+        another = self.add({**self.body, "request_id": uuid.uuid4().hex})
+        with self.assertRaisesRegex(Problem, "已变化"):
+            s.shutdown([first])
+        self.assertEqual(s.state(first), "starting")
+        s.shutdown([first, another])
+        self.assertEqual(s.state(first), "stopping")
+        with self.assertRaises(Problem):
+            s.pause(False)
+        s.finish(first, actor, "stopped")
+        self.assertIsNone(s.schedule())
+        self.assertEqual(s.state(another), "queued")
+        with self.assertRaises(Problem):
+            self.add({**self.body, "request_id": uuid.uuid4().hex})
+        self.assertTrue(Store(self.home).page()["paused"])
+
+    def test_derive_copy_keeps_original_and_detects_old_engine(self):
+        from lp_service.history import derive
+
+        key = self.add()
+        original = self.store.snapshot(key)
+        with patch("lp_service.history.__version__", "0.9.0"):
+            copy1 = derive(self.store, self.roots, key)
+        self.assertTrue(copy1["version_changed"])
+        self.assertNotEqual(copy1["flow"]["id"], original["flow"]["id"])
+        self.assertEqual(copy1["flow"]["target"], original["target"])
+        self.assertEqual(copy1["flow"]["from_run"], key)
+        self.assertEqual(self.store.snapshot(key), original)
+
+    def test_historical_selection_is_pinned_across_rechecks(self):
+        from lp_service.compiler import compile_branch
+        from lp_service.history import derive
+        from lp_trainer.files import sha256
+
+        key = self.add()
+        store = self.store
+        actor = store.claim(key)
+        folder = self.p / "runs" / key
+        root = folder / "checkpoints" / "test"
+        root.mkdir(parents=True)
+        path = root / "manifest.json"
+        path.write_bytes(b"1234")
+        store.begin_stage(key, actor, "train", directory=str(folder))
+        item = dict(
+            id="abc", step=2, path="checkpoints/test", bytes=4, inspect_only=False, sha256=sha256(path)
+        )
+        store.finish(
+            key,
+            actor,
+            "stopped",
+            report=dict(
+                checkpoints=[item, dict(item, id="end", step=4), dict(item, id="legacy", inspect_only=True)]
+            ),
+        )
+        for name in ("end", "legacy", "unknown"):
+            with self.assertRaises(Problem):
+                derive(store, self.roots, key, "state", name)
+        out = derive(store, self.roots, key, "state", "abc")["flow"]
+        entry = next(n for n in out["nodes"] if n["kind"] == "state")
+        self.assertEqual(entry["origin"]["sha256"], item["sha256"])
+        self.assertEqual(compile_branch(self.roots, out, "train").cfg["resume"]["state"], str(root))
+        entry["origin"]["step"] = 3
+        with self.assertRaisesRegex(Problem, "来源已改变"):
+            compile_branch(self.roots, out, "train")
+        entry["origin"]["step"] = 2
+        path.write_bytes(b"5678")
+        with self.assertRaisesRegex(Problem, "发生变化"):
+            compile_branch(self.roots, out, "train")

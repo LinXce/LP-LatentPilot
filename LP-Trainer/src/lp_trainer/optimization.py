@@ -1,0 +1,80 @@
+"""Optimizer and adapter moving average. No optimizer implementation is pickled."""
+
+from contextlib import contextmanager
+
+import torch
+
+
+class Lion(torch.optim.Optimizer):
+    """Sign-based update with one FP32 momentum tensor per FP32 adapter parameter."""
+
+    def __init__(self, parameters, lr, weight_decay, betas=(0.9, 0.99)):
+        super().__init__(parameters, dict(lr=lr, weight_decay=weight_decay, betas=betas))
+
+    @torch.no_grad()
+    def step(self, closure=None):
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
+        for group in self.param_groups:
+            beta1, beta2 = group["betas"]
+            lr, decay = group["lr"], group["weight_decay"]
+            for p in group["params"]:
+                if p.grad is None:
+                    continue
+                state = self.state[p]
+                if not state:
+                    state["step"] = torch.tensor(0., dtype=torch.float32)
+                    state["exp_avg"] = torch.zeros_like(p)
+                momentum = state["exp_avg"]
+                p.mul_(1 - lr * decay)
+                direction = momentum.lerp(p.grad, 1 - beta1)
+                p.add_(direction.sign_(), alpha=-lr)
+                momentum.lerp_(p.grad, 1 - beta2)
+                state["step"].add_(1)
+        return loss
+
+
+def make_optimizer(parameters, args):
+    kw = {"lr": args["learning_rate"], "weight_decay": args["weight_decay"]}
+    if args["optimizer"] == "lion":
+        return Lion(parameters, **kw)
+    return torch.optim.AdamW(parameters, **kw, foreach=False, fused=False)
+
+
+class Average:
+    """EMA seeded from the first completed update. CPU shadow by default."""
+
+    def __init__(self, args, target, device):
+        self.enabled = args["ema_window"] > 0
+        self.rate = 1. / max(1., args["ema_window"] * target)
+        self.device = device if args["ema_device"] == "device" else torch.device("cpu")
+        self.shadow = {}
+
+    @torch.no_grad()
+    def update(self, params):
+        if not self.enabled:
+            return
+        if not self.shadow:
+            self.shadow = {key: p.detach().to(self.device, copy=True) for key, p in params.items()}
+            return
+        for key, p in params.items():
+            self.shadow[key].lerp_(p.detach().to(self.device), self.rate)
+
+    @contextmanager
+    def for_sampling(self, params, active):
+        if not active or not self.shadow:
+            yield
+            return
+        originals = {}
+        try:
+            with torch.no_grad():
+                for key, param in params.items():
+                    originals[key] = param.detach().to("cpu", copy=True)
+                    param.copy_(self.shadow[key])
+            yield
+        finally:
+            with torch.no_grad():
+                for key, saved in originals.items():
+                    params[key].copy_(saved)

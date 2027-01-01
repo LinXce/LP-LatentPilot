@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict'
+import { withPage } from './with-engine.mjs'
+await withPage(async (page) => {
+  const check = async (tag) => {
+    await page.waitForTimeout(140)
+    const result = await page.locator('.stage').evaluate((stage) => {
+      const cards = [...stage.querySelectorAll('.block')].map((el) => ({
+        id: el.dataset.node,
+        box: el.getBoundingClientRect(),
+      }))
+      const hits = new Set()
+      for (const edge of stage.querySelectorAll('g[data-edge]')) {
+        const [u, , v] = edge.dataset.edge.split(':')
+        const path = edge.querySelector('path')
+        const length = path.getTotalLength(),
+          matrix = path.getScreenCTM()
+        for (let i = 0; i <= 100; i++) {
+          const { x, y } = path.getPointAtLength((i * length) / 100).matrixTransform(matrix)
+          for (const { id, box: b } of cards) {
+            if (id !== u && id !== v && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom)
+              hits.add(u + '→' + v + ' intersects ' + id)
+          }
+        }
+      }
+      return { count: cards.length, hits: [...hits] }
+    })
+    await page.screenshot({ path: 'local/layout-' + tag + '.png' })
+    console.log(tag, JSON.stringify(result))
+    return result
+  }
+  const errors = []
+  for (const [name, tag] of [
+    ['MOSS 16 GB · 1024', '16gb'],
+    ['从已有保存点继续', 'resume'],
+    ['LoRA 与 LoKr 对照', 'compare'],
+  ]) {
+    await page.locator('.flowname').click()
+    await page.locator('.file-menu').getByText(name, { exact: true }).click()
+    await page.locator('.flowname').getByText(name, { exact: true }).waitFor()
+    const value = await check(tag)
+    assert.ok(value.count >= 7)
+    errors.push(...value.hits)
+    if (tag === '16gb') {
+      await page.locator('[title=自动排布]').click()
+      errors.push(...(await check('auto')).hits)
+    }
+  }
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS measured SVG paths clear adjacent cards in all templates and auto-arranged 16 GB workflow',
+  )
+})

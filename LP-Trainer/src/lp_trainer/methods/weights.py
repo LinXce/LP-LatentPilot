@@ -1,0 +1,78 @@
+"""Shared atomic export and strict loading of native projection adapters."""
+
+import math
+from pathlib import Path
+
+import torch
+from safetensors import safe_open
+from safetensors.torch import load_file, save_file
+
+from .. import __version__
+from ..files import UserError, atomic_file, sha256, write_json
+from .parameters import restore_parameters
+from .projections import parameters
+
+
+def export_weights(directory, name, targets, step, run_id, *, component, method, final=False,
+                   ema=None, adapter_revision=1):
+    state = {}
+    for key, layer in targets.items():
+        for side, suffix_name in layer.export_names.items():
+            value = getattr(layer, side) if ema is None else ema[f"{key}.{side}"]
+            data = value.detach().to(device="cpu", dtype=torch.bfloat16)
+            if not torch.isfinite(data).all():
+                raise UserError(f"导出张量含非有限值 {key}.{side}")
+            state[f"{key}.{suffix_name}"] = data.contiguous()
+        state[f"{key}.alpha"] = torch.tensor(layer.alpha, dtype=torch.float32)
+    return write_export(directory, name, state, step, run_id, component=component, method=method,
+                        final=final, is_ema=ema is not None, adapter_revision=adapter_revision,
+                        layers=len(targets))
+
+
+def write_export(directory, name, state, step, run_id, *, component, method, final,
+                 is_ema, adapter_revision, layers):
+    """Use the same serialization and round-trip checks for training and recovery."""
+    suffix = ("-ema" if is_ema else "") + ("" if final else f"-step_{step:08d}")
+    path = directory / "exports" / f"{name}{suffix}.safetensors"
+    with atomic_file(path, replace=False) as temp:
+        save_file(state, temp, metadata={
+            "base_model": component.id, "architecture": component.architecture,
+            "adapter": method, "adapter_revision": str(adapter_revision),
+            "variant": component.variant, "format": "pt",
+            "lp_trainer_version": __version__, "step": str(step), "run_id": run_id,
+            "final": str(final).lower(), "network_type": method, "ema": str(is_ema).lower(),
+        })
+        with safe_open(temp, framework="pt") as saved:
+            if set(saved.keys()) != state.keys():
+                raise UserError("导出文件键校验失败")
+            for k, v in state.items():
+                if not torch.equal(v, saved.get_tensor(k)):
+                    raise UserError(f"导出文件回读不一致 {k}")
+    write_json(path.with_suffix(".json"),
+               {"run_id": run_id, "step": step, "final": final, "sha256": sha256(path),
+                "path": path.name, "layers": layers, "ema": is_ema,
+                "base_model": component.id, "architecture": component.architecture,
+                "variant": component.variant, "adapter": method, "adapter_revision": adapter_revision},
+               replace=False)
+    return path
+
+
+def initialize_weights(path: Path, targets):
+    """Only accept an exact match for all projection keys. Never import pickle data."""
+    if path.suffix.lower() != ".safetensors" or not path.is_file():
+        raise UserError("resume.weights 需要 safetensors 文件")
+    state = load_file(path, device="cpu")
+    incoming = {}
+    for key, layer in targets.items():
+        alpha = state.pop(f"{key}.alpha", None)
+        if (alpha is None or alpha.numel() != 1
+                or not math.isclose(alpha.item(), layer.alpha, rel_tol=1e-7)):
+            raise UserError(f"微调权重缺少匹配的 alpha {key}")
+        for side, suffix_name in layer.export_names.items():
+            name = f"{key}.{suffix_name}"
+            if name not in state:
+                raise UserError(f"微调权重缺少 {name}")
+            incoming[f"{key}.{side}"] = state.pop(name)
+    if state:
+        raise UserError(f"微调权重包含未映射的键 {next(iter(state))}")
+    restore_parameters(incoming, parameters(targets))

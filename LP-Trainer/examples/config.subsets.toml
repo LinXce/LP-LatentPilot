@@ -1,0 +1,64 @@
+schema_version = 1
+
+[components]
+base_model = "moss_image_base"
+adapter = "lora"
+
+[model]
+root = "D:/LP-Demo/models"
+offline = false
+
+[data]
+resolution = 768
+caption_dropout = 0.05
+buckets = true
+
+# 使用子集时不填 data.directory，两个子集中的图片名可以相同。
+[[data.subsets]]
+directory = "D:/LP-Demo/datasets/subject"
+recursive = true
+caption_format = "tags"
+prefix = "cabin, "
+repeats = 3
+weight = 1.0
+# alpha_mask = true  # 仅当每张图均有有效透明通道时开启
+
+[[data.subsets]]
+directory = "D:/LP-Demo/datasets/landscape"
+caption_format = "fixed"
+fixed_caption = "A painting of a quiet mountain lake"
+repeats = 1
+weight = 0.5
+flip = true
+
+[lora]
+rank = 8
+alpha = 16
+targets = "attention"
+dropout = 0.1
+
+[training]
+optimizer = "lion"
+learning_rate = 0.00002
+schedule = "cosine"
+max_steps = 50
+min_lr_ratio = 0.1
+warmup_steps = 3
+save_every = 25
+batch_size = 2
+gradient_accumulation_steps = 2
+loss = "huber"
+huber_delta = 1.0
+timestep = "moss"
+ema_window = 0.1
+
+[runtime]
+base_storage = "int8"
+auto_offload = true
+activation_offload = true
+vae_tiling = true
+cache_dir = "D:/LP-Demo/cache/encoded"
+
+[output]
+parent = "D:/LP-Demo/runs"
+name = "mixed"

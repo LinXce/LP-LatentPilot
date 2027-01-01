@@ -1,0 +1,157 @@
+"""Single-device training. All externally visible steps are optimizer updates."""
+
+import random
+import time
+from pathlib import Path
+
+import torch
+
+from . import checkpoint
+from .cache import Reader
+from .components.base import TrainingSession
+from .files import UserError, plain_path, write_json
+from .optimization import Average, make_optimizer
+from .plan import cursor, epoch_batches, learning_rate, preview_due, training_plan
+from .runtime import Meter, peak, select_device
+from .validation import check_resume_source
+
+
+def update(session: TrainingSession, params, optimizer, args, reader, group, device, generator):
+    optimizer.zero_grad(set_to_none=True)
+    reduced = torch.zeros((), device=device)
+    count = sum(len(indices) for indices in group)
+    for indices in group:
+        loss = session.loss(reader, indices, generator)
+        if not torch.isfinite(loss):
+            raise UserError("损失出现非有限值，训练已停止")
+        # A short last bucket should count only the images it actually contains.
+        factor = len(indices) / count
+        (loss * factor).backward()
+        reduced.add_(loss.detach(), alpha=factor)
+    norm = torch.nn.utils.clip_grad_norm_(list(params.values()),
+                                         args["max_grad_norm"] or float("inf"),
+                                         error_if_nonfinite=True)
+    optimizer.step()
+    return reduced.item(), norm.item(), count
+
+
+def train(run):
+    started = time.monotonic()
+    if run.stopping():
+        run.emit("stopped", stage="train", saved=False)
+        return 130
+    reader = Reader(run)
+    cfg, samples = run.cfg, run.inputs["samples"]
+    args, sample = cfg["training"], cfg["sample"]
+    plan = training_plan(args, samples)
+    accumulation = args["gradient_accumulation_steps"]
+    target = plan.total_steps
+    device = select_device(cfg)
+    seed = args["seed"]
+    random.seed(seed)
+    torch.manual_seed(seed)
+    generator = torch.Generator(device="cpu").manual_seed(seed)
+    if run.stopping():
+        run.emit("stopped", stage="train", saved=False)
+        return 130
+    session, adapter = run.selection.build(run, device, tokens=reader.max_training_tokens)
+    params = adapter.params
+    optimizer = make_optimizer(params.values(), args)
+    average = Average(args, target, device)
+    step, epoch, offset = 0, 0, 0
+    if cfg["resume"]["state"]:
+        step, epoch, offset = checkpoint.restore(
+            Path(cfg["resume"]["state"]), run, params, optimizer, generator, device, average)
+        if (epoch, offset) != cursor(step, plan.batches, accumulation):
+            raise UserError("保存点的数据游标与步数不一致")
+    elif cfg["resume"]["weights"]:
+        adapter.initialize(Path(cfg["resume"]["weights"]))
+
+    check_resume_source(cfg, run.resume_source)
+    start_step = step
+    info = {**run.selection.ids, "layers": adapter.layer_count, "start_step": step,
+            "offloaded": session.offloaded,
+            "trainable": sum(p.numel() for p in params.values()), "examples": plan.examples,
+            "batches": plan.batches, "steps_per_epoch": plan.steps_per_epoch,
+            "total_steps": target, "total_epochs": plan.total_epochs}
+    setup_seconds = time.monotonic() - started
+    run.emit("training", **info, setup_seconds=round(setup_seconds, 4))
+    if run.stopping():
+        run.emit("stopped", step=step, saved=False)
+        return 130
+    write_json(run.directory / "training.started", {"run_id": run.run_id, **info}, replace=False)
+    meter = Meter()
+    saved = None
+    exports = []
+    save_seconds = preview_seconds = 0.
+
+    def save():
+        nonlocal saved, save_seconds
+        if step == start_step or step == saved:
+            return
+        before = time.monotonic()
+        run.emit("saving", step=step)
+        path = checkpoint.save(run, params, optimizer, generator, device, step, epoch, offset, average)
+        saved = step
+        run.emit("checkpoint", **run.selection.ids, step=step, path=path.relative_to(run.directory).as_posix())
+        exports.clear()
+        for shadow in ([None, average.shadow] if average.enabled else [None]):
+            path = plain_path(adapter.export(step, final=step == target, ema=shadow))
+            if not path.is_relative_to(run.directory) or not path.is_file() or not path.stat().st_size:
+                raise UserError(f"微调算法未在本次任务目录生成有效权重 {path}")
+            relative = path.relative_to(run.directory).as_posix()
+            if relative in exports:
+                raise UserError("普通权重与 EMA 权重导出路径重复")
+            exports.append(relative)
+            run.emit("export", **run.selection.ids, step=step, ema=shadow is not None, path=relative)
+
+        save_seconds += time.monotonic() - before
+
+    def preview(display_epoch):
+        nonlocal preview_seconds
+        before = time.monotonic()
+        optimizer.zero_grad(set_to_none=True)
+        with average.for_sampling(params, sample["use_ema"]):
+            errors = session.preview(reader, step, display_epoch)
+        preview_seconds += time.monotonic() - before
+        return errors
+
+    sample_errors = preview(epoch + int(offset > 0)) if sample["at_start"] else 0
+    batches = epoch_batches(samples, args["batch_size"], seed, epoch)
+    while step < target and not run.stopping():
+        start = time.monotonic()
+        group = batches[offset:offset + accumulation]
+        lr = learning_rate(args, step + 1, target)
+        optimizer.param_groups[0]["lr"] = lr
+        loss, norm, count = update(session, params, optimizer, args, reader, group, device, generator)
+        average.update(params)
+        step += 1
+        finished_epoch = epoch + 1
+        epoch, offset = cursor(step, plan.batches, accumulation)
+        run.emit("progress", step=step, total_steps=target, examples=count,
+                 epoch=finished_epoch, total_epochs=plan.total_epochs, grad_norm=norm,
+                 loss=loss, lr=lr, **meter.update(start, target - step, count))
+        if ((args["save_every"] and step % args["save_every"] == 0)
+                or (not offset and args["save_every_epochs"] and epoch % args["save_every_epochs"] == 0)
+                or step == target or run.stopping()):
+            save()
+        if not run.stopping() and preview_due(sample, step, finished_epoch, not offset, target):
+            sample_errors += preview(finished_epoch)
+        if not offset and step < target and not run.stopping():
+            batches = epoch_batches(samples, args["batch_size"], seed, epoch)
+
+    # A stop arriving while rendering a preview must still save this exact update.
+    save()
+    # An interrupted final preview is still a stopped task with a valid final export.
+    complete = step == target and saved == target and not run.stopping()
+    report = {**run.selection.ids, "step": step, "updated": step - start_step,
+              "trained_examples": meter.examples, "setup_seconds": round(setup_seconds, 4),
+              "update_seconds": round(meter.elapsed, 4), "save_seconds": round(save_seconds, 4),
+              "preview_seconds": round(preview_seconds, 4), "seconds": round(time.monotonic() - started, 4),
+              "saved": saved == step, "exports": exports, "sample_errors": sample_errors,
+              **reader.stats(), **peak(device)}
+    status = "completed" if complete else "stopped"
+    write_json(run.directory / "result.json", {"run_id": run.run_id, "status": status, **report},
+               replace=False)
+    run.emit(status, **report)
+    return 0 if complete else 130

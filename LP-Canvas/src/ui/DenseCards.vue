@@ -1,0 +1,171 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch, watchPostEffect } from 'vue'
+import type { Block } from '../flow/types'
+import { rasterWindow, type BufferView } from '../flow/raster'
+import { color, width, height, socketY } from '../flow/visual'
+import { view, doc, jump } from '../flow/editor'
+import { fieldsFor } from '../flow/fields'
+import { hints } from '../flow/hints'
+import { specs } from '../client'
+import BlockCard from './BlockCard.vue'
+
+const props = defineProps<{
+  visible: Block[]
+  moving: Set<string>
+  size: { w: number; h: number }
+  picked: Set<string>
+  participants: Set<string>
+}>()
+const layer = ref<HTMLCanvasElement>()
+const hovered = ref('')
+const floating = computed(() =>
+  props.visible.filter((n) => props.moving.has(n.id) || n.id === hovered.value),
+)
+const labels = computed(() => {
+  const content = new Map<string, { name: string; issues: number }>()
+  for (const n of doc.value.nodes) {
+    const spec = specs.value[n.kind]
+    content.set(n.id, {
+      name: n.label || spec?.title || n.kind,
+      issues: hints(doc.value, n, spec, fieldsFor(n)).length,
+    })
+  }
+  return content
+})
+// A viewport-sized raster bounds GPU memory even when nodes are arbitrarily far apart.
+// Keep one accessible hit target per node. Only a hovered card mounts its actual controls.
+const screenScale = () => Math.min(2, window.devicePixelRatio || 1)
+const ratio = ref(screenScale())
+const resize = () => (ratio.value = screenScale())
+window.addEventListener('resize', resize)
+// Keep overscan fixed in CSS pixels. A drag only invalidates the background at its boundaries.
+const zooming = ref(false)
+let settle = 0
+watch(
+  () => view.value.zoom,
+  () => {
+    zooming.value = true
+    window.clearTimeout(settle)
+    settle = window.setTimeout(() => (zooming.value = false), 120)
+  },
+  { flush: 'sync' },
+)
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', resize)
+  window.clearTimeout(settle)
+})
+const buffer = computed<BufferView>((prev) => rasterWindow(view.value, props.size, zooming.value, prev))
+// On smaller surfaces the software canvas hint reduces layer compositing cost.
+// Leave larger buffers at browser defaults to avoid costly copies while zooming.
+const pixelWidth = computed(() => Math.ceil(buffer.value.w * ratio.value))
+const pixelHeight = computed(() => Math.ceil(buffer.value.h * ratio.value))
+const softwareHint = computed(() => pixelWidth.value * pixelHeight.value <= 2 * 1024 * 1024)
+watchPostEffect(() => {
+  const el = layer.value,
+    ctx = el?.getContext('2d', softwareHint.value ? { willReadFrequently: true } : undefined)
+  if (!el || !ctx) return
+  const { z, x, y, w: vw, h: vh } = buffer.value
+  const scale = ratio.value * z
+  ctx.resetTransform()
+  ctx.clearRect(0, 0, el.width, el.height)
+  ctx.setTransform(scale, 0, 0, scale, x * ratio.value, y * ratio.value)
+  ctx.textBaseline = 'middle'
+  for (const n of doc.value.nodes) {
+    const w = width(n),
+      h = height(n),
+      tint = color(n.kind)
+    if (
+      (n.x + w) * z + x < 0 ||
+      n.x * z + x > vw ||
+      (n.y + h) * z + y < 0 ||
+      n.y * z + y > vh ||
+      props.moving.has(n.id)
+    )
+      continue
+    const selected = props.picked.has(n.id)
+    ctx.globalAlpha = selected || !doc.value.target || props.participants.has(n.id) ? 1 : 0.73
+    ctx.beginPath()
+    ctx.roundRect(n.x, n.y, w, h, 15)
+    ctx.fillStyle = '#222733'
+    ctx.fill()
+    ctx.fillStyle = tint + '15'
+    ctx.fill()
+    ctx.strokeStyle = selected ? tint : '#566071'
+    ctx.lineWidth = (selected ? 1.6 : 0.6) / z
+    ctx.stroke()
+    const text = labels.value.get(n.id)!
+    ctx.fillStyle = '#e4ebf6'
+    ctx.font = '600 ' + Math.min(40, Math.max(24, 6 / z)) + 'px Segoe UI, sans-serif'
+    ctx.fillText(text.name, n.x + 17, n.y + h / 2, w - 36)
+    if (text.issues) {
+      ctx.fillStyle = '#eeb772'
+      ctx.font = 'bold 26px Segoe UI'
+      ctx.fillText(String(text.issues), n.x + w - 34, n.y + 19)
+    }
+    const spec = specs.value[n.kind]
+    if (!spec) continue
+    for (const side of ['in', 'out'] as const) {
+      const slots = side === 'in' ? spec.inputs : spec.outputs
+      for (let i = 0; i < slots.length; i++) {
+        ctx.fillStyle = color(slots[i].id)
+        ctx.beginPath()
+        ctx.arc(n.x + (side === 'in' ? 0 : w), n.y + socketY(n, side, i), 7, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+  }
+})
+</script>
+<template>
+  <canvas
+    ref="layer"
+    class="raster"
+    :key="Number(softwareHint)"
+    :width="pixelWidth"
+    :height="pixelHeight"
+    :style="{
+      left: -buffer.x / buffer.z + 'px',
+      top: -buffer.y / buffer.z + 'px',
+      width: buffer.w / buffer.z + 'px',
+      height: buffer.h / buffer.z + 'px',
+    }"
+  />
+  <article
+    v-for="n in visible"
+    :key="n.id"
+    v-memo="[n, labels.get(n.id)?.name]"
+    :data-node="n.id"
+    class="tiny-hit"
+    :aria-label="labels.get(n.id)?.name"
+    tabindex="0"
+    :title="labels.get(n.id)?.name"
+    :style="{ left: n.x + 'px', top: n.y + 'px', width: width(n) + 'px', height: height(n) + 'px' }"
+    @pointerenter="hovered = n.id"
+    @keydown.enter="jump(n.id)"
+    @dblclick.stop="jump(n.id)"
+  />
+  <BlockCard
+    v-for="hover in floating"
+    :key="'hover-' + hover.id"
+    :n="hover"
+    :chosen="picked.has(hover.id)"
+    :active="participants.has(hover.id)"
+    compact
+    @pointerleave="hovered = ''"
+  />
+</template>
+<style scoped>
+.tiny-hit,
+.raster {
+  position: absolute;
+}
+.raster {
+  pointer-events: none;
+}
+.tiny-hit {
+  cursor: grab;
+}
+.tiny-hit:focus-visible {
+  outline: 6px solid var(--a);
+}
+</style>

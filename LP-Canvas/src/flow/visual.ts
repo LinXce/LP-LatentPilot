@@ -1,0 +1,210 @@
+import type { Component } from 'vue'
+import {
+  Box,
+  Boxes,
+  ChartSpline,
+  Database,
+  Images,
+  Layers3,
+  FolderOpen,
+  SlidersHorizontal,
+  Cpu,
+  Scan,
+  History,
+  FileInput,
+  GitBranch,
+  Workflow,
+  PackageOpen,
+} from '@lucide/vue'
+import type { Block, Point, Spec, Pin, Workflow as Graph, View } from './types'
+export const groups = [
+  { name: '模型与数据', kinds: ['model', 'adapter', 'subset', 'dataset'] },
+  { name: '训练配置', kinds: ['train', 'optimizer', 'runtime', 'sample', 'output'] },
+  { name: '恢复训练', kinds: ['state', 'weights'] },
+  { name: '运行结果', kinds: ['chart', 'gallery', 'artifacts'] },
+]
+export const icons: Record<string, Component> = {
+  model: Box,
+  adapter: Layers3,
+  subset: FolderOpen,
+  dataset: Database,
+  optimizer: SlidersHorizontal,
+  runtime: Cpu,
+  output: PackageOpen,
+  sample: Scan,
+  state: History,
+  weights: FileInput,
+  train: Workflow,
+  chart: ChartSpline,
+  gallery: Images,
+  artifacts: Boxes,
+  unknown: GitBranch,
+}
+const colors: Record<string, string> = {
+  model: '#ad98ff',
+  base: '#ad98ff',
+  adapter: '#c997f3',
+  adapted: '#c997f3',
+  subset: '#72b9ff',
+  dataset: '#67bcf8',
+  data: '#67bcf8',
+  train: '#73e0c8',
+  optimizer: '#efb97e',
+  runtime: '#e1ac7a',
+  output: '#eec46e',
+  sample: '#f49daf',
+  state: '#92aaf4',
+  initial: '#92aaf4',
+  weights: '#92aaf4',
+  chart: '#70d8c4',
+  metrics: '#70d8c4',
+  gallery: '#f39bac',
+  previews: '#f39bac',
+  artifacts: '#eac477',
+}
+export const color = (k: string) => colors[k] ?? '#9faac0'
+export const width = (n: Block) => (n.kind === 'train' ? 270 : 236)
+export const height = (n: Block) =>
+  n.folded
+    ? 48
+    : n.kind === 'train'
+      ? 362
+      : ['model', 'subset', 'optimizer', 'runtime', 'sample', 'output'].includes(n.kind)
+        ? 208
+        : 176
+export const socketY = (n: Block, side: 'in' | 'out', index: number) => {
+  if (n.folded) return n.kind === 'train' ? 10 + index * 4.5 : 24
+  if (n.kind === 'train') return side === 'in' ? 79 + index * 29 : 79 + index * 29
+  return 68
+}
+export function pinAt(n: Block, spec: Spec, pin: Pin): Point {
+  const sockets = (pin.side === 'in' ? spec?.inputs : spec?.outputs) ?? []
+  return {
+    x: n.x + (pin.side === 'in' ? 0 : width(n)),
+    y:
+      n.y +
+      socketY(
+        n,
+        pin.side,
+        Math.max(
+          0,
+          sockets.findIndex((p) => p.id === pin.id),
+        ),
+      ),
+  }
+}
+export function curve(a: Point, b: Point) {
+  const delta = b.x - a.x
+  const bend = delta < 0 ? Math.min(208, 62 + Math.sqrt(-delta) * 9) : Math.max(42, delta * 0.47)
+  return `M${a.x},${a.y} C${a.x + bend},${a.y} ${b.x - bend},${b.y} ${b.x},${b.y}`
+}
+export function bounds(nodes: Block[]) {
+  if (!nodes.length) return { x: 0, y: 0, w: 560, h: 380 }
+  const x = Math.min(...nodes.map((n) => n.x)),
+    y = Math.min(...nodes.map((n) => n.y))
+  return {
+    x,
+    y,
+    w: Math.max(...nodes.map((n) => n.x + width(n))) - x,
+    h: Math.max(...nodes.map((n) => n.y + height(n))) - y,
+  }
+}
+export const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
+type Size = { w: number; h: number }
+export function resizedView(nodes: Block[], v: View, old: Size, next: Size): View {
+  if (!nodes.length || next.w <= 0 || next.h <= 0 || (old.w === next.w && old.h === next.h)) return v
+  const box = bounds(nodes)
+  function adjust(offset: number, low: number, extent: number, before: number, after: number) {
+    if (before === after) return offset
+    const space = before - extent * v.zoom,
+      free = after - extent * v.zoom
+    const start = offset + low * v.zoom
+    // When the whole graph fits, preserve its position within the available
+    // margins. For a zoomed-in view keep the same point under the center.
+    if (space > 0 && free >= 0 && start >= 0 && start <= space) return (start / space) * free - low * v.zoom
+    return offset + (after - before) / 2
+  }
+  return {
+    zoom: v.zoom,
+    x: adjust(v.x, box.x, box.w, old.w, next.w),
+    y: adjust(v.y, box.y, box.h, old.h, next.h),
+  }
+}
+export function fit(nodes: Block[], w: number, h: number): View {
+  const box = bounds(nodes)
+  const zoom = clamp(Math.min((w - 86) / box.w, (h - 106) / box.h), 0.15, 1.12)
+  return { zoom, x: (w - box.w * zoom) / 2 - box.x * zoom, y: (h - box.h * zoom) / 2 - box.y * zoom - 10 }
+}
+// A training graph has a wide fan of inputs. Stagger the last few cards in
+// port order so their curves have a clear path into the input side of the run.
+function singleRun(w: Graph): Block[] | undefined {
+  const byKind = new Map<string, Block>(),
+    sets: Block[] = []
+  for (const n of w.nodes) {
+    if (n.kind === 'subset') {
+      sets.push(n)
+      continue
+    }
+    if (byKind.has(n.kind)) return
+    byKind.set(n.kind, n)
+  }
+  if (!sets.length || !['train', 'model', 'adapter', 'dataset', 'output'].every((k) => byKind.has(k)))
+    return
+  const lower = ['output', 'optimizer', 'runtime', 'sample', 'state', 'weights'].filter((k) =>
+    byKind.has(k),
+  )
+  const extra = lower.length - 1
+  if (extra > 4) return
+  const spacing = 305
+  const shift = sets.length > 1 || extra < 2 ? 1 : 0
+  const trainX = (shift + Math.min(extra, 3) + 1) * spacing + 58
+  const places = new Map<string, Point>()
+  function put(kind: string, x: number, y: number) {
+    const n = byKind.get(kind)
+    if (n) places.set(n.id, { x, y })
+  }
+  put('model', extra ? spacing : 0, 0)
+  put('adapter', extra ? 2 * spacing : spacing, 0)
+  put('dataset', spacing, 235)
+  put('train', trainX, Math.min(265, 115 + extra * 60))
+  sets.forEach((n, i) => places.set(n.id, { x: 0, y: 235 + i * 238 }))
+  lower.forEach((kind, i) =>
+    put(kind, (shift + Math.min(i, 3)) * spacing, (shift ? 452 : 477) + i * 96 + (i === 4 ? 145 : 0)),
+  )
+  const views = ['chart', 'gallery', 'artifacts'].filter((k) => byKind.has(k))
+  views.forEach((k, i) =>
+    put(
+      k,
+      trainX + 370,
+      Math.max(0, places.get(byKind.get('train')!.id)!.y + 176 - 105 * views.length) + i * 210,
+    ),
+  )
+  if (places.size === w.nodes.length) return w.nodes.map((n) => ({ ...n, ...places.get(n.id) }))
+}
+export function layout(w: Graph): Block[] {
+  const one = singleRun(w)
+  if (one) return one
+  const order = [
+    'model subset',
+    'adapter dataset output',
+    'optimizer runtime sample state weights',
+    'train',
+    'gallery artifacts chart',
+  ]
+  let x = 0
+  const positioned = new Map<string, Block>()
+  for (const col of [...order, '?']) {
+    const items = w.nodes.filter((n) =>
+      col === '?' ? !positioned.has(n.id) : col.split(' ').includes(n.kind),
+    )
+    if (!items.length) continue
+    const h = items.reduce((sum, n) => sum + height(n) + 42, 0)
+    let y = Math.round((660 - h) / 2)
+    for (const n of items) {
+      positioned.set(n.id, { ...n, x, y })
+      y += height(n) + 42
+    }
+    x += Math.max(...items.map(width)) + 102
+  }
+  return w.nodes.map((n) => positioned.get(n.id)!)
+}

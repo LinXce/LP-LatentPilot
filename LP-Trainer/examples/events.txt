@@ -1,0 +1,13 @@
+演示日志，数值为虚构。仅摘录部分步数，省略的步数由引擎正常执行。
+[LP_EVENT] {"v":1,"event":"stage","run_id":"demo-001","stage":"cache-latents","status":"completed","items":8}
+[LP_EVENT] {"v":1,"event":"stage","run_id":"demo-001","stage":"cache-text","status":"completed","items":8}
+[LP_EVENT] {"v":1,"event":"stage","run_id":"demo-001","stage":"train","status":"started"}
+[LP_EVENT] {"v":1,"event":"progress","run_id":"demo-001","step":1,"total_steps":20,"epoch":1,"total_epochs":5,"loss":0.91,"lr":0.0001}
+[LP_EVENT] {"v":1,"event":"progress","run_id":"demo-001","step":4,"total_steps":20,"epoch":1,"total_epochs":5,"loss":0.84,"lr":0.0001,"it_per_sec":0.5,"eta_seconds":32}
+[LP_EVENT] {"v":1,"event":"progress","run_id":"demo-001","step":5,"total_steps":20,"epoch":2,"total_epochs":5,"loss":0.88,"lr":0.0001,"it_per_sec":0.5,"eta_seconds":30}
+[LP_EVENT] {"v":1,"event":"progress","run_id":"demo-001","step":10,"total_steps":20,"epoch":3,"total_epochs":5,"loss":0.78,"lr":0.0001,"it_per_sec":0.5,"eta_seconds":20}
+[LP_EVENT] {"v":1,"event":"checkpoint","base_model":"moss_image_base","adapter":"lora","run_id":"demo-001","step":10,"path":"checkpoints/step_00000010"}
+[LP_EVENT] {"v":1,"event":"progress","run_id":"demo-001","step":20,"total_steps":20,"epoch":5,"total_epochs":5,"loss":0.75,"lr":0.0001,"it_per_sec":0.5,"eta_seconds":0}
+[LP_EVENT] {"v":1,"event":"checkpoint","base_model":"moss_image_base","adapter":"lora","run_id":"demo-001","step":20,"path":"checkpoints/step_00000020"}
+[LP_EVENT] {"v":1,"event":"export","base_model":"moss_image_base","adapter":"lora","run_id":"demo-001","step":20,"path":"exports/demo.safetensors"}
+[LP_EVENT] {"v":1,"event":"completed","base_model":"moss_image_base","adapter":"lora","run_id":"demo-001","step":20}

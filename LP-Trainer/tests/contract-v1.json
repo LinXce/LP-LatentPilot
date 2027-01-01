@@ -1,0 +1,118 @@
+{
+  "api": 1,
+  "workflow": 1,
+  "cases": [
+    {
+      "id": "valid",
+      "state": "ready",
+      "flow": {
+        "format": 1,
+        "id": "flow_sample",
+        "revision": 1,
+        "name": "MOSS 本地小管线",
+        "target": "train",
+        "nodes": [
+          {"id":"model","kind":"model","version":1,"x":0,"y":0,"params":{"components.base_model":"moss_image_base","model.root":"@models_pipeline","model.offline":true}},
+          {"id":"adapter","kind":"adapter","version":1,"x":305,"y":0,"params":{"components.adapter":"lora","lora.rank":4,"lora.alpha":4}},
+          {"id":"subset","kind":"subset","version":1,"x":0,"y":235,"params":{"data.directory":"@data_synthetic"}},
+          {"id":"dataset","kind":"dataset","version":1,"x":305,"y":235,"params":{"data.resolution":64}},
+          {"id":"output","kind":"output","version":1,"x":305,"y":452,"params":{"output.name":"small-test","output.parent":"@output_runs","training.save_every":2}},
+          {"id":"runtime","kind":"runtime","version":1,"x":610,"y":548,"params":{"runtime.device":"cpu","training.precision":"fp32"}},
+          {"id":"train","kind":"train","version":1,"x":975,"y":178,"params":{"training.max_steps":4,"training.gradient_accumulation_steps":2,"training.seed":42}}
+        ],
+        "edges": [
+          {"source":"model","target":"adapter","out":"base","port":"base"},
+          {"source":"adapter","target":"train","out":"adapted","port":"adapted"},
+          {"source":"subset","target":"dataset","out":"subset","port":"subset"},
+          {"source":"dataset","target":"train","out":"data","port":"data"},
+          {"source":"output","target":"train","out":"output","port":"output"},
+          {"source":"runtime","target":"train","out":"runtime","port":"runtime"}
+        ]
+      }
+    },
+    {
+      "id": "missing",
+      "state": "blocked",
+      "flow": {
+        "format": 1,
+        "id": "flow_sample",
+        "revision": 1,
+        "name": "MOSS 本地小管线",
+        "target": "train",
+        "nodes": [
+          {"id":"model","kind":"model","version":1,"x":0,"y":0,"params":{"components.base_model":"moss_image_base","model.root":"@models_empty","model.offline":true}},
+          {"id":"adapter","kind":"adapter","version":1,"x":305,"y":0,"params":{"components.adapter":"lora","lora.rank":4,"lora.alpha":4}},
+          {"id":"subset","kind":"subset","version":1,"x":0,"y":235,"params":{"data.directory":"@data_synthetic"}},
+          {"id":"dataset","kind":"dataset","version":1,"x":305,"y":235,"params":{"data.resolution":64}},
+          {"id":"output","kind":"output","version":1,"x":305,"y":452,"params":{"output.name":"small-test","output.parent":"@output_runs","training.save_every":2}},
+          {"id":"runtime","kind":"runtime","version":1,"x":610,"y":548,"params":{"runtime.device":"cpu","training.precision":"fp32"}},
+          {"id":"train","kind":"train","version":1,"x":975,"y":178,"params":{"training.max_steps":4,"training.gradient_accumulation_steps":2,"training.seed":42}}
+        ],
+        "edges": [
+          {"source":"model","target":"adapter","out":"base","port":"base"},
+          {"source":"adapter","target":"train","out":"adapted","port":"adapted"},
+          {"source":"subset","target":"dataset","out":"subset","port":"subset"},
+          {"source":"dataset","target":"train","out":"data","port":"data"},
+          {"source":"output","target":"train","out":"output","port":"output"},
+          {"source":"runtime","target":"train","out":"runtime","port":"runtime"}
+        ]
+      }
+    },
+    {
+      "id": "port",
+      "state": "failed",
+      "flow": {
+        "format": 1,
+        "id": "flow_sample",
+        "revision": 1,
+        "name": "MOSS 本地小管线",
+        "target": "train",
+        "nodes": [
+          {"id":"model","kind":"model","version":1,"x":0,"y":0,"params":{"components.base_model":"moss_image_base","model.root":"@models_pipeline","model.offline":true}},
+          {"id":"adapter","kind":"adapter","version":1,"x":305,"y":0,"params":{"components.adapter":"lora","lora.rank":4,"lora.alpha":4}},
+          {"id":"subset","kind":"subset","version":1,"x":0,"y":235,"params":{"data.directory":"@data_synthetic"}},
+          {"id":"dataset","kind":"dataset","version":1,"x":305,"y":235,"params":{"data.resolution":64}},
+          {"id":"output","kind":"output","version":1,"x":305,"y":452,"params":{"output.name":"small-test","output.parent":"@output_runs","training.save_every":2}},
+          {"id":"runtime","kind":"runtime","version":1,"x":610,"y":548,"params":{"runtime.device":"cpu","training.precision":"fp32"}},
+          {"id":"train","kind":"train","version":1,"x":975,"y":178,"params":{"training.max_steps":4,"training.gradient_accumulation_steps":2,"training.seed":42}}
+        ],
+        "edges": [
+          {"source":"model","target":"adapter","out":"base","port":"base"},
+          {"source":"adapter","target":"train","out":"adapted","port":"adapted"},
+          {"source":"subset","target":"dataset","out":"subset","port":"subset"},
+          {"source":"dataset","target":"train","out":"base","port":"data"},
+          {"source":"output","target":"train","out":"output","port":"output"},
+          {"source":"runtime","target":"train","out":"runtime","port":"runtime"}
+        ]
+      }
+    },
+    {
+      "id": "newer",
+      "state": "failed",
+      "flow": {
+        "format": 2,
+        "id": "flow_sample",
+        "revision": 1,
+        "name": "MOSS 本地小管线",
+        "target": "train",
+        "nodes": [
+          {"id":"model","kind":"model","version":1,"x":0,"y":0,"params":{"components.base_model":"moss_image_base","model.root":"@models_pipeline","model.offline":true}},
+          {"id":"adapter","kind":"adapter","version":1,"x":305,"y":0,"params":{"components.adapter":"lora","lora.rank":4,"lora.alpha":4}},
+          {"id":"subset","kind":"subset","version":1,"x":0,"y":235,"params":{"data.directory":"@data_synthetic"}},
+          {"id":"dataset","kind":"dataset","version":1,"x":305,"y":235,"params":{"data.resolution":64}},
+          {"id":"output","kind":"output","version":1,"x":305,"y":452,"params":{"output.name":"small-test","output.parent":"@output_runs","training.save_every":2}},
+          {"id":"runtime","kind":"runtime","version":1,"x":610,"y":548,"params":{"runtime.device":"cpu","training.precision":"fp32"}},
+          {"id":"train","kind":"train","version":1,"x":975,"y":178,"params":{"training.max_steps":4,"training.gradient_accumulation_steps":2,"training.seed":42}}
+        ],
+        "edges": [
+          {"source":"model","target":"adapter","out":"base","port":"base"},
+          {"source":"adapter","target":"train","out":"adapted","port":"adapted"},
+          {"source":"subset","target":"dataset","out":"subset","port":"subset"},
+          {"source":"dataset","target":"train","out":"data","port":"data"},
+          {"source":"output","target":"train","out":"output","port":"output"},
+          {"source":"runtime","target":"train","out":"runtime","port":"runtime"}
+        ]
+      }
+    }
+  ]
+}

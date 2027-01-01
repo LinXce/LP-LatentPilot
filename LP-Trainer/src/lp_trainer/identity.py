@@ -1,0 +1,160 @@
+"""Versioned execution contracts for snapshots, full resumes and staged workers."""
+
+import re
+from importlib import metadata
+
+from . import __version__
+from .components import registry
+from .data.tokens import token_limit_key
+from .files import UserError, fingerprint
+
+# Revisions change only when the respective behavior or tensor layout changes.
+# The package version records provenance and cannot establish compatibility alone.
+EXECUTION = "deterministic-v2"
+IDENTITY_SCHEMA = 1
+_LEGACY_FIELDS = {"version", "environment", "execution", "settings", "data", "components"}
+_LEGACY = {
+    "0.1.0.dev1": _LEGACY_FIELDS,
+    "0.1.0.dev2": _LEGACY_FIELDS | {"base_model"},
+}
+_LEGACY_MODELS = ("moss_image_base", "moss_image_sft")
+
+
+def environment():
+    return {k: metadata.version(k) for k in ("torch", "transformers", "diffusers",
+                                             "pillow", "safetensors", "numpy")}
+
+
+def settings_digest(cfg):
+    # Actual model contents are verified separately. Acquisition and reporting
+    # preferences must not prevent an offline resume of an unchanged training run.
+    settings = {k: v for k, v in cfg.items() if k not in ("output", "resume", "model", "sample")}
+    # Both IDs and revisions live in the contract. Legacy hashes already contain
+    # the architecture, variant and all LoRA fields. Preserve future selections.
+    extra = {k: v for k, v in cfg.get("components", {}).items() if k not in ("base_model", "adapter")}
+    if extra:
+        settings["components"] = extra
+    else:
+        settings.pop("components", None)
+    settings["data"] = {**cfg["data"], "max_tokens": token_limit_key(cfg["data"]["max_tokens"])}
+    settings["runtime"] = {k: v for k, v in cfg["runtime"].items() if k not in ("cache_dir", "ram_cache_mib")}
+    settings["training"] = {k: v for k, v in cfg["training"].items()
+                            if k not in ("save_every", "save_every_epochs")}
+    return fingerprint(settings)
+
+
+def training_identity(cfg):
+    selection = registry.REGISTRY.resolve(cfg)
+    return {
+        "version": __version__, "environment": environment(), "execution": EXECUTION,
+        **selection.ids,
+        "contract": {"schema": IDENTITY_SCHEMA, "model": selection.model.revision,
+                     "adapter": selection.adapter.revision},
+        "settings": settings_digest(cfg),
+    }
+
+
+def execution_identity(cfg, parts, manifest):
+    return {
+        **training_identity(cfg),
+        "data": fingerprint([manifest["samples"], manifest["conditions"].get("empty"),
+                             manifest["tag_csv"]]),
+        "components": {k: v["digest"] for k, v in parts.items()},
+    }
+
+
+def _legacy(identity):
+    version = identity.get("version")
+    return (isinstance(version, str) and version in _LEGACY
+            and identity.keys() == _LEGACY[version]
+            and identity.get("execution") == "deterministic-v2"
+            and ("base_model" not in identity or identity["base_model"] in _LEGACY_MODELS))
+
+
+def _check_contract(identity):
+    contract = identity.get("contract")
+    if (not isinstance(contract, dict) or contract.keys() != {"schema", "model", "adapter"}
+            or any(type(value) is not int or value < 1 for value in contract.values())
+            or not all(isinstance(identity.get(k), str) and identity[k].strip()
+                       for k in ("version", "base_model", "adapter", "execution"))
+            or identity["version"] in _LEGACY):
+        raise UserError("保存点的版本或组件兼容声明 contract 缺失或无效")
+
+
+def historical_execution(identity):
+    """Known experimental dev1 saves can be inspected but have a different step order."""
+    return (isinstance(identity, dict) and identity.keys() == _LEGACY_FIELDS
+            and identity.get("version") == "0.1.0.dev1"
+            and identity.get("execution") == "deterministic-v1")
+
+
+def _check_identity(identity, *, inspect_only=False):
+    """Check a stored identity even if no target configuration is available yet."""
+    if not isinstance(identity, dict):
+        raise UserError("保存点身份无效")
+    if not (_legacy(identity) or (inspect_only and historical_execution(identity))):
+        _check_contract(identity)
+    for key in ("settings", "data"):
+        value = identity.get(key)
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+            raise UserError(f"保存点缺少有效的 {key} 摘要")
+    # Models own their component identifiers. The core uses SHA-256 only for its
+    # own settings and data fingerprints, not for model-specific identifiers.
+    for key in ("environment", "components"):
+        entries = identity.get(key)
+        if (not isinstance(entries, dict) or not entries
+                or not all(isinstance(s, str) and s.strip() for pair in entries.items() for s in pair)):
+            raise UserError(f"保存点缺少有效的 {key} 身份")
+
+
+def check_metadata(identity, metadata, *, inspect_only=False):
+    """Validate duplicated selectors even during inspect without a runtime config."""
+    _check_identity(identity, inspect_only=inspect_only)
+    for key, label in (("base_model", "底模"), ("adapter", "微调算法"), ("contract", "兼容声明")):
+        if ((key in metadata) != (key in identity)
+                or fingerprint(metadata.get(key)) != fingerprint(identity.get(key))):
+            raise UserError(f"保存点{label}身份不一致 {key}")
+
+
+def inspect_components(identity):
+    """Report the known historical algorithm. dev1 did not record the base model ID."""
+    return {"base_model": identity.get("base_model"),
+            "adapter": "lora" if _legacy(identity) or historical_execution(identity) else identity.get("adapter"),
+            "contract": identity.get("contract"), "engine_version": identity.get("version")}
+
+
+def verify_identity(stored, expected, *, preflight=False):
+    """Compare all contract and input fields. The dry check lacks only asset and data digests."""
+    _check_identity(stored)
+    if _legacy(stored):
+        # dev1 has no model ID. Its settings hash binds architecture and variant.
+        if expected["base_model"] not in _LEGACY_MODELS:
+            raise UserError("旧保存点底模不匹配 base_model")
+        stored = {"base_model": expected["base_model"], **stored, "adapter": "lora",
+                  "contract": {"schema": 1, "model": 1, "adapter": 1}}
+    keys = stored.keys() | expected.keys()
+    ignore = {"version"}
+    if preflight:
+        ignore.update(("data", "components"))
+    diff = sorted(k for k in keys - ignore
+                  if k not in stored or k not in expected or stored[k] != expected[k])
+    if diff:
+        raise UserError("完整恢复的组件、环境、设置或输入不匹配 " + ", ".join(diff))
+
+
+def snapshot_config(snapshot):
+    """Normalize only verified legacy shapes in memory, without rewriting the run."""
+    original, identity = snapshot.get("config"), snapshot.get("identity")
+    check_metadata(identity, snapshot)
+    if not isinstance(original, dict) or snapshot.get("engine_version") != identity.get("version"):
+        raise UserError("运行配置或引擎版本来源不一致")
+    if _legacy(identity):
+        expected = ({"base_model": identity["base_model"]} if "base_model" in identity else None)
+        if original.get("components") != expected:
+            raise UserError("旧任务的底模配置不一致")
+        selected = registry.REGISTRY.resolve(original, adapter="lora")
+        return {**original, "components": selected.ids}
+    choices = original.get("components")
+    if not isinstance(choices, dict) or any(choices.get(k) != identity[k] for k in ("base_model", "adapter")):
+        raise UserError("运行记录与底模或微调算法配置不一致")
+    return original

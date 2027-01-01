@@ -1,0 +1,73 @@
+# 将目录改成本机路径。相对路径基于此文件的位置。
+schema_version = 1
+
+[components]
+base_model = "moss_image_base"
+adapter = "lora"
+
+[model]
+root = "D:/LP-Demo/models/MOSS-Image-Base"
+# 先用本地文件，仅缺件时联网。完全断网请设 true。
+offline = false
+cache_dir = "D:/LP-Demo/cache/models"
+# search_dirs = ["D:/ComfyUI/models"]
+# max_download_gib = 1.0
+
+[data]
+directory = "D:/LP-Demo/datasets/demo-8"
+caption_format = "text"
+# 字幕是标签且希望转为布局时，将上面设为 layout_json，并提供分类表。
+# tag_csv = "D:/LP-Demo/assets/danbooru_tags_classified.csv"
+resolution = 1024
+buckets = true
+# 0 或省略表示不限制。也可填正整数，例如 8192，超限时会提示。
+max_tokens = 0
+
+[lora]
+rank = 16
+alpha = 16
+targets = "all"
+
+[training]
+precision = "bf16"
+optimizer = "adamw"
+schedule = "constant"
+learning_rate = 0.0001
+weight_decay = 0.01
+max_grad_norm = 1.0
+batch_size = 1
+gradient_accumulation_steps = 2
+gradient_checkpointing = true
+max_steps = 20
+save_every = 10
+seed = 42
+
+[runtime]
+device = "cuda"
+text_reserve_gib = 3.0
+auto_offload = true
+train_reserve_gib = 6.0
+activation_offload = true
+vae_tiling = true
+cache_dir = "D:/LP-Demo/cache/encoded"
+
+[sample]
+# 移除整个 sample 段可以关闭采样。
+prompts = ["A wooden cabin beside a turquoise lake at sunset, pine trees, mountain landscape"]
+negative_prompt = "blurry, watermark"
+seed = 42
+width = 768
+height = 768
+steps = 20
+guidance = 3.0
+every_steps = 10
+at_end = true
+
+[output]
+parent = "D:/LP-Demo/runs"
+name = "demo"
+
+# 完整恢复和仅权重初始化二选一。新训练无需填写。
+# [resume]
+# state = "D:/LP-Demo/runs/demo-20261221-001/checkpoints/step_00000010"
+# weights = "D:/LP-Demo/runs/demo-20261221-001/exports/demo.safetensors"

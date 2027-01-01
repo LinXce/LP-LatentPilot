@@ -1,0 +1,43 @@
+import { shallowReactive, watch } from 'vue'
+import { runs, target, points } from './state'
+import { data } from './assets'
+import type { Progress, Run, Report } from './protocol'
+import { finished } from './protocol'
+interface Sample {
+  row: Run
+  points: Progress[]
+  report?: Report
+}
+const memory = shallowReactive(new Map<string, Sample>())
+const refFor = (workflow: string, task: string) => workflow + '/' + task
+
+// Only the selected run has a stream. Switching targets retains a bounded
+// per-branch view. Off-screen branches never own timers or fetches.
+export function keepObservations() {
+  return watch(
+    [target, points, data],
+    ([row, curve, report]) => {
+      if (!row) return
+      const k = refFor(row.workflow, row.target)
+      if (!memory.has(k) && memory.size >= 12) memory.delete(memory.keys().next().value!)
+      memory.set(k, { row, points: curve, report: row.result || report })
+    },
+    { flush: 'post' },
+  )
+}
+export function recentFor(workflow: string, task: string) {
+  const pair = refFor(workflow, task)
+  const recent = runs.value.filter((r) => refFor(r.workflow, r.target) === pair)
+  const chosen = memory.get(pair)?.row
+  if (chosen && !recent.some((r) => r.id === chosen.id)) recent.unshift(chosen)
+  return recent
+}
+export function observation(workflow: string, task: string) {
+  const k = refFor(workflow, task)
+  const saved = memory.get(k)
+  const list = recentFor(workflow, task)
+  const live = saved && list.find((r) => r.id === saved.row.id)
+  if (saved && (!live || live.seq <= saved.row.seq || finished(saved.row.status))) return saved
+  const row = live ?? list[0]
+  if (row) return { row, report: row.result || undefined, points: [] }
+}

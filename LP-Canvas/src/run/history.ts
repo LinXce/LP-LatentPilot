@@ -1,0 +1,69 @@
+import { ref } from 'vue'
+import { api, notify, snapshot } from '../client'
+import { leaveSnapshot, readSnapshot, replace, selected, doc } from '../flow/editor'
+import { readWorkflow } from '../flow/graph'
+import type { Workflow } from '../flow/types'
+import type { Snapshot } from './protocol'
+import { panel, target } from './state'
+export const creating = ref(false)
+export const requestSnapshot = (run: string) => api<Snapshot>('/runs/' + run + '/snapshot')
+export function viewGraph(run: string, info: Snapshot, keepPanel = false) {
+  try {
+    const w = readWorkflow(JSON.stringify(info.flow))
+    readSnapshot(w, run)
+    if (!keepPanel) panel.value = false
+  } catch (e) {
+    notify(e)
+  }
+}
+export const loadingGraph = ref(false)
+export async function inspectRun(run: string) {
+  if (loadingGraph.value) return
+  const previous = doc.value
+  loadingGraph.value = true
+  try {
+    const info = await requestSnapshot(run)
+    if (target.value?.id !== run || !panel.value) return
+    if (doc.value !== previous) throw Error('画布已更改，请重新选择快照')
+    viewGraph(run, info, true)
+  } catch (e) {
+    notify(e)
+  } finally {
+    loadingGraph.value = false
+  }
+}
+export async function derive(run: string, mode: 'copy' | 'state' | 'weights' = 'copy', asset?: string) {
+  if (creating.value) return
+  const was = doc.value
+  creating.value = true
+  try {
+    const result = await api<{ flow: Workflow; version_changed: boolean }>('/runs/' + run + '/derive', {
+      mode,
+      asset,
+    })
+    const flow = readWorkflow(JSON.stringify(result.flow))
+    if (doc.value !== was) throw Error('画布已更改，请重新选择来源')
+    leaveSnapshot()
+    replace(flow)
+    panel.value = false
+    const start = flow.edges.find((e) => e.target === flow.target && e.port === 'initial')
+    if (mode !== 'copy' && start) selected.value = [start.source]
+    notify(
+      result.version_changed
+        ? '原任务使用引擎 ' +
+            flow.engine +
+            '，请核对与 ' +
+            snapshot.value.capabilities.engine_version +
+            ' 的默认值差异'
+        : mode === 'state'
+          ? '已创建续训草稿，保留原总步数'
+          : mode === 'weights'
+            ? '已导入权重，将从第 0 步重新训练'
+            : '已复制为新工作流',
+    )
+  } catch (e) {
+    notify(e)
+  } finally {
+    creating.value = false
+  }
+}

@@ -1,0 +1,368 @@
+<script setup lang="ts">
+import Modal from './Modal.vue'
+import PathPicker from './PathPicker.vue'
+import { preflight } from '../flow/preflight'
+import { computed, nextTick, ref, watch } from 'vue'
+import {
+  Search,
+  PanelRightClose,
+  Trash2,
+  Copy,
+  RotateCcw,
+  CircleHelp,
+  ArrowUp,
+  ArrowDown,
+  ScanSearch,
+} from '@lucide/vue'
+import {
+  current,
+  doc,
+  copy,
+  paste,
+  patch,
+  remove,
+  inspector,
+  readonly,
+  focusField,
+  edit,
+} from '../flow/editor'
+import { enabled, fieldsFor, setField, parsed } from '../flow/fields'
+import { specs, notify, online } from '../client'
+import { label, display, quick } from '../flow/labels'
+import { icons, color } from '../flow/visual'
+import { observation, recentFor } from '../run/observers'
+import { observe } from '../run/state'
+import { statuses } from '../run/protocol'
+import { hints } from '../flow/hints'
+import { users, isolate, targetFor } from '../flow/branches'
+import { select, focus } from '../flow/editor'
+import { shortKey } from '../flow/fields'
+const needle = ref(''),
+  help = ref('')
+watch(
+  () => current.value?.id,
+  () => {
+    needle.value = ''
+    help.value = ''
+  },
+)
+watch(
+  focusField,
+  async ({ key }) => {
+    if (!key) return
+    needle.value = ''
+    await nextTick()
+    const item = document.getElementById('in-' + key)
+    item?.scrollIntoView({ block: 'center' })
+    item?.focus({ preventScroll: true })
+  },
+  { immediate: true },
+)
+const warnings = computed(() =>
+  current.value
+    ? hints(doc.value, current.value, specs.value[current.value.kind], fieldsFor(current.value))
+    : [],
+)
+const records = computed(() =>
+  current.value?.kind === 'train' ? recentFor(doc.value.id, current.value.id) : [],
+)
+const affected = computed(() => (current.value ? users(doc.value, current.value.id) : []))
+const tasks = computed(() => doc.value.nodes.filter((n) => n.kind === 'train'))
+const titleFor = (id: string) =>
+  tasks.value.find((n) => n.id === id)?.label || '训练 ' + (tasks.value.findIndex((n) => n.id === id) + 1)
+const canIsolate = computed(() => affected.value.some((t) => t.id === doc.value.target))
+function isolateHere() {
+  try {
+    const { nodes, edges, selected } = isolate(doc.value, current.value!.id)
+    edit({ nodes, edges })
+    select(selected)
+    focus.value = { fit: true }
+  } catch (e) {
+    notify(e)
+  }
+}
+const incoming = computed(() =>
+  doc.value.edges.filter((e) => e.target === current.value?.id && e.port === 'subset'),
+)
+function reorder(i: number, delta: number) {
+  const edges = [...doc.value.edges],
+    a = edges.indexOf(incoming.value[i]),
+    b = edges.indexOf(incoming.value[i + delta])
+  if (a < 0 || b < 0) return
+  ;[edges[a], edges[b]] = [edges[b], edges[a]]
+  edit({ edges })
+}
+const fields = computed(() => {
+  const n = current.value
+  if (!n) return []
+  if (n.version !== specs.value[n.kind]?.version) return []
+  const common = (quick[n.kind] ?? []).map((k) => shortKey(n, k))
+  return Object.entries(fieldsFor(n))
+    .filter(([k, f]) => f.owner === n.kind && !['output.directory', 'data.subsets'].includes(k))
+    .map(([k, f]) => ({
+      key: k,
+      f,
+      modified: k in n.params,
+      value: n.params[k] ?? f.default,
+      allowed:
+        enabled(k, n.params) &&
+        (k !== 'sample.use_ema' ||
+          !affected.value.length ||
+          affected.value.some((t) => Number(t.params['training.ema_window'] ?? 0) > 0)),
+      order: common.indexOf(k) < 0 ? 99 : common.indexOf(k),
+    }))
+    .filter((o) => (o.key + label(o.key) + o.f.detail).toLowerCase().includes(needle.value.toLowerCase()))
+    .sort((a, b) => a.order - b.order)
+})
+function change(e: Event, key: string) {
+  const n = current.value!,
+    input = e.target as HTMLInputElement
+  const f = fieldsFor(n)[key]
+  try {
+    if (input.validity.badInput || input.validity.stepMismatch) throw Error('请输入有效数字')
+    let v = parsed(input.value, f)
+    if (f.type === 'list') {
+      const lines = input.value.split('\n').filter((s) => s.trim())
+      if (key.endsWith('.blocks') && lines.some((line) => !Number.isSafeInteger(Number(line))))
+        throw Error('请每行填写一个整数层号')
+      v = lines.length ? (key.endsWith('.blocks') ? lines.map(Number) : lines) : undefined
+    }
+    setField(n, key, v)
+  } catch (err) {
+    notify(err)
+    const v = n.params[key] ?? f.default
+    input.value = Array.isArray(v) ? v.join('\n') : String(v)
+  }
+}
+const askReset = ref(false)
+const cleared = computed(() =>
+  Object.keys(current.value?.params || {}).filter(
+    (k) =>
+      !k.startsWith('components.') &&
+      k !== 'output.name' &&
+      k !== 'model.search_dirs' &&
+      !fieldsFor(current.value!)[k]?.path,
+  ),
+)
+function reset() {
+  const n = current.value!
+  const keep = Object.entries(n.params).filter(([k]) => !cleared.value.includes(k))
+  patch(n.id, { params: Object.fromEntries(keep), inactive: undefined })
+  askReset.value = false
+}
+function duplicateSelection() {
+  copy()
+  paste()
+}
+</script>
+<template>
+  <aside class="inspector pane">
+    <div class="pane-title">
+      <strong>节点参数</strong>
+      <button title="收起参数" @click="inspector = false"><PanelRightClose :size="17" /></button>
+    </div>
+    <template v-if="current">
+      <div class="identity">
+        <i :style="{ '--tint': color(current.kind) }">
+          <component :is="icons[current.kind] || icons.unknown" :size="20" />
+        </i>
+        <input
+          aria-label="重命名节点"
+          :disabled="readonly"
+          :value="current.label || specs[current.kind]?.title || current.kind"
+          @change="patch(current.id, { label: ($event.target as HTMLInputElement).value.trim() })"
+        />
+        <button title="复制节点" :disabled="readonly" @click="duplicateSelection">
+          <Copy :size="15" />
+        </button>
+        <button title="删除选中节点" :disabled="readonly" @click="remove"><Trash2 :size="15" /></button>
+      </div>
+      <p class="tip" v-if="current.version !== specs[current.kind]?.version">
+        该节点无法按当前版本解析，原始内容已保留。连接到此节点的任务无法执行。
+      </p>
+      <label class="filter">
+        <Search :size="15" />
+        <input v-model="needle" placeholder="搜索参数 / 原生字段" />
+      </label>
+      <div class="scroll" :key="current.id">
+        <p v-for="(h, i) in warnings" :key="'warning' + i" class="warning hint">{{ h.message }}</p>
+        <label v-if="records.length && !readonly" class="branch-info">
+          画布观察记录
+          <select
+            :value="observation(doc.id, current.id)?.row.id"
+            @change="observe(($event.target as HTMLSelectElement).value, true)"
+          >
+            <option v-for="r in records" :value="r.id" :key="r.id">
+              {{ r.id.slice(0, 7) }} · {{ r.name }} · {{ statuses[r.status] }}
+            </option>
+          </select>
+        </label>
+        <div v-if="current.origin" class="branch-info">
+          来源 {{ current.origin.run_id.slice(0, 8) }} · {{ current.origin.step }} 步
+          {{ current.origin.ema ? ' · EMA' : '' }}
+          <span :title="current.origin.sha256">SHA-256　{{ current.origin.sha256.slice(0, 16) }}…</span>
+          <span>
+            {{ current.kind === 'state' ? '恢复完整状态，保留总目标' : '权重初始化，从第 0 步开始' }}
+          </span>
+        </div>
+        <div v-if="affected.length > 1" class="branch-info">
+          <span>修改会影响 {{ affected.map((t) => titleFor(t.id)).join('、') }}</span>
+          <button class="outline" :disabled="readonly || !canIsolate" @click="isolateHere">
+            只给此分支复制
+          </button>
+        </div>
+        <button
+          v-else-if="affected.length && targetFor(doc, current) !== doc.target"
+          :disabled="readonly"
+          class="branch-info"
+          @click="edit({ target: targetFor(doc, current) })"
+        >
+          切换到 {{ titleFor(affected[0].id) }} 分支
+        </button>
+        <div v-if="current.kind === 'dataset' && incoming.length > 1">
+          <div class="section-name">子集顺序</div>
+          <div v-for="(e, j) in incoming" :key="e.source" class="flex-row">
+            <span>
+              {{ j + 1 }} · {{ doc.nodes.find((n) => n.id === e.source)?.label || e.source.slice(0, 9) }}
+            </span>
+            <div class="grow" />
+            <button title="上移子集" :disabled="!j || readonly" @click="reorder(j, -1)">
+              <ArrowUp :size="14" />
+            </button>
+            <button
+              title="下移子集"
+              :disabled="j === incoming.length - 1 || readonly"
+              @click="reorder(j, 1)"
+            >
+              <ArrowDown :size="14" />
+            </button>
+          </div>
+        </div>
+        <div v-for="(o, i) in fields" :key="o.key">
+          <div v-if="!i || (fields[i - 1].order !== 99 && o.order === 99)" class="section-name">
+            {{ o.order === 99 ? '更多参数' : '常用设置' }}
+          </div>
+          <div
+            :id="'field-' + o.key"
+            :class="['field', { blocked: !o.allowed, boolean: o.f.type === 'bool' }]"
+          >
+            <div class="field-head">
+              <label :for="'in-' + o.key">{{ label(o.key) }}</label>
+              <button
+                :title="o.f.detail"
+                :aria-label="label(o.key) + ' 参数详情'"
+                @click="help = help === o.key ? '' : o.key"
+              >
+                <CircleHelp :size="14" />
+              </button>
+              <button
+                v-if="o.modified"
+                class="modified"
+                title="恢复默认"
+                :disabled="readonly"
+                @click="setField(current!, o.key)"
+              >
+                <RotateCcw :size="12" />
+              </button>
+            </div>
+            <p v-if="help === o.key" class="detail">
+              {{ o.f.detail }}
+              <br />
+              {{ o.key }} · 默认 {{ display(o.f.default) || '空' }}
+            </p>
+            <p v-if="o.key === 'sample.use_ema' && !o.allowed" class="detail">
+              先在训练任务中启用 EMA 窗口。
+            </p>
+            <p v-if="!o.allowed && o.modified" class="error">与当前模式可能冲突，可点恢复默认移除此项。</p>
+            <div class="control">
+              <button
+                v-if="o.f.type === 'bool'"
+                :id="'in-' + o.key"
+                class="toggle"
+                :class="{ on: o.value }"
+                role="switch"
+                :aria-checked="Boolean(o.value)"
+                :disabled="readonly || !o.allowed"
+                @click="setField(current, o.key, !o.value)"
+              ></button>
+              <select
+                v-else-if="o.f.choices.length"
+                :id="'in-' + o.key"
+                :value="o.value"
+                :disabled="readonly || !o.allowed"
+                @change="change($event, o.key)"
+              >
+                <option v-for="v in o.f.choices" :key="String(v)" :value="v">{{ display(v) }}</option>
+              </select>
+              <PathPicker
+                v-else-if="o.f.path || o.key === 'model.search_dirs'"
+                :field="o.key"
+                :value="o.value"
+                :disabled="readonly"
+                @change="setField(current!, o.key, $event)"
+              />
+              <textarea
+                v-else-if="o.f.type === 'list'"
+                :id="'in-' + o.key"
+                rows="3"
+                :value="(o.value as string[]).join('\n')"
+                :disabled="readonly"
+                placeholder="每行一项"
+                @change="change($event, o.key)"
+              ></textarea>
+              <input
+                v-else
+                :id="'in-' + o.key"
+                :value="o.value"
+                :disabled="readonly || !o.allowed"
+                :type="o.f.type === 'str' ? 'text' : 'number'"
+                step="any"
+                @change="change($event, o.key)"
+              />
+            </div>
+          </div>
+        </div>
+        <p v-if="!fields.length" class="tip">{{ needle ? '没有匹配的参数' : '此节点没有可编辑参数' }}</p>
+      </div>
+      <button
+        v-if="['model', 'dataset'].includes(current.kind)"
+        class="reset inspect-check"
+        :disabled="!online || readonly"
+        @click="preflight(current.kind, current.id)"
+      >
+        <ScanSearch :size="14" />
+        {{ current.kind === 'model' ? '只检查模型' : '只检查数据集' }}
+      </button>
+      <button
+        v-if="fields.length"
+        :disabled="readonly || !cleared.length"
+        class="reset"
+        @click="askReset = true"
+      >
+        <RotateCcw :size="14" />
+        恢复节点默认值
+      </button>
+      <Modal v-if="askReset" title="恢复节点默认值" @close="askReset = false">
+        <p>仅重置当前组件的参数，保留资源绑定、输出名称和其他组件草稿。可撤销。</p>
+        <p v-for="k in cleared" :key="k">
+          {{ label(k) }}　{{ display(current.params[k]) }}　→　{{
+            display(fieldsFor(current)[k]?.default) || '空'
+          }}
+        </p>
+        <template #footer>
+          <button @click="askReset = false">取消</button>
+          <button class="primary" @click="reset">恢复默认</button>
+        </template>
+      </Modal>
+    </template>
+    <div v-else class="tip">
+      选择节点以编辑参数。
+      <br />
+      双击空白处添加节点。
+      <br />
+      按住 Shift 拖动可框选多个节点。
+      <br />
+      当前工作流有 {{ doc.nodes.length }} 个节点。
+    </div>
+  </aside>
+</template>

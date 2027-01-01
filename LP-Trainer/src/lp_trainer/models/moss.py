@@ -1,0 +1,218 @@
+"""Bucketed training and preview inference for MOSS-Image Base and SFT.
+
+Tensor conventions and computations adapted from MOSS-Image-Base
+pipeline_moss_image.py (Apache-2.0, see THIRD_PARTY.md). This implementation
+operates at the true caption length and checkpoints individual joint blocks.
+"""
+
+from contextlib import nullcontext
+
+import torch
+from torch import nn
+from torch.nn import functional as F
+from torch.utils.checkpoint import checkpoint
+
+from ..files import UserError
+from .weights import assign
+
+
+class Norm(nn.Module):
+    def __init__(self, width):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(width))
+
+    def forward(self, x):
+        raw = x.float()
+        rms_inv = torch.rsqrt(raw.square().mean(dim=-1, keepdim=True) + 1e-6)
+        return (raw * rms_inv).to(x.dtype) * self.weight
+
+
+class Coordinates(nn.Module):
+    def __init__(self, head_dim, base):
+        super().__init__()
+        n = head_dim // 8
+        self.register_buffer("bands", 1 / (base ** (torch.arange(n, dtype=torch.float32) / n)))
+
+    def forward(self, h, w, length, dtype, mask=None):
+        device = self.bands.device
+        positions = torch.zeros((h * w + length, 4), dtype=torch.float32, device=device)
+        positions[:h*w, 1] = length
+        positions[h*w:, 1] = torch.arange(length, device=device)
+        grid = positions[:h*w].view(h, w, 4)
+        grid[:, :, 2] = torch.arange(h, device=device)[:, None] - (h - 1) / 2
+        grid[:, :, 3] = torch.arange(w, device=device) - (w - 1) / 2
+        positions = positions.unsqueeze(0)
+        if mask is not None:
+            positions = positions.expand(mask.shape[0], -1, -1).clone()
+            positions[:, :h*w, 1] = mask.sum(1, keepdim=True)
+        phase = (positions[..., None] * self.bands.float()).flatten(2).unsqueeze(2)
+        return phase.cos().to(dtype), phase.sin().to(dtype)
+
+
+def rotate(x, angles):
+    cos, sin = angles
+    a, b = x.chunk(2, -1)
+    return torch.cat((a * cos - b * sin, b * cos + a * sin), dim=-1)
+
+
+def gated(hidden, gate):
+    gain = 4 * torch.tanh(gate * 0.25) * gate.sigmoid()
+    return gain * (25 * torch.tanh(hidden / 25))
+
+
+class AttentionBlock(nn.Module):
+    def __init__(self, dim, heads):
+        super().__init__()
+        self.heads = heads
+        self.norm1 = Norm(dim)
+        self.norm2 = Norm(dim)
+        self.q_norm = Norm(dim // heads)
+        self.k_norm = Norm(dim // heads)
+
+    def attend(self, q, k, v, angles, mask=None):
+        # Q/K are normalized separately for each head before rotary embedding.
+        shape = (self.heads, -1)
+        q = rotate(self.q_norm(q.unflatten(-1, shape)), angles)
+        k = rotate(self.k_norm(k.unflatten(-1, shape)), angles)
+        v = v.unflatten(-1, shape)
+        out = F.scaled_dot_product_attention(*(t.transpose(1, 2) for t in (q, k, v)),
+                                             attn_mask=mask)
+        return out.transpose(1, 2).flatten(2)
+
+
+class RefineText(AttentionBlock):
+    def __init__(self, dim, heads, hidden):
+        super().__init__(dim, heads)
+        self.qkv = nn.Linear(dim, 3 * dim)
+        self.proj = nn.Linear(dim, dim)
+        self.ffn_up = nn.Linear(dim, hidden)
+        self.ffn_gate = nn.Linear(dim, hidden)
+        self.ffn_down = nn.Linear(hidden, dim)
+
+    def forward(self, value, angles, mask=None):
+        q, k, v = self.qkv(self.norm1(value)).chunk(3, dim=-1)
+        value = value + self.proj(self.attend(q, k, v, angles, mask))
+        normalized = self.norm2(value)
+        return value + self.ffn_down(gated(self.ffn_up(normalized), self.ffn_gate(normalized)))
+
+
+class TextEmbedding(nn.Module):
+    def __init__(self, features, dim, heads, hidden):
+        super().__init__()
+        self.proj = nn.Linear(features, dim)
+        self.blocks = nn.ModuleList(RefineText(dim, heads, hidden) for _ in range(2))
+
+    def forward(self, x, angles, mask=None):
+        x = self.proj(x)
+        for block in self.blocks:
+            x = block(x, angles, mask)
+        return x
+
+
+class JointBlock(AttentionBlock):
+    def __init__(self, dim, heads, hidden):
+        super().__init__(dim, heads)
+        self.proj = nn.ModuleDict({k: nn.Linear(dim, dim, bias=False) for k in "qkvo"})
+        self.proj["ffn_up_gate"] = nn.Linear(dim, hidden * 2, bias=False)
+        self.proj["ffn_down"] = nn.Linear(hidden, dim, bias=False)
+
+    def forward(self, x, angles, mod, mask=None):
+        offset, scale, gain, f_offset, f_scale, f_gain = mod.chunk(6, dim=1)
+        y = self.norm1(x) * (1 + scale) + offset
+        q, k, v = (self.proj[key](y) for key in "qkv")
+        x = x + self.proj["o"](self.attend(q, k, v, angles, mask)) * gain
+        y = self.norm2(x) * (1 + f_scale) + f_offset
+        hidden, gate = self.proj["ffn_up_gate"](y).chunk(2, dim=-1)
+        return x + self.proj["ffn_down"](gated(hidden, gate)) * f_gain
+
+
+class MossDiT(nn.Module):
+    """Input is [B, C, H, W], [B] timesteps and right-padded [B, S, text_dim]."""
+
+    def __init__(self, cfg):
+        super().__init__()
+        dim, heads, hidden = cfg["dim"], cfg["num_heads"], cfg["ffn_dim"]
+        self.half_freq = cfg["freq_dim"] // 2
+        if (not self.half_freq or cfg["freq_dim"] % 2 or dim % (heads * 8)
+                or cfg["num_layers"] <= 0):
+            raise UserError("不兼容的 MOSS 结构参数")
+        self.video_embedder = nn.Linear(cfg["latent_channels"], dim)
+        self.text_embedder = TextEmbedding(cfg["text_dim"], dim, heads, hidden)
+        self.rope = Coordinates(dim // heads, cfg.get("rope_base", 10000.0))
+        self.time_embedding = nn.Sequential(nn.Linear(cfg["freq_dim"], dim),
+                                            nn.SiLU(), nn.Linear(dim, dim))
+        self.shared_block_modulation = nn.Linear(dim, dim * 6)
+        self.layers = nn.ModuleList(JointBlock(dim, heads, hidden) for _ in range(cfg["num_layers"]))
+        self.video_head_modulation = nn.Linear(dim, dim * 2)
+        self.final_norm_video = Norm(dim)
+        self.final_linear_video = nn.Linear(dim, cfg["latent_channels"], bias=False)
+        self.gradient_checkpointing = True
+        self._layout_config = dict(cfg)
+        self.preserve_rng = False
+        self.activation_offload = False
+
+    def adapter_layout(self, targets, blocks, dropout):
+        from .moss_layout import projections
+
+        self.preserve_rng = bool(dropout)
+        return projections(self._layout_config, targets, blocks), self.video_embedder.weight.device
+
+    def _condition(self, context, h, w, dtype, mask, preview_cache):
+        # Only the joint blocks depend on the denoising trajectory. The prompt
+        # projection and rotary grid are fixed for one unpadded preview.
+        if preview_cache is not None:
+            if torch.is_grad_enabled() or self.training or mask is not None:
+                raise UserError("采样临时缓存只允许用于无填充的推理")
+            key = (self, context, h, w)
+            if key in preview_cache:
+                return preview_cache[key]
+        angles = self.rope(h, w, context.size(1), dtype, mask)
+        attention = mask[:, None, None, :] if mask is not None else None
+        text = self.text_embedder(context.to(dtype), tuple(v[:, h*w:] for v in angles), attention)
+        condition = text, angles, attention
+        if preview_cache is not None:
+            preview_cache[key] = condition
+        return condition
+
+    def forward(self, latent, timestep, context, *, skip_layer=-1, context_mask=None,
+                preview_cache=None):
+        if (latent.ndim != 4 or context.ndim != 3 or latent.size(0) != context.size(0)
+                or not context.size(1) or latent.size(0) != timestep.numel()):
+            raise UserError("DiT 输入图像、时间步与文本条件批量不一致或文本为空")
+        batch, channels, h, w = latent.shape
+        dtype = self.video_embedder.weight.dtype
+        scales = torch.arange(self.half_freq, device=latent.device, dtype=torch.float64)
+        phase = timestep.reshape(batch, 1).double() * (10000 ** (-scales / self.half_freq))
+        t = self.time_embedding(torch.cat((phase.cos(), phase.sin()), 1).float().to(dtype))
+        mod = self.shared_block_modulation(t).view(batch, 6, -1)
+        offset, scale = self.video_head_modulation(t).view(batch, 2, -1).chunk(2, dim=1)
+
+        image = self.video_embedder(latent.flatten(2).transpose(1, 2).contiguous().to(dtype))
+        text, angles, mask = self._condition(context, h, w, dtype, context_mask, preview_cache)
+        sequence = torch.cat((image, text), dim=1)
+        mask = F.pad(mask, (h*w, 0), value=True) if mask is not None else None
+        for index, block in enumerate(self.layers):
+            if index == skip_layer:
+                continue
+            if self.gradient_checkpointing and torch.is_grad_enabled():
+                # Offload checkpoint inputs only. Nested tensors of the frozen RoPE
+                # grid are shared by all blocks, avoiding a second large model copy.
+                offload = self.activation_offload and sequence.is_cuda
+                with torch.autograd.graph.save_on_cpu(pin_memory=True) if offload else nullcontext():
+                    sequence = checkpoint(block, sequence, angles, mod, mask, use_reentrant=False,
+                                          preserve_rng_state=self.preserve_rng)
+            else:
+                sequence = block(sequence, angles, mod, mask)
+        image = self.final_norm_video(sequence[:, :h*w]) * (1 + scale) + offset
+        return self.final_linear_video(image).transpose(1, 2).reshape(batch, channels, h, w)
+
+
+def load_dit(part, device, dtype, offload_blocks, storage="native"):
+    with torch.device("meta"):
+        model = MossDiT(part["config"])
+    if not 0 <= offload_blocks <= len(model.layers):
+        raise UserError("runtime.offload_blocks 超出 DiT 层数")
+    # Avoid materializing any frozen CPU projection on the GPU at load time.
+    on_cpu = tuple(f"layers.{i}.proj." for i in range(offload_blocks))
+    return assign(model, part, "transformer", device=device, dtype=dtype, on_cpu=on_cpu,
+                  storage=storage)

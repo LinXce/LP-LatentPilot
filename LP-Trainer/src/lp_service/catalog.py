@@ -1,0 +1,176 @@
+"""Execution contract for Canvas v1, derived from the engine, independent of Vue."""
+
+from functools import lru_cache
+
+from lp_trainer import __version__
+from lp_trainer.components.registry import REGISTRY
+from lp_trainer.config import schema
+
+from .errors import Problem
+
+NAMES = {
+    "model": "底模组件",
+    "adapter": "微调算法",
+    "subset": "数据子集",
+    "dataset": "数据集",
+    "optimizer": "优化器与学习率",
+    "runtime": "运行资源",
+    "output": "保存与输出",
+    "sample": "采样计划",
+    "state": "完整续训",
+    "weights": "权重初始化",
+    "train": "训练任务",
+    "chart": "训练曲线",
+    "gallery": "采样对比",
+    "artifacts": "保存点与权重",
+}
+OUTPUTS = {
+    "model": ("base", "底模"),
+    "adapter": ("adapted", "训练模型"),
+    "subset": ("subset", "子集"),
+    "dataset": ("data", "数据集"),
+    "optimizer": ("optimizer", "更新策略"),
+    "runtime": ("runtime", "资源"),
+    "output": ("output", "保存策略"),
+    "sample": ("sample", "采样计划"),
+    "state": ("state", "完整状态"),
+    "weights": ("weights", "权重"),
+}
+OBSERVERS = {
+    "chart": ("metrics", "指标"),
+    "gallery": ("previews", "样图"),
+    "artifacts": ("artifacts", "产物"),
+}
+OPTIM = {
+    "optimizer",
+    "learning_rate",
+    "weight_decay",
+    "max_grad_norm",
+    "schedule",
+    "warmup_steps",
+    "min_lr_ratio",
+}
+SUBSET = {
+    "directory",
+    "caption_format",
+    "fixed_caption",
+    "caption_extension",
+    "prefix",
+    "suffix",
+    "recursive",
+    "repeats",
+    "weight",
+    "flip",
+    "alpha_mask",
+}
+SPECIAL = {"schema_version", "architecture", "variant"}
+ROOT_FIELDS = {
+    "components.base_model": "model",
+    "components.adapter": "adapter",
+    "resume.state": "state",
+    "resume.weights": "weights",
+}
+
+
+def owner(key, adapter):
+    if key in SPECIAL:
+        return "protocol"
+    if key in ROOT_FIELDS:
+        return ROOT_FIELDS[key]
+    section, name = key.split(".", 1)
+    if section == "data":
+        return "subset" if name in SUBSET else "dataset"
+    if section == adapter:
+        return "adapter"
+    if section == "training":
+        if name in OPTIM:
+            return "optimizer"
+        if name in ("precision", "gradient_checkpointing"):
+            return "runtime"
+        if name in ("save_every", "save_every_epochs"):
+            return "output"
+        return "train"
+    if section not in ("model", "output", "runtime", "sample"):
+        raise ValueError(f"参数尚未分配到节点 {key}")
+    return section
+
+
+def socket(key, label, *types, optional=False, many=False):
+    return dict(id=key, label=label, types=types or (key,), many=many, required=not optional)
+
+
+def nodes():
+    result = {key: dict(title=title, version=1, inputs=[], outputs=[]) for key, title in NAMES.items()}
+    for key, spec in OUTPUTS.items():
+        result[key]["outputs"] = [socket(*spec)]
+    result["adapter"]["inputs"] = [socket("base", "底模")]
+    result["dataset"]["inputs"] = [socket("subset", "数据子集", many=True)]
+    result["train"]["inputs"] = [
+        socket("adapted", "训练模型"),
+        socket("data", "训练数据"),
+        socket("output", "保存策略"),
+        socket("optimizer", "更新策略", optional=True),
+        socket("runtime", "运行资源", optional=True),
+        socket("sample", "采样计划", optional=True),
+        socket("initial", "起点", "state", "weights", optional=True),
+    ]
+    for key, spec in OBSERVERS.items():
+        result[key]["inputs"] = [socket(*spec)]
+        result["train"]["outputs"].append(socket(*spec))
+    return result
+
+
+NODES = nodes()
+
+
+def capabilities():
+    return dict(
+        api=1,
+        workflow=1,
+        engine_version=__version__,
+        components=REGISTRY.catalog(),
+        nodes=NODES,
+        features=[
+            "catalog",
+            "resources",
+            "checks",
+            "native",
+            "queue",
+            "stream",
+            "downloads",
+            "artifacts",
+            "samples",
+            "shutdown",
+            "history",
+            "restore",
+            "branches",
+            "control",
+            "diagnostics",
+        ],
+        limits={"nodes": 1000, "edges": 4000},
+    )
+
+
+@lru_cache(maxsize=16)
+def _catalog(base_model, adapter):
+    meta = schema(base_model, adapter)
+    if set(meta["subset_fields"]) != SUBSET:
+        raise ValueError("数据子集契约与引擎不符")
+    for key, f in meta["fields"].items():
+        f["owner"] = owner(key, adapter)
+    return meta
+
+
+def catalog(base_model, adapter):
+    if (base_model, adapter) not in REGISTRY.matrix:
+        raise Problem("不支持的底模和微调算法组合", code="components")
+    return _catalog(base_model, adapter)
+
+
+def snapshot():
+    return {
+        "capabilities": capabilities(),
+        "catalogs": {
+            f"{model}/{algorithm}": catalog(model, algorithm) for model, algorithm in REGISTRY.matrix
+        },
+    }

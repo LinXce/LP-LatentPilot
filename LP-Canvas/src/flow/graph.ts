@@ -1,0 +1,221 @@
+import { branchIndex, targetFor } from './branches.ts'
+import data from '../catalog.json' with { type: 'json' }
+import type { Block, Link, Params, Pin, Snapshot, Spec, Workflow } from './types.ts'
+
+export const offline = data as unknown as Snapshot
+const inputTypes = new Map(
+  Object.values(offline.catalogs).flatMap((c) =>
+    Object.entries(c.fields).map(([k, f]) => [k, f.type] as const),
+  ),
+)
+export const id = () => crypto.randomUUID().replaceAll('-', '')
+export const modelKey = 'components.base_model'
+export const adapterKey = 'components.adapter'
+export const newBlock = (kind: string, x: number, y: number, params: Params = {}, key = id()): Block => ({
+  id: key,
+  kind,
+  version: 1,
+  x,
+  y,
+  params,
+})
+export function blank(name = '未命名工作流'): Workflow {
+  return { id: id(), format: 1, name, revision: 1, target: '', nodes: [], edges: [] }
+}
+export function example(): Workflow {
+  const w = blank('MOSS 单任务')
+  w.target = 'train'
+  w.nodes = [
+    newBlock('model', 0, 0, { [modelKey]: 'moss_image_base' }, 'model'),
+    newBlock('adapter', 310, 0, { [adapterKey]: 'lora' }, 'adapter'),
+    newBlock('subset', 0, 230, {}, 'subset'),
+    newBlock('dataset', 310, 230, {}, 'dataset'),
+    newBlock('output', 310, 452, { 'output.name': 'moss-study' }, 'output'),
+    newBlock('train', 640, 110, {}, 'train'),
+  ]
+  w.edges = [
+    link('model', 'adapter', 'base'),
+    link('adapter', 'train', 'adapted'),
+    link('subset', 'dataset', 'subset'),
+    link('dataset', 'train', 'data'),
+    link('output', 'train', 'output'),
+  ]
+  return w
+}
+export const link = (source: string, target: string, port: string, out = port): Link => ({
+  source,
+  target,
+  port,
+  out,
+})
+export const edgeKey = (e: Link) => [e.source, e.out, e.target, e.port].join(':')
+export const node = (w: Workflow, key: string) => w.nodes.find((n) => n.id === key)
+export function before(w: Workflow, to: string, port: string) {
+  const { incoming, byId } = branchIndex(w)
+  return byId.get(incoming.get(to)?.find((e) => e.port === port)?.source ?? '')
+}
+export function upstream(w: Workflow, target = w.target): Set<string> {
+  const result = new Set<string>(),
+    parents = new Map<string, string[]>()
+  for (const e of w.edges) {
+    if (!parents.has(e.target)) parents.set(e.target, [])
+    parents.get(e.target)!.push(e.source)
+  }
+  const todo = [target]
+  while (todo.length) {
+    const current = todo.pop()!
+    if (result.has(current)) continue
+    result.add(current)
+    todo.push(...(parents.get(current) ?? []))
+  }
+  return result
+}
+export function selection(w: Workflow, focus?: Block) {
+  let adapter = before(w, targetFor(w, focus), 'adapted')
+  if (focus?.kind === 'adapter') adapter = focus
+  const model = focus?.kind === 'model' ? focus : before(w, adapter?.id ?? '', 'base')
+  const base = model?.params[modelKey],
+    method = adapter?.params[adapterKey]
+  return [typeof base === 'string' ? base : 'moss_image_base', typeof method === 'string' ? method : 'lora']
+}
+export function connect(w: Workflow, a: Pin, b: Pin, specs: Record<string, Spec>): Link[] {
+  if (a.side === b.side) throw Error('请连接输出和输入端口')
+  const [from, to] = a.side === 'out' ? [a, b] : [b, a]
+  const src = node(w, from.node),
+    dst = node(w, to.node)
+  const output = src && specs[src.kind]?.outputs.find((s) => s.id === from.id)
+  const input = dst && specs[dst.kind]?.inputs.find((s) => s.id === to.id)
+  if (!output || !input || !input.types.includes(output.id)) throw Error('两个端口的数据类型不匹配')
+  if (upstream(w, from.node).has(to.node)) throw Error('不能形成循环连接')
+  const edge = link(from.node, to.node, to.id, from.id)
+  if (w.edges.some((e) => edgeKey(e) === edgeKey(edge))) throw Error('这些端口已经相连')
+  return [...w.edges.filter((e) => input.many || e.target !== to.node || e.port !== to.id), edge]
+}
+export function readWorkflow(raw: string): Workflow {
+  if (new TextEncoder().encode(raw).length > 2 * 1024 * 1024) throw Error('工作流超过 2 MiB')
+  const w: Workflow = JSON.parse(raw)
+  const valid = (s: unknown) =>
+    typeof s === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(s) && !Object.hasOwn(Object.prototype, s)
+  if (!w || w.format !== 1) throw Error('工作流格式不兼容，已保留当前草稿和原文件')
+  if (
+    !Array.isArray(w.nodes) ||
+    w.nodes.length > 1000 ||
+    !Array.isArray(w.edges) ||
+    w.edges.length > 4000 ||
+    !valid(w.id) ||
+    typeof w.name !== 'string' ||
+    !Number.isSafeInteger(w.revision) ||
+    typeof w.target !== 'string'
+  )
+    throw Error('工作流格式或大小不正确')
+  function paramsOk(p: Params) {
+    return (
+      p &&
+      typeof p === 'object' &&
+      !Array.isArray(p) &&
+      Object.entries(p).every(([key, value]) => {
+        if (!/^[\w.-]{1,128}$/.test(key) || Object.hasOwn(Object.prototype, key)) return false
+        const type = inputTypes.get(key)
+        if (type === 'list')
+          return (
+            Array.isArray(value) &&
+            value.every((v) => (key.endsWith('.blocks') ? Number.isSafeInteger(v) : typeof v === 'string'))
+          )
+        if (type === 'str') return typeof value === 'string'
+        if (type === 'bool') return typeof value === 'boolean'
+        if (type === 'int' || type === 'float') return typeof value === 'number' && Number.isFinite(value)
+        if (Array.isArray(value))
+          return value.every((v) => typeof v === 'string' || Number.isSafeInteger(v))
+        if (typeof value === 'number') return Number.isFinite(value)
+        return typeof value === 'string' || typeof value === 'boolean'
+      })
+    )
+  }
+  if (
+    (w.note !== undefined && typeof w.note !== 'string') ||
+    (w.canvas !== undefined && typeof w.canvas !== 'string')
+  )
+    throw Error('工作流说明或版本不正确')
+  if (
+    (w.engine !== undefined && typeof w.engine !== 'string') ||
+    (w.from_run !== undefined && !valid(w.from_run))
+  )
+    throw Error('引擎版本或来源编号不正确')
+  const ids = new Set<string>()
+  for (const n of w.nodes) {
+    if (
+      !n ||
+      !valid(n.id) ||
+      !valid(n.kind) ||
+      ids.has(n.id) ||
+      !Number.isInteger(n.version) ||
+      !n.params ||
+      typeof n.params !== 'object' ||
+      Array.isArray(n.params) ||
+      ![n.x, n.y].every((v) => Number.isFinite(v) && Math.abs(v) < 1e7)
+    )
+      throw Error('节点数据异常或编号重复')
+    const spec = offline.capabilities.nodes[n.kind]
+    if (
+      (n.label !== undefined && typeof n.label !== 'string') ||
+      (n.group !== undefined && typeof n.group !== 'string') ||
+      (n.folded !== undefined && typeof n.folded !== 'boolean')
+    )
+      throw Error('节点外观信息不完整')
+    if (spec && spec.version === n.version) {
+      if (
+        !paramsOk(n.params) ||
+        (n.inactive !== undefined && !paramsOk(n.inactive)) ||
+        (n.drafts !== undefined &&
+          (!n.drafts ||
+            typeof n.drafts !== 'object' ||
+            Array.isArray(n.drafts) ||
+            !Object.entries(n.drafts).every(([k, p]) => valid(k) && paramsOk(p))))
+      )
+        throw Error('节点参数或草稿格式不正确')
+      if (
+        n.origin !== undefined &&
+        (!n.origin ||
+          !valid(n.origin.run_id) ||
+          typeof n.origin.asset !== 'string' ||
+          typeof n.origin.sha256 !== 'string' ||
+          !Number.isSafeInteger(n.origin.step) ||
+          typeof n.origin.ema !== 'boolean')
+      )
+        throw Error('恢复来源标记不完整')
+      if (
+        (n.subset_defaults !== undefined && !paramsOk(n.subset_defaults)) ||
+        (n.subset_keys !== undefined &&
+          (!n.subset_keys ||
+            typeof n.subset_keys !== 'object' ||
+            Array.isArray(n.subset_keys) ||
+            !Object.entries(n.subset_keys).every(
+              ([k, v]) => valid(k) && Array.isArray(v) && v.every((t) => typeof t === 'string'),
+            )))
+      )
+        throw Error('子集参数不正确')
+      if (n.subset_list !== undefined && typeof n.subset_list !== 'boolean')
+        throw Error('子集列表标记不正确')
+    }
+    ids.add(n.id)
+  }
+  const links = new Set<string>()
+  for (const e of w.edges) {
+    if (!e || !ids.has(e.source) || !ids.has(e.target) || !valid(e.port) || !valid(e.out))
+      throw Error('连接引用了不存在的节点或端口')
+    const k = edgeKey(e)
+    if (links.has(k)) throw Error('存在重复连线')
+    links.add(k)
+  }
+  if (
+    w.view &&
+    (![w.view.x, w.view.y, w.view.zoom].every(Number.isFinite) ||
+      Math.max(Math.abs(w.view.x), Math.abs(w.view.y)) > 1e8 ||
+      w.view.zoom < 0.14 ||
+      w.view.zoom > 3)
+  )
+    delete w.view
+  if (w.viewport && ![w.viewport.w, w.viewport.h].every((v) => Number.isFinite(v) && v > 0))
+    delete w.viewport
+  return w
+}

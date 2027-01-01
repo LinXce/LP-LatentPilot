@@ -1,0 +1,93 @@
+"""One isolated managed CLI stage. An orphan can still receive an addressed stop."""
+
+import os
+import sqlite3
+import sys
+import threading
+from pathlib import Path
+
+from lp_trainer.cli import main
+from lp_trainer.control import STAGES
+from lp_trainer.files import exclusive_lock, plain_path, write_json
+from lp_trainer.models.scope import limited_to
+from lp_trainer.runtime import event
+
+from .errors import require
+from .inspection import authorized, check_data, check_inputs, check_plan
+from .processes import job, locks
+from .store import Store, owned
+from .submission import verify_config
+
+
+def stop_watcher(store, key, stage, token, folder, done):
+    while not done.is_set():
+        try:
+            if store.state(key) == "stopping":
+                write_json(
+                    folder / "control" / "manager.stop",
+                    {"v": 1, "run_id": key, "stage": stage, "token": token},
+                )
+                return
+        except (OSError, ValueError, sqlite3.Error):
+            pass
+        done.wait(0.25)
+
+
+def execute(store, key, stage, actor, token):
+    require(stage in STAGES and len(token) == 32, "阶段启动身份不正确")
+    with store.connection() as db:
+        row = owned(db, key, actor)
+        expected = "prepare" if stage == STAGES[0] else stage
+        require(row["stage"] == expected and row["status"] in ("running", "stopping"), "阶段已被替换")
+    record = store.snapshot(key)
+    directory = plain_path(Path(store.get(key)["directory"]))
+    roots, file = verify_config(store, key, record, directory)
+    folder = job(store.home, key)
+    args = [
+        stage,
+        "--managed",
+        "--run-id",
+        key,
+        "--config",
+        str(file),
+        "--control-dir",
+        str(folder / "control"),
+    ]
+    identity = record["identity"]
+    if identity.get("resume") and stage == STAGES[0]:
+        args.extend(["--resume-sha256", next(iter(identity["resume"].values()))])
+    done = threading.Event()
+    watcher = threading.Thread(
+        target=stop_watcher, args=(store, key, stage, token, folder, done), daemon=True
+    )
+    watcher.start()
+    try:
+        with limited_to(
+            authorized(roots),
+            lambda plan: check_plan(identity, plan, record["approved"]),
+            lambda checked: check_inputs(identity, checked),
+            lambda rows, tags: check_data(identity, rows, tags),
+        ):
+            code = main(args)
+    finally:
+        done.set()
+        watcher.join(timeout=1)
+    write_json(folder / (stage + ".exit.json"), dict(run_id=key, stage=stage, code=code), replace=False)
+    return code
+
+
+def run(home, key, stage):
+    try:
+        store = Store(Path(home), initialize=False)
+        actor = os.environ.pop("LP_ACTOR")
+        folder = job(store.home, key)
+        device = store.get(key)["device"]
+        with exclusive_lock(locks(device)[1]), exclusive_lock(folder / "worker.lock"):
+            return execute(store, key, stage, actor, os.environ["LP_STAGE_TOKEN"])
+    except Exception as exc:
+        event(key, "error", stage=stage, message=str(exc), error_type=type(exc).__name__)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(run(*sys.argv[1:]))

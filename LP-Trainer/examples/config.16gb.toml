@@ -1,0 +1,60 @@
+# 基于 16 GB RTX 5080 的 1024 档 Base 实测路径。设备和数据不同，峰值也会不同。
+# 修改本机路径。使用默认聊天模板，不限制字幕长度。
+schema_version = 1
+
+[components]
+base_model = "moss_image_base"
+adapter = "lora"
+
+[model]
+root = "D:/ComfyUI/models/MOSS-Image-Base"
+transformer = "D:/ComfyUI/models/diffusion_models/moss-image-base-dit-int8-convrot.safetensors"
+text_encoder = "D:/ComfyUI/models/text_encoders/qwen3.5_9b_w4a8_gptq.safetensors"
+offline = true
+
+[data]
+directory = "D:/LP-Demo/datasets/demo-8"
+caption_format = "text"
+resolution = 1024
+buckets = true
+max_tokens = 0
+
+[lora]
+rank = 16
+alpha = 16
+targets = "all"
+
+[training]
+precision = "bf16"
+optimizer = "adamw"
+learning_rate = 0.0001
+schedule = "cosine"
+warmup_steps = 2
+min_lr_ratio = 0.1
+batch_size = 1
+gradient_accumulation_steps = 2
+max_steps = 20
+save_every = 10
+seed = 42
+
+[runtime]
+activation_offload = true
+auto_offload = true
+train_reserve_gib = 6.0
+vae_tiling = true
+cache_dir = "D:/LP-Demo/cache/encoded"
+ram_cache_mib = 256
+
+[output]
+parent = "D:/LP-Demo/runs"
+name = "demo"
+
+[sample]
+prompts = ["an orange grid on a pale blue background"]
+negative_prompt = "blurry, text, watermark, low quality"
+width = 768
+height = 768
+steps = 12
+guidance = 3.0
+every_steps = 10
+at_end = true

@@ -1,0 +1,174 @@
+import type { Plan } from '../flow/preflight'
+import type { Workflow, Params } from '../flow/types'
+
+export type Status =
+  | 'queued'
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'verifying'
+  | 'succeeded'
+  | 'failed'
+  | 'canceled'
+  | 'stopped'
+  | 'interrupted'
+export const statuses: Record<Status, string> = {
+  queued: '排队中',
+  starting: '启动中',
+  running: '运行中',
+  stopping: '正在停止',
+  verifying: '核验产物',
+  succeeded: '已完成',
+  failed: '运行失败',
+  canceled: '已取消',
+  stopped: '已停止',
+  interrupted: '已中断',
+}
+export const finished = (s: Status) =>
+  ['succeeded', 'failed', 'canceled', 'stopped', 'interrupted'].includes(s)
+export const stages: Record<string, string> = {
+  prepare: '准备模型与数据',
+  'cache-latents': '图像缓存',
+  'cache-text': '文本缓存',
+  train: '训练',
+  verify: '核验产物',
+}
+export interface Progress {
+  step: number
+  epoch: number
+  total_steps: number
+  total_epochs: number
+  lr: number
+  loss: number
+  grad_norm: number
+  it_per_sec: number
+  eta_seconds: number
+  images_per_sec: number
+}
+export interface Artifact {
+  step: number
+  path: string
+  id: string
+  sha256: string
+  bytes: number
+  seed?: number
+  width?: number
+  height?: number
+  ema?: boolean
+  final?: boolean
+  index?: number
+  inspect_only?: boolean
+}
+export interface Report {
+  integrity: string
+  status: string
+  issues: string[]
+  warnings: string[]
+  artifacts_checked: boolean
+  checkpoints: Artifact[]
+  samples: Artifact[]
+  exports: Artifact[]
+  step: number
+  metrics?: Record<string, number>
+}
+export interface Run {
+  id: string
+  created: number
+  updated: number
+  name: string
+  target: string
+  workflow: string
+  device: string
+  base_model: string
+  adapter: string
+  status: Status
+  stage: string
+  directory: string
+  seq: number
+  error: string
+  start_step: number
+  progress: Progress | null
+  activity: Activity | null
+  plan: Plan
+  engine: string
+  result?: Report | null
+}
+export interface Activity {
+  event: string
+  stage?: string
+  items?: number
+  total?: number
+  bytes?: number
+  step?: number
+  file?: string
+  index?: number
+  iteration?: number
+  iterations?: number
+  status?: Status
+  message?: string
+  shared_hits?: number
+}
+export type EventRow = Activity & { seq: number; time: number }
+export interface EventPage {
+  events: EventRow[]
+  seq: number
+}
+export interface History {
+  active?: number
+  total: number
+  paused: boolean
+  runs: Run[]
+}
+export interface Snapshot {
+  engine: string
+  signature: string
+  input_digest: string
+  model_digest?: string | null
+  flow: Workflow
+  target: string
+  config: Record<string, Params>
+  native: string
+  plan: Plan
+}
+export function duration(n?: number) {
+  if (n == null || !Number.isFinite(n) || n < 0) return '—'
+  const seconds = Math.round(n),
+    h = Math.floor(seconds / 3600),
+    m = Math.floor(seconds / 60) % 60,
+    s = seconds % 60
+  return (h ? h + '时 ' : '') + (h || m ? m + '分 ' : '') + s + '秒'
+}
+export function speed(n?: number) {
+  if (!n || n <= 0 || !Number.isFinite(n)) return '—'
+  return n >= 1 ? n.toFixed(2) + ' it/s' : (1 / n).toFixed(2) + ' s/it'
+}
+export const percent = (r: Run) => (r.progress ? (100 * r.progress.step) / r.plan.total_steps : 0)
+export function stageText(r: Run) {
+  if (r.status !== 'running') return statuses[r.status]
+  const a = r.activity
+  if (a?.event === 'saving') return '正在保存第 ' + a.step + ' 步'
+  if (a?.event === 'sample_progress') return '采样 ' + a.iteration + ' / ' + a.iterations
+  if (a?.event === 'download') return '补齐 ' + a.file
+  if (a?.event === 'cache') return stages[r.stage] + ' ' + a.items + ' / ' + a.total
+  return stages[r.stage] || statuses[r.status]
+}
+export function applyEvents(run: Run, rows: EventRow[], points: Progress[]) {
+  const next = { ...run }
+  const values: Progress[] = []
+  for (const e of rows) {
+    if (e.seq <= next.seq) continue
+    if (e.seq !== next.seq + 1) return undefined
+    next.seq = e.seq
+    if (e.event === 'status' && e.status && e.status in statuses) next.status = e.status!
+    if (e.stage && (e.event === 'stage' || e.event === 'status')) next.stage = e.stage
+    if (e.event === 'progress') {
+      const p = e as unknown as Progress
+      if (p.step > (next.progress?.step ?? 0)) {
+        values.push(p)
+        next.progress = p
+      }
+    }
+    if (!['warning', 'status', 'stage'].includes(e.event)) next.activity = e
+  }
+  return { run: next, points: values.length ? [...points, ...values].slice(-1000) : points }
+}

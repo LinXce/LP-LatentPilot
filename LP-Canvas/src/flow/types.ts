@@ -1,0 +1,114 @@
+export type Scalar = string | number | boolean
+export type Value = Scalar | string[] | number[]
+export type Params = Record<string, Value>
+export interface Point {
+  x: number
+  y: number
+}
+export interface View extends Point {
+  zoom: number
+}
+export interface Origin {
+  run_id: string
+  asset: string
+  sha256: string
+  step: number
+  ema: boolean
+}
+export interface Block extends Point {
+  id: string
+  kind: string
+  version: number
+  params: Params
+  label?: string
+  origin?: Origin
+  group?: string
+  folded?: boolean
+  drafts?: Record<string, Params>
+  inactive?: Params
+  subset_keys?: Record<string, string[]>
+  subset_list?: boolean
+  subset_defaults?: Params
+}
+export interface Link {
+  source: string
+  out: string
+  target: string
+  port: string
+}
+export interface Workflow {
+  format: number
+  id: string
+  revision: number
+  name: string
+  target: string
+  nodes: Block[]
+  edges: Link[]
+  view?: View
+  viewport?: { w: number; h: number }
+  note?: string
+  canvas?: string
+  engine?: string
+  from_run?: string
+}
+export interface Socket {
+  id: string
+  types: string[]
+  label: string
+  required: boolean
+  many: boolean
+}
+export interface Spec {
+  title: string
+  version: number
+  inputs: Socket[]
+  outputs: Socket[]
+}
+export interface Field {
+  default: Value
+  detail: string
+  type: 'str' | 'int' | 'float' | 'list' | 'bool'
+  owner: string
+  path: boolean
+  choices: Scalar[]
+  minimum: number | null
+  maximum: number | null
+  multiple_of: number | null
+  required: boolean
+}
+export interface Catalog {
+  engine_version: string
+  base_model: string
+  adapter: string
+  fields: Record<string, Field>
+  compatibility: { requirements: { when: Params; requires: Params; detail: string }[] }
+}
+export interface Capabilities {
+  api: number
+  workflow: number
+  engine_version: string
+  nodes: Record<string, Spec>
+  components: { compatibility: { base_model: string; adapter: string }[] }
+  features: string[]
+  picker?: boolean
+  closing?: boolean
+  limits: { nodes: number; edges: number }
+}
+export interface Snapshot {
+  capabilities: Capabilities
+  catalogs: Record<string, Catalog>
+}
+export interface Place {
+  id: string
+  name: string
+  ref: string
+  role: string
+  path: string
+  available: boolean
+}
+export interface Pin {
+  node: string
+  id: string
+  side: 'in' | 'out'
+}
+export type Issue = { message: string; code?: string; node?: string; field?: string; port?: string }

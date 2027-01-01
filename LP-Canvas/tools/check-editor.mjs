@@ -1,0 +1,45 @@
+import { withPage } from './with-engine.mjs'
+import assert from 'node:assert/strict'
+await withPage(async (page, api) => {
+  const count = () => page.locator('[data-node]').count()
+  await page.waitForTimeout(260)
+  await page.screenshot({ path: 'local/editor.png' })
+  assert.equal(await count(), 6)
+  const title = await page.locator('.bar').innerText()
+  console.log(api.url, title)
+  await page.locator('[data-node=adapter] header strong').click()
+  await page.locator('[id="in-components.adapter"]').selectOption('lokr')
+  await page.locator('[id="in-lokr.rank"]').fill('0')
+  await page.keyboard.press('Tab')
+  await page.locator('[id="in-components.adapter"]').selectOption('lora')
+  assert.equal(await page.locator('[id="in-lora.rank"]').inputValue(), '16')
+  await page.locator('[id="in-components.adapter"]').selectOption('lokr')
+  assert.equal(await page.locator('[id="in-lokr.rank"]').inputValue(), '0')
+  await page.locator('[data-kind=optimizer]').click()
+  assert.equal(await count(), 7)
+  await page.keyboard.press('Control+z')
+  assert.equal(await count(), 6)
+  const download = page.waitForEvent('download')
+  await page.locator('button.save').click()
+  const file = await (await download).path()
+  await page.locator('input[type=file]').first().setInputFiles(file)
+  await page.waitForTimeout(460)
+  await page.reload()
+  await page.locator('.connection i.lit').waitFor()
+  await page.locator('[data-node=adapter] header strong').click()
+  assert.equal(await page.locator('[id="in-lokr.rank"]').inputValue(), '0')
+  await page.setViewportSize({ width: 980, height: 735 })
+  await page.keyboard.press('f')
+  await page.waitForTimeout(200)
+  await page.screenshot({ path: 'local/narrow.png' })
+  assert.ok(
+    await page.evaluate(() => {
+      const r = document.querySelector('.stage').getBoundingClientRect()
+      return [...document.querySelectorAll('.block')].every((el) => {
+        const b = el.getBoundingClientRect()
+        return b.left >= r.left && b.right <= r.right && b.top >= r.top && b.bottom <= r.bottom
+      })
+    }),
+  )
+  console.log('PASS editor shell, schema, draft, save and reload')
+})

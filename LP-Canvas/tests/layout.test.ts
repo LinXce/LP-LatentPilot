@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { example, link, newBlock, offline } from '../src/flow/graph.ts'
+import { resizedView, layout, width, height, curve, pinAt } from '../src/flow/visual.ts'
+import type { Workflow } from '../src/flow/types.ts'
+
+function checkGeometry(w: Workflow) {
+  const { nodes } = offline.capabilities
+  const byId = new Map(w.nodes.map((n) => [n.id, n]))
+  for (const e of w.edges) {
+    const u = byId.get(e.source)!,
+      v = byId.get(e.target)!
+    const start = pinAt(u, nodes[u.kind], { node: u.id, side: 'out', id: e.out })
+    const end = pinAt(v, nodes[v.kind], { node: v.id, side: 'in', id: e.port })
+    const path = curve(start, end)
+    const [x0, y0, x1, y1, x2, y2, x3, y3] = path.match(/-?[\d.]+/g)!.map(Number)
+    for (let i = 0; i <= 96; i++) {
+      const t = i / 96,
+        r = 1 - t
+      const x = x0 * r ** 3 + 3 * r * r * t * x1 + 3 * r * t * t * x2 + x3 * t ** 3
+      const y = y0 * r ** 3 + 3 * r * r * t * y1 + 3 * r * t * t * y2 + y3 * t ** 3
+      for (const n of w.nodes) {
+        if (n === u || n === v) continue
+        assert.ok(
+          x <= n.x - 6 || x >= n.x + width(n) + 6 || y <= n.y - 6 || y >= n.y + height(n) + 6,
+          u.kind + ' passes through ' + n.kind,
+        )
+      }
+    }
+  }
+}
+test('TOML layout and optional branches leave each train input unobstructed and preserve subset ordering', () => {
+  for (let mask = 0; mask < 16; mask++)
+    for (const count of [1, 2, 3]) {
+      const w = example()
+      for (let j = 1; j < count; j++) {
+        const n = newBlock('subset', 0, 0)
+        w.nodes.push(n)
+        w.edges.push(link(n.id, 'dataset', 'subset'))
+      }
+      for (const [i, kind] of ['optimizer', 'runtime', 'sample', 'state'].entries())
+        if (mask & (1 << i)) {
+          w.nodes.push(newBlock(kind, 0, 0, {}, kind))
+          w.edges.push(link(kind, 'train', kind === 'state' ? 'initial' : kind, kind))
+        }
+      const original = structuredClone(w)
+      const nodes = layout(w)
+      assert.deepEqual(original, w)
+      assert.deepEqual(
+        nodes.map((n) => n.id),
+        w.nodes.map((n) => n.id),
+      )
+      assert.deepEqual(layout({ ...w, nodes }), nodes)
+      checkGeometry({ ...w, nodes })
+    }
+})
+
+test('opening and closing the monitor keeps a small off-centre graph visible, magnified views keep their centre', () => {
+  const w = example(),
+    prev = { w: 920, h: 806 },
+    next = { w: 920, h: 473 }
+  const view = { x: 45, y: 30, zoom: 0.35 }
+  const v = resizedView(w.nodes, view, prev, next)
+  assert.ok(v.y > 0 && v.y + 660 * v.zoom <= next.h)
+  assert.equal(v.zoom, view.zoom)
+  const original = resizedView(w.nodes, v, next, prev)
+  assert.ok(Math.abs(original.y - view.y) < 0.001)
+  assert.equal(original.x, view.x)
+  const large = resizedView(w.nodes, { ...view, y: -234, zoom: 2 }, prev, next)
+  assert.equal(large.y, -234 + (next.h - prev.h) / 2)
+})

@@ -1,0 +1,74 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { FolderOpen } from '@lucide/vue'
+import Modal from './Modal.vue'
+import PathPicker from './PathPicker.vue'
+import { api } from '../client'
+import { replace } from '../flow/editor'
+import { layout } from '../flow/visual'
+import { readWorkflow } from '../flow/graph'
+import { importDialog } from '../flow/preflight'
+const text = ref(''),
+  base = ref(''),
+  err = ref(''),
+  busy = ref(false),
+  chooser = ref<HTMLInputElement>()
+async function selectFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  try {
+    if (file.size > 512000) throw Error('文件超过 512 KB')
+    text.value = await file.text()
+    err.value = ''
+  } catch (error) {
+    err.value = String(error)
+  } finally {
+    input.value = ''
+  }
+}
+async function apply() {
+  busy.value = true
+  err.value = ''
+  try {
+    const data = await api('/workflows/import', { native: text.value, base: base.value })
+    if (importDialog.value) {
+      const flow = readWorkflow(JSON.stringify(data))
+      replace({ ...flow, nodes: layout(flow) })
+      importDialog.value = false
+    }
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    busy.value = false
+  }
+}
+</script>
+<template>
+  <Modal title="导入原生配置" @close="importDialog = false">
+    <div class="flex-row">
+      <input type="file" ref="chooser" hidden accept=".toml" @change="selectFile" />
+      <button class="outline" @click="chooser?.click()">
+        <FolderOpen :size="16" />
+        打开 TOML
+      </button>
+      <span class="dialog-hint">读取配置后可编辑，原文件保持不变。</span>
+    </div>
+    <p>相对路径需要先选择配置所在目录，绝对路径可跳过这一步。</p>
+    <PathPicker field="imports" :value="base" @change="base = String($event || '')" />
+    <p>配置中的模型、数据、缓存和输出位置需要分别授权。输出使用 output.parent，每次分配独立目录。</p>
+    <textarea
+      class="code"
+      v-model="text"
+      rows="11"
+      aria-label="原生配置"
+      placeholder="粘贴 LP-Trainer TOML"
+      spellcheck="false"
+    />
+    <p class="error" v-if="err">{{ err }}</p>
+    <template #footer>
+      <button @click="importDialog = false">取消</button>
+      <button class="primary" :disabled="!text.trim() || busy" @click="apply">转为工作流</button>
+    </template>
+  </Modal>
+</template>

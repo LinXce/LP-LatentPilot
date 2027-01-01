@@ -1,0 +1,121 @@
+"""Device selection and structured output. Pure configuration stays torch-free."""
+
+import json
+import os
+import sys
+import time
+from collections import deque
+
+from .files import UserError
+
+
+def configure():
+    # Must be set before CUDA initializes, including when reloading a checkpoint.
+    os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+    os.environ.update(HF_HUB_DISABLE_TELEMETRY="1", DO_NOT_TRACK="1",
+                      TOKENIZERS_PARALLELISM="false", PYTHONUTF8="1",
+                      PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def offline():
+    """All actual model execution is local, including library internals."""
+    configure()
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+
+
+def event_record(run_id, kind, **fields):
+    line = {"v": 1, "event": kind, "run_id": run_id, **fields}
+    return json.dumps(line, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def event(run_id, kind, **fields):
+    record = event_record(run_id, kind, **fields)
+    # A detached log reader must not interrupt a live optimizer or prevent
+    # the run journal and final checkpoint from reaching disk.
+    if sys.stdout is not None:
+        try:
+            print("[LP_EVENT] " + record, flush=True)
+        except (OSError, ValueError):
+            pass
+    return record
+
+
+def select_device(cfg):
+    import torch
+
+    torch.use_deterministic_algorithms(True)
+    torch.backends.cudnn.benchmark = False
+    device = torch.device(cfg["runtime"]["device"])
+    if device.type == "cuda":
+        if not torch.cuda.is_available():
+            raise UserError("没有可用的 CUDA 设备，请检查驱动和 PyTorch 安装")
+        if cfg["training"]["precision"] == "bf16" and not torch.cuda.is_bf16_supported():
+            raise UserError("当前 CUDA 设备不支持 BF16")
+        torch.cuda.reset_peak_memory_stats(device)
+    return device
+
+
+def _working_set():
+    """Peak resident process memory. A missing OS counter must not abort a save."""
+    if sys.platform == "win32":
+        import ctypes as ct
+        from ctypes import wintypes
+
+        class Counters(ct.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("faults", wintypes.DWORD),
+                        ("peak", ct.c_size_t), ("others", ct.c_size_t * 7)]
+
+        result = Counters()
+        result.size = ct.sizeof(result)
+        # -1 is the pseudo-handle for this process and requires no handle cleanup.
+        query = ct.WinDLL("kernel32").K32GetProcessMemoryInfo
+        query.argtypes = (wintypes.HANDLE, ct.POINTER(Counters), wintypes.DWORD)
+        query.restype = wintypes.BOOL
+        if query(wintypes.HANDLE(-1), ct.byref(result), result.size):
+            return result.peak
+    elif sys.platform.startswith(("linux", "darwin")):
+        import resource
+
+        raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return raw if sys.platform == "darwin" else raw * 1024
+    return None
+
+
+def peak(device):
+    report = {}
+    try:
+        rss = _working_set()
+        if rss:
+            report["peak_process_mib"] = round(rss / 2**20, 2)
+    except (OSError, AttributeError, ImportError):
+        pass
+    if device is not None and device.type == "cuda":
+        import torch
+
+        report.update(peak_allocated_mib=round(torch.cuda.max_memory_allocated(device) / 2**20, 2),
+                      peak_reserved_mib=round(torch.cuda.max_memory_reserved(device) / 2**20, 2))
+    return report
+
+
+class Meter:
+    """Count optimizer updates and real examples, including incomplete final batches."""
+
+    def __init__(self):
+        self.history = deque(maxlen=20)
+        self.elapsed = 0.
+        self.examples = 0
+
+    def update(self, start, remaining, examples=1):
+        # Exclude startup, periodic export and checkpoint I/O.
+        elapsed = time.monotonic() - start
+        self.elapsed += elapsed
+        self.examples += examples
+        self.history.append((elapsed, examples))
+        seconds = max(sum(t for t, _ in self.history), 1e-9)
+        speed = len(self.history) / seconds
+        return {"it_per_sec": round(speed, 8), "eta_seconds": round(remaining / speed, 2),
+                "images_per_sec": round(sum(n for _, n in self.history) / seconds, 8),
+                "update_seconds": round(elapsed, 6)}

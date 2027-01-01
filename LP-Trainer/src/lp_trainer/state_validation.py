@@ -1,0 +1,76 @@
+"""Static checkpoint validation without torch, CUDA, or loading parameter arrays."""
+
+import math
+import random
+import re
+
+from safetensors import SafetensorError, safe_open
+
+from .files import UserError, validate_name
+
+
+def validate_cursor(state):
+    validate_name(state.get("run_id"), "run_id")
+    if any(type(state.get(k)) is not int or state[k] < 0 for k in ("epoch", "offset")):
+        raise UserError("保存点的数据游标无效")
+    params = state.get("params")
+    if (not isinstance(params, list) or not params
+            or not all(isinstance(k, str) and k for k in params) or len(set(params)) != len(params)):
+        raise UserError("保存点的参数列表缺失或重复")
+    group = state.get("optimizer")
+    lr = group.get("lr") if isinstance(group, dict) else None
+    if (type(lr) not in (int, float) or not math.isfinite(lr) or lr < 0
+            or not isinstance(state.get("schedule"), str)):
+        raise UserError("保存点的优化器或学习率无效")
+    if (not isinstance(state.get("device"), str)
+            or not re.fullmatch(r"cpu|cuda(?::[0-9]+)?", state["device"])
+            or not isinstance(state.get("hardware"), str) or not state["hardware"]):
+        raise UserError("保存点的设备信息不完整")
+    try:
+        version, rng, gaussian = state.get("python_random")
+        if (type(version) is not int or version != random.Random.VERSION
+                or not isinstance(rng, list) or not all(type(n) is int for n in rng)
+                or (gaussian is not None and (type(gaussian) is not float or not math.isfinite(gaussian)))):
+            raise ValueError
+        random.Random(0).setstate((version, tuple(rng), gaussian))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise UserError("保存点的 Python 随机状态无效") from exc
+
+
+def _shapes(path, expected, dtype="F32", step=None):
+    try:
+        with safe_open(path, framework="numpy") as tensors:
+            if set(tensors.keys()) != set(expected):
+                raise UserError(f"保存点张量清单不匹配 {path.name}")
+            shapes = {}
+            for key in tensors.keys():
+                info = tensors.get_slice(key)
+                shape = tuple(info.get_shape())
+                if info.get_dtype() != dtype or any(n <= 0 for n in shape):
+                    raise UserError(f"保存点张量形状或精度无效 {path.name} {key}")
+                if (step is not None and key.endswith(".step")
+                        and (shape or tensors.get_tensor(key).item() != step)):
+                    raise UserError(f"保存点优化器更新次数不一致 {key}")
+                shapes[key] = shape
+            return shapes
+    except SafetensorError as exc:
+        raise UserError(f"保存点张量文件损坏 {path.name}") from exc
+
+
+def validate_payloads(directory, names, slots, state):
+    """Read all tensor headers, plus only the scalar optimizer counters."""
+    validate_cursor(state)
+    params = _shapes(directory / names[1], state["params"])
+    expected = {f"{key}.{slot}": () if slot == "step" else shape
+                for key, shape in params.items() for slot in slots}
+    if _shapes(directory / names[2], expected, step=state["step"]) != expected:
+        raise UserError("保存点优化器张量形状与训练参数不符")
+    if len(names) > 4 and _shapes(directory / names[4], params) != params:
+        raise UserError("保存点 EMA 张量形状与训练参数不符")
+    streams = {"cpu", "flow"}
+    if state["device"].startswith("cuda"):
+        streams.add("cuda")
+    shapes = _shapes(directory / names[3], streams, "U8")
+    if (any(len(shape) != 1 for shape in shapes.values()) or shapes["flow"] != shapes["cpu"]
+            or shapes["cpu"][0] < 8 or ("cuda" in shapes and shapes["cuda"][0] < 8)):
+        raise UserError("保存点的随机状态张量无效")

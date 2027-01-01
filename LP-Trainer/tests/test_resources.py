@@ -1,0 +1,93 @@
+"""Verify planning decisions and telemetry without reserving GPU memory."""
+
+import copy
+import unittest
+from unittest.mock import patch
+
+import torch
+
+from lp_trainer.components import registry
+from lp_trainer.components.moss_image.memory import estimate, place
+from lp_trainer.models.quant import FrozenProjection
+from lp_trainer.runtime import Meter, peak
+from tests.fixtures import DIT
+
+PART = {"config": DIT}
+SAMPLES = [{"bucket": [512, 512], "repeats": 1}, {"bucket": [512, 256], "repeats": 2}]
+CFG = {
+    "runtime": {"device": "cuda", "base_storage": "native", "activation_offload": False,
+                "train_reserve_gib": 1, "offload_blocks": 0, "auto_offload": True},
+    "training": {"precision": "bf16", "batch_size": 4, "optimizer": "adamw",
+                 "gradient_checkpointing": True, "ema_window": 0.5, "ema_device": "cpu"},
+}
+
+
+class ResourceTests(unittest.TestCase):
+    def test_adapter_and_optimizer_sizes(self):
+        for method, options, count in (("lora", {"rank": 4}, 384),
+                                       ("lokr", {"rank": 2, "factor": 4}, 64),
+                                       ("lokr", {"rank": 0, "factor": 4}, 144)):
+            selected = registry.REGISTRY.resolve({}, adapter=method)
+            plan = selected.estimate({**CFG, method: options}, {"transformer": PART},
+                                     SAMPLES, {"a": (64, 32)})
+            self.assertEqual(plan["trainable"], count)
+            self.assertEqual(plan["trainable_bytes"], 4 * count)
+            self.assertEqual(plan["optimizer_bytes"], 8 * count)
+            self.assertEqual(plan["training_device_bytes"], 16 * count)
+            self.assertEqual(plan["ema_bytes"], 4 * count)
+            self.assertIsNone(plan["max_text_tokens"])
+        cfg = copy.deepcopy(CFG)
+        cfg["training"].update(optimizer="lion", ema_device="device")
+        actual = estimate(cfg, PART, SAMPLES, 100, 4097, 16)
+        self.assertEqual(actual["optimizer_bytes"], 400)
+        self.assertEqual(actual["training_device_bytes"], 1600)
+        self.assertEqual(actual["microbatch_token_rows"], 2 * (512 + 4097))
+
+    def test_offload_respects_floor_free_memory_and_actual_buckets(self):
+        cfg = copy.deepcopy(CFG)
+        cfg["runtime"]["offload_blocks"] = 1
+        plan = estimate(cfg, PART, SAMPLES, 500, 8192, 16)
+        runtime = cfg["runtime"]
+        total = plan["estimated_device_bytes"]
+        self.assertEqual(place(plan, runtime, total), (1, total))
+        self.assertEqual(place(plan, runtime, total - 1), (2, total - plan["layer_bytes"][1]))
+        self.assertEqual(place(plan, runtime, 0)[0], DIT["num_layers"])
+        self.assertEqual(place(plan, {**runtime, "auto_offload": False}, 0), (1, total))
+        self.assertEqual(place(plan, runtime, None), (1, total))
+        runtime.update(activation_offload=True)
+        paged = estimate(cfg, PART, SAMPLES, 500, 8192, 16)
+        self.assertGreater(paged["checkpoint_host_bytes"], 0)
+        self.assertEqual(plan["activation_device_bytes"], paged["checkpoint_host_bytes"])
+        self.assertEqual(paged["activation_device_bytes"], 0)
+
+    def test_partial_qkv_quantization_and_large_adapter(self):
+        floating = estimate(CFG, PART, SAMPLES, 1, 1, 16)
+        qkv = {"model.diffusion_model.layers.0.proj.qkv.weight": {"shape": [96, 32]}}
+        mixed = estimate(CFG, {**PART, "quantization": qkv}, SAMPLES, 1, 1, 16)
+        self.assertLess(mixed["layer_bytes"][0], floating["layer_bytes"][0])
+        self.assertEqual(mixed["layer_bytes"][1], floating["layer_bytes"][1])
+        large = estimate(CFG, PART, SAMPLES, 100_000_000, 8192, 16)
+        self.assertGreater(large["reserve_bytes"], 2**30)
+
+    def test_dequantization_never_modifies_original_or_scales(self):
+        for dtype in (torch.int8, torch.float32):
+            raw = torch.randint(-127, 128, (20, 30)).to(dtype)
+            scale = torch.rand(20, 1)
+            old = raw.clone()
+            unit = FrozenProjection(raw, scale=scale)
+            for target in (torch.float32, torch.bfloat16):
+                self.assertTrue(torch.equal(unit.matrix("cpu", target), (old.float() * scale).to(target)))
+                self.assertTrue(torch.equal(raw, old))
+
+    def test_rates_count_real_examples_and_ignore_gaps(self):
+        meter = Meter()
+        with patch("lp_trainer.runtime.time.monotonic", side_effect=[12., 43.]):
+            first = meter.update(10., 3, 4)
+            second = meter.update(41., 2, 1)
+        self.assertEqual(first["it_per_sec"], 0.5)
+        self.assertEqual(first["images_per_sec"], 2.)
+        self.assertEqual(second["images_per_sec"], 1.25)
+        self.assertEqual(second["eta_seconds"], 4.)
+        self.assertEqual((meter.elapsed, meter.examples), (4., 5))
+        with patch("lp_trainer.runtime._working_set", side_effect=OSError("not available")):
+            self.assertEqual(peak(None), {})

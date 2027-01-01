@@ -1,0 +1,31 @@
+"""Load a single resolution bucket and preserve per-example prompt lengths."""
+
+import torch
+from torch.nn.utils.rnn import pad_sequence
+
+
+def batch(reader, inputs, indices, device, generator, dropout):
+    selected = [inputs["samples"][i] for i in indices]
+    has_mask = any("mask" in s for s in selected)
+    latents, contexts, masks = [], [], []
+    for sample in selected:
+        latent = reader.tensor(sample, "latents", device)
+        latents.append(latent)
+        text = sample
+        if dropout and torch.rand((), generator=generator).item() < dropout:
+            text = inputs["conditions"]["empty"]
+        contexts.append(reader.tensor(text, "text", device)[0])
+        if has_mask:
+            masks.append(reader.tensor(sample, "mask", device) if "mask" in sample
+                         else torch.ones_like(latent[:, :1]))
+    lengths = [ctx.shape[0] for ctx in contexts]
+    attention = None
+    if len(set(lengths)) == 1:
+        context = torch.stack(contexts)
+    else:
+        context = pad_sequence(contexts, batch_first=True)
+        attention = torch.arange(context.shape[1], device=device) < torch.tensor(
+            lengths, device=device).unsqueeze(-1)
+    return dict(latent=torch.cat(latents) if len(latents) > 1 else latents[0],
+                context=context, context_mask=attention, mask=torch.cat(masks) if has_mask else None,
+                weights=torch.tensor([s["weight"] for s in selected], device=device))
