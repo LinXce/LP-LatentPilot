@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '../format'
 import { computed, ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { File, Folder, FolderOpen, FolderPlus, ArrowUp, ArrowDown, Search, Plus, X } from '@lucide/vue'
 import Modal from './Modal.vue'
@@ -132,7 +133,7 @@ async function bindPath() {
     const result = await api<{ ref: string }>('/library/reference', { field: props.field, path })
     if (request === revision) use(result.ref)
   } catch (error) {
-    if (request === revision) err.value = error instanceof Error ? error.message : String(error)
+    if (request === revision) err.value = errorMessage(error)
   } finally {
     if (request === revision) busy.value = false
   }
@@ -248,7 +249,7 @@ function drop(v: string) {
       <p v-if="busy" role="status">正在读取{{ includeModels ? '权重' : roles[role] }}目录…</p>
       <div v-if="current">
         <div class="path-tools" v-if="extended || count > 8">
-          <label>
+          <label class="search-field">
             <Search :size="16" />
             <input
               type="search"
@@ -359,31 +360,13 @@ function drop(v: string) {
   </div>
 </template>
 <style scoped>
-.path-tools,
-.path-tools label {
+.path-tools {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .path-tools label {
   flex: 1;
-  min-width: 0;
-  padding-left: 9px;
-  color: var(--muted);
-  background: var(--surface);
-  border: 1px solid var(--line);
-}
-.path-tools label:focus-within {
-  border-color: var(--a);
-  box-shadow: inset 2px 0 var(--a);
-}
-.path-tools input[type='search'] {
-  border: 0;
-  box-shadow: none;
-  min-width: 0;
-  width: 100%;
-  padding: 7px 4px;
-  font-size: 13px;
 }
 .path-tools button {
   font-size: 13px;

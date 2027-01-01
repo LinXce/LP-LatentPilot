@@ -207,20 +207,36 @@ export function curve(a: Point, b: Point) {
 }
 export function bounds(nodes: Block[]) {
   if (!nodes.length) return { x: 0, y: 0, w: 560, h: 380 }
-  const x = Math.min(...nodes.map((n) => n.x)),
-    y = Math.min(...nodes.map((n) => n.y))
-  return {
-    x,
-    y,
-    w: Math.max(...nodes.map((n) => n.x + width(n))) - x,
-    h: Math.max(...nodes.map((n) => n.y + height(n))) - y,
+  // The overview also reads this on each drag frame. Avoid temporary coordinate arrays.
+  let x = Infinity,
+    y = Infinity,
+    right = -Infinity,
+    bottom = -Infinity
+  for (const n of nodes) {
+    x = Math.min(x, n.x)
+    y = Math.min(y, n.y)
+    right = Math.max(right, n.x + width(n))
+    bottom = Math.max(bottom, n.y + height(n))
   }
+  return { x, y, w: right - x, h: bottom - y }
 }
 export const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 type Size = { w: number; h: number }
 export function resizedView(nodes: Block[], v: View, old: Size, next: Size): View {
   if (!nodes.length || next.w <= 0 || next.h <= 0 || (old.w === next.w && old.h === next.h)) return v
   const box = bounds(nodes)
+  // Auto-fit is implicit in existing files. Recognize it by geometry rather
+  // than resetting the user's zoom when restoring a draft on a smaller screen.
+  if (old.w > 0 && old.h > 0) {
+    const expected = fitBounds(box, old.w, old.h)
+    if (
+      Math.abs(v.zoom - expected.zoom) < 0.0001 &&
+      Math.abs(v.x - expected.x) < 0.5 &&
+      Math.abs(v.y - expected.y) < 0.5
+    ) {
+      return fitBounds(box, next.w, next.h)
+    }
+  }
   function adjust(offset: number, low: number, extent: number, before: number, after: number) {
     if (before === after) return offset
     const space = before - extent * v.zoom,
@@ -238,7 +254,9 @@ export function resizedView(nodes: Block[], v: View, old: Size, next: Size): Vie
   }
 }
 export function fit(nodes: Block[], w: number, h: number): View {
-  const box = bounds(nodes)
+  return fitBounds(bounds(nodes), w, h)
+}
+function fitBounds(box: ReturnType<typeof bounds>, w: number, h: number): View {
   const zoom = clamp(Math.min((w - 86) / box.w, (h - 106) / box.h), 0.15, 1.12)
   return { zoom, x: (w - box.w * zoom) / 2 - box.x * zoom, y: (h - box.h * zoom) / 2 - box.y * zoom - 10 }
 }

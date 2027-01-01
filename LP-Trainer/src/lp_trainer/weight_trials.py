@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 
 from .components.registry import REGISTRY
-from .config import fields_for, parse_value, validate_prompt_rows
+from .config_fields import fields_for, parse_value, validate_prompt_rows
 from .files import UserError, plain_path, sha256
 from .identity import snapshot_defaults
 

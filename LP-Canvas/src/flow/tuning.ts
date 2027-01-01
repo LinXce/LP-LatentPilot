@@ -13,6 +13,7 @@ export const fieldsForTuning = [
   'attention_backend',
   'compute_mode',
   'nvfp4_backward',
+  'ffn_gate_cache',
 ] as const
 
 export const strategies = {
@@ -25,9 +26,26 @@ export const strategies = {
   attention: '注意力后端',
   bf16: 'BF16 加速',
   nvfp4: 'NVFP4 反向',
+  midpoint: '缩减激活缓存',
+  gates: '关闭门控缓存',
+  prefetch_on: '启用权重预取',
+  combined: '组合方案',
 }
 export type Strategy = keyof typeof strategies
+interface BucketCase {
+  bucket: number[]
+  batch: number
+  batches: number
+  text_tokens?: number | null
+}
+interface BucketResult extends BucketCase {
+  it_per_sec: number
+  images_per_sec: number
+  min_ms: number
+  max_ms: number
+}
 export interface Trial {
+  segments?: BucketResult[]
   id: Strategy
   changes: Params
   error?: string
@@ -35,6 +53,10 @@ export interface Trial {
   it_per_sec?: number
   median_it_per_sec?: number
   nvfp4_calls?: number
+  activation_mib?: number
+  gates?: number
+  execution?: Record<string, number>
+  muon_compact_calls?: number
   attention?: Record<string, number>
   prefetch?: boolean
   images_per_sec?: number
@@ -51,6 +73,10 @@ export interface Tuning {
   error?: string
   machine?: { device: 'cuda' | 'cpu'; name: string; threads?: number; total_mib?: number }
   work?: {
+    multi_bucket?: boolean
+    segments?: BucketCase[]
+    covered_batches?: number
+    total_batches?: number
     bucket: number[]
     batch: number
     accumulation: number
@@ -65,6 +91,9 @@ export interface Tuning {
   steps?: number
   cached?: boolean
   measured_at?: number
+  optimized?: boolean
+  optimizing?: boolean
+  extra_candidates?: number
   results?: Trial[]
   original?: Params
   budget_gib?: number
@@ -83,6 +112,12 @@ export function tuningContext(w: Workflow, host: Block, snapshot: Snapshot) {
     target,
     cuda,
     mode,
+    canOptimize:
+      cuda &&
+      (mode === 'fast_int8' || mode === 'fast_bf16') &&
+      !setting('runtime.low_vram') &&
+      snapshot.capabilities.features.includes('adaptive_tuning'),
+    multiBucket: snapshot.capabilities.features.includes('multi_bucket_tuning'),
     fast: cuda && mode === 'deterministic' && setting('training.precision') === 'bf16',
     fourBit:
       cuda &&

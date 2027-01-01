@@ -3,20 +3,18 @@ import { mpKey, resolutionKey } from './size.ts'
 import { branchIndex, targetFor } from './branches.ts'
 import { isSinkLink, migrateSaveLinks } from './outputLinks.ts'
 import { validPrompt, promptKey } from './promptRows.ts'
-import { fitsWorkflow } from './workflowSize.ts'
+import { exceedsCapacity, fitsWorkflow } from './workflowSize.ts'
 import { maxCardWidth, minCardWidth, validCardScale } from './dimensions.ts'
-import data from '../catalog.json' with { type: 'json' }
+import { offline, modelKey, adapterKey } from './catalog.ts'
 import type { Block, Link, Params, Pin, Snapshot, Spec, Workflow } from './types.ts'
 
-export const offline = data as unknown as Snapshot
+export { offline, modelKey, adapterKey }
 const inputTypes = new Map(
   Object.values(offline.catalogs).flatMap((c) =>
     Object.entries(c.fields).map(([k, f]) => [k, f.type] as const),
   ),
 )
 export const id = () => crypto.randomUUID().replaceAll('-', '')
-export const modelKey = 'components.base_model'
-export const adapterKey = 'components.adapter'
 // Omission has legacy meaning in native TOML. New and reset nodes must opt out explicitly.
 const outputDefaults: Readonly<Params> = { 'output.export_ema': false }
 export const resetOverride = (key: string) =>
@@ -113,6 +111,18 @@ export function selection(w: Workflow, focus?: Block) {
       : adapter?.params[adapterKey]
   return [typeof base === 'string' ? base : 'moss_image_base', typeof method === 'string' ? method : 'lora']
 }
+export function branchCatalog(w: Workflow, n: Block, snapshot: Snapshot = offline) {
+  const [model, method] = selection(w, n)
+  const adapter =
+    n.kind === 'value' && Object.keys(n.params)[0]?.startsWith('lokr.')
+      ? 'lokr'
+      : n.kind === 'value' && Object.keys(n.params)[0]?.startsWith('lora.')
+        ? 'lora'
+        : method
+  const catalogs = snapshot.catalogs
+  const pair = model + '/' + adapter
+  return catalogs[pair] ?? offline.catalogs[pair] ?? Object.values(catalogs)[0]
+}
 // Use the destination's model and adapter for both previews and actual connections.
 export function valueInputIssue(w: Workflow, src: Block, dst: Block, specs: Record<string, Spec>) {
   const fields = offline.catalogs[selection(w, dst).join('/')]?.fields ?? {}
@@ -160,9 +170,8 @@ export function readWorkflow(raw: string): Workflow {
   if (!w || w.format !== 1) throw Error('工作流格式不兼容，已保留当前草稿和原文件')
   if (
     !Array.isArray(w.nodes) ||
-    w.nodes.length > 1000 ||
     !Array.isArray(w.edges) ||
-    w.edges.length > 4000 ||
+    exceedsCapacity(w.nodes.length, w.edges.length) ||
     !valid(w.id) ||
     typeof w.name !== 'string' ||
     !Number.isSafeInteger(w.revision) ||

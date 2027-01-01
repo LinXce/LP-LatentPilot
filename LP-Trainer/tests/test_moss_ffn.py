@@ -81,15 +81,51 @@ class FFNCheckpoints(unittest.TestCase):
         self.assertFalse(moss_ffn.eligible(block))
         plan = lokr.enable(block.proj.values(), self.device, silent)
         self.assertTrue(moss_ffn.eligible(block))
-        for cache in (None, False, True):
-            with self.subTest(cache=cache):
-                actual = block(*inputs, cache_gate=cache)
-                gradients = torch.autograd.grad(actual, params, dy)
+        self.assertTrue(moss_ffn.can_retain_projections(block))
+        for field, value in (("mix_plan", None), ("factor", 4), ("rank_dropout", .1),
+                             ("compute_dtype", torch.float32)):
+            with patch.object(block.proj["q"], field, value):
+                self.assertFalse(moss_ffn.can_retain_projections(block))
+        for cache, retain in ((None, False), (False, False), (True, False), (True, True)):
+            with self.subTest(cache=cache, retain=retain):
+                block.retain_projections = retain
+                with patch.object(cuda_ops, "int8_operands", wraps=cuda_ops.int8_operands) as calls:
+                    actual = block(*inputs, cache_gate=cache)
+                    gradients = torch.autograd.grad(actual, params, dy)
+                if retain:
+                    forwards = [c.args[1] for c in calls.call_args_list if not c.args[2]]
+                    for key in "qkvo":
+                        self.assertEqual(forwards.count(block.proj[key].base), 1)
                 torch.testing.assert_close(actual, ref, rtol=0, atol=0)
                 for grad, target in zip(gradients, expected, strict=True):
                     torch.testing.assert_close(grad, target, rtol=0, atol=0)
         self.assertGreater(plan.summary()["used"], 0)
         self.assertGreater(plan.summary()["fused_projections"], 0)
+
+    def test_attention_only_avoids_replaying_frozen_output(self):
+        from lp_trainer.models.residual import checkpoint_residual
+
+        self.enterContext(torch.random.fork_rng(devices=[self.device.index]))
+        self.enterContext(sdpa_kernel(SDPBackend.MATH))
+        torch.manual_seed(608)
+        block = self.block()
+        for key in ("ffn_up_gate", "ffn_down"):
+            block.proj[key] = block.proj[key].base
+        x = torch.randn(1, 67, 3072, device=self.device, dtype=torch.bfloat16, requires_grad=True)
+        phase = torch.randn(1, 67, 1, 64, device=self.device, dtype=x.dtype)
+        mod = torch.randn(1, 6, 3072, device=self.device, dtype=x.dtype)
+        inputs = (x, (phase.cos(), phase.sin()), mod, None)
+        targets = (x, *(p for p in block.parameters() if p.requires_grad))
+        reference = checkpoint(block, *inputs, use_reentrant=False)
+        dy = torch.randn_like(x)
+        expected = torch.autograd.grad(reference, targets, dy)
+        down = block.proj["ffn_down"]
+        with patch.object(down, "forward", wraps=down.forward) as calls:
+            actual = checkpoint_residual(block, *inputs, down=down, addcmul=True)
+            gradients = torch.autograd.grad(actual, targets, dy)
+            self.assertEqual(calls.call_count, 1)
+        torch.testing.assert_close(actual, reference, rtol=0, atol=0)
+        torch.testing.assert_close(gradients, expected, rtol=0, atol=0)
 
     def test_gradient_fusion_with_cache_and_chunk_replay(self):
         from lp_trainer.runtime import training_math

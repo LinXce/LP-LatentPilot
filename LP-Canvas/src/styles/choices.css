@@ -21,7 +21,6 @@ select option {
   select {
     align-items: center;
     gap: 6px;
-    border-radius: 0;
     white-space: nowrap;
     overflow: hidden;
   }
@@ -59,11 +58,9 @@ select option {
     overscroll-behavior: contain;
     color: var(--fg);
     background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    box-shadow:
-      0 6px 20px #1d33541c,
-      2px 2px var(--shadow);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-menu);
+    box-shadow: var(--shadow-pop);
   }
   .inline-setting select::picker(select) {
     position-area: block-end span-inline-start;
@@ -81,13 +78,13 @@ select option {
     padding: 5px 9px;
     white-space: normal;
     overflow-wrap: anywhere;
-    border-radius: 2px;
+    border-radius: var(--radius);
     color: var(--fg);
     cursor: pointer;
     outline: none;
   }
   select option:checked {
-    background: var(--raised);
+    background: var(--active);
     color: var(--a);
     font-weight: 600;
   }
@@ -103,7 +100,7 @@ select option {
     translate: -3px -1px;
   }
   select option:not(:disabled, :checked):hover {
-    background: var(--tint-bg);
+    background: var(--raised);
     color: var(--a);
   }
   select option:focus-visible {

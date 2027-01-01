@@ -13,11 +13,11 @@ from .validation import Dispatch
 
 
 @lru_cache(maxsize=12)
-def _compile(device, rank):
+def _compile(device, rank, narrow=False):
     from .grad_source import DX
 
     with torch.cuda.device(device):
-        return compile_kernel(f"#define RANK {rank}\n" + DX, "lp_lora_dx")
+        return compile_kernel(f"#define RANK {rank}\n#define LP_LORA_K8 {int(narrow)}\n" + DX, "lp_lora_dx")
 
 
 def _launch(kernel, grad, weight, out):
@@ -44,6 +44,28 @@ class Plan:
     def __init__(self, kernels):
         self.kernels = kernels
         self.dispatch = Dispatch()
+        self.alternate = {}
+        self.narrow_shapes = set()
+        self.narrow_calls = 0
+
+    def _select(self, key, kernel, weight):
+        rows, width, rank = key
+        if _matches(kernel, rows, weight):
+            return True
+        if not weight.is_cuda or rows < 2048 or width < 8192:
+            return False
+        if rank not in self.alternate:
+            try:
+                self.alternate[rank] = _compile(weight.device, rank, True)
+            except torch.cuda.OutOfMemoryError:
+                raise
+            except (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                self.alternate[rank] = None
+        other = self.alternate[rank]
+        if other and _matches(other, rows, weight):
+            self.narrow_shapes.add(key)
+            return True
+        return False
 
     def accepts(self, x, down):
         rank, width = down.shape
@@ -59,17 +81,22 @@ class Plan:
         rows, rank = low.shape
         weight = parameter
         kernel = self.kernels[rank]
+        key = rows, weight.size(1), rank
         if not low.is_contiguous() or low.data_ptr() % 4:
             self.dispatch.skip("layout")
             kernel = None
-        elif not self.dispatch.accept((rows, weight.size(1), rank), lambda: _matches(kernel, rows, weight)):
+        elif not self.dispatch.accept(key, lambda: self._select(key, kernel, weight)):
             kernel = None
+        elif key in self.narrow_shapes:
+            kernel = self.alternate[rank]
         return low, weight, kernel
 
     def add_input(self, dx, prepared):
         low, weight, kernel = prepared
         if kernel and dx.is_contiguous() and not dx.data_ptr() % 4:
             _launch(kernel, low, weight, dx.view(-1, dx.size(-1)))
+            if kernel is self.alternate.get(low.size(1)):
+                self.narrow_calls += 1
         else:
             if kernel:
                 # dX is allocated after the probe. A rejected output layout
@@ -80,6 +107,8 @@ class Plan:
 
     def summary(self):
         report = self.dispatch.summary()
+        if self.narrow_calls:
+            report["k8_calls"] = self.narrow_calls
         # Only publish shapes, with a small fixed bound even for long runs.
         examples = []
         for (rows, width, rank), reason in self.dispatch.seen.items():

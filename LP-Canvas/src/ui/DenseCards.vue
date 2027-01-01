@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watchPostEffect } from 'vue'
-import { theme } from '../theme'
+import { canvasPalette } from './canvasPalette'
 import type { Block } from '../flow/types'
 import type { ValueInput } from '../flow/valuePorts'
 import { rasterWindow, type BufferView } from '../flow/raster'
@@ -38,7 +38,6 @@ const labels = computed(() => {
 })
 // A viewport-sized raster bounds GPU memory even when nodes are arbitrarily far apart.
 // Keep one accessible hit target per node. Only a hovered card mounts its actual controls.
-const family = getComputedStyle(document.documentElement).fontFamily
 const screenScale = () => Math.min(2, window.devicePixelRatio || 1)
 const ratio = ref(screenScale())
 const resize = () => (ratio.value = screenScale())
@@ -61,13 +60,12 @@ watchPostEffect(() => {
   ctx.clearRect(0, 0, el.width, el.height)
   ctx.setTransform(scale, 0, 0, scale, x * ratio.value, y * ratio.value)
   ctx.textBaseline = 'middle'
-  const dark = theme.value === 'dark'
-  const titleFont = '600 ' + Math.min(40, Math.max(24, 6 / z)) + 'px ' + family
-  const countFont = '600 26px ' + family
+  const ink = canvasPalette.value
+  const titleFont = '600 ' + Math.min(40, Math.max(24, 6 / z)) + 'px ' + ink.font
+  const countFont = '600 26px ' + ink.font
   for (const n of doc.value.nodes) {
     const w = width(n),
-      h = height(n),
-      tint = color(n.kind)
+      h = height(n)
     if (
       (n.x + w) * z + x < 0 ||
       n.x * z + x > vw ||
@@ -79,20 +77,23 @@ watchPostEffect(() => {
     const selected = props.picked.has(n.id)
     ctx.globalAlpha = selected || !doc.value.target || props.participants.has(n.id) ? 1 : 0.73
     ctx.beginPath()
-    ctx.rect(n.x, n.y, w, h)
-    ctx.fillStyle = dark ? '#14151d' : '#ffffff'
+    if (ink.classic) ctx.rect(n.x, n.y, w, h)
+    else ctx.roundRect(n.x, n.y, w, h, 16)
+    ctx.fillStyle = selected ? ink.active : ink.surface
     ctx.fill()
-    ctx.fillStyle = tint + '15'
-    ctx.fill()
-    ctx.strokeStyle = selected ? tint : dark ? '#5769a2' : '#7188ce'
+    if (ink.classic && !selected) {
+      ctx.fillStyle = color(n.kind) + '15'
+      ctx.fill()
+    }
+    ctx.strokeStyle = selected ? ink.accent : ink.border
     ctx.lineWidth = (selected ? 1.6 : 0.6) / z
     ctx.stroke()
     const text = labels.value.get(n.id)!
-    ctx.fillStyle = dark ? '#f2f4ff' : '#101221'
+    ctx.fillStyle = selected ? ink.selectedText : ink.text
     ctx.font = titleFont
     ctx.fillText(text.name, n.x + 17, n.y + h / 2, w - 36)
     if (text.issues) {
-      ctx.fillStyle = dark ? '#eeb772' : '#925514'
+      ctx.fillStyle = selected && ink.classic ? ink.selectedText : ink.warning
       ctx.font = countFont
       ctx.fillText(String(text.issues), n.x + w - 34, n.y + 19)
     }
@@ -107,14 +108,15 @@ watchPostEffect(() => {
         if (shared && !input) continue
         const radius = input?.suggested ? 11 : 6
         ctx.fillStyle = color(id)
-        ctx.beginPath()
-        ctx.rect(
-          n.x + (side === 'in' ? 0 : w) - radius,
-          n.y + socketY(n, side, i, id) - radius,
-          radius * 2,
-          radius * 2,
-        )
-        ctx.fill()
+        const cx = n.x + (side === 'in' ? 0 : w)
+        const cy = n.y + socketY(n, side, i, id)
+        if (ink.classic || radius * scale <= 1.25) {
+          ctx.fillRect(cx - radius, cy - radius, 2 * radius, 2 * radius)
+        } else {
+          ctx.beginPath()
+          ctx.arc(cx, cy, radius, 0, Math.PI * 2)
+          ctx.fill()
+        }
       }
     }
   }

@@ -124,7 +124,7 @@ def build(reverse, *, inplace=False):
 def matches_native(device, widths, encode, backward, quantize, dequantize):
     """Compare against the installed MM implementation without advancing the run's RNG."""
     from . import cuda_ops
-    from .quant import _rotation, rotate_groups
+    from .int8_ops import rotate_groups, rotation_matrix
 
     rng = torch.Generator(device=device).manual_seed(719)
     original = {"quantize": quantize, "dequantize": dequantize}
@@ -140,7 +140,7 @@ def matches_native(device, widths, encode, backward, quantize, dequantize):
             return False
         accum = torch.randint(-400000, 400000, x.shape, device=device, dtype=torch.int32, generator=rng)
         dx = cuda_ops._decode(accum, steps, weights, True, original)
-        ref = dx.view(-1, 256) @ _rotation(256, device, x.dtype).T
+        ref = dx.view(-1, 256) @ rotation_matrix(256, device, x.dtype).T
         out = torch.empty_like(dx)
         backward(accum, steps, out)
         if not torch.equal(out, ref.view_as(out)):

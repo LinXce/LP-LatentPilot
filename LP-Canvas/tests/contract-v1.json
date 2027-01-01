@@ -5,7 +5,7 @@
   "preset": {"kind":"preset","name":"我的 Muon 策略","payload":{"format":1,"id":"fragment","revision":1,"name":"我的 Muon 策略","target":"","nodes":[{"id":"optimizer","kind":"optimizer","version":1,"x":600,"y":0,"group":"demo","bundle":{"name":"我的 Muon 策略","compact":true,"fields":["training.learning_rate"]},"params":{"training.learning_rate":0.0001,"training.optimizer":"muon"}},{"id":"schedule","kind":"schedule","version":1,"x":300,"y":0,"group":"demo","bundle":{"name":"我的 Muon 策略","compact":true,"fields":["training.schedule"]},"params":{"training.schedule":"cosine"}},{"id":"warmup","kind":"warmup","version":1,"x":0,"y":0,"group":"demo","bundle":{"name":"我的 Muon 策略","compact":true,"fields":["training.warmup_steps"]},"params":{"training.warmup_steps":30}}],"edges":[{"source":"schedule","target":"optimizer","out":"schedule","port":"schedule"},{"source":"warmup","target":"schedule","out":"warmup","port":"warmup"}]}},
   "weight_copy": {"destination":"@output/models/loras","name":"example","asset":"<weight-id>","sha256":"<digest>"},
   "trial_progress": {"id":"<job>","run":"<run>","phase":"drawing","iteration":3,"iterations":12,"count":1,"images":[],"favorites":[]},
-  "forecasts": {"counts":{"remaining":40,"weights":4,"states":2,"images":0,"validation":0},"space":{"weights_bytes":1024,"states_bytes":3072,"images_bytes":0,"total_bytes":4096,"free_bytes":50000000},"timing":{"setup":8,"save":1,"sample":null,"validation":null,"ram_mib":1600,"reserved_mib":null},"timestamp":1798269450.89,"source":"history","observations":1,"rate":1,"rate_min":1,"rate_max":1},
+  "forecasts": {"counts":{"remaining":40,"weights":4,"states":2,"images":0,"validation":0},"space":{"weights_bytes":1024,"states_bytes":3072,"images_bytes":0,"total_bytes":4096,"free_bytes":50000000},"timing":{"setup":8,"save":1,"sample":null,"validation":null,"ram_mib":1600,"reserved_mib":null},"timestamp":1798269450.89,"source":"history","observations":1,"rate":1,"rate_min":1,"rate_max":1,"previous":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"baseline","status":"succeeded","updated":1798269450.89,"changed_model":false,"changed_data":false,"changed_groups":false,"changes":[{"key":"training.max_epochs","before_key":"training.max_steps","before":4,"after":3}]}},
   "local_sampling": {"model":{"id":"<library-id>","revision":1,"group":0},"device":"cpu","assets":["@models/a.safetensors","@output/b.safetensors"],"strengths":[0.6,1],"baseline":true,"sample":{"prompts":[{"prompt":"blue","width":512,"height":512}],"negative_prompt":"","guidance":1,"steps":12,"seed":42}},
   "sampling_inputs": {"base":true,"exports":[],"recent":[],"sample":{"prompts":[],"width":512,"height":512,"seed":42,"steps":12,"guidance":1,"negative_prompt":""}},
   "weight_trials": {"preview":{"assets":["weight-id"],"strengths":[0.6,1],"baseline":true,"sample":{"prompts":[{"prompt":"blue","width":512,"height":512}],"negative_prompt":"","guidance":1,"steps":12,"seed":42}},"quote":{"count":3,"iterations":36,"confirm":"<digest>"}},
@@ -24,16 +24,17 @@
   "training_sinks": {
     "ports": ["output", "checkpoint", "sample"],
     "prompts": [{"prompt": "sunny hills", "width": 96, "height": 64}, {"prompt": "river", "width": 64, "height": 80}],
-    "checkpoint": {"training.checkpoint_every": 3, "training.checkpoint_every_epochs": 0, "training.checkpoint_at_end": false}
+    "checkpoint": {"training.checkpoint_every": 3, "training.checkpoint_every_epochs": 0, "training.checkpoint_at_end": false, "training.checkpoint_minutes": 15, "training.checkpoint_keep": 3, "training.checkpoint_reserve_gib": 2.5}
   },
   "curve": {"metrics": true, "compact": true, "curve": true, "limit": 1000},
   "workflow_storage": {"status": "/workflow-storage", "pick": "/workflow-storage/pick", "change": "/workflow-storage/change", "default": {"token": "default", "generation": 1}},
   "workflow_folder": {"path": "/library/open-folder", "request": {"id": "0123456789abcdef0123456789abcdef"}, "response": {"opened": true}},
   "local_tuning": {
-    "request": {"fast": false, "four_bit": false, "refresh": false},
-    "fields": ["auto_offload", "activation_cache_mib", "activation_offload", "weight_prefetch", "prefetch_batches", "attention_backend", "compute_mode", "nvfp4_backward"],
+    "request": {"fast": false, "four_bit": false, "multi_bucket": false, "optimize": false, "refresh": false},
+    "fields": ["auto_offload", "activation_cache_mib", "activation_offload", "weight_prefetch", "prefetch_batches", "attention_backend", "compute_mode", "nvfp4_backward", "ffn_gate_cache"],
     "warmup": 2,
-    "measured": 5
+    "measured": 5,
+    "execution": {"initial_prefetched_blocks":20,"initial_staging":0,"initial_prefetch_host_mib":2048,"initial_cached_gates":14,"initial_retained_projections":5,"op_int8_gemm_used":80,"op_int8_gemm_calls":100,"op_int8_gemm_mismatch":2,"op_lokr_mix_used":50,"op_lokr_mix_calls":50,"op_lokr_projections":35,"attention_probes_cudnn":1,"attention_probes_efficient":2}
   },
   "storage": {
     "groups": ["latents", "text", "mask", "models", "private", "checkpoints", "exports", "samples", "other"],

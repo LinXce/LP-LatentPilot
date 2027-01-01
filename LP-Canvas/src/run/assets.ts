@@ -1,5 +1,5 @@
 import { computed, shallowRef, ref, watch } from 'vue'
-import { api } from '../client'
+import { api } from '../http'
 import { target, logs } from './state'
 import { finished, type Report, type Artifact } from './protocol'
 export const data = shallowRef<Report>()

@@ -6,8 +6,9 @@ from copy import deepcopy
 
 from lp_trainer.files import fingerprint
 
+from ..catalog import BASE, MODEL_PATHS, has_model_source
 from ..errors import require
-from ..library_content import BASE, MODEL_PATHS, validate
+from ..library_content import validate
 from ..library_order import normalized
 from ..library_sets import pack
 from ..store import dump
@@ -35,9 +36,7 @@ def _resource(ws, change, data):
         ):
             # A preset has no Canvas drafts. Require a new path selection and
             # never silently mix explicit weights from different model families.
-            require(
-                any(change.params.get(k) for k in MODEL_PATHS), "切换模型类型时请指定新底模路径", field=BASE
-            )
+            require(has_model_source(change.params), "切换模型类型时请指定新底模路径", field=BASE)
             for key in MODEL_PATHS:
                 if key not in change.params:
                     params.pop(key, None)

@@ -4,6 +4,7 @@ import { Plus } from '@lucide/vue'
 import { specs } from '../client'
 import { readonly } from '../flow/editor'
 import { purpose } from '../flow/nodeHelp'
+import { classic } from '../theme'
 import { color, icons } from '../flow/visual'
 
 const props = defineProps<{ kind: string; library?: boolean; highlight?: boolean }>()
@@ -63,7 +64,7 @@ watch(expanded, async (show) => {
         <component
           :is="icons[kind] ?? icons.unknown"
           :size="16"
-          :color="highlight ? 'currentColor' : color(kind)"
+          :color="highlight ? 'currentColor' : classic ? color(kind) : 'var(--muted)'"
         />
         <span>{{ title }}</span>
       </button>
@@ -97,6 +98,7 @@ watch(expanded, async (show) => {
 .node-choice {
   display: flex;
   align-items: stretch;
+  border-radius: var(--radius);
   transition:
     background-color 0.14s,
     box-shadow 0.15s;
@@ -107,13 +109,13 @@ watch(expanded, async (show) => {
   padding: 0;
   border: 0;
   min-height: 34px;
-  border-radius: 0;
+  border-radius: var(--radius-sm);
 }
 .node-choice .choice-name {
   flex: 1;
   min-width: 0;
-  padding-inline: 10px 2px;
-  gap: 9px;
+  padding-inline: 8px 2px;
+  gap: 8px;
   justify-content: flex-start;
   text-align: left;
 }
@@ -138,9 +140,9 @@ watch(expanded, async (show) => {
   }
 }
 .node-choice .choice-add {
-  width: 33px;
-  flex: 0 0 33px;
-  color: var(--a);
+  width: 32px;
+  flex: 0 0 32px;
+  color: var(--sub);
   justify-content: center;
   border-left: 1px solid transparent;
 }
@@ -154,27 +156,24 @@ watch(expanded, async (show) => {
 .expanded .choice-add {
   border-left-color: var(--line);
 }
-.highlight .node-choice,
-.node-choice .choice-add:hover:not(:disabled) {
-  background: var(--klein);
-  color: white;
-}
 .highlight .node-choice {
-  box-shadow: 2px 2px var(--offset);
+  background: var(--selection-bg);
+  color: var(--selection-fg);
+  font-weight: 600;
 }
 .highlight .choice-add {
-  color: white;
-  border-left-color: #ffffff54;
+  color: var(--selection-fg);
 }
-.highlight .choice-add:hover:not(:disabled) {
-  background: #1c50cd;
+.node-choice .choice-add:hover:not(:disabled) {
+  color: white;
+  background: var(--klein);
 }
 .node-choice button:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: -3px;
 }
 .node-note {
-  border-left: 2px solid var(--a);
+  border-radius: var(--radius);
   padding: 6px 8px 8px;
   background: var(--panel);
   color: var(--muted);
@@ -201,6 +200,15 @@ watch(expanded, async (show) => {
 .node-note b {
   color: var(--a);
   font-weight: 500;
+}
+:where([data-design='classic']) .highlight .node-choice {
+  box-shadow: 2px 2px var(--offset);
+}
+:where([data-design='classic']) .highlight .choice-add {
+  border-left-color: #ffffff54;
+}
+:where([data-design='classic']) .node-note {
+  border-left: 2px solid var(--a);
 }
 @media (pointer: coarse) {
   .node-choice button {

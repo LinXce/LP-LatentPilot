@@ -4,6 +4,7 @@ import { ArrowUpRight } from '@lucide/vue'
 import { specs } from '../client'
 import { doc, jump } from '../flow/editor'
 import { effective } from '../flow/modules'
+import { fieldsFor } from '../flow/fields'
 import { branchIndex } from '../flow/branches'
 import { display } from '../flow/labels'
 import type { Block } from '../flow/types'
@@ -29,7 +30,7 @@ const connections = computed(() => {
   visit(props.node, false)
   return [...found.values()].map((parent) => {
     const p = effective(w, parent, specs.value)
-    const mode = p[key.value] ?? (muon.value ? 'adamw' : 'deterministic')
+    const mode = p[key.value] ?? fieldsFor(parent)[key.value]?.default
     const label = muon.value
       ? display(mode)
       : mode === 'deterministic'

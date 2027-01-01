@@ -9,11 +9,11 @@ import tomli_w
 from lp_trainer import config
 from lp_trainer.files import UserError, fingerprint
 
-from .catalog import accepts, shareable
+from .bindings import assemble, bind_block, field_node
+from .catalog import BASE, has_model_source
+from .catalog import field_object as field_object
 from .errors import Problem, require
 from .graph import Branch
-from .modules import MODULES
-from .resources import path_role, required_at_binding
 
 
 @dataclass
@@ -39,100 +39,6 @@ class Compiled:
         )
 
 
-def _bind(roots, key, value, field):
-    if key == "model.search_dirs":
-        require(isinstance(value, list), "附加搜索目录需要列表")
-        return [str(roots.resolve(ref, ["models"])) for ref in value]
-    if field["path"]:
-        exists = required_at_binding(key)
-        return str(roots.resolve(value, path_role(key), must_exist=exists))
-    return value
-
-
-def _block(n, fields, roots, sources):
-    values = {}
-    for key, value in n["params"].items():
-        field = fields.get(key)
-        detail = dict(node=n["id"], field=key)
-        require(
-            field and accepts(n["kind"], key, field)
-            and key not in ("output.directory", "data.subsets"),
-            f"该节点不能设置 {key}",
-            **detail,
-        )
-        try:
-            value = config.parse_value(key, field_object(field), value)
-            if key == "sample.prompts":
-                config.validate_prompt_rows(value, field_object(fields["sample.width"]),
-                                            field_object(fields["sample.height"]))
-            elif field["type"] == "list" and not key.endswith(".blocks"):
-                require(all(isinstance(v, str) for v in value), f"{key} 仅支持字符串列表")
-            values[key] = _bind(roots, key, value, field)
-        except (ValueError, OSError) as exc:
-            raise Problem(str(exc), **detail) from exc
-        sources[key] = n["id"]
-    return values
-
-
-def _assemble(branch, host, roots, sources):
-    """Resolve optional modules per recipient, including ordered, shared subsets."""
-    values = {}
-    owned = set(host["params"])
-    groups = []
-    for edge in branch.incoming[host["id"]]:
-        source = branch.index[edge["source"]]
-        part = MODULES.get(source["kind"])
-        if part:
-            owned.update(part.fields)
-    for edge in branch.incoming[host["id"]]:
-        src = branch.index[edge["source"]]
-        if src["kind"] == "layer_group":
-            origins = {}
-            settings = _assemble(branch, src, roots, origins)
-            idx = len(groups)
-            groups.append({key.split(".", 1)[1]: v for key, v in settings.items()})
-            sources["lora.groups"] = host["id"]
-            sources[f"lora.groups.{idx}"] = src["id"]
-            for key, origin in origins.items():
-                sources[f"lora.groups.{idx}." + key.split(".", 1)[1]] = origin
-            continue
-        if src["kind"] == "value":
-            detail = dict(node=src["id"], port="value")
-            require(len(src["params"]) == 1, "参数值节点只能提供一个参数", **detail)
-            key, value = next(iter(src["params"].items()))
-            field = branch.fields.get(key)
-            require(field and shareable(key, field) and accepts(host["kind"], key, field),
-                    f"当前节点无法接收 {key}", field=key, **detail)
-            require(key not in owned, f"{key} 重复设置，请保留一个参数来源", field=key, **detail)
-            owned.add(key)
-            values.update(_block(dict(id=src["id"], kind=host["kind"], params={key: value}),
-                                 branch.fields, roots, sources))
-            continue
-        part = MODULES.get(src["kind"])
-        if not part:
-            continue
-        # Even when the source specifies no override, its engine defaults apply.
-        # Do not allow a hand-edited flow to provide a second hidden value.
-        for key in part.fields:
-            require(
-                key not in host["params"], f"{key} 已由「{part.title}」提供，请移除重复设置",
-                node=host["id"], field=key, port=edge["port"],
-            )
-        values.update(_assemble(branch, src, roots, sources))
-    if groups:
-        require(not (set(MODULES["layers"].fields) & owned),
-                "分组与独立训练范围不能共用，请把选择器连接到分层训练策略", node=host["id"], port="group")
-        values["lora.groups"] = groups
-    values.update(_block(host, branch.fields, roots, sources))
-    return values
-
-
-def field_object(meta):
-    from lp_trainer.components.base import Field
-
-    return Field(**{k: v for k, v in meta.items() if k not in ("owner", "type")})
-
-
 def _source_data(branch, roots, config_items, sources):
     group = branch.groups["dataset"][0]
     subsets = branch.groups["subset"]
@@ -144,13 +50,13 @@ def _source_data(branch, roots, config_items, sources):
     require(defaults.keys() <= allowed, "数据集的默认值含非法参数", node=group["id"])
     if defaults:
         config_items.update(
-            _block(dict(id=group["id"], kind="subset", params=defaults), branch.fields, roots, sources)
+            bind_block(dict(id=group["id"], kind="subset", params=defaults), branch.fields, roots, sources)
         )
     directories = set()
     rows = []
     for i, n in enumerate(subsets):
         origins = {}
-        params = _assemble(branch, n, roots, origins)
+        params = assemble(branch, n, roots, origins)
         loc = dict(node=n["id"], field="data.directory")
         folder = params.get("data.directory")
         require(folder and Path(folder).is_dir(), "请在「数据集」中绑定图片目录", **loc)
@@ -181,15 +87,6 @@ def _source_data(branch, roots, config_items, sources):
         sources["data.subsets"] = group["id"]
 
 
-def _field_node(branch, host, key):
-    """A missing field has no explicit source but can still belong to a connected input."""
-    for edge in branch.incoming[host["id"]]:
-        part = MODULES.get(edge["port"])
-        if part and key in part.fields:
-            return _field_node(branch, branch.index[edge["source"]], key)
-    return host["id"]
-
-
 def located(branch, message, sources):
     if message.startswith("lora.groups "):
         import re
@@ -216,104 +113,84 @@ def located(branch, message, sources):
             "",
         )
     blocks = branch.groups.get(branch.fields.get(key, {}).get("owner"))
-    who = sources.get(key) or (_field_node(branch, blocks[0], key) if blocks else branch.target)
+    who = sources.get(key) or (field_node(branch, blocks[0], key) if blocks else branch.target)
     return Problem(message, node=who, field=key)
+
+
+def _bind_hosts(branch, roots, sources):
+    flat = {}
+    for n in branch.hosts():
+        key, kind = n["id"], n["kind"]
+        if kind == "subset":
+            # Dataset links determine order and whether to emit a list of subsets.
+            continue
+        params = assemble(branch, n, roots, sources)
+        if kind == "sample" and n["params"].get("sample.prompts") != []:
+            # A connected prompt node must produce a non-empty list. Old native
+            # profiles with prompts=[] and no sampling triggers remain inert.
+            require(params.get("sample.prompts"), "请连接「采样提示词」并填写至少一项提示词与尺寸",
+                    node=field_node(branch, n, "sample.prompts"), field="sample.prompts", port="prompts")
+        if kind in ("state", "weights"):
+            field = "resume." + kind
+            require(params.get(field), "请先选择恢复来源，不能忽略已连接的起点", node=key, field=field)
+            if "origin" in n:
+                from .history import verify_origin
+
+                verify_origin(roots, n)
+        require(not flat.keys() & params.keys(), "多节点重复写入同一参数", node=key)
+        flat.update(params)
+    flat.update({BASE: branch.model, "components.adapter": branch.method})
+    return flat
+
+
+def _model_defaults(roots, branch, flat):
+    require(
+        has_model_source(flat),
+        "请绑定本地管线或模型目录。空目录也可用于检查缺件",
+        node=branch.groups["model"][0]["id"],
+        field="model.root",
+    )
+    if "model.cache_dir" not in flat:
+        flat["model.cache_dir"] = str(roots.default_cache("models"))
+    if "model.root" in flat:
+        return
+    choices = flat.get("model.search_dirs", [])
+    if choices:
+        flat["model.root"] = choices[0]
+        return
+    # Component precedence is independent of insertion order in the workflow.
+    source = next(
+        Path(flat[key])
+        for key in ("model.transformer", "model.text_encoder", "model.vae", "model.tokenizer")
+        if flat.get(key)
+    )
+    flat["model.root"] = str(source if source.is_dir() else source.parent)
+
+
+def _training_paths(roots, branch, flat, *, tuning):
+    if tuning:
+        # A speed probe never reserves an output directory. An ordinary job
+        # must still bind its own output and pass the unmodified checks.
+        flat.setdefault("output.parent", str(roots.data / "output"))
+    if "runtime.cache_dir" not in flat:
+        flat["runtime.cache_dir"] = str(roots.default_cache("encoding"))
+    output = dict(node=branch.groups["output"][0]["id"], field="output.parent")
+    require("output.parent" in flat, "请绑定输出根目录", **output)
+    target_path = Path(flat["output.parent"])
+    require(not target_path.exists() or target_path.is_dir(), "输出位置必须是目录", **output)
 
 
 def compile_branch(roots, flow, target, scope="train", *, tuning=False):
     branch = Branch(flow, target, scope)
-    flat, sources = {}, {}
-    for key in branch.order:
-        n = branch.index[key]
-        if n["kind"] in ("subset", "value", "layer_group") or n["kind"] in MODULES:
-            continue
-        params = _assemble(branch, n, roots, sources)
-        if n["kind"] == "sample" and n["params"].get("sample.prompts") != []:
-            # A connected prompt node must produce a non-empty list. Old native
-            # profiles with prompts=[] and no sampling triggers remain inert.
-            require(params.get("sample.prompts"), "请连接「采样提示词」并填写至少一项提示词与尺寸",
-                    node=_field_node(branch, n, "sample.prompts"), field="sample.prompts", port="prompts")
-        if n["kind"] in ("state", "weights"):
-            field = "resume." + n["kind"]
-            require(params.get(field), "请先选择恢复来源，不能忽略已连接的起点", node=key, field=field)
-            if "origin" in n:
-                from .history import make_start
-                from .store import Store
-
-                origin = n["origin"]
-                require(
-                    isinstance(origin, dict) and isinstance(origin.get("run_id"), str),
-                    "来源标记无效",
-                    node=key,
-                )
-                try:
-                    pinned = make_start(
-                        Store(roots.home, initialize=False),
-                        roots,
-                        origin["run_id"],
-                        n["kind"],
-                        origin.get("asset"),
-                        extra=n["params"].get("training.extra_steps") if n["kind"] == "state" else None,
-                    )
-                except ValueError as exc:
-                    raise Problem(str(exc), node=key, field=field) from exc
-                require(
-                    pinned["params"] == {k: v for k, v in n["params"].items()
-                                         if k != "training.extra_steps" or v != 0} and origin == pinned["origin"],
-                    "原始恢复来源已改变，请重新选择",
-                    node=key,
-                    field=field,
-                )
-        require(not flat.keys() & params.keys(), "多节点重复写入同一参数", node=key)
-        flat.update(params)
-    flat.update({"components.base_model": branch.model, "components.adapter": branch.method})
+    sources = {}
+    flat = _bind_hosts(branch, roots, sources)
     if scope != "model":
         _source_data(branch, roots, flat, sources)
     data_only = scope in ("dataset", "preview") or (scope == "statistics" and not branch.groups["model"])
     if not data_only:
-        model = branch.groups["model"][0]
-        require(
-            any(
-                flat.get("model." + k)
-                for k in ("root", "search_dirs", "transformer", "text_encoder", "vae", "tokenizer")
-            ),
-            "请绑定本地管线或模型目录。空目录也可用于检查缺件",
-            node=model["id"],
-            field="model.root",
-        )
-        if "model.cache_dir" not in flat:
-            flat["model.cache_dir"] = str(roots.default_cache("models"))
-        if "model.root" not in flat:
-            choices = flat.get("model.search_dirs", [])
-            if choices:
-                flat["model.root"] = choices[0]
-            else:
-                source = next(
-                    Path(flat["model." + k])
-                    for k in ("transformer", "text_encoder", "vae", "tokenizer")
-                    if flat.get("model." + k)
-                )
-                flat["model.root"] = str(source if source.is_dir() else source.parent)
+        _model_defaults(roots, branch, flat)
     if scope == "train":
-        if tuning:
-            # A speed probe never reserves an output directory. An ordinary job
-            # must still bind its own output and pass the unmodified checks.
-            flat.setdefault("output.parent", str(roots.data / "output"))
-        if "runtime.cache_dir" not in flat:
-            flat["runtime.cache_dir"] = str(roots.default_cache("encoding"))
-        require(
-            "output.parent" in flat,
-            "请绑定输出根目录",
-            node=branch.groups["output"][0]["id"],
-            field="output.parent",
-        )
-        target_path = Path(flat["output.parent"])
-        require(
-            not target_path.exists() or target_path.is_dir(),
-            "输出位置必须是目录",
-            node=branch.groups["output"][0]["id"],
-            field="output.parent",
-        )
+        _training_paths(roots, branch, flat, tuning=tuning)
     raw = {"schema_version": 1}
     for key in sorted(flat):
         group, sub = key.split(".")
@@ -327,8 +204,15 @@ def compile_branch(roots, flow, target, scope="train", *, tuning=False):
         who = branch.groups["subset"][exc.index]
         raise Problem(
             f"数据集 {exc.index + 1} · {exc}",
-            node=_field_node(branch, who, exc.field), field=exc.field,
+            node=field_node(branch, who, exc.field), field=exc.field,
         ) from exc
     except (UserError, ValueError, TypeError, OverflowError) as exc:
         raise located(branch, str(exc), sources) from exc
+    if scope == "train" and "training.optimizer" not in flat:
+        # Pin the actual optimizer in portable TOML, even with no optimizer node.
+        # Leave the editable graph sparse so other branches use their own model.
+        training = {**raw.get("training", {}), "optimizer": cfg["training"]["optimizer"]}
+        raw["training"] = dict(sorted(training.items()))
+        native = tomli_w.dumps(raw)
+        sources["training.optimizer"] = sources.get("resume.state", "default")
     return Compiled(cfg, raw, native, sources, branch)

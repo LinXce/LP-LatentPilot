@@ -101,6 +101,47 @@ class GemmTests(unittest.TestCase):
             self.assertEqual(plan.fused_calls, 1)
         self.assertEqual(self.plan.summary()["adapted"], 3)
 
+    def test_failed_lora_probe_preserves_native_addmm_and_validated_base_fusion(self):
+        codes, rhs, s, w = parts = self.parts(418, 3072, 16384, True)
+        low = torch.randn(2, 209, 32, device=self.device, dtype=torch.bfloat16)
+        up = torch.randn(16384, 32, device=self.device, dtype=low.dtype)
+        plan = lora_int8._Plan(lora_int8._compile(self.device, 32), lambda *a, **kw: None)
+        ref = cuda_ops._decode(cuda_ops.int8_mm(codes, rhs), s, w, False, {})
+        ref.addmm_(low.flatten(0, -2), up.T, alpha=4.)
+        with patch.object(lora_int8, "_matches_addmm", return_value=False):
+            actual = self.plan.project(parts, SimpleNamespace(kernels={}), False, (low, up, 4., plan))
+        self.assertTrue(torch.equal(actual, ref))
+        self.assertEqual((plan.fused_calls, plan.fallback_calls), (0, 1))
+        self.assertEqual(self.plan.summary()["used"], 1)
+        self.assertEqual(self.plan.summary()["adapted"], 0)
+        self.assertEqual(self.plan.summary()["separate_addmm"], 1)
+        # If the base also fails, leave both the raw fallback and its count
+        # to the caller, with no successful arithmetic recorded here.
+        other = gemm.Plan(self.device, lambda *a, **kw: None, False)
+        with patch.object(gemm, "_probe", return_value=False):
+            self.assertIsNone(other.project(parts, SimpleNamespace(kernels={}), False, (low, up, 4., plan)))
+        self.assertEqual(other.summary()["used"], 0)
+        self.assertEqual(plan.fallback_calls, 1)
+
+    def test_wide_rank32_matches_full_blas_shape_with_nonzero_residual(self):
+        # The configured BLAS, not a vendor/device name, decides whether the
+        # K=16 or K=8 reduction order is usable.
+        if torch.cuda.mem_get_info()[0] < 3 * 2**30:
+            self.skipTest("wide BF16 equality check needs 3 GiB free")
+        rows = 8376
+        codes, rhs, s, w = parts = self.parts(rows, 256, 16384, True)
+        low = torch.randn(2, rows // 2, 32, device=self.device, dtype=torch.bfloat16)
+        up = torch.randn(16384, 32, device=self.device, dtype=low.dtype)
+        plan = lora_int8._Plan(lora_int8._compile(self.device, 32), lambda *a, **kw: None)
+        expected = cuda_ops._decode(cuda_ops.int8_mm(codes, rhs), s, w, False, {})
+        expected.addmm_(low.flatten(0, -2), up.T, alpha=4.)
+        rng = torch.cuda.get_rng_state()
+        actual = self.plan.project(parts, SimpleNamespace(kernels={}), False, (low, up, 4., plan), 8514)
+        self.assertTrue(torch.equal(rng, torch.cuda.get_rng_state()))
+        self.assertTrue(torch.equal(actual, expected))
+        self.assertEqual(plan.fused_calls + plan.fallback_calls, 1)
+        self.assertEqual(self.plan.summary()["k8_calls"], int(bool(plan.narrow_shapes)))
+
     def test_inverse_convrot_and_real_projection_gradients(self):
         for width in (3072, 6144, 8192, 16384):
             weight = torch.randint(-127, 128, (3072, width), device=self.device, dtype=torch.int8)

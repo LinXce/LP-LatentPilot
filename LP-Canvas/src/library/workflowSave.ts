@@ -1,5 +1,7 @@
+import { errorMessage } from '../format'
 import { shallowRef } from 'vue'
-import { api, ApiError, notify } from '../client'
+import { api, ApiError } from '../http'
+import { notify } from '../notifications'
 import { activePage, closePage, markSaved, pageDraft, readonly } from '../flow/editor'
 import { id, readWorkflow } from '../flow/graph'
 import { modified, type Page } from '../flow/pages'
@@ -74,8 +76,7 @@ export async function saveWorkflow(asCopy = false, page = activePage.value, clos
     } else {
       // A preflight dialog can cover the status bar. Let its save action
       // show the same failure without reading a transient global toast.
-      const message =
-        '「' + before.name + '」保存失败，已保留修改。' + (err instanceof Error ? err.message : String(err))
+      const message = '「' + before.name + '」保存失败，已保留修改。' + errorMessage(err)
       notify(message)
       return message
     }

@@ -75,6 +75,10 @@ bool events(HWND window, const wstring& origin, unsigned current) {
                 std::wstring_view message(value);
                 if (message == L"ready") PostMessageW(window, EditorReady, nativeDrag, 0);
                 else if (message.starts_with(L"close-")) windowClose::handleReply(window, message);
+                else if (message == L"appearance-classic-light" || message == L"appearance-classic-dark" ||
+                         message == L"appearance-minimal-light" || message == L"appearance-minimal-dark")
+                    PostMessageW(window, AppearanceChanged, message.starts_with(L"appearance-minimal-"),
+                                 message.ends_with(L"-dark"));
                 else if (message == L"monitor-dark" || message == L"monitor-light")
                     PostMessageW(window, OpenMonitor, message == L"monitor-dark", 0);
                 else if (message.starts_with(L"park-dark:") || message.starts_with(L"park-light:")) {

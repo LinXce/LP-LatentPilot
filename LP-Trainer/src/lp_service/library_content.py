@@ -8,20 +8,16 @@ from lp_trainer.components.registry import REGISTRY
 from lp_trainer.data.samples import count_pairs
 from lp_trainer.models.scope import limited_to
 
-from .catalog import SUBSET
+from .catalog import BASE, DATA_FIELDS, MODEL_PATHS
 from .compiler import compile_branch
 from .errors import Problem, require
 from .graph import identifier
-from .inspection import authorized
+from .graph_limits import within_graph_limits
 from .presets import bundle_settings, preset_info
-from .resources import path_role
+from .resources import authorized, path_role
 
-MODEL_PATHS = ("model.root", "model.transformer", "model.text_encoder", "model.tokenizer",
-               "model.vae", "model.search_dirs")
 DATA_PATH = "data.directory"
 ADAPTER_ROLES = ("restore", "output", "models")
-BASE = "components.base_model"
-DATA_FIELDS = {"data." + name for name in SUBSET}
 
 
 def resolve_path(roots, key, ref):
@@ -94,8 +90,7 @@ def _workflow(w):
     require(type(w.get("format")) is int and w["format"] == 1 and identifier(w.get("id"))
             and type(w.get("revision")) is int and abs(w["revision"]) < 2**53
             and isinstance(w.get("name"), str) and isinstance(w.get("target"), str)
-            and isinstance(nodes, list) and len(nodes) <= 1000
-            and isinstance(edges, list) and len(edges) <= 4000, "工作流格式或大小不正确")
+            and within_graph_limits(nodes, edges), "工作流格式或大小不正确")
     ids, links = set(), set()
     for node in nodes:
         require(isinstance(node, dict) and identifier(node.get("id")) and node["id"] not in ids

@@ -9,19 +9,40 @@ namespace {
 using std::wstring;
 HWND back = nullptr, refresh = nullptr, minimize = nullptr, maximize = nullptr, exitButton = nullptr;
 Sample last;
-bool offline, replaced;
+bool offline, replaced, minimal;
 wstring reason;
 struct Palette {
-    COLORREF surface, text, muted, accent, rule, warning;
+    COLORREF background, surface, text, muted, accent, rule, warning;
 } colors;
-constexpr Palette light = {RGB(255,255,255), RGB(16,18,33), RGB(81,91,117),
-                           RGB(0,47,167), RGB(210,220,245), RGB(167,54,22)};
-constexpr Palette night = {RGB(16,17,22), RGB(242,244,255), RGB(162,172,197),
-                           RGB(147,172,255), RGB(48,57,84), RGB(255,202,120)};
+// Native equivalents of LP-Canvas/src/styles/theme.css. No CSS or WebView is loaded here.
+constexpr Palette classicLight = {RGB(255,255,255), RGB(255,255,255), RGB(16,18,33), RGB(81,91,117),
+                                  RGB(0,47,167), RGB(210,220,245), RGB(167,54,22)};
+constexpr Palette classicNight = {RGB(16,17,22), RGB(16,17,22), RGB(242,244,255), RGB(162,172,197),
+                                  RGB(147,172,255), RGB(48,57,84), RGB(255,202,120)};
+constexpr Palette light = {RGB(245,245,245), RGB(255,255,255), RGB(32,32,32), RGB(86,86,86),
+                           RGB(0,47,167), RGB(228,228,228), RGB(133,75,12)};
+constexpr Palette night = {RGB(21,21,21), RGB(34,34,34), RGB(243,243,243), RGB(195,195,195),
+                           RGB(147,172,255), RGB(60,60,60), RGB(240,192,130)};
 
 void fill(HDC dc, RECT rect, COLORREF color) {
     SetDCBrushColor(dc, color);
     FillRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+}
+
+// Use stock objects so a repaint needs neither a new brush nor a backing bitmap.
+void rounded(HDC dc, RECT rect, int radius, COLORREF color) {
+    if (IsRectEmpty(&rect)) return;
+    const int diameter = std::min<int>({2 * radius, rect.right - rect.left, rect.bottom - rect.top});
+    if (!minimal || diameter <= 2) {
+        fill(dc, rect, color);
+        return;
+    }
+    auto brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+    auto pen = SelectObject(dc, GetStockObject(NULL_PEN));
+    SetDCBrushColor(dc, color);
+    RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, diameter, diameter);
+    SelectObject(dc, pen);
+    SelectObject(dc, brush);
 }
 
 void text(HWND window, HDC dc, const wstring& value, RECT rect, int size, bool bold,
@@ -42,7 +63,7 @@ struct Frame {
     explicit Frame(HWND window) {
         RECT area;
         GetClientRect(window, &area);
-        width = std::min<int>(area.right - scale(window, 48), scale(window, 780));
+        width = std::min<int>(area.right - scale(window, minimal ? 96 : 48), scale(window, minimal ? 736 : 780));
         left = (area.right - width) / 2;
         right = left + width;
         top = std::max(0, (static_cast<int>(area.bottom) - scale(window, 350)) / 2);
@@ -55,8 +76,9 @@ HWND command(HWND window, int id, const wchar_t* label) {
 }
 }
 
-void open(HWND window, bool dark, const wchar_t* problem) {
-    colors = dark ? night : light;
+void open(HWND window, bool dark, bool useMinimal, const wchar_t* problem) {
+    minimal = useMinimal;
+    colors = minimal ? (dark ? night : light) : (dark ? classicNight : classicLight);
     reason = problem;
     offline = replaced = false;
     last = {};
@@ -84,16 +106,17 @@ void layout(HWND window) {
     MoveWindow(maximize, right - p(84), p(5), p(42), p(38), TRUE);
     MoveWindow(minimize, right - p(126), p(5), p(42), p(38), TRUE);
     SetWindowTextW(maximize, IsZoomed(window) ? L"还原窗口" : L"最大化");
-    MoveWindow(back, std::min(f.right - p(102), right - p(250)), f.top + p(13), p(102), p(33), TRUE);
-    MoveWindow(refresh, f.right - p(68), f.top + p(303), p(68), p(32), TRUE);
+    MoveWindow(back, std::min(f.right - p(minimal ? 80 : 104), right - p(248)), f.top + p(12), p(104), p(32), TRUE);
+    MoveWindow(refresh, f.right - p(72), f.top + p(300), p(72), p(32), TRUE);
 }
 
 bool button(const DRAWITEMSTRUCT& item) {
     if (item.CtlID >= MinButton && item.CtlID <= CloseButton) {
         bool pressed = (item.itemState & ODS_SELECTED) != 0;
         bool over = (item.itemState & ODS_HOTLIGHT) != 0;
-        auto color = item.CtlID == CloseButton ? colors.warning : colors.text;
-        fill(item.hDC, item.rcItem, pressed || over ? colors.rule : colors.surface);
+        const bool close = item.CtlID == CloseButton && (pressed || over);
+        auto color = close ? RGB(255,255,255) : colors.text;
+        fill(item.hDC, item.rcItem, close ? RGB(196,43,54) : pressed || over ? colors.rule : colors.background);
         const wchar_t* glyph = item.CtlID == MinButton ? L"\xE921" : item.CtlID == CloseButton ? L"\xE8BB" :
                                IsZoomed(GetParent(item.hwndItem)) ? L"\xE923" : L"\xE922";
         auto font = CreateFontW(-scale(item.hwndItem, 12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -112,9 +135,11 @@ bool button(const DRAWITEMSTRUCT& item) {
     const bool primary = item.hwndItem == back, down = (item.itemState & ODS_SELECTED) != 0;
     const bool disabled = (item.itemState & ODS_DISABLED) != 0;
     RECT r = item.rcItem;
-    fill(item.hDC, r, primary ? colors.accent : colors.rule);
+    const int radius = scale(item.hwndItem, 8);
+    fill(item.hDC, r, primary ? colors.background : colors.surface);
+    rounded(item.hDC, r, radius, primary ? colors.accent : colors.rule);
     InflateRect(&r, -1, -1);
-    if (!primary || down) fill(item.hDC, r, down ? colors.rule : colors.surface);
+    if (!primary || down) rounded(item.hDC, r, radius - 1, down ? colors.rule : colors.surface);
     const COLORREF color = disabled ? colors.muted : (primary && !down ? colors.surface : colors.accent);
     text(item.hwndItem, item.hDC, primary ? L"返回画布" : L"刷新", r, 14, true, color, DT_CENTER);
     if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
@@ -131,29 +156,32 @@ void paint(HWND window, HDC dc) {
     const auto& c = colors;
     RECT area;
     GetClientRect(window, &area);
-    fill(dc, area, c.surface);
+    fill(dc, area, c.background);
+    if (minimal) rounded(dc, {l - p(24), t + p(56), r + p(24), t + p(344)}, p(16), c.surface);
+    else fill(dc, {l, t + p(56), r, t + p(58)}, c.accent);
     auto line = [&](const wstring& label, int x, int end, int y, int height, int size, bool bold,
                     COLORREF color, UINT align = DT_LEFT) {
         text(window, dc, label, {x, t + p(y), end, t + p(y + height)}, size, bold, color, align);
     };
-    auto bar = [&](int y, int height, int width, COLORREF color) {
-        fill(dc, {l, t + p(y), l + width, t + p(y + height)}, color);
-    };
-    DrawIconEx(dc, l, t + p(13), LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1)),
-               p(33), p(33), 0, nullptr, DI_NORMAL);
-    line(L"轻量监视", l + p(46), r - p(116), 10, 38, 18, true, c.text);
-    bar(59, 1, f.width, c.rule);
-    line(offline ? L"连接中断" : last.stage, l, r - p(200), 73, 24, 14, true,
-         offline || last.stage == L"运行失败" ? c.warning : c.accent);
-    if (!offline) line(last.queue, r - p(200), r, 73, 24, 13, false, c.muted, DT_RIGHT);
+    const int icon = minimal ? l - p(24) : l;
+    DrawIconEx(dc, icon, t + p(12), LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1)),
+               p(32), p(32), 0, nullptr, DI_NORMAL);
+    line(L"轻量监视", icon + p(44), r - p(140), 12, 32, 17, true, c.text);
+    const auto stage = offline || last.stage == L"运行失败" ? c.warning :
+                       last.stage == L"空闲" ? c.muted : c.accent;
+    if (minimal) rounded(dc, {l, t + p(80), l + p(8), t + p(88)}, p(4), stage);
+    line(offline ? L"连接中断" : last.stage, minimal ? l + p(16) : l, r - p(180), 72, 24, 13, true, stage);
+    if (!offline) line(last.queue, r - p(180), r, 72, 24, 13, false, c.muted, DT_RIGHT);
     const int y = last.step.empty() ? 142 : 99;
     line(last.name, l, r, y, 37, 23, true, c.text);
     line(last.model, l, r, y + 38, 24, 14, false, c.muted);
     if (!last.step.empty()) {
-        line(last.percentText, l, l + p(140), 168, 38, 24, true, c.accent);
+        line(last.percentText, l, l + p(140), 164, 40, 28, true, c.accent);
         line(last.step, l + p(146), r, 172, 32, 15, true, c.text, DT_RIGHT);
-        bar(211, 6, f.width, c.rule);
-        bar(211, 6, static_cast<int>(f.width * last.percent / 100), c.accent);
+        const int bottom = t + p(minimal ? 216 : 220);
+        rounded(dc, {l, t + p(210), r, bottom}, p(3), c.rule);
+        const int done = static_cast<int>(f.width * last.percent / 100);
+        rounded(dc, {l, t + p(210), l + done, bottom}, p(3), c.accent);
         constexpr const wchar_t* names[] = { L"训练轮次", L"训练速度", L"损失值", L"预计剩余" };
         const wstring* metrics[] = { &last.epoch, &last.speed, &last.loss, &last.eta };
         for (int i = 0; i < 4; ++i) {
@@ -162,15 +190,16 @@ void paint(HWND window, HDC dc) {
             line(*metrics[i], x, end, 253, 28, 16, true, c.text);
         }
     }
-    bar(293, 1, f.width, c.rule);
+    fill(dc, {l, t + p(288), r, t + p(288) + 1}, c.rule);
     wstring status = last.busy ? L"每 5 秒刷新" : L"每 15 秒刷新";
     if (!last.received) status = L"正在读取本机训练进度";
-    if (last.received) status += L"  ·  " + last.time + L"  ·  最小化可继续训练";
+    if (last.received) status += L"  ·  " + last.time;
+    if (last.showTrainingHint) status += L"  ·  最小化可继续训练";
     if (!reason.empty()) status = reason;
     if (offline) status = last.received ? L"自动重连中  ·  上次读取 " + last.time : L"未连接到原服务，正在重试";
     if (windowClose::stopping() || (last.closing && !offline)) status = L"正在等待本机服务安全退出…";
     if (replaced) status = L"服务已更换，请关闭此窗口并重新双击启动器。";
-    line(status, l, r - p(76), 301, 36, 13, false, (offline || !reason.empty()) ? c.warning : c.muted);
+    line(status, l, r - p(80), 300, 32, 12, false, (offline || !reason.empty()) ? c.warning : c.muted);
 }
 
 void waiting(HWND, bool reading) {

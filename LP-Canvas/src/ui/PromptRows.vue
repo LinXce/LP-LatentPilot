@@ -2,8 +2,17 @@
 import { computed, nextTick, ref } from 'vue'
 import { ArrowDown, ArrowUp, ArrowLeftRight, Plus, Trash2 } from '@lucide/vue'
 import { doc } from '../flow/editor'
+import { trackDraftInput } from '../flow/draftInput'
 import { snapshot } from '../client'
-import { fieldsFor, setField } from '../flow/fields'
+import {
+  clearRejection,
+  fieldInput,
+  fieldKeydown,
+  fieldsFor,
+  rejectField,
+  rejection,
+  setPromptList,
+} from '../flow/fields'
 import { branchIndex } from '../flow/branches'
 import { effective } from '../flow/modules'
 import { promptKey, promptError, promptList } from '../flow/promptRows'
@@ -33,13 +42,17 @@ const images = computed(() =>
   ),
 )
 const issue = ref('')
+const axes = ['width', 'height'] as const
 const id = (i: number) => props.controlId + (i ? '-' + i : '')
 
-function write(list: PromptList) {
+function write(list: PromptList, remap?: (row: number) => number) {
   issue.value = ''
-  if (!locked.value) setField(props.node, promptKey, list)
+  if (!locked.value) setPromptList(props.node, list, remap)
 }
 function update(i: number, changes: Partial<PromptRow>) {
+  for (const axis of axes) {
+    if (axis in changes) clearRejection(props.node, promptKey, { row: i, axis })
+  }
   const list = rows.value.slice()
   const row = { ...images.value[i], ...changes }
   // Existing text-only entries inherit the sampling node's dimensions until edited.
@@ -51,10 +64,11 @@ function changeSize(i: number, axis: 'width' | 'height', event: Event) {
   const value = input.valueAsNumber
   const error = promptError({ ...images.value[i], prompt: '_', [axis]: value }, fields.value)
   if (error) {
+    rejectField(props.node, promptKey, error, input.value, { row: i, axis })
     input.value = String(images.value[i][axis])
-    issue.value = error + '，已保留原值。'
     return
   }
+  if (value === images.value[i][axis]) return clearRejection(props.node, promptKey, { row: i, axis })
   update(i, { [axis]: value })
 }
 async function add() {
@@ -73,13 +87,19 @@ async function add() {
 function move(i: number, to: number) {
   const list = rows.value.slice()
   list.splice(to, 0, ...list.splice(i, 1))
-  write(list)
+  write(list, (row) => (row === i ? to : row === to ? i : row))
+}
+function remove(i: number) {
+  write(
+    rows.value.filter((_, n) => n !== i),
+    (row) => (row === i ? -1 : row > i ? row - 1 : row),
+  )
 }
 </script>
 <template>
   <div class="prompt-list">
     <small v-if="upgrade" role="status">当前引擎不支持逐张设置尺寸。请更新引擎后编辑此列表。</small>
-    <div v-for="(row, i) in images" :key="i" class="prompt-row">
+    <div v-for="(row, i) in images" :key="i" class="prompt-row inset-panel">
       <div class="prompt-heading">
         <label :for="id(i)">提示词 {{ i + 1 }}</label>
         <button
@@ -98,11 +118,7 @@ function move(i: number, to: number) {
         >
           <ArrowDown :size="14" />
         </button>
-        <button
-          :aria-label="'移除提示词 ' + (i + 1)"
-          :disabled="locked || !rows.length"
-          @click="write(rows.filter((_, n) => n !== i))"
-        >
+        <button :aria-label="'移除提示词 ' + (i + 1)" :disabled="locked || !rows.length" @click="remove(i)">
           <Trash2 :size="14" />
         </button>
       </div>
@@ -113,43 +129,38 @@ function move(i: number, to: number) {
         :value="row.prompt"
         placeholder="输入画面描述，每项生成一张图"
         :disabled="locked"
+        @input="trackDraftInput"
         @change="update(i, { prompt: ($event.target as HTMLTextAreaElement).value })"
       />
       <div v-if="structured || upgrade" class="prompt-size">
-        <label>
-          宽
-          <input
-            type="number"
-            :aria-label="'图片 ' + (i + 1) + ' 宽度'"
-            :value="row.width"
-            :min="fields['sample.width'].minimum ?? 64"
-            :max="fields['sample.width'].maximum ?? 2048"
-            :step="fields['sample.width'].multiple_of ?? 16"
-            :disabled="locked"
-            @change="changeSize(i, 'width', $event)"
-          />
-        </label>
-        <button
-          :aria-label="'交换图片 ' + (i + 1) + ' 宽高'"
-          title="交换宽高"
-          :disabled="locked || row.width === row.height"
-          @click="update(i, { width: row.height, height: row.width })"
-        >
-          <ArrowLeftRight :size="14" />
-        </button>
-        <label>
-          高
-          <input
-            type="number"
-            :aria-label="'图片 ' + (i + 1) + ' 高度'"
-            :value="row.height"
-            :min="fields['sample.height'].minimum ?? 64"
-            :max="fields['sample.height'].maximum ?? 2048"
-            :step="fields['sample.height'].multiple_of ?? 16"
-            :disabled="locked"
-            @change="changeSize(i, 'height', $event)"
-          />
-        </label>
+        <template v-for="axis in axes" :key="axis">
+          <button
+            v-if="axis === 'height'"
+            :aria-label="'交换图片 ' + (i + 1) + ' 宽高'"
+            title="交换宽高"
+            :disabled="locked || row.width === row.height"
+            @click="update(i, { width: row.height, height: row.width })"
+          >
+            <ArrowLeftRight :size="14" />
+          </button>
+          <label>
+            {{ axis === 'width' ? '宽' : '高' }}
+            <input
+              type="number"
+              :aria-label="'图片 ' + (i + 1) + (axis === 'width' ? ' 宽度' : ' 高度')"
+              :value="row[axis]"
+              :data-prompt-cell="i + axis"
+              :aria-invalid="rejection(node, promptKey, { row: i, axis }) ? true : undefined"
+              @input="fieldInput($event, node, promptKey, row[axis], { row: i, axis })"
+              @keydown="fieldKeydown($event, node, promptKey, row[axis], { row: i, axis })"
+              :min="fields['sample.' + axis].minimum ?? 64"
+              :max="fields['sample.' + axis].maximum ?? 2048"
+              :step="fields['sample.' + axis].multiple_of ?? 16"
+              :disabled="locked"
+              @change="changeSize(i, axis, $event)"
+            />
+          </label>
+        </template>
       </div>
       <small v-if="structured && typeof rows[i] === 'string'">沿用采样默认尺寸，修改宽高可单独指定。</small>
     </div>
@@ -170,7 +181,6 @@ function move(i: number, to: number) {
 .prompt-row {
   padding: 8px;
   background: var(--surface);
-  border: 1px solid var(--line);
 }
 .prompt-row:focus-within {
   border-color: var(--a);

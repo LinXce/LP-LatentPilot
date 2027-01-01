@@ -194,17 +194,18 @@ watch(toast, (value) => {
   overflow-wrap: anywhere;
   color: var(--fg);
   background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: 3px 3px var(--shadow);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-menu);
+  box-shadow: var(--shadow-pop);
   font-size: 13px;
   line-height: 1.6;
 }
 .message-details header,
 .message-details p {
   display: flex;
-  gap: 9px;
+  gap: 8px;
   margin: 0;
-  padding: 11px 14px;
+  padding: 12px 16px;
 }
 .message-details header {
   align-items: center;

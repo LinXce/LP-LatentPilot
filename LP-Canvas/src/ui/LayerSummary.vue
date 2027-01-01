@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ChevronDown } from '@lucide/vue'
 import { snapshot } from '../client'
 import { modelProfile } from '../flow/layers'
 import { layerPlan, parentAdapters, stateSize } from '../flow/layerPlan'
@@ -13,7 +14,7 @@ const summary = computed(() => {
   const layout = modelProfile(flow, host, snapshot.value)
   const plan = layerPlan(flow, host, snapshot.value)
   if (!plan || !layout) return
-  const counts = plan.conflict ? undefined : stateSize(flow, host, plan.parameters)
+  const counts = plan.conflict ? undefined : stateSize(flow, host, plan.parameters, snapshot.value)
   const sizes = counts && [counts[0], counts[counts.length - 1]].map((n) => n.toFixed(1))
   return { ...plan, layout, fromParent: host !== node, size: sizes && [...new Set(sizes)].join('–') }
 })
@@ -21,9 +22,10 @@ const summary = computed(() => {
 <template>
   <template v-if="summary">
     <p v-if="summary.conflict && summary.fromParent" class="warning hint">{{ summary.conflict }}</p>
-    <details v-else-if="!summary.conflict" class="layer-plan">
+    <details v-else-if="!summary.conflict" class="layer-plan inset-panel">
       <summary>
         <span>整份 LoRA · {{ summary.count }} 个投影</span>
+        <ChevronDown class="disclosure-arrow" :size="15" aria-hidden="true" />
         <strong>{{ summary.parameters.toLocaleString() }} 个参数</strong>
         <span v-if="summary.size">设备训练状态约 {{ summary.size }} MiB</span>
       </summary>
@@ -39,19 +41,24 @@ const summary = computed(() => {
 </template>
 <style scoped>
 .layer-plan {
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--a) 4%, transparent);
+  padding: 8px 12px;
+  background: var(--panel);
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.65;
   font-variant-numeric: tabular-nums;
 }
 summary {
   cursor: pointer;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 8px;
+  overflow-wrap: anywhere;
 }
 summary strong,
 summary span:last-child {
-  display: block;
+  grid-column: 1 / -1;
 }
 summary strong {
   color: var(--a);

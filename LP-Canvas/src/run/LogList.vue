@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, watch, ref, shallowRef, nextTick } from 'vue'
-import { api, notify } from '../client'
+import { computed, watch, ref, shallowRef, nextTick, onScopeDispose } from 'vue'
+import { api } from '../http'
+import { notify } from '../notifications'
 import { logs, target } from './state'
-import type { EventRow, EventPage } from './protocol'
+import { logPageSize, type EventRow, type EventPage } from './protocol'
 import { eventText, jobSummary, memorySummary } from './logs'
 import { operatorReport } from './operatorEvents'
 const previous = shallowRef<EventRow[]>(),
   area = ref<HTMLElement>(),
-  loading = ref(false)
+  loading = shallowRef<AbortController>()
 const rows = computed(() => previous.value || logs.value)
 const displayRows = computed(() =>
   rows.value.map((e) => {
@@ -15,24 +16,31 @@ const displayRows = computed(() =>
     return { e, summary: operator?.title ?? jobSummary(e) ?? memorySummary(e), lines: operator?.lines }
   }),
 )
+function cancelPage() {
+  loading.value?.abort()
+  loading.value = undefined
+}
+onScopeDispose(cancelPage)
 async function earlier() {
-  if (!target.value) return
+  if (!target.value || loading.value || !rows.value.length) return
   const id = target.value.id
-  loading.value = true
+  const request = (loading.value = new AbortController())
   try {
-    const data = await api<EventPage>('/runs/' + id + '/events?limit=120&before=' + rows.value[0].seq)
-    if (id === target.value?.id) {
-      previous.value = data.events
-      await nextTick()
-      area.value?.scrollTo(0, 0)
-    }
+    const path = '/runs/' + id + '/events?limit=' + logPageSize + '&before=' + rows.value[0].seq
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15000)])
+    const data = await api<EventPage>(path, undefined, true, signal)
+    if (request !== loading.value || id !== target.value?.id) return
+    previous.value = data.events
+    await nextTick()
+    if (request === loading.value) area.value?.scrollTo(0, 0)
   } catch (e) {
-    notify(e)
+    if (request === loading.value) notify(e)
   } finally {
-    loading.value = false
+    if (request === loading.value) loading.value = undefined
   }
 }
 async function showLatest() {
+  cancelPage()
   previous.value = undefined
   await nextTick()
   area.value?.scrollTo(0, area.value.scrollHeight)
@@ -52,7 +60,9 @@ watch(
 <template>
   <div class="log-lines" ref="area">
     <div class="log-nav">
-      <button v-if="rows[0]?.seq > 1" :disabled="loading" @click="earlier">前 120 条</button>
+      <button v-if="rows[0]?.seq > 1" :disabled="!!loading" @click="earlier">
+        前 {{ logPageSize }} 条
+      </button>
       <button v-if="previous" @click="showLatest">返回最新</button>
     </div>
     <div v-if="!rows.length && !loading" class="tip">暂无日志，收到新事件后会在此显示。</div>
@@ -95,7 +105,8 @@ watch(
   display: flex;
   gap: 8px;
   justify-content: center;
-  background: var(--panel);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
 }
 .log-nav button {
   font-size: 12px;
@@ -103,12 +114,17 @@ watch(
   color: var(--a);
 }
 .log-line {
-  padding: 4px 3px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
   display: grid;
-  grid-template-columns: 40px 68px 1fr;
-  gap: 9px;
+  grid-template-columns: 40px 68px minmax(0, 1fr);
+  gap: 8px;
   overflow-wrap: anywhere;
-  font: 12px/1.7 var(--mono);
+  font: 12px/1.75 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.log-line:hover {
+  background: var(--panel);
 }
 .log-line summary {
   color: var(--a);

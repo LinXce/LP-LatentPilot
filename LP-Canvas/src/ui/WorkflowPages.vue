@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { Plus, Workflow, X, ChevronLeft, ChevronRight, LoaderCircle } from '@lucide/vue'
 import { activePage, pages, switchPage, edit } from '../flow/editor'
+import { draftInput, trackDraftInput } from '../flow/draftInput'
 import { modified, type Page } from '../flow/pages'
 import { requestClose } from '../library/workflowSave'
 import { startOpen } from './setup'
@@ -12,6 +13,10 @@ const previous = ref(false),
   more = ref(false)
 const rename = ref<HTMLInputElement[]>()
 const editing = ref('')
+const draftName = ref('')
+function unsaved(page: Page) {
+  return modified(page) || (page === activePage.value && !!draftInput.value)
+}
 const menu = shallowRef<{ page: Page; anchor: HTMLElement }>()
 function overflow() {
   const el = list.value
@@ -53,6 +58,7 @@ async function beginRename(page: Page) {
     await nextTick()
   }
   if (page !== activePage.value || page.saving) return
+  draftName.value = page.flow.name
   editing.value = page.key
   nextTick(() => rename.value?.[0]?.select())
 }
@@ -146,7 +152,7 @@ watch([activePage, pages], () => (menu.value = undefined))
         class="workflow-page"
         :key="page.key"
         role="presentation"
-        :class="{ current: page === activePage, modified: modified(page), targeted: page === menu?.page }"
+        :class="{ current: page === activePage, modified: unsaved(page), targeted: page === menu?.page }"
         @contextmenu="openMenu(page, $event)"
         @auxclick.middle.prevent="requestClose(page)"
       >
@@ -155,8 +161,9 @@ watch([activePage, pages], () => (menu.value = undefined))
           ref="rename"
           aria-label="重命名工作流"
           maxlength="120"
-          :value="page.flow.name"
+          v-model="draftName"
           @keydown="renameKey"
+          @input="trackDraftInput"
           @blur="finishRename(page, $event)"
         />
         <button
@@ -165,8 +172,8 @@ watch([activePage, pages], () => (menu.value = undefined))
           class="page-tab"
           :aria-selected="page === activePage"
           :aria-label="page.flow.name"
-          :aria-description="modified(page) ? '有未保存修改' : undefined"
-          :title="page.flow.name + (modified(page) ? ' · 未保存' : '') + ' · 双击重命名，右键查看更多操作'"
+          :aria-description="unsaved(page) ? '有未保存修改' : undefined"
+          :title="page.flow.name + (unsaved(page) ? ' · 未保存' : '') + ' · 双击重命名，右键查看更多操作'"
           aria-haspopup="menu"
           :aria-expanded="page === menu?.page"
           :tabindex="page === activePage ? 0 : -1"
@@ -181,7 +188,7 @@ watch([activePage, pages], () => (menu.value = undefined))
             :class="{ saving: page.saving }"
           />
           <span class="page-name">{{ page.flow.name }}</span>
-          <i v-if="modified(page)" class="dirty" aria-hidden="true"></i>
+          <i v-if="unsaved(page)" class="dirty" aria-hidden="true"></i>
         </button>
         <button
           class="close-page"
@@ -235,30 +242,33 @@ watch([activePage, pages], () => (menu.value = undefined))
   color: var(--muted);
   font-size: 13px;
   max-width: 100%;
-  margin-inline: 7px 18px;
+  margin-inline: 8px 16px;
+  /* Keep the add control adjacent to the last tab, including short titles. */
   gap: 3px;
 }
 .page-list {
   overflow-x: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
-  gap: 3px;
+  gap: 4px;
 }
 .workflow-page {
   flex: none;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
   padding-right: 4px;
-  height: 35px;
+  height: 36px;
   max-width: 100%;
   transition:
     border-color 0.14s,
     background 0.14s;
 }
-.workflow-page.current {
-  border-color: var(--border);
+.workflow-page:hover {
   background: var(--raised);
-  box-shadow: inset 0 -2px var(--a);
+}
+.workflow-page.current {
+  background: var(--active);
   color: var(--a);
   font-weight: 600;
 }
@@ -272,7 +282,10 @@ watch([activePage, pages], () => (menu.value = undefined))
      Cap the title here so clipped text never reserves space before the plus. */
   max-width: 177px;
   height: 100%;
-  padding-inline: 10px 7px;
+  padding-inline: 8px 4px;
+}
+.workflow-page .page-tab:hover {
+  background: transparent;
 }
 .page-name {
   min-width: 0;
@@ -296,6 +309,7 @@ watch([activePage, pages], () => (menu.value = undefined))
 .close-page {
   width: 22px;
   height: 22px;
+  border-radius: var(--radius-sm);
   padding: 2px;
   flex: none;
   color: var(--muted);

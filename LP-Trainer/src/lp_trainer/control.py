@@ -6,7 +6,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from .files import UserError, lock_held, plain_path, read_json, validate_name, write_json
+from .files import UserError, enclosing_run, lock_held, plain_path, read_json, validate_name, write_json
 from .runtime import event
 
 STAGES = ("cache-latents", "cache-text", "train")
@@ -23,10 +23,8 @@ def control_dir(directory, run_id, external):
         raise UserError("外部控制目录必须绑定到本次任务编号")
     if path.exists() and not path.is_dir():
         raise UserError("控制目录被同名文件占用")
-    if not own:
-        for ancestor in path.parents:
-            if (ancestor / "resolved.json").is_file() and (ancestor / "inputs.json").is_file():
-                raise UserError("外部控制目录不能位于历史任务内")
+    if not own and enclosing_run(path, include_self=False):
+        raise UserError("外部控制目录不能位于历史任务内")
     return path
 
 

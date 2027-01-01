@@ -8,7 +8,7 @@ import torch
 from torch.autograd.function import once_differentiable
 
 from ..files import UserError
-from . import cuda_sources, int8_kernels, int8_sources
+from . import cuda_sources, int8_ops, int8_sources
 from .nvrtc import compile_kernel
 
 _ROW_WIDTHS = cuda_sources.ROW_WIDTHS
@@ -106,13 +106,11 @@ class PackedGate(torch.autograd.Function):
 
 def _encode(x, scale, backward, kernels, rotation=0):
     if rotation:
-        from .quant import rotate_groups
-
         if rotation == 256:
-            pair = int8_kernels.encode(x, kernels)
+            pair = int8_ops.encode(x, kernels)
             if pair is not None:
                 return pair
-        x = rotate_groups(x, rotation)
+        x = int8_ops.rotate_groups(x, rotation)
     rows = x.reshape(-1, x.size(-1)).contiguous()
     n, width = rows.shape
     if kernels and _bf16_cuda(rows) and width in _ROW_WIDTHS:
@@ -135,7 +133,7 @@ def _encode(x, scale, backward, kernels, rotation=0):
 
 
 def _decode(accum, steps, scale, backward, kernels):
-    result = int8_kernels.decode(accum, steps, scale, backward, kernels, 0)
+    result = int8_ops.decode(accum, steps, scale, backward, kernels, 0)
     if result is not None:
         return result
     rows, width = accum.shape
@@ -251,23 +249,21 @@ def _tiled_result(codes, rhs, steps, scale, backward, kernels, rotation):
     rows, width = codes.size(0), rhs.size(1)
     tile = int8_tile_rows(width)
     out = torch.empty((rows, width), device=codes.device, dtype=torch.bfloat16)
-    inverse = int8_kernels.has_inverse(kernels, width, rotation)
+    inverse = int8_ops.has_inverse(kernels, width, rotation)
     for start in range(0, rows, tile):
         r = slice(start, start + tile)
         accum = int8_mm(codes[r], rhs)
         target = out[r]
-        if int8_kernels.decode(accum, steps[r], scale, backward, kernels,
-                               rotation if inverse else 0, out=target) is None:
+        if int8_ops.decode(accum, steps[r], scale, backward, kernels,
+                           rotation if inverse else 0, out=target) is None:
             decoded = _decode(accum, steps[r], scale, backward, kernels)
             if inverse:
-                from .quant import rotate_groups
-                decoded = rotate_groups(decoded, rotation)
+                decoded = int8_ops.rotate_groups(decoded, rotation)
             target.copy_(decoded)
             del decoded
         del accum
     if rotation and not inverse:
-        from .quant import _rotation
-        matrix = _rotation(rotation, out.device, out.dtype)
+        matrix = int8_ops.rotation_matrix(rotation, out.device, out.dtype)
         return (out.reshape(-1, rotation) @ matrix.T).reshape_as(out)
     return out
 
@@ -290,14 +286,12 @@ def int8_product(x, module, backward, *, parts=None):
     accum = int8_mm(codes, rhs)
     del codes, rhs
     rotation = module.rotation if backward else 0
-    result = (int8_kernels.decode(accum, steps, scale, True, module.kernels, rotation)
+    result = (int8_ops.decode(accum, steps, scale, True, module.kernels, rotation)
               if rotation else None)
     if result is None:
         result = _decode(accum, steps, scale, backward, module.kernels)
         if rotation:
-            from .quant import _rotation
-
-            matrix = _rotation(rotation, x.device, x.dtype)
+            matrix = int8_ops.rotation_matrix(rotation, x.device, x.dtype)
             result = (result.reshape(-1, rotation) @ matrix.T).reshape_as(result)
     return result.view(*x.shape[:-1], -1)
 

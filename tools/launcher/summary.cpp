@@ -167,12 +167,14 @@ Sample decodeSample(const JsonObject& body) {
     wstring status(run.GetNamedString(L"status"));
     sample.name = run.GetNamedString(L"name");
     sample.stage = stageName(run, status);
+    sample.showTrainingHint = sample.running && !sample.closing &&
+        (status == L"running" || status == L"starting" || status == L"verifying");
     sample.model = label(run.GetNamedString(L"base_model")) + L"  /  " + label(run.GetNamedString(L"adapter"));
     double step = progress ? progress.GetNamedNumber(L"step") : run.GetNamedNumber(L"start_step", 0);
     double total = plan.GetNamedNumber(L"total_steps");
     sample.percent = total > 0 ? std::clamp(100 * step / total, 0., 100.) : 0;
     sample.percentText = format(floor(sample.percent * 10) / 10, L"%.4g%%");
-    sample.step = L"Step  " + integer(step) + L" / " + (total > 0 ? integer(total) : L"—");
+    sample.step = integer(step) + L" / " + (total > 0 ? integer(total) : L"—") + L" 步";
     sample.epoch = amount(progress, L"epoch") + L" / " +
         (plan.GetNamedNumber(L"total_epochs", 0) > 0 ? amount(plan, L"total_epochs") : L"—");
     double rate = progress ? progress.GetNamedNumber(L"it_per_sec", 0) : 0;

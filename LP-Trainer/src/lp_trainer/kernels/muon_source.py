@@ -6,27 +6,28 @@ from ..models.cuda_sources import _CONVERT
 GROUP = 32
 
 
-def _arguments(prefix):
-    return ", ".join(f"float *{prefix}{i}" for i in range(GROUP))
+def _arguments(prefix, width):
+    return ", ".join(f"float *{prefix}{i}" for i in range(width))
 
 
-def _select(*names):
+def _select(width, *names):
     return "switch (blockIdx.y) {\n" + "".join(
         f"    case {i}: " + " ".join(f"{n} = {n}{i};" for n in names) + " break;\n"
-        for i in range(GROUP)
+        for i in range(width)
     ) + "    default: return;\n}\n"
 
 
-PACK = _CONVERT + r"""
+def pack(width):
+    return _CONVERT + r"""
 __device__ __forceinline__ float blend(float a, float b, float w) {
     return fabsf(w) < 0.5f ? a + w * (b - a) : b - (b - a) * (1.f - w);
 }
 
 extern "C" __global__ void lp_muon_pack(unsigned short *out, int length,
             double momentum, double mix, int nesterov,
-""" + _arguments("g") + ", " + _arguments("v") + r""") {
+""" + _arguments("g", width) + ", " + _arguments("v", width) + r""") {
     float *g, *v;
-""" + _select("g", "v") + r"""
+""" + _select(width, "g", "v") + r"""
     int i = blockIdx.x * 256 + threadIdx.x;
     if (i >= length) return;
     float grad = g[i];
@@ -37,12 +38,15 @@ extern "C" __global__ void lp_muon_pack(unsigned short *out, int length,
 }
 """
 
-APPLY = _CONVERT + r"""
+
+
+def apply(width):
+    return _CONVERT + r"""
 extern "C" __global__ void lp_muon_apply(const unsigned short *delta, int length,
         int columns, int row_stride, int col_stride, double decay, double alpha,
-""" + _arguments("p") + r""") {
+""" + _arguments("p", width) + r""") {
     float *p;
-""" + _select("p") + r"""
+""" + _select(width, "p") + r"""
     int i = blockIdx.x * 256 + threadIdx.x;
     const unsigned short *x = delta + blockIdx.y * length;
     if (i >= length) return;

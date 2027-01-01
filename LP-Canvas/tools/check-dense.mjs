@@ -49,6 +49,19 @@ await withPage(async (page) => {
   }
   await page.locator('.raster').waitFor()
   await page.screenshot({ path: 'local/dense.png' })
+  // The raster buffer outlives the settings page. A style change must repaint
+  // existing pixels without requiring hover, pan or a new workflow.
+  const raster = await page.locator('.raster').elementHandle()
+  const pixels = () => raster.evaluate((el) => el.toDataURL())
+  const classic = await pixels()
+  for (const style of ['简约', '经典']) {
+    await page.keyboard.press('Control+,')
+    await page.getByRole('button', { name: style, exact: true }).click()
+    await page.keyboard.press('Escape')
+    await raster.waitForElementState('visible')
+    assert.equal((await pixels()) === classic, style === '经典')
+    assert.deepEqual(await tiny('model0').boundingBox(), r)
+  }
   // At overview zoom, hit testing falls back to graph coordinates during pointer capture.
   const task = await tiny('train0').boundingBox()
   const total = await tiny('total').boundingBox()

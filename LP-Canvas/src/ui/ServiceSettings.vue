@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '../format'
 import { computed, ref, shallowRef, onMounted, nextTick } from 'vue'
 import { frame, isDesktop } from '../desktop'
 import { exportDiagnostics } from '../diagnostics'
@@ -8,7 +9,8 @@ import { roles } from '../flow/resources'
 import AuthorizedRoots from './AuthorizedRoots.vue'
 import { statuses } from '../run/protocol'
 import { reviewShutdown } from '../run/shutdown'
-import { panel, refresh } from '../run/state'
+import { panel } from '../run/state'
+import { refresh } from '../run/monitor'
 const emit = defineEmits<{ close: []; confirm: [active: boolean] }>()
 const cancelButton = ref<HTMLButtonElement>()
 const exitButton = ref<HTMLButtonElement>()
@@ -26,7 +28,7 @@ async function grant() {
     await api('/resources/pick', { role: role.value })
     await updateRoots()
   } catch (e) {
-    err.value = e instanceof Error ? e.message : String(e)
+    err.value = errorMessage(e)
   } finally {
     busy.value = null
   }
@@ -57,7 +59,7 @@ async function preview() {
     await nextTick()
     cancelButton.value?.focus()
   } catch (e) {
-    err.value = e instanceof Error ? e.message : String(e)
+    err.value = errorMessage(e)
   } finally {
     previewing.value = false
   }
@@ -74,7 +76,7 @@ async function shutdown() {
     online.value = false
     reason.value = '正在等待服务退出'
   } catch (e) {
-    err.value = e instanceof Error ? e.message : String(e)
+    err.value = errorMessage(e)
     stopping.value = null
     review.value = undefined
     emit('confirm', false)
@@ -171,13 +173,13 @@ onMounted(() => {
 .service-actions,
 .service-status {
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   font-size: 13px;
 }
 .service-actions {
   border-top: 1px solid var(--line);
-  padding-top: 13px;
-  margin-top: 21px;
+  padding-top: 16px;
+  margin-top: 24px;
 }
 .service-status strong {
   overflow-wrap: anywhere;
@@ -185,19 +187,22 @@ onMounted(() => {
 .grant {
   display: grid;
   grid-template-columns: 18px 78px minmax(0, 1fr);
-  gap: 7px;
-  padding: 9px 0;
+  gap: 8px;
+  padding: 8px 0;
   align-items: center;
   border-bottom: 1px solid var(--line);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
 .grant svg {
-  color: var(--warn);
+  color: var(--muted);
+}
+.grant.error svg {
+  color: var(--error);
 }
 .bind {
   flex-wrap: wrap;
-  margin: 15px 0 0;
+  margin: 16px 0 0;
 }
 .service-jobs {
   max-height: min(26dvh, 180px);
@@ -209,9 +214,9 @@ onMounted(() => {
 .service-jobs li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
+  gap: 8px;
   border-bottom: 1px solid var(--line);
-  padding: 7px;
+  padding: 8px;
   overflow-wrap: anywhere;
 }
 @media (max-width: 480px) {

@@ -138,6 +138,7 @@ small {
 .local-file {
   border: 1px solid var(--line);
   background: var(--panel);
+  border-radius: var(--radius);
 }
 .local-file + .local-file {
   border-top: none;
@@ -163,14 +164,14 @@ small {
 }
 .choose-adapter {
   width: 100%;
-  background: var(--raised);
+  background: var(--panel);
   color: var(--a);
   font-size: 13px;
   gap: 8px;
   min-height: 35px;
   border: 1px dashed var(--border);
   justify-content: flex-start;
-  padding-inline: 11px;
+  padding-inline: 12px;
 }
 .choose-adapter span {
   margin-left: auto;

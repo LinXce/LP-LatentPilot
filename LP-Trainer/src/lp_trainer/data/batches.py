@@ -20,12 +20,18 @@ def batch(reader, inputs, indices, device, generator, dropout):
                          else torch.ones_like(latent[:, :1]))
     lengths = [ctx.shape[0] for ctx in contexts]
     attention = None
-    if len(set(lengths)) == 1:
+    if len(contexts) == 1:
+        context = contexts[0].unsqueeze(0)
+    elif len(set(lengths)) == 1:
         context = torch.stack(contexts)
     else:
         context = pad_sequence(contexts, batch_first=True)
         attention = torch.arange(context.shape[1], device=device) < torch.tensor(
             lengths, device=device).unsqueeze(-1)
-    return dict(latent=torch.cat(latents) if len(latents) > 1 else latents[0],
-                context=context, context_mask=attention, mask=torch.cat(masks) if has_mask else None,
+    mask = masks[0] if len(masks) == 1 else torch.cat(masks) if has_mask else None
+    values = dict(latent=torch.cat(latents) if len(latents) > 1 else latents[0],
+                context=context, context_mask=attention, mask=mask,
                 weights=torch.tensor([s["weight"] for s in selected], device=device))
+    if profile := getattr(reader, "profile", None):
+        profile.mark("data")
+    return values

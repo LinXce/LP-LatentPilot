@@ -88,12 +88,35 @@ def validate_int8(part, storage):
                         "'int8'，或切换到 BF16 加速")
 
 
+def batch_headroom(plan, cfg, dit):
+    """Keep large-batch replay and allocator slack out of the optional cache.
+
+    The shared reserve floors scratch and checkpoint storage at train_reserve_gib.
+    Extra rows can leave that floor unchanged. Allow a residual per block for
+    two neighboring allocator size classes, plus attention and FFN tiles. This
+    guard limits optional caching only, never a user's batch size or placement.
+    """
+    rows = plan.get("additional_batch_rows", 0)
+    if not rows or cfg["runtime"].get("compute_mode") != "fast_int8":
+        return 0
+    residual = 2 * dit["dim"] * (2 * dit["num_layers"] + 16)
+    # Two adjacent bucket shapes can leave separate allocations for a wide
+    # projection (BF16 output, FP32 accumulator) and its BF16 gated output.
+    workspace = 2 * (2 * (2 + 4) + 2) * dit["ffn_dim"]
+    return rows * (residual + workspace)
+
+
+def attention_bytes(plan, dit):
+    rows = plan.get("attention_rows", plan["microbatch_token_rows"])
+    return rows * (2 * dit["dim"] + 4 * dit["num_heads"])
+
+
 def retention(plan, cfg, dit, free, need, *, fused):
     """Spend only memory left after the normal placement and training reserve.
 
     Keep attention outputs first. An eager block retains RMS inputs, QKV, gates
     and adapter activations. Use a conservative per-layer allowance for LoRA and
-    avoid eager LoKr blocks. LoKr can spend spare memory on gates directly.
+    avoid eager LoKr blocks. LoKr can retain gates, then Q/K/V/O in the remainder.
     """
     runtime = cfg["runtime"]
     if (runtime.get("compute_mode", "deterministic") == "deterministic" or free is None
@@ -107,18 +130,14 @@ def retention(plan, cfg, dit, free, need, *, fused):
     width = dit["dim"]
     # BF16 output and FP32 log-sum-exp. Account for the maximum training bucket.
     # A cropped SDPA view still owns the storage of the aligned query rows.
-    attention = plan.get("attention_rows", rows) * (2 * width + 4 * dit["num_heads"])
+    attention = attention_bytes(plan, dit)
     # The placement estimate already includes the user's full training reserve
     # and both staging buffers. The caller compares eligible placements.
-    spare = activation_budget(runtime, free - need)
+    spare = activation_budget(runtime, free - need - batch_headroom(plan, cfg, dit))
     if spare < attention * depth:
         return False, 0, 0
     keep = 0
     reserved = attention * depth
-    if fused and method == "lokr":
-        gates, cost = gate_retention(plan, cfg, dit, 0, spare)
-        if gates:
-            reserved = cost
     if (fused and method == "lora" and max_rank(opts) <= 64 and not uses_dropout(opts)
             and cfg["training"].get("adapter_precision") != "fp32"
             and width == 3072 and dit["ffn_dim"] == 8192 and dit["num_heads"] == 24):
@@ -128,6 +147,15 @@ def retention(plan, cfg, dit, free, need, *, fused):
         extra = rows * 2 * (9 * width + 3 * dit["ffn_dim"] + 6 * max_rank(opts))
         keep = min(depth, (spare - reserved) // extra)
         reserved += keep * extra
+    # A saved gate or Q/K/V/O group costs much less than an eager block.
+    # Budget against the actual remainder instead of rounding the allowance
+    # down to whole eager blocks first. Preserve the eager fallback estimate.
+    if fused and (method == "lokr" or (keep and opts.get("targets", "all") in ("all", "ffn")
+                                       and not opts.get("groups") and not opts.get("projections"))):
+        gates, cost = gate_retention(plan, cfg, dit, keep, spare)
+        if gates:
+            _, cached = projection_retention(plan, cfg, dit, gates, cost, spare)
+            reserved = max(reserved, cached)
     return True, keep, reserved
 
 
@@ -161,7 +189,7 @@ def gate_retention(plan, cfg, dit, keep, reserved):
     # Each LoKr branch saves eight reduced rows per token but only one
     # shared W2 projection with 1/8 of the output channels.
     factor = 8 if method == "lokr" else 1
-    fixed = depth * (plan.get("attention_rows", rows) * (2 * width + 4 * dit["num_heads"])
+    fixed = depth * (attention_bytes(plan, dit)
                      + 2 * max_rank(opts) * (2 * rows * factor + (channels + width) // factor))
     gate = 2 * rows * channels
     count = min(depth, (reserved - fixed) // gate) if gate else 0
@@ -169,10 +197,13 @@ def gate_retention(plan, cfg, dit, keep, reserved):
 
 
 def projection_retention(plan, cfg, dit, gates, used, reserved):
-    """Use only the remainder of the gate plan for complete LoRA attention blocks."""
-    if not gates or cfg["components"]["adapter"] != "lora" or used >= reserved:
+    """Cache Q/K/V/O only after the complete gate plan fits in the budget."""
+    method = cfg["components"]["adapter"]
+    if not gates or method not in ("lora", "lokr") or used >= reserved:
         return 0, used
-    opts = cfg["lora"]
+    opts = cfg.get(method, {})
+    if method == "lokr" and opts.get("factor", 0) not in (0, 8):
+        return 0, used
     depth = dit["num_layers"]
     blocks = opts.get("blocks") or range(depth)
     if (opts.get("targets", "all") != "all" or opts.get("projections") or opts.get("groups")
@@ -181,9 +212,12 @@ def projection_retention(plan, cfg, dit, gates, used, reserved):
         return 0, used
     rows, width, rank = plan["microbatch_token_rows"], dit["dim"], opts["rank"]
     # In addition to SDPA, retain the shared input, Q/K/V and the residual for the
-    # FFN checkpoint. Include four adapter activations and their cast weights.
-    per_block = 2 * ((4 * rows + plan.get("attention_rows", rows)) * width
-                     + 4 * rank * (rows + 2 * width))
+    # FFN checkpoint. LoKr keeps both sides of its W1 mix (eight rows each),
+    # the cast W1 and the two smaller rank projections. Count them for Q/K/V/O.
+    adapter = rank * (rows + 2 * width)
+    if method == "lokr":
+        adapter = 8 * 8 + rank * (2 * 8 * rows + 2 * width // 8)
+    per_block = 2 * ((4 * rows + plan.get("attention_rows", rows)) * width + 4 * adapter)
     count = min(gates, (reserved - used) // per_block)
     return count, used + count * per_block
 

@@ -15,7 +15,7 @@ import { isWarmup } from '../flow/warmup'
 import VramPicker from './VramPicker.vue'
 import { budgetKey, vramContext } from '../flow/vramPresets'
 import { isSize, mpKey } from '../flow/size'
-import { commitField, fieldKeydown, setField, catalogFor } from '../flow/fields'
+import { commitField, fieldInput, fieldKeydown, rejection, setField, catalogFor } from '../flow/fields'
 import { unavailability } from '../flow/parameterRows'
 import { current, doc, readonly, select } from '../flow/editor'
 import { specs, snapshot } from '../client'
@@ -167,11 +167,13 @@ function toggle() {
         step="any"
         :min="isDuration(name) ? 1 : (field.minimum ?? undefined)"
         :max="field.maximum ?? undefined"
-        :title="String(value ?? '')"
+        :title="rejection(node, name) || String(value ?? '')"
+        :aria-invalid="rejection(node, name) ? true : undefined"
         :value="value"
         :disabled="readonly"
         @focus="focus"
-        @keydown="fieldKeydown($event, value)"
+        @keydown="fieldKeydown($event, node, name, value)"
+        @input="fieldInput($event, node, name, value)"
         @change="commitField(node, name, $event)"
       />
       <label v-if="showTier" :for="id" title="显存预算 (GiB)">GiB</label>
@@ -189,22 +191,23 @@ function toggle() {
 .card-setting .prop {
   display: flex;
   align-items: center;
-  border: 1px solid var(--line);
+  border: 1px solid var(--node-field-line);
   white-space: nowrap;
   gap: 4px;
   justify-content: space-between;
 }
 .card-setting .prop :is(input, select, b) {
   font-size: inherit;
-  font-weight: 500;
+  font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
 .card-setting .prop:is(:focus-within, :has(select:open)) {
   border-color: var(--a);
-  box-shadow: inset 2px 0 var(--a);
+  background: var(--surface);
+  box-shadow: var(--focus-ring);
 }
 .card-setting.provided .prop {
-  border-left: 3px solid var(--a);
+  box-shadow: inset 3px 0 var(--a);
 }
 .card-setting .prop > span,
 .inline-setting > label {
@@ -232,6 +235,7 @@ function toggle() {
   color: var(--fg);
   background-color: transparent;
   border: 1px solid transparent;
+  border-radius: var(--radius-xs);
   min-width: 0;
   width: 0;
   flex: 1;

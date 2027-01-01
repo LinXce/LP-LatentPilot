@@ -1,6 +1,77 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import contract from './contract-v1.json' with { type: 'json' }
 import { operatorReport } from '../src/run/operatorEvents.ts'
+import { cacheDiagnosis, diagnosis, executionDiagnosis } from '../src/run/diagnosis.ts'
+
+test('execution summary separates probes from measured calls and earlier cache plans', () => {
+  const sample = executionDiagnosis(contract.local_tuning.execution)!
+  assert.equal(sample.rows[0].fallback, 20)
+  assert.equal(sample.fused, 35)
+  assert.equal(sample.prefetchMemory, '2.00 GiB')
+  assert.deepEqual(sample.backends, ['cuDNN', '高效注意力'])
+  assert.equal(executionDiagnosis({ updated: 20, op_int8_gemm_calls: 4, op_int8_gemm_used: 7 }), undefined)
+  assert.equal(
+    executionDiagnosis({ op_muon_update_calls: 0, op_muon_update_used: 0, attention_probes_math: 18 }),
+    undefined,
+  )
+  const info = executionDiagnosis({
+    op_int8_gemm_calls: 10,
+    op_int8_gemm_used: 8,
+    op_int8_gemm_mismatch: 1,
+    op_lokr_mix_calls: 6,
+    op_lokr_mix_used: 0,
+    op_lokr_projections: 4,
+    op_lokr_mix_mismatch: 17,
+    initial_prefetched_blocks: 18,
+    initial_staging: 0,
+    initial_retained_projections: 5,
+    attention_probes_cudnn: 2,
+  })!
+  assert.equal(info.rows.length, 2)
+  assert.equal(info.rows[0].fallback, 2)
+  assert.equal(info.rows[1].fallback, 6)
+  assert.equal(info.mismatch, 1)
+  assert.equal(info.fused, 4)
+  assert.equal(info.prefetchMemory, '')
+  assert.equal(
+    executionDiagnosis({
+      initial_prefetched_blocks: 0,
+      initial_prefetch_host_mib: 100,
+      initial_cached_gates: 1,
+    })!.prefetchMemory,
+    '',
+  )
+  assert.deepEqual(info.initial, ['权重预取 18 层（直传）', '投影缓存 5 层'])
+  assert.deepEqual(info.backends, ['cuDNN'])
+  assert.match(executionDiagnosis({ initial_prefetched_blocks: 2, initial_staging: 1 })!.initial[0], /中转/)
+})
+
+test('cache report counts foreground requests and does not infer old hit rates', () => {
+  assert.equal(cacheDiagnosis({ ram_cache_hits: 2, cache_reads: 5 }), undefined)
+  assert.equal(cacheDiagnosis({ ram_cache_hits: 4, cache_requests: 3 }), undefined)
+  const stats = { ram_cache_hits: 2, cache_requests: 6, cache_reads: 12, cache_evictions: 1 }
+  assert.equal(cacheDiagnosis(stats)?.percent, 33.3)
+  assert.match(cacheDiagnosis(stats)!.hint, /淘汰/)
+  assert.match(cacheDiagnosis({ ...stats, prefetch_limited: 1 })!.hint, /缩短/)
+  assert.equal(cacheDiagnosis({ ...stats, ram_cache_hits: 6 })?.hint, '')
+})
+test('phase diagnosis ignores missing counters, honors warmup and separates waits', () => {
+  assert.equal(diagnosis({ updated: 10 }), undefined)
+  const stats = {
+    profile_updates: 3,
+    profile_data_ms: 24,
+    profile_backward_ms: 6,
+    profile_clip_ms: -1,
+    profile_optimizer_ms: NaN,
+  }
+  const d = diagnosis(stats)!
+  assert.equal(d.main, '数据与传输')
+  assert.match(d.tip, /预读/)
+  assert.equal(d.percent, 80)
+  assert.equal(d.rows.length, 2)
+  assert.match(diagnosis({ ...stats, profile_updates: 2 })!.tip, /较少/)
+})
 const row = { seq: 1, time: 1 }
 test('diagnostics distinguish planned, used, skipped and sampled operators', () => {
   const plan = operatorReport({

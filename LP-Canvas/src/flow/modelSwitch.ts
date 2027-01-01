@@ -1,6 +1,7 @@
-import { operatorKeys, placementKeys } from './conditional.ts'
+import { operatorKeys, placementKeys, updateMode } from './conditional.ts'
+import { providers } from './valueLinks.ts'
 import { branchIndex } from './branches.ts'
-import { adapterKey, before, modelKey, offline } from './graph.ts'
+import { adapterKey, before, modelKey, offline, selection } from './graph.ts'
 import type { Block, Params, Workflow } from './types.ts'
 
 // Resolve ownership only on a model change. Shared components must stay intact,
@@ -132,7 +133,7 @@ function profile(n: Block, from: string, to: string): Block {
   return { ...n, params, inactive, drafts }
 }
 
-export function changeModel(w: Workflow, model: Block, next: string) {
+export function changeModel(w: Workflow, model: Block, next: string, snapshot = offline) {
   const current = String(model.params[modelKey] ?? 'moss_image_base')
   if (current === next) return w.nodes
   const refs = owners(w)
@@ -145,7 +146,20 @@ export function changeModel(w: Workflow, model: Block, next: string) {
       offline.capabilities.nodes[n.kind]?.version !== n.version
     )
       return n
-    return profile(n, current, next)
+    const updated = profile(n, current, next)
+    const key = 'training.optimizer'
+    if (n.kind !== 'optimizer' || key in n.params || providers(w, n).has(key)) return updated
+    // An implicit optimizer follows its base. Apply the same conditional field
+    // rules as a manual change without turning the new default into an override.
+    const method = selection(w, n)[1]
+    const fields = (base: string) => {
+      const id = base + '/' + method
+      return (snapshot.catalogs[id] ?? offline.catalogs[id])?.fields
+    }
+    const defaults = fields(next)
+    if (!defaults || fields(current)?.[key]?.default === defaults[key]?.default) return updated
+    const mode = updateMode(updated.params, updated.inactive, key, undefined, n.kind, defaults)
+    return { ...updated, ...mode, inactive: Object.keys(mode.inactive).length ? mode.inactive : undefined }
   })
 }
 

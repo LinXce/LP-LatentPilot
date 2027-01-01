@@ -97,5 +97,28 @@ class MuonCUDATests(unittest.TestCase):
                 self.assertEqual(report["used"], 6 if auto else 9)
                 self.assertEqual(report["fallbacks"], {"shape_policy": 3} if auto else {})
 
+    def test_specialized_widths_are_bitwise_equal_including_short_final_group(self):
+        device = torch.device("cuda:0")
+        rng = torch.Generator(device=device).manual_seed(91)
+        plan = mu.build(device, self.fail_compile, auto=False)
+        for count, expected in ((1, 4), (4, 4), (5, 8), (8, 8), (10, 16), (16, 16), (17, 32), (35, 32)):
+            with self.subTest(count=count), training_math(True):
+                params = [torch.randn(257, 32, device=device, generator=rng) for _ in range(count)]
+                copies = [p.clone() for p in params]
+                ref, opt = MatrixMuon(params), MatrixMuon(copies)
+                opt.kernel_plan = plan
+                self.assertEqual(plan._width(count), expected)
+                for _ in range(3):
+                    for p, q in zip(params, copies, strict=True):
+                        p.grad = q.grad = torch.randn(p.shape, device=device, generator=rng)
+                    ref.step()
+                    opt.step()
+                    for p, q in zip(params, copies, strict=True):
+                        self.assertTrue(torch.equal(p, q))
+                        self.assertTrue(torch.equal(ref.state[p]["momentum_buffer"], opt.state[q]["momentum_buffer"]))
+        self.assertEqual(plan.summary()["compact_calls"], 18)
+        self.assertEqual(plan.summary()["used"], 24)
+        self.assertEqual(plan.summary()["fallbacks"], {})
+
     def fail_compile(self, event, **kw):
         self.fail(str((event, kw)))

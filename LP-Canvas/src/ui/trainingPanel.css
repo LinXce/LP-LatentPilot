@@ -8,7 +8,6 @@
 }
 .settings-toolbar,
 .settings-toolbar h2,
-.form-search,
 .form-modes,
 .parameter-heading,
 .parameter-pager,
@@ -20,8 +19,8 @@
 }
 .settings-toolbar {
   gap: 16px;
-  padding: 12px 20px;
-  background: var(--panel);
+  padding: 16px var(--gutter-page);
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
 }
@@ -40,21 +39,6 @@
   min-width: 180px;
   max-width: 460px;
   flex: 1;
-  background: var(--surface);
-  color: var(--sub);
-  padding: 0 9px;
-  border: 1px solid var(--line);
-}
-.form-search:focus-within {
-  border-color: var(--a);
-  box-shadow: inset 2px 0 var(--a);
-}
-.form-search input {
-  background: none;
-  border: 0;
-  padding: 7px 0;
-  flex: 1;
-  box-shadow: none;
 }
 .form-search input::-webkit-search-cancel-button {
   display: none;
@@ -63,24 +47,22 @@
   padding: 2px;
 }
 .form-total {
-  font: 12px var(--mono);
+  font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
 }
 .form-modes {
-  gap: 0;
+  gap: 4px;
 }
 .form-modes button {
   color: var(--muted);
-  border-bottom: 2px solid transparent;
   padding: 7px 12px;
   font-size: 13px;
 }
 .form-modes button[aria-pressed='true'] {
-  border-bottom-color: var(--a);
   color: var(--a);
   font-weight: 600;
-  background: var(--raised);
+  background: var(--active);
 }
 .training-panel .back-to-canvas {
   margin-left: auto;
@@ -121,7 +103,7 @@
   display: none;
 }
 .section-links {
-  padding: 0 9px 18px;
+  padding: 0 8px 16px;
 }
 .optional-settings {
   margin: 0 9px 16px;
@@ -129,14 +111,14 @@
 }
 .optional-settings button {
   width: 100%;
-  padding: 9px 10px;
+  padding: 8px;
   justify-content: flex-start;
   font-size: 13px;
   color: var(--a);
 }
 .optional-settings h3,
 .section-links h3 {
-  margin: 18px 10px 6px;
+  margin: 16px 8px 8px;
   font-size: 12px;
   font-weight: 500;
   color: var(--sub);
@@ -144,7 +126,7 @@
 .section-links button {
   display: flex;
   justify-content: flex-start;
-  padding: 9px 10px;
+  padding: 8px;
   gap: 10px;
   width: 100%;
   color: var(--fg);
@@ -157,12 +139,11 @@
 .section-links button[aria-current='true'] {
   color: var(--a);
   font-weight: 600;
-  background: var(--raised);
-  box-shadow: inset 3px 0 var(--a);
+  background: var(--active);
 }
 .section-links .count {
   background: var(--warn-bg);
-  font: 12px var(--mono);
+  font-size: 12px;
   padding: 2px 5px;
   color: var(--warn);
 }
@@ -183,10 +164,10 @@
 .parameter-page {
   max-width: 1320px;
   margin-inline: auto;
-  padding: 0 clamp(16px, 2.6cqw, 42px) 24px;
+  padding: 0 var(--gutter-page) 24px;
 }
 .training-section {
-  padding: 18px 0 22px;
+  padding: 16px 0 24px;
   border-bottom: 1px solid var(--line);
 }
 .parameter-heading {
@@ -211,7 +192,8 @@
   gap: 5px;
 }
 .parameter-heading .form-more {
-  background: var(--raised);
+  background: var(--panel);
+  border-color: var(--line);
   min-width: 76px;
 }
 .parameter-heading .form-more:hover {
@@ -234,7 +216,8 @@
 .form-warning {
   background: var(--warn-bg);
   color: var(--warn);
-  padding: 6px 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
   font-size: 12px;
   margin: 6px 0;
   overflow-wrap: anywhere;
@@ -242,7 +225,7 @@
 .parameter-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px clamp(14px, 2cqw, 32px);
+  gap: 4px var(--gutter-page);
 }
 .parameter-grid .setting-cell {
   min-width: 0;
@@ -255,18 +238,12 @@
   .parameter-grid.trio .long-setting {
     grid-column: auto;
   }
-  .parameter-grid.trio:has(> .long-setting:first-child) {
-    grid-template-columns: minmax(0, 1.55fr) repeat(2, minmax(0, 1fr));
-  }
-  .parameter-grid.trio:has(> .long-setting:nth-child(2)) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) minmax(0, 1fr);
-  }
 }
 .parameter-grid .field {
-  padding-block: 5px;
+  padding-block: 8px;
 }
 .parameter-grid .field-head {
-  margin-bottom: 5px;
+  margin-bottom: 8px;
   color: var(--muted);
 }
 .parameter-grid .field-head label {
@@ -277,7 +254,7 @@
 }
 .parameter-grid .field.boolean {
   padding: 6px 46px 6px 0;
-  margin-top: 25px;
+  margin-top: 32px;
 }
 .parameter-grid .field.boolean .field-head {
   margin: 0;

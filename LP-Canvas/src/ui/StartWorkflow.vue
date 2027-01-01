@@ -97,7 +97,7 @@ function create() {
       <ImportWorkflow v-else-if="source === 'import'" />
       <div v-else class="start-grid">
         <div class="catalog" @keydown="move">
-          <label class="search">
+          <label class="search search-field">
             <Search :size="15" />
             <input
               type="search"
@@ -190,10 +190,10 @@ function create() {
   overflow-anchor: none;
 }
 .new-workflow :deep(.modal-content) {
-  padding-top: 6px;
+  padding-top: 8px;
 }
 .new-workflow :deep(.menu-tabs) {
-  margin-bottom: 15px;
+  margin-bottom: 16px;
 }
 @media (max-width: 500px) {
   .new-workflow :deep(.menu-tabs button) {
@@ -234,24 +234,6 @@ function create() {
   display: flex;
   flex-direction: column;
 }
-.search {
-  display: flex;
-  align-items: center;
-  border: 1px solid var(--line);
-  padding-inline-start: 9px;
-  gap: 4px;
-  background: var(--deep);
-  color: var(--muted);
-}
-.search input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  box-shadow: none;
-}
-.search:focus-within {
-  border-color: var(--a);
-}
 .choices {
   max-height: clamp(210px, 88dvh - 214px, 448px);
   scrollbar-width: thin;
@@ -262,7 +244,7 @@ function create() {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 10px;
+  gap: 8px;
 }
 h3 {
   font-size: 17px;

@@ -19,6 +19,17 @@ def record(**items):
 
 
 class QuantTests(unittest.TestCase):
+    def test_plain_fp8_state_falls_back_to_verified_tensor_conversion(self):
+        raw = torch.arange(32, dtype=torch.uint8).reshape(4, 8)
+        weight = raw.view(torch.float8_e4m3fn)
+        scale = torch.tensor([[0.125]])
+        layer = FrozenProjection(weight, scale=scale)
+        # A legacy decoder tuple cannot validate this projection's current device.
+        layer.fp8_decoder = (self.fail, torch.empty(256))
+        for dtype in (torch.float32, torch.bfloat16):
+            expected = (weight.float() * scale).to(dtype)
+            torch.testing.assert_close(layer.matrix(raw.device, dtype), expected, atol=0, rtol=0)
+
     def test_scaled_fp8_chunk_tail_matches_dense_without_changing_source(self):
         from lp_trainer.models import fp8_decode
 

@@ -1,8 +1,62 @@
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { fixture, http, waitUntil } from './flows.mjs'
+import { fixture, http, loadNative, waitUntil } from './flows.mjs'
 import { withPage } from './with-engine.mjs'
+
+// Exercise an unpinned optimizer. Changing the model must not turn a default
+// into a user override, or lose draft parameters from the other optimizer.
+async function checkOptimizerDefaults(page, native) {
+  await loadNative(page, native.replace('[training]', '[training]\nlearning_rate = 0.00013'))
+  const card = (kind, key) => page.locator('.block.' + kind + ' [data-param="' + key + '"] select').first()
+  const field = (key) => page.locator('.inspector [id="in-training.' + key + '"]')
+  const optimizer = card('optimizer', 'training.optimizer')
+  const model = card('model', 'components.base_model')
+  const adapter = card('adapter', 'components.adapter')
+  const focus = async () => {
+    await page.locator('button[title="适应视图 (F)"]').click()
+    await page.locator('.block.optimizer header strong').click()
+    await field('optimizer').waitFor()
+  }
+  const reset = page.locator('.inspector [data-parameter="training.optimizer"] .modified')
+  await focus()
+  assert.equal(await optimizer.inputValue(), 'muon')
+  assert.equal(await reset.count(), 0)
+  await field('momentum').fill('0.88')
+  await field('momentum').blur()
+  for (const method of ['lokr', 'lora']) {
+    await adapter.selectOption(method)
+    for (const base of ['anima', 'krea2', 'moss_image_sft', 'moss_image_base']) {
+      await model.selectOption(base)
+      await focus()
+      const moss = base.startsWith('moss_image_')
+      assert.equal(await optimizer.inputValue(), moss ? 'muon' : 'adamw')
+      assert.equal(await field('optimizer').inputValue(), await optimizer.inputValue())
+      assert.equal(await reset.count(), 0)
+      assert.equal(await field('momentum').isEnabled(), moss)
+      assert.equal(await field('beta1').isDisabled(), moss)
+      if (moss) assert.equal(await field('momentum').inputValue(), '0.88')
+      const hint = await page
+        .locator('.inspector [data-parameter="training.optimizer"] .field-head button[aria-expanded]')
+        .getAttribute('title')
+      assert.match(hint, moss ? /默认值 Muon/ : /默认值 AdamW/)
+    }
+  }
+  await optimizer.selectOption('adamw')
+  await model.selectOption('moss_image_sft')
+  await focus()
+  assert.equal(await field('optimizer').inputValue(), 'adamw')
+  await field('beta1').fill('0.81')
+  await field('beta1').blur()
+  await reset.click()
+  assert.equal(await optimizer.inputValue(), 'muon')
+  assert.equal(await field('momentum').inputValue(), '0.88')
+  await field('optimizer').selectOption('adamw')
+  assert.equal(await field('beta1').inputValue(), '0.81')
+  await reset.click()
+  assert.equal(await field('learning_rate').inputValue(), '0.00013')
+  console.log('PASS model defaults in cards, details, reset, parked values and both adapters')
+}
 
 const opts = await fixture()
 opts.args.push('--output', resolve(opts.home, 'output'))
@@ -13,6 +67,7 @@ assert.ok(depth === 2 || depth === 42, 'Use a tiny 2 or 42 layer CPU fixture')
 console.log('Muon fixture', opts.home)
 await withPage(async (page, server) => {
   const { api } = await http(server)
+  await checkOptimizerDefaults(page, opts.native)
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
   const choose = (key) => page.locator('[id="in-' + key + '"]')
   const setup = page.locator('dialog.prepare')

@@ -21,6 +21,7 @@ import { fieldOwner } from '../flow/preparation'
 import { hints } from '../flow/hints'
 import { computed, useId } from 'vue'
 import Observation from '../run/Observation.vue'
+import { isObserver } from '../run/observers'
 import { comparisonNode } from '../run/state'
 import { branchIndex } from '../flow/branches'
 import InlineField from './InlineField.vue'
@@ -303,7 +304,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
             {{ preview ? '刷新预览' : '预览处理结果' }}
           </button>
         </div>
-        <Observation v-else-if="['chart', 'artifacts', 'gallery'].includes(n.kind)" :node="n" />
+        <Observation v-else-if="isObserver(n)" :node="n" />
         <div v-else-if="!editable" class="observe">
           {{ spec && n.version === spec.version ? '等待运行数据' : '未知节点或版本' }}
         </div>

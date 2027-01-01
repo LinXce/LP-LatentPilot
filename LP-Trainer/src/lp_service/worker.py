@@ -15,9 +15,10 @@ from lp_trainer.runtime import event
 
 from .documents import publish_documents
 from .errors import require
-from .inspection import authorized, check_data, check_inputs, check_plan
+from .inspection import check_data, check_inputs, check_plan
 from .live import Boundary
 from .processes import job, locks
+from .resources import authorized
 from .store import Store, owned
 from .submission import verify_config
 

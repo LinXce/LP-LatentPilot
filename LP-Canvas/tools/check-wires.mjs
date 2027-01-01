@@ -31,6 +31,16 @@ await withPage(async (page) => {
   assert.equal(await count(), 4)
   await drag(source, sink)
   await saveLine.waitFor({ state: 'attached' })
+  await page.mouse.click(...midpoint)
+  assert.equal(await page.locator('.wires .picked').count(), 1)
+  await page.keyboard.press('Control+z')
+  assert.equal(await count(), 4)
+  assert.ok(!(await page.locator('.selection-count').innerText()).includes('已选连接'))
+  await page.keyboard.press('Delete')
+  assert.ok(await page.getByTitle('重做 (Ctrl Y)').isEnabled())
+  await page.keyboard.press('Control+y')
+  await saveLine.waitFor({ state: 'attached' })
+  console.log('PASS undo clears stale wire selection, empty Delete preserves redo')
   await drag(source, [sink[0] + 10, sink[1] + 178])
   const matching = page.locator('.port-menu .choice-name')
   await matching.first().waitFor()
@@ -201,4 +211,59 @@ await withPage(async (page) => {
   await page.locator('.port-menu .choice-add').click()
   assert.equal(await page.locator('.pin.in.plugged[data-pin=value]').count(), 3)
   console.log('PASS shared inputs, compatible targets, folded cards, keyboard units, reload and disconnect')
+})
+
+await withPage(async (page) => {
+  const errors = []
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text())
+  })
+  const train = page.locator('[data-node="train"] header strong')
+  const position = () =>
+    train.evaluate((el) => {
+      const { x, y } = el.getBoundingClientRect()
+      return [Math.round(x), Math.round(y)]
+    })
+  const [x, y] = await position()
+  async function duplicate() {
+    await page.mouse.move(x + 2, y + 4)
+    await page.keyboard.down('Alt')
+    await page.mouse.down()
+    await page.mouse.move(x - 96, y + 115, { steps: 10 })
+    await page.keyboard.up('Alt')
+    assert.notDeepEqual(await position(), [x, y])
+  }
+  await duplicate()
+  await page.keyboard.press('Delete')
+  await train.waitFor({ state: 'detached' })
+  await page.mouse.up()
+  await page.keyboard.press('Control+z')
+  await train.waitFor()
+  assert.deepEqual(await position(), [x, y])
+  assert.equal(await page.locator('.block.train').count(), 1)
+  await duplicate()
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  assert.deepEqual(await position(), [x, y])
+  assert.equal(await page.locator('.block.train').count(), 1)
+  // A pending field blur must not cancel a newly started drag.
+  await train.click()
+  const batch = page.locator('.inspector [id="in-training.batch_size"]')
+  await batch.fill('4')
+  await duplicate()
+  await page.mouse.up()
+  assert.equal(await page.locator('.block.train').count(), 2)
+  assert.deepEqual(
+    await page
+      .locator('.block.train [data-param="training.batch_size"] input')
+      .evaluateAll((els) => els.map((el) => el.value)),
+    ['4', '4'],
+  )
+  await duplicate()
+  await page.keyboard.press('Control+z')
+  await page.mouse.up()
+  assert.equal(await page.locator('.block.train').count(), 1)
+  assert.deepEqual(await position(), [x, y])
+  assert.deepEqual(errors, [])
+  console.log('PASS Alt-drag cancels on deletion, Escape and undo, normal copy still works')
 })

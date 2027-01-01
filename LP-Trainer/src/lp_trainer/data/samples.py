@@ -2,14 +2,16 @@
 
 import hashlib
 import math
-from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
 from ..components import registry
 from ..files import UserError, fingerprint, sha256
+from . import pixels
 from .layout import load_tags, tags_prompt, to_layout
+from .pixels import processed_image as processed_image
+from .pixels import read_pixels as read_pixels
 from .size import pixel_bucket, pixel_limit
 
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
@@ -124,16 +126,6 @@ def _prompt(subset, file, tags, content):
     return (subset["prefix"] + text + subset["suffix"]).strip()
 
 
-def _image_bytes(path, expected=None):
-    # Decode exactly the bytes that were hashed. A replacement between preflight
-    # and VAE encoding must not be published under the previous image's key.
-    raw = path.read_bytes()
-    digest = hashlib.sha256(raw).hexdigest()
-    if expected is not None and digest != expected:
-        raise UserError(f"编码前图片内容发生变化 {path}")
-    return BytesIO(raw), digest
-
-
 def tag_digest(data):
     return sha256(Path(data["tag_csv"])) if data["tag_csv"] else ""
 
@@ -142,7 +134,7 @@ def scan(data, *, stride=None, check=None):
     if stride is None:
         stride = registry.REGISTRY.default.stride
     tags = load_tags(Path(data["tag_csv"])) if data["tag_csv"] else None
-    pixels = pixel_limit(data)
+    budget = pixel_limit(data)
     samples, seen = [], set()
     for subset in _subsets(data):
         root = Path(subset["directory"])
@@ -159,13 +151,13 @@ def scan(data, *, stride=None, check=None):
                 content = caption.read_bytes()
             prompt = _prompt(subset, caption, tags, content)
             try:
-                stream, image_hash = _image_bytes(image)
+                stream, image_hash = pixels.image_bytes(image)
                 with stream, Image.open(stream) as src:
                     if getattr(src, "n_frames", 1) != 1:
                         raise UserError(f"数据集不支持动画 {image}")
                     im = ImageOps.exif_transpose(src)
                     size = im.size
-                    w, h = pixel_bucket(*size, pixels=pixels, buckets=data["buckets"], stride=stride)
+                    w, h = pixel_bucket(*size, pixels=budget, buckets=data["buckets"], stride=stride)
                     crop = crop_box(*size, w, h)
                     if subset["alpha_mask"]:
                         if ("A" not in im.getbands() and "transparency" not in im.info
@@ -260,44 +252,7 @@ def check_data(data, manifest):
                 raise UserError(f"准备后输入内容发生变化 {file}")
 
 
-def _crop(sample):
-    stream, _ = _image_bytes(Path(sample["directory"]) / sample["image"], sample["image_hash"])
-    with stream, Image.open(stream) as source:
-        im = ImageOps.exif_transpose(source).crop(sample["crop"])
-        return ImageOps.mirror(im) if sample["flip"] else im
-
-
-def processed_image(sample, *, limit=None):
-    """Use the same verified crop, mirroring and mask background for previews and encoding."""
-    im = _crop(sample)
-    if sample["alpha_mask"]:
-        rgba = im.convert("RGBA")
-        im = Image.alpha_composite(Image.new("RGBA", rgba.size, (127, 127, 127)), rgba)
-    size = sample["bucket"]
-    if limit and max(size) > limit:
-        size = [max(1, round(v * limit / max(size))) for v in size]
-    return im.convert("RGB").resize(size, Image.Resampling.LANCZOS)
-
-
-def read_pixels(sample):
-    import numpy as np
-    import torch
-
-    im = processed_image(sample)
-    pixels = torch.from_numpy(np.array(im, dtype=np.float32, copy=True))
-    return pixels.permute(2, 0, 1).unsqueeze(0).div_(127.5).sub_(1.0)
-
-
 def read_mask(sample, *, stride=None):
-    import numpy as np
-    import torch
-
     if stride is None:
         stride = registry.REGISTRY.default.stride
-    w, h = sample["bucket"]
-    alpha = _crop(sample).convert("RGBA").getchannel("A").convert("F")
-    alpha = alpha.resize((w // stride, h // stride), Image.Resampling.BOX)
-    mask = torch.from_numpy(np.array(alpha, dtype=np.float32, copy=True)).div_(255)
-    if not mask.any():
-        raise UserError(f"透明度蒙版缩放后为空 {sample['image']}")
-    return mask.unsqueeze(0)
+    return pixels.read_mask(sample, stride=stride)

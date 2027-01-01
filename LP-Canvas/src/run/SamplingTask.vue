@@ -254,7 +254,7 @@ watch([locked, busy], ([v, running]) => emit('lock', v, running), { immediate: t
 </template>
 <style scoped>
 .sampling-task {
-  --gutter: clamp(12px, 2.3cqi, 28px);
+  --gutter: var(--gutter-page);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -265,7 +265,7 @@ watch([locked, busy], ([v, running]) => emit('lock', v, running), { immediate: t
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px var(--gutter);
+  padding: 16px var(--gutter);
   background: var(--panel);
   flex: none;
   font-size: 13px;
@@ -314,7 +314,7 @@ watch([locked, busy], ([v, running]) => emit('lock', v, running), { immediate: t
   flex: 1;
   overflow: auto;
   min-height: 0;
-  padding: 18px var(--gutter) 24px;
+  padding: 16px var(--gutter) 24px;
   overscroll-behavior: contain;
 }
 .sampling-content.editing-sample {
@@ -404,7 +404,7 @@ watch([locked, busy], ([v, running]) => emit('lock', v, running), { immediate: t
   left: 0;
   right: 0;
   top: -1px;
-  height: 3px;
+  height: 4px;
   overflow: hidden;
   background: var(--line);
 }

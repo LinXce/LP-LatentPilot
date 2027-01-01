@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import torch
 
-from lp_trainer.components.moss_image.memory import MIB, gate_retention, retention
+from lp_trainer.components.moss_image.memory import MIB, gate_retention, projection_retention, retention
 from lp_trainer.kernels import int8_gemm, lokr
 from lp_trainer.kernels.registry import describe
 from lp_trainer.methods.lokr import LoKrLinear
@@ -43,6 +43,26 @@ class LoKrPolicy(unittest.TestCase):
             self.assertEqual(describe(self.cfg)["lokr_mix"], "candidate")
             self.assertEqual(describe(self.cfg)["lokr_projection"], "disabled")
             self.assertEqual(describe(self.cfg)["ffn_gate"], "forward_disabled")
+
+    def test_attention_reuses_only_lokr_surplus_and_includes_both_sides_of_the_mix(self):
+        rows, width, rank = 4300, 3072, 32
+        plan = dict(microbatch_token_rows=rows, attention_rows=4352)
+        dit = dict(dim=width, ffn_dim=8192, num_heads=24, num_layers=42)
+        per_layer = 2 * ((4 * rows + 4352) * width + 4 * (64 + rank * (16 * rows + 768)))
+        gates, used = gate_retention(plan, self.cfg, dit, 0, 7000 * MIB)
+        self.assertEqual(gates, 32)
+        for available, expected in ((0, 0), (per_layer - 1, 0), (per_layer, 1),
+                                    (6 * per_layer, 6), (33 * per_layer, 32)):
+            budget = used + available
+            retain, keep, cost = retention(plan, self.cfg, dit, budget + 256 * MIB, 0, fused=True)
+            self.assertTrue(retain)
+            self.assertEqual(keep, 0)
+            self.assertEqual(cost, used + expected * per_layer)
+            self.assertEqual(projection_retention(plan, self.cfg, dit, gates, used, cost), (expected, cost))
+            self.assertEqual(gate_retention(plan, self.cfg, dit, 0, cost), (gates, used))
+        for fields in (dict(targets="ffn"), dict(factor=4), dict(rank=0), dict(projections=["q"])):
+            with patch.dict(self.opts, fields):
+                self.assertEqual(projection_retention(plan, self.cfg, dit, gates, used, used + per_layer), (0, used))
 
     def test_gate_budget_counts_all_eight_rows_and_respects_opt_out(self):
         plan = dict(microbatch_token_rows=4300)

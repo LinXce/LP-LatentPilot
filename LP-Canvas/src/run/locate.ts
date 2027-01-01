@@ -1,6 +1,8 @@
 import { ref } from 'vue'
-import { api, notify } from '../client'
-import { activeCount, observe, panel, refresh, tab, target, lost, connected } from './state'
+import { api } from '../http'
+import { notify } from '../notifications'
+import { activeCount, panel, tab, target, lost } from './state'
+import { observe, refresh, connected } from './monitor'
 import type { History } from './protocol'
 import { reportTab } from './queueHints'
 

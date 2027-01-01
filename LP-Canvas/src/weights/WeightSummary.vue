@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Search, CircleCheck, CircleHelp, TriangleAlert, ChevronLeft, ChevronRight } from '@lucide/vue'
-import { bytes } from '../flow/preflight'
+import { bytes } from '../format'
 import { modelName, type WeightReport } from './state'
 import { precision, needsReview, statusName } from './report'
 const props = defineProps<{ report: WeightReport }>()
@@ -103,7 +103,7 @@ const size = (shape?: number[]) => shape?.join(' × ') || '—'
     </div>
     <template v-if="report.layers.length">
       <div class="layer-tools">
-        <label class="search">
+        <label class="search search-field">
           <Search :size="15" />
           <input v-model="query" placeholder="搜索层名或原始前缀" aria-label="搜索权重层" />
         </label>
@@ -201,7 +201,6 @@ const size = (shape?: number[]) => shape?.join(' × ') || '—'
 .result-title,
 .result-title strong,
 .layer-tools,
-.search,
 .issues,
 .layer-page {
   display: flex;
@@ -248,15 +247,13 @@ small {
 }
 .facts-grid {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  background: var(--line);
-  border: 1px solid var(--line);
-  gap: 1px;
-  margin: 12px 0 9px;
-}
-.facts-grid > div {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   background: var(--panel);
-  padding: 10px;
+  border-radius: var(--radius-menu);
+  gap: 16px;
+  margin: 16px 0 8px;
+  padding: 16px;
+  overflow-wrap: anywhere;
 }
 .facts-grid dd {
   font-size: 15px;
@@ -269,33 +266,19 @@ small {
 }
 .layer-tools {
   gap: 12px;
-  margin: 15px 0 8px;
+  margin: 16px 0 8px;
   flex-wrap: wrap;
 }
 .search {
   flex: 1;
-  border: 1px solid var(--line);
-  padding: 0 8px;
-  background: var(--surface);
   min-width: 155px;
-}
-.search:focus-within {
-  border-color: var(--a);
-}
-.search input {
-  flex: 1;
-  border: none;
-  outline: none;
-  box-shadow: none;
-  min-width: 0;
-  padding: 6px 0;
-  font-size: 13px;
 }
 .issues {
   cursor: pointer;
 }
 .layer-scroll {
   overflow: auto;
+  border-radius: var(--radius);
   max-height: min(30vh, 290px);
   border: 1px solid var(--line);
   overscroll-behavior: contain;
@@ -317,7 +300,7 @@ th {
 }
 th,
 td {
-  padding: 8px 9px;
+  padding: 8px;
   border-bottom: 1px solid var(--line);
   line-height: 1.4;
 }
@@ -365,10 +348,15 @@ details code {
 }
 @media (max-width: 740px) {
   .facts-grid {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .model-id {
     grid-template-columns: auto 1fr;
+  }
+}
+@media (max-width: 450px) {
+  .facts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

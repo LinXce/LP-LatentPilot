@@ -1,17 +1,56 @@
 <script setup lang="ts">
-import { Check, Grid2x2, Map } from '@lucide/vue'
-import { appearance, grid, minimap, setGrid, setMinimap, setTheme, temporaryPreferences } from '../theme'
+import { Check, Grid2x2, Map, Sun, Moon, Monitor, Type } from '@lucide/vue'
+import {
+  appearance,
+  classic,
+  design,
+  setDesign,
+  font,
+  grid,
+  minimap,
+  setFont,
+  setGrid,
+  setMinimap,
+  setTheme,
+  temporaryPreferences,
+} from '../theme'
+import { fonts } from '../fonts'
 import PixelGlyph from './PixelGlyph.vue'
-import { font, fonts, setFont } from '../theme'
+import WorkflowGlyph from './WorkflowGlyph.vue'
 import ParamSelect from './ParamSelect.vue'
 
+const designs = [
+  { id: 'classic', name: '经典', detail: '方格画布、直角节点、像素图标' },
+  { id: 'minimal', name: '简约', detail: '点阵画布、圆角节点、线性图标' },
+] as const
 const modes = [
-  { id: 'light', label: '浅色主题', icon: 'sun', colors: ['light'] },
-  { id: 'dark', label: '深色主题', icon: 'moon', colors: ['dark'] },
-  { id: 'system', label: '跟随系统', icon: 'screen', colors: ['light', 'dark'] },
+  { id: 'light', label: '浅色主题', icon: Sun, pixel: 'sun' },
+  { id: 'dark', label: '深色主题', icon: Moon, pixel: 'moon' },
+  { id: 'system', label: '跟随系统', icon: Monitor, pixel: 'screen' },
 ] as const
 </script>
 <template>
+  <h3>界面风格</h3>
+  <div class="designs" role="group" aria-label="界面风格">
+    <button
+      v-for="item in designs"
+      :key="item.id"
+      :aria-label="item.name"
+      :aria-pressed="design === item.id"
+      :title="item.detail"
+      @click="setDesign(item.id)"
+    >
+      <span class="scene" :data-preview-design="item.id" aria-hidden="true">
+        <WorkflowGlyph :classic="item.id === 'classic'" />
+      </span>
+      <span class="design-label">
+        <strong>{{ item.name }}</strong>
+        <Check v-if="design === item.id" :size="16" aria-hidden="true" />
+      </span>
+      <span class="detail">{{ item.detail }}</span>
+    </button>
+  </div>
+  <h3>明暗模式</h3>
   <div class="themes" role="group" aria-label="显示主题">
     <button
       v-for="mode in modes"
@@ -19,35 +58,15 @@ const modes = [
       :aria-pressed="appearance === mode.id"
       @click="setTheme(mode.id)"
     >
-      <span class="scene" aria-hidden="true">
-        <svg v-for="color in mode.colors" :key="color" :data-preview-theme="color" viewBox="0 0 160 88">
-          <path
-            d="M60 22C82 22 74 38 96 38M60 66C82 66 74 50 96 50"
-            fill="none"
-            stroke="var(--a)"
-            stroke-width="2"
-          />
-          <g v-for="y in [9, 53]" :key="y" :transform="'translate(14 ' + y + ')'">
-            <path d="M0 0h46v26H0z" fill="var(--panel)" stroke="var(--border)" />
-            <path d="M1 1h44v7H1z" fill="var(--raised)" />
-            <path d="M6 13h30v3H6zm0 6h19v3H6z" fill="var(--line)" />
-            <path d="M43 10h6v6h-6z" fill="var(--a)" />
-          </g>
-          <path d="M96 19h50v50H96z" fill="var(--surface)" stroke="var(--a)" />
-          <path d="M96 19h50v10H96z" fill="var(--klein)" />
-          <path d="M92 35h7v6h-7zm0 12h7v6h-7z" fill="var(--a)" />
-          <path d="M105 37h30v3h-30zm0 12h21v3h-21zm0 10h31v4h-31z" fill="var(--line)" />
-        </svg>
-      </span>
-      <span class="mode-label">
-        <PixelGlyph :name="mode.icon" :size="14" />
-        {{ mode.label }}
-        <Check v-if="appearance === mode.id" class="choice" :size="15" />
-      </span>
+      <PixelGlyph v-if="classic" :name="mode.pixel" :size="14" />
+      <component v-else :is="mode.icon" :size="16" aria-hidden="true" />
+      {{ mode.label }}
+      <Check v-if="appearance === mode.id" class="choice" :size="15" aria-hidden="true" />
     </button>
   </div>
   <div class="canvas-options">
-    <label>
+    <label class="font-option">
+      <Type :size="16" />
       界面字体
       <ParamSelect
         :value="font"
@@ -86,64 +105,90 @@ const modes = [
   <p v-else>偏好自动保存在本机，导出的工作流不包含这些设置。</p>
 </template>
 <style scoped>
+h3 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.designs,
 .themes {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-block: 2px 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
 }
+.themes {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.designs button,
 .themes button {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  padding: 4px;
-  gap: 0;
-  border: 1px solid var(--line);
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--control-line);
   background: var(--surface);
   color: var(--muted);
+  font-size: 13px;
 }
-.themes button:hover,
-.themes button[aria-pressed='true'] {
+.designs button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  border-radius: var(--radius-card);
+  text-align: left;
+}
+:is(.designs, .themes) button:is(:hover, [aria-pressed='true']) {
   border-color: var(--a);
   color: var(--a);
 }
-.themes button[aria-pressed='true'] {
-  background: var(--raised);
-  box-shadow: 2px 2px var(--offset);
+:is(.designs, .themes) button[aria-pressed='true'] {
+  background: var(--tint-bg);
+  box-shadow: var(--focus-ring);
 }
 .scene {
-  position: relative;
-  display: block;
-  aspect-ratio: 160 / 88;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  height: clamp(84px, 17vh, 144px);
+  background-color: var(--canvas);
+  background-image: var(--grid);
+  background-size: 16px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  margin-bottom: 4px;
 }
 .scene svg {
-  position: absolute;
-  inset: 0;
-  background-color: var(--surface);
-  background-size: 8% 14.545%;
-  background-image:
-    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  --line: color-mix(in srgb, var(--a) 38%, var(--surface));
+  --border: color-mix(in srgb, var(--muted) 60%, var(--surface));
+  height: 100%;
+  max-width: 100%;
+  width: auto;
+  min-height: 0;
 }
-.scene svg + svg {
-  clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%);
-}
-.mode-label {
+.design-label {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  padding: 10px 8px 6px;
+  justify-content: space-between;
+  font-size: 14px;
 }
-.mode-label .choice {
+.detail {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: normal;
+  text-wrap: balance;
+}
+.themes button {
+  justify-content: flex-start;
+}
+.themes .choice {
   margin-left: auto;
 }
 .canvas-options label {
-  min-height: 43px;
+  min-height: 52px;
   display: flex;
   align-items: center;
-  padding: 8px 3px;
+  padding: 8px 4px;
   border-top: 1px solid var(--line);
-  gap: 10px;
+  gap: 8px;
   cursor: pointer;
   font-size: 13px;
 }
@@ -168,21 +213,49 @@ const modes = [
   outline-offset: 2px;
   box-shadow: none;
 }
-@media (max-width: 540px) {
+@container (max-width: 560px) {
+  .designs,
   .themes {
-    gap: 6px;
+    gap: 8px;
+    margin-bottom: 16px;
   }
-  .mode-label {
-    padding: 8px 0 5px;
+  h3 {
+    margin-bottom: 8px;
+  }
+  .designs button {
+    padding: 6px;
+  }
+  .themes button {
+    gap: 4px;
+    padding: 8px 2px;
     justify-content: center;
     font-size: 12px;
-    gap: 4px;
   }
-  .mode-label .pixel {
+  .detail {
+    font-size: 11px;
+  }
+  .scene {
+    height: 78px;
+  }
+  .themes button svg:not(.choice) {
     display: none;
   }
-  .mode-label .choice {
+  .themes .choice {
     margin-left: 0;
+  }
+  .canvas-options select {
+    max-width: 64%;
+  }
+}
+@container (max-width: 320px) {
+  .canvas-options .font-option {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .font-option select {
+    grid-column: 1 / -1;
+    width: 100%;
+    max-width: none;
   }
 }
 </style>

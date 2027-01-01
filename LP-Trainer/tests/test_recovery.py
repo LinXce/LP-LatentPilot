@@ -52,6 +52,15 @@ class RecoveryTests(unittest.TestCase):
         self.assertIsNone(diagnose("cuda illegal memory access"))
         self.assertIsNone(diagnose("unknown input"))
 
+    def test_normal_disk_stop_has_evidence_without_exception(self):
+        with TemporaryDirectory() as temp:
+            store = Store(Path(temp))
+            store.get = Mock(return_value={"status": "stopped", "result": {"metrics": {"disk_guard": 1}}})
+            advice = advise(store, Mock(), "fixture")
+            self.assertEqual(advice["kind"], "disk")
+            self.assertIn("预留保护", advice["evidence"])
+            self.assertNotIn("change", advice)
+
     def test_cache_and_lr_proposals_are_not_written(self):
         cfg = {"runtime": {"device": "cuda"}, "training": {"learning_rate": 0.0001}}
         with TemporaryDirectory() as temp:

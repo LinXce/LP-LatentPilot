@@ -14,7 +14,10 @@ test('MOSS counts agree with both full model fixtures and include each shared pr
   const speed = templates.find((t) => t.title.includes('INT8 测速'))!.create()
   const single = speed.nodes.find((n) => n.kind === 'adapter')!
   assert.deepEqual(layerPlan(speed, single), { count: 192, parameters: 56623104 })
-  assert.deepEqual(stateSize(speed, single, 56623104), [1080])
+  assert.deepEqual(stateSize(speed, single, 56623104), [864])
+  const legacy = structuredClone(offline)
+  legacy.catalogs['moss_image_base/lora'].fields['training.optimizer'].default = 'adamw'
+  assert.deepEqual(stateSize(speed, single, 56623104, legacy), [1080])
   const w = templates.find((t) => t.title.startsWith('分组 LoRA'))!.create()
   const host = w.nodes.find((n) => n.kind === 'new_lora')!
   const attn = w.nodes.find((n) => n.id === 'attention')!
@@ -42,11 +45,11 @@ test('shared adapter state accounts for different optimizers and only device EMA
   const train = newBlock('train', 0, 0, { 'training.ema_window': 0.2 }, 'other')
   w.nodes.push(args, train)
   w.edges.push(link(host.id, train.id, 'adapted'), link(args.id, train.id, 'optimizer'))
-  assert.deepEqual(stateSize(w, host, 2 ** 20), [12, 16])
+  assert.deepEqual(stateSize(w, host, 2 ** 20), [12])
   train.params['training.ema_device'] = 'device'
-  assert.deepEqual(stateSize(w, host, 2 ** 20), [16])
+  assert.deepEqual(stateSize(w, host, 2 ** 20), [12, 16])
   args.params['training.optimizer'] = 'adamw'
-  assert.deepEqual(stateSize(w, host, 2 ** 20), [16, 20])
+  assert.deepEqual(stateSize(w, host, 2 ** 20), [12, 20])
 })
 test('group scopes hide only the compact draft and can consume detached selectors', () => {
   const w = templates.find((t) => t.title.startsWith('分组 LoRA'))!.create()

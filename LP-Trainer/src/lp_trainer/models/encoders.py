@@ -10,7 +10,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from ..components.memory import device_space
-from ..data.samples import read_pixels
+from ..data.pixels import read_pixels
 from ..data.tokens import valid_token_count
 from ..files import UserError
 from .text_attention import attention_context

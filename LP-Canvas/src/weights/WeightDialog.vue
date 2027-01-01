@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { errorMessage } from '../format'
 import { ref, shallowRef, computed, watch, onMounted } from 'vue'
 import { FileSearch, FileBox, FolderOutput, LoaderCircle } from '@lucide/vue'
-import { api } from '../client'
+import { api } from '../http'
 import Modal from '../ui/Modal.vue'
 import PathPicker from '../ui/PathPicker.vue'
 import ParamSelect from '../ui/ParamSelect.vue'
@@ -36,7 +37,7 @@ async function inspect() {
   try {
     report.value = await api<WeightReport>('/weights/inspect', request.value)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    error.value = errorMessage(e)
   } finally {
     busy.value = false
   }

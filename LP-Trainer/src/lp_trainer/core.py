@@ -10,6 +10,7 @@ import torch
 
 from . import checkpoint
 from .cache import Reader
+from .components.adaptive import controller
 from .components.base import TrainingSession
 from .evaluation import Validation
 from .files import UserError, plain_path, write_json
@@ -21,6 +22,7 @@ from .optimization import Average, make_optimizer
 from .plan import cursor, epoch_batches, exports_ema, learning_rate, preview_due, save_due, training_plan
 from .prefetch import Lookahead
 from .runtime import Meter, peak, select_device, training_math
+from .safety import AUTOMATIC, CheckpointPolicy
 
 
 def update(session: TrainingSession, params, optimizer, args, reader, group, device, generator, *,
@@ -28,6 +30,8 @@ def update(session: TrainingSession, params, optimizer, args, reader, group, dev
     optimizer.zero_grad(set_to_none=True)
     reduced = torch.zeros((), device=device)
     count = sum(len(indices) for indices in group)
+    if profile:
+        profile.mark("prepare")
     with (offload.capture(params.values()) if offload is not None else nullcontext()) as staged:
         for pos, indices in enumerate(group):
             if schedule:
@@ -79,17 +83,17 @@ def _dispatch_report(session, adapter, optimizer, attention):
     return operators
 
 
-def train(run, *, probe=None):
+def train(run, *, probe=None, probe_batches=None):
     started = time.monotonic()
     if run.stopping():
         run.emit("stopped", stage="train", saved=False)
         return 130
     reader = Reader(run)
     with Lookahead(reader, run) as ahead:
-        return _train(run, reader, ahead, started, probe=probe)
+        return _train(run, reader, ahead, started, probe=probe, probe_batches=probe_batches)
 
 
-def _train(run, reader, ahead, started, *, probe=None):
+def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
     cfg, samples = run.cfg, run.inputs["samples"]
     args, sample = cfg["training"], cfg["sample"]
     plan = training_plan(args, samples)
@@ -166,8 +170,14 @@ def _train(run, reader, ahead, started, *, probe=None):
     exports = []
     save_seconds = preview_seconds = 0.
 
-    def save(weights=True, state=True):
+    adaptive = controller(run, session, device)
+    policy = CheckpointPolicy(run, params) if probe is None else None
+    disk_guard = False
+
+    def save(weights=True, state=True, *, purpose="manual"):
         nonlocal saved, exported, save_seconds
+        if state and purpose not in AUTOMATIC:
+            policy.protect(step)
         weights = weights and step != exported
         state = state and step != saved
         if step == start_step or not (weights or state):
@@ -175,9 +185,12 @@ def _train(run, reader, ahead, started, *, probe=None):
         before = time.monotonic()
         run.emit("saving", step=step, weights=weights, state=state)
         if state:
-            path = checkpoint.save(run, params, optimizer, generator, device, step, epoch, offset, average)
+            path = checkpoint.save(run, params, optimizer, generator, device, step, epoch, offset, average,
+                                   purpose=purpose, published=policy.published if purpose in AUTOMATIC else None)
             saved = step
-            run.emit("checkpoint", **run.selection.ids, step=step, path=path.relative_to(run.directory).as_posix())
+            run.emit("checkpoint", **run.selection.ids, step=step, purpose=purpose,
+                     path=path.relative_to(run.directory).as_posix())
+            policy.committed(path, step)
         if weights:
             export_weights()
             exported = step
@@ -214,9 +227,16 @@ def _train(run, reader, ahead, started, *, probe=None):
         return (f"第 {step} 步采样有 {errors} 张失败，请查看日志" if errors else f"第 {step} 步临时采样已完成")
 
     sample_errors = preview(epoch + int(offset > 0)) if probe is None and sample["at_start"] else 0
-    batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
+    if probe_batches is not None:
+        if probe is None or len(probe_batches) != target * accumulation:
+            raise UserError("测速批次与更新计划不符")
+        batches = probe_batches
+    else:
+        batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
     while step < target and not run.stopping():
         start = time.perf_counter()
+        if adaptive and step > start_step:
+            adaptive.poll(run, device, step - start_step, step)
         group = batches[offset:offset + accumulation]
         lr = learning_rate(args, step + 1, target)
         for group_options in optimizer.param_groups:
@@ -225,17 +245,21 @@ def _train(run, reader, ahead, started, *, probe=None):
                     if ahead.depth else None)
         record = monitor if interval and (step + 1 == target or (step + 1) % interval == 0) else None
         active = profile.begin(warmup=step == start_step and target - start_step > 1) if profile else None
+        if profile:
+            reader.profile = active
         with training_math(accelerated, attention):
             loss, norm, count = update(session, params, optimizer, args, reader, group, device, generator,
                                        schedule=schedule, monitor=record, offload=offload, profile=active,
                                        pending_ema=average if average.transfer is not None else None)
         average.update(params, defer=step + 1 < target and offload is None)
         if active:
-            active.end()
+            active.end(ema=average.enabled)
         step += 1
         finished_epoch = epoch + 1
         epoch, offset = cursor(step, plan.batches, accumulation)
         stats = meter.update(start, target - step, count)
+        if adaptive:
+            adaptive.observe(step - start_step, group, stats["update_seconds"], target - step)
         microbatches.update(map(len, group))
         if record is not None:
             stats["gradients"] = record.after()
@@ -243,7 +267,9 @@ def _train(run, reader, ahead, started, *, probe=None):
             # A local speed probe shares the full update and placement paths.
             # Never create weights, run validation or render samples for it.
             probe(step, count, device)
-            if not offset and step < target and not run.stopping():
+            if probe_batches is not None:
+                offset = step * accumulation
+            elif not offset and step < target and not run.stopping():
                 batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
             continue
         if validation.due(step, target) and not run.stopping():
@@ -253,15 +279,21 @@ def _train(run, reader, ahead, started, *, probe=None):
                     stats.update(validation.evaluate(reader, step))
             except Exception:
                 # The update is already complete. Preserve it even when scoring fails.
-                save()
+                save(purpose="validation")
                 raise
         run.emit("progress", step=step, total_steps=target, examples=count,
                  epoch=finished_epoch, total_epochs=plan.total_epochs, grad_norm=norm,
                  loss=loss, lr=lr, **stats)
+        weights, state = save_due(args, step, epoch, not offset, target)
+        timed = step < target and not state and policy.timed()
         if run.stopping():
-            save()
+            save(purpose="stop")
+        elif step < target and policy.low_disk(weights or state or timed):
+            disk_guard = True
+            save(purpose="disk")
+            break
         else:
-            save(*save_due(args, step, epoch, not offset, target))
+            save(weights, state or timed, purpose="final" if step == target else "timer" if timed else "scheduled")
         if not run.stopping() and preview_due(sample, step, finished_epoch, not offset, target):
             sample_errors += preview(finished_epoch)
         if step < target and getattr(run, "boundary", None):
@@ -276,15 +308,20 @@ def _train(run, reader, ahead, started, *, probe=None):
     # A stop arriving while rendering a preview must still save this exact update.
     complete = step == target and exported == target and not run.stopping()
     if not complete:
-        save()
+        save(purpose="stop")
     report_execution = getattr(adapter, "report_execution", None)
     if report_execution:
         report_execution()
     operators = _dispatch_report(session, adapter, optimizer, attention)
     if operators:
         run.emit("kernel_dispatch", operators=operators)
+    diagnostic = {}
     if profile:
-        run.emit("kernel_profile", **profile.report(),
+        timeline = profile.report()
+        if timeline["mean_ms"]:
+            diagnostic = {"profile_updates": timeline["updates"], "profile_cuda": int(profile.gpu),
+                          **{f"profile_{k}_ms": v for k, v in timeline["mean_ms"].items()}}
+        run.emit("kernel_profile", **timeline,
                  overlapped_ema_steps=average.transfer.overlaps if average.transfer else 0)
     if getattr(session.model, "ffn_chunk_rows", 0):
         run.emit("ffn_summary", rows=session.model.ffn_chunk_rows, blocks=session.model.chunked_blocks)
@@ -295,7 +332,11 @@ def _train(run, reader, ahead, started, *, probe=None):
               "update_seconds": round(meter.elapsed, 4), "save_seconds": round(save_seconds, 4),
               "preview_seconds": round(preview_seconds, 4), "seconds": round(time.monotonic() - started, 4),
               "saved": saved == step, "exports": exports, "sample_errors": sample_errors,
-              **validation.summary, **reader.stats(), **peak(device)}
+              **validation.summary, **diagnostic, **reader.stats(), **peak(device)}
+    if adaptive:
+        report.update(adaptive.stats())
+    if disk_guard:
+        report["disk_guard"] = 1
     status = "completed" if complete else "stopped"
     write_json(run.directory / "result.json", {"run_id": run.run_id, "status": status, **report},
                replace=False)

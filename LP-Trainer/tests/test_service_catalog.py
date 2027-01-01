@@ -7,7 +7,7 @@ from pathlib import Path
 
 from lp_service.catalog import NODES, snapshot
 from lp_service.modules import MODULES
-from lp_service.resources import Roots
+from lp_service.resources import Roots, authorized
 from lp_trainer.config import schema
 
 
@@ -64,9 +64,26 @@ class ServiceCatalog(unittest.TestCase):
             "-B",
             "-c",
             "import sys;from lp_service.catalog import snapshot;snapshot();"
-            "assert not ({'torch','uvicorn','fastapi','diffusers'} & sys.modules.keys())",
+            "from lp_service.agent import routing;"
+            "from lp_service import native, tuning_worker, trial_worker;"
+            "unexpected = {'torch', 'uvicorn', 'fastapi', 'diffusers', 'lp_service.compiler', "
+            "'lp_service.inspection', 'lp_trainer.validation'} & sys.modules.keys();"
+            "assert not unexpected, sorted(unexpected)",
         ]
         subprocess.run(cmd, check=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    def test_model_search_only_sees_available_model_and_cache_grants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            home = base / "home"
+            roots = Roots(home)
+            for role in ("data", "models", "imports", "cache", "restore"):
+                folder = base / role
+                folder.mkdir()
+                roots.add(role, folder)
+            self.assertEqual(authorized(roots), [home / "cache", base / "models", base / "cache"])
+            (base / "models").rename(base / "moved")
+            self.assertEqual(authorized(roots), [home / "cache", base / "cache"])
 
     def test_resources_stay_bound_and_missing_is_not_cwd(self):
         with tempfile.TemporaryDirectory() as tmp:

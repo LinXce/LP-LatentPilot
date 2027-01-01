@@ -6,7 +6,7 @@ import { effective, expandParts, exposeKernels } from '../src/flow/modules.ts'
 import { fieldOwner } from '../src/flow/preparation.ts'
 import { trainingTemplate } from '../src/flow/trainingTemplates.ts'
 import { applyTrial, tuningContext, type Trial } from '../src/flow/tuning.ts'
-import type { Workflow } from '../src/flow/types.ts'
+import type { Params, Workflow } from '../src/flow/types.ts'
 
 const create = () => trainingTemplate('moss_image_base').create()
 const rt = (w: Workflow) => node(w, 'runtime')!
@@ -89,4 +89,50 @@ test('unmeasured patches, disconnected targets and linked values cannot be overw
   w = { ...w, edges: w.edges.filter((e) => e.source !== 'runtime') }
   assert.match(tuningContext(w, rt(w), offline).reason, /接入/)
   assert.throws(() => change(trial), /分支/)
+})
+
+test('second-pass measurements require support and only change the measured settings', () => {
+  let w = create()
+  const ctx = () => tuningContext(w, rt(w), offline)
+  Object.assign(rt(w).params, {
+    'runtime.compute_mode': 'fast_int8',
+    'runtime.low_vram': false,
+    'runtime.ffn_gate_cache': true,
+    'runtime.device': 'cuda',
+    'runtime.adaptive_cache': true,
+  })
+  assert.ok(ctx().canOptimize)
+  const previous = structuredClone(offline)
+  previous.capabilities.features = previous.capabilities.features.filter(
+    (name) => name !== 'adaptive_tuning',
+  )
+  assert.equal(tuningContext(w, rt(w), previous).canOptimize, false)
+  for (const params of [
+    { 'runtime.device': 'cpu' },
+    { 'runtime.low_vram': true },
+    { 'runtime.compute_mode': 'deterministic' },
+  ] as Params[]) {
+    const saved = rt(w).params
+    rt(w).params = { ...saved, ...params }
+    assert.equal(ctx().canOptimize, false)
+    rt(w).params = saved
+  }
+  w = { ...w, ...exposeKernels(w, rt(w), specs) }
+  w = {
+    ...w,
+    ...expandParts(
+      w,
+      w.nodes.find((n) => n.kind === 'kernels')!,
+      specs,
+    ),
+  }
+  const patch = applyTrial(w, rt(w), 'train', offline, {
+    changes: { ffn_gate_cache: false },
+    id: 'gates',
+    it_per_sec: 2,
+  })
+  const next = readWorkflow(JSON.stringify({ ...w, nodes: patch.nodes, edges: patch.edges }))
+  const settings = effective(next, rt(next))
+  assert.equal(settings['runtime.adaptive_cache'], true)
+  assert.deepEqual(settings, { ...effective(w, rt(w)), 'runtime.ffn_gate_cache': false })
 })

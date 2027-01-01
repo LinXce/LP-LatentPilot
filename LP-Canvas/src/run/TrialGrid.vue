@@ -188,7 +188,6 @@ async function copy(i?: number) {
             v-for="(_, n) in sample.prompts"
             :key="n"
             class="outline"
-            :class="{ primary: !onlyStars && activePrompt === n }"
             :aria-pressed="!onlyStars && activePrompt === n"
             @click="selectPrompt(n)"
           >
@@ -206,13 +205,7 @@ async function copy(i?: number) {
             提示词 {{ n + 1 }} · {{ p.prompt.slice(0, 80) }}
           </option>
         </ParamSelect>
-        <button
-          v-if="!busy"
-          class="outline"
-          :aria-pressed="onlyStars"
-          :class="{ primary: onlyStars }"
-          @click="onlyStars = !onlyStars"
-        >
+        <button v-if="!busy" class="outline" :aria-pressed="onlyStars" @click="onlyStars = !onlyStars">
           <Star :size="14" />
           已标记 {{ view.favorites.length }}
         </button>
@@ -310,6 +303,7 @@ async function copy(i?: number) {
   margin-inline: auto;
 }
 .single-image {
+  border-radius: var(--radius-menu);
   height: max(208px, 100cqh);
   display: grid;
   place-items: center;
@@ -334,7 +328,7 @@ async function copy(i?: number) {
   color: var(--a);
 }
 .sample-info h4 {
-  margin: 18px 0 4px;
+  margin: 16px 0 4px;
 }
 .sample-info .caption {
   white-space: pre-wrap;
@@ -367,10 +361,13 @@ async function copy(i?: number) {
   min-width: 0;
   display: flex;
   flex-flow: column;
-  gap: 12px;
+  gap: 16px;
 }
 .tools {
   gap: 8px;
+}
+.tools .outline[aria-pressed] {
+  font-weight: 600;
 }
 .tools select {
   width: min(280px, 100%);
@@ -397,6 +394,7 @@ strong {
   width: min(1050px, 94vw);
 }
 .saved-weights {
+  border-radius: var(--radius-menu);
   padding: 8px 12px;
   max-height: 150px;
   overflow: auto;

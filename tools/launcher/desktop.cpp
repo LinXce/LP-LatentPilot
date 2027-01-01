@@ -8,10 +8,29 @@ namespace {
 constexpr wchar_t Title[] = L"LP-LatentPilot";
 Launch launch;
 bool monitoring = false, ready = false, wantMonitor = false, wantEditor = false;
-bool minimized = false, dark = false;
+bool minimized = false, dark = false, minimal = false;
 bool restoreDraft = false, forceMonitor = false, triedPark = false;
 unsigned minimizeId = 0;
 WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
+
+// A direct --monitor launch must not start a WebView just to read localStorage.
+// Cache only the resolved palette in the existing editor profile, on changes.
+std::wstring paletteFile() {
+    return launch.profile + L"\\lp-monitor.ini";
+}
+void loadPalette() {
+    UINT palette = GetPrivateProfileIntW(L"monitor", L"palette", 0, paletteFile().c_str());
+    if (palette > 3) return;
+    minimal = (palette & 2) != 0;
+    dark = (palette & 1) != 0;
+}
+void cachePalette(bool useMinimal, bool useDark) {
+    if (minimal == useMinimal && dark == useDark) return;
+    minimal = useMinimal;
+    dark = useDark;
+    auto value = std::to_wstring((minimal ? 2 : 0) + (dark ? 1 : 0));
+    WritePrivateProfileStringW(L"monitor", L"palette", value.c_str(), paletteFile().c_str());
+}
 
 void position(HWND window) {
     MONITORINFO display{sizeof(MONITORINFO)};
@@ -45,7 +64,7 @@ void startMonitor(HWND window, const wchar_t* problem = L"") {
         }
     }
     ready = wantMonitor = wantEditor = false;
-    monitor::open(window, dark, problem);
+    monitor::open(window, dark, minimal, problem);
     InvalidateRect(window, nullptr, FALSE);
     refresh(window);
 }
@@ -251,6 +270,9 @@ LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
                                    : L"请安装或修复 Microsoft Edge WebView2 运行时，再返回画布。");
         }
         return 0;
+    case AppearanceChanged:
+        if (!monitoring) cachePalette(w != 0, l != 0);
+        return 0;
     case OpenMonitor:
         if (!monitoring && !windowClose::pending() && ready) {
             dark = w != 0;
@@ -290,6 +312,7 @@ int showWindow(const std::wstring& name, int show) {
     wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
     wc.lpszClassName = name.c_str();
     if (!RegisterClassExW(&wc)) return 1;
+    loadPalette();
     monitoring = launch.monitor;
     HWND window = CreateWindowExW(0, name.c_str(), Title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr, wc.hInstance, nullptr);

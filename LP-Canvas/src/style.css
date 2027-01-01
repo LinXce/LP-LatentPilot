@@ -8,7 +8,7 @@
 * {
   box-sizing: border-box;
   scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
+  scrollbar-color: var(--thumb) transparent;
 }
 body {
   margin: 0;
@@ -20,20 +20,19 @@ input,
 select,
 textarea {
   font: inherit;
+  font-variant-numeric: tabular-nums lining-nums;
   color: inherit;
+  border-radius: var(--radius);
 }
 button {
   background: transparent;
   border: 1px solid transparent;
   cursor: pointer;
   display: inline-flex;
-  gap: 7px;
+  gap: 8px;
   align-items: center;
   justify-content: center;
   padding: 6px;
-  transition:
-    color 0.13s,
-    background 0.13s;
   white-space: nowrap;
   user-select: none;
 }
@@ -48,7 +47,19 @@ button:disabled {
 button svg,
 svg.lucide {
   flex-shrink: 0;
-  stroke-width: 1.8;
+  stroke-width: var(--icon-weight);
+}
+.inset-panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-menu);
+}
+summary .disclosure-arrow {
+  color: var(--muted);
+  transform: rotate(-90deg);
+  transition: transform 0.14s;
+}
+details[open] > summary .disclosure-arrow {
+  transform: none;
 }
 :focus-visible {
   outline: 2px solid var(--a);
@@ -59,9 +70,9 @@ textarea,
 select {
   min-width: 0;
   max-width: 100%;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   background: var(--deep);
-  padding: 7px 9px;
+  padding: 7px 12px;
   color: var(--fg);
   font-size: 13px;
 }
@@ -75,19 +86,23 @@ input::placeholder,
 textarea::placeholder {
   color: var(--sub);
 }
+input:where(:enabled:hover),
+textarea:where(:enabled:hover),
+select:where(:enabled:hover) {
+  border-color: var(--border);
+}
 input:focus,
 textarea:focus,
 select:focus {
   outline: none;
   border-color: var(--a);
-  box-shadow: inset 2px 0 var(--a);
+  box-shadow: var(--focus-ring);
 }
 button.primary,
 button.check-run {
   background: var(--klein);
   color: white;
-  box-shadow: 2px 2px var(--offset);
-  font-weight: 650;
+  font-weight: 600;
   padding: 8px 16px;
 }
 button.primary:hover:not(:disabled) {
@@ -99,18 +114,29 @@ button.check-run:disabled {
   opacity: 0.56;
 }
 button.check-run {
-  background: #087946;
+  background: #107349;
   margin-left: 4px;
   min-height: 39px;
-  --offset: color-mix(in srgb, #087946 36%, var(--surface));
 }
 button.check-run:hover:not(:disabled) {
   background: #05653a;
   color: white;
 }
-button.outline {
+button.outline:where(:not(.primary)) {
   border-color: var(--border);
+  background: var(--surface);
   padding: 7px 12px;
+}
+button.outline:where(:hover:enabled:not(.primary)) {
+  background: var(--tint-bg);
+  border-color: var(--accent-line);
+  color: var(--a);
+}
+button.outline[aria-pressed='true'] {
+  border-color: var(--accent-line);
+  background: var(--active);
+  color: var(--a);
+  font-weight: 600;
 }
 .grow {
   flex: 1;
@@ -127,8 +153,8 @@ button.outline {
   height: 56px;
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 18px 0 16px;
+  gap: 4px;
+  padding: 0 16px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   z-index: 20;
@@ -136,7 +162,7 @@ button.outline {
   color: var(--muted);
 }
 .topbar .quick-save {
-  color: var(--a);
+  color: var(--fg);
 }
 @media (max-width: 960px) {
   .topbar:has(.workflow-pages) {
@@ -161,17 +187,19 @@ button.outline {
   height: 17px;
 }
 .topbar .prepare-link {
-  color: var(--a);
-  gap: 7px;
-  padding: 7px 11px;
-  margin-right: 5px;
+  color: var(--muted);
+  gap: 8px;
+  padding: 8px;
+  margin-right: 4px;
   font-size: 13px;
 }
 .prepare-link b {
-  font: 600 12px var(--mono);
-  padding: 2px 5px;
-  background: var(--raised);
-  border: 1px solid var(--line);
+  font-size: 12px;
+  min-width: 20px;
+  padding: 1px 5px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-radius: var(--radius-sm);
 }
 @media (max-width: 800px) {
   .topbar .prepare-link {
@@ -226,13 +254,14 @@ button.outline {
 .pop,
 .hud {
   background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: 3px 3px var(--shadow);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-menu);
+  box-shadow: var(--shadow-pop);
 }
 .pop {
   position: absolute;
-  padding: 6px;
-  width: 214px;
+  padding: 8px;
+  width: 218px;
   z-index: 35;
   max-height: min(78vh, 650px);
   overflow: auto;
@@ -251,13 +280,13 @@ button.outline {
 .connection i,
 .target i,
 .dot {
+  border-radius: 50%;
   width: 7px;
   height: 7px;
   background: var(--muted);
 }
 i.lit {
-  background: var(--a);
-  box-shadow: 0 0 0 2px var(--raised);
+  background: var(--success);
 }
 .choose-target {
   max-width: 204px;
@@ -321,7 +350,7 @@ main {
   position: relative;
   display: flex;
   flex-direction: column;
-  background: var(--panel);
+  background: var(--surface);
   min-height: 0;
   flex: none;
   z-index: 6;
@@ -334,15 +363,12 @@ main {
   flex: none;
   gap: 4px;
   justify-content: space-between;
-  padding: 0 15px 0 18px;
+  padding: 0 var(--gutter-pane);
 }
 .pane-title {
-  background: var(--raised);
-  border-bottom: 2px solid var(--line);
-  gap: 11px;
-  margin-bottom: 14px;
-  padding-inline: 15px;
-  height: 49px;
+  gap: 8px;
+  height: 48px;
+  margin-bottom: 8px;
 }
 .pane-title strong {
   flex: 1;
@@ -365,31 +391,41 @@ main {
   }
 }
 .filter {
-  background: var(--deep);
-  border: 1px solid var(--line);
+  margin: 0 var(--gutter-pane) 8px;
+  background: var(--panel);
+}
+.search-field {
+  background: var(--surface);
+}
+.filter,
+.search-field {
   display: flex;
+  min-width: 0;
   align-items: center;
-  margin: 0 14px 10px;
-  padding: 0 9px;
-  gap: 6px;
+  padding-inline: 8px;
+  gap: 8px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius);
   color: var(--sub);
 }
-.filter input {
+:is(.filter, .search-field) > svg {
+  flex: none;
+}
+:is(.filter, .search-field) input {
   border: 0;
+  min-width: 0;
   background: transparent;
-  font-size: 12px;
-  width: 100%;
-  padding: 8px 0;
-}
-.filter:focus-within {
-  border-color: var(--a);
-}
-.filter {
-  border-left: 3px solid var(--a);
-  color: var(--a);
-}
-.filter input:focus {
+  color: var(--fg);
+  font-size: 13px;
+  flex: 1;
+  padding: 7px 0;
   box-shadow: none;
+}
+:is(.filter, .search-field):focus-within {
+  background: var(--surface);
+  border-color: var(--a);
+  color: var(--a);
+  box-shadow: var(--focus-ring);
 }
 .scroll {
   min-height: 0;
@@ -397,10 +433,10 @@ main {
   overflow: auto;
 }
 .library .scroll {
-  padding: 0 9px 20px;
+  padding: 0 8px 16px;
 }
 .library section {
-  padding: 3px 0 8px;
+  padding: 0 0 8px;
 }
 .library section + section {
   border-top: 1px solid var(--line);
@@ -410,10 +446,11 @@ main {
   justify-content: flex-start;
 }
 .library .group {
-  gap: 6px;
+  font-weight: 600;
+  gap: 4px;
   color: var(--sub);
   font-size: 12px;
-  padding: 8px 7px 5px;
+  padding: 8px 8px 4px;
 }
 .rotated {
   transform: rotate(-90deg);
@@ -421,13 +458,13 @@ main {
 .library .node-usage {
   font-size: 12px;
   color: var(--muted);
-  padding: 0 12px 6px;
+  padding: 0 var(--gutter-pane) 8px;
 }
 .library .my-presets {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin: 0 11px 9px;
+  gap: 8px;
+  margin: 0 var(--gutter-pane) 8px;
   color: var(--a);
   font-size: 13px;
   border: 1px solid var(--border);
@@ -439,7 +476,8 @@ main {
 }
 .library .group small {
   margin-left: auto;
-  font: 12px var(--mono);
+  font-size: 12px;
+  font-weight: 400;
   color: var(--sub);
 }
 .bar {
@@ -452,8 +490,8 @@ main {
   flex: none;
   align-items: center;
   gap: clamp(5px, 1.25vw, 19px);
-  padding: 0 18px;
-  min-height: 35px;
+  padding: 0 16px;
+  min-height: 36px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -488,7 +526,7 @@ main {
   color: var(--muted);
   font-size: 13px;
   line-height: 1.9;
-  padding: 12px 17px;
+  padding: 8px var(--gutter-pane);
   overflow-wrap: anywhere;
 }
 @media (max-width: 899px) {
@@ -505,7 +543,7 @@ main {
     top: 0;
     bottom: 0;
     max-width: 88vw;
-    box-shadow: 0 15px 35px #0006;
+    box-shadow: var(--shadow-dialog);
   }
   .inspector {
     right: 0;
@@ -632,7 +670,7 @@ main {
 .branch-info {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
   padding: 8px;
   background: var(--raised);
   overflow-wrap: anywhere;

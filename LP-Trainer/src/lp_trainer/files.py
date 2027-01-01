@@ -57,6 +57,15 @@ def plain_path(path: Path) -> Path:
     return path
 
 
+def enclosing_run(path: Path, *, include_self: bool = True) -> Path | None:
+    """Find the nearest run markers without reading or trusting their contents."""
+    candidates = (path, *path.parents) if include_self else path.parents
+    for directory in candidates:
+        if (directory / "resolved.json").is_file() and (directory / "inputs.json").is_file():
+            return directory
+    return None
+
+
 @contextmanager
 def atomic_file(path: Path, *, replace: bool = True):
     """Close and flush a sibling file before exposing it to readers."""

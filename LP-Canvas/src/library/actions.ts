@@ -16,7 +16,7 @@ import {
 } from '../flow/editor'
 import { workflowForm } from './workflowSave'
 import { exchange, readWorkflowFile } from '../flow/documents'
-import { encodeWorkflow } from '../flow/workflowSize'
+import { encodeWorkflow, exceedsCapacity } from '../flow/workflowSize'
 import { readWorkflow, modelKey, id } from '../flow/graph'
 import { selectedItem } from './collections'
 import { appendSubsets, datasetResource, emptySlot, newDataset } from './subsets'
@@ -166,7 +166,7 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
           batch && latest.collection
             ? appendSubsets(before, latest.collection.entries, target, latest.name, directoryId)
             : applyPreset(before, latest.kind, choice.payload as Params, target, onlyDirectory, directoryId)
-        if (change.nodes.length > 1000 || change.edges.length > 4000) throw Error('应用后将超出画布容量')
+        if (exceedsCapacity(change.nodes.length, change.edges.length)) throw Error('应用后将超出画布容量')
         if (!edit({ nodes: change.nodes, edges: change.edges })) return
         select(change.selected)
         focus.value = { id: change.selected }

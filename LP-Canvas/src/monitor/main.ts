@@ -1,5 +1,7 @@
 import '../styles/theme.css'
 import './style.css'
+import { readDesign } from '../design'
+import { fontChoice } from '../fonts'
 import { display } from '../flow/labels'
 import { api } from '../http'
 import {
@@ -32,17 +34,20 @@ function text(id: string, value: string | number) {
 const dark = matchMedia('(prefers-color-scheme: dark)')
 function theme() {
   try {
+    document.documentElement.dataset.design = readDesign(localStorage.getItem('lp.canvas.design'))
     const pref = localStorage.getItem('lp.canvas.theme')
+    const face = fontChoice(localStorage.getItem('lp.canvas.font'))
+    document.documentElement.style.setProperty('--preferred-font', face.family)
     document.documentElement.dataset.theme =
       pref === 'dark' || (pref === 'system' && dark.matches) ? 'dark' : 'light'
   } catch {
-    /* The read-only view also works with browser storage disabled. */
+    document.documentElement.dataset.design = readDesign(null)
   }
 }
 theme()
 dark.addEventListener('change', theme)
 window.addEventListener('storage', (e) => {
-  if (!e.key || e.key === 'lp.canvas.theme') theme()
+  if (!e.key || ['lp.canvas.theme', 'lp.canvas.design', 'lp.canvas.font'].includes(e.key)) theme()
 })
 text('version', 'LP-Canvas ' + __CANVAS_VERSION__)
 element('canvas').onclick = (event) => {
@@ -53,6 +58,8 @@ element('canvas').onclick = (event) => {
 
 function show(summary: Summary) {
   const { run, queued, paused } = summary
+  element('page-hint').hidden =
+    !run || summary.closing || summary.active <= queued || run.status === 'stopping' || finished(run.status)
   element('stage').dataset.state = run?.status ?? 'empty'
   const stage = run ? stageText(run) : '空闲'
   text('stage', stage === '训练' ? '训练中' : stage)
@@ -116,6 +123,7 @@ async function poll() {
   } catch {
     if (turn !== reading) return
     warning(received ? '连接中断，保留上次读取的进度。' : '无法连接本地服务，请检查启动器和版本。')
+    element('page-hint').hidden = true
     element('stage').dataset.state = 'lost'
     text('stage', '连接中断')
     if (document.title !== '连接中断 · LP-LatentPilot') document.title = '连接中断 · LP-LatentPilot'

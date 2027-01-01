@@ -107,8 +107,16 @@ test('template filters share model, purpose and resume searches without making p
   assert.deepEqual(names('Krea 2 RAW · 16 GB'), ['Krea 2 RAW · 快速试训'])
   assert.deepEqual(names('MOSS · 16 GB Muon'), ['MOSS-Image Base · 常规训练'])
   assert.deepEqual(names('Muon 4GB SFT'), ['MOSS-Image SFT · 常规训练'])
-  assert.equal(names('Muon').length, 3)
-  assert.ok(names('AdamW').includes('MOSS · 训练中采样'))
+  assert.deepEqual(
+    names('Muon'),
+    templates.filter((t) => t.group.startsWith('MOSS') && /Muon/.test(t.summary)).map((t) => t.title),
+  )
+  assert.ok(names('Muon').includes('MOSS · 训练中采样'))
+  assert.ok(names('Muon').includes('MOSS · INT8 测速'))
+  assert.deepEqual(
+    names('AdamW'),
+    templates.filter((t) => ['Anima', 'Krea 2'].includes(t.group)).map((t) => t.title),
+  )
   assert.deepEqual(names('低显存'), names('4GB'))
   assert.deepEqual(names('MOSS · 低显存 Muon'), ['MOSS-Image Base · 常规训练'])
   assert.equal(names('显存优先').length, 1)
@@ -175,7 +183,8 @@ test('every module is exposed, siblings are disjoint, and child fields belong to
 test('only offer model templates that the connected service can execute', () => {
   const features = offline.capabilities.features
   const old = availableTemplates(features.filter((f) => f !== 'warmup_ratio'))
-  assert.deepEqual(filterTemplates(old, 'Muon'), [])
+  assert.ok(old.every((t) => !t.requires?.includes('warmup_ratio')))
+  assert.ok(!old.some((t) => t.start?.variant && t.start.purpose === '常规训练'))
   assert.equal(old.length, 18)
   const previous = availableTemplates(
     features.filter((f) => !['vae_encode_cpu', 'vram_budget'].includes(f)),

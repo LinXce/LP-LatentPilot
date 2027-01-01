@@ -1,3 +1,4 @@
+import { errorMessage } from '../format'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { api, notify, snapshot } from '../client'
 import { doc, edit, readonly, select } from '../flow/editor'
@@ -21,7 +22,6 @@ function payload(flow: Workflow, target: string) {
   return { flow: engineFlow(exchange({ ...flow, target }, cap.engine_version), cap), target }
 }
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const finished = (job: Tuning) => ['complete', 'failed', 'canceled'].includes(job.phase)
 function cancel(id: string) {
   return api('/tuning/' + id + '/cancel', {}, false)
@@ -37,6 +37,8 @@ export function useTuning(host: Block, close: () => void) {
   const stopping = ref(false)
   const fast = ref(false)
   const fourBit = ref(false)
+  const multiBucket = ref(false)
+  const optimize = ref(false)
   const selected = ref<Strategy>()
   let disposed = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -62,7 +64,14 @@ export function useTuning(host: Block, close: () => void) {
     try {
       let status = await api<Tuning>(
         '/tuning',
-        { ...payload(base.value, target), fast: fast.value, four_bit: fourBit.value, refresh },
+        {
+          ...payload(base.value, target),
+          fast: fast.value,
+          four_bit: fourBit.value,
+          refresh,
+          ...(context.value.canOptimize && optimize.value ? { optimize: true } : {}),
+          ...(context.value.multiBucket && multiBucket.value ? { multi_bucket: true } : {}),
+        },
         false,
       )
       if (disposed) {
@@ -85,7 +94,7 @@ export function useTuning(host: Block, close: () => void) {
       if (status.phase === 'complete') selected.value = status.recommended ?? undefined
     } catch (e) {
       if (job.value && !finished(job.value)) void cancel(job.value.id).catch(() => {})
-      error.value = message(e)
+      error.value = errorMessage(e)
     } finally {
       running.value = false
       stopping.value = false
@@ -98,7 +107,7 @@ export function useTuning(host: Block, close: () => void) {
       if (job.value) await cancel(job.value.id)
     } catch (e) {
       stopping.value = false
-      error.value = message(e)
+      error.value = errorMessage(e)
     }
   }
   const trial = computed(() => job.value?.results?.find((r) => r.id === selected.value))
@@ -109,7 +118,7 @@ export function useTuning(host: Block, close: () => void) {
       if (base.value !== doc.value || readonly.value) throw Error('工作流已变化，请重新打开本机测速。')
       return { change: applyTrial(base.value, host, job.value.target, snapshot.value, candidate) }
     } catch (e) {
-      return { error: message(e) }
+      return { error: errorMessage(e) }
     }
   })
   async function apply() {
@@ -133,7 +142,7 @@ export function useTuning(host: Block, close: () => void) {
         notify('已应用测速设置，可撤销。工作流尚未保存。')
       }
     } catch (e) {
-      error.value = message(e)
+      error.value = errorMessage(e)
     } finally {
       saving.value = false
     }
@@ -143,6 +152,8 @@ export function useTuning(host: Block, close: () => void) {
     job,
     fast,
     fourBit,
+    multiBucket,
+    optimize,
     selected,
     trial,
     plan,

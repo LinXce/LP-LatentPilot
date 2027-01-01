@@ -8,9 +8,8 @@ from lp_trainer.files import UserError, exclusive_lock, lock_held, plain_path
 from lp_trainer.models.scope import limited_to
 from lp_trainer.runtime import offline
 
-from .inspection import authorized
 from .processes import locks
-from .resources import Roots
+from .resources import Roots, authorized
 
 
 def send(phase, **values):
@@ -31,7 +30,8 @@ def main(home, scratch):
         if lock_held(secondary):
             raise UserError("设备仍有训练进程，请在空闲后重试")
         key, result = measure(cfg, scratch, send, fast=request["fast"],
-                              four_bit=request["four_bit"], known=request["known"])
+                              four_bit=request["four_bit"], multi_bucket=request.get("multi_bucket", False),
+                              optimize=request.get("optimize", False), known=request["known"])
     send("result", signature=key, report=result)
 
 

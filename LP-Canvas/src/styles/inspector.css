@@ -36,7 +36,7 @@
   background: var(--surface);
 }
 .inspector :is(.expand-parameters, button.outline, .reset, .inspect-check, .dataset-order button):enabled {
-  border: 1px solid var(--border);
+  border: 1px solid var(--accent-line);
   color: var(--a);
 }
 .inspector
@@ -45,17 +45,18 @@
   background: var(--raised);
 }
 .inspector .scroll {
-  padding: 0 17px 19px;
+  padding: 0 var(--gutter-pane) 16px;
 }
 .identity {
   justify-content: flex-start;
-  height: 58px;
-  margin: -8px 0 4px;
+  height: 48px;
+  margin: -8px 0 8px;
 }
 .identity i {
   color: var(--tint);
   background: color-mix(in srgb, var(--tint) 11%, transparent);
-  padding: 7px;
+  padding: 6px;
+  border-radius: var(--radius);
   display: flex;
 }
 .identity input {
@@ -73,10 +74,10 @@
 .optional-parameters {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
-  margin: 12px 0 5px;
-  padding: 10px;
+  margin: 16px 0 8px;
+  padding: 8px;
   background: var(--panel);
   justify-content: flex-start;
   font-size: 13px;
@@ -95,20 +96,19 @@
   }
 }
 .inspector .filter {
-  margin-inline: 17px;
-  margin-bottom: 5px;
+  margin-bottom: 8px;
 }
 .section-name {
-  padding-top: 10px;
-  padding-bottom: 5px;
+  padding-top: 8px;
+  padding-bottom: 4px;
   color: var(--sub);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
 }
 .inspector .scroll > div:not(:first-child) .section-name {
-  margin-top: 10px;
+  margin-top: 16px;
   border-top: 1px solid var(--line);
-  padding-top: 11px;
+  padding-top: 16px;
 }
 .dataset-order span {
   flex: 1;
@@ -118,7 +118,7 @@
   white-space: nowrap;
 }
 .field {
-  padding: 6px 0;
+  padding: 8px 0;
   position: relative;
   font-size: 13px;
   color: var(--fg);
@@ -128,9 +128,10 @@
 }
 .field-head {
   display: flex;
-  gap: 5px;
+  gap: 4px;
   align-items: center;
-  margin-bottom: 7px;
+  margin-bottom: 8px;
+  font-weight: 500;
   min-height: 20px;
 }
 .field .size-control {
@@ -195,14 +196,19 @@
   top: 8px;
   right: 0;
 }
+:is(.field, .card-setting) :is(input, textarea)[aria-invalid='true'] {
+  outline: 2px solid var(--error);
+  outline-offset: -2px;
+}
 .field-rejection {
   color: var(--error);
   font-size: 12px;
   margin: 5px 0;
 }
 .field .detail {
-  padding: 9px 11px;
-  background: var(--raised);
+  padding: 8px;
+  background: var(--panel);
+  border-radius: var(--radius);
   color: var(--muted);
   overflow-wrap: anywhere;
   font-size: 12px;
@@ -211,7 +217,7 @@
 }
 .inspector .reset {
   flex: none;
-  margin: 10px 15px 15px;
+  margin: 8px var(--gutter-pane) 16px;
   font-size: 12px;
   color: var(--muted);
   border-color: var(--line);
@@ -220,23 +226,29 @@
 .toggle {
   display: inline-block;
   position: relative;
-  width: 30px;
-  height: 17px;
-  background: var(--line);
-  border: 1px solid var(--border);
+  width: 32px;
+  height: 18px;
+  border-radius: 10px;
+  background: var(--switch);
+  border: 0;
   padding: 0;
   flex: none;
 }
 .toggle::after {
   position: absolute;
   content: '';
-  height: 11px;
-  width: 11px;
-  background: var(--muted);
+  height: 12px;
+  width: 12px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 2px var(--offset);
   top: 50%;
   left: 3px;
   transform: translateY(-50%);
   transition: left 0.14s;
+}
+.toggle:not(.on):hover:enabled {
+  background: var(--muted);
 }
 .toggle.on,
 .toggle.on:not(:disabled):hover {
@@ -244,8 +256,7 @@
   border-color: var(--klein);
 }
 .toggle.on::after {
-  left: 14px;
-  background: #fff;
+  left: 17px;
 }
 
 .inspector .inspect-check {
@@ -261,16 +272,22 @@
 .inspector
   .module-box
   :is(.module-bar button:not([aria-expanded]), .module-entry button[data-module]):enabled {
-  border: 1px solid var(--border);
-  padding: 3px 6px;
-  margin-block: 3px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  margin-block: 2px;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface);
+}
+.inspector .module-box button:not([aria-expanded]):enabled:hover {
+  border-color: var(--accent-line);
+  background-color: var(--active);
 }
 .module-box {
-  padding: 4px 7px;
+  padding: 8px 12px;
   font-size: 12px;
-  margin: 7px 0;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  margin: 8px 0;
+  border-radius: var(--radius-menu);
+  background: var(--panel);
 }
 .module-bar,
 .module-entry {
@@ -298,18 +315,19 @@
   font-weight: 600;
 }
 .module-bar span {
-  font: 11px var(--mono);
+  font-size: 12px;
   color: var(--muted);
 }
 .module-box .tip {
   font-size: 12px;
   margin: 0;
-  padding: 4px 0;
+  padding: 8px 0 0;
+  line-height: 1.6;
 }
 .module-note {
-  background: var(--raised);
+  background: var(--tint-bg);
   color: var(--a);
-  border-left: 2px solid var(--a);
+  border-radius: var(--radius);
   font-size: 12px;
   padding: 7px 9px;
 }

@@ -1,5 +1,8 @@
 import type { Progress } from './protocol.ts'
 
+// Streams, sparse traces and paged graph history share the same window.
+export const metricWindowSize = 1000
+
 export type Mark = Pick<Progress, 'seq' | 'step' | 'gradient_layers'>
 export type Traces = { validation: Progress[]; gradients: Mark[]; latest?: Progress }
 export function emptyTraces(): Traces {
@@ -18,7 +21,7 @@ export function appendTraces(previous: Traces, rows: Progress[]): Traces {
   if (!valid.length && !grad.length) return previous
   return {
     validation: valid.length
-      ? [...previous.validation, ...valid.map(compactPoint)].slice(-1000)
+      ? [...previous.validation, ...valid.map(compactPoint)].slice(-metricWindowSize)
       : previous.validation,
     gradients: grad.length
       ? [
@@ -28,7 +31,7 @@ export function appendTraces(previous: Traces, rows: Progress[]): Traces {
             seq: p.seq,
             gradient_layers: p.gradient_layers ?? p.gradients!.layers.length,
           })),
-        ].slice(-1000)
+        ].slice(-metricWindowSize)
       : previous.gradients,
     latest: grad.at(-1) ?? previous.latest,
   }

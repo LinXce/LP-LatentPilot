@@ -1,0 +1,84 @@
+"""Read-only comparison against one recent submission, independent of speed matching."""
+
+import math
+
+from lp_trainer.identity import OPTIONAL_DEFAULTS
+
+# Only display settings relevant to training. Keep paths, prompts and other free
+# text out of preflight, even when old configurations contain stale resources.
+_SECTIONS = {
+    "training": ("max_steps max_epochs extra_steps batch_size gradient_accumulation_steps "
+                 "optimizer learning_rate schedule warmup_steps warmup_ratio warmup_start_ratio hold_steps "
+                 "min_lr_ratio lr_cycles lr_power weight_decay max_grad_norm precision adapter_precision "
+                 "gradient_checkpointing max_batch_tokens token_bucketing dynamic_batch_size drop_last "
+                 "seed beta1 beta2 eps momentum nesterov ns_steps adjust_lr_fn muon_batch muon_update "
+                 "timestep time_shift sigma_mu sigma_std sigma_cutoff uniform_mix full_noise_prob weighting "
+                 "loss huber_delta gradient_every gradient_top_k "
+                 "ema_window ema_device save_every save_every_epochs checkpoint_every checkpoint_every_epochs "
+                 "checkpoint_at_end checkpoint_minutes checkpoint_keep checkpoint_reserve_gib"),
+    "lora": ("rank alpha targets blocks projections up_lr_ratio mod_rank mod_alpha dropout rank_dropout "
+             "module_dropout down_init svd_solver svd_drop_loud svd_slice svd_slice_count calibration_samples"),
+    "lokr": "rank alpha factor targets blocks projections dropout rank_dropout module_dropout",
+    "data": ("resolution megapixels buckets max_tokens caption_format caption_dropout flip repeats weight "
+             "alpha_mask recursive validation_split validation_every validation_limit validation_only validation_seed"),
+    "runtime": ("compute_mode base_storage kernel_mode weight_prefetch prefetch_batches low_vram auto_offload "
+                "offload_blocks activation_offload activation_cache_mib adaptive_cache vram_budget_gib "
+                "train_reserve_gib attention_backend int8_gemm nvfp4_backward lora_forward lora_backward "
+                "ffn_chunk_rows ffn_gate_cache vae_tiling vae_batch_size text_encoder_batch_size "
+                "ram_cache_mib text_reserve_gib vae_encode_cpu kernel_profile"),
+    "output": "precision export_ema",
+}
+
+
+# Parsed epoch configurations still contain a default max_steps. Mirror
+# the actual training plan and never compare that inactive value.
+_MODES = {
+    "training": (("max_epochs", "max_steps"), ("warmup_ratio", "warmup_steps")),
+    "data": (("megapixels", "resolution"),),
+}
+
+
+def _active(settings, keys):
+    return next((k for k in keys if type(n := settings.get(k)) in (int, float)
+                 and 0 < n < 1e12 and math.isfinite(n)), None)
+
+
+def compare(row, old, current, identity, hashes):
+    changes = []
+    for section, names in _SECTIONS.items():
+        new = current.get(section)
+        settings = old.get(section)
+        if not isinstance(new, dict) or not isinstance(settings, dict):
+            continue
+        defaults = OPTIONAL_DEFAULTS.get(section, {})
+        skip = set()
+        for pair in _MODES.get(section, ()):
+            before_key, after_key = _active(settings, pair), _active(new, pair)
+            if not before_key or not after_key:
+                continue
+            if before_key == after_key:
+                skip.update(k for k in pair if k != after_key)
+                continue
+            changes.append(dict(key=f"{section}.{after_key}", before_key=f"{section}.{before_key}",
+                                before=settings[before_key], after=new[after_key]))
+            skip.update(pair)
+        for key in names.split():
+            if key in skip or key not in new:
+                continue
+            before = settings.get(key, defaults.get(key))
+            after = new[key]
+            if before == after or before is None:
+                continue
+            if isinstance(before, float) and not math.isfinite(before):
+                continue
+            if not isinstance(before, (bool, float, int, str, list)):
+                continue
+            if isinstance(before, list) and (len(before) > 256 or
+                                             any(type(x) not in (int, str) for x in before)):
+                continue
+            changes.append(dict(key=f"{section}.{key}", before=before, after=after))
+    return dict(id=row["id"], name=row["name"], status=row["status"], updated=row["updated"],
+                changed_data=row["dataset"] != identity.get("data"),
+                changed_model=hashes != identity.get("hashes"),
+                changed_groups=old.get("lora", {}).get("groups", []) != current.get("lora", {}).get("groups", []),
+                changes=changes)

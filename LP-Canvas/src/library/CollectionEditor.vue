@@ -2,7 +2,7 @@
 import { computed, ref, nextTick } from 'vue'
 import { ChevronUp, ChevronDown, Plus, Copy, Trash2, Star, Folder, Box } from '@lucide/vue'
 import { label } from '../flow/labels'
-import { modelKey } from '../flow/graph'
+import { modelKey } from '../flow/catalog'
 import { resolved } from '../flow/resources'
 import { snapshot } from '../client'
 import {

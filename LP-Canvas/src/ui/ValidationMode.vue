@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { errorMessage } from '../format'
 import { computed, ref, watch } from 'vue'
 import { Pencil } from '@lucide/vue'
 import { doc, edit, readonly } from '../flow/editor'
-import { fieldKeydown, setField } from '../flow/fields'
+import { fieldInput, fieldKeydown, rejection, setField } from '../flow/fields'
 import { assignValidation, previousSplit, roleKey, validationGroups } from '../flow/validationMode'
 import type { Block, Value } from '../flow/types'
 import { resolved } from '../flow/resources'
@@ -101,7 +102,7 @@ function apply() {
     selecting.value = ''
   } catch (e) {
     if (!selecting.value) notify(e)
-    else error.value = e instanceof Error ? e.message : String(e)
+    else error.value = errorMessage(e)
   }
 }
 watch(doc, () => {
@@ -142,11 +143,13 @@ watch(doc, () => {
         min="0"
         max="1"
         aria-label="验证集比例"
+        @input="fieldInput($event, node, name, value)"
         :id="controlId"
         :value="value"
         :disabled="disabled || readonly"
         @focus="$emit('focus')"
-        @keydown="fieldKeydown($event, value)"
+        :aria-invalid="rejection(node, name) ? true : undefined"
+        @keydown="fieldKeydown($event, node, name, value)"
         @change="$emit('change', $event)"
       />
     </template>

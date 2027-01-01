@@ -1,7 +1,24 @@
-"""One CPU worker, bounded lookahead in microbatches, no device buffers or RNG."""
+"""Bounded file reuse and training lookahead. No device buffers or RNG."""
 
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+
+
+def ordered_reads(run, fn, items):
+    """During cache preparation only. Never create a worker for tiny or sequential scans."""
+    if len(items) < 8 or not run.cfg["runtime"].get("prefetch_batches"):
+        for item in items:
+            if run.stopping():
+                return
+            yield fn(item)
+        return
+    # Python 3.12 executor.map schedules the entire input. Bound the queue and
+    # the amount of outstanding filesystem work on a stop to four copies.
+    with ThreadPoolExecutor(2, thread_name_prefix="lp-cache") as pool:
+        for start in range(0, len(items), 4):
+            if run.stopping():
+                return
+            yield from pool.map(fn, items[start:start + 4])
 
 
 class Lookahead:
@@ -48,7 +65,10 @@ class Lookahead:
             else:
                 break
         self.until = max(self.until, offset + 1)
-        while len(self.pending) < self.depth and self.until < min(len(batches), offset + self.depth + 1):
+        end = min(len(batches), offset + self.depth + 1)
+        if self.until < end:
+            end = self.reader.prefetch_end(self.samples, batches, offset, end)
+        while len(self.pending) < self.depth and self.until < end:
             i = self.until
             self.pending.append((i, self.pool.submit(self.warm, batches[i])))
             self.until += 1

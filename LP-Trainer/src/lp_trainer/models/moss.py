@@ -20,6 +20,7 @@ from .attention import joint_scope
 from .attention import retain_joint_attention as _retain_attention
 from .attention import rotate as rotate
 from .norm_rope import normalized_rotary
+from .residual import checkpoint_residual
 from .weights import assign
 
 
@@ -147,7 +148,7 @@ class JointBlock(AttentionBlock):
         return add_product(f_offset, self.norm2(x), 1 + f_scale), f_gain
 
     def forward(self, x, angles, mod, mask=None, *, cache_gate=None, split_rng=None,
-                ffn_width=0, retain=False):
+                ffn_width=0, retain=False, defer_down=False):
         if ffn_width:
             return checkpoint_chunks(self, x, angles, mod, mask, ffn_width, retain)
         if cache_gate is not None:
@@ -163,9 +164,9 @@ class JointBlock(AttentionBlock):
             return checkpoint(self.feed_residual, x, mod, fast,
                               use_reentrant=False, preserve_rng_state=split_rng)
         x = self.attention_residual(x, angles, mod, mask, fast)
-        return self.feed_residual(x, mod, fast)
+        return self.feed_residual(x, mod, fast, defer_down=defer_down)
 
-    def feed_residual(self, x, mod, fast):
+    def feed_residual(self, x, mod, fast, *, defer_down=False):
         add_product = torch.addcmul if fast else _add_product
         y, f_gain = self._feed_input(x, mod, fast)
         packed = self.proj["ffn_up_gate"](y)
@@ -173,6 +174,8 @@ class JointBlock(AttentionBlock):
             activated = cuda_ops.PackedGate.apply(packed, self.kernels)
         else:
             activated = gated(*packed.chunk(2, dim=-1))
+        if defer_down:
+            return x, f_gain, activated
         return add_product(x, self.proj["ffn_down"](activated), f_gain)
 
 
@@ -277,8 +280,10 @@ class MossDiT(nn.Module):
                         sequence = block(sequence, angles, mod, mask, split_rng=self.preserve_rng)
                         continue
                     options = {"context_fn": _retain_attention} if self.retain_attention else {}
-                    sequence = checkpoint(block, sequence, angles, mod, mask, use_reentrant=False,
-                                          preserve_rng_state=self.preserve_rng, **options)
+                    fast = block.kernels is not None and block.training and not mod.requires_grad
+                    down = block.proj["ffn_down"] if fast and not offload else None
+                    sequence = checkpoint_residual(block, sequence, angles, mod, mask, down=down,
+                                                   addcmul=True, preserve_rng_state=self.preserve_rng, **options)
             else:
                 sequence = block(sequence, angles, mod, mask)
         image = self.final_norm_video(sequence[:, :h*w]) * (1 + scale) + offset

@@ -27,7 +27,7 @@ import { bounds } from '../flow/visual'
 import type { Block } from '../flow/types'
 import { branchIndex } from '../flow/branches'
 import { newBlock, valueInputIssue } from '../flow/graph'
-import { matchesNode, specs } from '../client'
+import { specs } from '../client'
 import BlockCard from './BlockCard.vue'
 import CardEditor from './CardEditor.vue'
 const props = defineProps<{ resume?: boolean }>()
@@ -100,9 +100,8 @@ const wireTypes = computed(() => {
 const options = computed(() => {
   const from = popup.value?.origin
   const source = from && branchIndex(doc.value).byId.get(from.node)
-  return nodeSections((k) => {
+  return nodeSections(needle.value, (k) => {
     const s = specs.value[k]
-    if (!matchesNode.value(k, needle.value)) return false
     if (!from) return true
     if (!source) return false
     if (from.side === 'out') {

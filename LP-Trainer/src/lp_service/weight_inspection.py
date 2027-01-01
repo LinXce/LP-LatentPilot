@@ -10,8 +10,8 @@ from lp_trainer.weight_tools import inspect_adapter
 
 from . import assets
 from .errors import Problem, require
-from .inspection import authorized
 from .library_content import model_config
+from .resources import authorized
 from .weight_copy import destination
 
 

@@ -12,7 +12,16 @@ from ...models.paging import available_host_bytes, enable_prefetch
 from ...models.quant import FrozenProjection
 from ..flow import FlowSession
 from ..memory import device_space
-from .memory import balance, gate_retention, place, prefetch_budget, projection_retention, retention
+from .memory import (
+    attention_bytes,
+    balance,
+    batch_headroom,
+    gate_retention,
+    place,
+    prefetch_budget,
+    projection_retention,
+    retention,
+)
 
 
 class MossSession(FlowSession):
@@ -30,7 +39,7 @@ class MossSession(FlowSession):
 
             self.attention_plan = Attention.for_run(cfg, device)
             rows = run.resources["microbatch_token_rows"]
-            if (padded := self.attention_plan.query_rows(rows)) > rows:
+            if (padded := self.attention_plan.query_rows(rows, run.resources.get("microbatch_items", 1))) > rows:
                 self.retention_plan = dict(run.resources, attention_rows=padded)
         if allows(cfg, "nvfp4_backward"):
             from ...kernels import nvfp4
@@ -62,6 +71,7 @@ class MossSession(FlowSession):
         run.emit("memory_plan", **run.selection.ids, **run.resources, free_device_bytes=physical,
                  planning_device_bytes=free, selected_offload_blocks=self.offloaded, estimated_after_offload_bytes=need + extra + prefetch,
                  prefetch_device_bytes=prefetch, prefetch_host_bytes=pinned, staging=staging,
+                 activation_headroom_bytes=batch_headroom(self.retention_plan, cfg, part["config"]),
                  compute_mode=mode, retained_attention=retain, retained_blocks=keep,
                  retention_bytes=extra)
         self.warn_memory(free, need)
@@ -117,7 +127,9 @@ class MossSession(FlowSession):
             model.uncheckpointed_prefix = first_adapted(run.cfg["lora"])
             run.emit("ffn_chunks", rows=limit)
             keep = 0
-        count, size = gate_retention(self.retention_plan, run.cfg, run.parts["transformer"]["config"],
+            info["retained_blocks"] = 0
+        dit = run.parts["transformer"]["config"]
+        count, size = gate_retention(self.retention_plan, run.cfg, dit,
                                      keep, info["retention_bytes"])
         if count and not preserve_rng and model.retain_attention:
             from ...models.moss_ffn import can_retain_projections, eligible
@@ -126,6 +138,10 @@ class MossSession(FlowSession):
             if all(eligible(model.layers[i]) for i in range(first, len(model.layers))):
                 model.uncheckpointed_prefix = first
                 model.cached_gates = count
+                # The reduced plan keeps attention and the first half of the
+                # gates, but no projections. Derive it before adding Q/K/V/O.
+                gate_bytes = 4 * self.retention_plan["microbatch_token_rows"] * dit["ffn_dim"]
+                self.reduced_bytes = size - (count - count // 2) * gate_bytes
                 for i in range(first, first + count):
                     model.layers[i].proj["ffn_up_gate"].cache_rows = run.resources["microbatch_token_rows"]
                 projections, total = projection_retention(
@@ -142,6 +158,31 @@ class MossSession(FlowSession):
                 run.emit("moss_ffn", cached_gates=count, split_down=len(model.layers) - first,
                          retention_bytes=size)
         run.emit("acceleration", **info, cached_gates=model.cached_gates)
+
+    def activation_controls(self):
+        from ..adaptive import Retention
+
+        info = self._acceleration or {}
+        model = self.model
+        keep = info.get("retained_blocks", 0)
+        first = model.uncheckpointed_prefix - keep
+        total = info.get("retention_bytes", 0)
+        reduced = getattr(self, "reduced_bytes", None)
+        if keep and hasattr(self, "retention_plan"):
+            dit = self.run.parts["transformer"]["config"]
+            attention = attention_bytes(self.retention_plan, dit) * (dit["num_layers"] - first)
+            reduced = attention + max(0, total - attention) * (keep // 2) // keep
+        plan = Retention(total, reduced_bytes=reduced)
+        plan.track(model, "uncheckpointed_prefix", first, first + keep // 2)
+        plan.track(model, "retain_attention", False, model.retain_attention)
+        gates = model.cached_gates
+        plan.track(model, "cached_gates", 0, gates // 2)
+        for i in range(gates):
+            layer = model.layers[first + i]
+            up = layer.proj["ffn_up_gate"]
+            plan.track(up, "cache_rows", 0, up.cache_rows if i < gates // 2 else 0)
+            plan.track(layer, "retain_projections", False, False)
+        return plan
 
     def preview(self, reader, step, epoch):
         return sampling.preview(self.run, self.model, reader, self.device, step, epoch)

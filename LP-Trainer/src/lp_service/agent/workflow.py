@@ -5,12 +5,12 @@ from lp_trainer.components.registry import REGISTRY
 from lp_trainer.data.size import inactive_size
 from lp_trainer.files import validate_name
 
-from ..catalog import NODES, accepts, catalog, shareable
-from ..compiler import _assemble, _block, compile_branch
+from ..bindings import assemble, bind_block
+from ..catalog import BASE, NODES, accepts, catalog, has_model_source, shareable
+from ..compiler import compile_branch
 from ..errors import require
 from ..graph import Branch, Graph, orient_output
-from ..library_content import BASE, MODEL_PATHS, validate
-from ..modules import MODULES
+from ..library_content import validate
 from .routing import active_node, apply_edits
 
 
@@ -94,7 +94,7 @@ def _detached(roots, node):
             require(len(params) == 1 and shareable(key, fields[key]), "参数值节点只允许一个可共享参数")
             node = {**node, "kind": fields[key]["owner"]}
         if all(accepts(node["kind"], key, fields[key]) for key in params):
-            _block(node, fields, roots, {})
+            bind_block(node, fields, roots, {})
             return
     require(False, "节点参数与引擎目录不匹配", node=node["id"])
 
@@ -112,15 +112,12 @@ def validate_flow(roots, flow):
         branch = Branch(flow, target)
         visited.update(branch.order)
         missing = []
-        for key in branch.order:
-            node = branch.index[key]
-            kind = node["kind"]
-            if kind in MODULES or kind in ("value", "layer_group"):
-                continue
-            params = _assemble(branch, node, roots, {})
+        for node in branch.hosts():
+            key, kind = node["id"], node["kind"]
+            params = assemble(branch, node, roots, {})
             if kind == "dataset":
                 inactive_size(params)
-            if kind == "model" and not any(params.get(k) for k in MODEL_PATHS):
+            if kind == "model" and not has_model_source(params):
                 missing.append([key, "model.root"])
             if kind == "subset" and "data.directory" not in params:
                 missing.append([key, "data.directory"])

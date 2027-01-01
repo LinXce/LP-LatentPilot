@@ -47,6 +47,9 @@ def flow_fields(depth):
         "runtime.activation_cache_mib": Field(
             -1, "加速训练的额外激活缓存预算，单位 MiB。-1 按可用显存自动选择，0 关闭，正数限制计划用量。"
                 "仅在开启梯度重算且未卸载激活时生效，不包含必需的块输入、优化器和临时工作区。", minimum=-1),
+        "runtime.adaptive_cache": Field(False,
+            "CUDA 加速训练按显存余量逐级调整额外激活缓存。MOSS 多图批次在余量充足时可比较两档吞吐量。"
+            "需要梯度重算和可用的激活缓存。不改批量、精度或卸载层数，无法保证不超显存。"),
         "runtime.activation_offload": Field(False, "将梯度重算需要的块输入保留在 CPU"),
         "runtime.auto_offload": Field(False, "按可用显存和预留量增加 CPU 卸载层数"),
         "runtime.vram_budget_gib": Field(
@@ -87,7 +90,7 @@ def flow_support():
                         "activation_offload 需要开启梯度重算"),
         ),
         memory_fields=("training.gradient_checkpointing", "runtime.low_vram", "runtime.offload_blocks",
-                       "runtime.activation_offload", "runtime.activation_cache_mib",
+                       "runtime.activation_offload", "runtime.activation_cache_mib", "runtime.adaptive_cache",
                        "runtime.auto_offload", "runtime.vram_budget_gib", "runtime.vae_tiling",
                        "runtime.text_reserve_gib", "runtime.train_reserve_gib", "runtime.ram_cache_mib"),
     ) for method in ("lora", "lokr"))

@@ -3,11 +3,68 @@ import test from 'node:test'
 import { example, link, newBlock, offline } from '../src/flow/graph.ts'
 import { hints } from '../src/flow/hints.ts'
 import { appendTraces, historyWindow, type Traces } from '../src/run/traces.ts'
-import { geometry, closest, margin, width, project, zoomAt, windowAt } from '../src/run/curves.ts'
+import {
+  geometry,
+  closest,
+  margin,
+  width,
+  project,
+  zoomAt,
+  windowAt,
+  trendPath,
+  axisTicks,
+} from '../src/run/curves.ts'
 import { comparisonIssues, parameterRows, type Experiment } from '../src/run/experiments.ts'
 import { type Snapshot, type Progress, type Run, stageText } from '../src/run/protocol.ts'
 
 const value = (step: number, validation_loss?: number) => ({ step, validation_loss, loss: 1 }) as Progress
+
+test('axis ticks distinguish narrow learning rates without inventing endpoints', () => {
+  const ordinary = axisTicks(0, 9)
+  assert.deepEqual(
+    ordinary.ticks.map((t) => t.label),
+    ['9.000', '6.750', '4.500', '2.250', '0.000'],
+  )
+  assert.equal(ordinary.digits, 6)
+  const flat = axisTicks(1e-6, 1e-6)
+  assert.equal(flat.ticks.length, 1)
+  assert.equal(flat.ticks[0].label, '1.000e-6')
+  const narrow = axisTicks(1e-5, 1.0000004e-5)
+  assert.equal(new Set(narrow.ticks.map((t) => t.label)).size, 5)
+  assert.equal(narrow.digits, 8)
+  assert.equal(Number(narrow.ticks[0].label), 1.0000004e-5)
+  assert.equal(Number(narrow.ticks.at(-1)!.label), 1e-5)
+  const adjacent = axisTicks(1, 1 + Number.EPSILON)
+  assert.deepEqual(
+    adjacent.ticks.map((t) => Number(t.label)),
+    [1 + Number.EPSILON, 1],
+  )
+})
+
+test('rendered trend contains every measurement and stays within local limits', () => {
+  const points = [35, 35, 5, 50, 80, 51, 1].map((y, i) => ({ x: i * i * 3, y }))
+  const [move, ...segments] = trendPath(points).split('C')
+  assert.equal(move, 'M0.00,35.00')
+  assert.equal(segments.length, points.length - 1)
+  for (const [i, segment] of segments.entries()) {
+    const a = points[i],
+      b = points[i + 1]
+    const [x1, y1, x2, y2, x, y] = segment.split(/[ ,]/).map(Number)
+    assert.deepEqual({ x, y }, b)
+    assert.ok(a.x <= x1 && x1 <= x2 && x2 <= x)
+    const sign = Math.sign(y - a.y) || 1
+    assert.ok((y1 - a.y) * sign >= 0 && (y2 - y1) * sign >= 0 && (y - y2) * sign >= 0)
+  }
+  assert.equal(trendPath([{ x: 1, y: 4 }]), '')
+  assert.equal(
+    trendPath([
+      { x: 1, y: 4 },
+      { x: 1, y: 3 },
+      { x: 2, y: 5 },
+    ]),
+    'M1.00,4.00L1.00,3.00L2.00,5.00',
+  )
+})
 
 test('long curves preserve peaks, the entire domain and exact readings at any zoom', () => {
   const rows = Array.from({ length: 200001 }, (_, i) => ({ step: 100 + i, value: 1 }))

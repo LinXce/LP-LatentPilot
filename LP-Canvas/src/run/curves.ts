@@ -77,6 +77,65 @@ function envelope(rows: Reading[], left: number, right: number) {
   result.push(rows[right - 1])
   return result
 }
+// A nearly constant learning rate can have identical labels at four significant digits.
+// Increase precision only for that visible interval. Keep the plot's true min/max.
+export function axisTicks(min: number, max: number) {
+  const stops = min === max ? [0.5] : [0, 0.25, 0.5, 0.75, 1]
+  const values = stops.map((f) => max * (1 - f) + min * f)
+  // At floating-point resolution it may only be possible to distinguish the endpoints.
+  if (new Set(values).size !== values.length) {
+    stops.splice(1, 3)
+    values.splice(1, 3)
+  }
+  let digits = 4
+  let labels = values.map((v) => v.toPrecision(digits))
+  while (digits < 17 && new Set(labels).size < values.length) {
+    digits++
+    labels = values.map((v) => v.toPrecision(digits))
+  }
+  const ticks = stops.map((fraction, i) => {
+    const label = labels[i]
+    const compact = label.length > 9 ? values[i].toExponential(digits - 1) : label
+    return {
+      y: margin + (height - 2 * margin) * fraction,
+      label: compact.length < label.length ? compact : label,
+      middle: min !== max && fraction > 0 && fraction < 1,
+    }
+  })
+  return { ticks, columns: Math.max(...ticks.map((t) => t.label.length)), digits: Math.max(digits, 6) }
+}
+
+// A display path through measured values. The tangent is zero at a turning
+// point and cannot exceed either adjacent slope on a monotone interval.
+// Control points stay inside each interval, so peaks never overshoot.
+export function trendPath(points: Pick<Point, 'x' | 'y'>[]) {
+  if (points.length < 2) return ''
+  const pos = (x: number, y: number) => x.toFixed(2) + ',' + y.toFixed(2)
+  const slope = (i: number) => {
+    const a = points[i - 1],
+      b = points[i]
+    return b.x > a.x ? (b.y - a.y) / (b.x - a.x) : 0
+  }
+  let line = 'M' + pos(points[0].x, points[0].y)
+  let current = slope(1),
+    start = current
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1],
+      b = points[i]
+    const next = i + 1 < points.length ? slope(i + 1) : current
+    const end = current * next > 0 ? Math.sign(current) * Math.min(Math.abs(current), Math.abs(next)) : 0
+    const dx = (b.x - a.x) / 3
+    // Avoid cubic commands for sub-pixel detail and repeated step numbers.
+    line +=
+      dx < 0.5
+        ? 'L' + pos(b.x, b.y)
+        : 'C' + pos(a.x + dx, a.y + dx * start) + ' ' + pos(b.x - dx, b.y - dx * end) + ' ' + pos(b.x, b.y)
+    current = next
+    start = end
+  }
+  return line
+}
+
 export function project(source: Reading[][], view = extent(source)) {
   if (!view) return
   const { start, end } = view
@@ -112,7 +171,7 @@ export function project(source: Reading[][], view = extent(source)) {
           .filter((p) => p.step >= start && p.step <= end)
         return closest(candidates.map(xy), x)
       }
-      return { points, at, d: points.map((p) => p.x.toFixed(2) + ',' + p.y.toFixed(2)).join(' ') }
+      return { points, at }
     }),
   }
 }

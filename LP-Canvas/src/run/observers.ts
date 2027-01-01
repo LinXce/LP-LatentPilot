@@ -3,6 +3,11 @@ import { labels, runs, target, points, type RunLabel } from './state'
 import { data } from './assets'
 import type { Progress, Run, Report } from './protocol'
 import { finished } from './protocol'
+
+export function isObserver(node: { kind: string }) {
+  return ['chart', 'artifacts', 'gallery'].includes(node.kind)
+}
+
 interface Sample {
   row: Run
   points: Progress[]

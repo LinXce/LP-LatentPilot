@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { FolderOutput } from '@lucide/vue'
-import { api } from '../client'
-import { bytes } from '../flow/preflight'
+import { api } from '../http'
+import { bytes, errorMessage } from '../format'
 import { resolved } from '../flow/resources'
 import PathPicker from '../ui/PathPicker.vue'
 import Modal from '../ui/Modal.vue'
@@ -34,7 +34,7 @@ async function transfer() {
     if (result.sha256 !== props.file.sha256) throw Error('摘要不匹配，请检查目标文件。')
     copied.value = result.path
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    error.value = errorMessage(e)
   } finally {
     busy.value = false
   }
@@ -89,6 +89,7 @@ code {
   padding: 9px;
   background: var(--panel);
   border: 1px solid var(--line);
+  border-radius: var(--radius);
   overflow-wrap: anywhere;
   font-size: 12px;
 }

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import ParamSelect from './ParamSelect.vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, watch } from 'vue'
 import { Cable, CircleHelp, RotateCcw } from '@lucide/vue'
 import { snapshot } from '../client'
 import { doc, readonly } from '../flow/editor'
-import { catalogFor, commitField, fieldKeydown, setField } from '../flow/fields'
+import { catalogFor, commitField, fieldInput, fieldKeydown, rejection, setField } from '../flow/fields'
 import { label, display } from '../flow/labels'
 import { parameterSlot, unavailability } from '../flow/parameterRows'
 import { modelProfile } from '../flow/layers'
@@ -53,20 +53,10 @@ async function toggleHelp(row: ParameterRow, e: MouseEvent) {
   await nextTick()
   field?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
-const rejection = ref<{ key: string; message: string }>()
-function reset(key: string) {
-  rejection.value = undefined
-  setField(props.current, key)
-}
-function commit(key: string, event: Event) {
-  const message = commitField(props.current, key, event)
-  rejection.value = message ? { key, message } : undefined
-}
 watch(
   () => props.current.id,
   () => {
     help.value = ''
-    rejection.value = undefined
   },
 )
 const layerSpec = computed(() => modelProfile(doc.value, props.current, snapshot.value))
@@ -152,7 +142,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           class="modified"
           title="恢复默认"
           :disabled="readonly"
-          @click="reset(o.key)"
+          @click="setField(current, o.key)"
         >
           <RotateCcw :size="12" />
         </button>
@@ -213,7 +203,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           :control-id="prefix + 'in-' + o.key"
           :value="o.value"
           :disabled="!o.allowed"
-          @change="commit(o.key, $event)"
+          @change="commitField(current, o.key, $event)"
         />
         <button
           v-else-if="o.f.type === 'bool'"
@@ -232,7 +222,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           :id="prefix + 'in-' + o.key"
           :value="o.value"
           :disabled="readonly || !o.allowed"
-          @change="commit(o.key, $event)"
+          @change="commitField(current, o.key, $event)"
         >
           <option
             v-for="v in o.f.choices"
@@ -283,11 +273,13 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           v-else-if="o.f.type === 'list'"
           :id="prefix + 'in-' + o.key"
           rows="3"
-          @keydown="fieldKeydown($event, o.value)"
+          @input="fieldInput($event, current, o.key, o.value)"
+          :aria-invalid="rejection(current, o.key) ? true : undefined"
+          @keydown="fieldKeydown($event, current, o.key, o.value)"
           :value="(o.value as string[]).join('\n')"
           :disabled="readonly || !o.allowed"
           placeholder="每行一项"
-          @change="commit(o.key, $event)"
+          @change="commitField(current, o.key, $event)"
         ></textarea>
         <span v-else class="field-value">
           <input
@@ -300,16 +292,18 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
             :min="isDuration(o.key) ? 1 : (o.f.minimum ?? undefined)"
             :max="o.f.maximum ?? undefined"
             step="any"
-            @keydown="fieldKeydown($event, o.value)"
-            @change="commit(o.key, $event)"
+            @input="fieldInput($event, current, o.key, o.value)"
+            :aria-invalid="rejection(current, o.key) ? true : undefined"
+            @keydown="fieldKeydown($event, current, o.key, o.value)"
+            @change="commitField(current, o.key, $event)"
           />
           <span v-if="o.interval || o.secondInterval" class="interval-unit">
             {{ intervalSuffix(o.key, o.value) }}
           </span>
         </span>
       </div>
-      <p v-if="rejection?.key === o.key" role="alert" class="field-rejection">
-        {{ rejection.message }}，已保留原值。
+      <p v-if="rejection(current, o.key)" role="alert" class="field-rejection">
+        {{ rejection(current, o.key) }}，已保留原值。请修正或按 Esc 还原。
       </p>
       <p v-if="o.key === budgetKey && help !== o.key" class="detail">
         0 跟随可用显存。实际峰值可能超过预算。
@@ -326,7 +320,11 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         <template v-if="o.secondInterval">两种间隔分别生效，重合时只执行一次。</template>
       </p>
       <p v-if="o.key === 'training.checkpoint_at_end'" class="detail">
-        最后一步按此开关保存检查点。要从中途恢复，请同时设置步数或轮次间隔。
+        最后一步按此开关保存检查点。要从中途恢复，可设置步数、轮次或定时保存。
+      </p>
+      <p v-if="o.key === 'training.checkpoint_keep' && Number(o.value) > 0" class="detail">
+        保留最近
+        {{ o.value }} 个自动检查点。写入并核验下一份后才清理，手动保存、停止、最终状态和权重均保留。
       </p>
       <SizeNote v-if="isSize(o.key)" :node="current" :value="Number(o.value)" />
       <p v-if="isWarmup(o.key) && warmupConflict(current.params)" class="error">

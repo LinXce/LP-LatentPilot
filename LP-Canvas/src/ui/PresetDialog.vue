@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '../format'
 import { computed, ref, watch } from 'vue'
 import { Search, Blocks, BookmarkPlus, Check } from '@lucide/vue'
 import { api, notify, snapshot, specs } from '../client'
@@ -119,7 +120,7 @@ async function submit() {
     }
     emit('close')
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    error.value = errorMessage(e)
   } finally {
     busy.value = false
   }
@@ -157,7 +158,7 @@ async function submit() {
         个节点的设置和内部连线。勾选常用参数，插入时在卡片上显示。路径、续训来源和隐藏草稿不随预设保存。
       </p>
       <p v-else>只保存勾选的参数。路径、外部输入和隐藏草稿不带入其他工作流。</p>
-      <label class="preset-filter">
+      <label class="preset-filter search-field">
         <Search :size="15" />
         <input v-model="filter" aria-label="筛选预设参数" placeholder="搜索参数名或节点" />
       </label>
@@ -221,33 +222,18 @@ async function submit() {
   margin: 0 0 5px;
   font-size: 14px;
 }
-.preset-window .preset-filter,
 .preset-window .preset-name {
   display: flex;
   align-items: center;
   gap: 10px;
   white-space: nowrap;
 }
-.preset-window .preset-filter {
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--muted);
-}
-.preset-window .preset-filter:focus-within {
-  border-color: var(--a);
-}
-.preset-window .preset-filter input {
-  border: none;
-  box-shadow: none;
-  outline: none;
-  padding-inline: 0;
-}
 .preset-window input:not([type='checkbox']) {
   min-width: 0;
   flex: 1;
 }
 .preset-options {
+  border-radius: var(--radius-menu);
   border: 1px solid var(--line);
   overflow: auto;
   max-height: min(42vh, 435px);

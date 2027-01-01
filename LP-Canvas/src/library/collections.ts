@@ -1,6 +1,6 @@
 import { captionAllowed, captionDependents } from '../flow/captions.ts'
 import { label } from '../flow/labels.ts'
-import { modelKey, offline } from '../flow/graph.ts'
+import { modelKey, offline } from '../flow/catalog.ts'
 import type { Params } from '../flow/types.ts'
 import type { PresetKind } from './bindings.ts'
 import { datasetResource, newDataset } from './subsets.ts'

@@ -4,6 +4,8 @@ import { withPage } from './with-engine.mjs'
 import { writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 const rows = []
+const design = process.env.LP_DESIGN || 'classic'
+assert.ok(['classic', 'minimal'].includes(design), 'Expected LP_DESIGN=classic or minimal')
 const denseOnly = !!process.env.LP_DENSE_ONLY
 const stress = denseOnly || !!process.env.LP_STRESS
 const ratio = Number(process.env.LP_DPR || 1)
@@ -12,6 +14,7 @@ const repeats = Number(process.env.LP_REPEAT || 3)
 await withPage(
   async (page, server, chrome) => {
     const key = 'lp.canvas.workflow.v1'
+    await page.evaluate((style) => localStorage.setItem('lp.canvas.design', style), design)
     await page.waitForTimeout(600)
     const original = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), key)
     const run = {
@@ -109,6 +112,7 @@ await withPage(
             sessionStorage.setItem('fixture', localStorage.getItem(k))
           }, key)
           await page.reload()
+          await page.locator(`html[data-design="${design}"]`).waitFor()
           await page.waitForFunction(() => window.canvasReady)
           // A closed queue requests counts only. It must not start an event
           // stream merely to make this benchmark ready.
@@ -275,7 +279,7 @@ await withPage(
         }
     await writeFile(
       'local/' + (process.env.LP_LABEL || 'editor-performance') + '.json',
-      JSON.stringify({ chrome: chrome.version(), rows }, null, 2),
+      JSON.stringify({ chrome: chrome.version(), design, rows }, null, 2),
     )
   },
   { deviceScaleFactor: ratio },

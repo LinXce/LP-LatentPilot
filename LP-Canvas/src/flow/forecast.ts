@@ -1,6 +1,12 @@
 export interface Forecast {
+  previous?: import('./trainingReport').PreviousSettings
   counts: { remaining: number; weights: number; states: number; images: number; validation: number }
   space: {
+    state_slots?: number
+    timed?: boolean
+    keep?: number
+    state_bytes?: number
+    reserve_gib?: number
     weights_bytes: number
     states_bytes: number
     images_bytes: number

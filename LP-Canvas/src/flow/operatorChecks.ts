@@ -1,10 +1,15 @@
-import { before, selection } from './graph.ts'
+import { before, branchCatalog, selection } from './graph.ts'
 import { effective, type Specs } from './modules.ts'
 import type { Block, Workflow } from './types.ts'
 
 // Evaluate on the receiving task. A shared policy can be valid for one branch
 // while another uses deterministic compute or a different model.
-export function operatorIssues(w: Workflow, task: Block, specs: Specs) {
+export function operatorIssues(
+  w: Workflow,
+  task: Block,
+  specs: Specs,
+  fields = branchCatalog(w, task).fields,
+) {
   const issues: { host: Block; field: string; message: string }[] = []
   if (task.kind !== 'train') return issues
   const runtime = before(w, task.id, 'runtime')
@@ -45,7 +50,7 @@ export function operatorIssues(w: Workflow, task: Block, specs: Specs) {
   }
   if (optimizer) {
     const t = effective(w, optimizer, specs)
-    const muon = t['training.optimizer'] === 'muon'
+    const muon = (t['training.optimizer'] ?? fields['training.optimizer']?.default) === 'muon'
     const changed = t['training.muon_update'] && t['training.muon_update'] !== 'auto'
     if (!muon && (changed || t['training.muon_batch'] === false))
       issues.push({

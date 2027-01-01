@@ -181,7 +181,7 @@ async function save() {
 .entry-form .entry-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 14px;
+  gap: 0 16px;
 }
 .entry-form .entry-field textarea {
   resize: vertical;
@@ -194,7 +194,7 @@ async function save() {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 14px;
+  gap: 8px 16px;
 }
 .entry-form .directory-heading label {
   display: inline-flex;

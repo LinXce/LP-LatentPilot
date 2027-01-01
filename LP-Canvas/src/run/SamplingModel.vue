@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { errorMessage } from '../format'
 import { ref, shallowRef, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { Box, ArrowUpRight, RefreshCw, ChevronLeft, ChevronRight, Search } from '@lucide/vue'
-import { api } from '../client'
+import { api } from '../http'
 import { display } from '../flow/labels'
 import type { Item, Summary } from '../library/state'
 import ParamSelect from '../ui/ParamSelect.vue'
@@ -25,7 +26,7 @@ function request() {
   return pending.signal
 }
 function fail(reason: unknown) {
-  error.value = reason instanceof Error ? reason.message : String(reason)
+  error.value = errorMessage(reason)
   props.draft.modelIssue = error.value
 }
 async function pick(id: string, signal: AbortSignal, prior?: LocalDraft['model'], refresh = false) {
@@ -185,7 +186,9 @@ h3 {
   font-size: 14px;
   margin: 0 auto 0 0;
 }
-h3 svg,
+h3 svg {
+  color: var(--muted);
+}
 button {
   color: var(--a);
 }
@@ -195,7 +198,7 @@ button {
   font-size: 12px;
 }
 .line {
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 .first-model,
 select {

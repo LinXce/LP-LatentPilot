@@ -2,7 +2,7 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { Copy, RefreshCw, Trash2 } from '@lucide/vue'
 import { api, online, snapshot } from '../client'
-import { bytes } from '../flow/preflight'
+import { bytes, errorMessage } from '../format'
 import {
   ages,
   encodings,
@@ -68,7 +68,7 @@ async function perform(action: NonNullable<typeof busy.value>) {
   } catch (e) {
     if (id !== request) return
     preview.value = undefined
-    error.value = e instanceof Error ? e.message : String(e)
+    error.value = errorMessage(e)
   } finally {
     if (id === request) busy.value = undefined
   }
@@ -252,22 +252,25 @@ async function copy(path: string) {
   font-size: 13px;
 }
 .track {
-  background: var(--line);
-  height: 6px;
+  background: var(--raised);
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
 }
 .track i {
   display: block;
   height: 100%;
-  min-width: 1px;
+  border-radius: inherit;
   background: var(--a);
 }
 .storage .cleaning {
-  background: var(--raised);
-  padding: 12px;
-  margin: 12px 0;
+  background: var(--panel);
+  border-radius: var(--radius-menu);
+  padding: 16px;
+  margin: 16px 0;
 }
 .choices {
-  gap: 6px 15px;
+  gap: 8px 16px;
 }
 .choices + .choices {
   margin-top: 10px;

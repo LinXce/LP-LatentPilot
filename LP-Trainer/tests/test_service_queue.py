@@ -207,6 +207,20 @@ class QueueTests(unittest.TestCase):
         with self.assertRaisesRegex(Problem, "生效配置已改变"):
             self.add(changed)
 
+    def test_disk_guard_pauses_queue_even_if_last_write_fails(self):
+        first = self.add()
+        second = self.add({**self.body, "request_id": uuid.uuid4().hex})
+        actor = self.store.claim(first)
+        self.store.begin_stage(first, actor, "train")
+        warning = dict(v=1, run_id=first, event="warning", code="disk_guard", free_bytes=512)
+        stream = io.BytesIO(("[LP_EVENT] " + json.dumps(warning) + "\n").encode())
+        collect(self.store, first, actor, "train", self.store.get(first)["plan"], stream, finished=True)
+        self.store.finish(first, actor, "failed", "磁盘已满")
+        self.assertIsNone(Store(self.home).claim(second))
+        self.assertEqual(self.store.state(second), "queued")
+        self.store.pause(False)
+        self.assertIsNotNone(self.store.claim(second))
+
     def test_pause_cancel_and_stale_stop(self):
         s = self.store
         a = self.add()
@@ -514,6 +528,45 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(copy1["flow"]["target"], original["target"])
         self.assertEqual(copy1["flow"]["from_run"], key)
         self.assertEqual(self.store.snapshot(key), original)
+
+    def test_old_implicit_adamw_is_pinned_only_on_the_derived_branch(self):
+        from lp_service.compiler import compile_branch
+        from lp_service.history import derive
+
+        original = self.store.snapshot(self.add())
+        original["identity"]["engine"] = "0.4.15"
+        original["config"]["training"]["optimizer"] = "adamw"
+        self.assertEqual(original["sources"]["training.optimizer"], "default")
+        for mode in ("absent", "private", "shared", "inherited", "unknown"):
+            with self.subTest(mode=mode):
+                previous = copy.deepcopy(original)
+                flow = previous["flow"]
+                if mode == "inherited":
+                    previous["sources"].update({"training.optimizer": "old_state", "resume.state": "old_state"})
+                elif mode == "unknown":
+                    del previous["sources"]["training.optimizer"]
+                if mode in ("private", "shared"):
+                    flow["nodes"].append(dict(kind="optimizer", version=1, id="opt",
+                                              params={"training.learning_rate": 0.0002}))
+                    flow["edges"].append(dict(source="opt", out="optimizer", target="train", port="optimizer"))
+                if mode == "shared":
+                    flow["nodes"].append(dict(kind="train", version=1, id="second", params={}))
+                    flow["nodes"].append(dict(kind="schedule", version=1, id="schedule",
+                                              params={"training.schedule": "cosine"}))
+                    flow["edges"].append(dict(source="opt", out="optimizer", target="second", port="optimizer"))
+                    flow["edges"].append(dict(source="schedule", out="schedule", target="opt", port="schedule"))
+                store = Mock()
+                store.snapshot.return_value = copy.deepcopy(previous)
+                result = derive(store, self.roots, "original")["flow"]
+                compiled = compile_branch(self.roots, result, "train")
+                self.assertEqual(compiled.cfg["training"]["optimizer"], "adamw")
+                if mode in ("private", "shared"):
+                    self.assertEqual(compiled.cfg["training"]["learning_rate"], 0.0002)
+                if mode == "shared":
+                    self.assertEqual(compiled.cfg["training"]["schedule"], "cosine")
+                    shared = next(n for n in result["nodes"] if n["id"] == "opt")
+                    self.assertNotIn("training.optimizer", shared["params"])
+                    self.assertEqual(next(e["source"] for e in result["edges"] if e["target"] == "second"), "opt")
 
     def test_historical_selection_is_pinned_across_rechecks(self):
         from lp_service.compiler import compile_branch

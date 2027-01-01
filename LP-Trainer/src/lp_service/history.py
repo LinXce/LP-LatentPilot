@@ -5,7 +5,9 @@ import uuid
 from lp_trainer import __version__
 
 from .assets import source
-from .errors import require
+from .catalog import catalog
+from .errors import Problem, require
+from .graph_limits import within_graph_limits
 from .modules import MODULES
 from .resources import path_role
 
@@ -38,11 +40,75 @@ def make_start(store, roots, key, kind, asset, *, extra=None):
     return {"id": uuid.uuid4().hex, "kind": kind, "version": 1, "origin": origin, "params": params}
 
 
+def verify_origin(roots, node):
+    """Rebuild a saved start from the recorded artifact before allowing it to run."""
+    from .store import Store
+
+    key, kind, params = node["id"], node["kind"], node["params"]
+    field = "resume." + kind
+    origin = node["origin"]
+    require(isinstance(origin, dict) and isinstance(origin.get("run_id"), str),
+            "来源标记无效", node=key)
+    try:
+        pinned = make_start(
+            Store(roots.home, initialize=False),
+            roots,
+            origin["run_id"],
+            kind,
+            origin.get("asset"),
+            extra=params.get("training.extra_steps") if kind == "state" else None,
+        )
+    except ValueError as exc:
+        raise Problem(str(exc), node=key, field=field) from exc
+    # Older graphs may carry an explicit zero for an unextended checkpoint.
+    supplied = {k: v for k, v in params.items() if k != "training.extra_steps" or v != 0}
+    require(pinned["params"] == supplied and origin == pinned["origin"],
+            "原始恢复来源已改变，请重新选择", node=key, field=field)
+
+
 def _place(flow, block, x, y):
     while any(abs(x - n.get("x", 0)) < 300 and abs(y - n.get("y", 0)) < 300 for n in flow["nodes"]):
         y += 320
     block.update(x=x, y=y)
     flow["nodes"].append(block)
+
+
+def _pin_optimizer(record):
+    """Keep a historical branch's resolved default without changing shared inputs."""
+    cfg = record["config"]
+    prior = cfg["training"].get("optimizer")
+    model = cfg.get("components", {})
+    sources = record.get("sources", {})
+    # The source can be the engine, an inherited checkpoint or absent in old snapshots.
+    if not prior or sources.get("training.optimizer") not in (None, "default", sources.get("resume.state")):
+        return
+    fields = catalog(model.get("base_model", "moss_image_base"), model.get("adapter", "lora"))["fields"]
+    if fields["training.optimizer"]["default"] == prior:
+        return
+    flow, target = record["flow"], record["target"]
+    nodes = {n["id"]: n for n in flow["nodes"]}
+    edges = flow["edges"]
+    link = next((e for e in edges if e["target"] == target and e["port"] == "optimizer"), None)
+    if link:
+        parent = nodes[link["source"]]
+        if "training.optimizer" in parent["params"] or any(
+            e["target"] == parent["id"] and e["port"] == "value"
+            and "training.optimizer" in nodes[e["source"]]["params"] for e in edges
+        ):
+            return
+        if not any(e is not link and e["source"] == parent["id"] for e in edges):
+            parent["params"]["training.optimizer"] = prior
+            return
+        # An optimizer may also feed a different base model on another branch.
+        block = dict(parent, id=uuid.uuid4().hex, params=dict(parent["params"]))
+        edges.extend([dict(e, target=block["id"]) for e in edges if e["target"] == parent["id"]])
+        link["source"] = block["id"]
+    else:
+        block = dict(id=uuid.uuid4().hex, kind="optimizer", version=1, params={})
+        edges.append(dict(source=block["id"], target=target, port="optimizer", out="optimizer"))
+    block["params"]["training.optimizer"] = prior
+    anchor = nodes[target]
+    _place(flow, block, anchor.get("x", 0) - 314, anchor.get("y", 0) + 385)
 
 
 def _from_weights(flow, target):
@@ -78,6 +144,7 @@ def derive(store, roots, key, kind="copy", asset=None, *, additional=None):
     target = record["target"]
     require(flow["format"] == 1, "原工作流版本不可编辑")
     name = record["config"]["output"]["name"]
+    _pin_optimizer(record)
     replaced = kind == "weights" and record["config"].get("lora", {}).get("down_init", "kaiming") != "kaiming"
     if kind == "copy":
         note = "副本"
@@ -102,7 +169,7 @@ def derive(store, roots, key, kind="copy", asset=None, *, additional=None):
             _from_weights(flow, target)
         _place(flow, start, anchor.get("x", 0) - 314, anchor.get("y", 0) + 385)
         flow["edges"].append({"source": start["id"], "target": target, "port": "initial", "out": kind})
-    require(len(flow["nodes"]) <= 1000 and len(flow["edges"]) <= 4000, "添加起点后超出画布限制")
+    require(within_graph_limits(flow["nodes"], flow["edges"]), "创建历史草稿后超出画布限制")
     for k in ("view", "viewport"):
         flow.pop(k, None)
     flow.update(

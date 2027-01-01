@@ -2,7 +2,8 @@
 import { computed } from 'vue'
 import { online } from '../client'
 import Modal from '../ui/Modal.vue'
-import { target, control, actionPending, lost } from './state'
+import { target, actionPending, lost } from './state'
+import { control } from './monitor'
 import { currentStep, finished, statuses, type Run } from './protocol'
 const props = defineProps<{ requested: Run }>()
 const emit = defineEmits<{ close: [] }>()

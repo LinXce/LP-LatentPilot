@@ -13,6 +13,7 @@ const calibration = [
 export const placementKeys = [
   'runtime.activation_offload',
   'runtime.activation_cache_mib',
+  'runtime.adaptive_cache',
   'runtime.auto_offload',
   'runtime.offload_blocks',
   'runtime.vram_budget_gib',
@@ -30,7 +31,7 @@ const int8Keys = [
 export const operatorKeys = ['runtime.attention_backend', 'runtime.ffn_chunk_rows', ...int8Keys]
 const fast = (p: Params) =>
   p['runtime.compute_mode'] === 'fast_int8' || p['runtime.compute_mode'] === 'fast_bf16'
-export function enabled(key: string, p: Params, kind?: string) {
+export function enabled(key: string, p: Params, kind?: string, fields?: Catalog['fields']) {
   if (p['runtime.low_vram'] && placementKeys.includes(key)) return false
   if (key === 'runtime.kernel_mode') return kind === 'kernels' || fast(p)
   // A separate provider can feed several recipients with different compute modes.
@@ -43,13 +44,12 @@ export function enabled(key: string, p: Params, kind?: string) {
   }
   // Weight transfer and the optimizer live outside the precision component.
   // The compact parent may receive its compute mode via another input.
+  const optimizer = p['training.optimizer'] ?? fields?.['training.optimizer']?.default
+  const muon = optimizer === 'muon'
   if (key === 'training.muon_update')
-    return (
-      (kind === 'muon_kernel' || p['training.optimizer'] === 'muon') && p['training.muon_batch'] !== false
-    )
+    return (kind === 'muon_kernel' || muon) && p['training.muon_batch'] !== false
   if (key === 'training.muon_batch' && kind === 'muon_kernel') return true
   if (key === 'lora.mod_alpha') return Number(p['lora.mod_rank']) > 0
-  const muon = p['training.optimizer'] === 'muon'
   if (['training.beta1', 'training.beta2'].includes(key)) return !muon
   if (
     [
@@ -61,7 +61,7 @@ export function enabled(key: string, p: Params, kind?: string) {
     ].includes(key)
   )
     return muon
-  if (key === 'training.eps') return p['training.optimizer'] !== 'lion'
+  if (key === 'training.eps') return optimizer !== 'lion'
   if (svdKeys.includes(key) || calibration.includes(key)) {
     // A detached calibration can feed several LoRAs with separate initialization nodes.
     const method = p['lora.down_init']
@@ -126,6 +126,7 @@ export function updateMode(
   key: string,
   value?: Value,
   kind?: string,
+  fields?: Catalog['fields'],
 ) {
   const params = { ...values },
     inactive = { ...draft }
@@ -133,7 +134,7 @@ export function updateMode(
   else params[key] = value
   delete inactive[key]
   for (const dependent of dependents[key] ?? []) {
-    const usable = enabled(dependent, params, key === 'lora.svd_drop_loud' ? 'calibration' : kind)
+    const usable = enabled(dependent, params, key === 'lora.svd_drop_loud' ? 'calibration' : kind, fields)
     if (!usable && dependent in params) {
       inactive[dependent] = params[dependent]
       delete params[dependent]

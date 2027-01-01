@@ -1,7 +1,8 @@
 import { ref } from 'vue'
 import { api, notify, snapshot } from '../client'
 import { leaveSnapshot, readSnapshot, openPage, selected, doc, inspecting } from '../flow/editor'
-import { readWorkflow } from '../flow/graph'
+import { before, branchCatalog, node, readWorkflow } from '../flow/graph'
+import { providers } from '../flow/valueLinks'
 import type { Workflow } from '../flow/types'
 import type { Snapshot } from './protocol'
 import { panel, target } from './state'
@@ -13,6 +14,19 @@ export const requestSnapshot = (run: string, signal?: AbortSignal) =>
 export function viewGraph(run: string, info: Snapshot, keepPanel = false) {
   try {
     const w = readWorkflow(JSON.stringify(info.flow))
+    // Render the recorded value on the read-only copy when an older engine's
+    // implicit optimizer differs from today's default.
+    const optimizer = before(w, info.target, 'optimizer')
+    const prior = info.config.training?.optimizer
+    const key = 'training.optimizer'
+    if (
+      optimizer &&
+      typeof prior === 'string' &&
+      prior !== branchCatalog(w, node(w, info.target) ?? optimizer, snapshot.value).fields[key]?.default &&
+      !(key in optimizer.params) &&
+      !providers(w, optimizer).has(key)
+    )
+      optimizer.params[key] = prior
     readSnapshot(w, run)
     if (!keepPanel) panel.value = false
   } catch (e) {

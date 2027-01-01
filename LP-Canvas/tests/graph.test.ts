@@ -33,8 +33,13 @@ test('catalog and native selection cover all eight supported pairs', () => {
   for (const pair of offline.capabilities.components.compatibility) {
     const catalog = offline.catalogs[pair.base_model + '/' + pair.adapter]
     const expected = pair.base_model.startsWith('moss_image_')
-      ? { lora: 160, lokr: 149 }
-      : { lora: 154, lokr: 145 }
+      ? { lora: 164, lokr: 153 }
+      : { lora: 158, lokr: 149 }
+    for (const name of ['checkpoint_minutes', 'checkpoint_keep', 'checkpoint_reserve_gib']) {
+      const option = catalog.fields['training.' + name]
+      assert.equal(option.owner, 'checkpoint')
+      assert.equal(option.default, 0)
+    }
     assert.equal(catalog.fields['training.extra_steps'].owner, 'state')
     assert.equal(catalog.fields['training.extra_steps'].default, 0)
     assert.equal(
@@ -129,7 +134,7 @@ test('MOSS Muon uses complete epochs, no benchmark target and no private or samp
       assert.equal(fields[key].path, false, key)
     }
   const p = Object.assign({}, ...w.nodes.map((n) => n.params))
-  assert.equal(p['training.optimizer'], 'muon')
+  assert.ok(!('training.optimizer' in p), 'Use the base model default until the user selects an override')
   assert.equal(p['training.learning_rate'], 0.00005)
   assert.equal(p['training.warmup_ratio'], 0.05)
   assert.equal(p['training.schedule'], 'constant')
@@ -154,7 +159,7 @@ test('MOSS Muon uses complete epochs, no benchmark target and no private or samp
     'sample.prompts',
   ])
     assert.ok(!(key in p), key)
-  assert.equal(fields['training.optimizer'].default, 'adamw')
+  assert.equal(fields['training.optimizer'].default, 'muon')
   assert.equal(fields['training.warmup_ratio'].default, 0)
 })
 

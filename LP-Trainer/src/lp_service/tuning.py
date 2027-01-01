@@ -10,6 +10,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from lp_trainer.files import fingerprint, plain_path
+from lp_trainer.identity import measured_inputs
 from lp_trainer.tuning import FIELDS, candidates
 
 from .compiler import compile_branch
@@ -51,8 +52,8 @@ class Tuner:
         self.stopped = self.closed = False
 
     def start(self, body):
-        require(set(body) <= {"flow", "target", "fast", "four_bit", "refresh"}
-                and all(type(body.get(k, False)) is bool for k in ("fast", "four_bit", "refresh")),
+        require(set(body) <= {"flow", "target", "fast", "four_bit", "multi_bucket", "optimize", "refresh"}
+                and all(type(body.get(k, False)) is bool for k in ("fast", "four_bit", "multi_bucket", "optimize", "refresh")),
                 "测速需要工作流、目标和明确的加速选择")
         branch = _compile(self.roots, body)
         cfg = branch.cfg
@@ -67,13 +68,17 @@ class Tuner:
                     "仅 CUDA 的确定性 BF16 训练可额外对比 BF16 加速")
             require(not options["four_bit"] or any(c["id"] == "nvfp4" for c in choices),
                     "仅启用融合算子的 MOSS INT8 加速可额外对比 NVFP4 反向")
+            require(not body.get("optimize") or (cfg["runtime"]["device"] == "cuda"
+                    and cfg["runtime"]["compute_mode"] != "deterministic" and not cfg["runtime"]["low_vram"]),
+                    "自动调优需要 CUDA 加速训练并关闭显存优先")
             self.stopped = False
             self.touched = time.monotonic()
             self.config = cfg
             self.view = {"id": uuid.uuid4().hex, "phase": "starting", "target": body["target"]}
             known = [] if body.get("refresh") else [k for k, report in self.reports.items()
                                                       if time.time() - report["measured_at"] < 86400]
-            data = {"config": cfg, "known": known, **options}
+            data = {"config": cfg, "known": known, "multi_bucket": body.get("multi_bucket", False),
+                    "optimize": body.get("optimize", False), **options}
             self.thread = threading.Thread(target=self._run, args=(data,), name="speed-probe", daemon=True)
             self.thread.start()
             return dict(self.view)
@@ -104,8 +109,9 @@ class Tuner:
         return {"phase": "complete", "cached": cached, **report,
                 "original": {k: runtime[k] for k in FIELDS if k in runtime}}
 
-    def measurement(self, cfg):
-        key = measured_key(cfg)
+    def measurement(self, cfg, identity):
+        inputs = measured_inputs(*(identity.get(k) for k in ("data", "hashes", "adapter_sources", "resume")))
+        key = measured_key(cfg), inputs
         with self.lock:
             item = self.measurements.get(key)
             if item and time.time() - item[0] < 86400:
@@ -116,7 +122,7 @@ class Tuner:
             if row.get("inactive") or row.get("error") or not row.get("it_per_sec"):
                 continue
             runtime = {**config["runtime"], **row.get("changes", {})}
-            key = measured_key({**config, "runtime": runtime})
+            key = measured_key({**config, "runtime": runtime}), result["inputs"]
             self.measurements[key] = result["measured_at"], row
             self.measurements.move_to_end(key)
         while len(self.measurements) > 32:

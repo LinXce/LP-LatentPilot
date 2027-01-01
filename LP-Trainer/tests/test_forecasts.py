@@ -69,9 +69,91 @@ class ForecastTests(unittest.TestCase):
                            (str(i), str(i), i, i, "moss" if i % 2 else "other", "succeeded" if i < 39 else "running",
                             json.dumps({"metrics": {"updated": i, "update_seconds": 1}})))
                 db.execute("INSERT INTO submissions VALUES (?,?,?)", (str(i), record, ""))
-            rows, exact = history(SimpleNamespace(connection=lambda: nullcontext(db)), cfg, ident)
+            previous = {}
+            store = SimpleNamespace(connection=lambda: nullcontext(db))
+            rows, exact = history(store, cfg, ident, previous=previous)
+            self.assertEqual((previous["id"], previous["changes"]), ("37", []))
             self.assertTrue(exact)
             self.assertEqual([r["rate"] for r in rows], list(range(37, 5, -2)))
+
+    def test_previous_comparison_excludes_paths_and_prompts_and_additive_defaults(self):
+        from lp_service.previous import compare
+
+        row = dict(id="id", name="n", status="succeeded", updated=9, dataset="before")
+        before = {"runtime": {"cache_dir": "private-a"}, "training": {"max_steps": 3},
+                  "sample": {"prompts": ["private-b"]}, "lora": {"rank": 4, "groups": [{}]}}
+        after = {"runtime": {"cache_dir": "private-c", "adaptive_cache": False},
+                 "training": {"max_steps": 7}, "lora": {"rank": 4, "groups": []},
+                 "sample": {"prompts": ["private-d"]}}
+        data = compare(row, before, after, {"data": "after", "hashes": {}}, {"private-e": "h"})
+        self.assertEqual(data["changes"], [{"key": "training.max_steps", "before": 3, "after": 7}])
+        self.assertTrue(data["changed_model"] and data["changed_data"] and data["changed_groups"])
+        self.assertNotIn("private", repr(data))
+
+    def test_change_of_duration_contract(self):
+        import json
+        from pathlib import Path
+
+        from lp_service.previous import compare
+
+        reference = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())["forecasts"]["previous"]
+        previous = {"training": {"max_steps": 4, "max_epochs": 0}}
+        next_run = {"training": {"max_steps": 100, "max_epochs": 3}}
+        actual = compare({**reference, "dataset": "same"}, previous, next_run, {"data": "same", "hashes": {}}, {})
+        self.assertEqual(actual, reference)
+
+    def test_ignore_inactive_step_default_when_both_runs_use_epochs(self):
+        from lp_service.previous import compare
+
+        row = dict(id="id", name="n", status="succeeded", updated=9, dataset="same")
+        previous = {"training": {"max_steps": 100, "max_epochs": 3}}
+        for epochs in (3, 5):
+            current = {"training": {"max_steps": 50, "max_epochs": epochs}}
+            actual = compare(row, previous, current, {"data": "same", "hashes": {}}, {})
+            expected = [] if epochs == 3 else [dict(key="training.max_epochs", before=3, after=5)]
+            self.assertEqual(actual["changes"], expected)
+
+    def test_warmup_comparison_consolidates_units_but_preserves_disabling(self):
+        from lp_service.previous import compare
+
+        row = dict(id="id", name="n", status="succeeded", updated=9, dataset="same")
+
+        def diff(old_steps, old_ratio, steps, ratio):
+            previous = {"training": {"warmup_steps": old_steps, "warmup_ratio": old_ratio}}
+            current = {"training": {"warmup_steps": steps, "warmup_ratio": ratio}}
+            return compare(row, previous, current, {"data": "same", "hashes": {}}, {})["changes"]
+
+        self.assertEqual(diff(1, 0., 0, .25), [
+            dict(key="training.warmup_ratio", before_key="training.warmup_steps", before=1, after=.25)])
+        self.assertEqual(diff(0, .25, 1, 0.), [
+            dict(key="training.warmup_steps", before_key="training.warmup_ratio", before=.25, after=1)])
+        self.assertEqual(diff(0, .25, 0, 0.), [dict(key="training.warmup_ratio", before=.25, after=0.)])
+        self.assertEqual(diff(0, 0., 1, 0.), [dict(key="training.warmup_steps", before=0, after=1)])
+
+    def test_changed_units_and_training_parameters_are_visible_without_private_paths(self):
+        from lp_service.previous import compare
+
+        row = dict(id="id", name="n", status="stopped", updated=9, dataset="same")
+        before = {"training": {"max_steps": 10, "max_epochs": 0, "loss": "mse", "timestep": "moss"},
+                  "data": {"resolution": 768, "prefix": "private-prefix"},
+                  "lora": {"dropout": 0., "channel_mean": "private-mean"},
+                  "runtime": {"ram_cache_mib": 200}}
+        after = {"training": {"max_steps": 100, "max_epochs": 3, "loss": "huber", "timestep": "uniform"},
+                 "data": {"megapixels": 1.2, "prefix": "private-new"},
+                 "lora": {"dropout": .1, "channel_mean": "private-new"},
+                 "runtime": {"ram_cache_mib": 512}}
+        for left, right in ((before, after), (after, before)):
+            result = compare(row, left, right, {"data": "same", "hashes": {}}, {})
+            self.assertNotIn("private", repr(result))
+            keys = [x["key"] for x in result["changes"]]
+            self.assertEqual(len(keys), 6)
+            self.assertTrue({"lora.dropout", "training.loss", "training.timestep", "runtime.ram_cache_mib"} <= set(keys))
+            changes = [entry for entry in result["changes"] if "before_key" in entry]
+            self.assertEqual(len(changes), 2)
+            for item in changes:
+                section, param = item["before_key"].split(".")
+                self.assertEqual(item["before"], left[section][param])
+                self.assertEqual(item["after"], right[section][item["key"].split(".")[1]])
 
     def test_private_cache_counts_each_encoding_once_and_includes_masks_and_prompts(self):
         from types import SimpleNamespace
@@ -98,5 +180,10 @@ class ForecastTests(unittest.TestCase):
                              {"weights": 3, "states": 2, "images": 4})
         self.assertEqual(space["weights_bytes"], 600)
         self.assertEqual(space["states_bytes"], 3200)
+        capped = output_space({**cfg, "training": {"checkpoint_keep": 2, "checkpoint_minutes": 10}},
+                              {"trainable": 100, "optimizer_bytes": 800, "ema_bytes": 400},
+                              {"weights": 3, "states": 45, "images": 4, "remaining": 90})
+        self.assertEqual(capped["states_bytes"], 3 * 1600)
+        self.assertTrue(capped["timed"])
         self.assertEqual(space["images_bytes"], 2 * (256 + 128) * 256 * 3)
         self.assertEqual(original, cfg)

@@ -3,10 +3,12 @@
 from functools import lru_cache
 
 from lp_trainer import __version__
+from lp_trainer.components.base import Field
 from lp_trainer.components.registry import REGISTRY
 from lp_trainer.config import schema
 
 from .errors import Problem
+from .graph_limits import MAX_EDGES, MAX_NODES
 from .modules import MODULES
 
 NAMES = {
@@ -80,15 +82,24 @@ SUBSET = {
     "alpha_mask",
     "validation_only",
 }
+BASE = "components.base_model"
+MODEL_PATHS = ("model.root", "model.transformer", "model.text_encoder", "model.tokenizer",
+               "model.vae", "model.search_dirs")
+DATA_FIELDS = {"data." + name for name in SUBSET}
 SPECIAL = {"schema_version", "architecture", "variant"}
 ROOT_FIELDS = {
-    "components.base_model": "model",
+    BASE: "model",
     "components.adapter": "adapter",
     "lora.groups": "protocol",
     "resume.state": "state",
     "training.extra_steps": "state",
     "resume.weights": "weights",
 }
+
+
+def has_model_source(params):
+    """A cache folder or model family alone must never count as a local model binding."""
+    return any(params.get(key) for key in MODEL_PATHS)
 
 
 def owner(key, adapter):
@@ -108,7 +119,7 @@ def owner(key, adapter):
             return "runtime"
         if name in ("save_every", "save_every_epochs"):
             return "output"
-        if name in ("checkpoint_every", "checkpoint_every_epochs", "checkpoint_at_end"):
+        if name.startswith("checkpoint_"):
             return "checkpoint"
         return "train"
     if section not in ("model", "output", "runtime", "sample"):
@@ -246,12 +257,19 @@ def capabilities():
             "dataset_quality",
             "storage",
             "local_tuning",
+            "multi_bucket_tuning",
+            "adaptive_tuning",
             "node_presets",
             "browse_filter",
             "monitor",
         ],
-        limits={"nodes": 1000, "edges": 4000},
+        limits={"nodes": MAX_NODES, "edges": MAX_EDGES},
     )
+
+
+def field_object(meta):
+    """Convert catalog metadata back to the engine's parameter definition."""
+    return Field(**{k: v for k, v in meta.items() if k not in ("owner", "type")})
 
 
 def accepts(kind, key, field):

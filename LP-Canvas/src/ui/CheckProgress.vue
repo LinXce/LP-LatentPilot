@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { bytes, type Check } from '../flow/preflight'
+import { bytes } from '../format'
+import type { Check } from '../flow/checkReport'
 
 const props = defineProps<{ progress?: Check['progress'] }>()
 // Byte counts span all shards. Older engines only send updates between files.

@@ -5,12 +5,17 @@ import random
 from pathlib import Path
 
 from .files import UserError, fingerprint, plain_path, read_json, sha256, write_json
-from .identity import check_metadata, verify_identity, verify_resume
+from .identity import EXECUTIONS, check_metadata, verify_identity, verify_resume
 from .plan import learning_rate, training_plan
 from .state_validation import validate_payloads
 
 STATE_VERSION = 2
 SLOTS = {"muon": ("momentum_buffer",), "adamw": ("step", "exp_avg", "exp_avg_sq"), "lion": ("step", "exp_avg")}
+
+
+def inspect_only(state):
+    return (state["state_version"] != STATE_VERSION
+            or state["identity"].get("execution") not in EXECUTIONS.values())
 
 
 def payloads(kind, ema):
@@ -21,8 +26,7 @@ def payloads(kind, ema):
     return names + (("ema.safetensors",) if ema else ())
 
 
-def inspect_state(directory: Path, identity=None):
-    directory = plain_path(directory)
+def _read_state(directory, *, verify_tensors):
     if directory.name.endswith(".partial") or not directory.is_dir():
         raise UserError("完整续训需要已完成的保存点目录")
     manifest_path = plain_path(directory / "manifest.json")
@@ -43,7 +47,7 @@ def inspect_state(directory: Path, identity=None):
         expected = files[name]
         if (not isinstance(expected, dict) or not path.is_file()
                 or type(expected.get("size")) is not int or path.stat().st_size != expected["size"]
-                or sha256(path) != expected.get("sha256")):
+                or ((verify_tensors or name == "state.json") and sha256(path) != expected.get("sha256"))):
             raise UserError(f"保存点内容损坏 {name}")
     state = read_json(directory / "state.json")
     if (type(state.get("step")) is not int or state["step"] <= 0
@@ -55,7 +59,18 @@ def inspect_state(directory: Path, identity=None):
             or not isinstance(state.get("identity"), dict)):
         raise UserError("保存点身份或步数无效")
     check_metadata(state["identity"], manifest, inspect_only=True)
-    if version == 1 and identity is not None:
+    return state, names, kind
+
+
+def state_header(directory: Path):
+    """Validate metadata for listings and optimizer hints. Tensor loading still requires inspect_state."""
+    return _read_state(plain_path(directory), verify_tensors=False)[0]
+
+
+def inspect_state(directory: Path, identity=None):
+    directory = plain_path(directory)
+    state, names, kind = _read_state(directory, verify_tensors=True)
+    if state["state_version"] == 1 and identity is not None:
         raise UserError("版本 1 保存点仅支持完整性检查")
     if identity is not None:
         verify_identity(state["identity"], identity)
@@ -95,7 +110,7 @@ def _group_settings(optimizer, params, expected_lr=None):
     return groups
 
 
-def save(run, params, optimizer, generator, device, step, epoch, offset, average):
+def save(run, params, optimizer, generator, device, step, epoch, offset, average, *, purpose=None, published=None):
     import torch
 
     root = plain_path(run.directory / "checkpoints")
@@ -123,6 +138,8 @@ def save(run, params, optimizer, generator, device, step, epoch, offset, average
         if device.type == "cuda" else "cpu",
     }
 
+    if purpose:
+        state["purpose"] = purpose
     if groups := _group_settings(optimizer, params):
         state["optimizer_groups"] = groups
     _save_tensors(partial / names[1], {k: _cpu(p) for k, p in params.items()})
@@ -147,6 +164,8 @@ def save(run, params, optimizer, generator, device, step, epoch, offset, average
                 "optimizer_name": kind, "ema": average.enabled,
                 "files": files}, replace=False)
     partial.rename(directory)
+    if published:
+        published(directory, step)
     return directory
 
 

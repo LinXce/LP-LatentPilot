@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { FolderOutput, CircleCheck } from '@lucide/vue'
-import { api } from '../client'
-import { bytes } from '../flow/preflight'
+import { api } from '../http'
+import { bytes, errorMessage } from '../format'
 import type { WeightReport } from './state'
 import { formatName, weightStem } from './report'
 import Modal from '../ui/Modal.vue'
@@ -36,7 +36,7 @@ async function convert() {
       name: weightStem(name.value),
     })
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    error.value = errorMessage(e)
   } finally {
     busy.value = false
   }

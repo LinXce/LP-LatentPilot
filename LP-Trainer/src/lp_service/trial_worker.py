@@ -6,14 +6,13 @@ from pathlib import Path
 
 from lp_trainer.components.registry import REGISTRY
 from lp_trainer.files import UserError, exclusive_lock, lock_held, plain_path, read_json
-from lp_trainer.identity import snapshot_defaults
+from lp_trainer.identity import actual_hashes, snapshot_defaults
 from lp_trainer.models.inventory import LiveVerification
 from lp_trainer.models.scope import limited_to
 from lp_trainer.runtime import offline
 
-from .inspection import actual_hashes, authorized
 from .processes import locks
-from .resources import Roots
+from .resources import Roots, authorized
 
 
 def send(phase, **values):

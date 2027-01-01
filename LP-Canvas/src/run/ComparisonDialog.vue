@@ -136,7 +136,7 @@ const stats = computed(() => {
   padding: 7px 12px;
   background: var(--warn-bg);
   color: var(--warn);
-  border-left: 2px solid var(--warn);
+  border-radius: var(--radius);
 }
 .metric {
   gap: 12px;

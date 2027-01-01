@@ -50,6 +50,7 @@ const broken = ref(false)
 </template>
 <style scoped>
 .trial-thumb {
+  border-radius: var(--radius);
   position: relative;
   background: var(--panel);
   width: 100%;
@@ -86,7 +87,8 @@ const broken = ref(false)
   position: absolute;
   display: grid;
   place-items: center;
-  background: #0a1237c4;
+  border-radius: var(--radius-sm);
+  background: #000a;
   border: 0;
   width: 28px;
   height: 28px;

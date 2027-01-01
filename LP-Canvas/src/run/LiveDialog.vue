@@ -4,7 +4,8 @@ import { Camera, Pause, Play, Save, Flag, CirclePause } from '@lucide/vue'
 import Modal from '../ui/Modal.vue'
 import { api, online } from '../client'
 import { requestSnapshot } from './history'
-import { actionPending, lost, refresh, target, tab } from './state'
+import { actionPending, lost, target, tab } from './state'
+import { refresh } from './monitor'
 import { currentStep, type Run, type Snapshot } from './protocol'
 
 const props = defineProps<{ runId: string }>()
@@ -92,7 +93,7 @@ function samples() {
         <p class="warning">这会释放训练占用的显存。仅需短暂停顿时，请使用「暂停训练」。</p>
       </template>
       <template v-else>
-        <p class="feedback" role="status">
+        <p class="feedback summary-strip" role="status">
           {{ state?.message || '操作将在一次完整更新、验证或采样结束后执行。' }}
         </p>
         <div class="actions">
@@ -216,8 +217,6 @@ strong {
 }
 .feedback {
   padding: 8px 12px;
-  background: var(--raised);
-  border-left: 3px solid var(--a);
 }
 .actions {
   flex-wrap: wrap;

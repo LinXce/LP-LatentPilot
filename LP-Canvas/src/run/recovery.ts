@@ -30,6 +30,7 @@ export type Advice = {
   stage?: string
   alternatives?: RecoveryChange[]
   from_state?: boolean
+  resume_check?: { id: string | null; step?: number; skipped: number[] }
 }
 
 // Apply only to the derived branch. Do not silently overwrite a shared value,

@@ -7,6 +7,7 @@ from torch.autograd.function import once_differentiable
 from torch.utils.checkpoint import checkpoint
 
 from ...kernels.attention import sdpa
+from ...models.attention import joint_scope
 from ...models.cuda_ops import share_input
 from ...models.nvrtc import compile_kernel
 from ...models.quant import FrozenProjection, rotate_groups
@@ -175,7 +176,7 @@ def _attention(attn, q, k, v, mask):
                                  attn_mask=mask, backend=backend, parallel_config=parallel)
 
 
-def forward(block, kernels, x, time, angles, mask, *, split_rng=None):
+def forward(block, kernels, x, time, angles, mask, *, split_rng=None, defer_down=False):
     # Use each original projection, preserving LoRA/LoKr, dropout order and paging.
     mod = time.unflatten(-1, (6, -1)) + block.scale_shift_table
     if split_rng is not None:
@@ -185,7 +186,7 @@ def forward(block, kernels, x, time, angles, mask, *, split_rng=None):
                        preserve_rng_state=split_rng)
         return checkpoint(_feed, block, kernels, x, mod, use_reentrant=False,
                           preserve_rng_state=split_rng)
-    return _feed(block, kernels, _attend(block, kernels, x, mod, angles, mask), mod)
+    return _feed(block, kernels, _attend(block, kernels, x, mod, angles, mask), mod, defer_down=defer_down)
 
 
 def _attend(block, kernels, x, mod, angles, mask):
@@ -199,17 +200,20 @@ def _attend(block, kernels, x, mod, angles, mask):
     del z
     q = _Rotary.apply(q, attn.norm_q.weight, *angles, kernels["rope"])
     k = _Rotary.apply(k, attn.norm_k.weight, *angles, kernels["rope"])
-    y = _attention(attn, q, k, v, mask)
+    with joint_scope():
+        y = _attention(attn, q, k, v, mask)
     y = _Gated.apply(gate, _projected(y.flatten(2), x), 0, kernels["gate"])
     return x + mod[..., 2, :] * attn.to_out[0](y)
 
 
-def _feed(block, kernels, x, mod):
+def _feed(block, kernels, x, mod, *, defer_down=False):
     ff = block.ff
     z = _Modulated.apply(x, block.norm2.weight, mod, 3, kernels["mod"])
     with share_input(z):
         y = _Gated.apply(_projected(ff.gate(z), x), _projected(ff.up(z), x), 1, kernels["gate"])
     del z
+    if defer_down:
+        return x, mod[..., 5, :], y
     down = ff.down
     # A frozen, rotated down projection does not need the original y for
     # backward. Release it before materializing the dense BF16 weight. An

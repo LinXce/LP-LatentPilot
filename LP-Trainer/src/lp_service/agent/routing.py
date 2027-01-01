@@ -4,9 +4,9 @@ from collections import Counter, defaultdict
 
 from lp_trainer.data.size import SIZE_FIELDS, inactive_size
 
+from ..catalog import BASE, DATA_FIELDS, MODEL_PATHS
 from ..errors import require
 from ..graph import Graph
-from ..library_content import BASE, DATA_FIELDS, MODEL_PATHS
 from ..modules import MODULES
 
 _DURATION = ("training.max_steps", "training.max_epochs")
@@ -17,11 +17,7 @@ def active_node(graph, node):
     # Canvas retains a compact node's settings for when a component is
     # disconnected. Only its connected provider participates in compilation,
     # including when the provider delegates again or uses engine defaults.
-    delegated = set()
-    for edge in graph.incoming[node["id"]]:
-        part = MODULES.get(graph.index[edge["source"]]["kind"])
-        if part:
-            delegated.update(part.fields)
+    delegated = graph.delegated_fields(node["id"])
     if delegated.intersection(node["params"]):
         node = {**node, "params": {k: v for k, v in node["params"].items() if k not in delegated}}
     if node["kind"] != "train":

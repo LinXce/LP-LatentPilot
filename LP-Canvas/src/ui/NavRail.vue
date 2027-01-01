@@ -3,8 +3,23 @@ import KeyHint from './KeyHint.vue'
 import PaneDivider from './PaneDivider.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { startOpen, type WorkflowSource } from './setup'
-import { FilePlus2, FolderOpen, PanelLeftClose, PanelLeftOpen, LibraryBig, ArrowUpRight } from '@lucide/vue'
-import { navFolded, setNavFolded } from '../theme'
+import {
+  FilePlus2,
+  FolderOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
+  LibraryBig,
+  ArrowUpRight,
+  Workflow,
+  ListVideo,
+  Image,
+  Box,
+  Images,
+  Folders,
+  Settings,
+} from '@lucide/vue'
+import PixelGlyph from './PixelGlyph.vue'
+import { classic, navFolded, setNavFolded } from '../theme'
 import { manage, opened, pageBusy, resourcePage, showLibrary } from '../library/state'
 import { readonly } from '../flow/editor'
 import { panel, activeCount } from '../run/state'
@@ -40,36 +55,12 @@ function toggle() {
 }
 
 const pages = [
-  {
-    id: 'canvas',
-    name: '训练画布',
-    path: 'M2 2H10V8H2ZM14 12H22V20H14ZM10 4H17V6H10ZM16 6H18V12H16ZM5 8H7V16H14V18H5Z',
-  },
-  {
-    id: 'queue',
-    name: '训练队列',
-    path: 'M2 3H5V6H2ZM8 3H22V6H8ZM2 10H5V13H2ZM8 10H17V13H8ZM2 17H5V20H2ZM8 17H14V20H8ZM18 15H20V17H22V19H20V21H18Z',
-  },
-  {
-    id: 'sampling',
-    name: '生图采样',
-    path: 'M2 4H13V6H4V19H20V12H22V21H2ZM6 17V15H8V13H10V11H12V13H14V15H16V13H18V17ZM6 8H9V11H6ZM17 1H19V4H22V6H19V9H17V6H14V4H17Z',
-  },
-  {
-    id: 'model',
-    name: '模型管理',
-    path: 'M9 2H15V4H19V6H22V18H19V20H15V22H9V20H5V18H2V6H5V4H9ZM9 5V7H6V8H10V10H14V8H18V7H15V5ZM5 10V16H8V18H11V12H8V10ZM13 12V18H16V16H19V10H16V12Z',
-  },
-  {
-    id: 'dataset',
-    name: '数据集管理',
-    path: 'M2 3H22V19H2ZM5 6V15H7V12H9V10H12V12H14V14H16V12H19V6ZM15 7H18V10H15ZM5 20H19V22H5Z',
-  },
-  {
-    id: 'workflow',
-    name: '工作流管理',
-    path: 'M2 2H11V10H2ZM5 5V7H8V5ZM14 14H22V22H14ZM17 17V19H19V17ZM5 10H8V16H14V19H5ZM12 5H19V12H16V8H12Z',
-  },
+  { id: 'canvas', name: '训练画布', icon: Workflow },
+  { id: 'queue', name: '训练队列', icon: ListVideo },
+  { id: 'sampling', name: '生图采样', icon: Image },
+  { id: 'model', name: '模型管理', icon: Box },
+  { id: 'dataset', name: '数据集管理', icon: Images },
+  { id: 'workflow', name: '工作流管理', icon: Folders },
 ] as const
 const active = computed(() => props.tool ?? resourcePage.value ?? (panel.value ? 'queue' : 'canvas'))
 const offset = computed(() => pages.findIndex((p) => p.id === active.value))
@@ -106,7 +97,7 @@ watch(opened, () => {
       >
         <component :is="folded ? PanelLeftOpen : PanelLeftClose" :size="17" />
         <span>工作区</span>
-        <i aria-hidden="true" />
+        <i v-if="classic" aria-hidden="true" />
       </button>
       <button
         class="rail-new"
@@ -158,9 +149,8 @@ watch(opened, () => {
             :aria-current="active === page.id ? 'page' : undefined"
             @click="go(page.id)"
           >
-            <svg class="pixel" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-              <path fill-rule="evenodd" :d="page.path" />
-            </svg>
+            <PixelGlyph v-if="classic" :name="page.id" :size="20" />
+            <component v-else :is="page.icon" :size="18" aria-hidden="true" />
             <span>{{ page.name }}</span>
             <b v-if="page.id === 'queue' && activeCount">{{ activeCount }}</b>
           </button>
@@ -176,12 +166,8 @@ watch(opened, () => {
           aria-keyshortcuts="Control+, Meta+,"
           @click="preferences"
         >
-          <svg class="pixel" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-            <path
-              fill-rule="evenodd"
-              d="M9 2H15V5H19V8H22V16H19V19H15V22H9V19H5V16H2V8H5V5H9ZM8 8V16H16V8ZM10 10H14V14H10Z"
-            />
-          </svg>
+          <PixelGlyph v-if="classic" name="settings" :size="20" />
+          <Settings v-else :size="18" aria-hidden="true" />
           <span>设置</span>
           <KeyHint keys="Ctrl + ," />
         </button>

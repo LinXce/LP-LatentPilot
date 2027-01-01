@@ -4,7 +4,13 @@ import json
 import re
 import uuid
 
-from .errors import require
+from safetensors import SafetensorError
+
+from lp_trainer.checkpoint import inspect_only, inspect_state
+from lp_trainer.files import plain_path, sha256
+
+from .assets import checkpoint_records, item_path, root
+from .errors import Problem, require
 from .store import FINAL
 
 # Classify specific errors before matching a stage or an incidental path.
@@ -98,11 +104,61 @@ def _memory_options(cfg, stage):
                    label=f"将微批从 {size} 减至 {size // 2}，保留梯度累积次数。有效批量、每轮步数和训练结果可能变化。")
 
 
+def _recheck(store, row, report):
+    """Only opening recovery performs I/O. Stop at the newest intact resumable state."""
+    choices = sorted((c for c in report.get("checkpoints", []) if c.get("id")
+                      and c.get("sha256") and c["step"] < row["plan"]["total_steps"]),
+                     key=lambda c: -c["step"])
+    skipped = []
+    for item in checkpoint_records(store, row, choices):
+        if item.get("inspect_only"):
+            continue
+        try:
+            folder = item_path(root(store, row), "checkpoints", item["path"])
+            if sha256(plain_path(folder / "manifest.json")) == item["sha256"]:
+                state = inspect_state(folder)
+                if not inspect_only(state) and (state["run_id"], state["step"]) == (row["id"], item["step"]):
+                    return {"id": item["id"], "step": item["step"], "skipped": skipped}
+        except (Problem, ValueError, OSError, TypeError, KeyError, SafetensorError):
+            pass
+        skipped.append(item["step"])
+    return {"id": None, "skipped": skipped}
+
+
+def resume_changes(store, comp):
+    """Show changed settings without exposing old paths, captions or arbitrary text."""
+    groups = comp.branch.groups.get("state")
+    origin = groups[0].get("origin") if groups else None
+    if not origin:
+        return []
+    from lp_trainer.identity import OPTIONAL_DEFAULTS
+
+    prior = store.snapshot(origin["run_id"])["config"]
+    changes = []
+    for key, section in comp.cfg.items():
+        if key in ("resume", "components") or not isinstance(section, dict):
+            continue
+        previous = {**OPTIONAL_DEFAULTS.get(key, {}), **prior.get(key, {})}
+        for field, current in section.items():
+            if field not in previous or previous[field] == current:
+                continue
+            change = {"key": f"{key}.{field}"}
+            if all(type(x) in (float, int, bool) for x in (current, previous[field])):
+                change.update(before=previous[field], after=current)
+            changes.append(change)
+    return changes
+
+
 def advise(store, roots, key):
     row = store.get(key)
     require(row["status"] in FINAL, "请先等待任务结束并完成核验", status=409)
     report = row.get("result") or {}
+    guard = (report.get("metrics") or {}).get("disk_guard")
     with store.connection() as db:
+        if guard:
+            warning = db.execute(
+                """SELECT data FROM events WHERE run=? AND kind='warning'
+                   AND json_extract(data,'$.code')='disk_guard' ORDER BY seq DESC LIMIT 1""", (key,)).fetchone()
         events = db.execute(
             """SELECT kind,data FROM events WHERE run=? AND kind IN ('error','sample_error')
                ORDER BY seq DESC LIMIT 8""", (key,)).fetchall()
@@ -114,6 +170,11 @@ def advise(store, roots, key):
     for text in reasons:
         if found := diagnose(text, row["device"]):
             break
+    if guard:
+        found = {"kind": "disk", "title": "输出盘接近预留值，训练已停止",
+                 "help": "先腾出空间，或在新草稿中更换输出位置、核对「输出盘预留」。预检通过后再恢复队列。"}
+        message = json.loads(warning["data"]).get("message") if warning else None
+        text = message or "输出盘剩余空间触发了预留保护，引擎已在更新边界停止训练。"
     if not found and row["status"] == "succeeded" and (sample or (report.get("metrics") or {}).get("sample_errors")):
         found = {"kind": "sample", "title": "训练已完成，部分采样未生成",
                  "help": "先查看已核验的权重。核对采样提示词、尺寸和显存后，可用权重单独出图，无需重跑训练。"}
@@ -126,8 +187,6 @@ def advise(store, roots, key):
     stage = event.get("stage") or row.get("stage", "")
     result = {**found, "evidence": str(text)[:1200], "stage": stage}
     if found["kind"] in ("cache", "nonfinite", "vram") and row["status"] != "succeeded":
-        from .errors import Problem
-
         try:
             cfg = store.snapshot(key)["config"]
             patch = _change(found["kind"], cfg, roots)
@@ -139,4 +198,6 @@ def advise(store, roots, key):
             result["from_state"] = bool(cfg.get("resume", {}).get("state"))
         except (Problem, OSError, ValueError, KeyError):
             result["help"] += " 请核对任务快照和授权目录。"
+    if row["status"] != "succeeded" and report.get("checkpoints"):
+        result["resume_check"] = _recheck(store, row, report)
     return result

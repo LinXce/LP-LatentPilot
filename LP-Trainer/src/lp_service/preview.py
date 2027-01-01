@@ -3,7 +3,7 @@
 import base64
 from io import BytesIO
 
-from lp_trainer.data.samples import processed_image
+from lp_trainer.data.pixels import processed_image
 
 
 def thumbnails(rows, check):

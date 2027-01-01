@@ -1,0 +1,261 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef } from 'vue'
+import { ranges } from '../flow/layers'
+import { layerMatrix, type LayerReport, type LayerRange } from '../flow/trainingReport'
+
+const props = defineProps<{ plan: LayerReport }>()
+const matrix = computed(() => layerMatrix(props.plan))
+type Cell = ReturnType<typeof layerMatrix>['rows'][number]['cells'][number]
+const selected = shallowRef<Cell>()
+const highlighted = ref<number>()
+const open = ref(props.plan.ranges.length > 1)
+const colors = ['var(--a)', '#078278', '#b26209', '#8259c7', '#bc436e']
+const swatch = (id: number) => colors[(id + colors.length - 1) % colors.length]
+const fmt = (n: number) => String(+n.toPrecision(6))
+const groupName = (g: LayerRange) =>
+  !g.index ? '共享调制层' : props.plan.ranges.length > 1 ? '分组 ' + g.index : '训练层'
+const describe = (cell: Cell) => {
+  const fields = ['第 ' + cell.layer + ' 层', cell.name]
+  if (cell.group && cell.projection) {
+    fields.push(groupName(cell.group), cell.projection.trainable.toLocaleString() + ' 个参数')
+    if (cell.projection.factor) fields.push('分解因子 ' + cell.projection.factor)
+  } else fields.push('冻结')
+  return fields.join(' · ')
+}
+function pick(cell: Cell) {
+  selected.value = cell
+  highlighted.value = undefined
+}
+function toggle(group: LayerRange) {
+  highlighted.value = highlighted.value === group.index ? undefined : group.index
+  selected.value = undefined
+}
+function move(event: KeyboardEvent, cell: Cell) {
+  const dir = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[event.key]
+  if (!dir) return
+  event.preventDefault()
+  const dest = matrix.value.rows[cell.row + dir[1]]?.cells[cell.layer + dir[0]]
+  if (!dest) return
+  pick(dest)
+  ;(event.currentTarget as HTMLElement)
+    .closest('table')
+    ?.querySelector<HTMLElement>(`[data-pos="${dest.row}-${dest.layer}"]`)
+    ?.focus()
+}
+</script>
+<template>
+  <details class="layer-map" :open="open" @toggle="open = ($event.target as HTMLDetailsElement).open">
+    <summary>
+      训练范围 · {{ matrix.count }} / {{ plan.depth }} 层 · {{ plan.method === 'lokr' ? 'LoKr' : 'LoRA' }}
+      <span v-if="plan.up_lr_ratio !== 1">+ 上投影 × {{ plan.up_lr_ratio }}</span>
+    </summary>
+    <div v-if="open" class="map-body">
+      <div class="matrix-wrap">
+        <table aria-label="训练层与投影">
+          <thead>
+            <tr>
+              <th scope="col">投影 / 层</th>
+              <th v-for="(_, i) in plan.depth" :key="i" scope="col">
+                <span :class="{ hidden: i % 5 !== 0 && plan.depth > 16 }">{{ i }}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in matrix.rows" :key="row.name">
+              <th scope="row">{{ row.name }}</th>
+              <td v-for="c in row.cells" :key="c.layer">
+                <button
+                  type="button"
+                  :data-pos="c.row + '-' + c.layer"
+                  :aria-label="describe(c)"
+                  :title="describe(c)"
+                  :tabindex="(selected ? selected === c : c.layer === 0 && c.row === 0) ? 0 : -1"
+                  :aria-pressed="selected === c"
+                  :class="{ dim: highlighted != null && highlighted !== c.group?.index }"
+                  :style="{ '--tone': c.group ? swatch(c.group.index) : 'var(--line)' }"
+                  @keydown="move($event, c)"
+                  @click="pick(c)"
+                />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="caption" aria-live="polite">
+        <template v-if="selected">{{ describe(selected) }}</template>
+        <template v-else-if="highlighted === 0">共享调制层独立于各层投影，参与全部时间步的调制。</template>
+        <template v-else-if="highlighted != null">
+          已突出分组 {{ highlighted }}，再点一次显示全部。
+        </template>
+        <template v-else>
+          彩色方格参与训练。点格子查看参数，方向键移动。
+          <template v-if="plan.ranges.length > 1">点分组可单独突出对应范围。</template>
+        </template>
+      </p>
+      <div class="ranges">
+        <button
+          v-for="g in plan.ranges"
+          type="button"
+          :key="g.index"
+          class="group-estimate"
+          :aria-pressed="highlighted === g.index"
+          :style="{ '--tone': swatch(g.index) }"
+          :class="{ hit: selected?.group?.index === g.index }"
+          @click="toggle(g)"
+        >
+          <span class="part">
+            <strong>
+              {{ groupName(g) }}
+              <template v-if="g.blocks.length">· 第 {{ ranges(g.blocks) }} 层</template>
+            </strong>
+            <span>{{ g.trainable.toLocaleString() }} 个参数</span>
+          </span>
+          <span class="part">
+            <span>
+              {{ g.rank ? 'Rank ' + g.rank + ' · Alpha ' + fmt(g.alpha) : '完整第二矩阵' }} · 缩放
+              {{ fmt(g.scale) }}
+            </span>
+            <span>基础学习率 {{ fmt(g.learning_rate) }}</span>
+          </span>
+          <span class="rates">
+            第 {{ plan.next_step }} 步 · {{ plan.up_lr_ratio !== 1 ? '下投影' : '学习率' }}
+            {{ fmt(g.next_lr) }}
+            <template v-if="plan.up_lr_ratio !== 1">
+              · 上投影 {{ fmt(g.next_lr * plan.up_lr_ratio) }}
+            </template>
+          </span>
+        </button>
+      </div>
+    </div>
+  </details>
+</template>
+<style scoped>
+.layer-map {
+  border-block: 1px solid var(--line);
+  margin: 8px 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+summary {
+  cursor: pointer;
+  padding: 8px 0;
+  font-weight: 600;
+}
+.map-body {
+  min-width: 0;
+  padding-bottom: 10px;
+}
+.matrix-wrap {
+  overflow-x: auto;
+  scroll-padding-inline-start: 100px;
+  padding: 0 1px;
+  max-width: 100%;
+}
+table {
+  border-collapse: separate;
+  border-spacing: 2px;
+  width: 100%;
+  font: 11px/1.35 var(--mono);
+  color: var(--muted);
+}
+th {
+  padding: 0;
+  min-width: 11px;
+  text-align: center;
+  font-weight: 500;
+}
+thead th:not(:first-child) {
+  position: relative;
+  height: 16px;
+}
+thead th span {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+}
+tr > th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  padding-right: 10px;
+  text-align: left;
+  white-space: nowrap;
+  width: 1%;
+}
+td {
+  padding: 0;
+  min-width: 11px;
+  max-width: 64px;
+}
+td button {
+  background: var(--tone);
+  display: block;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  height: 18px;
+  box-shadow: none;
+  min-height: 0;
+  opacity: 0.92;
+  border-radius: 1px;
+}
+td button.dim {
+  opacity: 0.17;
+}
+td button:is(:hover, :focus-visible, [aria-pressed='true']) {
+  outline: 2px solid var(--fg);
+  outline-offset: -1px;
+  opacity: 1;
+}
+.hidden {
+  visibility: hidden;
+}
+.caption {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.55;
+  margin: 6px 0 10px;
+  overflow-wrap: anywhere;
+}
+.ranges {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(265px, 100%), 1fr));
+  gap: 6px;
+  max-height: 288px;
+  overflow-y: auto;
+}
+.group-estimate {
+  padding: 7px 9px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--tone);
+  display: grid;
+  gap: 3px;
+  text-align: left;
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: normal;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  height: auto;
+  justify-content: stretch;
+}
+.group-estimate:is(.hit, :hover, [aria-pressed='true']) {
+  background: var(--raised);
+  border-color: var(--tone);
+}
+.part {
+  display: flex;
+  justify-content: space-between;
+  gap: 1px 8px;
+  flex-wrap: wrap;
+}
+.rates {
+  color: var(--a);
+}
+</style>

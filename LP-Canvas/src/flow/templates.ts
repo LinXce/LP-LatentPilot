@@ -4,10 +4,12 @@ import {
   speedTitle,
   trainingTemplate,
   smallExample,
-  type Template,
+  type Recipe,
 } from './trainingTemplates.ts'
 import { layout } from './visual.ts'
-import { blank, example, link, newBlock } from './graph.ts'
+import { blank, example, link, newBlock, offline } from './graph.ts'
+import { display } from './labels.ts'
+import type { Catalog } from './types.ts'
 
 export function compareTemplate() {
   const w = blank('LoRA 与 LoKr 对照')
@@ -254,7 +256,7 @@ export function experimentTemplate() {
 
 // Both creation surfaces share this order. Filtering by engine capability must
 // never interleave families or instantiate the unselected workflow graphs.
-const sections: { group: string; items: Template[] }[] = [
+const sections: { group: string; items: Recipe[] }[] = [
   {
     group: 'MOSS-Image',
     items: [
@@ -281,7 +283,7 @@ const sections: { group: string; items: Template[] }[] = [
       {
         title: sampleTitle,
         aliases: ['MOSS 16 GB · 1024'],
-        summary: 'AdamW · 1024 分辨率，训练 20 步，每 10 步及结束时采样出图。',
+        summary: (optimizer) => `${optimizer} · 1024 分辨率，训练 20 步，每 10 步及结束时采样出图。`,
         keywords: '图像 样图 预览',
         create: preset,
         requires: ['training_sinks', 'prompt_sizes'],
@@ -302,7 +304,8 @@ const sections: { group: string; items: Template[] }[] = [
       {
         title: speedTitle,
         aliases: ['MOSS 16 GB · INT8 测速'],
-        summary: 'AdamW · 1040 分辨率，固定 152 步，在同一数据集上比较 INT8 训练速度和占用。',
+        summary: (optimizer) =>
+          `${optimizer} · 1040 分辨率，固定 152 步，在同一数据集上比较 INT8 训练速度和占用。`,
         keywords: '速度 benchmark',
         create: () => preset('speed'),
       },
@@ -364,13 +367,33 @@ const sections: { group: string; items: Template[] }[] = [
     ],
   },
 ]
-export const templates = sections.flatMap(({ group, items }) => items.map((item) => ({ ...item, group })))
+type Catalogs = Record<string, Partial<Catalog>>
+const defaultPair = 'moss_image_base/lora'
 
-export function availableTemplates(features: string[], catalogs?: Record<string, unknown>) {
-  return templates.filter(
+// The connected service may have a different optimizer default from the offline catalog.
+function describe(catalogs: Catalogs) {
+  return sections.flatMap(({ group, items }) =>
+    items.map((item) => {
+      const pair = item.profiles?.[0] ?? defaultPair
+      const key = 'training.optimizer'
+      const summary =
+        typeof item.summary === 'string'
+          ? item.summary
+          : item.summary(
+              display(catalogs[pair]?.fields?.[key]?.default ?? offline.catalogs[pair].fields[key].default),
+            )
+      return { ...item, group, summary }
+    }),
+  )
+}
+
+export const templates = describe(offline.catalogs)
+
+export function availableTemplates(features: string[], catalogs?: Catalogs) {
+  return (catalogs ? describe(catalogs) : templates).filter(
     (t) =>
       (!t.requires ||
         (Array.isArray(t.requires) ? t.requires : [t.requires]).every((key) => features.includes(key))) &&
-      (!catalogs || (t.profiles ?? ['moss_image_base/lora']).every((id) => Object.hasOwn(catalogs, id))),
+      (!catalogs || (t.profiles ?? [defaultPair]).every((id) => Object.hasOwn(catalogs, id))),
   )
 }

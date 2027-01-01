@@ -16,7 +16,7 @@ struct Launch {
 // Only fixed messages cross the window boundary. No pointers, filenames or commands.
 enum : UINT {
     Wake = WM_APP + 1, EditorReady, EditorFailed, OpenMonitor, SampleReady = WM_APP + 7,
-    TrayEvent, MinimizeToTray, Parked, FrameCommand, CloseCounts, CloseChoice
+    TrayEvent, MinimizeToTray, Parked, FrameCommand, CloseCounts, CloseChoice, AppearanceChanged
 };
 enum : UINT_PTR { Refresh = 1, Suspend, CloseTimeout, Startup };
 enum : int { ReturnButton = 100, RefreshButton, MinButton, MaxButton, CloseButton };
@@ -35,6 +35,7 @@ struct Sample {
     bool stopped = false;
     std::vector<std::wstring> ids;
     std::wstring names, problem;
+    bool showTrainingHint = false;
     double percent = 0;
     std::wstring name, model, stage, queue, step, epoch, speed, loss, eta, percentText, time;
 };
@@ -87,7 +88,7 @@ namespace editor {
 }
 
 namespace monitor {
-    void open(HWND window, bool dark, const wchar_t* reason);
+    void open(HWND window, bool dark, bool minimal, const wchar_t* reason);
     void layout(HWND window);
     void paint(HWND window, HDC dc);
     bool button(const DRAWITEMSTRUCT& item);

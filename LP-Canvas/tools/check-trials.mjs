@@ -170,8 +170,41 @@ await withPage(async (page, server) => {
   await task.locator('[title="标记此图"]').nth(1).click()
   await button('已标记 1').waitFor()
   assert.deepEqual((await api(base + '/' + current.id)).favorites, [2])
+  const checkSelected = async (name) => {
+    const choice = button(name, task)
+    assert.equal(await choice.getAttribute('aria-pressed'), 'true')
+    const ratio = await choice.evaluate((el) => {
+      const luminance = (rgb) => {
+        const channels = rgb
+          .match(/\d+/g)
+          .slice(0, 3)
+          .map((v) => Number(v) / 255)
+        const [r, g, b] = channels.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+      }
+      const style = getComputedStyle(el)
+      const fg = luminance(style.color)
+      const bg = luminance(style.backgroundColor)
+      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
+    })
+    assert.ok(ratio >= 4.5, name + ' contrast ' + ratio)
+  }
+  // The theme can change from another window while the matrix stays open.
+  const switchTheme = async (mode) => {
+    await page.evaluate((newValue) => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'lp.canvas.theme', newValue }))
+    }, mode)
+    await page.locator('html[data-theme="' + mode + '"]').waitFor()
+  }
+  await checkSelected('提示词 1')
   await page.screenshot({ path: 'local/trial-results.png' })
+  await switchTheme('dark')
+  await checkSelected('提示词 1')
+  await page.screenshot({ path: 'local/trial-results-dark.png' })
   await button('已标记 1').click()
+  await checkSelected('已标记 1')
+  await switchTheme('light')
+  await checkSelected('已标记 1')
   assert.equal(await task.locator('article').count(), 1)
   assert.deepEqual(await indices(), [2])
   await button('复制到 ComfyUI').click()

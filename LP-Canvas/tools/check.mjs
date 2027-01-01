@@ -29,9 +29,12 @@ const checks = [
   'check-wires',
   'check-checks',
   'check-quick-run',
+  'check-input-guards',
+  'check-retry',
   'check-engine-version',
   'check-progress',
   'check-offline',
+  'check-queue-order',
   'check-queue',
   'check-monitor',
   'check-stop',
@@ -89,6 +92,8 @@ if (
   suite.includes('check-low-vram') ||
   suite.includes('check-prepare') ||
   suite.includes('check-quick-run') ||
+  suite.includes('check-input-guards') ||
+  suite.includes('check-retry') ||
   suite.includes('check-engine-version') ||
   suite.includes('check-results') ||
   suite.includes('check-monitor') ||

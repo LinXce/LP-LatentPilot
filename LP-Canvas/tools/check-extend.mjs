@@ -30,6 +30,8 @@ await withPage(async (page, server) => {
     await button('创建追加训练草稿').click()
     await page.locator('.branch-info').filter({ hasText: '来源' }).waitFor()
     await button('预检').click()
+    await page.locator('.resume-changes').waitFor()
+    assert.match(await page.locator('.resume-changes').textContent(), /追加/)
     await button('排队运行').click()
     const s = await terminal(r.id)
     assert.equal(s.start_step, r.plan.total_steps)

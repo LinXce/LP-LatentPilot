@@ -12,7 +12,7 @@ MEASURE = 5
 MIN_GAIN = 0.03
 FIELDS = (
     "auto_offload", "activation_cache_mib", "activation_offload", "weight_prefetch",
-    "prefetch_batches", "attention_backend", "compute_mode", "nvfp4_backward",
+    "prefetch_batches", "attention_backend", "compute_mode", "nvfp4_backward", "ffn_gate_cache",
 )
 
 
@@ -61,44 +61,123 @@ def candidates(cfg, *, fast=False, four_bit=False):
     return options
 
 
-def workload(checked, cfg):
-    """Choose a heavy training bucket, excluding holdouts and respecting dynamic batch limits."""
+def refinement(cfg, results, budget_gib):
+    """A bounded second pass based on actual first-pass execution, never a precision search."""
+    runtime = cfg["runtime"]
+    if (runtime["device"] != "cuda" or runtime["compute_mode"] == "deterministic"
+            or runtime["low_vram"] or not results):
+        return []
+    baseline = results[0]
+    extra = []
+
+    def add(name, **patch):
+        changes = {k: v for k, v in patch.items() if runtime.get(k) != v}
+        if (not changes or not changes.keys() <= set(FIELDS) or len(extra) >= 3
+                or any(c["changes"] == changes for c in (*results, *extra))):
+            return
+        try:
+            validate_requests({**cfg, "runtime": {**runtime, **changes}})
+        except UserError:
+            return
+        extra.append({"id": name, "changes": changes})
+
+    # Compare a midpoint between the actual retained amount and zero. Stay
+    # below a manually specified cap and avoid a no-op on very small plans.
+    mib = baseline.get("activation_mib", 0)
+    if mib >= 128 and runtime.get("activation_cache_mib", -1) != 0 and not runtime["activation_offload"]:
+        midpoint = int(mib // 128) * 64
+        limit = runtime.get("activation_cache_mib", -1)
+        if limit < 0 or midpoint < limit:
+            add("midpoint", activation_cache_mib=midpoint)
+    if baseline.get("gates") and allows(cfg, "ffn_gate"):
+        add("gates", ffn_gate_cache=False)
+    if not baseline.get("prefetch") and runtime.get("weight_prefetch") != "overlap":
+        add("prefetch_on", weight_prefetch="overlap")
+    # Only combine measured changes that individually improved rate or
+    # reduced a memory overrun. Measure the combination before recommending.
+    choices = []
+    for row in results[1:]:
+        if (not row.get("it_per_sec") or row.get("error") or row.get("inactive")
+                or row["changes"].keys() & {"compute_mode", "nvfp4_backward"}):
+            continue
+        if (row["it_per_sec"] > baseline.get("it_per_sec", 0)
+                or (budget_gib and baseline.get("peak_reserved_mib", 0) > budget_gib * 1024
+                    and row.get("peak_reserved_mib", float("inf")) < baseline["peak_reserved_mib"])):
+            choices.append(row)
+    if len(choices) >= 2:
+        first, second = sorted(choices, key=lambda s: -s["it_per_sec"])[:2]
+        add("combined", **(first["changes"] | second["changes"]))
+    return extra
+
+
+def workload(checked, cfg, *, multi_bucket=False):
+    """Choose real training batches. Frequency uses uncapped repeats, even for large sets."""
     args = cfg["training"]
-    # Bound repeats before constructing indices. No bucket needs more than
-    # one full microbatch of any original image to choose a representative set.
-    rows = [{**s, "repeats": min(s["repeats"], args["batch_size"])} for s in checked.samples
-            if not s.get("validation")]
-    groups = [g for g in buckets(args, rows, expand=True) if g.kept]
+    rows = [s for s in checked.samples if not s.get("validation")]
+    # Bound the index buffer independently of the user's repeat count.
+    capped = ({**s, "repeats": min(s["repeats"], args["batch_size"])} for s in rows)
+    groups = []
+    for actual, group in zip(buckets(args, rows), buckets(args, capped, expand=True), strict=True):
+        if actual.kept:
+            group.count, group.dropped = actual.count, actual.dropped
+            groups.append(group)
     if not groups:
         raise UserError("没有可用于测速的训练图片")
 
     def length(i):
-        s = rows[i]
-        return s.get("text_tokens", len(s["prompt"]))
+        return rows[i].get("text_tokens", len(rows[i]["prompt"]))
 
     def cost(group):
         w, h = rows[group.indices[0]]["bucket"]
         return (min(group.kept, group.size) * (group.longest or w * h), max(map(length, group.indices)))
 
-    group = max(groups, key=cost)
-    size = min(group.kept, group.size)
-    indices = sorted(group.indices, key=length, reverse=True)[:size]
-    # Keep the real update size when possible. Very deep accumulation is
-    # bounded for an interactive probe and disclosed in the result.
+    def frequency(group):
+        return (group.kept + group.size - 1) // group.size
+
+    heaviest = max(groups, key=cost)
+    chosen = [heaviest]
+    if multi_bucket:
+        # Favor coverage but include a different resolution before repeating a token band.
+        rest = sorted((g for g in groups if g is not heaviest), key=frequency, reverse=True)
+        if rest:
+            chosen.append(rest.pop(0))
+        if rest:
+            sizes = {tuple(rows[g.indices[0]]["bucket"]) for g in chosen}
+            chosen.append(next((g for g in rest if tuple(rows[g.indices[0]]["bucket"]) not in sizes), rest[0]))
     accumulation = min(args["gradient_accumulation_steps"], checked.plan.batches, 8)
-    samples = [{**rows[i], "repeats": accumulation} for i in indices]
-    return samples, {"bucket": samples[0]["bucket"], "batch": size, "accumulation": accumulation,
+    samples, segments = [], []
+    for group in chosen:
+        size = min(group.kept, group.size)
+        indices = sorted(group.indices, key=length, reverse=True)[:size]
+        samples.extend({**rows[i], "repeats": accumulation} for i in indices)
+        segments.append({"bucket": rows[indices[0]]["bucket"], "batch": size,
+                         "batches": frequency(group), "tokens": group.longest,
+                         "text_tokens": rows[indices[0]].get("text_tokens")})
+    return samples, {"bucket": segments[0]["bucket"], "batch": segments[0]["batch"],
+                     "accumulation": accumulation, "multi_bucket": multi_bucket, "segments": segments,
+                     "covered_batches": sum(g["batches"] for g in segments), "total_batches": checked.plan.batches,
                      "requested_accumulation": args["gradient_accumulation_steps"],
                      "warmup": WARMUP, "measured": MEASURE}
+
+
+def probe_batches(work):
+    """Homogeneous consecutive windows, using the sample order from build_manifest."""
+    start = 0
+    for segment in work["segments"]:
+        stop = start + segment["batch"]
+        batch = list(range(start, stop))
+        yield from [batch] * (work["accumulation"] * (WARMUP + MEASURE))
+        start = stop
 
 
 def probe_config(cfg, work):
     """Private configuration for timing updates, never a valid submission snapshot."""
     trial = deepcopy(cfg)
     trial["runtime"].update(cache_dir="", vae_batch_size=1, text_encoder_batch_size=1, kernel_profile=False)
-    trial["training"].update(max_epochs=0, max_steps=WARMUP + MEASURE, gradient_every=0,
-                             warmup_steps=0, warmup_ratio=0., hold_steps=0, schedule="constant",
-                             batch_size=work["batch"], gradient_accumulation_steps=work["accumulation"])
+    trial["training"].update(max_epochs=0, max_steps=(WARMUP + MEASURE) * len(work["segments"]),
+                             extra_steps=0, gradient_every=0, warmup_steps=0, warmup_ratio=0.,
+                             hold_steps=0, schedule="constant", drop_last=False,
+                             gradient_accumulation_steps=work["accumulation"])
     trial["sample"].update(prompts=[], at_start=False, at_end=False)
     return trial
 
@@ -106,6 +185,11 @@ def probe_config(cfg, work):
 def dispatch_issue(choice, stats, current):
     """Do not recommend a requested kernel if the worker used a fallback."""
     patch = choice["changes"]
+    if patch.get("weight_prefetch") == "overlap" and not stats.get("prefetch"):
+        return "本机当前放置方案无法启用权重预取"
+    if (choice.get("id") == "midpoint" and current and
+            stats.get("activation_mib") == current.get("activation_mib")):
+        return "调整缓存上限后，实际保留的激活量没有变化"
     if patch.get("nvfp4_backward") and not stats.get("nvfp4_calls"):
         return "当前尺寸未调用 NVFP4，已沿用原算子"
     if (backend := patch.get("attention_backend")) and backend != "auto":

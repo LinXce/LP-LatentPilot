@@ -75,7 +75,7 @@ export function reviewBranch(
         sink.issues.push(issue)
     }
   }
-  for (const { host, ...issue } of operatorIssues(w, task, specs)) {
+  for (const { host, ...issue } of operatorIssues(w, task, specs, fieldsFor(task))) {
     const dest = fieldOwner(w, host, issue.field, specs)
     entries.get(dest.id)?.issues.push(issue)
   }

@@ -2,6 +2,7 @@
 import { computed, ref, watchPostEffect } from 'vue'
 import type { Block } from '../flow/types'
 import { bounds, color, width, height } from '../flow/visual'
+import { classic } from '../theme'
 import { view } from '../flow/editor'
 const props = defineProps<{ items: Block[]; picked: Set<string>; size: { w: number; h: number } }>()
 const layer = ref<HTMLCanvasElement>()
@@ -16,12 +17,13 @@ const mapping = computed(() => {
 const rect = computed(() => {
   const { x, y, s } = mapping.value
   const ratio = s / view.value.zoom
-  return {
-    left: x - view.value.x * ratio + 'px',
-    top: y - view.value.y * ratio + 'px',
-    width: props.size.w * ratio + 'px',
-    height: props.size.h * ratio + 'px',
-  }
+  const left = Math.max(0, x - view.value.x * ratio)
+  const top = Math.max(0, y - view.value.y * ratio)
+  const right = Math.max(0, widthPx - x + (view.value.x - props.size.w) * ratio)
+  const bottom = Math.max(0, heightPx - y + (view.value.y - props.size.h) * ratio)
+  // A fully visible workflow needs no frame. Hide it if panned completely out of view as well.
+  if (!(left || top || right || bottom) || left + right >= widthPx || top + bottom >= heightPx) return
+  return { left: left + 'px', top: top + 'px', right: right + 'px', bottom: bottom + 'px' }
 })
 // Geometry and selection are independent of pan/zoom. Move only the viewport marker.
 watchPostEffect(() => {
@@ -30,10 +32,27 @@ watchPostEffect(() => {
   const { x, y, s } = mapping.value
   ctx.setTransform(scale, 0, 0, scale, 0, 0)
   ctx.clearRect(0, 0, widthPx, heightPx)
-  for (const n of props.items) {
+  const { items, picked } = props
+  const square = classic.value
+  let previousAlpha = 0
+  for (const n of items) {
     ctx.fillStyle = color(n.kind)
-    ctx.globalAlpha = props.picked.has(n.id) ? 0.94 : 0.42
-    ctx.fillRect(x + n.x * s, y + n.y * s, Math.max(0.9, width(n) * s), Math.max(0.9, height(n) * s))
+    const alpha = picked.has(n.id) ? 0.94 : 0.42
+    if (alpha !== previousAlpha) {
+      ctx.globalAlpha = alpha
+      previousAlpha = alpha
+    }
+    const left = x + n.x * s,
+      top = y + n.y * s
+    const w = Math.max(0.9, width(n) * s),
+      h = Math.max(0.9, height(n) * s)
+    // At this size the two corner radii would consume the entire mark.
+    if (square || Math.min(w, h) <= 4) ctx.fillRect(left, top, w, h)
+    else {
+      ctx.beginPath()
+      ctx.roundRect(left, top, w, h, 2)
+      ctx.fill()
+    }
   }
 })
 function recenter(e: PointerEvent) {
@@ -61,14 +80,16 @@ function recenter(e: PointerEvent) {
       @pointerdown.stop="recenter"
       @pointermove.stop="recenter"
     />
-    <div :style="rect" />
+    <div v-if="rect" :style="rect" />
   </div>
 </template>
 <style scoped>
 .mini {
-  overflow: hidden;
+  box-sizing: content-box;
+  overflow: clip;
 }
 .mini canvas {
+  display: block;
   width: 100%;
   height: 100%;
   touch-action: none;
@@ -76,6 +97,7 @@ function recenter(e: PointerEvent) {
 .mini > div {
   pointer-events: none;
   position: absolute;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--a);
   background: var(--tint-bg);
 }

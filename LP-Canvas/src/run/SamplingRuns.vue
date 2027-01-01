@@ -149,7 +149,7 @@ onMounted(() => load())
   flex-direction: column;
   width: min(100%, 1040px);
   margin-inline: auto;
-  padding: clamp(12px, 3cqi, 32px);
+  padding: var(--gutter-page);
   min-height: 0;
   overflow: auto;
 }
@@ -157,7 +157,7 @@ onMounted(() => load())
   flex: none;
   width: 100%;
   max-height: min(310px, 42%);
-  padding: 10px clamp(10px, 2.3cqi, 28px);
+  padding: 16px var(--gutter-page);
   background: var(--panel);
   border-bottom: 1px solid var(--line);
   gap: 8px;
@@ -206,6 +206,7 @@ onMounted(() => load())
   color: var(--a);
 }
 .trial-runs {
+  border-radius: var(--radius-menu);
   flex: 0 1 auto;
   min-height: 0;
   overflow: auto;
@@ -214,7 +215,8 @@ onMounted(() => load())
 }
 .trial-runs button {
   color: var(--fg);
-  padding: 12px 14px;
+  padding: 12px 16px;
+  border-radius: 0;
   width: 100%;
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto auto 16px;
@@ -227,9 +229,11 @@ onMounted(() => load())
 .trial-runs button:focus-visible {
   outline-offset: -2px;
 }
-.trial-runs svg,
+.trial-runs svg {
+  color: var(--muted);
+}
 .run-state {
-  color: var(--a);
+  color: var(--success);
 }
 .trial-runs button:is(:hover, :focus-visible) {
   background: var(--raised);

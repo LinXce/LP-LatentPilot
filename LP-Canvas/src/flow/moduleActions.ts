@@ -1,5 +1,5 @@
 import { doc, edit, focus, readonly, select, jump } from './editor'
-import { notify, specs } from '../client'
+import { notify, snapshot, specs } from '../client'
 import type { Block } from './types'
 import { expandParts, mergeParts, exposeKernels } from './modules'
 import { layout } from './visual'
@@ -14,7 +14,11 @@ export function toggleParts(host: Block, merge: boolean, only?: string) {
         ? exposeKernels(w, host, specs.value)
         : undefined
     if (direct?.nodes === w.nodes) return jump(direct.selected)
-    const change = direct ?? (merge ? mergeParts : expandParts)(w, host, specs.value, only)
+    const change =
+      direct ??
+      (merge
+        ? mergeParts(w, host, specs.value, only, snapshot.value)
+        : expandParts(w, host, specs.value, only))
     // Reflow only a stock or explicitly auto-arranged single task. Freehand
     // layouts, multi-branch graphs and user-created groups stay in place.
     if (w.nodes.filter((n) => n.kind === 'train').length === 1 && !w.nodes.some((n) => n.group)) {

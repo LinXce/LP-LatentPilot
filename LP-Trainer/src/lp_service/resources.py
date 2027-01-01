@@ -19,6 +19,15 @@ LABELS = dict(zip(ROLES, ("模型", "数据集", "训练输出", "缓存", "配�
 INITIAL_INPUTS = ("lora.channel_stats", "lora.channel_mean")
 
 
+def authorized(roots):
+    """Only available model and cache grants can supply base model files."""
+    return [
+        Path(entry["path"])
+        for entry in roots.describe()
+        if entry["available"] and entry["role"] in ("models", "cache")
+    ]
+
+
 def required_at_binding(key):
     # New-run checks belong to the engine after it resolves the start mode.
     # All paths must still lie inside a matching authorized root.

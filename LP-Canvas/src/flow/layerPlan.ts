@@ -1,7 +1,7 @@
 import { branchIndex, users } from './branches.ts'
 import { effective } from './modules.ts'
 import { estimateLoRA, modelProfile } from './layers.ts'
-import { offline } from './graph.ts'
+import { branchCatalog, offline } from './graph.ts'
 import type { Block, Params, Workflow, Snapshot } from './types.ts'
 
 type Plan = { count: number; parameters: number; conflict?: string }
@@ -73,7 +73,7 @@ export function layerPlan(w: Workflow, host: Block, snapshot: Snapshot = offline
   return plan
 }
 
-export function stateSize(w: Workflow, host: Block, parameters: number) {
+export function stateSize(w: Workflow, host: Block, parameters: number, snapshot: Snapshot = offline) {
   const { incoming, byId } = branchIndex(w)
   const targets = users(w, host.id)
   if (!targets.length) return
@@ -81,7 +81,9 @@ export function stateSize(w: Workflow, host: Block, parameters: number) {
   for (const train of targets) {
     const edge = incoming.get(train.id)?.find((e) => e.port === 'optimizer')
     const optimizer = edge && byId.get(edge.source)
-    const kind = (optimizer && effective(w, optimizer)['training.optimizer']) ?? 'adamw'
+    const kind =
+      (optimizer && effective(w, optimizer)['training.optimizer']) ??
+      branchCatalog(w, train, snapshot).fields['training.optimizer']?.default
     if (!['adamw', 'lion', 'muon'].includes(String(kind))) return
     const options = effective(w, train)
     const withEMA =

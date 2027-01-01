@@ -7,7 +7,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from ..components.adapters.base import uses_dropout
-from ..components.adapters.lokr import effective_alpha, factor_shapes
+from ..components.adapters.lokr_layout import effective_alpha, factor_shapes
 from ..kernels import lokr
 from ..kernels.registry import allows
 from .branch import compute_dtype, mask_residual

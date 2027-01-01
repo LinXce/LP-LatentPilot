@@ -1,3 +1,4 @@
+import { errorMessage } from '../format'
 import { computed, shallowRef, ref, watch, onScopeDispose, type Ref } from 'vue'
 import { api, online, snapshot, updateRoots, toast } from '../client'
 import type { Params, Workflow } from '../flow/types'
@@ -90,7 +91,7 @@ export const dateLabel = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit',
   minute: '2-digit',
 })
-export const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
+export { errorMessage as message }
 export async function fetchItem(id: string, signal?: AbortSignal) {
   return api<Item>('/library/' + id, undefined, true, signal)
 }
@@ -165,7 +166,7 @@ export function useRecords(kind: Ref<Kind>, preview = true) {
         })
       }
     } catch (e) {
-      if (request === sequence) error.value = message(e)
+      if (request === sequence) error.value = errorMessage(e)
     } finally {
       if (request === sequence) loading.value = false
     }
@@ -217,7 +218,7 @@ export function useRecords(kind: Ref<Kind>, preview = true) {
       else loading.value = false
     } catch (e) {
       if (request === sequence) {
-        error.value = message(e)
+        error.value = errorMessage(e)
         list.value = []
         total.value = offset.value = 0
         loading.value = false

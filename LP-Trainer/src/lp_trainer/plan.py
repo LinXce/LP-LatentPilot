@@ -37,13 +37,15 @@ class Bucket:
     count: int = 0
     longest: int = 0
     dropped: int = 0
+    resolution: tuple[int, int] | None = None
+    sources: Counter | None = None
 
     @property
     def kept(self):
         return self.count - self.dropped
 
 
-def buckets(args, samples, *, expand=False):
+def buckets(args, samples, *, expand=False, track=False):
     """Identical partitions for preflight, memory estimates, shuffle and restore.
 
     A sample's capacity is computed before shuffling. Equal capacities remain
@@ -75,6 +77,11 @@ def buckets(args, samples, *, expand=False):
         group = groups.get(key)
         if group is None:
             group = groups[key] = Bucket(size, array("I") if expand else None)
+            if track:
+                group.resolution = tuple(sample["bucket"])
+                group.sources = Counter()
+        if track:
+            group.sources[sample["directory"]] += sample["repeats"]
         group.count += sample["repeats"]
         group.longest = max(group.longest, tokens)
         if expand:

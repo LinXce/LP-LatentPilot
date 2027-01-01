@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '../format'
 import { computed, ref, watch, onScopeDispose } from 'vue'
 import { FolderOpen, FolderSync, Undo2 } from '@lucide/vue'
 import { api, online, snapshot } from '../client'
@@ -53,7 +54,7 @@ async function perform(action: NonNullable<typeof busy.value>) {
   } catch (e) {
     if (attempt !== serial) return
     next.value = undefined
-    error.value = e instanceof Error ? e.message : String(e)
+    error.value = errorMessage(e)
   } finally {
     if (attempt === serial) busy.value = undefined
   }
@@ -138,8 +139,8 @@ watch(
 
 <style scoped>
 .workflow-storage {
-  padding-bottom: 15px;
-  margin-bottom: 15px;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
   border-bottom: 1px solid var(--line);
   font-size: 13px;
 }
@@ -147,7 +148,7 @@ header,
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: 8px 12px;
   align-items: center;
 }
 header strong {
@@ -163,11 +164,12 @@ p {
   line-height: 1.55;
   overflow-wrap: anywhere;
   user-select: text;
-  margin: 7px 0 10px;
+  margin: 8px 0;
 }
 .path {
-  background: var(--raised);
-  padding: 7px 10px;
+  background: var(--panel);
+  border-radius: var(--radius);
+  padding: 8px 12px;
   border: 1px solid var(--line);
 }
 .path.target {

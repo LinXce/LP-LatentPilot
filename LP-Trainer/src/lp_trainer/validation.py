@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from .checkpoint import STATE_VERSION, inspect_state
+from .checkpoint import inspect_only, inspect_state
 from .components import registry
 from .components.selection import Selection
 from .data.samples import build_manifest, measure_captions, scan, tag_digest
@@ -67,7 +67,7 @@ def check_resume_source(cfg, expected):
 
 
 def preflight(cfg, *, acquire=False, emit=None, check=None, resume_sha256=None,
-              verify_files=False, model_plan=None, token_report=False) -> Preflight:
+              verify_files=False, model_plan=None, token_report=False, layer_report=False) -> Preflight:
     """Use identical inputs and selection for a dry check and actual preparation."""
     selection = registry.REGISTRY.resolve(cfg)
     selection.validate_choices(cfg)
@@ -104,6 +104,11 @@ def preflight(cfg, *, acquire=False, emit=None, check=None, resume_sha256=None,
     if adapter_sources:
         selection.adapter.check_initialization(cfg[selection.adapter.id], targets)
     estimates = selection.estimate(cfg, parts, samples, targets, tokens=(token_stats or {}).get("longest"))
+    if layer_report:
+        from .components.layer_report import describe_layers
+
+        if layers := describe_layers(selection, cfg, targets, plan, state["step"] if state else 0):
+            estimates["layer_map"] = layers
     manifest = build_manifest(cfg, parts, samples, scanned_tags=tags, conditions=conditions) if full else None
     if state is not None:
         verify_resume(state, execution_identity(cfg, parts, manifest), cfg, plan=plan)
@@ -123,8 +128,9 @@ def _validate_resume(cfg, plan):
     source = cfg["resume"]
     if source["state"]:
         state = inspect_state(Path(source["state"]))
-        if state["state_version"] != STATE_VERSION or state["identity"].get("execution") == "deterministic-v1":
-            raise UserError("旧保存点请使用原引擎恢复，或用 resume.weights 从导出的权重新建任务")
+        if inspect_only(state):
+            raise UserError("旧保存点格式或计算模式版本（execution）不兼容。请用原引擎恢复，"
+                            "或用 resume.weights 从导出的权重新建任务")
         verify_resume(state, training_identity(cfg), cfg)
         if plan is not None:
             _validate_position(cfg["training"], state, plan)

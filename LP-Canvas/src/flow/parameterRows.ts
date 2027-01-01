@@ -99,7 +99,8 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
     spec = specs.value[n.kind]
   if (!spec || spec.version !== n.version) return []
   const values = effective(w, n, specs.value)
-  const interval = intervalState(n, fieldsFor(n), bound)
+  const fields = fieldsFor(n)
+  const interval = intervalState(n, fields, bound)
   const common = primaryKeys(n, values, interval)
   const prompts = n.kind === 'sample' ? promptList(values['sample.prompts']) : []
   const inheritedSize = prompts.length
@@ -133,7 +134,7 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
         modified: preset === undefined ? Object.hasOwn(n.params, key) : value !== preset,
         value,
         placeholder: inherited ? fallback(w, n, key, snapshot.value) : undefined,
-        allowed: (n.kind === 'value' || enabled(key, values, n.kind)) && available,
+        allowed: (n.kind === 'value' || enabled(key, values, n.kind, fields)) && available,
         order: n.kind === 'value' ? 0 : position < 0 ? 99 : position,
       }
     })

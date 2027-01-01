@@ -197,8 +197,24 @@ onBeforeUnmount(cancel)
   user-select: none;
   -webkit-app-region: no-drag;
   app-region: no-drag;
-  color: var(--border);
+  color: var(--thumb);
   --grip-size: clamp(0.4, calc(var(--inverse-zoom, 1) * var(--inverse-card, 1)), 2.35);
+}
+.resize-grip::before {
+  border-radius: var(--radius-xs);
+}
+.resize-grip:is(.corner, .bottom, .edge) {
+  opacity: var(--grip-opacity);
+  transition: opacity 120ms ease;
+}
+:is(.block:hover, .block:focus-within, .block.chosen) .resize-grip,
+.resize-grip:is(:hover, :focus-visible, .active) {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .resize-grip:is(.corner, .bottom, .edge) {
+    opacity: 1;
+  }
 }
 .resize-grip:is(.left, .right) {
   inset-block: 6px;
@@ -249,7 +265,7 @@ onBeforeUnmount(cancel)
 .corner::before {
   content: '';
   position: absolute;
-  inset: 0 11px 11px 0;
+  inset: -3px 14px 14px -3px;
   background: linear-gradient(
     135deg,
     transparent 42%,
@@ -270,7 +286,8 @@ span {
   pointer-events: none;
   background: var(--klein);
   color: white;
-  padding: 3px 7px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
   font: 12px var(--mono);
   white-space: nowrap;
   bottom: 20px;

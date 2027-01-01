@@ -1,13 +1,12 @@
 import { branchIndex } from './branches.ts'
 import { effective } from './modules.ts'
-import { offline, selection } from './graph.ts'
+import { branchCatalog, offline } from './graph.ts'
 import type { Block, Workflow, Snapshot } from './types.ts'
 
 export const inheritedKeys = ['lora.rank', 'lora.alpha', 'training.learning_rate']
 
 function inheritedDefault(w: Workflow, node: Block, key: string, snapshot: Snapshot) {
-  const pair = selection(w, node).join('/')
-  return (snapshot.catalogs[pair] ?? offline.catalogs[pair])?.fields[key]?.default
+  return branchCatalog(w, node, snapshot).fields[key]?.default
 }
 
 // One shared strategy can feed several adapters and training targets.

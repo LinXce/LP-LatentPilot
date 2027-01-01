@@ -1,19 +1,44 @@
 <script lang="ts">
-const glyphs: Record<string, string> = {
+const small = {
   sun: 'M7 0h2v3H7zM7 13h2v3H7zM0 7h3v2H0zM13 7h3v2h-3zM2 2h2v2H2zM12 2h2v2h-2zM2 12h2v2H2zM12 12h2v2h-2zM6 4h4v1h1v1h1v4h-1v1h-1v1H6v-1H5v-1H4V6h1V5h1zM6 6v4h4V6z',
   moon: 'M6 1h4v1H8v2H7v4h1v2h2v1h4v-1h1v2h-2v2h-3v1H6v-1H4v-1H3v-2H2V5h1V3h2V2h1z',
   grid: 'M1 1h6v6H1zM9 1h6v6H9zM1 9h6v6H1zM9 9h6v6H9z',
   sliders: 'M1 3h3V1h2v6H4V5H1zM8 3h7v2H8zM1 11h7v2H1zM10 9h2v2h3v2h-3v2h-2z',
-  trace: 'M1 3h5v5H1zM10 9h5v5h-5zM7 5h5v3h-2V7H7zM4 9h2v1h3v2H4z',
   screen: 'M1 2h14v10H9v1h3v2H4v-2h3v-1H1zM3 4v6h10V4zM5 6h2v2H5zM8 8h3v1H8z',
-  layers: 'M2 1h13v10h-3v2H9v2H0V6h2zM4 3v6h9V3zM2 8v5h5v-2H2z',
 }
+const navigation = {
+  canvas: 'M2 2H10V8H2ZM14 12H22V20H14ZM10 4H17V6H10ZM16 6H18V12H16ZM5 8H7V16H14V18H5Z',
+  queue:
+    'M2 3H5V6H2ZM8 3H22V6H8ZM2 10H5V13H2ZM8 10H17V13H8ZM2 17H5V20H2ZM8 17H14V20H8ZM18 15H20V17H22V19H20V21H18Z',
+  sampling:
+    'M2 4H13V6H4V19H20V12H22V21H2ZM6 17V15H8V13H10V11H12V13H14V15H16V13H18V17ZM6 8H9V11H6ZM17 1H19V4H22V6H19V9H17V6H14V4H17Z',
+  model:
+    'M9 2H15V4H19V6H22V18H19V20H15V22H9V20H5V18H2V6H5V4H9ZM9 5V7H6V8H10V10H14V8H18V7H15V5ZM5 10V16H8V18H11V12H8V10ZM13 12V18H16V16H19V10H16V12Z',
+  dataset: 'M2 3H22V19H2ZM5 6V15H7V12H9V10H12V12H14V14H16V12H19V6ZM15 7H18V10H15ZM5 20H19V22H5Z',
+  workflow:
+    'M2 2H11V10H2ZM5 5V7H8V5ZM14 14H22V22H14ZM17 17V19H19V17ZM5 10H8V16H14V19H5ZM12 5H19V12H16V8H12Z',
+  settings: 'M9 2H15V5H19V8H22V16H19V19H15V22H9V19H5V16H2V8H5V5H9ZM8 8V16H16V8ZM10 10H14V14H10Z',
+}
+const paths = { ...small, ...navigation }
 </script>
 <script setup lang="ts">
-defineProps<{ name: string; size?: number }>()
+defineProps<{ name: keyof typeof paths; size?: number }>()
 </script>
 <template>
-  <svg class="pixel" viewBox="0 0 16 16" :width="size ?? 16" :height="size ?? 16" aria-hidden="true">
-    <path :d="glyphs[name]" fill-rule="evenodd" />
+  <svg
+    class="pixel"
+    :viewBox="name in navigation ? '0 0 24 24' : '0 0 16 16'"
+    :width="size ?? 16"
+    :height="size ?? 16"
+    aria-hidden="true"
+  >
+    <path :d="paths[name]" fill-rule="evenodd" />
   </svg>
 </template>
+<style scoped>
+.pixel {
+  flex: none;
+  fill: currentColor;
+  shape-rendering: crispEdges;
+}
+</style>

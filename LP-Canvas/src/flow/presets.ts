@@ -96,7 +96,7 @@ export function applyPreset(
       const inactive = { ...next.inactive }
       delete inactive[key]
       next = { ...next, params: { ...next.params, [key]: value }, drafts, inactive }
-    } else next = { ...next, ...updateMode(next.params, next.inactive, key, value, n.kind) }
+    } else next = { ...next, ...updateMode(next.params, next.inactive, key, value, n.kind, fields) }
   }
   // Do not let a mode change silently park another selected setting.
   for (const [key, v] of Object.entries(params))

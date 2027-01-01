@@ -1,4 +1,12 @@
-import { computed, provide, shallowRef, type InjectionKey, type ComputedRef, type Ref } from 'vue'
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  provide,
+  shallowRef,
+  type InjectionKey,
+  type ComputedRef,
+} from 'vue'
 import { navFolded, preference } from '../theme'
 import { library, inspector, parameterMode } from '../flow/editor'
 import { paneLayout, type Pane } from './paneLayout'
@@ -18,7 +26,17 @@ const settings = {
   inspector: widthSetting('inspector'),
 }
 
-export function usePaneWidths(viewport: Ref<number>) {
+export function usePaneWidths() {
+  const viewport = shallowRef(innerWidth)
+  // Close panes only when crossing into a narrower layout. Further resizing
+  // must not undo a manual reopen, nor overwrite the user's saved widths.
+  function adapt() {
+    if (innerWidth < 1160 && viewport.value >= 1160) library.value = false
+    if (innerWidth < 900 && viewport.value >= 900) inspector.value = false
+    viewport.value = innerWidth
+  }
+  onMounted(() => window.addEventListener('resize', adapt))
+  onBeforeUnmount(() => window.removeEventListener('resize', adapt))
   const drag = shallowRef<{ pane: Pane; width: number }>()
   const width = (pane: Pane) => (drag.value?.pane === pane ? drag.value.width : settings[pane][0].value)
   const layout = computed(() =>

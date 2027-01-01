@@ -5,7 +5,7 @@ const query = defineModel<string>({ required: true })
 </script>
 <template>
   <div v-if="total > 6 || query" class="group-filter">
-    <label>
+    <label class="search-field">
       <Search :size="15" />
       <input
         v-model="query"
@@ -24,29 +24,8 @@ const query = defineModel<string>({ required: true })
 .group-filter {
   min-width: 0;
 }
-.group-filter label {
-  display: flex;
-  gap: 5px;
-  align-items: center;
-  background: var(--deep);
-  color: var(--muted);
-  padding-inline: 8px;
-  border: 1px solid var(--line);
-}
-.group-filter label:focus-within {
-  border-color: var(--a);
-  box-shadow: inset 2px 0 var(--a);
-}
-.group-filter label input[type='search'] {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  padding: 6px 2px;
-  box-shadow: none;
-  border: 0;
-}
 .group-filter small {
-  font: 12px var(--mono);
+  font-size: 12px;
   white-space: nowrap;
 }
 .group-filter p {

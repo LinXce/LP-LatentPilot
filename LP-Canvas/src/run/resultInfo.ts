@@ -43,6 +43,12 @@ export function runNotice(run: Task, report: Report | undefined, paused: boolean
   if (!report) return '正在读取本次训练结果…'
   if (report.issues?.length) return report.issues[0]
   const { weight, resume } = resultFiles(report, run.plan.total_steps)
+  if (status === 'stopped' && report.metrics?.disk_guard)
+    return (
+      '输出盘接近预留值，训练已停止。' +
+      (paused ? '队列已暂停，请先腾出空间。' : '') +
+      (resume ? '可从第 ' + resume.step + ' 步的完整检查点续训。' : '请先检查输出盘空间。')
+    )
   if (status === 'stopped')
     return resume
       ? '已停止。可从第 ' + resume.step + ' 步的完整保存点续训。'

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { FolderOpen, History, Search, Workflow } from '@lucide/vue'
-import { notify } from '../client'
+import { notify } from '../notifications'
 import { openPage } from '../flow/editor'
 import { searchKey } from '../flow/nodeSearch'
 import { getRecent, recent } from '../flow/storage'
@@ -69,7 +69,7 @@ async function open(index: number, e?: KeyboardEvent) {
     <div role="tabpanel" id="workflow-panel" :aria-labelledby="'workflow-' + source">
       <LocalWorkflows v-if="source === 'local'" quick @opened="emit('opened')" />
       <template v-else>
-        <label class="workflow-search">
+        <label class="workflow-search search-field">
           <Search :size="14" />
           <input
             type="search"
@@ -111,7 +111,7 @@ async function open(index: number, e?: KeyboardEvent) {
 <style scoped>
 .workflow-picker {
   min-width: 0;
-  padding: 7px 12px 12px;
+  padding: 8px 16px 16px;
 }
 .workflow-picker :deep(.menu-tabs button) {
   flex: 1;
@@ -128,23 +128,7 @@ async function open(index: number, e?: KeyboardEvent) {
   }
 }
 .workflow-search {
-  display: flex;
-  align-items: center;
-  margin: 12px 3px 6px;
-  padding-left: 8px;
-  border: 1px solid var(--line);
-  background: var(--deep);
-  color: var(--muted);
-}
-.workflow-search:focus-within {
-  border-color: var(--a);
-  box-shadow: inset 2px 0 var(--a);
-}
-.workflow-search input {
-  border: 0;
-  box-shadow: none;
-  width: 100%;
-  padding-block: 6px;
+  margin: 16px 0 8px;
 }
 .workflow-list {
   max-height: min(432px, 100dvh - 194px);

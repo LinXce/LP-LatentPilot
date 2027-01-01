@@ -139,15 +139,28 @@ await withPage(async (page, server) => {
   await page.locator('[data-status=succeeded]').waitFor()
   assert.match(await page.locator('.facts').innerText(), /256 \/ 256/)
   const before = JSON.parse(await draft())
-  await page.evaluate(() => localStorage.setItem('lp.canvas.theme', 'dark'))
+  await page.evaluate(() => {
+    localStorage.setItem('lp.canvas.theme', 'dark')
+    localStorage.setItem('lp.canvas.design', 'minimal')
+    localStorage.setItem('lp.canvas.font', 'light')
+  })
   requests.length = 0
   await open()
   await button('保存草稿并切换').click()
   await waitMonitor()
   await page.locator('#stage[data-state=succeeded]').waitFor()
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+  assert.equal(await page.locator('html').getAttribute('data-design'), 'minimal')
+  await page.evaluate(() => {
+    localStorage.setItem('lp.canvas.design', 'classic')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'lp.canvas.design', newValue: 'classic' }))
+  })
+  assert.equal(await page.locator('html').getAttribute('data-design'), 'classic')
+  assert.equal(await page.locator('article').evaluate((el) => getComputedStyle(el).borderRadius), '0px')
+  assert.match(await page.evaluate(() => getComputedStyle(document.body).fontFamily), /DengXian/)
   assert.equal(await page.locator('#step').innerText(), '256')
   assert.equal(await page.locator('#percent').innerText(), '100%')
+  assert.ok(await page.locator('#page-hint').isHidden())
   assert.match(await page.title(), /^100% · .+ · 轻量监视 · LP-LatentPilot$/)
   assert.equal(await page.locator('#loss').innerText(), row.progress.loss.toPrecision(5))
   assert.match(await page.locator('#epoch').innerText(), new RegExp('^' + row.progress.epoch + ' / '))
@@ -166,6 +179,7 @@ await withPage(async (page, server) => {
   assert.match(await page.locator('#frequency').innerText(), /每 5 秒/)
   assert.equal(await page.locator('#speed').innerText(), '2.00 s/it')
   assert.equal(await page.locator('#percent').innerText(), '50%')
+  assert.ok(await page.locator('#page-hint').isVisible())
   assert.match(await page.title(), /^50% · .+ · 轻量监视 · LP-LatentPilot$/)
   for (const [width, height] of [
     [320, 580],

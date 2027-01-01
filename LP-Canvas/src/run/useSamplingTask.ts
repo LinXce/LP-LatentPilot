@@ -1,3 +1,4 @@
+import { errorMessage } from '../format'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, ApiError, snapshot } from '../client'
 import { watchVisibility } from '../visibility'
@@ -254,7 +255,7 @@ export function useSamplingTask(session: SamplingSession, run?: SamplingRun) {
         await load()
         if (unavailable.value || missing.value.length || view.value) return
       }
-      error.value = e instanceof Error ? e.message : String(e)
+      error.value = errorMessage(e)
       rejected.value = true
     } finally {
       pending.value = false

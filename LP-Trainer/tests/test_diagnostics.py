@@ -158,7 +158,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(healthy["issues"], [])
         self.assertEqual(len(healthy["samples"]), 1)
         (folder / "checkpoints/step_00000004.partial").mkdir()
-        (folder / "checkpoints/step_00000003/optimizer/adamw.safetensors").write_bytes(b"incomplete")
+        (folder / "checkpoints/step_00000003/optimizer/muon.safetensors").write_bytes(b"incomplete")
         next((folder / "samples").glob("*.png")).write_bytes(b"broken")
         with (folder / "events.jsonl").open("a", encoding="utf8") as f:
             f.write("{not complete")

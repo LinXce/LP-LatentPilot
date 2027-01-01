@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ...files import UserError, read_json
 from ...models.moss_layout import TARGETS, moss_policy
-from ..base import Field
+from ..base import Field, optimizer_field
 from ..flow import flow_fields
 
 POLICY = moss_policy(read_json(Path(__file__).parents[2] / "models" / "profiles" / "transformer.json"))
@@ -19,6 +19,7 @@ PROJECTION_FIELDS = {
 
 FIELDS = {
     **flow_fields(JOINT_BLOCKS),
+    "training.optimizer": optimizer_field("muon"),
     "runtime.nvfp4_backward": Field(
         False, "实验性 NVFP4 反向加速。仅在 MOSS 的 INT8 加速模式下，将冻结投影的输入梯度矩阵乘法改为原生四位计算。"
         "需支持 NVFP4 的 NVIDIA Blackwell 和匹配的 PyTorch、CUDA。前向、适配器参数与导出精度不变，"

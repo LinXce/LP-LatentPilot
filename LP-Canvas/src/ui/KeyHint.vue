@@ -15,7 +15,7 @@ defineProps<{ keys: string }>()
   display: inline-flex;
   align-items: center;
   vertical-align: middle;
-  gap: 3px;
+  gap: 4px;
   flex: none;
   white-space: nowrap;
 }
@@ -26,11 +26,11 @@ defineProps<{ keys: string }>()
   min-width: 19px;
   height: 19px;
   padding: 0 4px;
-  color: var(--a);
+  color: var(--muted);
   background: var(--surface);
-  border: 1px solid color-mix(in srgb, var(--a) 52%, var(--line));
-  border-radius: 3px;
-  box-shadow: 0 1px 0 var(--offset);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  box-shadow: 0 1px 0 var(--line);
   font:
     600 11px/1 var(--mono),
     var(--sans);

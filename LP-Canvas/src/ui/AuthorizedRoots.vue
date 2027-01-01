@@ -40,7 +40,7 @@ watch(missing, (count) => {
 </script>
 <template>
   <div v-if="showTools" class="root-tools">
-    <label>
+    <label class="search-field">
       <Search :size="15" aria-hidden="true" />
       <input
         type="search"
@@ -73,50 +73,31 @@ watch(missing, (count) => {
   </div>
 </template>
 <style scoped>
-.root-tools,
-.root-tools label {
+.root-tools {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.root-tools {
   flex-wrap: wrap;
-  margin: 3px 0 7px;
+  gap: 8px;
+  margin: 4px 0 8px;
 }
 .root-tools label {
   flex: 1 1 185px;
-  border: 1px solid var(--line);
-  background: var(--deep);
-  padding-inline: 8px;
-  color: var(--muted);
-}
-.root-tools label:focus-within {
-  border-color: var(--a);
-  box-shadow: inset 2px 0 var(--a);
 }
 .root-tools small {
   white-space: nowrap;
-  font: 12px var(--mono);
-}
-.root-tools label input[type='search'] {
-  min-width: 0;
-  flex: 1;
-  border: 0;
-  box-shadow: none;
-  padding: 7px 1px;
-  font-size: 13px;
+  font-size: 12px;
+  color: var(--muted);
 }
 .root-tools select,
 .root-tools button {
   width: auto;
   font-size: 13px;
-  padding: 6px 9px;
+  padding: 6px 8px;
 }
 .root-tools button[aria-pressed='true'] {
   color: var(--a);
-  border-color: var(--a);
-  background: var(--raised);
+  border-color: var(--accent-line);
+  background: var(--active);
 }
 .root-results {
   max-height: min(36dvh, 340px);

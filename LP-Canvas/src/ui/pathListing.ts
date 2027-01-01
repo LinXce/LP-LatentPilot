@@ -1,3 +1,4 @@
+import { errorMessage } from '../format'
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { api, snapshot } from '../client'
 import { suffix } from '../flow/resources'
@@ -78,7 +79,7 @@ export function usePathListing(field: () => string, busy: Ref<boolean>, err: Ref
         entries.value = []
         offset.value = count.value = 0
       }
-      err.value = e instanceof Error ? e.message : String(e)
+      err.value = errorMessage(e)
     } finally {
       if (controller === request) {
         if (!search) busy.value = false

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, shallowRef, watch } from 'vue'
-import { api } from '../client'
+import { api } from '../http'
 import { requestSnapshot } from './history'
-import { readMetrics } from './state'
+import { readMetrics } from './curveHistory'
 import { statuses, type Run, type History } from './protocol'
 import type { Experiment } from './experiments'
 import type { Block } from '../flow/types'

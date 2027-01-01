@@ -50,7 +50,7 @@ const text = computed(() => {
 </template>
 <style scoped>
 .parameter-info {
-  border-left: 2px solid var(--a);
+  border-radius: var(--radius);
   user-select: text;
 }
 .requirement {
@@ -60,7 +60,8 @@ const text = computed(() => {
   gap: 3px 8px;
 }
 .requirement strong {
-  padding-inline: 5px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
   font-weight: 600;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -75,7 +76,7 @@ code {
 dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  column-gap: 14px;
+  column-gap: 16px;
   margin: 6px 0;
 }
 dd {

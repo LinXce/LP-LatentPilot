@@ -7,7 +7,7 @@ from .registry import MOSS, allows
 
 RUNTIME_FIELDS = {
     "runtime.kernel_profile": Field(
-        False, "记录预热后最多 32 次更新的前向、反向、优化器和 EMA 耗时。诊断会增加少量开销，可在续训时切换。"),
+        False, "记录预热后最多 32 次更新的数据准备、前向、反向、优化器和 EMA 等耗时。诊断会增加少量开销，可在续训时切换。"),
     "runtime.lora_forward": Field(
         "auto", "INT8 加速下，尝试把 LoRA 上投影与底模输出相加合并计算。关闭后也停用 LoRA 的输入梯度融合和门控缓存，不影响 LoKr。",
         ("auto", "legacy")),

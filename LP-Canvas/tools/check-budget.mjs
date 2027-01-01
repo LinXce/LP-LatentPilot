@@ -19,6 +19,7 @@ await withPage(async (page, server) => {
   const runtime = orig.nodes.find((n) => n.kind === 'runtime')
   Object.assign(runtime.params, {
     'runtime.prefetch_batches': 1,
+    'runtime.kernel_profile': true,
     'runtime.vae_batch_size': 2,
     'runtime.text_encoder_batch_size': 2,
   })
@@ -54,7 +55,15 @@ await withPage(async (page, server) => {
     await select(k)
     await page.locator('.block.' + k + ' .outline').click()
     await check()
+    assert.equal(await page.locator('.data-row').count(), 1)
+    assert.match(await page.locator('.usage').innerText(), /训练 3 张/)
+    await page.locator('.shape-stats tbody tr').first().waitFor()
+    await page.locator('.usage').screenshot({ path: 'local/usage.png' })
     assert.equal(await page.getByRole('button', { name: '排队运行', exact: true }).count(), 0)
+    if (k === 'statistics') {
+      assert.match(await page.locator('.usage summary').innerText(), /每轮 .*次曝光/)
+      assert.doesNotMatch(await page.locator('.batch-stats').innerText(), /全程样本曝光/)
+    }
     if (k === 'plan_preview') {
       const control = page.getByRole('spinbutton', { name: '参考速度' })
       await control.fill('0.5')
@@ -67,6 +76,7 @@ await withPage(async (page, server) => {
   await check()
   const report = await page.locator('.batch-stats').innerText()
   assert.match(report, /全程样本曝光 12 次/)
+  assert.match(await page.locator('.usage summary').innerText(), /全程 12 次曝光/)
   await click('排队运行')
   await page.locator('[data-status=succeeded],[data-status=failed]').waitFor({ timeout: 120000 })
   const id = await page.locator('.run-body').getAttribute('data-current')
@@ -78,6 +88,20 @@ await withPage(async (page, server) => {
   const timing = page.locator('.performance')
   await timing.locator('summary').click()
   assert.match(await timing.innerText(), /本次更新 4 步/)
+  assert.equal(result.profile_updates, 3)
+  assert.ok(result.profile_data_ms > 0 && result.profile_backward_ms > 0)
+  assert.equal(row.result.metrics.profile_forward_ms, result.profile_forward_ms)
+  assert.match(await timing.locator('.diagnostic').first().innerText(), /数据与传输/)
+  const usage = timing.getByLabel('编码缓存读取')
+  assert.equal(result.cache_requests, 2 * result.trained_examples)
+  assert.equal(result.cache_requests, row.result.metrics.cache_requests)
+  assert.ok(result.ram_cache_peak_bytes <= result.ram_cache_limit_bytes)
+  assert.ok(
+    (await usage.innerText()).includes(result.ram_cache_hits + ' / ' + result.cache_requests + ' 次'),
+  )
+  assert.ok((await usage.innerText()).includes('读盘 ' + result.cache_reads + ' 次'))
+  await timing.locator('.diagnostic').first().screenshot({ path: 'local/diagnostic.png' })
+  await usage.screenshot({ path: 'local/cache-detail.png' })
   if (result.peak_process_mib) {
     assert.ok(
       (await timing.innerText()).includes(

@@ -23,7 +23,7 @@ store = Store(Path(sys.argv[1]))
 key, now = 'a'*32, time.time()
 plan = dict(total_steps=2600, total_epochs=26, steps_per_epoch=100)
 def data(i):
-    return dict(**plan, step=i, epoch=(i+99)//100, lr=0.001, grad_norm=2,
+    return dict(**plan, step=i, epoch=(i+99)//100, lr=1e-5+i*1e-15, grad_norm=2,
                 loss=9 if i == 11 else (i%17)/20, it_per_sec=2, images_per_sec=2,
                 eta_seconds=0, **({'validation_loss':1/i} if i in (200,2400) else {}))
 with store.connection(True) as db:
@@ -47,10 +47,13 @@ async function streamTest(page) {
     window.EventSource = class extends EventTarget {
       constructor() {
         super()
+        window.currentStream = this
         window.sendUpdate = (data) =>
           this.onmessage(new MessageEvent('message', { data: JSON.stringify(data) }))
       }
-      close() {}
+      close() {
+        this.closed = true
+      }
     }
   })
   await page.route(/\/runs(?:\?|\/[a-z0-9]+$)/, async (route) => {
@@ -104,6 +107,20 @@ async function streamTest(page) {
   assert.deepEqual(await steps.locator('span').allTextContents(), ['步 1', '4000'])
   assert.equal(await page.locator('.spark .range span').first().textContent(), '16.00')
   console.log('PASS history across live windows, retained peak, fixed view and follow')
+  await page.evaluate(() => {
+    window.staleStream = window.currentStream
+    window.staleStream.onmessage(new MessageEvent('message', { data: '[{' }))
+  })
+  assert.ok(await page.evaluate(() => window.staleStream.closed))
+  await page.waitForFunction(() => window.currentStream !== window.staleStream)
+  await steps.getByText('2600', { exact: true }).waitFor()
+  await page.evaluate(() => {
+    const data = JSON.stringify([{ seq: 2601, event: 'progress', step: 4999 }])
+    window.staleStream.onmessage(new MessageEvent('message', { data }))
+  })
+  await advance(2601, 100)
+  assert.equal(await steps.locator('span').last().textContent(), '2700')
+  console.log('PASS malformed stream reconnects to the authoritative snapshot and ignores late frames')
 }
 
 await withPage(
@@ -193,6 +210,25 @@ await withPage(
       for (const [key, value] of Object.entries(spec.curve)) assert.equal(q.get(key), String(value))
     const rect = await svg.boundingBox()
     await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    // The pointer reads from the original series even when fewer points are drawn.
+    const assessment = await el('.evaluation').innerText()
+    assert.match(assessment, /第 2400 步/)
+    assert.doesNotMatch(assessment, /张|本次最低|累计验证/)
+    const readout = plot.locator('.value')
+    const hovered = (await readout.innerText()).match(/^步 (\d+) · (\S+)$/)
+    assert.ok(hovered)
+    const step = Number(hovered[1])
+    assert.ok(Math.abs(step - 1300) < 10)
+    assert.equal(hovered[2], ((step % 17) / 20).toPrecision(6))
+    for (const fraction of [0.04, 0.29, 0.7, 0.98]) {
+      const at = rect.x + rect.width * fraction
+      await page.mouse.move(at, rect.y + rect.height / 2)
+      await page.evaluate(() => new Promise(requestAnimationFrame))
+      const tooltip = await readout.boundingBox()
+      assert.ok(tooltip.x >= rect.x - 1 && tooltip.x + tooltip.width <= rect.x + rect.width + 1)
+      assert.ok(Math.min(Math.abs(tooltip.x - at), Math.abs(tooltip.x + tooltip.width - at)) <= 20)
+    }
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
     await page.mouse.wheel(0, -160)
     await el('.spark.zoomed').waitFor()
     const middle = await steps.innerText()
@@ -211,7 +247,20 @@ await withPage(
         (s) => !CSS.supports('appearance:base-select') || getComputedStyle(s).appearance === 'base-select',
       ),
     )
+    // Zoom to a short series and ensure its gradient is local to this chart.
+    for (let i = 0; i < 6; i++) await btn('放大横坐标').click()
+    assert.equal(await svg.locator('path.trend').count(), 1)
+    const fillId = await svg.locator('linearGradient').getAttribute('id')
+    assert.ok(fillId)
+    assert.equal(await svg.locator('path[fill^="url"]').getAttribute('fill'), 'url(#' + fillId + ')')
+    await select.selectOption('lr')
+    assert.equal(await svg.locator('path.trend').count(), 0)
+    const ticks = plot.locator('.range span')
+    assert.equal(new Set(await ticks.allTextContents()).size, 5)
+    assert.ok(await ticks.evaluateAll((nodes) => nodes.every((el) => el.scrollWidth <= el.clientWidth + 1)))
     await select.selectOption('validation_loss')
+    assert.equal(await svg.locator('circle').count(), 2)
+    assert.equal(await svg.locator('linearGradient').count(), 0)
     assert.deepEqual(await steps.locator('span').allTextContents(), ['步 200', '2400'])
     await btn('放大横坐标').click()
     await el('.empty-window').waitFor()
@@ -228,6 +277,41 @@ await withPage(
     console.log(
       'PASS 2600 updates, older peaks, zoom, pan, follow, sparse validation, fit and double-click reset',
     )
+    await btn('日志').click()
+    const lines = el('.log-line small')
+    await btn('前 120 条').click()
+    await btn('返回最新').waitFor()
+    assert.equal(await lines.last().innerText(), '2480')
+    const release = Promise.withResolvers()
+    const done = Promise.withResolvers()
+    const history = '**/events?limit=120&before=*'
+    await page.route(
+      history,
+      async (route) => {
+        const response = await route.fetch()
+        await release.promise
+        await route.fulfill({ response })
+        done.resolve()
+      },
+      { times: 1 },
+    )
+    try {
+      const pending = page.waitForRequest(history)
+      await btn('前 120 条').click()
+      await pending
+      await btn('返回最新').click()
+      assert.equal(await lines.last().innerText(), '2600')
+    } finally {
+      release.resolve()
+    }
+    await done.promise
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    )
+    assert.equal(await lines.last().innerText(), '2600')
+    assert.equal(await btn('返回最新').count(), 0)
+    assert.ok(await btn('前 120 条').isEnabled())
+    console.log('PASS returning to latest logs cancels a delayed older page')
     await el('.panel-toggle').click()
     await el('.flowname').click()
     await el('.workflow-picker .more-examples').click()
@@ -245,6 +329,13 @@ await withPage(
     await change('图片 1 宽度', 79)
     assert.equal(await input('图片 1 宽度').inputValue(), original)
     assert.match(await inspector.getByRole('alert').innerText(), /已保留原值/)
+    await btn('预检并运行').click()
+    await input('图片 1 宽度').and(el(':focus[aria-invalid="true"]')).waitFor()
+    assert.equal(await input('图片 1 宽度').inputValue(), '79')
+    assert.equal(await el('dialog.check').count(), 0)
+    await input('图片 1 宽度').press('Escape')
+    assert.equal(await input('图片 1 宽度').inputValue(), original)
+    assert.equal(await inspector.getByRole('alert').count(), 0)
     await change('图片 1 宽度', a.width)
     await change('图片 1 高度', a.height)
     await change('采样提示词 1', a.prompt)
@@ -279,6 +370,46 @@ await withPage(
     console.log(
       'PASS downstream prompt editor, invalid size, reordering, focused multi-line save and reload',
     )
+    // Invalid cells must stay attached to their own image across edits
+    // and reordering, even when the field is well below the viewport.
+    const posted = []
+    const record = (request) => {
+      if (request.method() === 'POST' && /\/(checks|runs)$/.test(request.url())) posted.push(request.url())
+    }
+    page.on('request', record)
+    for (let i = 2; i <= 8; i++) {
+      await btn('添加提示词').click()
+      await change('采样提示词 ' + i, 'image ' + i)
+    }
+    await change('图片 8 高度', 79)
+    await change('图片 3 宽度', 77)
+    await change('采样提示词 2', 'other image')
+    const locateInvalid = async (name, value) => {
+      await btn('预检并运行').click()
+      const cell = input(name)
+      await cell.and(el(':focus[aria-invalid="true"]')).waitFor()
+      assert.equal(await cell.inputValue(), value)
+      assert.ok(
+        await cell.evaluate((field) => {
+          const box = field.getBoundingClientRect()
+          return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === field
+        }),
+      )
+      assert.deepEqual(posted, [])
+    }
+    assert.equal(await inspector.locator('[aria-invalid=true]').count(), 2)
+    await locateInvalid('图片 8 高度', '79')
+    await input('图片 8 高度').press('Escape')
+    await btn('上移提示词 3').click()
+    assert.equal(await input('采样提示词 2').inputValue(), 'image 3')
+    await locateInvalid('图片 2 宽度', '77')
+    await btn('移除提示词 1').click()
+    await locateInvalid('图片 1 宽度', '77')
+    await btn('移除提示词 1').click()
+    assert.equal(await inspector.locator('[aria-invalid=true]').count(), 0)
+    assert.equal(await inspector.getByRole('alert').count(), 0)
+    page.off('request', record)
+    console.log('PASS individual prompt size errors follow row edits, moves and removal and stay visible')
     await streamTest(page)
   },
   { home, showScrollbars: true },

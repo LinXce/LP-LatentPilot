@@ -1,8 +1,11 @@
 import { computed, ref, watch } from 'vue'
-import { activeCount, busy, canSubmit, enqueue, issue, lost, paused, pending, refresh } from '../run/state'
+import { activeCount, lost, paused } from '../run/state'
+import { refresh } from '../run/monitor'
+import { busy, canSubmit, enqueue, issue, pending } from '../run/submission'
 import { check, checkExpired, dismiss, preflight, showCheck } from '../flow/preflight'
 import { connecting, notify, online, snapshot } from '../client'
 import { activePage, doc, readonly } from '../flow/editor'
+import { finishDraftInput } from '../flow/draftInput'
 import { closePrompt, serviceClosing } from '../desktop'
 import { chosen } from './setup'
 
@@ -21,6 +24,7 @@ export const runBlocked = computed(() => {
 // retry or approval of a model download must never inherit it.
 export async function preflightAndRun() {
   if (runBlocked.value || showCheck.value) return
+  finishDraftInput()
   const page = activePage.value.key
   const flow = doc.value
   const service = snapshot.value.capabilities

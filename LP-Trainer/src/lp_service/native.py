@@ -8,9 +8,9 @@ from lp_trainer.components.registry import REGISTRY
 from lp_trainer.config import parse_value
 from lp_trainer.data.size import inactive_size
 
-from .catalog import MODULES, NODES, SINKS, SPECIAL, SUBSET, catalog
-from .compiler import field_object
+from .catalog import MODULES, NODES, SINKS, SPECIAL, SUBSET, catalog, field_object
 from .errors import require
+from .graph_limits import MAX_NODES
 from .resources import path_role, required_at_binding
 
 POSITIONS = {
@@ -128,7 +128,7 @@ def import_native(roots, content, base_ref=None):
     for key in ("dataset", "train", "output"):
         grouped.setdefault(key, {})
     items = subsets or [grouped.pop("subset", {})]
-    require(len(items) <= 950 and len(items) + len(groups) + len(grouped) <= 1000, "数据集节点或分组过多")
+    require(len(items) <= 950 and len(items) + len(groups) + len(grouped) <= MAX_NODES, "数据集节点或分组过多")
     blocks, edges = [], []
 
     def place(kind, params, key, offset=0):

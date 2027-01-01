@@ -1,6 +1,7 @@
 import { branchIndex } from '../flow/branches.ts'
 import { newBlock, link, node, offline } from '../flow/graph.ts'
 import { effective } from '../flow/modules.ts'
+import { exceedsCapacity } from '../flow/workflowSize.ts'
 import type { Block, Params, Workflow } from '../flow/types.ts'
 import type { Entry } from './collections.ts'
 import { place } from './placement.ts'
@@ -113,7 +114,7 @@ export function appendSubsets(
   const selected = target ? node(w, target) : undefined
   const slot = emptySlot(w, selected)
   const added = items.length - Number(!!slot)
-  if (w.nodes.length + added + Number(!target) > 1000 || w.edges.length + added > 4000)
+  if (exceedsCapacity(w.nodes.length + added + Number(!target), w.edges.length + added))
     throw Error('应用后将超出画布容量')
   const nodes = w.nodes.slice(),
     edges = w.edges.slice()

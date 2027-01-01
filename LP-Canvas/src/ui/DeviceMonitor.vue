@@ -148,12 +148,11 @@ watch(
   width: min(335px, calc(100% - 12px));
   right: 6px;
   bottom: calc(100% + 5px);
-  padding: 12px 15px;
+  padding: 16px;
   background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow:
-    2px 2px var(--shadow),
-    0 6px 20px #1d33541c;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-menu);
+  box-shadow: var(--shadow-pop);
   max-height: min(520px, 76vh);
   overflow: auto;
   animation: veil 0.14s ease;

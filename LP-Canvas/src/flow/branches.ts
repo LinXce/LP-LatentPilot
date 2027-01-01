@@ -1,5 +1,6 @@
 import type { Block, Link, Workflow } from './types.ts'
 import { orientSaveLinks } from './outputLinks.ts'
+import { exceedsCapacity } from './workflowSize.ts'
 
 type Index = {
   byId: Map<string, Block>
@@ -57,6 +58,16 @@ export function targetFor(w: Workflow, n?: Block) {
   return tasks.some((t) => t.id === w.target) ? w.target : (tasks[0]?.id ?? w.target)
 }
 
+// Remap only the copied datasets. A split branch or a partial selection can
+// still refer to its original inputs. Preserve their imported overrides.
+export function remapSubsetKeys(n: Block, copies: ReadonlyMap<string, string>) {
+  if (!n.subset_keys) return n
+  return {
+    ...n,
+    subset_keys: Object.fromEntries(Object.entries(n.subset_keys).map(([k, v]) => [copies.get(k) ?? k, v])),
+  }
+}
+
 // Clone the shared part of the path, then reconnect the first private node.
 // Retain incoming edge order, including ordered subset references and imported defaults.
 export function isolate(w: Workflow, key: string, newId = () => crypto.randomUUID().replaceAll('-', '')) {
@@ -80,25 +91,19 @@ export function isolate(w: Workflow, key: string, newId = () => crypto.randomUUI
     else if (targets.get(e.target)?.some((t) => t.id === w.target)) edges.push({ ...e, source })
     else edges.push(e)
   }
-  function fixKeys(n: Block) {
-    if (!n.subset_keys) return n
-    return {
-      ...n,
-      subset_keys: Object.fromEntries(
-        Object.entries(n.subset_keys).map(([k, v]) => [copies.get(k) ?? k, v]),
-      ),
-    }
-  }
   const nodes = w.nodes.map((n) =>
-    !copies.has(n.id) && targets.get(n.id)?.some((t) => t.id === w.target) ? fixKeys(n) : n,
+    !copies.has(n.id) && targets.get(n.id)?.some((t) => t.id === w.target) ? remapSubsetKeys(n, copies) : n,
   )
   for (const n of w.nodes) {
     const copy = copies.get(n.id)
     if (!copy) continue
-    const next = fixKeys({ ...n, id: copy, x: n.x + 34, y: n.y + 232, group: undefined, bundle: undefined })
+    const next = remapSubsetKeys(
+      { ...n, id: copy, x: n.x + 34, y: n.y + 232, group: undefined, bundle: undefined },
+      copies,
+    )
     while (nodes.some((m) => Math.abs(m.x - next.x) < 252 && Math.abs(m.y - next.y) < 226)) next.y += 232
     nodes.push(next)
   }
-  if (nodes.length > 1000 || edges.length > 4000) throw Error('拆分会超出工作流容量')
+  if (exceedsCapacity(nodes.length, edges.length)) throw Error('拆分会超出工作流容量')
   return { nodes, edges: orientSaveLinks({ nodes, edges }, 'canvas'), selected: copies.get(key)! }
 }

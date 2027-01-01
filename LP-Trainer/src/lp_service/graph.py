@@ -3,8 +3,10 @@
 import re
 from collections import defaultdict
 
-from .catalog import DEPENDENCIES, NAMES, NODES, OUTPUTS, SINKS, catalog
+from .catalog import BASE, DEPENDENCIES, NAMES, NODES, OUTPUTS, SINKS, catalog
 from .errors import Problem, require
+from .graph_limits import within_graph_limits
+from .modules import MODULES
 
 
 def identifier(key):
@@ -35,10 +37,7 @@ class Graph:
             code="version",
         )
         nodes, edges = flow.get("nodes"), flow.get("edges")
-        require(
-            isinstance(nodes, list) and len(nodes) <= 1000 and isinstance(edges, list) and len(edges) <= 4000,
-            "工作流过大或结构无效",
-        )
+        require(within_graph_limits(nodes, edges), "工作流过大或结构无效")
         self.index = {}
         self.incoming = defaultdict(list)
         self.invalid_sinks = {}
@@ -67,6 +66,15 @@ class Graph:
     def validate_draft(self):
         for key in self.index:
             self._visit(key, set(), draft=True)
+
+    def delegated_fields(self, key):
+        """Connected modules own their whole field set, including inherited defaults."""
+        delegated = set()
+        for edge in self.incoming[key]:
+            part = MODULES.get(self.index[edge["source"]]["kind"])
+            if part:
+                delegated.update(part.fields)
+        return delegated
 
     def _visit(self, key, pending, *, draft=False):
         require(key not in pending and len(pending) < 30, "发现循环依赖或依赖过深", node=key)
@@ -129,9 +137,16 @@ class Branch(Graph):
         for key in self.order:
             n = self.index[key]
             self.groups[n["kind"]].append(n)
-        self.model = self._selector("model", "components.base_model", "moss_image_base")
+        self.model = self._selector("model", BASE, "moss_image_base")
         self.method = self._selector("adapter", "components.adapter", "lora")
         self.fields = catalog(self.model, self.method)["fields"]
+
+    def hosts(self):
+        """Yield each parameter host once. Its module, shared and group inputs bind there."""
+        for key in self.order:
+            node = self.index[key]
+            if node["kind"] not in MODULES and node["kind"] not in ("value", "layer_group"):
+                yield node
 
     def _selector(self, kind, field, default):
         if not self.groups[kind]:

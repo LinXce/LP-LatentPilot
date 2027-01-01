@@ -21,6 +21,7 @@ dropout = 0.0
 targets = "all"
 
 [training]
+optimizer = "muon"
 gradient_accumulation_steps = 2
 gradient_checkpointing = true
 max_steps = 20

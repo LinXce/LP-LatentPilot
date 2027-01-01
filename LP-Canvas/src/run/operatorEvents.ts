@@ -1,7 +1,7 @@
 import type { EventRow } from './protocol.ts'
 import { display } from '../flow/labels.ts'
 
-const names: Record<string, string> = {
+export const operatorNames: Record<string, string> = {
   int8_gemm: 'INT8 矩阵融合',
   nvfp4_backward: 'NVFP4 冻结层反向',
   lora_backward: 'LoRA 输入梯度',
@@ -40,13 +40,16 @@ const reasons: Record<string, string> = {
   disabled: '已关闭',
   forward_disabled: '前向融合已关闭',
 }
-const stages: Record<string, string> = {
+export const stages: Record<string, string> = {
+  prepare: '更新准备',
+  data: '数据与传输',
   forward: '前向',
   backward: '反向',
   clip: '梯度裁剪',
   optimizer: '优化器',
   paged_update: '分页更新',
   ema: 'EMA',
+  finish: '更新收尾',
 }
 interface Operator {
   used?: number
@@ -144,7 +147,7 @@ export function operatorReport(e: OperatorEvent): Report | undefined {
   if (e.event === 'kernel_dispatch' && e.operators) {
     const lines = Object.entries(e.operators)
       .filter(([, op]) => op && typeof op === 'object')
-      .map(([key, op]) => (names[key] ?? key) + '　' + detail(key, op))
+      .map(([key, op]) => (operatorNames[key] ?? key) + '　' + detail(key, op))
     return { title: '算子实测 · ' + lines.length + ' 项执行记录', lines }
   }
   if (e.event === 'kernel_plan' && e.candidates) {
@@ -154,7 +157,9 @@ export function operatorReport(e: OperatorEvent): Report | undefined {
       title: '候选算子 · ' + active + ' / ' + options.length + ' 项可尝试',
       lines: options.map(
         ([key, state]) =>
-          (names[key] ?? key) + '　' + (state === 'candidate' ? '待运行时判断' : (reasons[state] ?? state)),
+          (operatorNames[key] ?? key) +
+          '　' +
+          (state === 'candidate' ? '待运行时判断' : (reasons[state] ?? state)),
       ),
     }
   }
@@ -174,7 +179,8 @@ export function operatorReport(e: OperatorEvent): Report | undefined {
   }
   if (e.event === 'kernel_fallback' && e.operator && e.reason)
     return {
-      title: (names[e.operator] ?? e.operator) + ' · 沿用原有实现 · ' + (reasons[e.reason] ?? e.reason),
+      title:
+        (operatorNames[e.operator] ?? e.operator) + ' · 沿用原有实现 · ' + (reasons[e.reason] ?? e.reason),
       lines: [],
     }
   if (e.event === 'ffn_chunks' && e.rows)

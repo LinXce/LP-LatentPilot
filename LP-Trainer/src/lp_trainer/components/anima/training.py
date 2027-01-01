@@ -109,6 +109,8 @@ class AnimaSession(FlowSession):
         model.uncheckpointed_prefix = first + keep
         model.retain_attention = retain
         model.precompute_modulation = bool(modulation)
+        self.activation_bytes = extra
+        self.first_adapted = first
         if fast:
             for block in model.blocks:
                 block.fast = True
@@ -128,6 +130,18 @@ class AnimaSession(FlowSession):
             run.emit("acceleration", compute_mode=mode, fused_kernels=self.fused,
                      prefetched_blocks=self.offloaded if active else 0, staging=staging and bool(active),
                      retained_attention=retain, retained_blocks=keep)
+
+    def activation_controls(self):
+        from ..adaptive import Retention
+
+        plan = Retention(self.activation_bytes)
+        first = self.first_adapted
+        model = self.model
+        plan.track(model, "uncheckpointed_prefix", first, (first + model.uncheckpointed_prefix) // 2)
+        plan.track(model, "retain_attention", False, model.retain_attention)
+        # Precomputed modulation is only budgeted for the original checkpoint span.
+        plan.track(model, "precompute_modulation", False, False)
+        return plan
 
     def preview(self, reader, step, epoch):
         run, model = self.run, self.model

@@ -1,6 +1,8 @@
 """Use a device-local conversion table to apply an FP8 scale and store BF16 once."""
 
+from collections.abc import Callable
 from functools import lru_cache
+from typing import NamedTuple
 
 import torch
 
@@ -27,12 +29,28 @@ extern "C" __global__ void unpack_f8(const unsigned int *input, const float *tab
 """
 
 
+class _Decoder(NamedTuple):
+    """One cached kernel and table per device. Unsupported layouts use the regular fallback."""
+
+    kernel: Callable
+    table: torch.Tensor
+
+    def try_decode(self, weight, scale, dtype):
+        if (weight.is_cuda and dtype == torch.bfloat16
+                and weight.dtype == torch.float8_e4m3fn and weight.device == self.table.device
+                and weight.is_contiguous() and 0 < weight.numel() < 2**31 and not weight.data_ptr() % 4
+                and weight.shape[1] % 4 == 0 and scale.is_contiguous()
+                and scale.shape in ((1, 1), (weight.shape[0], 1)) and scale.dtype == torch.float32):
+            return decode(weight, scale, self)
+        return None
+
+
 @lru_cache(maxsize=4)
 def _kernel(device):
     with torch.cuda.device(device):
         kernel = compile_kernel(_DECODE, "unpack_f8")
         table = torch.arange(256, device=device, dtype=torch.uint8).view(torch.float8_e4m3fn).float()
-        return kernel, table
+        return _Decoder(kernel, table)
 
 
 def decode(weight, scale, state):
@@ -56,13 +74,13 @@ def enable(model, device, emit):
     try:
         if torch.version.hip or torch.cuda.get_device_capability(device)[0] < 8:
             return 0
-        kernel = _kernel(device)
+        decoder = _kernel(device)
     except torch.cuda.OutOfMemoryError:
         raise
     except (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
         emit("warning", message=f"无法启用 FP8 加速解码（{type(exc).__name__}），使用分块转换")
         return 0
     for m in projections:
-        m.fp8_decoder = kernel
+        m.fp8_decoder = decoder
     emit("fp8_decode", projections=len(projections))
     return len(projections)

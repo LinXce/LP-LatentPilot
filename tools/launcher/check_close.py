@@ -25,12 +25,18 @@ try {
     }
     $action = $null
     $expand = $false
+    $toggle = $false
     do {
         $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
         $matchesByName = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,$match)
         foreach ($item in $matchesByName) {
             if (!$item.Current.IsEnabled) { continue }
             if ($item.TryGetCurrentPattern($pattern,[ref]$action)) { break }
+            if (!$env:LP_TEST_VALUE -and $item.TryGetCurrentPattern(
+                [System.Windows.Automation.TogglePattern]::Pattern,[ref]$action)) {
+                $toggle = $true
+                break
+            }
             if (!$env:LP_TEST_VALUE -and $item.TryGetCurrentPattern(
                 [System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$action)) {
                 $expand = $true
@@ -51,7 +57,7 @@ try {
         if ($env:LP_TEST_INVOKE -eq '1') { $action.SetValue($env:LP_TEST_VALUE) }
         elseif ($action.Current.Value -ne $env:LP_TEST_VALUE) { throw '未保存的工作流名称已改变' }
     } elseif ($env:LP_TEST_INVOKE -eq '1') {
-        if ($expand) { $action.Expand() } else { $action.Invoke() }
+        if ($toggle) { $action.Toggle() } elseif ($expand) { $action.Expand() } else { $action.Invoke() }
     }
 } catch {
     [System.IO.File]::WriteAllText($env:LP_TEST_ERROR, $_.ToString())
@@ -111,6 +117,13 @@ def check():
         assert user.IsWindowVisible(h)
         assert desk.prove() == key
         restore_canvas(h)
+        # Exercise the actual WebView controls and the fixed-message monitor bridge.
+        palette = desk.home / "desktop-webview" / "lp-monitor.ini"
+        control(desk, p, h, "设置")
+        for choice, expected in (("简约", 2), ("深色主题", 3), ("经典", 1), ("浅色主题", 0)):
+            control(desk, p, h, choice)
+            wait(lambda: palette.exists() and f"palette={expected}".encode() in palette.read_bytes())
+        print("PASS both monitor designs and light/dark palette changes")
         control(desk, p, h, "关闭窗口")
         desk.exited(p)
         p, h, new_key = open_canvas()

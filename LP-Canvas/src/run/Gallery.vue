@@ -3,7 +3,8 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { Images, RefreshCw, X, ArrowLeftRight } from '@lucide/vue'
 import Modal from '../ui/Modal.vue'
 import ImageComparison from './ImageComparison.vue'
-import { api, notify } from '../client'
+import { api } from '../http'
+import { notify } from '../notifications'
 import { target, runs } from './state'
 import { type Artifact, type Snapshot } from './protocol'
 import { fileUrl, images, data, error, loading, loadAssets, lookup } from './assets'
@@ -176,15 +177,21 @@ function describe(a: Artifact) {
 .thumbs {
   display: flex;
   flex-wrap: wrap;
-  gap: 9px;
+  gap: 8px;
 }
 .thumbs button {
   flex-direction: column;
-  padding: 5px;
+  padding: 8px;
+  border-radius: var(--radius-menu);
   border: 1px solid var(--line);
   font-size: 12px;
 }
+.thumbs button:enabled:hover {
+  background: var(--tint-bg);
+  border-color: var(--accent-line);
+}
 .thumbs img {
+  border-radius: var(--radius);
   width: 128px;
   height: 112px;
   object-fit: contain;
@@ -195,7 +202,7 @@ function describe(a: Artifact) {
 }
 .compare-options {
   flex-wrap: wrap;
-  margin-bottom: 15px;
+  margin-bottom: 16px;
 }
 .compare-options select {
   flex: 1;

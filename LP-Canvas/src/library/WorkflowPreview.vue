@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watchPostEffect } from 'vue'
-import { offline, modelKey } from '../flow/graph'
+import { offline, modelKey } from '../flow/catalog'
+import { canvasPalette } from '../ui/canvasPalette'
 import { branchIndex } from '../flow/branches'
 import { bounds, width, height, color, pinAt, curve } from '../flow/visual'
 import { display } from '../flow/labels'
@@ -61,22 +62,38 @@ watchPostEffect(() => {
     )
     ctx.stroke(new Path2D(path))
   }
-  const style = props.showParts ? getComputedStyle(el) : undefined
+  const ink = canvasPalette.value
+  ctx.globalAlpha = 1
   for (const n of w.nodes) {
-    ctx.fillStyle = color(n.kind)
-    ctx.globalAlpha = w.target === n.id ? 0.95 : 0.22
-    ctx.fillRect(n.x, n.y, width(n), height(n))
-    ctx.globalAlpha = 1
-    ctx.fillRect(n.x, n.y, width(n), Math.min(26, height(n)))
+    const target = w.target === n.id
+    if (ink.classic) {
+      ctx.fillStyle = target ? ink.active : color(n.kind)
+      ctx.globalAlpha = target ? 1 : 0.22
+      ctx.fillRect(n.x, n.y, width(n), height(n))
+      ctx.globalAlpha = 1
+      ctx.fillRect(n.x, n.y, width(n), Math.min(26, height(n)))
+    } else {
+      ctx.beginPath()
+      ctx.roundRect(n.x, n.y, width(n), height(n), 16)
+      ctx.fillStyle = target ? ink.active : ink.surface
+      ctx.fill()
+      ctx.strokeStyle = target ? ink.accent : ink.border
+      ctx.lineWidth = (target ? 3 : 1.5) / s
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.roundRect(n.x + 14, n.y + 14, Math.min(58, width(n) * 0.28), 8, 4)
+      ctx.fillStyle = color(n.kind)
+      ctx.fill()
+    }
     // Keep the thumbnail legible without creating one DOM element per node.
-    if (style && width(n) * s >= 76 && height(n) * s >= 53) {
+    if (props.showParts && width(n) * s >= 76 && height(n) * s >= 53) {
       const text = captions[n.kind] ?? offline.capabilities.nodes[n.kind]?.title
       if (!text || (text.length > 4 && n.kind !== 'dataset')) continue
       ctx.save()
       ctx.translate(n.x + width(n) / 2, n.y + (height(n) + 26) / 2)
       ctx.scale(1 / s, 1 / s)
-      ctx.fillStyle = w.target === n.id ? style.backgroundColor : style.color
-      ctx.font = '600 23px "Microsoft YaHei", sans-serif'
+      ctx.fillStyle = target ? ink.selectedText : ink.text
+      ctx.font = '600 23px ' + ink.font
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
       ctx.fillText(text, 0, 0, width(n) * s - 12)
@@ -142,11 +159,13 @@ watchPostEffect(() => {
   color: var(--fg);
   width: 100%;
   display: block;
+  background-color: var(--bg);
+  border-radius: var(--radius-menu);
+  background-image: var(--grid);
+  background-size: 16px 16px;
+}
+:where([data-design='classic']) .flow-preview {
   background-color: var(--panel);
   border: 1px solid var(--line);
-  background-image:
-    linear-gradient(var(--grid-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
-  background-size: 16px 16px;
 }
 </style>

@@ -10,22 +10,40 @@ from statistics import median
 from . import __version__
 from .data.samples import build_manifest
 from .files import UserError, fingerprint, unchanged
+from .identity import actual_hashes, input_identity, measured_inputs
+from .kernels.stats import dispatch_metrics, initial_metrics
 from .run import Run
 from .runtime import peak
-from .tuning import MEASURE, WARMUP, candidates, dispatch_issue, probe_config, recommend, workload
+from .tuning import (
+    MEASURE,
+    WARMUP,
+    candidates,
+    dispatch_issue,
+    probe_batches,
+    probe_config,
+    recommend,
+    refinement,
+    workload,
+)
 from .validation import preflight
 
 
 class ProbeRun(Run):
     """Ephemeral Runs have no journal, save or publication channel."""
 
-    prefetched = 0
+    prefetched = gates = retained = 0
 
     def emit(self, kind, **values):
         if kind == "training":
             self.setup = values["setup_seconds"]
+        elif kind == "memory_plan":
+            self.retained = values.get("retention_bytes", 0)
+            self.prefetch_host_bytes = values.get("prefetch_host_bytes")
         elif kind == "acceleration":
+            self.initial = initial_metrics(values, getattr(self, "prefetch_host_bytes", None))
             self.prefetched = values.get("prefetched_blocks", 0)
+            self.gates = values.get("cached_gates", 0)
+            self.retained = values.get("retention_bytes", self.retained)
         elif kind == "kernel_dispatch":
             self.operators = values["operators"]
 
@@ -62,42 +80,70 @@ def release(cuda):
         import torch
 
         torch.cuda.empty_cache()
+        # Every candidate re-plans pinned prefetch from current free RAM. A
+        # previous model may have returned GiBs to the host caching allocator,
+        # which still look occupied to the OS. Trim only between trials.
+        trim = getattr(getattr(torch, "accelerator", None), "empty_host_cache", None)
+        if trim is None:
+            trim = getattr(torch._C, "_host_emptyCache", None)
+        if callable(trim):
+            trim()
 
 
-def _trial(run, notify):
+def summarize(work, windows):
+    """Weight update times, never rates. A slower bucket consumes more wall time."""
+    results = []
+    for segment, times in zip(work["segments"], windows, strict=True):
+        if len(times) != MEASURE or min(times) <= 0:
+            raise UserError("测速未完成全部更新")
+        examples = segment["batch"] * work["accumulation"]
+        results.append({**segment, "it_per_sec": MEASURE / sum(times), "seconds": sum(times),
+                        "median_it_per_sec": 1 / median(times), "images_per_sec": examples * MEASURE / sum(times),
+                        "min_ms": min(times) * 1000, "max_ms": max(times) * 1000})
+    weights = [r["batches"] / work["covered_batches"] for r in results]
+    elapsed = sum(w / r["it_per_sec"] for w, r in zip(weights, results, strict=True))
+    typical = sum(w / r["median_it_per_sec"] for w, r in zip(weights, results, strict=True))
+    images = sum(w * r["batch"] * work["accumulation"] for w, r in zip(weights, results, strict=True))
+    return {"it_per_sec": 1 / elapsed, "median_it_per_sec": 1 / typical, "images_per_sec": images / elapsed,
+            "seconds": sum(r["seconds"] for r in results), "segments": results}
+
+
+def _trial(run, notify, work):
     import torch
 
     from .core import train
 
-    times = []
-    examples = 0
+    windows = [[] for _ in work["segments"]]
     previous = 0
 
     def tick(step, count, device):
-        nonlocal previous, examples
+        nonlocal previous
         if device.type == "cuda":
             torch.cuda.synchronize(device)
         now = time.perf_counter()
-        if step > WARMUP:
-            times.append(now - previous)
-            examples += count
+        index, offset = divmod(step - 1, WARMUP + MEASURE)
+        if count != work["segments"][index]["batch"] * work["accumulation"]:
+            raise UserError("测速样本数与分桶计划不符")
+        if offset >= WARMUP:
+            windows[index].append(now - previous)
         notify(step)
         previous = time.perf_counter()
 
-    code = train(run, probe=tick)
-    if code or len(times) != MEASURE or sum(times) <= 0:
+    if train(run, probe=tick, probe_batches=list(probe_batches(work))):
         raise UserError("测速未完成全部更新")
     device = torch.device(run.cfg["runtime"]["device"])
-    return {"it_per_sec": MEASURE / sum(times), "median_it_per_sec": 1 / median(times),
-            "images_per_sec": examples / sum(times),
+    execution = {**getattr(run, "initial", {}), **dispatch_metrics(run.operators)}
+    return {**summarize(work, windows), **({"execution": execution} if execution else {}),
+            "activation_mib": round(run.retained / 2**20, 2), "gates": run.gates,
+            "muon_compact_calls": run.operators.get("muon_update", {}).get("compact_calls", 0),
             "nvfp4_calls": run.operators.get("nvfp4_backward", {}).get("used", 0),
             "attention": run.operators.get("attention", {}).get("observed", {}),
             "prefetch": bool(run.prefetched or run.operators.get("weight_prefetch", {}).get("used")),
-            "setup_seconds": run.setup, "seconds": sum(times), **peak(device)}
+            "setup_seconds": run.setup, **peak(device)}
 
 
-def measure(cfg, scratch, notify, *, fast=False, four_bit=False, known=()):
-    """Verify all inputs offline, encode the same bucket once, then reset each model."""
+def measure(cfg, scratch, notify, *, fast=False, four_bit=False, multi_bucket=False, optimize=False, known=()):
+    """Verify all inputs offline, encode representative batches once, then reset each model."""
     from .components.registry import REGISTRY
     from .models.inventory import LiveVerification
 
@@ -116,7 +162,7 @@ def measure(cfg, scratch, notify, *, fast=False, four_bit=False, known=()):
     checked = preflight(cfg, verify_files=True, acquire=False, token_report=True,
                         model_plan=plan, emit=LiveVerification(event))
     options = candidates(cfg, fast=fast, four_bit=four_bit)
-    samples, work = workload(checked, cfg)
+    samples, work = workload(checked, cfg, multi_bucket=multi_bucket)
     machine = hardware(cfg["runtime"]["device"])
     import torch
 
@@ -126,7 +172,7 @@ def measure(cfg, scratch, notify, *, fast=False, four_bit=False, known=()):
             if option["changes"].get("attention_backend") == "flash":
                 option["changes"]["attention_backend"] = (
                     "auto" if cfg["runtime"]["attention_backend"] == "efficient" else "efficient")
-    signature = fingerprint(["timing-v1", machine, cfg, checked.parts, checked.manifest["digest"],
+    signature = fingerprint(["timing-v3", optimize, machine, cfg, checked.parts, checked.manifest["digest"],
                              checked.adapter_sources, checked.resume_source, options, work])
     if signature in known:
         return signature, None
@@ -153,17 +199,23 @@ def measure(cfg, scratch, notify, *, fast=False, four_bit=False, known=()):
         release(cuda)
 
     results = []
-    for i, choice in enumerate(options):
+    budget = cfg["runtime"]["vram_budget_gib"] if cuda and not cfg["runtime"]["low_vram"] else 0
+    original_count = len(options)
+    i = 0
+    while i < len(options):
+        choice = options[i]
+
         def progress(step, index=i, name=choice["id"]):
             notify("testing", index=index, count=len(options), candidate=name, step=step,
-                   steps=WARMUP + MEASURE, machine=machine, work=work, results=results)
+                   optimizing=optimize and index >= original_count,
+                   steps=trial["training"]["max_steps"], machine=machine, work=work, results=results)
 
         progress(0)
         unchanged(checked.parts)
         settings = deepcopy(trial)
         settings["runtime"].update(choice["changes"])
         try:
-            stats = _trial(create(settings), progress)
+            stats = _trial(create(settings), progress, work)
             if reason := dispatch_issue(choice, stats, results[0] if results else None):
                 stats["inactive"] = reason
         except torch.cuda.OutOfMemoryError:
@@ -172,7 +224,12 @@ def measure(cfg, scratch, notify, *, fast=False, four_bit=False, known=()):
             stats = {"error": str(exc)[:320] or "当前设备无法完成此方案"}
         results.append({**choice, **stats})
         release(cuda)
+        i += 1
+        if optimize and i == original_count:
+            options.extend(refinement(cfg, results, budget))
     unchanged(checked.parts)
-    budget = cfg["runtime"]["vram_budget_gib"] if cuda and not cfg["runtime"]["low_vram"] else 0
+    inputs = measured_inputs(input_identity(checked.samples, checked.manifest["tag_csv"]),
+                             actual_hashes(checked.parts), checked.adapter_sources, checked.resume_source)
     return signature, {"machine": machine, "work": work, "results": results, "budget_gib": budget,
+                       "inputs": inputs, "optimized": optimize, "extra_candidates": len(options) - original_count,
                        "recommended": recommend(results, budget), "measured_at": int(time.time())}

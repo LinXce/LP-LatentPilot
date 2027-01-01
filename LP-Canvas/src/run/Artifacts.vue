@@ -4,12 +4,22 @@ import { FileBox, History, RefreshCw, Copy, FileSearch } from '@lucide/vue'
 import { available as canInspect, inspectWeights } from '../weights/state'
 import { notify, online, snapshot } from '../client'
 import Modal from '../ui/Modal.vue'
+import ModeButtons from '../ui/ModeButtons.vue'
 import { creating, derive } from './history'
-import { bytes } from '../flow/preflight'
+import { bytes } from '../format'
 import { data, error, loading, loadAssets } from './assets'
 import { target, tab } from './state'
 import { finished } from './protocol'
 import { fullWeightPath, resultFiles } from './resultInfo'
+const purposes: Record<string, string> = {
+  manual: '手动保存',
+  timer: '定时保存',
+  stop: '停止保存',
+  final: '最终状态',
+  disk: '空间保护',
+  validation: '验证中断',
+  scheduled: '按计划保存',
+}
 const latest = computed(() => resultFiles(data.value, target.value?.plan.total_steps ?? 0))
 const weight = computed(() => latest.value.weight)
 const extension = ref<{ run: string; asset: string; step: number; per: number }>()
@@ -100,12 +110,23 @@ async function copy(path: string, label: string) {
         <h4>
           <component :is="group.icon" :size="15" />
           {{ group.title }} · {{ group.items.length }}
+          <small v-if="group.state && data.retired_count">
+            已按策略清理 {{ data.retired_count }} 个自动检查点
+          </small>
         </h4>
         <div v-for="item in group.items" :key="item.path" class="artifact-item">
           <span>第 {{ item.step }} 步</span>
           <span class="path" :title="item.path">{{ item.path.split('/').at(-1) }}</span>
           <small>
-            {{ item.ema ? 'EMA' : item.inspect_only ? '仅查看' : group.state ? '完整状态' : '普通权重' }}
+            {{
+              item.ema
+                ? 'EMA'
+                : item.inspect_only
+                  ? '仅查看'
+                  : group.state
+                    ? (purposes[item.purpose ?? ''] ?? '完整状态')
+                    : '普通权重'
+            }}
           </small>
           <small v-if="!group.state && item.bytes">{{ bytes(item.bytes) }}</small>
           <small class="digest" :title="item.sha256">{{ item.sha256?.slice(0, 10) }}</small>
@@ -168,23 +189,16 @@ async function copy(path: string, label: string) {
     </template>
     <Modal v-if="extension" title="追加训练" @close="extension = undefined">
       <p>从第 {{ extension.step }} 步的完整检查点开始，保留优化器、数据顺序、随机状态和已有 EMA。</p>
-      <div class="flex-row">
-        <button
-          class="outline"
-          :aria-pressed="byEpoch"
-          :class="{ primary: byEpoch }"
-          @click="byEpoch = true"
-        >
-          轮次
-        </button>
-        <button
-          class="outline"
-          :aria-pressed="!byEpoch"
-          :class="{ primary: !byEpoch }"
-          @click="byEpoch = false"
-        >
-          步数
-        </button>
+      <div class="flex-row extension-amount">
+        <ModeButtons
+          title="追加训练单位"
+          :active="byEpoch ? 'epochs' : 'steps'"
+          :choices="[
+            { key: 'epochs', label: '轮次' },
+            { key: 'steps', label: '步数' },
+          ]"
+          @choose="byEpoch = $event === 'epochs'"
+        />
         <input type="number" min="1" aria-label="追加数量" v-model.number="rounds" style="width: 8em" />
       </div>
       <p v-if="Number.isSafeInteger(extra) && extra > 0">
@@ -213,6 +227,9 @@ async function copy(path: string, label: string) {
   </div>
 </template>
 <style scoped>
+.extension-amount {
+  flex-wrap: wrap;
+}
 .artifacts {
   font-size: 13px;
   color: var(--muted);

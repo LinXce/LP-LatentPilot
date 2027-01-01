@@ -7,39 +7,32 @@ from .attention import retain_joint_attention
 from .cuda_ops import PackedGate, share_input
 
 
-def eligible(block):
+def _cacheable(layer):
     from ..methods.lokr import LoKrLinear
     from ..methods.lora import LoRALinear
 
+    if type(layer) is LoKrLinear:
+        if (layer.mix_plan is None or layer.factor != 8 or layer.rank not in (16, 32, 64)
+                or getattr(layer.base, "gemm_plan", None) is None):
+            return False
+    elif type(layer) is not LoRALinear or not layer.fused_add or layer.int8_up is None:
+        return False
+    return (not layer.dropout and not layer.rank_dropout and not layer.module_dropout
+            and bool(layer.base.kernels) and layer.compute_dtype != torch.float32)
+
+
+def eligible(block):
     if not block.kernels or "gate" not in block.kernels or "gate_grad" not in block.kernels:
         return False
-    for key in ("ffn_up_gate", "ffn_down"):
-        layer = block.proj[key]
-        if type(layer) is LoKrLinear:
-            if (layer.mix_plan is None or layer.factor != 8 or layer.rank not in (16, 32, 64)
-                    or getattr(layer.base, "gemm_plan", None) is None):
-                return False
-        elif type(layer) is not LoRALinear or not layer.fused_add or layer.int8_up is None:
-            return False
-        if layer.dropout or not layer.base.kernels:
-            return False
-    return True
+    return all(_cacheable(block.proj[key]) for key in ("ffn_up_gate", "ffn_down"))
 
 
 def can_retain_projections(block):
-    from ..methods.lora import LoRALinear
-
-    for key in "qkvo":
-        layer = block.proj[key]
-        if (type(layer) is not LoRALinear or not layer.fused_add or not layer.int8_up
-                or layer.dropout or layer.rank_dropout or layer.module_dropout
-                or not layer.base.kernels or layer.compute_dtype == torch.float32):
-            return False
-    return True
+    return all(_cacheable(block.proj[key]) for key in "qkvo")
 
 
 def _attention(block, x, angles, mod, mask):
-    # Keep the LoRA and frozen edges interleaved in Q/K/V order. Precomputing
+    # Keep the adapter and frozen edges interleaved in Q/K/V order. Precomputing
     # all three low-rank branches first changes the BF16 gradient sum for y.
     y = checkpoint(block.attention_input, x, mod, True, use_reentrant=False, preserve_rng_state=False)
     with share_input(y):

@@ -75,6 +75,14 @@ class Checks:
             except Exception:
                 # Optional historical evidence must never invalidate a successful preflight.
                 logging.warning("无法读取预估参考数据", exc_info=True)
+        if comp and self.store and scope == "train" and comp.branch.groups.get("state"):
+            from .recovery import resume_changes
+
+            try:
+                if changes := resume_changes(self.store, comp):
+                    result["resume_changes"] = changes
+            except (Problem, ValueError, TypeError, KeyError, OSError):
+                logging.warning("无法获取续训差异，保留原预检结果", exc_info=True)
         if result.get("error"):
             from .recovery import diagnose
 

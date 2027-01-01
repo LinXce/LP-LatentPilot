@@ -58,6 +58,7 @@ class KreaSession(FlowSession):
         model.split_checkpoint = runtime.get("low_vram", False)
         model.first_adapted = first
         model.retained_attention_blocks = retained
+        self.activation_bytes = extra
         if mode == "fast_bf16" and run.resources.get("nvfp4_projections"):
             from .nvfp4 import enable_fast_decode
 
@@ -80,6 +81,13 @@ class KreaSession(FlowSession):
                  prefetched_blocks=count if staged else 0, staging=staged and staging,
                  retained_attention_blocks=retained)
         self.model = model
+
+    def activation_controls(self):
+        from ..adaptive import Retention
+
+        plan = Retention(self.activation_bytes)
+        plan.track(self.model, "retained_attention_blocks", 0, self.model.retained_attention_blocks // 2)
+        return plan
 
     def preview(self, reader, step, epoch):
         stride = self.run.component.stride

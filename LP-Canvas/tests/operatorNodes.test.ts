@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { effective, expandParts, exposeKernels, mergeParts, parts } from '../src/flow/modules.ts'
 import { exchange } from '../src/flow/documents.ts'
-import { offline, example, link, node, newBlock } from '../src/flow/graph.ts'
+import { branchCatalog, offline, example, link, node, newBlock } from '../src/flow/graph.ts'
+import { operatorIssues } from '../src/flow/operatorChecks.ts'
 import { enabled, updateMode } from '../src/flow/conditional.ts'
 import { fieldOwner, reviewBranch } from '../src/flow/preparation.ts'
 import { height, layout, socketY } from '../src/flow/visual.ts'
@@ -124,6 +125,63 @@ test('changing mode and optimizer parks only incompatible compact fields and res
     optimizer,
   )
 })
+test('implicit optimizer switches with the model, respects manual values and restores hidden parameters', () => {
+  const w = example()
+  const key = 'training.optimizer'
+  const extras = { 'training.momentum': 0.8, 'training.muon_update': 'legacy' }
+  const opt = newBlock('optimizer', 0, 0, extras, 'optimizer')
+  w.nodes.push(opt)
+  w.edges.push(link('optimizer', 'train', 'optimizer'))
+  const fields = branchCatalog(w, opt).fields
+  assert.equal(enabled('training.momentum', {}, opt.kind, fields), true)
+  assert.equal(enabled('training.beta1', {}, opt.kind, fields), false)
+  assert.deepEqual(operatorIssues(w, get(w, 'train'), specs), [])
+  const moved = { ...w, nodes: changeModel(w, get(w, 'model'), 'anima') }
+  const adam = get(moved, 'optimizer')
+  assert.deepEqual(adam.params, {})
+  assert.deepEqual(adam.inactive, extras)
+  assert.equal(branchCatalog(moved, adam).fields[key].default, 'adamw')
+  adam.params['training.beta1'] = 0.85
+  const back = { ...moved, nodes: changeModel(moved, get(moved, 'model'), 'moss_image_base') }
+  assert.deepEqual(get(back, 'optimizer').params, extras)
+  assert.equal(get(back, 'optimizer').inactive?.['training.beta1'], 0.85)
+  const manual = updateMode(extras, undefined, key, 'adamw', opt.kind, fields)
+  assert.deepEqual(manual.params, { [key]: 'adamw' })
+  assert.deepEqual(
+    updateMode(manual.params, manual.inactive, key, undefined, opt.kind, fields).params,
+    extras,
+  )
+  const other = { ...w, nodes: w.nodes.map((n) => (n === opt ? { ...n, params: { [key]: 'lion' } } : n)) }
+  const switched = { ...other, nodes: changeModel(other, get(other, 'model'), 'krea2') }
+  assert.equal(get(switched, 'optimizer').params[key], 'lion')
+})
+
+test('a shared optimizer picks the receiving model for validation and merging respects implicit Muon', () => {
+  const w = example()
+  const opt = newBlock('optimizer', 0, 0, {}, 'optimizer')
+  const kernel = newBlock('muon_kernel', 0, 0, { 'training.muon_batch': false }, 'kernel')
+  const other = newBlock('train', 0, 0, {}, 'other')
+  const model = newBlock('model', 0, 0, { 'components.base_model': 'krea2' }, 'krea')
+  w.nodes.push(
+    opt,
+    kernel,
+    other,
+    model,
+    newBlock('adapter', 0, 0, { 'components.adapter': 'lokr' }, 'lokr'),
+  )
+  w.edges.push(
+    link('kernel', 'optimizer', 'muon_kernel'),
+    link('optimizer', 'train', 'optimizer'),
+    link('optimizer', 'other', 'optimizer'),
+    link('krea', 'lokr', 'base'),
+    link('lokr', 'other', 'adapted'),
+  )
+  assert.deepEqual(operatorIssues(w, node(w, 'train')!, specs), [])
+  assert.equal(operatorIssues(w, other, specs)[0].field, 'training.muon_batch')
+  const merged = { ...w, ...mergeParts(w, opt, specs, 'muon_kernel') }
+  assert.equal(get(merged, 'optimizer').params['training.muon_batch'], false)
+})
+
 test('a shared kernel is checked per destination and review points to the third-level provider', () => {
   const w = splitAll()
   const other = newBlock('train', 1200, 300, {}, 'other'),

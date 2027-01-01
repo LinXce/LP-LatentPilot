@@ -36,7 +36,8 @@
 .page-title {
   color: var(--fg);
   margin-left: 6px;
-  font-size: 16px;
+  font-size: 18px;
+  letter-spacing: -0.02em;
 }
 .return-board {
   width: 34px;
@@ -44,11 +45,11 @@
 }
 .nav-anchor {
   --rail-slim: 58px;
-  --gutter: 10px;
-  --icon-x: 9px;
-  --row-height: 41px;
-  --row-space: 5px;
-  --label-height: 44px;
+  --gutter: 8px;
+  --icon-x: 11px;
+  --row-height: 40px;
+  --row-space: 4px;
+  --label-height: 40px;
   width: var(--rail-wide);
   flex: none;
   position: relative;
@@ -68,7 +69,7 @@
   width: var(--rail-wide);
   display: flex;
   flex-direction: column;
-  background: var(--surface);
+  background: var(--panel);
   border-right: 1px solid var(--line);
   overflow-x: hidden;
   overflow-y: auto;
@@ -81,7 +82,7 @@
   width: var(--rail-slim);
 }
 .overlay .nav-rail {
-  box-shadow: 6px 0 var(--shadow);
+  box-shadow: var(--shadow-pop);
 }
 .nav-shade {
   position: fixed;
@@ -102,7 +103,7 @@
 }
 .brand {
   height: 56px;
-  padding-left: 14px;
+  padding-left: 13px;
   color: var(--fg);
   border-bottom: 1px solid var(--line);
   font: 700 15px/1 var(--sans);
@@ -113,14 +114,14 @@
 }
 .brand img {
   flex: none;
-  box-shadow: 2px 2px var(--offset);
+  border-radius: var(--radius);
 }
-.nav-rail :is(span, strong, .key-hint, .rail-toggle i) {
+.nav-rail :is(span, strong, .key-hint) {
   transition:
     opacity 0.15s var(--ease),
     translate 0.19s var(--ease);
 }
-.folded .nav-rail :is(span, strong, .key-hint, .rail-toggle i) {
+.folded .nav-rail :is(span, strong, .key-hint) {
   position: absolute;
   max-width: 0;
   overflow: hidden;
@@ -129,27 +130,21 @@
   pointer-events: none;
 }
 .nav-rail .rail-toggle {
-  margin: 12px var(--gutter) 0;
-  padding: 0 10px;
-  height: 33px;
+  margin: 8px var(--gutter) 0;
+  padding: 0 var(--icon-x);
+  height: 32px;
   gap: 12px;
   font-size: 12px;
   color: var(--muted);
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  font-weight: 600;
 }
-.rail-toggle i {
-  margin-left: auto;
-  width: 3px;
-  height: 3px;
-  background: currentColor;
-  color: var(--border);
-  box-shadow:
-    -5px 0,
-    -10px 0,
-    -5px -5px,
-    -10px -5px,
-    -10px -10px;
-  flex: none;
-  translate: 0 4px;
+.folded .nav-rail .rail-toggle {
+  justify-content: center;
+}
+.nav-rail .rail-toggle span {
+  color: var(--sub);
 }
 .nav-rail nav {
   position: relative;
@@ -157,7 +152,7 @@
   flex-direction: column;
   gap: var(--row-space);
   isolation: isolate;
-  padding: 10px var(--gutter) 20px;
+  padding: 8px var(--gutter) 16px;
 }
 .nav-rail .rail-link {
   position: relative;
@@ -165,11 +160,12 @@
   height: var(--row-height);
   font-size: 14px;
   color: var(--muted);
-  font-weight: 550;
+  font-weight: 500;
 }
 .rail-link b {
   margin-left: auto;
-  font: 12px var(--mono);
+  font-size: 12px;
+  border-radius: var(--radius-sm);
   color: var(--a);
   background: var(--raised);
   padding: 2px 5px;
@@ -184,27 +180,28 @@
 }
 .nav-rail .rail-open,
 .nav-rail .rail-new {
-  margin: 4px var(--gutter) 1px;
+  margin: 4px var(--gutter) 0;
   padding: 0 var(--icon-x);
   height: var(--row-height);
   font-size: 14px;
-  color: var(--a);
-  border: 1px solid var(--line);
+  color: var(--fg);
 }
 .nav-rail .rail-new {
-  background: var(--raised);
+  color: var(--a);
+  background: var(--surface);
+  box-shadow:
+    0 1px 2px var(--shadow),
+    inset 0 0 0 1px var(--line);
+  font-weight: 600;
 }
 .rail-open svg,
 .rail-new svg {
   flex: none;
 }
-.nav-rail .rail-open:hover:not(:disabled),
-.nav-rail .rail-new:hover:not(:disabled) {
-  border-color: var(--a);
-}
 .nav-rail .shelf-trigger {
   position: relative;
   height: var(--label-height);
+  font-weight: 600;
   padding: 0 var(--icon-x);
   color: var(--muted);
   font-size: 12px;
@@ -220,19 +217,19 @@
   color: var(--a);
   background: var(--raised);
 }
-.nav-rail .rail-link[aria-current] {
-  color: #fff;
+.nav-rail .rail-link[aria-current],
+.nav-rail .rail-link[aria-current]:hover:enabled {
+  color: var(--selection-fg);
   background: transparent;
-}
-.nav-rail .rail-link[aria-current]:hover:not(:disabled) {
-  color: #fff;
-  background: #2358d11f;
+  font-weight: 600;
 }
 .rail-highlight {
   pointer-events: none;
   z-index: -1;
   position: absolute;
-  inset: 10px var(--gutter) auto;
+  inset: 8px var(--gutter) auto;
+  background: var(--selection-bg);
+  border-radius: var(--radius);
   height: var(--row-height);
   transform: translateY(
     calc(
@@ -242,32 +239,8 @@
   );
   transition: transform 0.24s var(--ease);
 }
-.rail-highlight::before,
-.rail-highlight::after {
-  content: '';
-  position: absolute;
-}
-.rail-highlight::before {
-  inset: 9px calc(-1 * var(--gutter)) -8px 20px;
-  border: 1px solid var(--border);
-  border-right: 0;
-  background:
-    repeating-linear-gradient(135deg, transparent 0 5px, var(--line) 5px 6px, transparent 6px 10px) left
-      bottom / 100% 8px no-repeat,
-    var(--surface);
-}
-.rail-highlight::after {
-  inset: 0;
-  background:
-    linear-gradient(white, white) right 12px center / 5px 5px no-repeat,
-    var(--klein);
-}
-.folded .rail-highlight::after,
-.nav-rail nav:has(.rail-link[aria-current] b) .rail-highlight::after {
-  background: var(--klein);
-}
 .nav-tail {
-  padding: 10px var(--gutter);
+  padding: 8px var(--gutter);
   margin-top: auto;
   border-top: 1px solid var(--line);
 }
@@ -276,8 +249,8 @@
 }
 .nav-rail .nav-tail .settings-trigger[aria-current],
 .nav-rail .nav-tail .settings-trigger[aria-current]:hover {
-  color: white;
-  background: var(--klein);
+  color: var(--selection-fg);
+  background: var(--selection-bg);
 }
 .nav-tail .key-hint {
   margin-left: auto;
@@ -304,6 +277,7 @@
   color: var(--fg);
   width: 46px;
   border: 0;
+  border-radius: 0;
 }
 .window-commands svg {
   fill: none;
@@ -371,8 +345,8 @@
 @media (max-width: 560px) {
   .nav-anchor {
     --rail-slim: 46px;
-    --gutter: 5px;
-    --icon-x: 8px;
+    --gutter: 4px;
+    --icon-x: 9px;
   }
   .brand {
     padding-left: 8px;
@@ -416,7 +390,7 @@
   align-items: center;
   gap: 10px;
   flex: none;
-  margin: 9px 8px 4px;
+  margin: 8px 8px 4px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
@@ -434,8 +408,8 @@
 
 @media (max-height: 620px) {
   .nav-anchor {
-    --row-height: 33px;
-    --row-space: 3px;
+    --row-height: 32px;
+    --row-space: 4px;
     --label-height: 32px;
   }
   .nav-rail .rail-toggle {

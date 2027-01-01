@@ -30,6 +30,9 @@ class ContractTests(unittest.TestCase):
         cls.addClassCleanup(folder.cleanup)
         cls.root = Path(folder.name).resolve()
         cls.path = tiny_pipeline(cls.root)
+        # These compatibility tests exercise AdamW's two moments and step counter.
+        text = cls.path.read_text(encoding="utf8")
+        cls.path.write_text(text.replace("[training]", '[training]\noptimizer = "adamw"'), encoding="utf8")
 
     def setUp(self):
         self.enterContext(redirect_stdout(io.StringIO()))
@@ -63,6 +66,25 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(left.keys(), right.keys())
             for key, value in left.items():
                 self.assertTrue(torch.equal(value, right[key]), key)
+
+    def test_implicit_optimizer_keeps_adamw_state_across_default_change(self):
+        import tomllib
+
+        first = self.fit()
+        saved = first.directory / "checkpoints/step_00000002"
+        raw = tomllib.loads(self.path.read_text(encoding="utf8"))
+        raw["training"].pop("optimizer")
+        self.assertEqual(config.parse(raw, self.root)["training"]["optimizer"], "muon")
+        raw["resume"] = {"state": str(saved)}
+        resumed = config.parse(raw, self.root)
+        self.assertEqual(resumed["training"]["optimizer"], "adamw")
+        self.assertEqual(resumed, {**config.load(self.path), "resume": resumed["resume"]})
+        preflight(resumed)
+        raw["training"]["optimizer"] = "muon"
+        explicit = config.parse(raw, self.root)
+        self.assertEqual(explicit["training"]["optimizer"], "muon")
+        with self.assertRaises(UserError):
+            preflight(explicit)
 
     def test_package_version_is_provenance_but_contract_is_strict(self):
         first = self.fit()

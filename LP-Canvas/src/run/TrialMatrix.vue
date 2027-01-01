@@ -128,7 +128,8 @@ const facts = computed(() => [
   --head: 40px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  column-gap: 16px;
+  row-gap: 16px;
   min-height: 0;
   min-width: 0;
   color: var(--fg);
@@ -140,7 +141,7 @@ const facts = computed(() => [
 .has-base {
   /* Match the reference width to one strength column, excluding the row label and gap. */
   grid-template-columns:
-    max(var(--min-cell), calc((100% - var(--row-header) - 12px) / (var(--cols) + 1)))
+    max(var(--min-cell), calc((100% - var(--row-header) - 16px) / (var(--cols) + 1)))
     minmax(0, 1fr);
 }
 .has-base:where(:not(.one-row)) {
@@ -151,11 +152,14 @@ const facts = computed(() => [
 }
 aside {
   min-width: 0;
+  border-radius: var(--radius-menu);
+  overflow: hidden;
   border: 1px solid var(--line);
   background: var(--surface);
   align-self: start;
 }
 .ref-heading {
+  border-radius: var(--radius-menu) var(--radius-menu) 0 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -249,6 +253,7 @@ dd {
   align-content: start;
 }
 .matrix-scroll {
+  border-radius: var(--radius-menu);
   align-self: start;
   max-width: 100%;
   max-height: var(--matrix-space);
@@ -332,7 +337,8 @@ tbody th {
 }
 .method {
   display: inline-block;
-  color: var(--a);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
   background: var(--raised);
   border: 1px solid var(--line);
   padding: 1px 8px;
@@ -340,9 +346,9 @@ tbody th {
   font-size: 12px;
 }
 .method.ema {
-  background: var(--klein);
-  color: white;
-  border-color: var(--klein);
+  background: var(--selection-bg);
+  color: var(--selection-fg);
+  border-color: var(--selection-bg);
 }
 .transfer {
   margin-top: 12px;
@@ -362,6 +368,7 @@ tbody tr:hover th {
   .one-row .reference,
   .has-base.one-row .conditions {
     border: 1px solid var(--line);
+    border-radius: var(--radius-menu);
     background: var(--surface);
   }
   .has-base.one-row .conditions {

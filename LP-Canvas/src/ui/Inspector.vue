@@ -2,7 +2,8 @@
 import KeyHint from './KeyHint.vue'
 import BundleInspector from './BundleInspector.vue'
 import { selectedBundle } from '../flow/presetActions'
-import { folds, rememberDetails } from '../theme'
+import PixelGlyph from './PixelGlyph.vue'
+import { classic, folds, rememberDetails } from '../theme'
 import ParameterFields from './ParameterFields.vue'
 import { captionHint } from '../flow/captions'
 import {
@@ -27,7 +28,7 @@ import { inspectionSource } from '../weights/branch'
 import KernelRecipients from './KernelRecipients.vue'
 import Modal from './Modal.vue'
 import ModuleInputs from './ModuleInputs.vue'
-import PixelGlyph from './PixelGlyph.vue'
+import { SlidersHorizontal } from '@lucide/vue'
 import { effective } from '../flow/modules'
 import { canPreview, preflight } from '../flow/preflight'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -44,17 +45,18 @@ import {
   ScanSearch,
 } from '@lucide/vue'
 import { current, doc, copy, paste, patch, remove, inspector, readonly, edit } from '../flow/editor'
-import { fieldsFor, setField } from '../flow/fields'
+import { fieldsFor, focusField, setField } from '../flow/fields'
 import { resetOverride } from '../flow/graph'
 import { specs, notify, online } from '../client'
 import { label, display } from '../flow/labels'
 import { icons, color } from '../flow/visual'
 import { selectedRun, recentFor } from '../run/observers'
-import { observe } from '../run/state'
+import { observe } from '../run/monitor'
 import { statuses } from '../run/protocol'
 import { hints } from '../flow/hints'
 import { users, isolate, targetFor, branchIndex } from '../flow/branches'
 import { select, focus } from '../flow/editor'
+import { trackDraftInput } from '../flow/draftInput'
 defineEmits<{ expand: [] }>()
 const needle = ref('')
 const keyForDetails = computed(() => JSON.stringify([doc.value.id, current.value?.id]))
@@ -74,7 +76,7 @@ watch(keyForDetails, () => {
 watch(
   focus,
   async ({ id, field: key }) => {
-    if (!key || id !== current.value?.id) return
+    if (!id || !key || id !== current.value?.id) return
     needle.value = ''
     await nextTick()
     if (!advanced.value && extra.value.some((row) => row.key === key)) {
@@ -84,7 +86,7 @@ watch(
     if (id !== current.value?.id) return
     const item = document.getElementById('in-' + key)
     item?.scrollIntoView({ block: 'center' })
-    item?.focus({ preventScroll: true })
+    focusField(item, id, key)
   },
   { immediate: true },
 )
@@ -222,7 +224,8 @@ function duplicateSelection() {
 <template>
   <aside class="inspector pane" aria-label="节点参数">
     <div class="pane-title">
-      <i class="pixel-tile"><PixelGlyph name="sliders" :size="16" /></i>
+      <i v-if="classic" class="pixel-tile"><PixelGlyph name="sliders" /></i>
+      <SlidersHorizontal v-else class="pane-icon" :size="17" aria-hidden="true" />
       <strong>节点参数</strong>
       <button
         class="expand-parameters"
@@ -243,6 +246,7 @@ function duplicateSelection() {
         </i>
         <input
           aria-label="重命名节点"
+          @input="trackDraftInput"
           :disabled="readonly"
           :value="current.label || specs[current.kind]?.title || current.kind"
           @change="patch(current.id, { label: ($event.target as HTMLInputElement).value.trim() })"

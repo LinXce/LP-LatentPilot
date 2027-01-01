@@ -19,7 +19,9 @@ import {
 } from '@lucide/vue'
 import { isTrialWeight } from './trialPlan'
 import {
+  current,
   doc,
+  inspector,
   inspecting,
   parameterMode,
   readonly,
@@ -42,32 +44,27 @@ import ControlDialog from './ControlDialog.vue'
 import LiveDialog from './LiveDialog.vue'
 import { online, snapshot, notify } from '../client'
 import {
-  monitor,
   activeCount,
   editorVisible,
   expanded,
   live,
-  pause,
   panel,
-  pending,
   paused,
   page,
   total,
   runs,
-  refresh,
-  observe,
   target,
   tab,
   lost,
   actionPending,
-  busy,
-  setPage,
 } from './state'
-import { type Run, statuses, stageText, percent, finished } from './protocol'
+import { monitor, pause, refresh, observe, setPage } from './monitor'
+import { pending, busy } from './submission'
+import { type Run, statuses, stageText, percent, finished, queuePageSize } from './protocol'
 import History from './History.vue'
 import Gallery from './Gallery.vue'
 import Artifacts from './Artifacts.vue'
-import { keepObservations } from './observers'
+import { isObserver, keepObservations } from './observers'
 import { followAssets, data as results, error as artifactError } from './assets'
 import Metrics from './Metrics.vue'
 import LogList from './LogList.vue'
@@ -105,7 +102,11 @@ onMounted(() => {
     panel.value = restoredSession.panel
     if (tabs.includes(restoredSession.tab)) tab.value = restoredSession.tab
   }
-  stop = monitor()
+  stop = monitor({
+    workflowId: () => doc.value.id,
+    hasObservers: () => doc.value.nodes.some(isObserver),
+    showLabels: () => inspector.value && !readonly.value && current.value?.kind === 'train',
+  })
   disconnect = connectDesktop(
     saveBeforeClose,
     () => {
@@ -286,12 +287,16 @@ const tabs = ['指标', '日志', '样图', '产物', '快照']
           </button>
           <p v-if="!runs.length" class="tip">{{ lost || !online ? '等待服务连接' : '暂无任务' }}</p>
         </div>
-        <div v-if="total > 25" class="flex-row pager">
-          <button title="上一页" :disabled="!page" @click="setPage(page - 25)">
+        <div v-if="total > queuePageSize" class="flex-row pager">
+          <button title="上一页" :disabled="!page" @click="setPage(page - queuePageSize)">
             <ChevronLeft :size="15" />
           </button>
-          <small>{{ 1 + page / 25 }} / {{ Math.ceil(total / 25) }}</small>
-          <button title="下一页" :disabled="page + 25 >= total" @click="setPage(page + 25)">
+          <small>{{ 1 + page / queuePageSize }} / {{ Math.ceil(total / queuePageSize) }}</small>
+          <button
+            title="下一页"
+            :disabled="page + queuePageSize >= total"
+            @click="setPage(page + queuePageSize)"
+          >
             <ChevronRight :size="15" />
           </button>
         </div>

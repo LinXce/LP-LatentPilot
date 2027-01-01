@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { api } from '../client'
+import { api } from '../http'
 import type { Progress, GradientReport } from './protocol'
 import type { Traces } from './traces'
 const props = defineProps<{ traces: Traces; run: string }>()

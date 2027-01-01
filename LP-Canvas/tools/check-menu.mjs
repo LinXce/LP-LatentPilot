@@ -5,6 +5,24 @@ import { withPage } from './with-engine.mjs'
 await withPage(async (page, server) => {
   const button = (name) => page.getByRole('button', { name, exact: true })
   const tab = (name) => page.getByRole('tab', { name, exact: true })
+  const style = (name) =>
+    page.getByRole('group', { name: '界面风格' }).getByRole('button', { name, exact: true })
+  const assertStyle = async (design, gridVisible = true) => {
+    const modern = design === 'minimal'
+    assert.equal(await page.locator('html').getAttribute('data-design'), design)
+    assert.equal(await style(modern ? '简约' : '经典').getAttribute('aria-pressed'), 'true')
+    assert.equal(await style(modern ? '经典' : '简约').getAttribute('aria-pressed'), 'false')
+    assert.equal(
+      await page
+        .locator('.stage .block')
+        .first()
+        .evaluate((el) => getComputedStyle(el).borderRadius),
+      modern ? '16px' : '0px',
+    )
+    const pattern = await page.locator('.stage').evaluate((el) => getComputedStyle(el).backgroundImage)
+    if (gridVisible) assert.match(pattern, modern ? /^radial-gradient/ : /^linear-gradient/)
+    else assert.equal(pattern, 'none')
+  }
   const files = page.locator('.flowname')
   const settings = button('设置')
   const grid = page.getByRole('checkbox', { name: '显示网格' })
@@ -81,9 +99,22 @@ await withPage(async (page, server) => {
   await selected('外观')
   assert.ok(await grid.isChecked())
   assert.ok(await minimap.isChecked())
+  await assertStyle('classic')
+  const firstCard = await page.locator('.stage .block').first().elementHandle()
+  const view = await firstCard.evaluate((el) => el.style.transform)
+  await style('简约').click()
+  await assertStyle('minimal')
+  assert.ok((await grid.isChecked()) && (await minimap.isChecked()))
   await button('跟随系统').click()
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.locator('html[data-theme="dark"]').waitFor()
+  await style('经典').click()
+  await assertStyle('classic')
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+  await style('简约').click()
+  assert.ok(await board.evaluate((el) => el === document.querySelector('.stage')))
+  assert.ok(await firstCard.evaluate((el) => el.isConnected))
+  assert.equal(await firstCard.evaluate((el) => el.style.transform), view)
   await page.screenshot({ path: 'local/menu-appearance.png' })
   await page.emulateMedia({ colorScheme: 'light' })
   await page.locator('html[data-theme="light"]').waitFor()
@@ -128,6 +159,10 @@ await withPage(async (page, server) => {
   await press('Control+,')
   assert.equal(await page.locator('.file-menu').count(), 0)
   assert.equal(await button('跟随系统').getAttribute('aria-pressed'), 'true')
+  await assertStyle('minimal', false)
+  await style('经典').click()
+  await assertStyle('classic', false)
+  assert.equal(await minimap.isChecked(), false)
   await grid.check()
   await minimap.check()
   await page.locator('.hud.mini').waitFor({ state: 'attached' })
@@ -203,7 +238,7 @@ await withPage(async (page, server) => {
   assert.equal(file.name, '自定义项目.lpflow.json')
   const exported = JSON.parse(file.content)
   assert.equal(exported.name, '自定义项目')
-  for (const key of ['theme', 'grid', 'minimap']) assert.ok(!(key in exported))
+  for (const key of ['theme', 'design', 'grid', 'minimap']) assert.ok(!(key in exported))
   await files.click()
   await name.fill('长工作流名'.repeat(7))
   await name.press('Enter')
@@ -316,7 +351,9 @@ await withPage(async (page, server) => {
     if (width === 360) await page.screenshot({ path: 'local/menu-mobile.png' })
     await press('Escape')
     await settings.click()
-    await checkBounds('.settings-page,.settings-panel,.settings-page .menu-tabs')
+    await checkBounds(
+      '.settings-page,.settings-panel,.settings-page .menu-tabs,.designs button,.themes button',
+    )
     await tab('资源与服务').click()
     await checkBounds('.settings-page,.settings-panel')
     await press('Escape')
@@ -328,6 +365,11 @@ await withPage(async (page, server) => {
   await settings.click()
   await button('深色主题').click()
   await other.locator('html[data-theme="dark"]').waitFor()
+  await style('简约').click()
+  await other.locator('html[data-design="minimal"][data-theme="dark"]').waitFor()
+  await page.evaluate(() => localStorage.setItem('lp.canvas.design', 'unsupported'))
+  await other.locator('html[data-design="classic"][data-theme="dark"]').waitFor()
+  await style('经典').click()
   await minimap.uncheck()
   await other.locator('.hud.mini').waitFor({ state: 'detached' })
   await other.addInitScript(() =>
@@ -342,9 +384,11 @@ await withPage(async (page, server) => {
   await other.locator('.settings-trigger').click()
   await other.getByRole('button', { name: '深色主题' }).click()
   await other.locator('html[data-theme="dark"]').waitFor()
+  await other.getByRole('button', { name: '简约', exact: true }).click()
+  await other.locator('html[data-design="minimal"][data-theme="dark"]').waitFor()
   await other.getByText(/偏好仅在当前页面生效/).waitFor()
   await other.close()
   console.log(
-    'PASS settings, keyboard, theme and grid persistence, multi-window, template search, mobile layout',
+    'PASS settings, keyboard, design, theme and grid persistence, multi-window, template search, mobile layout',
   )
 })

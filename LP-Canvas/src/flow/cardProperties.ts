@@ -53,11 +53,12 @@ function commonRows(n: Block) {
     .flatMap((key) => {
       const owner = fieldOwner(w, n, key, catalog)
       if (restricted && groupScope.includes(key)) return []
-      const field = fieldsFor(owner)[key]
+      const fields = fieldsFor(owner)
+      const field = fields[key]
       if (!field || catalog[owner.kind]?.version !== owner.version) return []
       if (
         owner.kind !== 'value' &&
-        !enabled(key, owner === n ? values : effective(w, owner, catalog), owner.kind)
+        !enabled(key, owner === n ? values : effective(w, owner, catalog), owner.kind, fields)
       )
         return []
       const inherited = owner.kind === 'layer_group' && inheritedKeys.includes(key)

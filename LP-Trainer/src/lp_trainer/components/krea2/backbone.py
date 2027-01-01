@@ -6,10 +6,10 @@ from functools import partial
 import torch
 from torch import nn
 from torch.nn import functional as F
-from torch.utils.checkpoint import checkpoint
 
 from ...files import UserError
-from ...models.attention import retain_attention
+from ...models.attention import retain_attention, retain_joint_attention
+from ...models.residual import checkpoint_residual
 from ...models.weights import assign, tensors
 from .spec import PATHS, dit_key, projection, stage_conditioning
 
@@ -128,6 +128,7 @@ class KreaDiT(nn.Module):
             from . import fused
         for index, block in enumerate(self.transformer_blocks):
             use_fast = fast and fused.eligible(block, sequence, mod, angles)
+            down = block.ff.down if use_fast else None
             if use_fast:
                 block = partial(fused.forward, block, self.fast_blocks)
             if not (self.gradient_checkpointing and torch.is_grad_enabled() and index >= self.first_adapted):
@@ -140,9 +141,14 @@ class KreaDiT(nn.Module):
                     sequence = block(sequence, mod, angles, mask, split_rng=self.preserve_rng)
                     continue
                 retain = index < self.first_adapted + self.retained_attention_blocks
-                options = {"context_fn": retain_attention} if retain else {}
-                sequence = checkpoint(block, sequence, mod, angles, mask, use_reentrant=False,
-                                      preserve_rng_state=self.preserve_rng, **options)
+                # Only the LP fast path exposes the attention boundary. Keep
+                # full selective dispatch for the unmodified Diffusers block.
+                policy = retain_joint_attention if use_fast else retain_attention
+                options = {"context_fn": policy} if retain else {}
+                sequence = checkpoint_residual(
+                    block, sequence, mod, angles, mask, down=None if offload else down,
+                    addcmul=False, preserve_rng_state=self.preserve_rng, **options,
+                )
         image = self.final_layer(sequence[:, length:], time)
         return image.transpose(1, 2).reshape(b, c, h, w)
 

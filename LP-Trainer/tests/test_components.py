@@ -88,6 +88,19 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             registry.REGISTRY.models["alias"] = base
 
+    def test_pixel_and_projection_consumers_do_not_bootstrap_models(self):
+        # Use a clean interpreter. Other tests already have the registry and Torch in memory.
+        program = """import sys
+from lp_trainer.data import pixels
+assert not {'torch', 'lp_trainer.components.registry', 'lp_trainer.data.samples'} & sys.modules.keys()
+from lp_trainer.models import cuda_ops
+assert not {'lp_trainer.models.quant', 'lp_trainer.models.int8_kernels'} & sys.modules.keys()
+from lp_trainer.models import encoders, qwen_vae
+assert not {'lp_trainer.components.registry', 'lp_trainer.data.samples'} & sys.modules.keys()
+"""
+        subprocess.run([sys.executable, "-B", "-c", program], check=True, timeout=45,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
     def test_catalog_and_schema_are_static(self):
         program = """import sys, socket
 def deny(*a, **k):

@@ -1,0 +1,23 @@
+h4 {
+  font-size: 14px;
+  margin: 24px 0 8px;
+  font-weight: 600;
+}
+small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  margin-left: 8px;
+}
+details {
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+summary {
+  cursor: pointer;
+  padding: 8px 0;
+  color: var(--fg);
+}
+summary::marker {
+  color: var(--sub);
+}

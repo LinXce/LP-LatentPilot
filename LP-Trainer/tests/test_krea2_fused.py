@@ -17,6 +17,7 @@ from lp_trainer.components.krea2.training import _use_fused_blocks
 from lp_trainer.methods.lokr import LoKrLinear
 from lp_trainer.methods.lora import LoRALinear
 from lp_trainer.models.quant import FrozenProjection
+from lp_trainer.models.residual import checkpoint_residual
 from lp_trainer.runtime import training_math
 
 
@@ -162,6 +163,14 @@ class KreaFused(unittest.TestCase):
             return y.detach(), torch.autograd.grad(y, x, dy)[0]
 
         ref = run()
+        # The checkpoint still records the two 16K FFN branches. Only the
+        # frozen output (scaled down for this test) can avoid forward replay.
+        feed = partial(fused._feed, block, self.kernels)
+        with patch.object(down, "forward", wraps=down.forward) as call:
+            y = checkpoint_residual(feed, x, mod, down=down, addcmul=False, preserve_rng_state=False)
+            grad = torch.autograd.grad(y, x, dy)[0]
+            self.assertEqual(call.call_count, 1)
+        torch.testing.assert_close((y, grad), ref, rtol=0, atol=0)
         down.low_vram = True
         with patch.object(down, "forward", wraps=down.forward) as call:
             actual = run()

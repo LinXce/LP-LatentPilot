@@ -1,19 +1,24 @@
 .modal {
   color: var(--fg);
-  background: var(--panel);
-  border: 1px solid var(--border);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-dialog);
   width: min(92vw, 720px);
   max-height: 88dvh;
   padding: 0;
-  box-shadow: 5px 5px var(--offset);
+  box-shadow: var(--shadow-dialog);
   font-size: 14px;
+}
+.summary-strip {
+  background: var(--tint-bg);
+  border-radius: var(--radius);
 }
 .modal[open] {
   display: flex;
   flex-direction: column;
 }
 .modal::backdrop {
-  background: #07091290;
+  background: #0006;
 }
 .modal > header,
 .modal > footer,
@@ -21,12 +26,11 @@
 .path-crumb {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
 }
 .modal > header {
-  background: var(--raised);
   border-bottom: 1px solid var(--line);
-  padding: 12px 16px 12px 21px;
+  padding: 16px 16px 16px 24px;
   font-size: 16px;
 }
 .modal > header button {
@@ -35,10 +39,11 @@
 .modal > footer {
   border-top: 1px solid var(--line);
   justify-content: flex-end;
-  padding: 13px 20px;
+  padding: 16px 24px;
+  flex-wrap: wrap;
 }
 .modal-content {
-  padding: 16px 22px 20px;
+  padding: 16px 24px 24px;
   overflow: auto;
   min-height: 0;
   overscroll-behavior: contain;
@@ -75,10 +80,11 @@
 }
 .chosen-path,
 .choose-path {
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   background: var(--deep);
   color: var(--muted);
-  padding: 6px 9px;
+  border-radius: var(--radius);
+  padding: 6px 12px;
   display: flex;
   align-items: center;
   min-height: 35px;
@@ -121,8 +127,8 @@
   overflow-wrap: anywhere;
   white-space: normal;
   text-align: left;
-  gap: 11px;
-  padding: 9px;
+  gap: 8px;
+  padding: 8px;
 }
 .path-list > button svg {
   color: var(--a);
@@ -141,21 +147,21 @@
 }
 .tabs {
   display: flex;
-  gap: 0;
+  gap: 4px;
   align-items: center;
   overflow-x: auto;
   color: var(--muted);
   margin: 0 0 16px;
 }
 .tabs > button {
-  border: 1px solid var(--line);
+  color: var(--muted);
   font-size: 13px;
   padding: 6px 12px;
 }
 .tabs > button.selected {
-  color: white;
-  background: var(--klein);
-  border-color: var(--klein);
+  color: var(--selection-fg);
+  font-weight: 600;
+  background: var(--selection-bg);
 }
 .modal.data-check {
   width: min(92vw, 830px);
@@ -175,15 +181,16 @@
 .preview-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(192px, 100%), 1fr));
-  gap: 14px;
-  margin-block: 14px;
+  gap: 16px;
+  margin-block: 16px;
 }
 .preview-grid figure {
   margin: 0;
   min-width: 0;
   background: var(--surface);
   border: 1px solid var(--line);
-  box-shadow: 2px 2px var(--shadow);
+  border-radius: var(--radius-menu);
+  overflow: hidden;
 }
 .preview-grid img {
   display: block;
@@ -209,9 +216,6 @@
   overflow: auto;
 }
 
-.modal > footer {
-  flex-wrap: wrap;
-}
 @media (max-width: 560px) {
   .modal > footer button {
     padding: 6px;
@@ -219,10 +223,10 @@
   }
   .modal > footer {
     gap: 4px;
-    padding: 11px;
+    padding: 12px 16px;
   }
   .modal-content {
-    padding: 13px;
+    padding: 16px;
   }
   .modal > header {
     padding: 10px;

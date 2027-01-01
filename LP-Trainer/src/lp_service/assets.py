@@ -9,7 +9,11 @@ from pathlib import Path
 from fastapi.responses import FileResponse, Response
 from PIL import Image
 
+from lp_trainer.artifacts import Archive, inspect_only
+from lp_trainer.checkpoint import state_header
+from lp_trainer.components.flow import FAST_MODES
 from lp_trainer.files import fingerprint, plain_path, read_json, sha256
+from lp_trainer.report import resume_candidate
 
 from .errors import Problem, require
 from .output_location import matches_run, output_parent, project_output
@@ -105,11 +109,73 @@ def sample_record(store, key, data):
         return None
 
 
-def catalog(store, key):
+def _accelerated_archive(store, row):
+    try:
+        archive = Archive.open(root(store, row))
+        if (archive.run_id == row["id"] and archive.target == row["plan"]["total_steps"]
+                and archive.config["runtime"].get("compute_mode") in FAST_MODES):
+            return archive
+    except (ValueError, OSError, TypeError, KeyError, AttributeError):
+        pass
+    return None
+
+
+def _current_checkpoint(archive, item):
+    """Recheck a header only if it belongs to a previously verified artifact."""
+    try:
+        folder = item_path(archive.directory, "checkpoints", item["path"])
+        manifest = plain_path(folder / "manifest.json")
+        if (manifest.stat().st_size != item["bytes"] or sha256(manifest) != item["sha256"]
+                or identify(archive.run_id, "checkpoints", item, item["sha256"]) != item["id"]):
+            return item
+        state = state_header(folder)
+        archive.check_binding(folder, state)
+        if state["step"] == item["step"] and not inspect_only(state):
+            return {**item, "inspect_only": False}
+    except (ValueError, OSError, TypeError, KeyError, AttributeError):
+        pass
+    return item
+
+
+def checkpoint_records(store, row, items):
+    """Older engines marked all accelerated states inspect-only. Never rewrite the report.
+
+    Only read metadata for a selected, finished CUDA run. Full tensor verification
+    still occurs during recovery and preflight. Stop early for a single selection.
+    """
+    eligible = row.get("device") == "cuda" and row.get("status") in FINAL
+    archive = None
+    for item in items:
+        if eligible and item.get("inspect_only") and item.get("sha256") and item.get("id"):
+            if archive is None:
+                archive = _accelerated_archive(store, row)
+                eligible = archive is not None
+            if archive is not None:
+                item = _current_checkpoint(archive, item)
+        yield item
+
+
+def task_detail(store, key):
     row = store.get(key)
+    report = row.get("result")
+    if not report or row["status"] not in FINAL or row.get("device") != "cuda":
+        return row
+    points = report.get("checkpoints", [])
+    if not any(item.get("inspect_only") for item in points):
+        return row
+    current = list(checkpoint_records(store, row, points))
+    result = {**report, "checkpoints": current}
+    if report.get("status") != "completed":
+        result["resume_candidate"] = resume_candidate(current, row["plan"]["total_steps"])
+    return {**row, "result": result}
+
+
+def catalog(store, key, *, refresh_states=True):
+    row = task_detail(store, key) if refresh_states else store.get(key)
     report = row.get("result") or {}
     result = {group: report.get(group, []) for group in FOLDERS}
     result.update(
+        retired_count=report.get("retired_count", 0),
         integrity=report.get("integrity", "pending"),
         issues=report.get("issues", []),
         warnings=report.get("warnings", []),
@@ -134,12 +200,15 @@ def catalog(store, key):
 
 
 def source(store, key, artifact, groups=FOLDERS):
-    listing = catalog(store, key)
+    listing = catalog(store, key, refresh_states=False)
     for group in groups:
         for item in listing[group]:
             if item.get("id") != artifact:
                 continue
-            path = item_path(root(store, store.get(key)), group, item["path"])
+            row = store.get(key)
+            if group == "checkpoints" and item.get("inspect_only"):
+                item = next(checkpoint_records(store, row, [item]))
+            path = item_path(root(store, row), group, item["path"])
             file = plain_path(path / "manifest.json") if group == "checkpoints" else path
             require(
                 file.is_file()

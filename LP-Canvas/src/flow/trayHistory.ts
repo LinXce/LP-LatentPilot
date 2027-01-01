@@ -1,5 +1,6 @@
 import type { Workflow } from './types'
 import { modified, type Page } from './pages'
+import { historyLimit } from './pageHistory'
 import { readWorkflow } from './graph'
 
 // A parked desktop WebView is destroyed. The normal draft remains the source
@@ -88,7 +89,7 @@ export function resumeHistory(current: Workflow, undo: Workflow[], redo: Workflo
     const active = pages.find((p) => p.key === record.key && p.undo === undo)
     if (record.key && !active) return
     const decode = (r: { undo: string[]; redo: string[]; savedIndex?: number }) => {
-      if (!Array.isArray(r.undo) || !Array.isArray(r.redo) || r.undo.length + r.redo.length > 70)
+      if (!Array.isArray(r.undo) || !Array.isArray(r.redo) || r.undo.length + r.redo.length > historyLimit)
         throw Error('无效的页签历史')
       const back = r.undo.map(readWorkflow),
         forward = r.redo.map(readWorkflow)

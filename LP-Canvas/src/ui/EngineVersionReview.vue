@@ -6,7 +6,7 @@ import { modified } from '../flow/pages'
 import { acceptCheckedEngine, engineReview } from '../flow/preflight'
 import { available } from '../library/state'
 import { saveWorkflow } from '../library/workflowSave'
-import { busy, pending } from '../run/state'
+import { busy, pending } from '../run/submission'
 
 const props = defineProps<{ expired: boolean; multiple: boolean; filtered: boolean | undefined }>()
 defineEmits<{ parameters: [defaultsOnly: boolean] }>()
@@ -25,7 +25,7 @@ async function save() {
 }
 </script>
 <template>
-  <section v-if="engineReview" class="engine-review" aria-label="工作流引擎版本">
+  <section v-if="engineReview" class="engine-review inset-panel" aria-label="工作流引擎版本">
     <div class="version-note" aria-live="polite">
       <template v-if="engineReview.updated">
         <strong>
@@ -66,8 +66,7 @@ async function save() {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 10px;
-  margin-bottom: 13px;
-  border: 1px solid var(--line);
+  margin-bottom: 12px;
   padding: 10px 12px;
   background: var(--surface);
   font-size: 13px;

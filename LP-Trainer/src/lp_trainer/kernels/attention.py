@@ -59,12 +59,15 @@ class Attention:
         self.observed = Counter()
         self.signatures = set()
         self.optimize_moss = optimize_moss and preference == "auto"
-        self.aligned = self.short = 0
+        self.aligned = self.short = self.multibatch = 0
 
-    def query_rows(self, rows):
+    def query_rows(self, rows, batch_size=1):
         """Upper bound retained by a cropped SDPA output for this bucket."""
-        if self.optimize_moss and 2048 <= rows <= 65535:
-            return _aligned_rows(rows)
+        if self.optimize_moss and 2048 <= rows <= 65535 * batch_size:
+            # The largest total and the largest number of images can belong
+            # to different buckets. Every image can add up to 63 rows.
+            items = min(batch_size, rows // 2048)
+            return _aligned_rows(rows + 63 * (items - 1))
         return rows
 
     def priority(self):
@@ -90,18 +93,28 @@ class Attention:
         report = dict(preference=self.preference, probes=len(self.signatures), observed=dict(self.observed))
         if self.optimize_moss:
             report.update(aligned_queries=self.aligned, short_sequences=self.short)
+            if self.multibatch:
+                report["multibatch_queries"] = self.multibatch
         return report
+
+
+def _key_padding(mask, q):
+    # MOSS supplies a broadcast boolean mask over keys. A query-specific
+    # mask must keep its original sequence shape and native dispatch.
+    return (mask is None or (q.size(0) > 1 and mask.dtype == torch.bool
+                             and mask.shape == (q.size(0), 1, 1, q.size(2))))
 
 
 def sdpa(q, k, v, attn_mask=None, *, enable_gqa=False, plan=None):
     plan = plan or _ACTIVE.get()
-    if (plan is not None and plan.optimize_moss and q.is_cuda and attn_mask is None and not enable_gqa
-            and q.ndim == 4 and q.shape == k.shape == v.shape and q.shape[:2] == (1, 24)
+    if (plan is not None and plan.optimize_moss and q.is_cuda and not enable_gqa
+            and q.ndim == 4 and q.shape == k.shape == v.shape and q.size(0) > 0 and q.size(1) == 24
+            and _key_padding(attn_mask, q)
             and q.size(3) == 128 and q.dtype == k.dtype == v.dtype == torch.bfloat16
             and torch.is_grad_enabled() and not torch.are_deterministic_algorithms_enabled()):
         length = q.size(2)
         frozen = not (q.requires_grad or k.requires_grad or v.requires_grad)
-        if 0 < length <= 512 and frozen:
+        if 0 < length <= 512 and frozen and q.size(0) == 1:
             # Tiny text-only attention: avoid building a new cuDNN graph for
             # each caption length. Keep all native fallbacks in the priority list.
             order = plan.priority()
@@ -110,14 +123,17 @@ def sdpa(q, k, v, attn_mask=None, *, enable_gqa=False, plan=None):
             with sdpa_kernel([SDPBackend.EFFICIENT_ATTENTION, *order], set_priority=True):
                 return _dispatch(plan, q, k, v, None, False)
         if 2048 <= length <= 65535:
-            return _aligned(plan, q, k, v, frozen)
+            return _aligned(plan, q, k, v, frozen, attn_mask)
     return _dispatch(plan, q, k, v, attn_mask, enable_gqa)
 
 
-def _aligned(plan, q, k, v, frozen):
+def _aligned(plan, q, k, v, frozen, attn_mask=None):
     # A query never attends to another query. Pad only Q in BSHD layout:
-    # no extra K/V tokens, mask, softmax terms or gradient contributions.
+    # no extra K/V tokens, softmax terms or gradient contributions. Each
+    # image keeps its original key padding, including on checkpoint replay.
     length = q.size(2)
+    if q.size(0) > 1:
+        plan.multibatch += 1
     if tail := _aligned_rows(length) - length:
         q = F.pad(q.transpose(1, 2), (0, 0, 0, 0, 0, tail)).transpose(1, 2)
         plan.aligned += 1
@@ -125,7 +141,7 @@ def _aligned(plan, q, k, v, frozen):
         # Request the same cuDNN training plan in the frozen prefix and
         # adapted suffix. The temporary leaf is not connected to the model.
         q = q.detach().requires_grad_()
-    out = _dispatch(plan, q, k, v, None, False)
+    out = _dispatch(plan, q, k, v, attn_mask, False)
     if frozen:
         out = out.detach()
     return out[:, :, :length] if tail else out

@@ -28,7 +28,7 @@ defineProps<{ prompts: PromptRow[]; current: number; review?: boolean }>()
 .plan-controls {
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 0 clamp(16px, 2cqi, 28px);
+  padding: 0 var(--gutter-page);
   min-width: 0;
   border-right: 1px solid var(--line);
   background: var(--surface);

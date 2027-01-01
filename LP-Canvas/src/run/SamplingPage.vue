@@ -111,13 +111,13 @@ const supported = computed(
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 clamp(10px, 2.3cqi, 28px);
+  padding: 0 var(--gutter-page);
   box-shadow: inset 0 -1px var(--line);
 }
 .menu-tabs :deep(button) {
   font-size: 14px;
-  min-height: 46px;
-  padding-inline: 18px;
+  min-height: 48px;
+  padding-inline: 16px;
 }
 .device {
   margin-left: auto;
@@ -174,8 +174,8 @@ const supported = computed(
   flex: none;
 }
 .training-shortcut[aria-expanded='true'] {
-  color: var(--surface);
-  background: var(--a);
+  color: var(--selection-fg);
+  background: var(--selection-bg);
 }
 .offline-sampling {
   margin: auto;

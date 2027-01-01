@@ -4,18 +4,17 @@ import { ArrowUpRight, CircleAlert, CircleCheck, Pause } from '@lucide/vue'
 import {
   activeCount,
   compactRun,
-  detail,
   executing,
   labels,
   panel,
   paused,
   reachedEnd,
-  connected,
   lost,
   target,
   live,
   runs,
 } from './state'
+import { detail, connected } from './monitor'
 import { finished } from './protocol'
 import { followTask, latestResult, resultLine, runningLine, type Outcome } from './queueHints'
 import { locateRun, locating } from './locate'

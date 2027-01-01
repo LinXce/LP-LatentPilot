@@ -3,7 +3,7 @@ from functools import lru_cache
 
 import torch
 
-from ..models import convrot_mma, int8_kernels
+from ..models import convrot_mma, int8_ops
 from ..models.nvrtc import compile_kernel
 from .validation import Dispatch
 
@@ -15,8 +15,9 @@ def _compile(device, kind):
     with torch.cuda.device(device):
         if kind == "inverse":
             return convrot_mma.build(True, inplace=True)
-        rank = 0 if kind == "lokr" else kind
-        header = f"#define RANK {rank}\n#define LOKR {int(kind == 'lokr')}\n"
+        narrow = isinstance(kind, tuple)
+        rank = kind[0] if narrow else (0 if kind == "lokr" else kind)
+        header = f"#define RANK {rank}\n#define LOKR {int(kind == 'lokr')}\n#define LP_LORA_K8 {int(narrow)}\n"
         return compile_kernel(header + SOURCE, "lp_int8_gemm")
 
 
@@ -55,7 +56,7 @@ def _auto(rows, inner, cols, rank, low_vram):
             (inner <= 4096 or (low_vram and inner <= 8192 and rank <= 32)))
 
 
-def _probe(kernel, parts, backward, kernels, inverse, adapter, factor):
+def _probe(kernel, parts, backward, kernels, inverse, adapter, factor, narrow=False):
     """Bound workspace to 129 rows. Do not advance the training generator."""
     from ..models import cuda_ops
 
@@ -78,10 +79,10 @@ def _probe(kernel, parts, backward, kernels, inverse, adapter, factor):
         low = torch.randn(rows, up.size(1), **options)
         up = torch.randn(up.shape, **options)
         ref = torch.empty_like(trial)
-        up_projection(plan.kernel, accum, steps, scale, low, up, ref, alpha)
+        up_projection(plan.narrow if narrow else plan.kernel, accum, steps, scale, low, up, ref, alpha)
         _launch(kernel, codes, rhs, steps, scale, trial, False, low, up, alpha)
     else:
-        ref = (int8_kernels.decode(accum, steps[:rows], scale, True, kernels, 256)
+        ref = (int8_ops.decode(accum, steps[:rows], scale, True, kernels, 256)
                if inverse else cuda_ops._decode(accum, steps[:rows], scale, backward, kernels))
         _launch(kernel, codes, rhs, steps, scale, trial, backward)
         if inverse:
@@ -95,6 +96,8 @@ class Plan:
         self.compiled = {}
         self.dispatch = Dispatch()
         self.forward = self.backward = self.adapted = 0
+        self.separate_addmm = 0
+        self.narrow_calls = 0
 
     def _get(self, key):
         if key not in self.compiled:
@@ -127,7 +130,7 @@ class Plan:
             return self.dispatch.skip("layout")
         rotate = base.rotation if backward else 0
         if rotate and (base.kernels.get("convrot_impl") != "mma" or
-                       not int8_kernels.has_inverse(base.kernels, cols, rotate)):
+                       not int8_ops.has_inverse(base.kernels, cols, rotate)):
             return self.dispatch.skip("rotation")
         kernel = self._get("lokr" if factor != 1 else rank)
         inverse = self._get("inverse") if rotate else None
@@ -135,13 +138,26 @@ class Plan:
             return self.dispatch.skip("compiler")
         capacity = cache_rows if rows <= cache_rows <= rows + rows // 8 else rows
         out = codes.new_empty((capacity, cols), dtype=torch.bfloat16)[:rows]
+        native_addmm = None
+        narrow = False
         if adapter:
             low, up, alpha, plan = adapter
             if factor == 1 and not plan.accepts(None, out, rank, alpha, count=False):
-                return self.dispatch.skip("addmm")
-        signature = inner, cols, scale.numel(), backward, rotate, rank, factor, adapter[2] if adapter else None
+                # A different BLAS reduction order rejects only the LoRA
+                # epilogue. Validate the base GEMM independently and reuse its
+                # BF16 output for the original full-shape adapter operation.
+                kernel = self._get(0)
+                if not kernel:
+                    return self.dispatch.skip("compiler")
+                native_addmm, adapter, rank = adapter, None, 0
+            elif factor == 1 and plan.kernel_for(out, alpha) is not plan.kernel:
+                narrow = True
+                kernel = self._get((rank, 8))
+                if not kernel:
+                    return self.dispatch.skip("compiler")
+        signature = inner, cols, scale.numel(), backward, rotate, rank, factor, adapter[2] if adapter else None, narrow
         if not self.dispatch.accept(signature, lambda: _probe(
-                kernel, parts, backward, base.kernels, inverse, adapter, factor)):
+                kernel, parts, backward, base.kernels, inverse, adapter, factor, narrow)):
             return None
         if adapter:
             if factor != 1:
@@ -152,11 +168,17 @@ class Plan:
             else:
                 _launch(kernel, codes, rhs, steps, scale, out, False, low.flatten(0, -2), up, alpha)
             self.adapted += 1
+            self.narrow_calls += int(narrow)
             plan.fused_calls += 1
         else:
             _launch(kernel, codes, rhs, steps, scale, out, backward)
             if inverse:
                 inverse(out, steps, out)
+            if native_addmm:
+                low, up, alpha, plan = native_addmm
+                out.addmm_(low.flatten(0, -2), up.T, alpha=alpha)
+                plan.fallback_calls += 1
+                self.separate_addmm += 1
         if backward:
             self.backward += 1
         else:
@@ -164,7 +186,8 @@ class Plan:
         return out
 
     def summary(self):
-        return dict(**self.dispatch.summary(), forward=self.forward, backward=self.backward, adapted=self.adapted)
+        return dict(**self.dispatch.summary(), forward=self.forward, backward=self.backward,
+                    adapted=self.adapted, separate_addmm=self.separate_addmm, k8_calls=self.narrow_calls)
 
 
 def enable(model, device, runtime, emit):

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { estimateLoRA, parseLayers, ranges } from '../flow/layers'
-import { notify } from '../client'
+import { notify } from '../notifications'
 import type { Params, ProjectionSchema } from '../flow/types'
 const props = defineProps<{
   layout: ProjectionSchema

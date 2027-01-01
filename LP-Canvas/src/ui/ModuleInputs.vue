@@ -73,9 +73,7 @@ const policy = computed(() => {
           {{ item.source ? '合并' : '拆分' }}
         </button>
       </div>
-      <p class="tip">
-        断开连线可恢复本地草稿。合并会写回组件当前值，保留其他分支的连接。导出只保存生效来源。
-      </p>
+      <p class="tip">断开可恢复草稿，合并会写回当前值，保留其他分支。仅导出生效配置。</p>
     </template>
   </section>
 </template>

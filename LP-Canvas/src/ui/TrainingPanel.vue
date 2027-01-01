@@ -90,7 +90,7 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
         <SlidersHorizontal :size="17" aria-hidden="true" />
         训练面板
       </h2>
-      <div class="form-search">
+      <div class="form-search search-field">
         <Search :size="16" aria-hidden="true" />
         <input
           type="search"

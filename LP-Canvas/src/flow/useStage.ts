@@ -30,6 +30,7 @@ import {
   socketY,
 } from './visual'
 import { edgeKey } from './graph'
+import { finishDraftInput } from './draftInput'
 import { valueInputs } from './valuePorts'
 import { useCardDetails } from './useCardDetails'
 import { projectBundles, projectedItems } from './subflows'
@@ -279,6 +280,15 @@ export function useStage(resume = false) {
   let drag: Gesture | undefined
   const touches = new Map<number, Point>()
   let distance = 0
+  // A keyboard edit can replace the source nodes before pointerup. Never
+  // commit a preview against another document or copy a different selection.
+  watch(
+    [doc, selected, readonly],
+    () => {
+      if (drag?.type === 'nodes') cancel()
+    },
+    { flush: 'sync' },
+  )
   function start(e: PointerEvent) {
     if (
       (e.target as Element).closest(
@@ -287,6 +297,9 @@ export function useStage(resume = false) {
       e.button > 1
     )
       return
+    // pointerdown precedes the previous field's native blur. Commit its edit
+    // before starting a gesture so it is included in the move or duplicate.
+    finishDraftInput()
     popup.value = undefined
     const p = local(e)
     touches.set(e.pointerId, p)
@@ -408,14 +421,17 @@ export function useStage(resume = false) {
     if (!drag) return
     const d = drag
     drag = undefined
-    if (staging.value.size) {
+    if (d.type === 'nodes' && staging.value.size) {
+      const positions = staging.value
+      staging.value = new Map()
+      if (readonly.value || positions.size !== d.keys.size) return
       if (d.duplicate) {
-        const placed = staging.value.values().next().value!
-        const original = byId.value.get(placed.id)!
+        const placed = positions.values().next().value!
+        const original = byId.value.get(placed.id)
+        if (!original) return
         copy()
         paste({ x: placed.x - original.x, y: placed.y - original.y })
-      } else edit({ nodes: commitPositions(doc.value.nodes, staging.value) })
-      staging.value = new Map()
+      } else edit({ nodes: commitPositions(doc.value.nodes, positions) })
     }
     if (d.type === 'wire' && pin.value && d.moved) {
       const target = pinOf(document.elementFromPoint(e.clientX, e.clientY), e)
@@ -444,6 +460,7 @@ export function useStage(resume = false) {
     staging.value = new Map()
     popup.value = undefined
     pin.value = undefined
+    pointer.value = undefined
     box.value = undefined
     touches.clear()
   }
@@ -521,17 +538,7 @@ export function useStage(resume = false) {
       else view.value = restoredView(doc.value, viewport.value)
     } else view.value = resizedView(items.value, view.value, prev, size.value)
   }
-  const observer = new ResizeObserver(() => {
-    const old = size.value
-    const ideal = fit(items.value, old.w, old.h)
-    const auto =
-      old.w > 0 &&
-      Math.abs(ideal.zoom - view.value.zoom) < 0.018 &&
-      Math.abs(ideal.x - view.value.x) < 5 &&
-      Math.abs(ideal.y - view.value.y) < 5
-    resize()
-    if (auto) fitAll()
-  })
+  const observer = new ResizeObserver(resize)
   function releaseOutside(e: PointerEvent) {
     if (touches.has(e.pointerId) && !el.value?.contains(e.target as Node)) cancel()
   }

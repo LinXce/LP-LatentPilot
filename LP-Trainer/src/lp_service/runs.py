@@ -10,6 +10,7 @@ from fastapi import Query, Request
 from fastapi.responses import StreamingResponse
 
 from . import measurements, monitor
+from .assets import task_detail
 from .errors import require
 from .live import register as register_live
 from .sampling_history import available
@@ -84,7 +85,7 @@ def register(app, checks, scheduler):
 
     @app.get(root + "/{key}")
     def detail(key: str):
-        return store.get(key)
+        return task_detail(store, key)
 
     @app.get(root + "/{key}/snapshot")
     def original(key: str):

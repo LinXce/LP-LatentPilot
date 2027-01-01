@@ -15,6 +15,8 @@ class PolicyLayout(dict):
         super().__init__()
         self.overrides = {}
         self.groups = []
+        self.spans = []
+        self.policy = None
         self.include_bias = include_bias
         self.export_names = {}
 
@@ -127,14 +129,17 @@ class ProjectionPolicy:
         groups = options.get("groups", [])
         validate_groups(options, self.depth, self.targets)
         result = PolicyLayout(include_bias=self.include_bias)
+        result.policy = self
         for idx, group in enumerate(groups or [options], 1):
             blocks = group.get("blocks", [])
             _blocks(blocks, self.depth, "blocks")
             names = selected_projections(self.targets, group.get("targets", "all"), group.get("projections", []))
-            targets = {self._key(i, n): self.sizes[n] for i in sorted(blocks) or range(self.depth) for n in names}
+            indices = sorted(blocks) or list(range(self.depth))
+            targets = {self._key(i, n): self.sizes[n] for i in indices for n in names}
             if len(targets) != (len(blocks) or self.depth) * len(names) or targets.keys() & result.keys():
                 raise UserError("训练范围映射到重复的底模投影")
             result.update(targets)
+            result.spans.append((idx, indices, names, tuple(targets)[:len(names)]))
             if groups or options.get("mod_rank"):
                 opts = {"rank": group.get("rank", options["rank"]), "alpha": group.get("alpha", options["alpha"]),
                         "learning_rate": group.get("learning_rate", default_lr)}

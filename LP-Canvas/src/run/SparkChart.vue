@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { Minus, Plus, Maximize, SkipForward } from '@lucide/vue'
 import type { Progress } from './protocol'
 import {
@@ -8,6 +8,8 @@ import {
   margin,
   metrics,
   project,
+  trendPath,
+  axisTicks,
   extent,
   windowAt,
   zoomAt,
@@ -61,8 +63,29 @@ const view = computed(() => {
 })
 const span = computed(() => (view.value ? view.value.end - view.value.start : 0))
 const chart = computed(() => project(readings.value, view.value))
+const fillId = 'curve-' + useId()
+// Keep comparisons, schedule changes and sparse validation records literal.
+const lines = computed(() =>
+  chart.value?.lines.map(({ points }) => {
+    const smooth =
+      !props.small &&
+      !props.overlay &&
+      props.metric !== 'lr' &&
+      props.metric !== 'validation_loss' &&
+      points.length > 2 &&
+      points.length <= width / 2
+    const path = smooth ? trendPath(points) : ''
+    const coordinates = smooth ? '' : points.map((p) => p.x.toFixed(2) + ',' + p.y.toFixed(2)).join(' ')
+    const area = path ? path + 'V' + height + 'H' + points[0].x.toFixed(2) + 'Z' : ''
+    return { points, coordinates, path, area }
+  }),
+)
 const selected = computed(() =>
   x.value == null ? [] : (chart.value?.lines.map((l) => l.at(x.value!)) ?? []),
+)
+const anchor = computed(() => selected.value.find((point) => point != null))
+const axis = computed(() =>
+  chart.value && !props.small ? axisTicks(chart.value.min, chart.value.max) : undefined,
 )
 const gesture = ref<{ id: number; x: number; start: number; width: number }>()
 function fit() {
@@ -125,7 +148,11 @@ function cursor(e: PointerEvent) {
 }
 </script>
 <template>
-  <div class="spark" :class="{ small, zoomed: zoom, panning: gesture }" @pointerleave="x = undefined">
+  <div
+    class="spark"
+    :class="{ small, zoomed: zoom, panning: gesture }"
+    :style="{ '--columns': axis?.columns }"
+  >
     <template v-if="view">
       <svg
         :viewBox="'0 0 ' + width + ' ' + height"
@@ -136,21 +163,39 @@ function cursor(e: PointerEvent) {
         @lostpointercapture="gesture = undefined"
         @dblclick="fit"
         @pointermove="!small && cursor($event)"
+        @pointerleave="x = undefined"
       >
-        <g v-if="!small" stroke="#879aba30" stroke-width="1" stroke-dasharray="4 5">
+        <defs v-if="lines?.[0]?.area">
+          <linearGradient :id="fillId" x1="0" x2="0" y1="0" y2="1">
+            <stop stop-color="currentColor" stop-opacity="0.13" />
+            <stop offset="1" stop-color="currentColor" stop-opacity="0" />
+          </linearGradient>
+        </defs>
+        <g v-if="axis" stroke="var(--line)" stroke-width="1" stroke-dasharray="4 5">
           <line
-            v-for="i in 3"
-            :key="i"
+            v-for="tick in axis.ticks"
+            :key="tick.y"
+            vector-effect="non-scaling-stroke"
             :x1="margin"
             :x2="width - margin"
-            :y1="(height * i) / 4"
-            :y2="(height * i) / 4"
+            :y1="tick.y"
+            :y2="tick.y"
           />
         </g>
-        <g v-for="(line, i) in chart?.lines" :key="i" :class="{ second: i === 1 }">
+        <g v-for="(line, i) in lines" :key="i" :class="{ second: i === 1 }">
+          <path v-if="line.area" :d="line.area" :fill="'url(#' + fillId + ')'" />
+          <path
+            v-if="line.path"
+            :d="line.path"
+            class="trend"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.75"
+            vector-effect="non-scaling-stroke"
+          />
           <polyline
-            v-if="line.points.length"
-            :points="line.d"
+            v-else-if="line.points.length"
+            :points="line.coordinates"
             fill="none"
             stroke="currentColor"
             stroke-width="1.65"
@@ -158,14 +203,21 @@ function cursor(e: PointerEvent) {
             stroke-linejoin="round"
             vector-effect="non-scaling-stroke"
           />
-          <template v-if="line.points.length <= 30 && (!small || line.points.length === 1)">
+          <template
+            v-if="
+              line.points.length === 1 ||
+              (!small && metric === 'validation_loss' && line.points.length <= 12)
+            "
+          >
             <circle
               v-for="point in line.points"
               :key="point.step"
               :cx="point.x"
               :cy="point.y"
-              :r="line.points.length === 1 ? 3.2 : 2"
-              fill="currentColor"
+              r="0.01"
+              vector-effect="non-scaling-stroke"
+              stroke="currentColor"
+              :stroke-width="line.points.length === 1 ? 6 : 4"
             />
           </template>
           <line
@@ -175,25 +227,52 @@ function cursor(e: PointerEvent) {
             y1="0"
             :y2="height"
             stroke="currentColor"
+            opacity="0.45"
+            vector-effect="non-scaling-stroke"
+          />
+          <line
+            v-if="selected[i]"
+            :x1="selected[i]!.x"
+            :x2="selected[i]!.x"
+            :y1="selected[i]!.y"
+            :y2="selected[i]!.y"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-width="6"
+            vector-effect="non-scaling-stroke"
           />
         </g>
       </svg>
       <span v-if="!small && !chart" class="empty-window">此区间没有记录该指标</span>
-      <div v-if="!small && chart" class="range">
-        <span>{{ chart.max.toPrecision(4) }}</span>
-        <span>{{ chart.min.toPrecision(4) }}</span>
+      <div v-if="axis" class="range">
+        <span
+          v-for="tick in axis.ticks"
+          :key="tick.y"
+          :class="{ middle: tick.middle }"
+          :title="tick.label"
+          :style="{ top: (tick.y / height) * 100 + '%' }"
+        >
+          {{ tick.label }}
+        </span>
       </div>
       <div v-if="!small" class="steps">
         <span>步 {{ view.start }}</span>
         <span>{{ view.end }}</span>
       </div>
-      <span v-if="selected.length && !small" class="value">
-        <template v-for="(p, i) in selected" :key="i">
-          <span v-if="p">
-            {{ overlay ? (i ? 'B · ' : 'A · ') : '' }}步 {{ p.step }} · {{ p.value.toPrecision(6) }}
-          </span>
-        </template>
-      </span>
+      <div v-if="anchor && !small" class="readout">
+        <span
+          class="value"
+          :class="{ flip: anchor.x > width / 2 }"
+          :style="{ '--x': anchor.x / width, '--y': anchor.y / height }"
+        >
+          <template v-for="(p, i) in selected" :key="i">
+            <span v-if="p" :class="{ 'second-value': i === 1 }">
+              {{ overlay ? (i ? 'B · ' : 'A · ') : '' }}步 {{ p.step }} ·
+              {{ p.value.toPrecision(axis?.digits ?? 6) }}
+            </span>
+          </template>
+        </span>
+      </div>
     </template>
     <span v-else class="no-data">
       {{
@@ -253,13 +332,15 @@ function cursor(e: PointerEvent) {
   justify-content: center;
   color: var(--sub);
   font-size: 12px;
+  --gutter: min(44%, max(70px, calc(var(--columns, 0) * 1ch + 8px)));
   padding: 3px 12px 50px 74px;
 }
-.spark > svg {
+.spark > svg,
+.readout {
   position: absolute;
   top: 4px;
-  left: 70px;
-  width: calc(100% - 76px);
+  left: var(--gutter);
+  width: calc(100% - var(--gutter) - 6px);
   height: calc(100% - 55px);
   color: var(--a);
 }
@@ -280,13 +361,26 @@ function cursor(e: PointerEvent) {
   justify-content: space-between;
 }
 .range {
-  top: 1px;
-  bottom: 46px;
-  left: 0;
-  flex-direction: column;
+  inset: 4px auto 51px 0;
+  width: calc(var(--gutter) - 2px);
+  container-type: size;
+  pointer-events: none;
+}
+.range span {
+  position: absolute;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transform: translateY(-50%);
+}
+@container (height < 120px) {
+  .range span.middle {
+    display: none;
+  }
 }
 .steps {
-  left: 74px;
+  left: calc(var(--gutter) + 4px);
   bottom: 28px;
   right: 8px;
 }
@@ -303,7 +397,7 @@ function cursor(e: PointerEvent) {
 .axis-controls {
   position: absolute;
   display: flex;
-  gap: 5px;
+  gap: 8px;
   align-items: center;
   inset: auto 4px 0;
 }
@@ -339,15 +433,47 @@ function cursor(e: PointerEvent) {
 .empty-window {
   pointer-events: none;
 }
-.value {
-  display: grid;
-  gap: 2px;
-  left: 74px;
-  position: absolute;
-  top: 8px;
-  background: #2d3441e6;
-  color: white;
-  padding: 3px 7px;
+.readout {
+  container-type: size;
   pointer-events: none;
+}
+.value {
+  /* Position against the plot, without measuring text on pointer moves. */
+  --offset-x: 12px;
+  display: grid;
+  width: max-content;
+  max-width: 100%;
+  transform: translate(
+    clamp(0px, calc(100cqi * var(--x) + var(--offset-x)), 100cqi - 100%),
+    clamp(0px, calc(100cqb * var(--y) - 50%), 100cqb - 100%)
+  );
+  gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-item);
+  color: var(--fg);
+  pointer-events: none;
+}
+.value.flip {
+  --offset-x: calc(-100% - 12px);
+}
+.value > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.value > span::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--a);
+}
+.value > span.second-value::before {
+  background: var(--warn);
 }
 </style>

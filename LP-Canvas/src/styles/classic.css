@@ -1,0 +1,159 @@
+/* Classic chrome. Layout, interaction states and responsive limits are shared. */
+.pixel-tile {
+  display: inline-grid;
+  place-items: center;
+  background: var(--klein);
+  color: #fff;
+  box-shadow: 2px 2px var(--offset);
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+:where([data-design='classic']) .nav-rail {
+  background: var(--surface);
+}
+:where([data-design='classic']) .brand img {
+  box-shadow: 2px 2px var(--offset);
+}
+:where([data-design='classic']) .nav-rail .rail-toggle {
+  flex-direction: row;
+  justify-content: flex-start;
+}
+.rail-toggle i {
+  margin-left: auto;
+  width: 3px;
+  height: 3px;
+  background: currentColor;
+  color: var(--border);
+  box-shadow:
+    -5px 0,
+    -10px 0,
+    -5px -5px,
+    -10px -5px,
+    -10px -10px;
+  flex: none;
+  translate: 0 4px;
+}
+.folded .rail-toggle i {
+  display: none;
+}
+:where([data-design='classic']) .nav-rail :is(.rail-open, .rail-new) {
+  color: var(--a);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+:where([data-design='classic']) .nav-rail :is(.rail-open, .rail-new):hover {
+  border-color: var(--a);
+}
+:where([data-design='classic']) .rail-highlight::before,
+:where([data-design='classic']) .rail-highlight::after {
+  content: '';
+  position: absolute;
+}
+:where([data-design='classic']) .rail-highlight::before {
+  inset: 9px calc(-1 * var(--gutter)) -8px 20px;
+  border: 1px solid var(--border);
+  border-right: 0;
+  background:
+    repeating-linear-gradient(135deg, transparent 0 5px, var(--line) 5px 6px, transparent 6px 10px) left
+      bottom / 100% 8px no-repeat,
+    var(--surface);
+}
+:where([data-design='classic']) .rail-highlight::after {
+  inset: 0;
+  background:
+    linear-gradient(white, white) right 12px center / 5px 5px no-repeat,
+    var(--klein);
+}
+:where([data-design='classic']) .folded .rail-highlight::after,
+:where([data-design='classic']) .nav-rail nav:has(.rail-link[aria-current] b) .rail-highlight::after {
+  background: var(--klein);
+}
+
+:where([data-design='classic']) .topbar :is(.prepare-link, .quick-save) {
+  color: var(--a);
+}
+:where([data-design='classic']) .prepare-link b {
+  font: 600 12px var(--mono);
+  padding: 2px 5px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  color: var(--a);
+}
+:where([data-design='classic']) button.primary {
+  box-shadow: 2px 2px var(--offset);
+}
+:where([data-design='classic']) button.check-run {
+  background: #087946;
+  box-shadow: 2px 2px color-mix(in srgb, #087946 32%, var(--surface));
+}
+:where([data-design='classic']) :is(.pop, .hud, .modal) {
+  border-color: var(--border);
+}
+:where([data-design='classic']) .pane {
+  background: var(--panel);
+}
+:where([data-design='classic']) .pane-title {
+  background: var(--raised);
+  border-bottom: 2px solid var(--line);
+  gap: 11px;
+  margin-bottom: 14px;
+  padding-inline: 15px;
+  height: 49px;
+}
+:where([data-design='classic']) :is(.filter, .search-field) {
+  background: var(--deep);
+  border-left: 3px solid var(--a);
+  color: var(--a);
+}
+:where([data-design='classic']) :is(.queue-head, .run-head, .modal > header, .field .detail) {
+  background: var(--raised);
+}
+:where([data-design='classic']) :is(.workflow-page.current, .form-modes button[aria-pressed='true']) {
+  box-shadow: inset 0 -2px var(--a);
+}
+:where([data-design='classic'])
+  :is(
+    .job.chosen,
+    .shelf-list button[aria-current='true'],
+    .group-list button[aria-pressed='true'],
+    .section-links button[aria-current='true'],
+    .draft-list [aria-current='true']
+  ) {
+  box-shadow: inset 3px 0 var(--a);
+}
+:where([data-design='classic']) :is(.run-meter, .connection i, .target i, .dot) {
+  border-radius: 0;
+}
+:where([data-design='classic']) i.lit {
+  background: var(--a);
+  box-shadow: 0 0 0 2px var(--raised);
+}
+:where([data-design='classic']) .module-note {
+  background: var(--raised);
+  border-left: 2px solid var(--a);
+}
+:where([data-design='classic']) .toggle {
+  width: 30px;
+  height: 17px;
+  border-radius: 0;
+  background: var(--line);
+  border: 1px solid var(--border);
+}
+:where([data-design='classic']) .toggle::after {
+  width: 11px;
+  height: 11px;
+  left: 2px;
+  border-radius: 0;
+  background: var(--muted);
+  box-shadow: none;
+}
+:where([data-design='classic']) .toggle.on::after {
+  background: white;
+  left: 15px;
+}
+:where([data-design='classic']) .toggle:not(.on):hover:enabled {
+  background: var(--raised);
+  border-color: var(--a);
+}

@@ -1,28 +1,18 @@
 import { branchIndex } from './branches'
-import { placeCard } from './dimensions'
 import { fit, resizedView } from './visual'
 import { encodePages, makePage, modified, type Page, type Binding } from './pages'
+import { bindHistory, recordEdit, stepHistory } from './pageHistory'
 import { computed, ref, shallowRef, watch } from 'vue'
-import {
-  blank,
-  connect,
-  edgeKey,
-  id,
-  newBlock,
-  node,
-  offline,
-  restoreEdge,
-  selection,
-  upstream,
-} from './graph'
-import type { Block, Link, Params, Pin, Point, View, Workflow } from './types'
+import { blank, connect, id, node, offline, restoreEdge, selection, upstream } from './graph'
+import { duplicateFragment, planAddition, removal, selectedFragment, type Fragment } from './graphEdits'
+import type { Block, Params, Pin, Point, View, Workflow } from './types'
 import { notify, snapshot, specs } from '../client'
 import { archiveDraft, persistDraft, restorableDraft, restore } from './storage'
 import { draftFilesAvailable, queueDraft } from './draftFiles'
+import { finishDraftInput } from './draftInput'
 import { exchange } from './documents'
-import { encodeWorkflow } from './workflowSize'
+import { encodeWorkflow, graphLimits } from './workflowSize'
 import { parkHistory, resumeHistory } from './trayHistory'
-import { makePart, parts } from './modules'
 const restored = restore()
 export const pages = shallowRef(restored.pages)
 export const activePage = shallowRef(restored.active)
@@ -49,10 +39,8 @@ export const library = ref(innerWidth >= 1160),
   inspector = ref(innerWidth >= 900),
   parameterMode = ref(false),
   drawer = ref(false)
-let undoStack = activePage.value.undo,
-  redoStack = activePage.value.redo,
-  pagesChanged = false
-let timer = 0,
+let pagesChanged = false,
+  timer = 0,
   edited = false
 export const draft = () => ({ ...doc.value, view: view.value, viewport: viewport.value })
 function persist() {
@@ -105,13 +93,18 @@ watch(draftFilesAvailable, (connected) => {
     }
   }
 })
-window.addEventListener('pagehide', persist)
+window.addEventListener('pagehide', () => {
+  // Chromium can navigate with a focused input before dispatching change.
+  finishDraftInput()
+  persist()
+})
 export function saveBeforeNavigation() {
   if (readonly.value) return false
   if (pages.value.some((page) => page.saving)) {
     notify('工作流正在保存，请稍后再切换')
     return false
   }
+  finishDraftInput()
   persist()
   if (saved.value && restorableDraft()) return true
   notify('当前页签无法在返回时自动恢复。请先保存工作流或导出文件。')
@@ -129,8 +122,8 @@ export function saveToTray(panel: boolean, tab: string) {
     restorableDraft() &&
     parkHistory(
       doc.value,
-      undoStack,
-      redoStack,
+      activePage.value.undo,
+      activePage.value.redo,
       {
         selected: selected.value,
         edge: selectionEdge.value,
@@ -185,12 +178,24 @@ export function groupSelection(remove = false) {
   edit({ nodes: doc.value.nodes.map((n) => (picked.has(n.id) ? { ...n, group, bundle: undefined } : n)) })
 }
 function historyFlags() {
-  canUndo.value = undoStack.length > 0
-  canRedo.value = redoStack.length > 0
+  const page = activePage.value
+  canUndo.value = page.undo.length > 0
+  canRedo.value = page.redo.length > 0
   const { byId } = branchIndex(doc.value)
   selected.value = selected.value.filter((k) => byId.has(k))
+  if (selectionEdge.value) selectionEdge.value = restoreEdge(doc.value, selectionEdge.value)
+  const rejected = page.rejected
+  for (const [id, issue] of rejected) {
+    const node = byId.get(issue.node)
+    if (!node || node.params[issue.key] !== issue.previous) rejected.delete(id)
+  }
 }
-export const restoredSession = resumeHistory(doc.value, undoStack, redoStack, pages.value)
+export const restoredSession = resumeHistory(
+  doc.value,
+  activePage.value.undo,
+  activePage.value.redo,
+  pages.value,
+)
 if (restoredSession) {
   selected.value = restoredSession.selected
   selectionEdge.value = restoreEdge(doc.value, restoredSession.edge)
@@ -201,17 +206,10 @@ if (restoredSession) {
 }
 export function edit(change: Partial<Workflow>) {
   if (readonly.value) return false
-  if ((change.nodes?.length ?? 0) > 1000 || (change.edges?.length ?? 0) > 4000) {
-    notify('工作流超出 1000 个节点或 4000 条连接')
+  const next = recordEdit(activePage.value, doc.value, change)
+  if (!next) {
+    notify('工作流超出 ' + graphLimits.nodes + ' 个节点或 ' + graphLimits.edges + ' 条连接')
     return false
-  }
-  undoStack.push(doc.value)
-  if (undoStack.length > 70) undoStack.shift()
-  redoStack.length = 0
-  const next = { ...doc.value, ...change, revision: doc.value.revision + 1 }
-  if (!next.nodes.some((n) => n.kind === 'train' && n.id === next.target)) {
-    const targets = next.nodes.filter((n) => n.kind === 'train')
-    next.target = targets.length === 1 ? targets[0].id : ''
   }
   doc.value = next
   historyFlags()
@@ -219,12 +217,9 @@ export function edit(change: Partial<Workflow>) {
 }
 export function undo(back = true) {
   if (readonly.value) return
-  const from = back ? undoStack : redoStack,
-    to = back ? redoStack : undoStack
-  const next = from.pop()
+  const next = stepHistory(activePage.value, doc.value, back)
   if (!next) return
-  to.push(doc.value)
-  doc.value = { ...next, id: doc.value.id, revision: doc.value.revision + 1 }
+  doc.value = next
   historyFlags()
 }
 export function restoredView(w: Workflow, size: { w: number; h: number }) {
@@ -242,6 +237,7 @@ function rememberPages() {
 
 export function switchPage(page: Page, archivePrevious = false) {
   if (readonly.value || activePage.value === page || !pages.value.includes(page)) return
+  finishDraftInput()
   const leaving = activePage.value
   leaving.flow = draft()
   if (pages.value.includes(leaving) && restorableDraft()) {
@@ -249,8 +245,6 @@ export function switchPage(page: Page, archivePrevious = false) {
     else if (edited && modified(leaving)) queueDraft(leaving.key, leaving.flow)
   }
   activePage.value = page
-  undoStack = page.undo
-  redoStack = page.redo
   const w = page.flow
   doc.value = w
   const edge = page.edge
@@ -312,29 +306,7 @@ export function markSaved(page: Page, before: Workflow, binding: Binding, stored
 }
 
 function setPageIdentity(page: Page, oldName: string, binding: Binding, stored: Workflow) {
-  page.binding = { id: binding.id, revision: binding.revision }
-  // Giving a new document its permanent name must not make the next undo
-  // revert to the template name or to the id of the original copy.
-  if (page.flow.id !== stored.id || oldName !== stored.name || !page.flow.engine) {
-    for (const stack of [page.undo, page.redo]) {
-      for (const [index, w] of stack.entries())
-        stack[index] = {
-          ...w,
-          id: stored.id,
-          name: w.name === oldName ? stored.name : w.name,
-          engine: w.engine || stored.engine,
-        }
-    }
-  }
-  const next = {
-    ...page.flow,
-    name: page.flow.name === oldName ? stored.name : page.flow.name,
-    id: stored.id,
-    // An undo during a save may already have restored the previous engine.
-    engine: page.flow.engine || stored.engine,
-    canvas: stored.canvas,
-  }
-  page.flow = next
+  const next = bindHistory(page, oldName, binding, stored)
   if (page === activePage.value) {
     if (!readonly.value) doc.value = next
     else if (prior) {
@@ -386,57 +358,16 @@ export function updateParams(key: string, change: Params) {
 }
 export function add(kind: string, at: Point, origin?: Pin, visible = doc.value.nodes) {
   if (readonly.value) return
-  const spec = specs.value[kind]
-  if (!spec) return
-  const position = { x: Math.round(at.x), y: Math.round(at.y) }
-  const host =
-    origin?.side === 'in' && spec.module && origin.id === kind ? node(doc.value, origin.node) : undefined
-  const slot = host && parts(doc.value, host, specs.value).find((p) => p.kind === kind)
-  if (slot?.invalid) {
-    notify('请先检查该组件的现有连线')
+  const result = planAddition(doc.value, kind, at, snapshot.value.capabilities, origin, visible)
+  if (!result) return
+  if ('error' in result) {
+    notify(result.error)
     return
   }
-  const block =
-    host && slot
-      ? makePart(slot.source ?? host, kind, slot.fields, position.x, position.y)
-      : newBlock(kind, position.x, position.y, kind === 'value' ? { 'training.batch_size': 1 } : {})
-  const occupied = visible === doc.value.nodes ? visible : [...doc.value.nodes, ...visible]
-  Object.assign(block, placeCard(occupied, block))
-  const next = { ...doc.value, nodes: [...doc.value.nodes, block] }
-  if (kind === 'checkpoint') {
-    block.params = { 'training.checkpoint_every': 0, 'training.checkpoint_every_epochs': 1 }
-  }
-  if (origin) {
-    const side = origin.side === 'in' ? 'out' : 'in'
-    const sockets = side === 'out' ? spec.outputs : spec.inputs
-    for (const p of sockets) {
-      try {
-        next.edges = connect(next, origin, { node: block.id, id: p.id, side }, specs.value)
-        break
-      } catch {
-        continue
-      }
-    }
-    if (next.edges === doc.value.edges) {
-      notify('未找到对应端口')
-      return
-    }
-  }
-  if (
-    kind === 'sample' &&
-    specs.value.prompts &&
-    snapshot.value.capabilities.features.includes('training_sinks') &&
-    !next.edges.some((edge) => edge.target === block.id && edge.port === 'prompts')
-  ) {
-    const prompts = newBlock('prompts', block.x - 318, block.y + 40)
-    Object.assign(prompts, placeCard([...occupied, block], prompts))
-    next.nodes.push(prompts)
-    next.edges = [...next.edges, { source: prompts.id, target: block.id, out: 'prompts', port: 'prompts' }]
-  }
-  if (edit(next)) {
-    select(block.id)
-    if (slot?.source) notify('已从原组件复制参数并切换连接，按 Ctrl Z 可撤销')
-    return block
+  if (edit(result.flow)) {
+    select(result.block.id)
+    if (result.copied) notify('已从原组件复制参数并切换连接，按 Ctrl Z 可撤销')
+    return result.block
   }
 }
 export function wire(a: Pin, b: Pin) {
@@ -459,54 +390,29 @@ export function wire(a: Pin, b: Pin) {
   }
 }
 export function remove() {
-  if (selectionEdge.value) {
-    edit({ edges: doc.value.edges.filter((e) => edgeKey(e) !== selectionEdge.value) })
-    selectionEdge.value = ''
-    return
-  }
-  const ids = new Set(selected.value)
-  if (!ids.size) return
-  edit({
-    nodes: doc.value.nodes.filter((n) => !ids.has(n.id)),
-    edges: doc.value.edges.filter((e) => !ids.has(e.target) && !ids.has(e.source)),
-  })
+  const edge = selectionEdge.value
+  const change = removal(doc.value, selected.value, edge)
+  if (change) edit(change)
+  if (edge) selectionEdge.value = ''
 }
-let clip: { nodes: Block[]; edges: Link[] } | undefined
+let clip: Fragment | undefined
 export function copy() {
-  const ids = new Set(selected.value)
-  clip = {
-    nodes: doc.value.nodes.filter((n) => ids.has(n.id)),
-    edges: doc.value.edges.filter((e) => ids.has(e.source) && ids.has(e.target)),
-  }
+  clip = selectedFragment(doc.value, selected.value)
 }
 export function paste(offset = { x: 42, y: 50 }) {
   if (!clip?.nodes.length || readonly.value) return
   if (insertFragment(clip, offset)) copy()
 }
-export function insertFragment(clip: Pick<Workflow, 'nodes' | 'edges'>, offset: Point) {
+export function insertFragment(clip: Fragment, offset: Point) {
   if (!clip.nodes.length || readonly.value) return false
-  const keys = new Map(clip.nodes.map((n) => [n.id, id()]))
-  if (doc.value.nodes.length + keys.size > 1000 || doc.value.edges.length + clip.edges.length > 4000) {
+  const result = duplicateFragment(doc.value, clip, offset)
+  if (!result) {
     notify('复制后会超出画布容量')
     return
   }
-  const groups = new Map<string, string>()
-  const extra = clip.nodes.map((n) => {
-    const next = { ...n, id: keys.get(n.id)!, x: n.x + offset.x, y: n.y + offset.y }
-    if (n.group) {
-      if (!groups.has(n.group)) groups.set(n.group, id())
-      next.group = groups.get(n.group)
-    }
-    if (n.subset_keys)
-      next.subset_keys = Object.fromEntries(
-        Object.entries(n.subset_keys).map(([k, v]) => [keys.get(k) ?? k, v]),
-      )
-    return next
-  })
-  const links = clip.edges.map((e) => ({ ...e, source: keys.get(e.source)!, target: keys.get(e.target)! }))
-  if (!edit({ nodes: [...doc.value.nodes, ...extra], edges: [...doc.value.edges, ...links] })) return false
+  if (!edit({ nodes: result.nodes, edges: result.edges })) return false
   selectionEdge.value = ''
-  selected.value = extra.map((n) => n.id)
+  selected.value = result.selected
   return true
 }
 export const exportText = shallowRef<{ filename: string; content: string }>()

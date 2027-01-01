@@ -22,6 +22,7 @@ import {
   selectTarget,
 } from './setup'
 import QuickSettings from './QuickSettings.vue'
+import { trackDraftInput } from '../flow/draftInput'
 import PathPicker from './PathPicker.vue'
 import Modal from './Modal.vue'
 
@@ -82,7 +83,7 @@ async function confirm() {
 </script>
 <template>
   <Modal class="prepare" :data-unsaved="invalid || undefined" title="训练准备" @close="prepareOpen = false">
-    <div class="prepare-flow">
+    <div class="prepare-flow summary-strip">
       <strong :title="doc.name">{{ doc.name }}</strong>
       <span v-if="runTarget">{{ preview ? '仅预览数据' : config }}</span>
       <select
@@ -153,7 +154,7 @@ async function confirm() {
           <LibraryBig :size="15" />
           {{ row.node.kind === 'model' ? '选模型' : '选数据集' }}
         </button>
-        <label v-if="row.node.kind === 'output'" class="output-name">
+        <label v-if="row.node.kind === 'output'" class="output-name" @input="trackDraftInput">
           输出名称
           <input
             :value="pendingNames[row.node.id] ?? row.node.params['output.name']"
@@ -225,10 +226,8 @@ async function confirm() {
 }
 .prepare-flow {
   flex-wrap: wrap;
-  padding: 12px 14px;
-  background: var(--raised);
+  padding: 12px 16px;
   font-size: 13px;
-  border-left: 3px solid var(--a);
   color: var(--muted);
 }
 .prepare-flow strong {
@@ -327,10 +326,10 @@ button {
 .issues {
   display: grid;
   justify-items: start;
-  gap: 7px;
-  border-left: 2px solid var(--warn);
+  gap: 8px;
+  border-radius: var(--radius);
   padding: 8px 12px;
-  background: var(--raised);
+  background: var(--warn-bg);
 }
 p.note {
   color: var(--muted);

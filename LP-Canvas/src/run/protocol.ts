@@ -1,6 +1,9 @@
-import { compactPoint } from './traces.ts'
-import type { Plan } from '../flow/preflight'
+import { compactPoint, metricWindowSize } from './traces.ts'
+import type { Plan } from '../flow/checkReport'
 import type { Workflow, Params } from '../flow/types'
+
+export const queuePageSize = 25
+export const logPageSize = 120
 
 export type Status =
   | 'queued'
@@ -60,6 +63,7 @@ export interface Progress {
   images_per_sec: number
 }
 export interface Artifact {
+  purpose?: string
   manual?: boolean
   prompt?: string
   step: number
@@ -76,6 +80,7 @@ export interface Artifact {
   inspect_only?: boolean
 }
 export interface Report {
+  retired_count?: number
   integrity: string
   status: string
   issues: string[]
@@ -138,6 +143,21 @@ export interface Activity {
   encoding_device?: 'cpu' | 'cuda' | null
 }
 export type EventRow = Activity & { seq: number; time: number; plan?: Plan; start_step?: number }
+// Keep extension events intact. Reject a broken frame before publishing any of it.
+export function readStreamBatch(data: string): EventRow[] | undefined {
+  let rows: unknown
+  try {
+    rows = JSON.parse(data)
+  } catch {
+    return
+  }
+  if (!Array.isArray(rows)) return
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row?.seq) || typeof row.event !== 'string') return
+    if (row.event === 'progress' && row.gradients != null && !Array.isArray(row.gradients.layers)) return
+  }
+  return rows
+}
 export interface EventPage {
   events: EventRow[]
   seq: number
@@ -234,6 +254,6 @@ export function applyEvents(run: Run, rows: EventRow[], points: Progress[]) {
   return {
     run: next,
     received: values,
-    points: values.length ? [...points, ...values.map(compactPoint)].slice(-1000) : points,
+    points: values.length ? [...points, ...values.map(compactPoint)].slice(-metricWindowSize) : points,
   }
 }

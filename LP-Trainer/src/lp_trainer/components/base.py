@@ -20,6 +20,12 @@ class Field:
     multiple_of: int | None = None
 
 
+def optimizer_field(default: str) -> Field:
+    return Field(default, "AdamW 使用两组矩估计，Lion 仅保留一组动量。"
+                 "Muon 对二维矩阵做正交化更新，可批量处理同形矩阵",
+                 ("adamw", "lion", "muon"))
+
+
 @dataclass(frozen=True)
 class CacheKeys:
     """Prefixes identify the encoder, preprocessing revision and compatible inputs."""

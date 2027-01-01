@@ -61,9 +61,9 @@ class StepProfile:
                 self.remaining = 0
                 self.truncated = True
 
-    def end(self):
+    def end(self, *, ema=True):
         if self.recording:
-            self.mark("ema")
+            self.mark("ema" if ema else "finish")
             self.samples += 1
             self.remaining -= 1
             self.recording = False

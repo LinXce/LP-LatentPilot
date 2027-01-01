@@ -181,12 +181,9 @@ function size(width: number, height: number) {
   min-height: 0;
   min-width: 0;
   isolation: isolate;
-  background-color: var(--panel);
-  background-image: radial-gradient(
-    color-mix(in srgb, var(--a) 16%, transparent) 0.85px,
-    transparent 0.9px
-  );
-  background-size: 16px 16px;
+  background-color: var(--bg);
+  background-image: radial-gradient(circle, var(--grid-line) 0.85px, transparent 1px);
+  background-size: 24px 24px;
   --sky: #adc9fc;
   --air: #cadcff;
   --dust: #e1ebff;
@@ -222,7 +219,7 @@ header,
   font-size: 13px;
 }
 header {
-  padding: 13px 20px;
+  padding: 16px var(--gutter-page);
   color: var(--muted);
 }
 header button {
@@ -234,7 +231,7 @@ header button {
   color: var(--a);
 }
 button[aria-pressed='true'] {
-  background: var(--raised);
+  background: var(--active);
   color: var(--a);
   border-color: var(--a);
 }
@@ -252,7 +249,7 @@ button[aria-pressed='true'] {
   box-shadow:
     0 0 0 4px var(--surface),
     0 0 0 5px var(--line),
-    5px 7px 0 4px var(--shadow);
+    var(--shadow-pop);
 }
 .frame > svg {
   position: absolute;
@@ -313,7 +310,7 @@ button[aria-pressed='true'] {
 .presets {
   justify-content: center;
   gap: 4px;
-  padding: 0 12px 24px;
+  padding: 0 16px 24px;
   flex-wrap: wrap;
 }
 .presets button {
@@ -328,7 +325,7 @@ button[aria-pressed='true'] {
 .presets button[aria-pressed='true'] {
   border-color: var(--a);
   color: var(--a);
-  background: var(--raised);
+  background: var(--active);
 }
 .presets button i {
   border: 1.5px solid currentColor;

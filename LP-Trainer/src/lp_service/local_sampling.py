@@ -10,8 +10,8 @@ from lp_trainer.sample_weights import inspect_local
 from lp_trainer.weight_trials import combinations, options
 
 from .errors import require
-from .inspection import authorized
 from .library_content import ADAPTER_ROLES, model_config
+from .resources import authorized
 
 
 def model_group(library, ref):

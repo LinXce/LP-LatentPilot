@@ -1,11 +1,20 @@
 import { shallowReactive } from 'vue'
-import type { Workflow } from './types.ts'
+import type { Value, Workflow } from './types.ts'
 import { id, readWorkflow, restoreEdge } from './graph.ts'
 import { encodeWorkflow, fitsWorkflow } from './workflowSize.ts'
 
 // A library record and a graph have different identities. Several imports or
 // old library copies may legitimately contain the same workflow id.
 export type Binding = { id: string; revision: number }
+export type PromptCell = { row: number; axis: 'width' | 'height' }
+export type Rejection = {
+  node: string
+  key: string
+  message: string
+  previous: Value | undefined
+  input: string
+  part?: PromptCell
+}
 export function firstSelection(w: Workflow) {
   if (w.target) return [w.target]
   const input = w.nodes.some((n) => n.kind === 'preview') && w.nodes.find((n) => n.kind === 'subset')
@@ -21,6 +30,8 @@ export function makePage(flow: Workflow, source?: Binding, modified = false) {
     edge: '',
     undo: [] as Workflow[],
     redo: [] as Workflow[],
+    // This belongs to an open tab, never to an exported workflow or a training request.
+    rejected: shallowReactive(new Map<string, Rejection>()),
     saving: false,
   })
 }

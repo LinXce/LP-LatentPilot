@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { errorMessage } from '../format'
 import { ref } from 'vue'
 import { FolderOpen } from '@lucide/vue'
 import Modal from './Modal.vue'
 import PathPicker from './PathPicker.vue'
-import { api } from '../client'
+import { api } from '../http'
 import { mpKey, mpUpgrade } from '../flow/size'
 import { openPage } from '../flow/editor'
 import { layout } from '../flow/visual'
@@ -41,7 +42,7 @@ async function apply() {
       importDialog.value = false
     }
   } catch (e) {
-    const message = e instanceof Error ? e.message : String(e)
+    const message = errorMessage(e)
     err.value = message.includes('不支持的配置项 ' + mpKey) ? mpUpgrade : message
   } finally {
     busy.value = false

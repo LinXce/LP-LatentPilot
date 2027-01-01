@@ -1,3 +1,4 @@
+import type { Design } from './design.ts'
 import { nextTick, ref, shallowRef } from 'vue'
 
 // The native shell has no general command interface. Only these transitions
@@ -12,6 +13,7 @@ type Reply =
   | 'close-blocked'
   | `close-${'shown' | 'ready' | 'blocked' | 'unsaved' | CloseAction}:${string}`
   | 'unsaved'
+  | `appearance-${Design}-${'light' | 'dark'}`
   | 'monitor-dark'
   | 'monitor-light'
 type Listener = (event: MessageEvent<unknown>) => void
@@ -62,6 +64,9 @@ export async function decideClose(action: CloseAction) {
 export const isDesktop = Boolean(desktop())
 export const maximized = ref(false)
 const manual = ref(false)
+export function monitorAppearance(design: Design, theme: 'light' | 'dark') {
+  desktop()?.postMessage(`appearance-${design}-${theme}`)
+}
 export function frame(action: Frame) {
   desktop()?.postMessage(action)
 }

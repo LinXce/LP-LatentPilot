@@ -11,18 +11,25 @@ from safetensors import SafetensorError, safe_open
 from .artifacts import Archive, inspect_only
 from .control import live_record
 from .files import UserError, plain_path, read_json, sha256
+from .kernels.stats import dispatch_metrics, initial_metrics
 from .plan import cursor, exports_ema, save_due
 
 _INVALID = (OSError, ValueError, KeyError, TypeError, SafetensorError, Image.DecompressionBombError)
 _STATISTICS = ("offloaded", "trained_examples", "seconds", "setup_seconds", "update_seconds", "save_seconds",
                "validation_loss", "validation_step", "validation_examples", "best_validation_loss",
                "best_validation_step", "validation_seconds", "preview_seconds", "sample_errors", "cache_reads", "ram_cache_hits",
-               "ram_cache_peak_bytes", "peak_allocated_mib", "peak_reserved_mib", "peak_process_mib")
+               "ram_cache_peak_bytes", "ram_cache_limit_bytes", "cache_requests", "cache_evictions",
+               "prefetched", "prefetch_hits", "prefetch_joined", "prefetch_limited", "peak_allocated_mib", "peak_reserved_mib", "peak_process_mib",
+               "profile_updates", "profile_cuda", "profile_prepare_ms", "profile_data_ms", "profile_forward_ms",
+               "profile_backward_ms", "profile_clip_ms", "profile_optimizer_ms", "profile_paged_update_ms",
+               "profile_ema_ms", "profile_finish_ms", "disk_guard",
+               "activation_reductions", "activation_restores", "activation_final_level")
 
 
 def _journal(run, warnings, *, live):
     path = plain_path(run.directory / "events.jsonl")
     last = {"artifacts": set()}
+    prefetch_host_bytes = None
     invalid = 0
     if not path.is_file():
         warnings.append("缺少事件日志，已按现有文件判断状态")
@@ -41,6 +48,12 @@ def _journal(run, warnings, *, live):
                 invalid += 1
                 continue
             kind = item.get("event")
+            if kind == "memory_plan":
+                prefetch_host_bytes = item.get("prefetch_host_bytes")
+            elif kind == "acceleration":
+                last["initial"] = initial_metrics(item, prefetch_host_bytes)
+            elif kind == "kernel_dispatch":
+                last["dispatch"] = dispatch_metrics(item.get("operators"))
             if kind in ("checkpoint", "export", "sample") and isinstance(item.get("path"), str):
                 last["artifacts"].add(item["path"])
             if kind in ("progress", "stage", "training", "stopped", "completed", "error"):
@@ -98,18 +111,46 @@ def _picture(run, path):
     return {"step": step, "index": index - 1, "path": path.relative_to(run.directory).as_posix()}
 
 
+def _retirements(run, checkpoints, report):
+    """Only honor receipts backed by a chain ending at an intact, newer automatic state."""
+    if not run.config["training"].get("checkpoint_keep"):
+        return set()
+    root = plain_path(run.directory / "checkpoints")
+    retired = set()
+    automatic = {c["step"] for c in report["checkpoints"] if c.get("purpose") in ("scheduled", "timer")}
+    for receipt in sorted(plain_path(root / ".retired").glob("*.json"), reverse=True):
+        try:
+            record = read_json(plain_path(receipt))
+            step, successor = record["step"], record["successor"]
+            if (record["run_id"] != run.run_id or type(step) is not int or type(successor) is not int
+                    or not 0 < step < successor < run.target or receipt.name != f"{step:08d}.json"):
+                raise UserError("自动清理记录与任务不符")
+            if step in checkpoints:
+                continue
+            if successor not in automatic and successor not in retired:
+                raise UserError("自动清理后缺少已核验的替代检查点")
+            retired.add(step)
+        except _INVALID as exc:
+            report["issues"].append(f"自动清理记录 {receipt.name}，{exc}")
+    if any(root.glob(".retiring-*")):
+        report["warnings"].append("自动清理未完成，已隔离旧检查点残留")
+    return retired
+
+
 def _scan(run, report):
     def problem(path, exc):
         report["issues"].append(f"{path.name}，{exc}")
 
     args = run.config["training"]
     with_ema = exports_ema(run.config)
+    timed = set()
 
     def expected(step):
         epoch, offset = cursor(step, run.batches, args.get("gradient_accumulation_steps", 1))
         scheduled = save_due(args, step, epoch, not offset, run.target)
-        # Unscheduled saves only occur at a stop or a validation error.
-        # Both paths always commit a resumable state and its matching weights.
+        if step in timed:
+            return scheduled[0], True
+        # Other unscheduled saves commit a state and its matching weights.
         return scheduled if any(scheduled) else (True, True)
 
     outputs = set()
@@ -123,10 +164,16 @@ def _scan(run, report):
             step = state["step"]
             entry = {"step": step, "epoch": state["epoch"], "offset": state["offset"],
                      "inspect_only": inspect_only(state), "path": path.relative_to(run.directory).as_posix()}
+            purpose = state.get("purpose")
+            if purpose in ("scheduled", "timer", "manual", "validation", "stop", "disk", "final"):
+                entry["purpose"] = purpose
+            if purpose == "timer" and args.get("checkpoint_minutes", 0):
+                timed.add(step)
             checkpoints.add(step)
             report["checkpoints"].append(entry)
         except _INVALID as exc:
             problem(path, exc)
+    retired = _retirements(run, checkpoints, report)
     layout = None
     if "contract" in run.identity:
         layout = run.selection.layout(run.config, run.info["components"])
@@ -138,7 +185,7 @@ def _scan(run, report):
             key = export["step"], export["ema"]
             if key[1] and not with_ema:
                 raise UserError("任务未启用 EMA 权重导出")
-            if key in outputs or (expected(key[0])[1] and key[0] not in checkpoints):
+            if key in outputs or (expected(key[0])[1] and key[0] not in checkpoints and key[0] not in retired):
                 raise UserError("权重重复或缺少对应的完整保存点")
             outputs.add(key)
             report["exports"].append(export)
@@ -154,7 +201,7 @@ def _scan(run, report):
             report["samples"].append(_picture(run, path))
         except _INVALID as exc:
             problem(path, exc)
-    return checkpoints
+    return checkpoints, retired
 
 
 def _outcome(run, report, last, checkpoints):
@@ -190,6 +237,8 @@ def _outcome(run, report, last, checkpoints):
                 raise UserError("结果中的导出清单与已验证的权重不符")
         measured = {k: result[k] for k in _STATISTICS
                     if type(result.get(k)) in (int, float) and math.isfinite(result[k])}
+        measured.update(last.get("initial", {}))
+        measured.update(last.get("dispatch", {}))
         report.update(status=status, step=step, metrics={**measured, "updated": step - initial})
     elif last.get("event") in ("error", "stopped"):
         report["status"] = "failed" if last["event"] == "error" else "stopped"
@@ -198,6 +247,12 @@ def _outcome(run, report, last, checkpoints):
         report["warnings"].append("未写入训练结果，请以已验证的保存点为准")
     else:
         report["status"] = "prepared"
+
+
+def resume_candidate(checkpoints, target):
+    usable = (c for c in checkpoints if not c.get("inspect_only") and c["step"] < target)
+    latest = max(usable, key=lambda c: c["step"], default=None)
+    return latest["path"] if latest else None
 
 
 def summarize_run(directory: Path):
@@ -212,7 +267,10 @@ def summarize_run(directory: Path):
         # Do not hash large files, or diagnose partial writes, during training.
         report.update(status="running", integrity="pending", stage=live["stage"], pid=live["pid"])
         return report
-    checkpoints = _scan(run, report)
+    checkpoints, retired = _scan(run, report)
+    if retired:
+        report["retired_count"] = len(retired)
+        last["artifacts"].difference_update(f"checkpoints/step_{step:08d}" for step in retired)
     report["artifacts_checked"] = True
     found = {item["path"] for group in ("checkpoints", "exports", "samples") for item in report[group]}
     for missing in sorted(last["artifacts"] - found):
@@ -226,7 +284,5 @@ def summarize_run(directory: Path):
     if issues and report["status"] == "completed":
         report.update(recorded_status="completed", status="inconsistent")
     if report["status"] != "completed":
-        candidates = [c for c in report["checkpoints"] if not c["inspect_only"] and c["step"] < run.target]
-        if candidates:
-            report["resume_candidate"] = max(candidates, key=lambda c: c["step"])["path"]
+        report["resume_candidate"] = resume_candidate(report["checkpoints"], run.target)
     return report

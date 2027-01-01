@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ChevronDown } from '@lucide/vue'
 import { display, megapixels } from '../flow/labels'
-import { check, checkedFlow } from '../flow/preflight'
+import type { Check } from '../flow/checkReport'
 
-const config = computed(() => check.value?.effective)
-function schedule(steps: number, epochs: number, final: boolean) {
+const props = defineProps<{ check: Check; workflowName?: string }>()
+
+const config = computed(() => props.check.effective)
+function schedule(steps: number, epochs: number, final: boolean, minutes = 0) {
   const intervals = [
     steps > 0 ? '每 ' + steps + ' 步' : '',
     epochs > 0 ? '每 ' + epochs + ' 轮' : '',
+    minutes > 0 ? '距上次保存 ' + minutes + ' 分钟' : '',
   ].filter(Boolean)
   if (!intervals.length) return final ? '仅结束时' : '关闭自动保存'
   return intervals.join('或') + (final ? '及结束时' : '，结束时不保存')
@@ -20,14 +24,21 @@ const saving = computed(() => {
   const stateSteps = Number(t.checkpoint_every ?? -1),
     stateEpochs = Number(t.checkpoint_every_epochs ?? -1)
   const last = t.checkpoint_at_end !== false
+  const minutes = Number(t.checkpoint_minutes ?? 0)
   const withEma = Number(t.ema_window) > 0 && config.value?.output?.export_ema !== false
   return {
     weights: schedule(steps, epochs, true),
     variants: withEma ? '普通 + EMA' : '仅普通权重',
     state:
-      stateSteps < 0 && stateEpochs < 0 && last
+      stateSteps < 0 && stateEpochs < 0 && last && !minutes
         ? '跟随权重'
-        : schedule(stateSteps < 0 ? steps : stateSteps, stateEpochs < 0 ? epochs : stateEpochs, last),
+        : schedule(
+            stateSteps < 0 ? steps : stateSteps,
+            stateEpochs < 0 ? epochs : stateEpochs,
+            last,
+            minutes,
+          ),
+    keep: Number(t.checkpoint_keep ?? 0),
   }
 })
 const model = computed(() => {
@@ -39,12 +50,12 @@ const model = computed(() => {
   return [
     display(c.components?.base_model),
     display(type),
-    Number(rank) > 0 && !check.value?.estimates?.groups?.length
+    Number(rank) > 0 && !props.check.estimates?.groups?.length
       ? 'Rank ' + rank
       : type === 'lokr' && rank === 0
         ? '完整第二矩阵'
         : '',
-    alpha != null && Number(rank) > 0 && !check.value?.estimates?.groups?.length
+    alpha != null && Number(rank) > 0 && !props.check.estimates?.groups?.length
       ? 'Alpha ' + (type === 'lokr' && alpha === 0 ? rank + '（自动）' : alpha)
       : '',
   ]
@@ -80,7 +91,7 @@ const compute = computed(() => {
 const optimizer = computed(() => {
   const t = config.value?.training
   if (!t?.optimizer) return ''
-  const steps = check.value?.plan?.warmup_steps ?? t.warmup_steps
+  const steps = props.check.plan?.warmup_steps ?? t.warmup_steps
   const ratio = Number(t.warmup_ratio)
   const warmup = [
     steps ? steps + ' 步' : '',
@@ -103,7 +114,7 @@ const optimizer = computed(() => {
 const batch = computed(() => {
   const t = config.value?.training
   if (!t?.batch_size || !t.gradient_accumulation_steps) return ''
-  const plan = check.value?.plan
+  const plan = props.check.plan
   const micro =
     plan?.batch_min && plan?.batch_max && plan.batch_min !== plan.batch_max
       ? plan.batch_min + '–' + plan.batch_max
@@ -114,9 +125,9 @@ const batch = computed(() => {
 })
 </script>
 <template>
-  <div class="submit-summary" v-if="config" aria-label="本次训练配置">
+  <div class="submit-summary summary-strip" v-if="config" aria-label="本次训练配置">
     <div class="plan-heading">
-      <strong>{{ config.output?.name || checkedFlow?.name }}</strong>
+      <strong>{{ config.output?.name || workflowName }}</strong>
       <span>{{ model }}</span>
     </div>
     <div class="facts-line">
@@ -128,10 +139,14 @@ const batch = computed(() => {
     </div>
     <div v-if="saving" class="facts-line save-summary">
       <span>权重输出 · {{ saving.weights }} · {{ saving.variants }}</span>
-      <span title="主动停止时仍会尽量保存最近完成的更新">续训检查点 · {{ saving.state }}</span>
+      <span title="主动停止时仍会尽量保存最近完成的更新">
+        续训检查点 · {{ saving.state }}
+        <template v-if="saving.keep">· 保留最近 {{ saving.keep }} 个自动检查点</template>
+      </span>
     </div>
-    <details v-if="check?.preview" class="destination">
+    <details v-if="check.preview" class="destination">
       <summary :title="check.preview">
+        <ChevronDown class="disclosure-arrow" :size="15" aria-hidden="true" />
         <span>输出目录预览</span>
         <b dir="rtl">{{ check.preview }}</b>
       </summary>
@@ -143,11 +158,9 @@ const batch = computed(() => {
 <style scoped>
 .submit-summary {
   display: grid;
-  gap: 7px;
-  padding: 12px 14px;
-  margin-bottom: 13px;
-  background: var(--raised);
-  border-left: 3px solid var(--a);
+  gap: 8px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
   font-size: 13px;
   overflow-wrap: anywhere;
   min-width: 0;
@@ -157,7 +170,7 @@ const batch = computed(() => {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 5px 18px;
+  gap: 4px 16px;
   flex-wrap: wrap;
 }
 .plan-heading strong {
@@ -176,17 +189,10 @@ small {
 }
 .destination summary {
   display: flex;
-  gap: 7px;
+  gap: 8px;
   align-items: center;
   min-width: 0;
   cursor: pointer;
-}
-.destination summary::before {
-  content: '▸';
-  color: var(--a);
-}
-.destination[open] summary::before {
-  content: '▾';
 }
 .destination summary span {
   white-space: nowrap;

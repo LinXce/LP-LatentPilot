@@ -1,3 +1,4 @@
+import { errorMessage } from '../format'
 import { isSize, mpKey, sizeKey, sizeChange, validMP, type SizeKey } from './size'
 import {
   durationChange,
@@ -8,29 +9,26 @@ import {
   type DurationKey,
 } from './duration'
 import { branchIndex } from './branches'
-import { isUnit } from './parameterUnits'
 import { intervalState, intervalEdit, intervalChange, intervalFor, type IntervalMode } from './intervals'
-import { editorDefault } from './parameterInfo'
+import { editorDefault, requiredParameter } from './parameterInfo'
+import { effective } from './modules'
 import { isWarmup, warmupChange, warmupConflict, warmupKey, warmupValue, type WarmupKey } from './warmup'
 import { providers } from './valueLinks'
 import { updateMode } from './conditional'
 export { enabled } from './conditional'
-import type { Block, Field, Value } from './types'
+import type { Block, Field, Value, PromptList } from './types'
+import type { PromptCell } from './pages'
+import { promptKey } from './promptRows'
+import { clearRejection, rejectField, rejection, rememberIssue } from './fieldIssues'
 import { changeMethod, changeModel } from './modelSwitch'
-import { adapterKey, modelKey, offline, resetOverride, selection } from './graph'
-import { doc, edit, patch, readonly } from './editor'
-import { snapshot, notify } from '../client'
+import { adapterKey, branchCatalog, modelKey, resetOverride } from './graph'
+import { activePage, doc, edit, patch, readonly } from './editor'
+import { trackDraftInput } from './draftInput'
+import { snapshot, notify, specs } from '../client'
+
+export { clearRejection, rejectField, rejection, focusField } from './fieldIssues'
 export function catalogFor(n: Block) {
-  const [model, method] = selection(doc.value, n)
-  const adapter =
-    n.kind === 'value' && Object.keys(n.params)[0]?.startsWith('lokr.')
-      ? 'lokr'
-      : n.kind === 'value' && Object.keys(n.params)[0]?.startsWith('lora.')
-        ? 'lora'
-        : method
-  const catalogs = snapshot.value.catalogs
-  const pair = model + '/' + adapter
-  return catalogs[pair] ?? offline.catalogs[pair] ?? Object.values(catalogs)[0]
+  return branchCatalog(doc.value, n, snapshot.value)
 }
 export function fieldsFor(n: Block) {
   return catalogFor(n).fields
@@ -73,6 +71,7 @@ export function setField(source: Block, key: string, value?: Value) {
   // A blur and click may update two fields of this node in one event turn.
   const n = branchIndex(doc.value).byId.get(source.id)
   if (readonly.value || !n || n.kind !== source.kind || n.version !== source.version) return
+  clearRejection(n, key)
   if (isDuration(key)) {
     patch(n.id, durationChange(n, key, fieldsFor(n), value))
     return
@@ -105,7 +104,7 @@ export function setField(source: Block, key: string, value?: Value) {
     const prev = String(params[key] ?? base),
       next = String(value ?? base)
     if (prev === next) return
-    if (key === modelKey) edit({ nodes: changeModel(doc.value, n, next) })
+    if (key === modelKey) edit({ nodes: changeModel(doc.value, n, next, snapshot.value) })
     else patch(n.id, changeMethod(n, next))
     return
   }
@@ -120,10 +119,26 @@ export function setField(source: Block, key: string, value?: Value) {
     !providers(doc.value, n).has('data.recursive')
   )
     params['data.recursive'] = true
-  const next = updateMode(params, n.inactive, key, value, n.kind)
+  const next = updateMode(params, n.inactive, key, value, n.kind, fieldsFor(n))
   if (n.origin && key === 'resume.' + n.kind && params[key] !== next.params[key])
     patch(n.id, { ...next, origin: undefined })
   else patch(n.id, next)
+}
+// A list edit replaces the array and retires its stale errors in historyFlags.
+// Carry forward only the dimensions that still belong to a surviving row.
+export function setPromptList(n: Block, list: PromptList, remap = (row: number) => row) {
+  if (readonly.value) return
+  const issues = [...activePage.value.rejected.values()].filter(
+    (issue) => issue.node === n.id && issue.key === promptKey,
+  )
+  setField(n, promptKey, list)
+  if (branchIndex(doc.value).byId.get(n.id)?.params[promptKey] !== list) return
+  for (const issue of issues) {
+    if (!issue.part) continue
+    const row = remap(issue.part.row)
+    if (row >= 0 && row < list.length)
+      rememberIssue({ ...issue, previous: list, part: { ...issue.part, row } })
+  }
 }
 export function parsed(text: string, f: Field, key: string): Value | undefined {
   if (isDuration(key) && (!text.trim() || !Number.isSafeInteger(Number(text)) || Number(text) < 1))
@@ -132,8 +147,8 @@ export function parsed(text: string, f: Field, key: string): Value | undefined {
   if (!text) return undefined
   if (f.type === 'int' || f.type === 'float') {
     const value = Number(text)
-    if (!Number.isFinite(value) || (f.type === 'int' && !Number.isSafeInteger(value)))
-      throw Error('请输入有效数字')
+    if (!Number.isFinite(value)) throw Error('请输入有效数字')
+    if (f.type === 'int' && !Number.isSafeInteger(value)) throw Error('该参数必须是整数')
     if (f.minimum !== null && value < f.minimum) throw Error('最小值为 ' + f.minimum)
     if (f.maximum !== null && value > f.maximum) throw Error('最大值为 ' + f.maximum)
     if (f.multiple_of && value % f.multiple_of !== 0) throw Error('请输入 ' + f.multiple_of + ' 的倍数')
@@ -146,11 +161,22 @@ export function parsed(text: string, f: Field, key: string): Value | undefined {
 
 // Use one editing contract on the canvas, in the inspector and in both forms.
 // Native IME composition and multi-line line breaks always take priority.
-export function fieldKeydown(e: KeyboardEvent, previous: Value) {
+function editorText(value: Value) {
+  return Array.isArray(value) ? value.join('\n') : String(value ?? '')
+}
+export function fieldInput(e: Event, n: Block, key: string, previous: Value, part?: PromptCell) {
+  trackDraftInput(e)
+  // Re-entering the original value does not fire a native change on blur.
+  const control = e.target as HTMLInputElement | HTMLTextAreaElement
+  if (rejection(n, key, part) && control.validity.valid && control.value === editorText(previous))
+    clearRejection(n, key, part)
+}
+export function fieldKeydown(e: KeyboardEvent, n: Block, key: string, previous: Value, part?: PromptCell) {
   if (e.isComposing) return
   const control = e.currentTarget as HTMLInputElement | HTMLTextAreaElement
   if (e.key === 'Escape') {
-    control.value = Array.isArray(previous) ? previous.join('\n') : String(previous ?? '')
+    clearRejection(n, key, part)
+    control.value = editorText(previous)
   } else if (e.key !== 'Enter' || (control.tagName === 'TEXTAREA' && !e.ctrlKey && !e.metaKey)) return
   e.preventDefault()
   control.blur()
@@ -158,6 +184,11 @@ export function fieldKeydown(e: KeyboardEvent, previous: Value) {
 export function commitField(n: Block, key: string, e: Event) {
   const input = e.target as HTMLInputElement
   const f = fieldsFor(n)[key]
+  const previous =
+    n.params[key] ??
+    (n.kind === 'layer_group' && ['lora.rank', 'lora.alpha', 'training.learning_rate'].includes(key)
+      ? ''
+      : f.default)
   try {
     if (input.validity.badInput || input.validity.stepMismatch) throw Error('请输入有效数字')
     let v = parsed(input.value, f, key)
@@ -167,17 +198,18 @@ export function commitField(n: Block, key: string, e: Event) {
         throw Error('请每行填写一个整数层号')
       v = lines.length ? (key.endsWith('.blocks') ? lines.map(Number) : lines) : undefined
     }
-    if (isUnit(key) && v === n.params[key]) return
+    if (
+      (v === undefined || (typeof v === 'string' && !v.trim())) &&
+      requiredParameter(n.kind, key, f, effective(doc.value, n, specs.value))
+    )
+      throw Error('请填写必填参数')
+    // A correction to the original display, including an inherited default,
+    // must not create an override or discard redo history.
+    if (v === n.params[key] || input.value === editorText(previous)) return clearRejection(n, key)
     setField(n, key, v)
   } catch (err) {
-    const issue = err instanceof Error ? err.message : String(err)
-    notify(issue)
-    const v =
-      n.params[key] ??
-      (n.kind === 'layer_group' && ['lora.rank', 'lora.alpha', 'training.learning_rate'].includes(key)
-        ? ''
-        : f.default)
-    input.value = Array.isArray(v) ? v.join('\n') : String(v ?? '')
-    return issue
+    const issue = errorMessage(err)
+    rejectField(n, key, issue, input.value)
+    input.value = editorText(previous)
   }
 }

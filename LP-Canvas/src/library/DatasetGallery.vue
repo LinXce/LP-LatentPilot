@@ -83,7 +83,7 @@ watch(
   <div class="dataset-gallery" :class="{ unbound: !params }">
     <section v-if="params" class="gallery-list" aria-label="数据集图片" :aria-busy="busy">
       <div class="gallery-tools">
-        <label>
+        <label class="search-field">
           <Search :size="15" />
           <input
             type="search"

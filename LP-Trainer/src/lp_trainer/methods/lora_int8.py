@@ -5,7 +5,7 @@ from functools import lru_cache
 import torch
 from torch.autograd.function import once_differentiable
 
-from ..models import cuda_ops, int8_kernels
+from ..models import cuda_ops, int8_ops
 from ..models.nvrtc import compile_kernel
 from ..models.quant import FrozenProjection
 from .lora_source import UP
@@ -14,9 +14,9 @@ _RANKS = (16, 32, 64)
 
 
 @lru_cache(maxsize=12)
-def _compile(device, rank):
+def _compile(device, rank, narrow=False):
     with torch.cuda.device(device):
-        return compile_kernel(f"#define RANK {rank}\n" + UP, "lp_lora_up")
+        return compile_kernel(f"#define RANK {rank}\n#define LP_LORA_K8 {int(narrow)}\n" + UP, "lp_lora_up")
 
 
 def _launch(kernel, accum, steps, scale, low, up, out, alpha):
@@ -60,13 +60,32 @@ class _Plan:
         self.emit = emit
         self.decisions = {}
         self.reported = set()
+        self.narrow = None
+        self.narrow_shapes = set()
+        self.tried_narrow = False
         self.fused_calls = self.fallback_calls = 0
+
+    def kernel_for(self, out, alpha):
+        key = (*out.shape, alpha, torch.are_deterministic_algorithms_enabled())
+        return self.narrow if key in self.narrow_shapes else self.kernel
 
     def accepts(self, accum, out, rank, alpha, *, count=True):
         rows, cols = out.shape
         key = (rows, cols, alpha, torch.are_deterministic_algorithms_enabled())
         if key not in self.decisions:
             ok = _matches_addmm(self.kernel, accum, out, rank, alpha)
+            if not ok and out.is_cuda and rows >= 2048 and cols >= 8192:
+                if not self.tried_narrow:
+                    self.tried_narrow = True
+                    try:
+                        self.narrow = _compile(out.device, rank, True)
+                    except torch.cuda.OutOfMemoryError:
+                        raise
+                    except (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError):
+                        self.narrow = None
+                if self.narrow and _matches_addmm(self.narrow, accum, out, rank, alpha):
+                    self.narrow_shapes.add(key)
+                    ok = True
             self.decisions[key] = ok
             if not ok and cols not in self.reported:
                 # Caption lengths vary by batch. Report one example per width
@@ -144,8 +163,8 @@ def _project_tiles(parts, low, up, base, alpha, plan, cache_rows):
         if not start:
             use_kernel = plan.accepts(accum, out, up.size(1), alpha)
         if use_kernel:
-            _launch(plan.kernel, accum, steps[group], scale, low[group], up, out[group], alpha)
-        elif int8_kernels.decode(accum, steps[group], scale, False, base.kernels, 0, out=out[group]) is None:
+            _launch(plan.kernel_for(out, alpha), accum, steps[group], scale, low[group], up, out[group], alpha)
+        elif int8_ops.decode(accum, steps[group], scale, False, base.kernels, 0, out=out[group]) is None:
             # Vector decode is independently optional. The scalar path can
             # still run when the vector compiler or alignment check declined.
             out[group].copy_(cuda_ops._decode(accum, steps[group], scale, False, base.kernels))
@@ -184,7 +203,7 @@ class Up(torch.autograd.Function):
         if plan.accepts(accum, out, up.size(1), alpha):
             if scale.numel() > 1 and scale.data_ptr() % 8:
                 scale = scale.clone()
-            _launch(plan.kernel, accum, steps, scale, low, up, out, alpha)
+            _launch(plan.kernel_for(out, alpha), accum, steps, scale, low, up, out, alpha)
         else:
             # Reuse the private decoded base in-place. Neither the INT32
             # product nor any shared input activation is modified.

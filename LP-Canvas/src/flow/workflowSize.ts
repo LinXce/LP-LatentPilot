@@ -1,6 +1,13 @@
 import type { Workflow } from './types.ts'
 
 export const workflowBytes = 2 * 1024 * 1024
+export const graphLimits = { nodes: 1000, edges: 4000 } as const
+
+// The same local v1 limits apply to imported graphs and proposed edits,
+// including changes assembled before the editor sees the finished graph.
+export function exceedsCapacity(nodeCount: number, edgeCount: number) {
+  return nodeCount > graphLimits.nodes || edgeCount > graphLimits.edges
+}
 
 export function fitsWorkflow(raw: string) {
   // Each JS code unit takes at most three UTF-8 bytes. Avoid a buffer on ordinary edits.

@@ -56,7 +56,8 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
     from ..plan import buckets, uses_tokens
     if uses_tokens(args):
         groups = buckets(args, samples)
-        rows = max(g.longest * min(g.kept, g.size) for g in groups)
+        shapes = [(g.longest, min(g.kept, g.size)) for g in groups]
+        rows = max(length * size for length, size in shapes)
         rows = max(rows, max((s["image_tokens"] + s["budget_text"] for s in samples
                               if s.get("validation")), default=0))
         tokens = max(s["budget_text"] for s in samples)
@@ -65,12 +66,18 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
         for sample in samples:
             if not sample.get("validation"):
                 counts[tuple(sample["bucket"])] += sample["repeats"]
+        if args.get("drop_last"):
+            # A discarded tail cannot contribute a peak. Validation still
+            # consumes one image even when its training bucket was dropped.
+            for bucket, count in counts.items():
+                counts[bucket] = count - count % args["batch_size"]
         for sample in samples:
             if sample.get("validation"):
                 bucket = tuple(sample["bucket"])
                 counts[bucket] = max(1, counts[bucket])
-        rows = max((w // stride * (h // stride) + (tokens or 0)) * min(n, args["batch_size"])
-                   for (w, h), n in counts.items())
+        shapes = [(w // stride * (h // stride) + (tokens or 0), min(n, args["batch_size"]))
+                  for (w, h), n in counts.items()]
+        rows = max(length * size for length, size in shapes)
     sequence = rows * dim * element
     saved = sequence * depth if args["gradient_checkpointing"] else 0
     # Splitting attention from the feed-forward block also saves its residual.
@@ -101,6 +108,11 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
         "resident_model_bytes": resident, "reserve_bytes": reserve,
         "estimated_device_bytes": resident + reserve,
     }
+    if args["batch_size"] > 1:
+        # The first full bucket may arrive well after an incomplete first batch.
+        # Gradient accumulation never multiplies these simultaneous allocations.
+        plan["microbatch_items"] = max(size for _, size in shapes)
+        plan["additional_batch_rows"] = max(length * max(0, size - 1) for length, size in shapes)
     if compact:
         plan.update(low_vram=True, offloaded_blocks=depth, projection_host_bytes=sum(layer_bytes),
                     gradient_host_bytes=weight, optimizer_host_bytes=optimizer,

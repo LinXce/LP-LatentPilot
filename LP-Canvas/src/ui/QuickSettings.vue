@@ -8,7 +8,8 @@ import { add, doc, focus } from '../flow/editor'
 import { branchIndex, users } from '../flow/branches'
 import { effective } from '../flow/modules'
 import { fieldOwner } from '../flow/preparation'
-import { fieldsFor, setField, parsed, enabled } from '../flow/fields'
+import { clearRejection, fieldsFor, setField, parsed, enabled } from '../flow/fields'
+import { trackDraftInput } from '../flow/draftInput'
 import { display, label } from '../flow/labels'
 import { isSize, sizeKey } from '../flow/size'
 import ParameterMode from './ParameterMode.vue'
@@ -87,7 +88,10 @@ function update(item: Setting, e: Event, typing = false) {
   const el = e.target as HTMLInputElement
   const node = item.node && branchIndex(doc.value).byId.get(item.node.id)
   if (!node || item.shared) return
-  if (typing) drafts.value[item.key] = el.value
+  if (typing) {
+    trackDraftInput(e)
+    drafts.value[item.key] = el.value
+  }
   try {
     if (el.validity.badInput || !el.value.trim()) throw Error('请填写有效值')
     const v = parsed(el.value, item.field, item.key)
@@ -95,6 +99,7 @@ function update(item: Setting, e: Event, typing = false) {
     if (!typing) {
       delete drafts.value[item.key]
       if (String(v) !== item.value) setField(node, item.key, v)
+      else clearRejection(node, item.key)
     }
   } catch (error) {
     errors.value[item.key] = error instanceof Error ? error.message : '请检查参数'

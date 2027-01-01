@@ -84,14 +84,14 @@ async function toggleExamples(event: MouseEvent) {
 .template-choices {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px 4px;
+  gap: 4px 8px;
 }
 .section-title {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  margin: 8px 6px 2px;
-  gap: 9px;
+  margin: 8px 8px 4px;
+  gap: 8px;
 }
 .section-title:first-child {
   margin-top: 1px;
@@ -106,14 +106,16 @@ async function toggleExamples(event: MouseEvent) {
 }
 .model-variant {
   display: inline-flex;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--raised);
 }
 .model-variant label {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 25px;
+  border-radius: var(--radius-sm);
+  min-height: 24px;
   padding: 0 7px;
   font-size: 12px;
   font-weight: 550;
@@ -126,8 +128,14 @@ async function toggleExamples(event: MouseEvent) {
   background: var(--raised);
 }
 .model-variant label:has(:checked) {
-  color: white;
-  background: var(--klein);
+  color: var(--a);
+  background: var(--surface);
+  box-shadow: 0 1px 2px var(--offset);
+}
+:where([data-design='classic']) .model-variant label:has(:checked) {
+  color: var(--selection-fg);
+  background: var(--selection-bg);
+  box-shadow: none;
 }
 .model-variant label:has(:focus-visible) {
   outline: 2px solid var(--a);
@@ -161,7 +169,7 @@ async function toggleExamples(event: MouseEvent) {
   min-width: 0;
   justify-content: flex-start;
   gap: 6px;
-  padding: 5px 8px;
+  padding: 8px;
   font-size: 13px;
   white-space: normal;
   text-align: left;
@@ -171,7 +179,7 @@ async function toggleExamples(event: MouseEvent) {
 }
 .purpose {
   display: grid;
-  gap: 1px;
+  gap: 4px;
 }
 .purpose strong {
   white-space: nowrap;
@@ -205,10 +213,8 @@ async function toggleExamples(event: MouseEvent) {
   }
 }
 .template-choice[aria-pressed='true'] {
-  color: white;
-  background: var(--klein);
-  border-color: var(--klein);
-  box-shadow: 2px 2px var(--offset);
+  color: var(--selection-fg);
+  background: var(--selection-bg);
 }
 .template-choice[aria-pressed='true'] small {
   color: inherit;
@@ -217,10 +223,10 @@ async function toggleExamples(event: MouseEvent) {
   display: flex;
   justify-content: flex-start;
   width: 100%;
-  padding: 8px 5px;
+  padding: 8px;
   margin: 8px 0 4px;
   font-size: 13px;
-  border-top: 1px solid var(--line);
+  background: var(--panel);
   color: var(--a);
 }
 .more-examples span {

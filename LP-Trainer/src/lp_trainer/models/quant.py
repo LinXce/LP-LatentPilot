@@ -1,31 +1,15 @@
 """Frozen, optionally paged or packed projections. No custom CUDA extension required."""
 
-from functools import lru_cache
-
 import torch
 from torch import nn
 from torch.nn import functional as F
 
 from ..files import UserError
+from . import int8_ops
 
-
-@lru_cache(maxsize=32)
-def _rotation(size, device, dtype):
-    # ConvRot uses a normalized, symmetric base-four Hadamard transform.
-    # The matrix is its own inverse. Build it only once for each compute type.
-    with torch.inference_mode(False):
-        h4 = torch.full((4, 4), 0.5)
-        h4[torch.arange(4), torch.arange(3, -1, -1)] = -0.5
-        result = h4
-        while result.shape[0] < size:
-            result = torch.kron(result, h4)
-        return result.to(device=device, dtype=dtype)
-
-
-def rotate_groups(x, size):
-    if not size:
-        return x
-    return (x.reshape(-1, size) @ _rotation(size, x.device, x.dtype)).reshape_as(x)
+# Older callers and the runtime must share one device-local rotation cache.
+_rotation = int8_ops.rotation_matrix
+rotate_groups = int8_ops.rotate_groups
 
 
 def compress(weight, precision, *, scratch_device=None):
@@ -154,14 +138,12 @@ class FrozenProjection(nn.Module):
             # store, without allocating an entire FP32 projection on every call.
             return torch.mul(weight, self.scale.to(device), out=torch.empty_like(weight, dtype=dtype))
         scale = self.scale.to(device)
-        if (self.fp8_decoder is not None and weight.is_cuda and dtype == torch.bfloat16
-                and weight.dtype == torch.float8_e4m3fn and weight.device == self.fp8_decoder[1].device
-                and weight.is_contiguous() and 0 < weight.numel() < 2**31 and not weight.data_ptr() % 4
-                and weight.shape[1] % 4 == 0 and scale.is_contiguous()
-                and scale.shape in ((1, 1), (weight.shape[0], 1)) and scale.dtype == torch.float32):
-            from .fp8_decode import decode
-
-            return decode(weight, scale, self.fp8_decoder)
+        # Legacy kernel/table tuples lack the device and alignment checks.
+        # Keep the ordinary conversion available for these unbound states.
+        if try_decode := getattr(self.fp8_decoder, "try_decode", None):
+            decoded = try_decode(weight, scale, dtype)
+            if decoded is not None:
+                return decoded
         # FP8 cannot use mixed-dtype multiplication. Limit scratch to 16 MiB
         # even for the largest FFN projections. Never mutate backing weights.
         if dtype == torch.float32:

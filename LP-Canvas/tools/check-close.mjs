@@ -21,6 +21,18 @@ async function desktop(page, url) {
   const send = (message) => page.evaluate((message) => window.closeTests.send(message), message)
   const response = async (expected) =>
     page.waitForFunction((expected) => window.closeTests.messages.at(-1) === expected, expected)
+  assert.ok(
+    await page.evaluate(() =>
+      window.closeTests.messages.some(
+        (message) =>
+          message ===
+          'appearance-' +
+            document.documentElement.dataset.design +
+            '-' +
+            document.documentElement.dataset.theme,
+      ),
+    ),
+  )
   const button = (name) => prompt.getByRole('button', { name, exact: true })
   const active = () => page.evaluate(() => document.activeElement.textContent.trim())
   return { prompt, send, response, button, active }

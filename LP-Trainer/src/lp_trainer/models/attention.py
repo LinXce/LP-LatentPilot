@@ -22,25 +22,32 @@ def retain_attention():
     ])
 
 
-# One attention call per MOSS residual. Install the selective dispatch mode
-# only around SDPA. Otherwise it visits every LoRA, transfer and pointwise op
-# in both passes and records thousands of unused entries per update.
+# Only dispatch inside attention. Avoid traversing every transfer, projection
+# and pointwise operation in the surrounding checkpoint.
 _joint = ContextVar("lp_joint_attention", default=None)
 
 
 @contextmanager
-def _bind(mode):
-    token = _joint.set(mode)
+def _bind(modes):
+    token = _joint.set(iter(modes))
     try:
         yield
     finally:
         _joint.reset(token)
 
 
-def retain_joint_attention():
-    record, replay = retain_attention()
+def retain_joint_attention(calls=1):
+    # A replay mode may reset its operation counters on __enter__. Give each
+    # call its own pair, including Anima's distinct self and cross attention.
+    record, replay = zip(*(retain_attention() for _ in range(calls)), strict=True)
     return _bind(record), _bind(replay)
 
 
 def joint_scope():
-    return _joint.get() or nullcontext()
+    modes = _joint.get()
+    if modes is None:
+        return nullcontext()
+    mode = next(modes, None)
+    if mode is None:
+        raise RuntimeError("Too many attention calls in a checkpoint")
+    return mode

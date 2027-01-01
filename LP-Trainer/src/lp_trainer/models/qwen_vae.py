@@ -5,7 +5,7 @@ from safetensors import safe_open
 from torch import nn
 from torch.nn import functional as F
 
-from ..data.samples import read_pixels
+from ..data.pixels import read_pixels
 from ..files import UserError
 from .qwen_vae_spec import cache_precision
 

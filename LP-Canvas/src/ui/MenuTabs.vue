@@ -60,7 +60,8 @@ function move(e: KeyboardEvent, index: number) {
   font-size: 13px;
 }
 .menu-tabs button {
-  min-height: 38px;
+  min-height: 40px;
+  border-radius: var(--radius) var(--radius) 0 0;
   padding-inline: 12px;
   border-bottom-width: 2px;
 }

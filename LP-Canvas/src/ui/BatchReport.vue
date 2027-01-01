@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { Check } from '../flow/preflight'
+import DataUsage from './DataUsage.vue'
+import type { Check } from '../flow/checkReport'
 const props = defineProps<{ info: Check }>()
 const plan = computed(() => props.info.plan)
 const stats = computed(() => {
@@ -33,6 +34,14 @@ const estimate = computed(() => {
       </div>
       <p v-if="(info.dataset.resolution_count ?? 0) > 50">按文件数显示前 50 种分辨率。</p>
     </details>
+    <DataUsage
+      v-if="plan?.by_source"
+      :key="info.id"
+      :plan="plan"
+      :resumed="!!info.start_step"
+      :per-epoch="info.scope === 'statistics'"
+      :detail="detail"
+    />
     <details v-if="stats" :open="detail" class="token-stats">
       <summary>
         文本标签 Token ·
@@ -72,7 +81,9 @@ const estimate = computed(() => {
         </summary>
         <p>
           每轮共 {{ plan.batches }} 个微批
-          <span v-if="plan.exposure != null">· 全程样本曝光 {{ plan.exposure }} 次</span>
+          <span v-if="info.scope !== 'statistics' && plan.exposure != null">
+            · 全程样本曝光 {{ plan.exposure_estimated ? '约 ' : '' }}{{ plan.exposure }} 次
+          </span>
           <span v-if="plan.peak_tokens">· 单批图文最多 {{ plan.peak_tokens }} Token</span>
         </p>
         <div v-for="b in plan.batch_counts" class="bar-row" :key="b.size">
@@ -84,7 +95,7 @@ const estimate = computed(() => {
       <p v-if="plan.dropped" class="note">
         已启用丢弃尾批，每轮跳过 {{ plan.dropped }} 个样本。数量较少的桶可能完全不参与训练。
       </p>
-      <div v-if="info.scope === 'plan_preview'" class="duration">
+      <div v-if="info.scope === 'plan_preview'" class="duration inset-panel">
         <label>
           参考速度
           <input aria-label="参考速度" type="number" min="0" step="any" v-model.number="speed" />
@@ -151,7 +162,6 @@ p {
   align-items: center;
   gap: 8px 22px;
   flex-wrap: wrap;
-  border: 1px solid var(--line);
   background: var(--deep);
   padding: 12px;
 }

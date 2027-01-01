@@ -209,7 +209,7 @@ section + section {
 .settings-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .settings-row > p {
@@ -236,7 +236,7 @@ section + section {
   background: var(--panel);
 }
 h3 svg {
-  color: var(--a);
+  color: var(--muted);
 }
 h3 {
   display: flex;
@@ -255,7 +255,7 @@ h3 {
   min-height: 24px;
   display: flex;
   align-items: center;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 .weight-panel {
   padding-block: 12px;
@@ -265,6 +265,7 @@ h3 {
 }
 .weight-choices {
   max-height: max(132px, 34dvh);
+  border-radius: var(--radius);
   border: 1px solid var(--line);
   overflow: auto;
   background: var(--surface);
@@ -279,7 +280,7 @@ h3 {
   font-size: 13px;
 }
 .weight-choices label:has(:checked) {
-  background: var(--raised);
+  background: var(--active);
   color: var(--a);
 }
 input[type='checkbox'] {
@@ -313,11 +314,11 @@ small {
 .params label {
   min-width: 0;
   display: grid;
-  gap: 6px;
+  gap: 8px;
   font-size: 13px;
 }
 .entry-label {
-  margin: 10px 0 0;
+  margin: 8px 0 0;
 }
 .entry-label input,
 select,
@@ -335,7 +336,7 @@ textarea {
   margin-bottom: 6px;
 }
 .prompt + .prompt {
-  padding-top: 14px;
+  padding-top: 16px;
   border-top: 1px solid var(--line);
 }
 .prompt .row {

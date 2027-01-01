@@ -88,7 +88,7 @@ const shortcuts = [
   height: 100%;
   width: 100%;
   align-self: center;
-  padding: clamp(12px, 3cqi, 32px) clamp(18px, 4cqi, 40px) 0;
+  padding: var(--gutter-page) var(--gutter-page) 0;
 }
 .settings-content h2 {
   font-size: 16px;
@@ -100,7 +100,7 @@ const shortcuts = [
 .menu-tabs :deep(button) {
   min-height: 44px;
   font-size: 14px;
-  padding-inline: 18px;
+  padding-inline: 16px;
 }
 .settings-panel {
   flex: 1;
@@ -111,10 +111,10 @@ const shortcuts = [
 }
 .versions {
   border-top: 1px solid var(--line);
-  padding-block: 14px;
+  padding-block: 16px;
   display: flex;
   flex-wrap: wrap;
-  gap: 3px 18px;
+  gap: 4px 16px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -130,7 +130,7 @@ const shortcuts = [
   gap: 6px;
   justify-content: space-between;
   border-bottom: 1px solid var(--line);
-  padding: 9px 0;
+  padding: 12px 0;
   font-size: 13px;
 }
 .shortcuts dd {

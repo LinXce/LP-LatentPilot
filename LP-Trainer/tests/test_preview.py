@@ -129,7 +129,7 @@ class PreviewTests(unittest.TestCase):
                 self.assertEqual((meta["width"], meta["height"]), im.size)
                 self.assertFalse(meta["ema"])
         self.assertFalse((a.directory / "samples").exists())
-        for payload in ("trainable.safetensors", "optimizer/adamw.safetensors", "rng/streams.safetensors"):
+        for payload in ("trainable.safetensors", "optimizer/muon.safetensors", "rng/streams.safetensors"):
             x, y = [load_file(run.directory / "checkpoints/step_00000002" / payload) for run in (a, b)]
             self.assertEqual(x.keys(), y.keys())
             self.assertTrue(all(torch.equal(x[k], y[k]) for k in x))

@@ -87,9 +87,22 @@ def output_space(cfg, estimate, counts):
     width = 4 if cfg["output"]["precision"] == "fp32" else 2
     weights = trainable * width * counts["weights"]
     # Full optimizer slots, the FP32 trainable tensors and optional EMA are separate.
-    states = counts["states"] * (4 * trainable + estimate["optimizer_bytes"] + estimate["ema_bytes"])
+    each = 4 * trainable + estimate["optimizer_bytes"] + estimate["ema_bytes"]
+    args = cfg.get("training", {})
+    keep = args.get("checkpoint_keep", 0)
+    timed = bool(args.get("checkpoint_minutes"))
+    # A successor must be fully written before retirement. Do not count a final
+    # state twice: it is separate and can take the same slot as that successor.
+    slots = counts["states"]
+    if keep:
+        slots = min(keep + 1, counts["remaining"] if timed else slots)
+    states = slots * each
     images = counts["images"] * _prompt_pixels(sample) * 3 // max(1, len(sample["prompts"]))
     disk = dict(weights_bytes=weights, states_bytes=states, images_bytes=images, total_bytes=weights + states + images)
+    if keep or timed:
+        disk.update(state_slots=slots, state_bytes=each, timed=timed, keep=keep)
+    if reserve := args.get("checkpoint_reserve_gib"):
+        disk["reserve_gib"] = reserve
     path = Path(cfg["output"]["parent"])
     try:
         volume = next(p for p in (path, *path.parents) if p.is_dir())
@@ -121,18 +134,18 @@ def _positive(x):
     return type(x) in (float, int) and 0 < x < 1e12 and math.isfinite(x)
 
 
-def history(store, cfg, identity):
+def history(store, cfg, identity, *, previous=None):
     # One bounded indexed query. Don't load raw step logs, model files, workflows or result arrays.
     with store.connection() as db:
         rows = db.execute("""
-        SELECT r.updated,
+        SELECT r.id,r.name,r.status,r.updated,
          json_extract(s.data,'$.config') AS config,
          json_extract(s.data,'$.identity.data') AS dataset,
          json_extract(s.data,'$.identity.hashes') AS hashes,
          r.start_step AS start_step, json_extract(r.plan,'$.total_steps') AS total_steps,
          json_extract(r.result,'$.metrics') AS metrics,
          json_array_length(r.result,'$.exports') AS weights,
-         json_array_length(r.result,'$.checkpoints') AS states,
+         json_array_length(r.result,'$.checkpoints') + coalesce(json_extract(r.result,'$.retired_count'), 0) AS states,
          json_array_length(r.result,'$.samples') AS images,
          (SELECT created FROM events WHERE run=r.id AND kind='status'
             AND json_extract(data,'$.status')='starting' ORDER BY seq LIMIT 1) AS started,
@@ -154,7 +167,12 @@ def history(store, cfg, identity):
             if any(x is not None and x != 0 and not _positive(x) for x in
                    (metrics.get(k) for k in ("save_seconds", "preview_seconds", "validation_seconds"))):
                 continue
-            if profile(args) != signature or json.loads(row["hashes"]) != identity.get("hashes"):
+            hashes = json.loads(row["hashes"])
+            if previous is not None and not previous and args.get("components") == cfg["components"]:
+                from .previous import compare
+
+                previous.update(compare(row, args, cfg, identity, hashes))
+            if profile(args) != signature or hashes != identity.get("hashes"):
                 continue
             item = {**dict(row), "config": args, "metrics": metrics,
                     "rate": metrics["updated"] / metrics["update_seconds"]}
@@ -217,7 +235,10 @@ def forecast(store, tuner, cfg, view, identity):
         if cfg["runtime"].get("cache_dir"):
             space["shared_cache_max_bytes"] = size
     try:
-        rows, exact = history(store, cfg, identity)
+        previous = {}
+        rows, exact = history(store, cfg, identity, previous=previous)
+        if previous:
+            result["previous"] = previous
         timing = _timings(cfg, rows, counts, view.get("dataset", {}).get("validation_examples", 0))
     except (sqlite3.DatabaseError, ArithmeticError, ValueError, TypeError, KeyError, AttributeError):
         # Output counts and a recent probe still work without readable historical events.
@@ -225,7 +246,7 @@ def forecast(store, tuner, cfg, view, identity):
         rows, exact = [], False
         timing = _timings(cfg, [], counts, 0)
     rates = [r["rate"] for r in rows if _positive(r["rate"])]
-    probe = tuner.measurement(cfg) if tuner else None
+    probe = tuner.measurement(cfg, identity) if tuner else None
     source = "history" if exact else "similar"
     if not exact and probe and _positive(probe.get("it_per_sec")):
         rates = [probe["it_per_sec"]]

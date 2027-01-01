@@ -80,6 +80,23 @@ name = "测试 LoRA"
             with self.subTest(value=value), self.assertRaisesRegex(UserError, "data.max_tokens"):
                 self.cfg()
 
+    def test_partial_parse_scopes_values_but_checks_all_field_names(self):
+        raw = {"schema_version": 1, "model": {"search_dirs": ["model", "./model"]},
+               "data": {"subsets": [{"directory": "图 文"}]}, "training": {"batch_size": False}}
+        model = config.parse(raw, self.root, models_only=True)
+        self.assertEqual(model["model"]["search_dirs"], [str(self.root / "model")])
+        self.assertEqual(raw["model"]["search_dirs"], ["model", "./model"])
+        with self.assertRaisesRegex(UserError, "training.batch_size"):
+            config.parse(raw, self.root, data_only=True)
+        raw["training"]["batch_size"] = 3
+        raw["model"]["search_dirs"] = ["missing"]
+        preview = config.parse(raw, self.root, data_only=True)
+        self.assertEqual(preview["data"]["subsets"][0]["directory"], str(self.ds))
+        self.assertEqual(raw["data"]["subsets"][0]["directory"], "图 文")
+        raw["model"]["unsupported"] = 1
+        with self.assertRaisesRegex(UserError, "model.unsupported"):
+            config.parse(raw, self.root, data_only=True)
+
     def test_errors_do_not_create_outputs(self):
         invalid = ['[training]\nlearning_rate=nan', '[training]\nlearning_rate=-1',
                    '[training]\nbatch_size=true', '[training]\nmax_steps=0',
@@ -199,6 +216,41 @@ name = "测试 LoRA"
             self.cfg()
         with self.assertRaisesRegex(UserError, "历史任务"):
             config.load(self.path, models_only=True)
+
+    def test_staged_run_can_only_reopen_its_own_output(self):
+        from lp_trainer.control import control_dir
+
+        run = self.root / "existing"
+        child = run / "child"
+        child.mkdir(parents=True)
+        for folder in (run, child):
+            for marker in ("resolved.json", "inputs.json"):
+                (folder / marker).write_text("{}")
+        self.assertEqual(self.cfg('directory="existing"')["output"]["directory"], str(run))
+        self.assertEqual(control_dir(run, run.name, run / "control"), run / "control")
+        for extra in ('parent="existing"', 'directory="existing/child"', '[runtime]\ncache_dir="existing"'):
+            with self.subTest(extra=extra), self.assertRaisesRegex(UserError, "历史任务"):
+                self.cfg(extra)
+        with self.assertRaisesRegex(UserError, "历史任务"):
+            control_dir(None, run.name, run / "control")
+
+    def test_identity_and_sampling_do_not_require_the_document_parser(self):
+        # Check the lazy import boundary in a process with no test-suite imports.
+        program = """
+import sys
+from lp_trainer.components.registry import REGISTRY
+from lp_trainer.identity import snapshot_defaults
+from lp_trainer.weight_trials import options
+
+for selection in REGISTRY.matrix.values():
+    cfg = {"components": selection.ids, "training": {}, "sample": {}}
+    assert snapshot_defaults(cfg)["training"]["warmup_ratio"] == 0
+    form = dict(seed=42, steps=2, guidance=1, negative_prompt="",
+                prompts=[dict(prompt="blue", width=64, height=64)])
+    assert options(cfg, form)["prompts"] == form["prompts"]
+assert not {"lp_trainer.config", "lp_trainer.checkpoint", "lp_trainer.methods.lokr", "torch"} & sys.modules.keys()
+"""
+        subprocess.run([sys.executable, "-B", "-c", program], check=True)
 
     def test_cli_schema_no_torch(self):
         proc = subprocess.run([sys.executable, "-c",

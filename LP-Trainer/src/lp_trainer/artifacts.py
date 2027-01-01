@@ -3,12 +3,13 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from .checkpoint import STATE_VERSION, inspect_state
+from .checkpoint import inspect_only as inspect_only
+from .checkpoint import inspect_state
 from .components import registry
 from .files import UserError, fingerprint, plain_path, read_json, validate_name
 from .identity import (
-    EXECUTION,
     check_metadata,
+    execution_mode,
     historical_execution,
     inspect_components,
     settings_digest,
@@ -79,21 +80,23 @@ class Archive:
 
     def checkpoint(self, folder):
         state = inspect_state(folder)
+        self.check_binding(folder, state)
+        return state
+
+    def check_binding(self, folder, state):
+        """Match checkpoint metadata to this run. Payload checks belong to inspect_state."""
         step = state["step"]
         if (state["run_id"] != self.run_id or folder.name != f"step_{step:08d}"
                 or step > self.target):
             raise UserError(f"保存点不属于该任务或步数不符 {folder.name}")
         if state["identity"] != self.identity:
             verify_identity(state["identity"], self.identity)
-        if state["identity"]["execution"] == EXECUTION and state["state_version"] == STATE_VERSION:
+        if not inspect_only(state):
+            if state["identity"]["execution"] != execution_mode(self.config):
+                raise UserError("保存点的训练计算模式与原任务不符")
             args = self.config["training"]
             if (state["epoch"], state["offset"]) != cursor(step, self.batches,
                                                            args["gradient_accumulation_steps"]):
                 raise UserError("保存点的数据游标不符")
             if state["optimizer_name"] != args["optimizer"] or state["ema"] != bool(args["ema_window"]):
                 raise UserError("保存点的优化器或 EMA 与任务设置不符")
-        return state
-
-
-def inspect_only(state):
-    return state["state_version"] != STATE_VERSION or state["identity"].get("execution") != EXECUTION

@@ -1,6 +1,5 @@
 import { computed, ref, shallowRef } from 'vue'
-import { offline } from './flow/graph'
-import { nodeSearch } from './flow/nodeSearch'
+import { offline } from './flow/catalog'
 import { alignDataNames } from './flow/dataNames'
 import { alignSavePins } from './flow/outputLinks'
 import { enableSizeEditor } from './flow/size'
@@ -8,21 +7,14 @@ import type { Capabilities, Catalog, Place, Snapshot } from './flow/types'
 
 import { api, resetSession } from './http'
 export { api, ApiError } from './http'
+export { notify, toast } from './notifications'
 
 export const snapshot = shallowRef<Snapshot>(offline)
 export const specs = computed(() => snapshot.value.capabilities.nodes)
-export const matchesNode = computed(() => nodeSearch(snapshot.value))
 export const online = ref(false)
 export const connecting = ref(false)
 export const reason = ref('')
 export const roots = shallowRef<Place[]>([])
-export const toast = ref('')
-let toastTime: number
-export function notify(message: unknown) {
-  window.clearTimeout(toastTime)
-  toast.value = message instanceof Error ? message.message : String(message)
-  toastTime = window.setTimeout(() => (toast.value = ''), 4700)
-}
 export async function updateRoots() {
   roots.value = (await api<{ roots: Place[] }>('/resources')).roots
 }

@@ -1,6 +1,8 @@
 # LP-Trainer
 
-**LP-Trainer 0.4.9** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
+**LP-Trainer 0.4.17** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
+
+MOSS-Image Base 和 SFT 默认使用 Muon，Anima Base 和 Krea 2 默认使用 AdamW。LoRA、LoKr 采用同一规则。手动指定的 `training.optimizer` 优先。旧版 MOSS 配置未写优化器时，新训练采用 Muon。若要沿用旧设置，请指定 `optimizer = "adamw"`。完整续训从检查点读取原优化器，仍需通过一致性校验。
 
 本机服务支持[隔离测速](docs/12-本地服务与任务协议.md#local-tuning)、[数据集质量检查](docs/12-本地服务与任务协议.md#dataset-quality)和[存储统计与共享编码清理](docs/12-本地服务与任务协议.md#storage)。
 
@@ -42,7 +44,7 @@ uv pip check --python .venv/Scripts/python.exe
 
 只监听本机 `127.0.0.1:7357`。点击「引擎已连接」登记本机目录，再在「底模组件」「数据集」和「权重输出」节点选择相应资源。模板和配置文件不会自行授予目录访问权限。检查不会下载文件，缺件时仅在确认计划后补齐。桌面版最小化到任务栏后可继续训练。关闭桌面窗口会请求退出本机服务，有任务时先确认，详见[桌面退出说明](../LP-Canvas/docs/用户节点手册.md#desktop-exit)。只停止一项可用队列的「正常停止」。浏览器版关闭标签页会保留服务，可在连接设置中选择「退出服务」。
 
-[独立安装、目录和升级](docs/14-独立安装与验收.md) · [架构](docs/10-双项目架构.md) · [画布节点](docs/11-训练画布与节点.md) · [服务协议](docs/12-本地服务与任务协议.md) · [三轮复查](docs/13-双项目开发与验收.md)
+[独立安装、目录和升级](docs/14-独立安装与验收.md) · [架构](docs/10-双项目架构.md) · [画布节点](docs/11-训练画布与节点.md) · [服务协议](docs/12-本地服务与任务协议.md) · [版本验收与复查](docs/13-双项目开发与验收.md)
 
 ## 选择底模和微调算法
 
@@ -121,6 +123,8 @@ $trainer = ".\.venv\Scripts\lp-trainer.exe"
 训练的 `step` 只在优化器更新后增加一次。`it_per_sec` 以更新次数计，扣除编码、保存和预览耗时。一个分桶的尾批会保留。一个轮次结束时，剩余微批按实际样本量完成一次更新。`sample_progress` 只报告出图进度。
 
 `training.save_every` 和 `training.save_every_epochs` 控制模型导出。`training.checkpoint_every` 和 `training.checkpoint_every_epochs` 单独控制完整状态，默认 `-1` 跟随对应的导出间隔，`0` 关闭该周期。正常完成会导出最终权重，`training.checkpoint_at_end` 控制是否同时保留最终状态。见[保存与逐图采样示例](docs/05-MOSS训练指南.md#sampling-outputs)。
+
+可按需设置 `training.checkpoint_minutes`、`training.checkpoint_keep` 和 `training.checkpoint_reserve_gib`。三项默认关闭。定时保存只写状态。保留数只限制本次训练的自动检查点，新状态核验成功后才清理。请为新状态留出额外空间。接近输出盘预留空间时，服务先暂停后续任务出队，当前任务尝试保存后停止。见[续训检查点](../LP-Canvas/docs/用户节点手册.md#node-checkpoint)。
 
 ## 停止和恢复
 

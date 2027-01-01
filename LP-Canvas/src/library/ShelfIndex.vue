@@ -112,7 +112,7 @@ watch(
 <template>
   <div class="shelf-index" @keydown="move">
     <div class="shelf-filter">
-      <div class="shelf-search">
+      <div class="shelf-search search-field">
         <Search aria-hidden="true" />
         <input
           ref="search"

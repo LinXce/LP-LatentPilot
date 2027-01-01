@@ -11,7 +11,7 @@ from pathlib import Path
 from . import __version__
 from .components import registry
 from .components.selection import Selection
-from .config import COMMON_FIELDS
+from .config_fields import COMMON_FIELDS
 from .control import STAGES, StageRequest, activity, control_dir, stop_pending
 from .control import request_stop as request_stop
 from .data.samples import build_manifest, check_data, manifest_digest

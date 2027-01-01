@@ -37,7 +37,7 @@ onMounted(() => {
         <component :is="detached ? CircleAlert : Activity" :size="21" />
         <h2>{{ heading }}</h2>
       </div>
-      <div class="queue-summary" v-if="!detached">
+      <div class="queue-summary summary-strip" v-if="!detached">
         <span>
           执行中
           <strong>{{ prompt.running }}</strong>
@@ -108,11 +108,9 @@ onMounted(() => {
   margin: 13px 0;
   padding: 9px 12px;
   color: var(--muted);
-  background: var(--raised);
-  border-left: 3px solid var(--a);
 }
 .queue-summary strong {
-  font: 600 18px/1.4 var(--mono);
+  font: 600 18px/1.4 var(--sans);
   color: var(--a);
 }
 .close-dialog p {

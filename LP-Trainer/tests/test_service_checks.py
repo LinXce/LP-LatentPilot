@@ -134,6 +134,33 @@ class ServiceChecks(unittest.TestCase):
     def compile(self, w=None):
         return compile_branch(self.roots, self.flow if w is None else w, "train")
 
+    def test_optimizer_follows_base_in_sparse_workflows_and_portable_toml(self):
+        for model, method in REGISTRY.matrix:
+            with self.subTest(model=model, method=method):
+                flow = copy.deepcopy(self.flow)
+                nodes = blocks(flow)
+                nodes["model"]["params"]["components.base_model"] = model
+                nodes["adapter"]["params"] = {"components.adapter": method}
+                expected = "muon" if model in ("moss_image_base", "moss_image_sft") else "adamw"
+                self.assertEqual(config.schema(model, method)["fields"]["training.optimizer"]["default"], expected)
+                optimizer = dict(kind="optimizer", id="optimizer", params={}, version=1)
+                for present in (False, True):
+                    if present:
+                        flow["nodes"].append(optimizer)
+                        flow["edges"].append(dict(source="optimizer", out="optimizer",
+                                                  target="train", port="optimizer"))
+                    compiled = self.compile(flow)
+                    self.assertEqual(compiled.cfg["training"]["optimizer"], expected)
+                    self.assertEqual(compiled.sources["training.optimizer"], "default")
+                    self.assertEqual(tomllib.loads(compiled.native)["training"]["optimizer"], expected)
+                    self.assertEqual(self.compile(import_native(self.roots, compiled.native)).cfg, compiled.cfg)
+                self.assertEqual(optimizer["params"], {})
+                for other in ("adamw", "lion", "muon"):
+                    optimizer["params"]["training.optimizer"] = other
+                    compiled = self.compile(flow)
+                    self.assertEqual(compiled.sources["training.optimizer"], "optimizer")
+                    self.assertEqual(compiled.cfg["training"]["optimizer"], other)
+
     @staticmethod
     def expand(w, host, kind, key=None):
         key = key or kind
@@ -299,6 +326,10 @@ class ServiceChecks(unittest.TestCase):
         self.assertEqual(reports[1][1]["data"], reports[2][1]["data"])
         self.assertEqual(reports[1][0]["plan"]["exposure"],12)
         self.assertEqual(reports[0][0]["dataset"]["resolution_count"],3)
+        statistics = reports[0][0]["plan"]
+        self.assertEqual(statistics["total_steps"], statistics["steps_per_epoch"])
+        self.assertEqual(statistics["exposure"], statistics["examples"])
+        self.assertEqual(statistics["total_epochs"], 1)
         self.assertNotIn("models",reports[0][0])
         w["edges"] = [e for e in w["edges"] if not (e["target"]=="stats" and e["port"]=="base")]
         with self.assertRaisesRegex(Problem,"连接底模"):

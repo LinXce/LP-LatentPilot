@@ -5,6 +5,7 @@ test('low memory mode parks manual placement until disabled or reset, leaving ot
   const knobs = {
     'runtime.offload_blocks': 8,
     'runtime.activation_cache_mib': -1,
+    'runtime.adaptive_cache': true,
     'runtime.activation_offload': false,
     'runtime.auto_offload': true,
     'runtime.train_reserve_gib': 5.5,

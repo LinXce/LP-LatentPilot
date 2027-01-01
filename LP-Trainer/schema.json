@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.4.9",
+  "engine_version": "0.4.17",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -375,6 +375,7 @@
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
           "runtime.auto_offload",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
@@ -495,6 +496,7 @@
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
           "runtime.auto_offload",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
@@ -615,6 +617,7 @@
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
           "runtime.auto_offload",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
@@ -735,6 +738,7 @@
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
           "runtime.auto_offload",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
@@ -855,6 +859,7 @@
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
           "runtime.auto_offload",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
@@ -984,6 +989,7 @@
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
           "runtime.auto_offload",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
@@ -1113,6 +1119,7 @@
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
           "runtime.auto_offload",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
@@ -1233,6 +1240,7 @@
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
           "runtime.auto_offload",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
@@ -1355,6 +1363,7 @@
       "runtime.offload_blocks",
       "runtime.activation_offload",
       "runtime.activation_cache_mib",
+      "runtime.adaptive_cache",
       "runtime.auto_offload",
       "runtime.vram_budget_gib",
       "runtime.vae_tiling",
@@ -1802,7 +1811,7 @@
       "type": "str"
     },
     "training.optimizer": {
-      "default": "adamw",
+      "default": "muon",
       "detail": "AdamW 使用两组矩估计，Lion 仅保留一组动量。Muon 对二维矩阵做正交化更新，可批量处理同形矩阵",
       "choices": [
         "adamw",
@@ -2250,6 +2259,39 @@
       "multiple_of": null,
       "type": "int"
     },
+    "training.checkpoint_minutes": {
+      "default": 0,
+      "detail": "距上次保存完整状态满几分钟后，在下一次更新结束时保存检查点。0 关闭，不额外导出权重",
+      "choices": [],
+      "minimum": 0,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "training.checkpoint_keep": {
+      "default": 0,
+      "detail": "仅保留本次任务最近的 N 个自动检查点。0 全部保留。手动、停止、最终检查点及导出权重不参与清理",
+      "choices": [],
+      "minimum": 0,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "training.checkpoint_reserve_gib": {
+      "default": 0.0,
+      "detail": "输出盘可用空间接近预留值时尽量保存并停止，单位 GiB。0 关闭，不会清理其他文件",
+      "choices": [],
+      "minimum": 0,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
     "training.checkpoint_at_end": {
       "default": true,
       "detail": "完成目标时保存完整续训状态，关闭后最后一步只导出权重。主动停止仍保存续训状态",
@@ -2332,7 +2374,7 @@
     },
     "runtime.prefetch_batches": {
       "default": 0,
-      "detail": "按训练顺序提前读入内存缓存的微批数，0 关闭，不预占 GPU",
+      "detail": "按训练顺序提前读入内存的微批数。按缓存容量缩短预取，准备阶段可并行复用编码。0 关闭，不预占 GPU",
       "choices": [],
       "minimum": 0,
       "maximum": 32,
@@ -2920,7 +2962,7 @@
     },
     "runtime.kernel_profile": {
       "default": false,
-      "detail": "记录预热后最多 32 次更新的前向、反向、优化器和 EMA 耗时。诊断会增加少量开销，可在续训时切换。",
+      "detail": "记录预热后最多 32 次更新的数据准备、前向、反向、优化器和 EMA 等耗时。诊断会增加少量开销，可在续训时切换。",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -3073,6 +3115,17 @@
       "required": false,
       "multiple_of": null,
       "type": "int"
+    },
+    "runtime.adaptive_cache": {
+      "default": false,
+      "detail": "CUDA 加速训练按显存余量逐级调整额外激活缓存。MOSS 多图批次在余量充足时可比较两档吞吐量。需要梯度重算和可用的激活缓存。不改批量、精度或卸载层数，无法保证不超显存。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
     },
     "runtime.activation_offload": {
       "default": false,

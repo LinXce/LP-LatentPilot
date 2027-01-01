@@ -2,7 +2,7 @@ import { enabled, operatorKeys } from './conditional.ts'
 import { branchIndex } from './branches.ts'
 import { epochs } from './duration.ts'
 import { warmupRatio, warmupSteps, warmupKey } from './warmup.ts'
-import { link, newBlock, offline } from './graph.ts'
+import { branchCatalog, link, newBlock, offline } from './graph.ts'
 import { freeColumnY, height } from './dimensions.ts'
 import { grouped, groupScope } from './valueLinks.ts'
 import type { Block, Params, Spec, Workflow } from './types.ts'
@@ -146,7 +146,7 @@ export function exposeKernels(w: Workflow, runtime: Block, specs: Specs) {
   return { ...change, selected: change.nodes.at(-1)!.id }
 }
 
-export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string) {
+export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string, snapshot = offline) {
   const selected = parts(w, host, specs).filter((p) => p.source && (!only || p.kind === only))
   if (!selected.length) throw Error('没有可合并的组件')
   const params = { ...host.params },
@@ -173,8 +173,9 @@ export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string
     const switches = fields.filter((key) => conditionalOperators.has(key) && key in params)
     if (switches.length) {
       const merged = withValues(w, { ...host, params })
+      const defaults = branchCatalog(w, host, snapshot).fields
       for (const key of switches) {
-        if (!enabled(key, merged, host.kind)) {
+        if (!enabled(key, merged, host.kind, defaults)) {
           inactive[key] = params[key]
           delete params[key]
         }

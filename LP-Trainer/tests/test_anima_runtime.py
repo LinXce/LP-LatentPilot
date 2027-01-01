@@ -171,6 +171,35 @@ class AnimaRuntimeTests(unittest.TestCase):
         self.assertIsNone(session.model.preview_kv_budget)
         self.assertEqual((sample["width"], sample["height"]), (768, 768))
 
+    def test_frozen_ffn_output_runs_once_but_adapted_tail_still_replays(self):
+        model = AnimaDiT(SPEC).train().requires_grad_(False)
+        for block in model.blocks:
+            block.fast = True
+        model.retain_attention = True
+        query = model.blocks[0].self_attn.q_proj.weight.requires_grad_()
+        tail = model.blocks[0].mlp.layer2
+        x = torch.randn(2, SPEC.channels, 3, 4, requires_grad=True)
+        t = torch.tensor([90., 678.])
+        ctx = torch.randn(2, 9, SPEC.text)
+
+        def run(checkpointed):
+            model.gradient_checkpointing = checkpointed
+            y = model(x, t, ctx)
+            params = (x, query, tail.weight) if tail.weight.requires_grad else (x, query)
+            return y.detach(), *torch.autograd.grad(y.square().mean(), params)
+
+        for trainable in (False, True):
+            tail.weight.requires_grad_(trainable)
+            reference = run(False)
+            with patch.object(tail, "forward", wraps=tail.forward) as call:
+                actual = run(True)
+                self.assertEqual(call.call_count, 2 if trainable else 1)
+            torch.testing.assert_close(actual, reference, rtol=0, atol=0)
+        tail.requires_grad_(False)
+        with tail.register_forward_pre_hook(lambda *args: None), patch.object(tail, "forward", wraps=tail.forward) as calls:
+            run(True)
+            self.assertEqual(calls.call_count, 2)
+
     def test_frozen_modulation_runs_once_without_changing_checkpoint_gradients(self):
         model = AnimaDiT(SPEC).train().requires_grad_(False)
         calls = []

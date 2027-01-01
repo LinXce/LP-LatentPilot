@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { rename } from 'node:fs/promises'
+import { relative, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fixture, http, waitUntil, submitNative } from './flows.mjs'
 import { withPage } from './with-engine.mjs'
@@ -8,14 +10,36 @@ await withPage(async (page, server) => {
   const button = (name) => page.getByRole('button', { name, exact: true })
   await submitNative(
     page,
-    opts.native.replace('max_steps = 4', 'max_steps = 5000').replace('save_every = 2', 'save_every = 0'),
+    opts.native
+      .replace('max_steps = 4', 'max_steps = 5000')
+      .replace(
+        'save_every = 2',
+        'save_every = 0\ncheckpoint_every = 1\ncheckpoint_keep = 2\ncheckpoint_minutes = 10\ncheckpoint_reserve_gib = 0.05',
+      ),
   )
   const id = await page.locator('.run-body').getAttribute('data-current')
   const path = '/runs/' + id
-  await waitUntil(async () => (await api(path)).progress?.step > 1)
+  await waitUntil(async () => (await api(path)).progress?.step > 3)
   await api(path + '/control', { action: 'stop' })
   await page.locator('.run-body[data-status=stopped]').waitFor({ timeout: 60000 })
   const original = await api(path + '/snapshot')
+  assert.equal(original.config.training.checkpoint_keep, 2)
+  assert.equal(original.config.training.checkpoint_minutes, 10)
+  assert.equal(original.config.training.checkpoint_reserve_gib, 0.05)
+  const stopped = await api(path)
+  assert.ok(stopped.result.retired_count > 0)
+  const points = stopped.result.checkpoints
+  const newest = points.at(-1),
+    fallback = points.at(-2)
+  const state = resolve(stopped.directory, newest.path, 'state.json')
+  assert.ok(relative(opts.home, state).replaceAll('\\', '/').startsWith('output/'))
+  await rename(state, state + '.hidden')
+  try {
+    const info = await api(path + '/recovery')
+    assert.deepEqual(info.resume_check, { id: fallback.id, step: fallback.step, skipped: [newest.step] })
+  } finally {
+    await rename(state + '.hidden', state)
+  }
   await button('日志').click()
   await button('恢复建议').waitFor()
   await button('指标').click()
@@ -23,6 +47,7 @@ await withPage(async (page, server) => {
   const dialog = page.getByRole('dialog', { name: '恢复建议' })
   await dialog.getByText(/步续训/).waitFor()
   assert.ok(await dialog.getByRole('radio').first().isChecked())
+  await dialog.getByText(/文件已重新核验/).waitFor()
   assert.ok(
     await dialog
       .locator('label input')
@@ -52,6 +77,38 @@ await withPage(async (page, server) => {
   assert.equal(await page.getByRole('dialog').count(), 0)
   console.log('recovery creates editable tabs and never submits, original untouched')
 }, opts)
+
+// Exercise the real space guard on its own test volume without filling the disk.
+const guarded = await fixture()
+await withPage(async (page, server) => {
+  const { api } = await http(server)
+  await submitNative(
+    page,
+    guarded.native.replace('save_every = 2', 'save_every = 2\ncheckpoint_reserve_gib = 10000000'),
+  )
+  const run = page.locator('.run-body[data-status=stopped]')
+  await run.waitFor({ timeout: 60000 })
+  const path = '/runs/' + (await run.getAttribute('data-current'))
+  const state = await api(path)
+  assert.equal(state.result.metrics.disk_guard, 1)
+  assert.equal(state.result.checkpoints.at(-1).step, 1)
+  assert.ok((await api('/runs')).paused)
+  const advice = await api(path + '/recovery')
+  assert.equal(advice.kind, 'disk')
+  assert.equal(advice.resume_check.step, 1)
+  await page.getByRole('button', { name: '恢复建议' }).click()
+  const dialog = page.getByRole('dialog', { name: '恢复建议' })
+  await dialog.getByText(/输出盘接近预留值/).waitFor()
+  await dialog.locator('summary').click()
+  await dialog
+    .locator('code')
+    .filter({ hasText: /输出盘仅余.*GiB/ })
+    .waitFor()
+  await dialog.getByText(/文件已重新核验/).waitFor()
+  assert.ok(await dialog.getByRole('radio').first().isChecked())
+  assert.equal((await api('/runs')).total, 1)
+  console.log('PASS disk guard stops, pauses queue and suggests checked step 1 without an exception')
+}, guarded)
 
 // Inject failure events into a dedicated, paused queue. No GPU allocation, damaged files or real OOM.
 const test = async (test, reason, native, change, verify) => {

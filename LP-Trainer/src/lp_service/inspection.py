@@ -6,24 +6,19 @@ from pathlib import Path
 
 from lp_trainer import __version__
 from lp_trainer.components.registry import REGISTRY
+from lp_trainer.data.exposures import batch_detail
 from lp_trainer.data.report import summarize
 from lp_trainer.data.samples import scan, tag_digest
 from lp_trainer.data.size import inactive_size
-from lp_trainer.files import UserError, fingerprint, sha256
+from lp_trainer.files import UserError, sha256
+from lp_trainer.identity import actual_hashes, input_identity
 from lp_trainer.models.inventory import verification_reader
 from lp_trainer.models.scope import limited_to
-from lp_trainer.plan import exposure, training_plan, uses_tokens
+from lp_trainer.plan import training_plan, uses_tokens
 from lp_trainer.validation import adapter_digests, preflight, resume_digest
 
 from .compiler import located
-
-
-def authorized(roots):
-    return [
-        Path(entry["path"])
-        for entry in roots.describe()
-        if entry["available"] and entry["role"] in ("models", "cache")
-    ]
+from .resources import authorized
 
 
 def model_identity(plan):
@@ -33,18 +28,6 @@ def model_identity(plan):
         "files": {k: [str(p) for p in v] for k, v in plan.sources.items()},
         "missing": {k: {"path": str(p), **plan.repo["files"][k]} for k, p in plan.missing.items()},
     }
-
-
-def input_identity(samples, tags):
-    # Token lengths are derived from the separately pinned tokenizer after scanning.
-    if samples and "text_tokens" in samples[0]:
-        samples = [{k:v for k,v in row.items() if k not in ("text_tokens", "source_tokens", "budget_text", "image_tokens")}
-                   for row in samples]
-    return fingerprint([tags, samples])
-
-
-def actual_hashes(parts):
-    return {entry["path"]: entry["sha256"] for part in parts.values() for entry in part["files"]}
 
 
 def check_plan(identity, plan, approved):
@@ -104,7 +87,8 @@ def _model_check(selection, cfg, plan, result, identity, emit, check):
         parts = selection.model.resolve(cfg["model"], full=True, acquire=False, emit=emit, plan=plan)
         identity["hashes"] = actual_hashes(parts)
         return
-    checked = preflight(cfg, verify_files=True, emit=emit, model_plan=plan, check=check, token_report=True)
+    checked = preflight(cfg, verify_files=True, emit=emit, model_plan=plan, check=check, token_report=True,
+                        layer_report=result["scope"] in ("train", "plan_preview"))
     identity.update(
         hashes=actual_hashes(checked.parts),
         resume=checked.resume_source, adapter_sources=checked.adapter_sources,
@@ -112,7 +96,8 @@ def _model_check(selection, cfg, plan, result, identity, emit, check):
     )
     result.update(
         dataset=summarize(checked.samples, cfg["data"]),
-        plan=dict(**asdict(checked.plan), exposure=exposure(cfg["training"],checked.samples,checked.plan)),
+        plan=batch_detail(cfg["training"], checked.samples, checked.plan,
+                          checked.state["step"] if checked.state else 0, check),
         token_stats=checked.token_stats,
         targets=checked.target_count,
         estimates=checked.estimates,
@@ -164,6 +149,11 @@ def _inspect(roots, comp, scope, emit, check):
         rows = scan(cfg["data"], stride=selection.model.stride, check=check)
         result["dataset"] = summarize(rows, cfg["data"])
         args = cfg["training"]
+        if scope == "statistics":
+            # This node only connects to data, batch and (optionally) model.
+            # It has no training duration. Never borrow the engine's default
+            # update count to make a "whole run" projection.
+            args = {**args, "max_epochs": 1, "max_steps": 0, "extra_steps": 0}
         if scope == "statistics" and comp.branch.groups["model"]:
             with limited_to(authorized(roots)):
                 assets = selection.model.plan(cfg["model"])
@@ -178,7 +168,9 @@ def _inspect(roots, comp, scope, emit, check):
                 raise UserError("Token 批次需要底模组件提供本地分词器，请连接底模")
             result["plan_pending"] = "模型补齐后才能核对基于 Token 的批次计划"
         else:
-            result["plan"] = asdict(training_plan(args, rows))
+            plan = training_plan(args, rows)
+            result["plan"] = (batch_detail(args, rows, plan, check=check)
+                              if scope in ("train", "statistics", "plan_preview") else asdict(plan))
         if scope == "preview":
             from .preview import thumbnails
 

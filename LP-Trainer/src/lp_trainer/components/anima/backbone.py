@@ -2,21 +2,24 @@
 
 import math
 from contextlib import nullcontext
+from functools import partial
 
 import torch
 from torch import nn
 from torch.nn import functional as F
-from torch.utils.checkpoint import checkpoint
 
 from ...files import UserError
 from ...kernels.attention import sdpa
 from ...models import cuda_ops
-from ...models.attention import retain_attention
+from ...models.attention import joint_scope, retain_joint_attention
 from ...models.norm_rope import normalized_rotary
+from ...models.residual import checkpoint_residual, has_hooks
 from ...models.weights import assign, tensors
 from .assets import canonical
 from .spec import BASE, TARGETS, path, stage_conditioning
 from .tokens import CONTEXT_FLOOR
+
+_retain_both = partial(retain_joint_attention, calls=2)
 
 
 def positions(height, width, head_dim, device, dtype):
@@ -113,7 +116,8 @@ class _Attention(nn.Module):
                 k, v = F.pad(k, pad), F.pad(v, pad)
             if save:
                 cache.entries[self] = (k, v) if cache.padded or padding <= 0 else projected
-        out = sdpa(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2), attn_mask=mask)
+        with joint_scope():
+            out = sdpa(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2), attn_mask=mask)
         return self.output_proj(out.transpose(1, 2).flatten(2))
 
 
@@ -123,8 +127,11 @@ class _FeedForward(nn.Module):
         self.layer1 = nn.Linear(width, width*4, bias=False)
         self.layer2 = nn.Linear(width*4, width, bias=False)
 
+    def hidden(self, x):
+        return F.gelu(self.layer1(x))
+
     def forward(self, x):
-        return self.layer2(F.gelu(self.layer1(x)))
+        return self.layer2(self.hidden(x))
 
 
 class _Block(nn.Module):
@@ -143,14 +150,17 @@ class _Block(nn.Module):
             self.adaln_modulation_self_attn, self.adaln_modulation_cross_attn, self.adaln_modulation_mlp,
         ))
 
-    def forward(self, x, conditions, prepared=None):
+    def forward(self, x, conditions, prepared=None, *, defer_down=False):
         embedded, modulation, angles, context, mask, cache = conditions
         fast = self.fast and self.training and torch.is_grad_enabled()
 
         def branch(value, index, mod, layer, **kwargs):
             params = mod(embedded) + modulation if prepared is None else prepared[index]
             shift, scale, gate = params.chunk(3, dim=-1)
-            residual = layer(_norm(value, shift, scale, fast), **kwargs)
+            hidden = _norm(value, shift, scale, fast)
+            if defer_down and index == 2:
+                return value, gate, layer.hidden(hidden)
+            residual = layer(hidden, **kwargs)
             return torch.addcmul(value, residual, gate) if fast else value + residual * gate
 
         x = branch(x, 0, self.adaln_modulation_self_attn, self.self_attn, angles=angles)
@@ -228,13 +238,17 @@ class AnimaDiT(nn.Module):
                 continue
             if use_checkpoint and i >= self.uncheckpointed_prefix:
                 offload = self.activation_offload and x.is_cuda
-                options = {"context_fn": retain_attention} if self.retain_attention else {}
+                options = {"context_fn": _retain_both} if self.retain_attention else {}
                 # The three frozen shifts, scales and gates depend only on sigma.
                 # Holding them outside checkpoint avoids six repeated projections.
                 prepared = block.modulations(embedded, modulation) if self.precompute_modulation else None
                 with torch.autograd.graph.save_on_cpu(pin_memory=self.pin_checkpoints) if offload else nullcontext():
-                    x = checkpoint(block, x, conditions, prepared, use_reentrant=False,
-                                   preserve_rng_state=self.preserve_rng, **options)
+                    defer = (block.fast and block.training and not offload
+                             and not embedded.requires_grad and not modulation.requires_grad
+                             and not has_hooks(block.mlp))
+                    down = block.mlp.layer2 if defer else None
+                    x = checkpoint_residual(block, x, conditions, prepared, down=down,
+                                            addcmul=True, preserve_rng_state=self.preserve_rng, **options)
             else:
                 x = block(x, conditions)
         final = self.final_layer.adaln_modulation(embedded) + modulation[..., :2*self.spec.width]

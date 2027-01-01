@@ -86,7 +86,7 @@ const rows = computed(() =>
 </template>
 <style scoped>
 .sampling-review {
-  padding: 18px 0;
+  padding: 16px 0;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -100,16 +100,16 @@ dl {
 }
 h3 {
   font-size: 14px;
-  margin: 18px 0 10px;
+  margin: 16px 0 8px;
 }
 h3 svg {
   color: var(--a);
 }
 header {
   color: var(--a);
-  background: var(--raised);
-  border-left: 3px solid;
-  padding: 10px;
+  background: var(--tint-bg);
+  border-radius: var(--radius);
+  padding: 12px 16px;
   flex-wrap: wrap;
 }
 header h3 {
@@ -136,7 +136,7 @@ dl {
   margin: 0;
   gap: 0;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border-radius: var(--radius);
   align-items: stretch;
 }
 dl div {
@@ -170,14 +170,14 @@ p {
   border: 1px solid var(--line);
 }
 .prompt button[aria-pressed='true'] {
-  border-color: var(--a);
-  background: var(--raised);
+  border-color: var(--accent-line);
+  background: var(--active);
 }
 .prompt p {
   white-space: pre-wrap;
 }
 .prompt + .prompt {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 .note {
   font-size: 12px;

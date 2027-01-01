@@ -4,6 +4,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..graph_limits import MAX_EDGES, MAX_NODES
+
 Kind = Literal["model", "dataset", "workflow"]
 RecordId = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 NodeId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,96}$")]
@@ -93,10 +95,10 @@ class Change(Input):
     params: dict[str, Any] = Field(default_factory=dict, description="模型或数据集的增量参数，null 表示清除")
     group: Index | None = None
     collection: Collection | None = Field(default=None, description="新建或整体替换模型路径组、数据集组")
-    nodes: dict[NodeId, NodeEdit] = Field(default_factory=dict, max_length=1000)
-    remove_nodes: list[NodeId] = Field(default_factory=list, max_length=1000)
-    connect: list[Edge] = Field(default_factory=list, max_length=4000)
-    disconnect: list[Edge] = Field(default_factory=list, max_length=4000)
+    nodes: dict[NodeId, NodeEdit] = Field(default_factory=dict, max_length=MAX_NODES)
+    remove_nodes: list[NodeId] = Field(default_factory=list, max_length=MAX_NODES)
+    connect: list[Edge] = Field(default_factory=list, max_length=MAX_EDGES)
+    disconnect: list[Edge] = Field(default_factory=list, max_length=MAX_EDGES)
     target: NodeId | None = None
 
 

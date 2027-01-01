@@ -223,7 +223,7 @@ function keydown(e: KeyboardEvent) {
   font-weight: 550;
   max-width: 100%;
   padding-inline: 10px;
-  gap: 11px;
+  gap: 8px;
 }
 .flowname[aria-expanded='true'] {
   background: var(--raised);
@@ -246,25 +246,26 @@ function keydown(e: KeyboardEvent) {
   left: 0;
   width: min(590px, calc(100vw - 84px));
   display: grid;
-  grid-template-columns: 215px minmax(0, 1fr);
+  grid-template-columns: 216px minmax(0, 1fr);
   max-height: calc(100dvh - 74px);
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
   background: var(--surface);
-  box-shadow: 3px 3px var(--shadow);
+  box-shadow: var(--shadow-pop);
   color: var(--fg);
   font-size: 13px;
 }
 .file-actions {
   background: var(--panel);
   border-right: 1px solid var(--line);
-  padding: 12px 10px;
+  padding: 16px 8px;
 }
 .file-actions label {
   display: grid;
-  gap: 6px;
-  margin: 3px 6px 12px;
+  gap: 8px;
+  margin: 0 8px 8px;
   font-weight: 600;
 }
 .file-actions input {
@@ -273,7 +274,7 @@ function keydown(e: KeyboardEvent) {
 .file-actions button {
   display: flex;
   width: 100%;
-  gap: 9px;
+  gap: 8px;
   min-height: 36px;
   justify-content: flex-start;
   padding-inline: 8px;
@@ -302,7 +303,7 @@ function keydown(e: KeyboardEvent) {
 }
 @media (min-width: 960px) {
   .file-menu {
-    width: 710px;
+    width: 728px;
   }
 }
 @media (max-width: 899px) {

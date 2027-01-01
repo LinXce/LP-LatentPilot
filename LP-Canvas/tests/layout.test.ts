@@ -1,9 +1,20 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { example, link, newBlock, offline } from '../src/flow/graph.ts'
-import { fit, resizedView, layout, width, height, curve, pinAt } from '../src/flow/visual.ts'
+import { bounds, fit, resizedView, layout, width, height, curve, pinAt } from '../src/flow/visual.ts'
 import type { Workflow } from '../src/flow/types.ts'
 import { detailHeight, placeCard, type StageBlock } from '../src/flow/dimensions.ts'
+
+test('overview bounds include scaled cards and folded heights on negative coordinates', () => {
+  assert.deepEqual(bounds([]), { x: 0, y: 0, w: 560, h: 380 })
+  const cards: StageBlock[] = [
+    { ...newBlock('model', -960, -840), card_width: 320, card_scale: 1.5, [detailHeight]: 360 },
+    { ...newBlock('state', -816, -500), folded: true, card_scale: 1.25 },
+  ]
+  assert.deepEqual(bounds(cards), { x: -960, y: -840, w: 480, h: 540 })
+  cards[1].y = -248
+  assert.deepEqual(bounds(cards), { x: -960, y: -840, w: 480, h: 652 })
+})
 
 test('switching the resume mode keeps the card footprint and clearance below it', () => {
   const weights = newBlock('weights', 0, 0)
@@ -130,6 +141,22 @@ test('expanded training inputs stay clear of each other and keep controls visibl
         )
     }
   assert.ok(fit(w.nodes, 920, 805).zoom >= 0.46)
+})
+
+test('a fitted draft opens to the whole graph at the new window size, manual views keep their zoom', () => {
+  const { nodes } = example()
+  const wide = { w: 984, h: 928 }
+  const small = { w: 622, h: 628 }
+  const original = fit(nodes, wide.w, wide.h)
+  const compact = fit(nodes, small.w, small.h)
+  assert.ok(compact.zoom < original.zoom)
+  assert.deepEqual(resizedView(nodes, original, wide, small), compact)
+  assert.deepEqual(resizedView(nodes, compact, small, wide), original)
+  const panned = { ...original, x: original.x + 2 }
+  assert.equal(resizedView(nodes, panned, wide, small).zoom, panned.zoom)
+  const magnified = { ...original, zoom: original.zoom * 1.25 }
+  assert.equal(resizedView(nodes, magnified, wide, small).zoom, magnified.zoom)
+  assert.equal(resizedView(nodes, original, wide, wide), original)
 })
 
 test('opening and closing the monitor keeps a small off-centre graph visible, magnified views keep their centre', () => {

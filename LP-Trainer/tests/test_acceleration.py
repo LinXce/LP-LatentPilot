@@ -210,6 +210,45 @@ class ModeTests(unittest.TestCase):
             with patch.dict(cfg[part], {key: value}):
                 self.assertEqual(select(6700), 0, (part, key))
 
+    def test_moss_multi_image_headroom_tracks_real_buckets_and_not_accumulation(self):
+        from lp_trainer.components.moss_image.memory import batch_headroom, estimate
+
+        dit = dict(DIT, dim=3072, ffn_dim=8192, num_heads=24, num_layers=42)
+        samples = [{"bucket": [1024, 1024], "repeats": 2}]
+        cfg = self.cfg(compute_mode="fast_int8", activation_cache_mib=7850, train_reserve_gib=4.5)
+        cfg["lora"].update(rank=32, blocks=list(range(10, 42)))
+
+        def budget(size, accumulation, dynamic=False):
+            cfg["training"].update(batch_size=size, gradient_accumulation_steps=accumulation,
+                                   dynamic_batch_size=dynamic, max_batch_tokens=5000 if dynamic else 0)
+            plan = estimate(cfg, {"config": dit}, samples, 56623104, 161, 16)
+            extra = retention(plan, cfg, dit, 14845 * MIB, 6100 * MIB, fused=True)[2]
+            return batch_headroom(plan, cfg, dit), extra
+
+        single = budget(1, 1)
+        self.assertEqual(single[0], 0)
+        self.assertEqual(budget(1, 4), single)
+        multiple = budget(2, 1)
+        self.assertGreater(multiple[0], 0)
+        self.assertTrue(0 < multiple[1] < single[1] <= 7850 * MIB)
+        self.assertLessEqual(sum(multiple), (14845 - 6100 - 256) * MIB)
+        self.assertEqual(budget(2, 2), multiple)
+        self.assertEqual(budget(4, 2), multiple)
+        samples[0].update(budget_text=161, image_tokens=4096)
+        self.assertEqual(budget(2, 1, True), single)
+        samples[0]["repeats"] = 1
+        self.assertEqual(budget(2, 1), single)
+        cfg["training"].update(drop_last=True, batch_size=4)
+        samples[0].update(repeats=3, bucket=(1536, 1536))
+        samples.append({"bucket": (512, 512), "repeats": 4})
+        plan = estimate(cfg, {"config": dit}, samples, 56623104, 161, 16)
+        self.assertEqual(plan["additional_batch_rows"], 3 * (1024 + 161))
+        self.assertEqual(plan["microbatch_token_rows"], 4 * (1024 + 161))
+        samples.append({"bucket": (1536, 1536), "validation": True})
+        plan = estimate(cfg, {"config": dit}, samples, 56623104, 161, 16)
+        self.assertEqual(plan["microbatch_token_rows"], 9216 + 161)
+        self.assertEqual(plan["additional_batch_rows"], 3 * (1024 + 161))
+
     def test_prefetch_never_spends_the_training_reserve(self):
         plan = {"layer_bytes": [100 * MIB] * 4, "checkpoint_host_bytes": 1000 * MIB}
         need = 6000 * MIB

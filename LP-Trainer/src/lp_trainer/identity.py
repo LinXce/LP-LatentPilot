@@ -6,6 +6,7 @@ from importlib import metadata
 
 from . import __version__
 from .components import registry
+from .config_fields import fields_for
 from .data.size import normalize_size
 from .data.tokens import token_limit_key
 from .files import UserError, fingerprint
@@ -13,6 +14,9 @@ from .files import UserError, fingerprint
 # Revisions change only when the respective behavior or tensor layout changes.
 # The package version records provenance and cannot establish compatibility alone.
 EXECUTION = "deterministic-v2"
+# Execution identifiers are persisted in checkpoints. Do not infer compatibility
+# by prefix or treat the default execution as the only resumable one.
+EXECUTIONS = {"deterministic": EXECUTION, "fast_bf16": "fast_bf16-v1", "fast_int8": "fast_int8-v1"}
 IDENTITY_SCHEMA = 1
 _LEGACY_FIELDS = {"version", "environment", "execution", "settings", "data", "components"}
 _LEGACY = {
@@ -20,6 +24,23 @@ _LEGACY = {
     "0.1.0.dev2": _LEGACY_FIELDS | {"base_model"},
 }
 _LEGACY_MODELS = ("moss_image_base", "moss_image_sft")
+
+
+def input_identity(samples, tags):
+    # Token lengths are derived from the separately pinned tokenizer after scanning.
+    if samples and "text_tokens" in samples[0]:
+        samples = [{k:v for k,v in row.items() if k not in ("text_tokens", "source_tokens", "budget_text", "image_tokens")}
+                   for row in samples]
+    return fingerprint([tags, samples])
+
+
+def actual_hashes(parts):
+    return {entry["path"]: entry["sha256"] for part in parts.values() for entry in part["files"]}
+
+
+def measured_inputs(data, hashes, adapter_sources, resume):
+    """A path is not a model or dataset identity. Reuse the digests from preflight."""
+    return fingerprint([data, hashes, adapter_sources, resume])
 
 
 def environment():
@@ -37,11 +58,12 @@ OPTIONAL_DEFAULTS = {
              "calibration_samples": 8},
     "runtime": {"low_vram": False, "vram_budget_gib": 0.0, "vae_encode_cpu": False, "vae_batch_size": 1,
                 "text_encoder_batch_size": 1, "prefetch_batches": 0,
-                "activation_cache_mib": -1, "kernel_mode": "auto",
+                "activation_cache_mib": -1, "adaptive_cache": False, "kernel_mode": "auto",
                 "kernel_profile": False, "nvfp4_backward": False, "int8_gemm": "auto", "lora_forward": "auto",
                 "lora_backward": "auto", "ffn_chunk_rows": -1, "ffn_gate_cache": True,
                 "weight_prefetch": "auto", "attention_backend": "auto"},
     "training": {"extra_steps": 0, "checkpoint_every": -1, "checkpoint_every_epochs": -1, "checkpoint_at_end": True,
+                 "checkpoint_minutes": 0, "checkpoint_keep": 0, "checkpoint_reserve_gib": 0.,
                  "adapter_precision": "auto", "warmup_start_ratio": 0., "hold_steps": 0,
                  "lr_cycles": 2, "lr_power": 1., "warmup_ratio": 0., "dynamic_batch_size": False, "max_batch_tokens": 0, "token_bucketing": False,
                  "drop_last": False, "gradient_every": 0, "gradient_top_k": 3,
@@ -54,8 +76,6 @@ OPTIONAL_DEFAULTS = {
 
 def snapshot_defaults(cfg):
     """Fill only the known additive fields in memory, preserving explicit old values."""
-    from .config import fields_for
-
     fields = fields_for(registry.REGISTRY.resolve(cfg))
     result = dict(cfg)
     for name, defaults in OPTIONAL_DEFAULTS.items():
@@ -81,7 +101,7 @@ def settings_digest(cfg):
     for key in ("validation_every", "validation_limit"):
         settings["data"].pop(key, None)
     settings["runtime"] = {k: v for k, v in cfg["runtime"].items() if k not in (
-        "cache_dir", "ram_cache_mib", "prefetch_batches", "activation_cache_mib", "kernel_profile",
+        "cache_dir", "ram_cache_mib", "prefetch_batches", "activation_cache_mib", "adaptive_cache", "kernel_profile",
     )}
     if settings["runtime"].get("device") == "cpu":
         settings["runtime"].pop("vae_encode_cpu", None)
@@ -97,7 +117,8 @@ def settings_digest(cfg):
         settings["runtime"].pop("kernel_mode", None)
     settings["training"] = {k: v for k, v in cfg["training"].items()
                             if k not in ("save_every", "save_every_epochs", "gradient_every", "gradient_top_k",
-                                         "checkpoint_every", "checkpoint_every_epochs", "checkpoint_at_end")}
+                                         "checkpoint_every", "checkpoint_every_epochs", "checkpoint_at_end",
+                                         "checkpoint_minutes", "checkpoint_keep", "checkpoint_reserve_gib")}
     # New opt-in fields do not invalidate checkpoints from older builds when at their defaults.
     for section, defaults in OPTIONAL_DEFAULTS.items():
         if section in settings:
@@ -108,7 +129,9 @@ def settings_digest(cfg):
 
 def execution_mode(cfg):
     mode = cfg["runtime"].get("compute_mode", "deterministic")
-    return EXECUTION if mode == "deterministic" else f"{mode}-v1"
+    if not isinstance(mode, str) or mode not in EXECUTIONS:
+        raise UserError("保存点的训练计算模式不支持")
+    return EXECUTIONS[mode]
 
 
 def training_identity(cfg):
@@ -136,7 +159,7 @@ def _legacy(identity):
     version = identity.get("version")
     return (isinstance(version, str) and version in _LEGACY
             and identity.keys() == _LEGACY[version]
-            and identity.get("execution") == "deterministic-v2"
+            and identity.get("execution") == EXECUTION
             and ("base_model" not in identity or identity["base_model"] in _LEGACY_MODELS))
 
 
@@ -229,8 +252,6 @@ def verify_identity(stored, expected, *, preflight=False, cfg=None):
     if preflight and cfg and diff == ["settings"] and cfg["runtime"].get("compute_mode") in ("fast_int8", "fast_bf16"):
         # Older checkpoints bind the full configuration by digest without
         # storing the policy separately. Suggest a field only on an exact match.
-        from .config import fields_for
-
         fields = fields_for(registry.REGISTRY.resolve(cfg))
         if "runtime.nvfp4_backward" in fields:
             enabled = not cfg["runtime"].get("nvfp4_backward", False)

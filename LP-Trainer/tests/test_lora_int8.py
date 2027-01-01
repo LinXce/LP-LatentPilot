@@ -17,6 +17,35 @@ from lp_trainer.runtime import training_math
 
 
 class LoRASelectionTests(unittest.TestCase):
+    def test_second_reduction_is_shape_local_and_keeps_strict_rejection(self):
+        primary, alternate = object(), object()
+        plan = lora_int8._Plan(primary, lambda *a, **kw: None)
+        wide = SimpleNamespace(shape=(8376, 16384), device="cuda", is_cuda=True)
+        other = SimpleNamespace(shape=(4192, 16384), device="cuda", is_cuda=True)
+        with (patch.object(lora_int8, "_matches_addmm", side_effect=[False, True, True, False, False]) as check,
+              patch.object(lora_int8, "_compile", return_value=alternate) as build):
+            self.assertTrue(plan.accepts(None, wide, 32, 4.))
+            self.assertTrue(plan.accepts(None, wide, 32, 4.))
+            self.assertIs(plan.kernel_for(wide, 4.), alternate)
+            self.assertTrue(plan.accepts(None, other, 32, 4.))
+            self.assertIs(plan.kernel_for(other, 4.), primary)
+            self.assertFalse(plan.accepts(None, wide, 32, 2.))
+            self.assertEqual(check.call_count, 5)
+            build.assert_called_once_with("cuda", 32, True)
+        self.assertEqual((plan.fused_calls, plan.fallback_calls), (3, 1))
+
+    def test_unavailable_second_reduction_does_not_mask_out_of_memory(self):
+        wide = SimpleNamespace(shape=(8416, 16384), device="cuda", is_cuda=True)
+        with patch.object(lora_int8, "_matches_addmm", return_value=False):
+            with patch.object(lora_int8, "_compile", side_effect=OSError()) as build:
+                plan = lora_int8._Plan(object(), lambda *a, **kw: None)
+                for alpha in (1., 4.):
+                    self.assertFalse(plan.accepts(None, wide, 32, alpha))
+                build.assert_called_once()
+            with (patch.object(lora_int8, "_compile", side_effect=torch.cuda.OutOfMemoryError()),
+                  self.assertRaises(torch.cuda.OutOfMemoryError)):
+                lora_int8._Plan(object(), None).accepts(None, wide, 32, 4.)
+
     def test_report_counts_shared_plans_once_and_limits_fallback_examples(self):
         events = []
 
@@ -231,6 +260,23 @@ class LoRAEpilogueTests(unittest.TestCase):
                     ref = run()
                 for compute, expected in zip(got, ref, strict=True):
                     self.assertTrue(torch.equal(compute, expected))
+
+    def test_wide_input_gradient_checks_both_reduction_orders(self):
+        if torch.cuda.mem_get_info()[0] < 2 * 2**30:
+            self.skipTest("wide BF16 equality check needs 2 GiB free")
+        plan = lora_grad.Plan({32: lora_grad._compile(self.device, 32)})
+        weight = torch.randn(32, 8192, device=self.device)
+        with training_math(True):
+            for rows in (4192, 4202, 8376):
+                grad = torch.randn(rows, 32, device=self.device, dtype=torch.bfloat16)
+                dx = torch.randn(rows, 8192, device=self.device, dtype=grad.dtype)
+                expected = dx + grad @ weight.bfloat16()
+                rng = torch.cuda.get_rng_state()
+                plan.add_input(dx, plan.prepare(grad, weight))
+                self.assertTrue(torch.equal(dx, expected))
+                self.assertTrue(torch.equal(rng, torch.cuda.get_rng_state()))
+        self.assertEqual(plan.summary()["calls"], 3)
+        self.assertEqual(plan.narrow_calls, len(plan.narrow_shapes))
 
     def test_gradient_plan_ignores_dropout_and_legacy(self):
         layer = self.layer(32, 3072, 256, True, .25)

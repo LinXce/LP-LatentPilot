@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '../format'
 import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
 import { Plus, Search, Blocks, Box, Trash2, Check, ChevronLeft, ChevronRight } from '@lucide/vue'
 import { api, notify, snapshot, specs } from '../client'
@@ -77,14 +78,11 @@ async function page(offset = 0) {
   } catch (e) {
     if (token === listToken) {
       result.value = undefined
-      error.value = message(e)
+      error.value = errorMessage(e)
     }
   } finally {
     if (token === listToken) loading.value = false
   }
-}
-function message(e: unknown) {
-  return e instanceof Error ? e.message : String(e)
 }
 watch([search, sort, kind], () => {
   window.clearTimeout(timer)
@@ -114,7 +112,7 @@ async function choose(item: Item) {
     wanted.value = new Set(Object.keys(w.nodes[0].params).filter((k) => !bound.value.has(k)))
     flow.value = w
   } catch (e) {
-    if (token === entryToken) error.value = message(e)
+    if (token === entryToken) error.value = errorMessage(e)
   }
 }
 const binding = (item: Item) => ({ id: item.id, revision: item.revision })
@@ -129,7 +127,7 @@ async function remove() {
     await api('/library/remove', binding(chosen.value))
     await page(result.value?.offset ?? 0)
   } catch (e) {
-    error.value = message(e)
+    error.value = errorMessage(e)
   } finally {
     busy.value = false
   }
@@ -184,7 +182,7 @@ function use() {
     emit('close')
     notify((n ? '已应用' : '已添加') + '「' + item.name + '」，可按 Ctrl + Z 撤销')
   } catch (e) {
-    error.value = message(e)
+    error.value = errorMessage(e)
   }
 }
 void page()
@@ -198,7 +196,7 @@ void page()
   >
     <section class="preset-main">
       <div class="preset-tools">
-        <label class="preset-filter">
+        <label class="preset-filter search-field">
           <Search :size="15" />
           <input v-model="search" maxlength="120" placeholder="搜索名称或节点" aria-label="搜索预设" />
         </label>
@@ -325,6 +323,8 @@ void page()
 }
 .preset-split {
   display: grid;
+  border-radius: var(--radius-menu);
+  overflow: clip;
   grid-template-columns: minmax(180px, 38%) 1fr;
   height: min(390px, 47vh);
   border: 1px solid var(--line);

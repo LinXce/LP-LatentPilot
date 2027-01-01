@@ -30,6 +30,7 @@ test('quick and regular templates use the advertised base, duration and save uni
       outputs.add(out['output.name'])
       assert.equal(out['output.export_ema'], false)
       assert.equal(params(w, 'model')['model.offline'], true)
+      assert.equal(effective(w)('training.optimizer'), model.startsWith('moss_') ? 'muon' : 'adamw')
     }
     assert.equal(params(trial, 'train')['training.max_steps'], 20)
     assert.equal(params(trial, 'train')['training.max_epochs'], undefined)
@@ -38,11 +39,25 @@ test('quick and regular templates use the advertised base, duration and save uni
     assert.equal(params(regular, 'train')['training.max_epochs'], moss ? 50 : 10)
     assert.equal(params(regular, 'output')['training.save_every'], 0)
     assert.equal(params(regular, 'output')['training.save_every_epochs'], moss ? 4 : 2)
-    assert.equal(effective(regular)('training.optimizer'), moss ? 'muon' : 'adamw')
     assert.ok(pair[0].start?.detail.includes('20 步'))
     assert.ok(pair[1].start?.detail.includes(moss ? '50 轮' : '10 轮'))
   }
   assert.equal(outputs.size, 8)
+})
+
+test('template summaries follow the connected engine without pinning the optimizer', () => {
+  const id = 'moss_image_base/lora'
+  const fields = offline.catalogs[id].fields
+  const key = 'training.optimizer'
+  const previous = { ...fields, [key]: { ...fields[key], default: 'adamw' } }
+  const list = availableTemplates(offline.capabilities.features, { [id]: { fields: previous } })
+  const recipes = list.filter((t) => t.start || t.summary.includes('AdamW'))
+  assert.equal(recipes.length, 5)
+  for (const t of recipes) {
+    assert.match(t.summary, /AdamW/)
+    assert.ok(t.create().nodes.every((n) => !(key in n.params)))
+  }
+  assert.ok(templates.some((t) => t.start?.variant === 'Base' && t.summary.includes('Muon')))
 })
 
 test('one recipe per model can use all four runtime tiers without changing its training goal', () => {

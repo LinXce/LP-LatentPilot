@@ -65,14 +65,16 @@ const history = computed(() => snapshot.value.capabilities.features.includes('hi
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px 8px;
-  padding: 6px 10px;
-  background: var(--raised);
+  gap: 4px 8px;
+  padding: 8px 12px;
+  background: var(--tint-bg);
+  border-radius: var(--radius);
   color: var(--a);
   font-size: 13px;
   line-height: 1.55;
 }
 .run-advice.problem {
+  background: var(--warn-bg);
   color: var(--warn);
 }
 .run-advice > span {
@@ -87,7 +89,7 @@ const history = computed(() => snapshot.value.capabilities.features.includes('hi
 .run-choices {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
   margin-left: auto;
 }

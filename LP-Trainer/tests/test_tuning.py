@@ -25,6 +25,7 @@ from lp_trainer.tuning import (
     dispatch_issue,
     probe_config,
     recommend,
+    refinement,
     workload,
 )
 from tests.fixtures import tiny_pipeline
@@ -72,7 +73,8 @@ class Tuning(unittest.TestCase):
         items = candidates(cfg)
         self.assertEqual([c["id"] for c in items], ["current", "prefetch"])
         self.assertEqual(original, cfg)
-        for change in ({"path": "x"}, {"four_bit": 1}, {"fast": True}, {"four_bit": True}, {"target": "x"}):
+        for change in ({"path": "x"}, {"four_bit": 1}, {"multi_bucket": 1}, {"optimize": 1},
+                       {"optimize": True}, {"fast": True}, {"four_bit": True}, {"target": "x"}):
             with self.assertRaises(Problem):
                 self.tuner.start({**self.body, **change})
         with patch("lp_service.tuning.occupied", return_value=True), self.assertRaises(Problem):
@@ -88,6 +90,34 @@ class Tuning(unittest.TestCase):
         self.assertNotIn("activations", {c["id"] for c in candidates(cfg)})
         cfg["runtime"]["kernel_mode"] = "legacy"
         self.assertEqual(candidates(cfg, four_bit=True), [{"id": "current", "changes": {}}])
+
+    def test_second_stage_respects_plan_and_measured_execution(self):
+        cfg = compile_branch(self.roots, self.flow, self.flow["target"], tuning=True).cfg
+        r = cfg["runtime"]
+        current = {"id": "current", "changes": {}, "activation_mib": 1400, "prefetch": True, "gates": 5,
+                   "it_per_sec": 1., "peak_reserved_mib": 6000}
+        results = [current, {"changes": {"auto_offload": True}, "it_per_sec": 1.2},
+                   {"changes": {"weight_prefetch": "off"}, "it_per_sec": .92, "peak_reserved_mib": 4000},
+                   {"changes": {"nvfp4_backward": True}, "it_per_sec": 2.},
+                   {"changes": {"attention_backend": "efficient"}, "inactive": "unavailable", "it_per_sec": 2.}]
+        self.assertFalse(refinement(cfg, results, 5))
+        r.update(device="cuda", compute_mode="fast_int8", auto_offload=False, activation_offload=False)
+        cfg["training"]["precision"] = "bf16"
+        choices = refinement(cfg, results, 5)
+        self.assertEqual(choices, [{"id": "midpoint", "changes": {"activation_cache_mib": 640}},
+                                   {"id": "gates", "changes": {"ffn_gate_cache": False}},
+                                   {"id": "combined", "changes": {"auto_offload": True, "weight_prefetch": "off"}}])
+        self.assertTrue(dispatch_issue(choices[0], current, current))
+        self.assertEqual(refinement(cfg, results, 8), choices[:2])
+        current.update(prefetch=False)
+        extra = refinement(cfg, results, 5)
+        self.assertEqual(len(extra), 3)
+        self.assertEqual(extra[-1]["changes"], {"weight_prefetch": "overlap"})
+        self.assertTrue(dispatch_issue(extra[-1], current, current))
+        r.update(activation_cache_mib=256)
+        self.assertNotIn("midpoint", [c["id"] for c in refinement(cfg, results, 5)])
+        r.update(low_vram=True)
+        self.assertFalse(refinement(cfg, results, 5))
 
     def test_budget_and_noise(self):
         baseline = {"id": "current", "it_per_sec": 1., "peak_reserved_mib": 1000}
@@ -128,6 +158,41 @@ class Tuning(unittest.TestCase):
         self.assertEqual(probe_config(cfg, work)["runtime"]["cache_dir"], "")
         self.assertEqual(cfg["training"]["batch_size"], 4)
 
+        from lp_trainer.speed_probe import summarize
+        from lp_trainer.tuning import probe_batches
+
+        rows[0]["repeats"] = 36
+        checked = SimpleNamespace(samples=rows, plan=SimpleNamespace(batches=15))
+        samples, work = workload(checked, cfg, multi_bucket=True)
+        self.assertEqual([s["batch"] for s in work["segments"]], [2, 4])
+        self.assertEqual([s["batches"] for s in work["segments"]], [6, 9])
+        self.assertEqual(len(samples), 6)
+        batches = list(probe_batches(work))
+        self.assertEqual(batches, [[0, 1]] * 56 + [[2, 3, 4, 5]] * 56)
+        cfg["training"]["extra_steps"] = 23
+        self.assertEqual(probe_config(cfg, work)["training"]["extra_steps"], 0)
+        stats = summarize(work, [[.5] * MEASURE, [.25] * MEASURE])
+        self.assertAlmostEqual(stats["it_per_sec"], 1 / .35)
+        self.assertAlmostEqual(stats["images_per_sec"], 8 * 3.2 / .35)
+
+    def test_multibucket_probe_uses_real_samples(self):
+        nodes = {n["id"]: n["params"] for n in self.body["flow"]["nodes"]}
+        nodes["dataset"].update({"data.buckets": True, "data.resolution": 128})
+        job = self.tuner.start({**self.body, "multi_bucket": True})
+        result = self.wait(job)
+        self.assertEqual(result["phase"], "complete", result)
+        work = result["work"]
+        self.assertGreater(len(work["segments"]), 1, result)
+        self.assertEqual(work["covered_batches"], work["total_batches"])
+        for row in result["results"]:
+            self.assertNotIn("error", row)
+            self.assertEqual(len(row["segments"]), len(work["segments"]))
+            for r, s in zip(row["segments"], work["segments"], strict=True):
+                self.assertEqual(r["bucket"], s["bucket"])
+                self.assertGreaterEqual(r["max_ms"], r["min_ms"])
+                self.assertGreater(r["images_per_sec"], 0)
+        self.assertFalse(self.wait(self.tuner.start(self.body))["cached"])
+
     def test_real_cpu_probe_cached_validation_and_cancel(self):
         job = self.tuner.start(self.body)
         with self.assertRaises(Problem):
@@ -141,6 +206,20 @@ class Tuning(unittest.TestCase):
             self.assertGreater(row["it_per_sec"], 0.)
             self.assertGreater(row["median_it_per_sec"], 0.)
             self.assertAlmostEqual(row["images_per_sec"], row["it_per_sec"] * 2)
+        compiled = compile_branch(self.roots, self.flow, self.flow["target"], tuning=True)
+        # A timing must not survive changes under identical paths.
+        from lp_service.inspection import actual_hashes, input_identity
+        from lp_trainer.identity import measured_inputs
+        from lp_trainer.validation import preflight
+
+        plan = preflight(compiled.cfg, verify_files=True, acquire=False, token_report=True)
+        identity = {"data": input_identity(plan.samples, plan.manifest["tag_csv"]),
+                    "hashes": actual_hashes(plan.parts), "adapter_sources": plan.adapter_sources,
+                    "resume": plan.resume_source}
+        self.assertEqual(measured_inputs(**identity), result["inputs"])
+        self.assertIsNotNone(self.tuner.measurement(compiled.cfg, identity))
+        for key in identity:
+            self.assertIsNone(self.tuner.measurement(compiled.cfg, {**identity, key: "changed"}))
         second = self.wait(self.tuner.start(self.body))
         self.assertTrue(second["cached"], second)
         altered = copy.deepcopy(self.body)

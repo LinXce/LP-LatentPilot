@@ -46,6 +46,9 @@ def submit(store, checks, body):
     compiled = compile_branch(checks.roots, flow, target)
     require(compiled.key == rec["identity"]["config"], "生效配置已改变，请重新预检", status=409)
     plan = view.get("plan")
+    if plan is not None:
+        # Keep UI-only distributions out of durable queue records and status polls.
+        plan = {key: value for key, value in plan.items() if key not in ("by_source", "by_resolution")}
     if plan is None:
         # The tokenizer can itself be one of the missing files. Never estimate
         # microbatches from image count alone, or acquire weights on submission.

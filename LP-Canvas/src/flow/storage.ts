@@ -1,5 +1,5 @@
 import { shallowRef } from 'vue'
-import { notify } from '../client'
+import { notify } from '../notifications'
 import { example, readWorkflow, id } from './graph'
 import type { Workflow } from './types'
 import { decodePages, modified } from './pages'

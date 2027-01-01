@@ -26,10 +26,13 @@ a,
 button {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+}
+header img {
+  border-radius: var(--radius);
 }
 header {
-  margin-bottom: 18px;
+  margin-bottom: 16px;
   font-size: 17px;
   letter-spacing: 0.015em;
 }
@@ -40,6 +43,7 @@ button {
   color: var(--a);
   text-decoration: none;
   border: 1px solid transparent;
+  border-radius: var(--radius);
   background: transparent;
   padding: 7px 10px;
   gap: 6px;
@@ -63,7 +67,7 @@ button:focus-visible {
 }
 svg {
   stroke: currentColor;
-  stroke-width: 1.75;
+  stroke-width: 1.5;
   stroke-linejoin: round;
   stroke-linecap: round;
   fill: none;
@@ -71,10 +75,11 @@ svg {
 article {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-top: 3px solid var(--a);
+  border-radius: var(--radius-dialog);
+  overflow: hidden;
   --pad: clamp(20px, 5vw, 44px);
   padding: clamp(24px, 4vw, 36px) var(--pad) 0;
-  box-shadow: 3px 3px var(--shadow);
+  box-shadow: var(--shadow-item);
 }
 .summary,
 aside {
@@ -99,6 +104,7 @@ footer {
   content: '';
   width: 9px;
   height: 9px;
+  border-radius: 50%;
   background: currentColor;
   flex: none;
 }
@@ -128,7 +134,8 @@ h1 {
   justify-content: space-between;
   align-items: baseline;
   flex-wrap: wrap;
-  font: 16px var(--mono);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 #percent {
@@ -146,8 +153,10 @@ progress {
   appearance: none;
   background: var(--raised);
   width: 100%;
-  height: 10px;
-  border: none;
+  height: 8px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
   color: var(--a);
 }
 progress::-webkit-progress-bar {
@@ -168,11 +177,12 @@ progress::-moz-progress-bar {
 dl {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 18px 12px;
-  margin: 30px 0 0;
+  gap: 16px;
+  margin: 32px 0 0;
 }
 dd {
-  font: 600 clamp(16px, 2.2vw, 19px)/1.4 var(--mono);
+  font: 600 clamp(16px, 2.2vw, 19px)/1.4 var(--sans);
+  font-variant-numeric: tabular-nums;
   margin: 5px 0 0;
   overflow-wrap: anywhere;
 }
@@ -201,13 +211,28 @@ aside {
   flex-wrap: wrap;
 }
 small {
-  font: 12px var(--mono);
+  margin-left: auto;
+  font-size: 12px;
 }
 #warning {
-  padding: 10px 14px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
   color: var(--warn);
   background: var(--warn-bg);
-  border-left: 3px solid var(--warn);
+}
+:where([data-design='classic']) article {
+  border-top: 3px solid var(--a);
+  box-shadow: 3px 3px var(--shadow);
+}
+:where([data-design='classic']) :is(.progress, dd, small) {
+  font-family: var(--mono);
+}
+:where([data-design='classic']) progress {
+  height: 10px;
+  border-radius: 0;
+}
+:where([data-design='classic']) #stage::before {
+  border-radius: 0;
 }
 @media (max-width: 710px) {
   dl {

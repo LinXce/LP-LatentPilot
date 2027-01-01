@@ -2,7 +2,23 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { api } from '../http'
 import { waitForVisibility } from '../visibility'
 import { series, type Metric, type Reading } from './curves'
-import type { Progress } from './protocol'
+import type { Progress, Run } from './protocol'
+import { historyWindow, metricWindowSize, type Traces } from './traces'
+
+export async function readMetrics(row: Run, signal?: AbortSignal) {
+  const page = await api<{ events: Progress[]; previous?: Partial<Traces> }>(
+    '/runs/' +
+      encodeURIComponent(row.id) +
+      '/events?metrics=true&compact=true&limit=' +
+      metricWindowSize +
+      '&before=' +
+      (row.seq + 1),
+    undefined,
+    true,
+    signal,
+  )
+  return historyWindow(page)
+}
 
 // Only an open chart needs the full history. The live stream, log, layer detail
 // and small canvas nodes can keep their short windows.
@@ -17,7 +33,7 @@ export function useCurveHistory(
   const failed = ref(false)
   const revision = ref(0)
   const retry = () => revision.value++
-  const full = computed(() => latest().length >= 1000)
+  const full = computed(() => latest().length >= metricWindowSize)
   watch(
     [run, full, revision],
     async ([id, hasHistory], _, cleanup) => {
@@ -37,7 +53,9 @@ export function useCurveHistory(
           const path =
             '/runs/' +
             encodeURIComponent(id) +
-            '/events?metrics=true&compact=true&curve=true&limit=1000&before=' +
+            '/events?metrics=true&compact=true&curve=true&limit=' +
+            metricWindowSize +
+            '&before=' +
             before
           const { events } = await api<{ events: Progress[] }>(
             path,
@@ -50,7 +68,7 @@ export function useCurveHistory(
           if (!cursor || cursor >= before) throw Error('曲线分页没有前进')
           before = cursor
           pages.push(events)
-          if (events.length < 1000) break
+          if (events.length < metricWindowSize) break
         }
       } catch {
         if (!stop.signal.aborted) failed.value = true
@@ -64,12 +82,19 @@ export function useCurveHistory(
     { immediate: true },
   )
   watch([latest, run], ([now, id], [prior, old]) => {
-    if (!id || id !== old || prior.length < 1000 || now.length < 1000 || prior[0].seq === now[0].seq) return
+    if (
+      !id ||
+      id !== old ||
+      prior.length < metricWindowSize ||
+      now.length < metricWindowSize ||
+      prior[0].seq === now[0].seq
+    )
+      return
     const first = prior.findIndex((p) => p.seq === now[0].seq)
     if (first < 0) retry()
     else {
       retired.push(...prior.slice(0, first))
-      if (!loading.value && retired.length >= 1000) {
+      if (!loading.value && retired.length >= metricWindowSize) {
         past.value = past.value.concat(retired)
         retired = []
       }

@@ -221,8 +221,8 @@ defineExpose({ canOpen, open, saveCurrent: () => create(), pending })
         <template v-if="drafts">切换工作流后，可以在这里找回上一份草稿。</template>
         <template v-else-if="query.trim()">换个名称或拼音首字母试试。</template>
         <template v-else>
-          <strong>还没有保存的工作流</strong>
-          点击下方「保存当前画布」，或从「导入工作流」读取文件。
+          <strong>保存或导入工作流</strong>
+          点下方「保存当前画布」，或在「导入工作流」中选择本地文件。
         </template>
       </div>
     </section>
@@ -233,11 +233,13 @@ defineExpose({ canOpen, open, saveCurrent: () => create(), pending })
 .local-workflows {
   display: grid;
   grid-template-columns: minmax(262px, 0.95fr) minmax(0, 1.5fr);
-  gap: 22px;
+  gap: 24px;
   min-height: min(430px, 50dvh);
 }
 .local-index {
   display: flex;
+  overflow: clip;
+  border-radius: var(--radius-menu);
   flex-direction: column;
   min-width: 0;
   height: clamp(280px, 51dvh, 462px);
@@ -251,7 +253,7 @@ defineExpose({ canOpen, open, saveCurrent: () => create(), pending })
   display: flex;
   gap: 4px;
   padding: 4px;
-  background: var(--panel);
+  background: var(--raised);
   border-bottom: 1px solid var(--line);
 }
 .locations button {
@@ -263,7 +265,7 @@ defineExpose({ canOpen, open, saveCurrent: () => create(), pending })
 .locations [aria-pressed='true'] {
   background: var(--surface);
   color: var(--a);
-  border-color: var(--line);
+  box-shadow: 0 1px 3px var(--shadow);
   font-weight: 600;
 }
 .local-index > input {
@@ -281,13 +283,11 @@ defineExpose({ canOpen, open, saveCurrent: () => create(), pending })
   justify-content: stretch;
   gap: 4px;
   text-align: left;
-  padding: 9px 11px;
-  border-left: 3px solid transparent;
+  padding: 8px 12px;
 }
 .draft-list [aria-current='true'] {
-  border-left-color: var(--a);
   color: var(--a);
-  background: var(--raised);
+  background: var(--active);
 }
 .draft-list strong {
   text-overflow: ellipsis;

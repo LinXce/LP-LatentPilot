@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { specs } from '../client'
 import { doc, selected, edit, jump } from '../flow/editor'
+import { finishDraftInput } from '../flow/draftInput'
 import { fieldsFor } from '../flow/fields'
 import { reviewBranch, fieldOwner } from '../flow/preparation'
 import { branchIndex } from '../flow/branches'
@@ -27,6 +28,8 @@ export const attention = computed(() =>
   review.value.flatMap((row) => row.issues.map((issue) => ({ row, issue }))),
 )
 export function selectTarget(id: string) {
+  // A selection change can arrive before the active editor's native blur.
+  finishDraftInput()
   if (targets.value.some((t) => t.id === id)) edit({ target: id })
   else if (previews.value.some((t) => t.id === id)) selected.value = [id]
 }

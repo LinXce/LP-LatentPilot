@@ -15,6 +15,7 @@ TRAIN = {
     "training",
     "saving",
     "checkpoint",
+    "checkpoint_retired",
     "export",
     "sample_progress",
     "sample_error",
@@ -146,6 +147,9 @@ def collect(store, key, actor, stage, plan, stream, *, finished=False):
             latest = db.execute("SELECT progress FROM runs WHERE id=?", (key,)).fetchone()[0]
             step = json.loads(latest)["step"] if latest else 0
             for kind, data in batch:
+                if stage == "train" and kind == "warning" and data.get("code") == "disk_guard":
+                    # Do not start the next job on a nearly full volume, even if this save fails.
+                    db.execute("INSERT OR REPLACE INTO options VALUES('paused','1')")
                 if kind == "error":
                     last_error = str(data.get("message", ""))
                 if kind == "stage" and data["stage"] != active:

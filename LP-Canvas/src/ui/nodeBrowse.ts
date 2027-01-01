@@ -1,10 +1,16 @@
-import { ref, watch, type Ref } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
+import { nodeSearch } from '../flow/nodeSearch'
 import { groups } from '../flow/visual'
-import { specs } from '../client'
+import { snapshot, specs } from '../client'
+
+const matchesNode = computed(() => nodeSearch(snapshot.value))
 
 // Library and quick add share ordering, including any newer engine-only kinds.
-export function nodeSections(accept: (kind: string) => boolean) {
-  const remaining = new Set(Object.keys(specs.value).filter(accept))
+export function nodeSections(query: string, accept?: (kind: string) => boolean) {
+  const matches = matchesNode.value
+  const remaining = new Set(
+    Object.keys(specs.value).filter((kind) => matches(kind, query) && (!accept || accept(kind))),
+  )
   const sections = groups
     .map(({ name, kinds }) => ({ name, kinds: kinds.filter((k) => remaining.delete(k)) }))
     .filter((g) => g.kinds.length)

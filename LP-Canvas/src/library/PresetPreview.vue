@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { label, display } from '../flow/labels'
 import { resolved } from '../flow/resources'
-import { offline, modelKey } from '../flow/graph'
+import { offline, modelKey } from '../flow/catalog'
 import { modelPaths } from './bindings'
 import { datasetResourceKeys, legacyOptions } from './subsets'
 import type { Item } from './state'

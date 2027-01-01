@@ -70,7 +70,7 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(snapshot, {p: sha256(p) for p in a.directory.rglob("*") if p.is_file()})
         steps = [(e["step"], e["epoch"]) for k, e in self.events if k == "progress"]
         self.assertEqual(steps, [(1, 1), (2, 1), (3, 2), (4, 2), (3, 2), (4, 2)])
-        for part in ("trainable.safetensors", "optimizer/adamw.safetensors", "rng/streams.safetensors"):
+        for part in ("trainable.safetensors", "optimizer/muon.safetensors", "rng/streams.safetensors"):
             files = [load_file(r.directory / "checkpoints/step_00000004" / part) for r in (a, b)]
             self.assertEqual(files[0].keys(), files[1].keys())
             self.assertTrue(all(torch.equal(files[0][k], files[1][k]) for k in files[0]))

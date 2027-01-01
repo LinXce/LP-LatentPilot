@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import PixelGlyph from './PixelGlyph.vue'
+import { classic } from '../theme'
+import { LayoutGrid } from '@lucide/vue'
 import NodeChoice from './NodeChoice.vue'
 import { useNodeBrowse, nodeSections } from './nodeBrowse'
 import { Search, ChevronDown, PanelLeftClose, BookMarked } from '@lucide/vue'
 import { openPresets, canUsePresets } from '../flow/presetActions'
-import { matchesNode } from '../client'
 import { library, current, readonly } from '../flow/editor'
 const emit = defineEmits<{ place: [kind: string] }>()
 const needle = ref(''),
   closed = ref(new Set<string>())
-const found = computed(() => nodeSections((k) => matchesNode.value(k, needle.value)))
+const found = computed(() => nodeSections(needle.value))
 const { preview, browse } = useNodeBrowse(needle)
 function toggle(name: string) {
   if (needle.value) return
@@ -21,7 +22,8 @@ function toggle(name: string) {
 <template>
   <aside class="library pane" aria-label="节点库" @keydown="browse">
     <div class="pane-title">
-      <i class="pixel-tile"><PixelGlyph name="grid" :size="14" /></i>
+      <i v-if="classic" class="pixel-tile"><PixelGlyph name="grid" :size="14" /></i>
+      <LayoutGrid v-else class="pane-icon" :size="17" aria-hidden="true" />
       <strong>节点库</strong>
       <button title="收起节点库" @click="library = false"><PanelLeftClose :size="16" /></button>
     </div>
@@ -39,7 +41,7 @@ function toggle(name: string) {
       我的预设
     </button>
     <div id="node-usage" class="node-usage">
-      {{ readonly ? '只读快照 · 可查看节点' : '点名称查看 · 点 + 添加' }}
+      {{ readonly ? '只读快照 · 可查看节点' : '点名称查看，点 + 添加' }}
     </div>
     <div class="scroll">
       <section v-for="g in found" :key="g.name">

@@ -1,5 +1,5 @@
 import { computed, shallowReactive, ref, onScopeDispose, watch } from 'vue'
-import { api, ApiError } from '../client'
+import { api, ApiError } from '../http'
 import { available, message, type Item } from './state'
 import { datasetResource } from './subsets'
 import type { PresetKind } from './bindings'

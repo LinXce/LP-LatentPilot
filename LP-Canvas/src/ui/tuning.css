@@ -34,6 +34,47 @@
   cursor: pointer;
   font-weight: 600;
 }
+.speed-option span {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.bucket-rates {
+  width: 100%;
+  margin-block: 10px;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.bucket-rates :is(td, th) {
+  padding: 6px 3px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+  font-weight: 500;
+}
+.bucket-rates th:first-child {
+  text-align: left;
+}
+.bucket-rates small {
+  display: block;
+  color: var(--muted);
+}
+.bucket-rates td:nth-child(3) {
+  color: var(--a);
+  font-weight: 700;
+}
+@media (max-width: 540px) {
+  .bucket-rates :is(td, th):last-child {
+    display: none;
+  }
+  .bucket-rates {
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+  }
+  .bucket-rates th:first-child {
+    width: 32%;
+  }
+}
 .speed-option input {
   accent-color: var(--a);
   margin: 0;
@@ -154,7 +195,7 @@
   color: var(--muted);
 }
 .speed-summary {
-  border-left: 3px solid var(--a);
+  border-radius: var(--radius);
   background: var(--tint-bg);
   margin: 14px 0 8px;
   padding: 10px 12px;

@@ -2,7 +2,7 @@ import { api, online, roots, snapshot } from './client'
 import { doc, saveText } from './flow/editor'
 import { check } from './flow/preflight'
 import { activeCount, paused, target } from './run/state'
-import { offline } from './flow/graph'
+import { offline } from './flow/catalog'
 
 // Build a report only from an allowlist. Never serialize the workflow, logs,
 // user-provided labels, raw errors, prompts, file names, IDs or credentials.

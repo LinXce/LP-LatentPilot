@@ -59,25 +59,32 @@ const validation = computed(() => traces.value.validation.at(-1))
           <b>{{ measured?.lr?.toPrecision(4) ?? '—' }}</b>
         </span>
       </div>
-      <div class="evaluation" v-if="validation">
+      <div class="evaluation" v-if="validation?.validation_loss != null">
         <span>
           验证损失
           <b>{{ validation.validation_loss?.toPrecision(6) }}</b>
-          · 第 {{ validation.step }} 步 · {{ validation.validation_examples }} 张
+          · 第 {{ validation.step }} 步
+          <template v-if="validation.validation_examples != null">
+            · {{ validation.validation_examples }} 张
+          </template>
         </span>
-        <span>
+        <span v-if="validation.best_validation_loss != null">
           本次最低
           <b>{{ validation.best_validation_loss?.toPrecision(6) }}</b>
-          · 第 {{ validation.best_validation_step }} 步
+          <template v-if="validation.best_validation_step != null">
+            · 第 {{ validation.best_validation_step }} 步
+          </template>
         </span>
-        <span>累计验证 {{ validation.validation_seconds?.toFixed(2) }} 秒</span>
+        <span v-if="validation.validation_seconds != null">
+          累计验证 {{ validation.validation_seconds.toFixed(2) }} 秒
+        </span>
       </div>
       <div class="flex-row">
         <select v-model="metric" aria-label="曲线指标">
           <option v-for="(label, key) in metrics" :key="key" :value="key">{{ label }}</option>
         </select>
         <small v-if="run.plan.pending">模型补齐后计算批次和步数</small>
-        <small v-else>{{ run.plan.steps_per_epoch }} 步 / 轮</small>
+        <small v-else-if="run.plan.steps_per_epoch != null">{{ run.plan.steps_per_epoch }} 步 / 轮</small>
         <small v-if="run.result?.metrics?.peak_allocated_mib">
           峰值显存 {{ (run.result.metrics.peak_allocated_mib / 1024).toFixed(2) }} GiB
         </small>
@@ -92,7 +99,7 @@ const validation = computed(() => traces.value.validation.at(-1))
 .progress-metrics {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   color: var(--muted);
 }
 .evaluation,
@@ -101,7 +108,7 @@ const validation = computed(() => traces.value.validation.at(-1))
 }
 .evaluation {
   display: flex;
-  gap: 2px 18px;
+  gap: 4px 16px;
   font-size: 12px;
 }
 .evaluation b {
@@ -112,13 +119,16 @@ const validation = computed(() => traces.value.validation.at(-1))
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   font-size: 12px;
-  gap: 14px;
-  padding: 5px 0 3px;
+  gap: 16px;
+  padding: 4px 0;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 .facts b {
   display: block;
-  margin-top: 3px;
-  font-size: 15px;
+  margin-top: 4px;
+  font-size: 16px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
   color: var(--fg);
   font-weight: 550;
 }
@@ -126,7 +136,7 @@ const validation = computed(() => traces.value.validation.at(-1))
   color: var(--a);
 }
 .progress-metrics select {
-  padding: 4px 6px;
+  padding: 4px 8px;
   font-size: 12px;
 }
 .progress-metrics small {

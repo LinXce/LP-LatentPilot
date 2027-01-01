@@ -67,6 +67,26 @@ class PolicyTests(unittest.TestCase):
         cfg["components"]["adapter"] = "lokr"
         self.assertEqual(projection_retention(plan, cfg, dit, 32, saved, allowance), (0, saved))
 
+    def test_lora_remainder_can_fund_smaller_cache_units_without_stealing_reserve(self):
+        from lp_trainer.components.moss_image.memory import gate_retention, retention
+
+        plan = dict(microbatch_token_rows=4397, attention_rows=4416)
+        dit = dict(dim=3072, ffn_dim=8192, num_heads=24, num_layers=42)
+        cfg = dict(components=dict(adapter="lora", base_model="moss_image_base"),
+                   lora=dict(blocks=list(range(10, 42)), rank=32),
+                   training=dict(gradient_checkpointing=True),
+                   runtime=dict(compute_mode="fast_int8", activation_offload=False))
+        for cap in (3300, 4790, 6086, 7598):
+            _, keep, reserved = retention(plan, cfg, dit, (cap + 256) * MIB, 0, fused=True)
+            self.assertLessEqual(reserved, cap * MIB)
+            observed = []
+            for allowance in (reserved, cap * MIB):
+                gates, cost = gate_retention(plan, cfg, dit, keep, allowance)
+                projections, total = projection_retention(plan, cfg, dit, gates, cost, allowance)
+                self.assertLessEqual(total, allowance)
+                observed.append((gates, projections))
+            self.assertEqual(*observed)
+
     def test_retention_includes_the_cropped_output_and_padded_query(self):
         from lp_trainer.components.moss_image.memory import retention
 
@@ -111,6 +131,49 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(policy.aligned, 4)
         self.assertFalse(Attention("cudnn", optimize_moss=True).optimize_moss)
 
+    def test_batched_query_padding_bound_covers_smaller_and_mixed_buckets(self):
+        policy = Attention("auto", optimize_moss=True)
+        for items in (1, 2, 3, 7, 32):
+            for length in (2048, 2049, 3072, 4137, 65535):
+                rows = items * length
+                self.assertGreaterEqual(policy.query_rows(rows, items), items * policy.query_rows(length))
+                self.assertLessEqual(policy.query_rows(rows, items), rows + 63 * items)
+                self.assertEqual(Attention("math").query_rows(rows, items), rows)
+        self.assertGreaterEqual(policy.query_rows(8514, 2), 2 * 4288)
+
+    def test_multiple_images_keep_separate_key_masks_and_gradients(self):
+        from torch.nn.attention import SDPBackend, sdpa_kernel
+
+        from lp_trainer.kernels.attention import _aligned, _key_padding
+
+        policy = Attention("auto", optimize_moss=True)
+        with sdpa_kernel(SDPBackend.MATH), torch.random.fork_rng(devices=[]):
+            torch.manual_seed(738)
+            inputs = tuple(torch.randn(3, 2, 65, 8, dtype=torch.float64, requires_grad=True)
+                           for _ in range(3))
+            keys = torch.arange(65)[None, None, None, :] < torch.tensor([65, 51, 48])[:, None, None, None]
+            self.assertTrue(_key_padding(keys, inputs[0]))
+            self.assertFalse(_key_padding(keys.float(), inputs[0]))
+            self.assertFalse(_key_padding(keys.expand(-1, 1, 65, -1), inputs[0]))
+            self.assertFalse(_key_padding(keys[:1], inputs[0][:1]))
+            for mask in (None, keys):
+                actual = _aligned(policy, *inputs, False, mask)
+                native = torch.nn.functional.scaled_dot_product_attention(*inputs, attn_mask=mask)
+                torch.testing.assert_close(actual, native)
+                grad = torch.randn_like(native)
+                grads = torch.autograd.grad(actual, inputs, grad)
+                for found, expected in zip(grads, torch.autograd.grad(native, inputs, grad), strict=True):
+                    torch.testing.assert_close(found, expected)
+                if mask is not None:
+                    for grad in grads[1:]:
+                        self.assertEqual(grad[1, :, 51:].count_nonzero(), 0)
+                        self.assertEqual(grad[2, :, 48:].count_nonzero(), 0)
+                frozen = tuple(t.detach() for t in inputs)
+                result = _aligned(policy, *frozen, True, mask)
+                self.assertFalse(result.requires_grad)
+                torch.testing.assert_close(result, native.detach())
+        self.assertEqual(policy.summary()["multibatch_queries"], 4)
+
     def test_preference_is_local_and_fallbacks_stay_available(self):
         from torch.nn.attention import SDPBackend
 
@@ -123,6 +186,32 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError), training_math(True, policy):
                 raise ValueError("interrupted")
             self.assertEqual(torch.are_deterministic_algorithms_enabled(), original)
+
+    def test_two_calls_in_one_checkpoint_have_independent_replay_counters(self):
+        from functools import partial
+
+        from torch.utils.checkpoint import checkpoint, create_selective_checkpoint_contexts
+
+        # Exercise two hits of the same operator even on CPU-only installations.
+        def block(x, a, b):
+            with joint_scope():
+                x = x @ a
+            x = torch.sin(x)
+            with joint_scope():
+                x = x @ b
+            return x.square()
+
+        inputs = tuple(torch.randn(6, 6, requires_grad=True) for _ in range(3))
+        expected = block(*inputs)
+        reference = torch.autograd.grad(expected.sum(), inputs)
+        pair = partial(create_selective_checkpoint_contexts, [torch.ops.aten.mm.default])
+        with patch("lp_trainer.models.attention.retain_attention", side_effect=pair) as made:
+            actual = checkpoint(block, *inputs, use_reentrant=False,
+                                context_fn=partial(retain_joint_attention, calls=2))
+            gradients = torch.autograd.grad(actual.sum(), inputs)
+        self.assertEqual(made.call_count, 2)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        torch.testing.assert_close(gradients, reference, rtol=0, atol=0)
 
     def test_selective_context_never_leaks_out_of_residual(self):
         from contextlib import nullcontext
@@ -237,6 +326,36 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(out.shape, inputs[0].shape)
         self.assertEqual(block.attention_plan.aligned, 2)
         self.assertTrue(all(torch.isfinite(g).all() for g in grads))
+
+    def test_moss_multi_image_alignment_with_key_mask_and_checkpoint_replay(self):
+        from torch.utils.checkpoint import checkpoint
+
+        if not torch.backends.cudnn.is_available():
+            self.skipTest("cuDNN required")
+        policy = Attention("auto", optimize_moss=True)
+        x = tuple(torch.randn(2, 2049, 24, 128, device=self.device, dtype=torch.bfloat16,
+                              requires_grad=True) for _ in range(3))
+        mask = torch.ones(2, 1, 1, 2049, device=self.device, dtype=torch.bool)
+        mask[1, :, :, -17:] = False
+
+        def f(q, k, v):
+            with joint_scope():
+                return sdpa(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2), mask, plan=policy)
+
+        with training_math(True):
+            y = checkpoint(f, *x, use_reentrant=False, context_fn=retain_joint_attention)
+            reference = torch.nn.functional.scaled_dot_product_attention(
+                *(value.transpose(1, 2) for value in x), attn_mask=mask)
+            grad = torch.randn_like(y)
+            result = torch.autograd.grad(y, x, grad)
+            expected = torch.autograd.grad(reference, x, grad)
+        self.assertEqual(policy.multibatch, 2)
+        self.assertEqual(policy.aligned, 2)
+        torch.testing.assert_close(y, reference, atol=0.004, rtol=0.02)
+        for found, ref in zip(result, expected, strict=True):
+            torch.testing.assert_close(found, ref, atol=0.008, rtol=0.03)
+        for g in result[1:]:
+            self.assertEqual(g[1, -17:].count_nonzero(), 0)
 
     def test_attention_probe_and_gradient_rematerialization(self):
         from torch.utils.checkpoint import checkpoint

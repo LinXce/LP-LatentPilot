@@ -1,4 +1,4 @@
-# 基于 16 GB RTX 5080 的 1024 档 Base 实测路径。设备和数据不同，峰值也会不同。
+# 16 GB RTX 5080 的 1024 档 Base 示例。当前使用 Muon，历史 AdamW 实测数据仅供参考。
 # 修改本机路径。使用默认聊天模板，不限制文本标签长度。
 schema_version = 1
 
@@ -26,7 +26,7 @@ targets = "all"
 
 [training]
 precision = "bf16"
-optimizer = "adamw"
+optimizer = "muon"
 learning_rate = 0.0001
 schedule = "cosine"
 warmup_steps = 2

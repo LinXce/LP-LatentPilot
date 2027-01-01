@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import KeyHint from './ui/KeyHint.vue'
 import StatusMessages from './ui/StatusMessages.vue'
-import { motion } from './theme'
+import { design, motion, theme, temporaryPreferences } from './theme'
 import ComparisonDialog from './run/ComparisonDialog.vue'
 import { comparisonNode } from './run/state'
-import { computed, ref, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { computed, ref, watch, onMounted, defineAsyncComponent } from 'vue'
 import { useWorkspace } from './ui/useWorkspace'
+import { useWorkspaceKeys } from './ui/useWorkspaceKeys'
 const SamplingPage = defineAsyncComponent(() => import('./run/SamplingPage.vue'))
 const SettingsPage = defineAsyncComponent(() => import('./ui/SettingsPage.vue'))
 import { source as weightSource } from './weights/state'
@@ -29,7 +30,8 @@ import { exportText } from './flow/editor'
 import ExportDialog from './ui/ExportDialog.vue'
 import RunPanel from './run/RunPanel.vue'
 import DeviceMonitor from './ui/DeviceMonitor.vue'
-import { panel, expanded, activeCount, paused, pending, busy, enqueue } from './run/state'
+import { panel, expanded, activeCount, paused } from './run/state'
+import { pending, busy, enqueue } from './run/submission'
 import QueueCue from './run/QueueCue.vue'
 import ResourceLibrary from './library/ResourceLibrary.vue'
 import { opened, resourcePage, pageBusy } from './library/state'
@@ -37,7 +39,7 @@ import NavRail from './ui/NavRail.vue'
 import PaneDivider from './ui/PaneDivider.vue'
 import { usePaneWidths } from './ui/usePaneWidths'
 import WindowControls from './ui/WindowControls.vue'
-import { isDesktop, drag, closePrompt, serviceClosing } from './desktop'
+import { isDesktop, monitorAppearance, drag, closePrompt, serviceClosing } from './desktop'
 import CloseDialog from './ui/CloseDialog.vue'
 import ExitProgress from './ui/ExitProgress.vue'
 import WorkflowMenu from './ui/WorkflowMenu.vue'
@@ -49,6 +51,7 @@ import { checkRestoredPages } from './flow/restoredPages'
 import NativeImport from './ui/NativeImport.vue'
 import CheckDialog from './ui/CheckDialog.vue'
 import { preflightAndRun, runBlocked } from './ui/usePreflightSubmit'
+import { draftInput } from './flow/draftInput'
 import TuningDialog from './ui/TuningDialog.vue'
 import { closeTuning, tuningNode } from './ui/useTuning'
 import { showCheck, importDialog, canPreview, preflight } from './flow/preflight'
@@ -77,22 +80,18 @@ import {
   canUndo,
   canRedo,
   undo,
-  copy,
-  paste,
   activePage,
-  remove,
   library,
   inspector,
   parameterMode,
   saved,
   selectionEdge,
-  groupSelection,
   readonly,
   inspecting,
   leaveSnapshot,
 } from './flow/editor'
 import { derive, creating } from './run/history'
-import { toast, online, connecting, reason, reconnect, snapshot } from './client'
+import { online, connecting, reason, reconnect, snapshot } from './client'
 const {
   settings,
   sampling,
@@ -118,6 +117,15 @@ function showCanvas() {
   parameterMode.value = false
   if (innerWidth < 900) inspector.value = false
 }
+if (isDesktop) {
+  watch(
+    [design, theme],
+    ([style, mode]) => {
+      if (!temporaryPreferences.value) monitorAppearance(style, mode)
+    },
+    { immediate: true },
+  )
+}
 watch(activePage, () => {
   expanded.value = false
 })
@@ -132,101 +140,12 @@ function place(k: string) {
   board.value?.place(k)
   hideLibrary()
 }
-function saveKey(e: KeyboardEvent) {
-  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 's') return
-  e.preventDefault()
-  if (
-    e.repeat ||
-    e.isComposing ||
-    document.querySelector('dialog[open]') ||
-    pageTitle.value ||
-    readonly.value
-  )
-    return
-  // The tab menu can target a different page from the visible editor.
-  if (e.target instanceof Element && e.target.closest('.file-menu, .workflow-page-menu')) return
-  // Commit the currently focused number, prompt or inline name before capture.
-  if (e.target instanceof HTMLElement && e.target.matches('input,textarea,select,[contenteditable]'))
-    e.target.blur()
-  void saveWorkflow(e.shiftKey)
-}
-function keydown(e: KeyboardEvent) {
-  // A dialog button can disappear after a successful action. A key arriving
-  // before focus is restored must not edit the background graph.
-  if (e.target === document.body && document.querySelector('dialog[open]')) return
-  if (e.isComposing || e.defaultPrevented || e.target instanceof HTMLOptionElement) return
-  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'o') {
-    e.preventDefault()
-    if (!readonly.value && !pageBusy.value && !document.querySelector('dialog[open]'))
-      startOpen.value = 'local'
-    return
-  }
-  if ((e.metaKey || e.ctrlKey) && e.key === ',') {
-    e.preventDefault()
-    if (!document.querySelector('dialog[open]')) showSettings()
-    return
-  }
-  if (pageTitle.value) {
-    if (e.key === 'Escape' && !document.querySelector('dialog[open]')) void back()
-    return
-  }
-  if (expanded.value || (e.target instanceof Element && e.target.closest('.run-panel'))) {
-    if (e.key === 'Escape' && !(e.target instanceof Element && e.target.closest('input,textarea,select')))
-      expanded.value = false
-    return
-  }
-  if (e.key === 'Escape') {
-    if (parameterMode.value) {
-      if (!(e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable]')))
-        showCanvas()
-      return
-    }
-    board.value?.cancel()
-    toast.value = ''
-    return
-  }
-  if (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable]')) return
-  const mod = e.metaKey || e.ctrlKey
-  const k = e.key.toLowerCase()
-  // A native selection (for example a log line) must keep the browser's copy action.
-  if (mod && k === 'c' && window.getSelection()?.isCollapsed === false) return
-  if (mod && k === 'z') undo(!e.shiftKey)
-  else if (mod && k === 'y') undo(false)
-  else if (parameterMode.value) return
-  else if (mod && k === 'c') copy()
-  else if (mod && k === 'v') paste()
-  else if (mod && k === 'd') {
-    copy()
-    paste()
-  } else if (mod && k === 'g') groupSelection(e.shiftKey)
-  else if (mod && k === 'a') {
-    selectionEdge.value = ''
-    selected.value = doc.value.nodes.map((n) => n.id)
-  } else if (k === 'delete' || k === 'backspace') remove()
-  else if (!mod && k === 'f') board.value?.fitAll()
-  else if (e.key === ' ' && !mod && !(e.target as Element)?.closest('button')) board.value?.menu()
-  else return
-  e.preventDefault()
-}
-const windowWidth = ref(innerWidth)
-const paneStyle = usePaneWidths(windowWidth)
-function adapt() {
-  if (innerWidth < 1160 && windowWidth.value >= 1160) library.value = false
-  if (innerWidth < 900 && windowWidth.value >= 900) inspector.value = false
-  windowWidth.value = innerWidth
-}
 onMounted(() => {
   checkRestoredPages()
   reconnect()
-  window.addEventListener('resize', adapt)
-  window.addEventListener('keydown', saveKey, true)
-  window.addEventListener('keydown', keydown)
 })
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', adapt)
-  window.removeEventListener('keydown', saveKey, true)
-  window.removeEventListener('keydown', keydown)
-})
+const paneStyle = usePaneWidths()
+useWorkspaceKeys({ board, pageTitle, showCanvas, showSettings, back })
 function closeSides() {
   library.value = false
   inspector.value = false
@@ -442,7 +361,8 @@ function togglePanel() {
             :has-target="!!chosen"
             @review="preflight('train', doc.target, 'review')"
           />
-          <span v-if="saved && !readonly" class="wide save-state">
+          <span v-if="draftInput && !readonly" class="wide save-state">正在编辑…</span>
+          <span v-else-if="saved && !readonly" class="wide save-state">
             <Check :size="13" />
             {{
               activePage.saving

@@ -1,4 +1,6 @@
 import { computed, shallowRef, watch } from 'vue'
+import { readDesign } from './design.ts'
+import { fontChoice, type FontId } from './fonts.ts'
 
 type Mode = 'light' | 'dark' | 'system'
 export const temporaryPreferences = shallowRef(false)
@@ -32,27 +34,16 @@ export function preference<T extends string | boolean | number>(
   return [value, set] as const
 }
 
+// Visual style and color scheme are independent local preferences.
+export const [design, setDesign] = preference('design', readDesign)
+export const classic = computed(() => design.value === 'classic')
 export const [appearance, setTheme] = preference<Mode>('theme', (raw) =>
   raw === 'dark' || raw === 'system' ? raw : 'light',
 )
 export const [navFolded, setNavFolded] = preference('nav-folded', (raw) => raw === 'true')
 export const [grid, setGrid] = preference('grid', (raw) => raw !== 'false')
 export const [minimap, setMinimap] = preference('minimap', (raw) => raw !== 'false')
-export const fonts = [
-  {
-    id: 'modern',
-    label: '现代 · Noto Sans SC',
-    family: '"Segoe UI Variable", "Noto Sans SC", "Source Han Sans SC"',
-  },
-  { id: 'classic', label: '经典 · 微软雅黑', family: '"Microsoft YaHei UI", "Microsoft YaHei"' },
-  { id: 'light', label: '简洁 · 等线', family: '"Segoe UI", DengXian, "PingFang SC"' },
-  { id: 'system', label: '系统默认', family: 'system-ui' },
-] as const
-type FontId = (typeof fonts)[number]['id']
-export const [font, setFont] = preference<FontId>(
-  'font',
-  (raw) => fonts.find((item) => item.id === raw)?.id ?? 'modern',
-)
+export const [font, setFont] = preference<FontId>('font', (raw) => fontChoice(raw).id)
 export const [folds, setFolds] = preference('inspector-folds', (raw) => raw ?? '')
 export function rememberDetails(key: string, show: boolean) {
   const keys = folds.value.split('\n').filter((item) => item && item !== key)
@@ -74,12 +65,16 @@ export const theme = computed(() =>
 )
 if (typeof document !== 'undefined') {
   watch(
+    design,
+    (id) => {
+      document.documentElement.dataset.design = id
+    },
+    { immediate: true, flush: 'sync' },
+  )
+  watch(
     font,
     (id) => {
-      document.documentElement.style.setProperty(
-        '--preferred-font',
-        fonts.find((item) => item.id === id)!.family,
-      )
+      document.documentElement.style.setProperty('--preferred-font', fontChoice(id).family)
     },
     { immediate: true, flush: 'sync' },
   )

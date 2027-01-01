@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Clock3, HardDrive } from '@lucide/vue'
+import { ChevronDown, Clock3, HardDrive } from '@lucide/vue'
 import { predict, type Forecast } from '../flow/forecast'
-import { bytes } from '../flow/preflight'
+import { bytes } from '../format'
 import { duration } from '../run/protocol'
 import { deviceSnapshot } from './deviceSnapshot'
 const props = defineProps<{ value: Forecast; cuda: boolean; deviceBytes?: number }>()
 const manual = ref<number>()
 const cost = computed(() => predict(props.value, manual.value))
 const disk = computed(() => props.value.space)
-const low = computed(() => disk.value.free_bytes != null && disk.value.total_bytes > disk.value.free_bytes)
+const low = computed(
+  () =>
+    disk.value.free_bytes != null &&
+    disk.value.total_bytes + (disk.value.reserve_gib ?? 0) * 2 ** 30 > disk.value.free_bytes,
+)
 const counts = computed(() => props.value.counts)
 const timing = computed(() => props.value.timing)
 const confidence = computed(() => {
@@ -37,7 +41,7 @@ const readable = (n: number) => (n < 1 ? '不到 1 秒' : duration(n))
 const hz = (v: number) => Number(v.toPrecision(4)).toString()
 </script>
 <template>
-  <details class="forecast">
+  <details class="forecast inset-panel">
     <summary>
       <span>
         <Clock3 :size="14" />
@@ -48,7 +52,10 @@ const hz = (v: number) => Number(v.toPrecision(4)).toString()
         <HardDrive :size="14" />
         输出约 {{ bytes(disk.total_bytes) }} · {{ counts.images }} 张样图
       </span>
-      <b>估算明细</b>
+      <b>
+        估算明细
+        <ChevronDown :size="15" class="disclosure-arrow" aria-hidden="true" />
+      </b>
     </summary>
     <div class="content">
       <div class="row">
@@ -85,7 +92,10 @@ const hz = (v: number) => Number(v.toPrecision(4)).toString()
       <small>时间估算 · {{ confidence }}。不含排队和下载，缓存、设备负载和不同版本都会影响速度。</small>
       <div class="line">
         <strong>
-          权重 {{ counts.weights }} 份 · 续训检查点 {{ counts.states }} 份 · 样图 {{ counts.images }} 张
+          权重 {{ counts.weights }} 份 · 续训检查点 {{ counts.states }} 份{{
+            disk.timed ? ' + 定时' : ''
+          }}
+          · 样图 {{ counts.images }} 张
         </strong>
         <div class="row">
           <span>权重 {{ bytes(disk.weights_bytes) }}</span>
@@ -96,6 +106,17 @@ const hz = (v: number) => Number(v.toPrecision(4)).toString()
             输出盘可用 {{ bytes(disk.free_bytes) }}
           </span>
         </div>
+        <small v-if="disk.keep">
+          保留最近 {{ disk.keep }} 个自动检查点，峰值估计包含先写后清理的空间。手动和停止时另存。
+        </small>
+        <small v-if="disk.timed">
+          定时保存次数取决于实际用时，每个检查点约 {{ bytes(disk.state_bytes ?? 0) }}。{{
+            disk.keep ? '按保留上限估计占用。' : '额外的定时保存未计入合计。'
+          }}
+        </small>
+        <small v-if="disk.reserve_gib" :class="{ problem: low }">
+          输出盘预留 {{ disk.reserve_gib }} GiB。接近预留值时，训练会尝试保存并停止。
+        </small>
         <small v-if="disk.shared_cache_max_bytes">
           跨任务缓存未命中时，缓存目录可能另写约 {{ bytes(disk.shared_cache_max_bytes) }}。
         </small>
@@ -123,13 +144,18 @@ const hz = (v: number) => Number(v.toPrecision(4)).toString()
       </div>
     </div>
   </details>
-  <p v-if="low" class="warning" role="alert">预计输出已超过目标盘可用空间，请检查保存频率或改选目录。</p>
+  <p v-if="low" class="warning" role="alert">
+    {{
+      disk.reserve_gib
+        ? '预计输出与预留空间之和超过目标盘可用空间，请检查预留值或改选目录。'
+        : '预计输出已超过目标盘可用空间，请检查保存频率或改选目录。'
+    }}
+  </p>
 </template>
 <style scoped>
 .forecast {
   font-size: 13px;
-  border: 1px solid var(--line);
-  margin: 6px 0 12px;
+  margin: 8px 0 12px;
   line-height: 1.6;
 }
 summary,
@@ -143,24 +169,24 @@ summary span {
 }
 summary {
   cursor: pointer;
-  padding: 8px 11px;
+  padding: 8px 12px;
   background: var(--panel);
+  border-radius: inherit;
+}
+details[open] summary {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
 summary span {
   gap: 6px;
 }
 summary b {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   margin-left: auto;
   color: var(--a);
   font-weight: 600;
-}
-summary b::after {
-  content: '⌄';
-  display: inline-block;
-  margin-left: 5px;
-}
-details[open] summary b::after {
-  transform: rotate(180deg);
 }
 .content {
   padding: 10px 12px;
