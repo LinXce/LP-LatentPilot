@@ -39,6 +39,9 @@ await withPage(async (page, server) => {
   assert.equal(await page.locator('.bar .connection i.lit').count(), 1)
   await page.screenshot({ path: 'local/menu-header.png' })
   const rail = page.locator('.nav-rail')
+  assert.equal(await page.title(), 'LP-LatentPilot · 训练工作流')
+  assert.equal(await rail.locator('.brand strong').innerText(), 'LP-LatentPilot')
+  await checkBounds('.nav-rail .brand')
   const width = async (el) => (await el.boundingBox()).width
   assert.equal(await page.locator('.topbar .settings-trigger,.window-commands').count(), 0)
   const keycaps = async (root) => root.locator('.keycap').allTextContents()
@@ -83,6 +86,10 @@ await withPage(async (page, server) => {
   await press('ArrowLeft')
   await selected('快捷键')
   await focused(tab('快捷键'))
+  assert.deepEqual(
+    await keycaps(page.locator('.shortcuts div').filter({ hasText: '打开工作流页签菜单' })),
+    ['Shift', 'F10'],
+  )
   assert.deepEqual(await keycaps(page.locator('.shortcuts div').filter({ hasText: '取消分组' })), [
     'Ctrl',
     'Shift',
@@ -151,15 +158,22 @@ await withPage(async (page, server) => {
   await press('Enter')
   await press('ArrowDown')
   await focused(name)
-  const original = await files.innerText()
+  const active = page.locator('.page-tab[aria-selected=true]')
+  const original = await active.innerText()
   await name.fill('撤销改名')
   await press('Escape')
   await focused(files)
-  assert.equal(await files.innerText(), original)
+  assert.equal(await active.innerText(), original)
   await files.click()
   await name.fill('自定义项目')
-  const download = page.waitForEvent('download')
   await press('Control+s')
+  const saveForm = page.locator('.entry-form')
+  assert.equal(await saveForm.getByLabel('名称', { exact: true }).inputValue(), '自定义项目')
+  await saveForm.getByRole('button', { name: '保存', exact: true }).click()
+  await saveForm.waitFor({ state: 'detached' })
+  const download = page.waitForEvent('download')
+  await files.click()
+  await page.locator('.export-workflow').click()
   const file = await download
   assert.equal(file.suggestedFilename(), '自定义项目.lpflow.json')
   const exported = JSON.parse(await readFile(await file.path(), 'utf8'))
@@ -169,7 +183,7 @@ await withPage(async (page, server) => {
   await name.fill('长工作流名'.repeat(7))
   await name.press('Enter')
   assert.equal(await page.locator('.file-menu').count(), 0)
-  await files.getByText('长工作流名'.repeat(7)).waitFor()
+  await active.getByText('长工作流名'.repeat(7)).waitFor()
   await files.click()
   const filter = page.getByLabel('筛选模板', { exact: true })
   const sectionNames = () => page.locator('.workflow-list .template-heading').allTextContents()
@@ -237,8 +251,8 @@ await withPage(async (page, server) => {
   await page.locator('.choose-target').waitFor()
   assert.equal(await page.locator('.file-menu').count(), 0)
   await files.click()
-  await tab('最近工作流').click()
-  await page.getByLabel('筛选最近工作流').fill('长工作流名')
+  await tab('最近草稿').click()
+  await page.getByLabel('筛选最近草稿').fill('长工作流名')
   await page.locator('.workflow-list time').waitFor()
   assert.deepEqual(await sectionNames(), [])
   await press('Escape')

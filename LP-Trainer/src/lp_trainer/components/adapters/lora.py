@@ -3,7 +3,7 @@
 from ...files import UserError
 from ...methods.init_options import INIT, check_basis, check_files, check_options
 from ..base import Field
-from .base import Adapter
+from .base import Adapter, DROPOUT_FIELDS
 from .weights import ProjectionExport, check_source
 
 
@@ -17,7 +17,7 @@ class LoRA(Adapter):
             "mod_alpha": Field(0., "调制层 Alpha，0 沿用主 Alpha 并按秩比的平方根调整", (), 0, 4096),
             "rank": Field(16, "目标投影的低秩维度", (), 1, 256),
             "alpha": Field(16.0, "LoRA 缩放分子，实际比例为 alpha / rank", (), 1e-6, 4096),
-            "dropout": Field(0.0, "训练时 LoRA 分支的输入丢弃率", (), 0, 0.95),
+            **DROPOUT_FIELDS,
         }
 
     initialization_paths = ("channel_mean", "channel_stats")

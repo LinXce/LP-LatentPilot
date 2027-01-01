@@ -22,7 +22,7 @@ static int report(const wchar_t *text, int code, BOOL help) {
         DWORD sent;
         if (size > 1) WriteFile(target, buf, (DWORD)size - 1, &sent, NULL);
     } else if (code || help) {
-        MessageBoxW(NULL, text, L"LP Training Suite", MB_OK | (code ? MB_ICONERROR : MB_ICONINFORMATION));
+        MessageBoxW(NULL, text, L"LP-LatentPilot", MB_OK | (code ? MB_ICONERROR : MB_ICONINFORMATION));
     }
     return code;
 }

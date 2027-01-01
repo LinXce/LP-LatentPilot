@@ -29,9 +29,16 @@ def fingerprint(obj) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def sha256(path: Path) -> str:
+def sha256(path: Path, *, on_read=None) -> str:
     with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        if on_read is None:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        chunk = memoryview(bytearray(2**20))
+        while size := f.readinto(chunk):
+            digest.update(chunk[:size])
+            on_read(size)
+        return digest.hexdigest()
 
 
 def read_json(path: Path) -> dict:

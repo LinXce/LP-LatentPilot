@@ -18,21 +18,36 @@ import {
 } from './editor'
 import { color, curve, fit, resizedView, clamp, width, height, pinAt, layout, socketY } from './visual'
 import { edgeKey } from './graph'
-import { branchIndex } from './branches'
+import { useCardDetails } from './useCardDetails'
+import { cardScale } from './dimensions'
+import { commitPositions } from './detailLayout'
 import type { Block, Pin, Point } from './types'
 
 export function useStage(resume = false) {
   const el = useTemplateRef<HTMLElement>('stage')
   const size = shallowRef({ w: 0, h: 0 })
-  const byId = computed(() => branchIndex(doc.value).byId)
+  // Hysteresis prevents jitter from a precision trackpad at the boundary.
+  const compact = computed<boolean>(
+    (previous) => view.value.zoom < (previous === undefined ? 0.46 : previous ? 0.48 : 0.44),
+  )
+  const { displayed, byId, toggleDetails, previewRows, resizeRows } = useCardDetails(compact, size)
   const staging = shallowRef<Map<string, Block>>(new Map())
+  function previewSize(id: string, size?: Pick<Block, 'card_width' | 'card_scale'>) {
+    const node = byId.value.get(id)
+    if (!node || !size || readonly.value) {
+      if (staging.value.has(id)) staging.value = new Map()
+      return
+    }
+    if (drag || pin.value) cancel()
+    staging.value = new Map([[id, { ...node, ...size }]])
+  }
   const moving = computed<Set<string>>((last) => {
     const map = staging.value
     if (last && map.size === last.size && [...last].every((k) => map.has(k))) return last
     return new Set(map.keys())
   })
   const items = computed(() =>
-    staging.value.size ? doc.value.nodes.map((n) => staging.value.get(n.id) ?? n) : doc.value.nodes,
+    staging.value.size ? displayed.value.map((n) => staging.value.get(n.id) ?? n) : displayed.value,
   )
   const pin = shallowRef<Pin>(),
     pointer = shallowRef<Point>()
@@ -50,10 +65,6 @@ export function useStage(resume = false) {
       settle = window.setTimeout(() => (zooming.value = false), 120)
     },
     { flush: 'sync' },
-  )
-  // Hysteresis prevents jitter from a precision trackpad at the boundary.
-  const compact = computed<boolean>(
-    (previous) => view.value.zoom < (previous === undefined ? 0.46 : previous ? 0.48 : 0.44),
   )
   watch(compact, (small) => {
     if (
@@ -105,6 +116,12 @@ export function useStage(resume = false) {
       ]
     }),
   )
+  function previewPin(p: Point, base: Block, next: Block) {
+    return {
+      x: next.x + (p.x === base.x ? 0 : width(next)),
+      y: next.y + (p.y - base.y) * (cardScale(next) / cardScale(base)),
+    }
+  }
   const paths = computed(() => {
     const moving = staging.value
     if (!moving.size) return fixedPaths.value
@@ -112,8 +129,8 @@ export function useStage(resume = false) {
       const from = moving.get(e.source),
         to = moving.get(e.target)
       if (!from && !to) return e
-      const a = from ? { x: e.a.x + from.x - e.u.x, y: e.a.y + from.y - e.u.y } : e.a
-      const b = to ? { x: e.b.x + to.x - e.v.x, y: e.b.y + to.y - e.v.y } : e.b
+      const a = from ? previewPin(e.a, e.u, from) : e.a
+      const b = to ? previewPin(e.b, e.v, to) : e.b
       return { ...e, a, b, d: curve(a, b) }
     })
   })
@@ -151,7 +168,7 @@ export function useStage(resume = false) {
   }
   function fitAll() {
     if (el.value) size.value = { w: el.value.clientWidth, h: el.value.clientHeight }
-    view.value = fit(doc.value.nodes, size.value.w, size.value.h)
+    view.value = fit(displayed.value, size.value.w, size.value.h)
   }
   function arrange() {
     edit({ nodes: layout(doc.value) })
@@ -161,7 +178,7 @@ export function useStage(resume = false) {
     const target = e.target as Element
     // Native picker options and their padding bubble wheel events through the stage.
     if (target.closest('.port-menu, :is(select:open)')) return
-    if (target.matches('input:focus,select:focus')) {
+    if (target.matches('input:focus,select:focus') && !e.ctrlKey) {
       e.preventDefault()
       return
     }
@@ -261,6 +278,9 @@ export function useStage(resume = false) {
     } else if (n) {
       pin.value = undefined
       if (!selected.value.includes(n) || multi) select(n, multi)
+      // Keep a multi-selection draggable. The inspector follows the pressed
+      // card even when another member (such as the save node) was added last.
+      else if (selected.value.at(-1) !== n) selected.value = [...selected.value.filter((id) => id !== n), n]
       if (!readonly.value && selected.value.includes(n)) type = 'nodes'
     } else {
       pin.value = undefined
@@ -327,7 +347,7 @@ export function useStage(resume = false) {
         const original = byId.value.get(placed.id)!
         copy()
         paste({ x: placed.x - original.x, y: placed.y - original.y })
-      } else edit({ nodes: items.value })
+      } else edit({ nodes: commitPositions(doc.value.nodes, staging.value) })
       staging.value = new Map()
     }
     if (d.type === 'wire' && pin.value && d.moved) {
@@ -392,15 +412,15 @@ export function useStage(resume = false) {
     size.value = { w, h }
     const prior = viewport.value
     viewport.value = size.value
-    if (!prev.w && resume) view.value = resizedView(doc.value.nodes, view.value, prior, size.value)
+    if (!prev.w && resume) view.value = resizedView(displayed.value, view.value, prior, size.value)
     else if (!prev.w) {
       if (!doc.value.view) fitAll()
       else view.value = restoredView(doc.value, viewport.value)
-    } else view.value = resizedView(doc.value.nodes, view.value, prev, size.value)
+    } else view.value = resizedView(displayed.value, view.value, prev, size.value)
   }
   const observer = new ResizeObserver(() => {
     const old = size.value
-    const ideal = fit(doc.value.nodes, old.w, old.h)
+    const ideal = fit(displayed.value, old.w, old.h)
     const auto =
       old.w > 0 &&
       Math.abs(ideal.zoom - view.value.zoom) < 0.018 &&
@@ -445,6 +465,10 @@ export function useStage(resume = false) {
     }
   })
   return {
+    previewSize,
+    previewRows,
+    resizeRows,
+    toggleDetails,
     items,
     moving,
     tool,

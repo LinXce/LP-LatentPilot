@@ -73,7 +73,13 @@ extern "C" __global__ void __launch_bounds__(128) lp_int8_gemm(
         asm volatile("cp.async.commit_group;");
     }
     int ld = swizzle(lane & 15, lane >> 4) * 16;
+    // On SM 120, unroll two rotations of the three-stage pipeline. K may
+    // still be any multiple of 64. NVRTC emits the residual iterations.
+#if __CUDA_ARCH__ == 1200
+    #pragma unroll 6
+#else
     #pragma unroll 1
+#endif
     for (int k = 0; k < k4 / 4; ++k) {
         asm volatile("cp.async.wait_group 1;");
         __syncthreads();

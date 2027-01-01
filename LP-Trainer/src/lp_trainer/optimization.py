@@ -62,21 +62,39 @@ class Average:
         self.enabled = args["ema_window"] > 0
         self.rate = 1. / max(1., args["ema_window"] * target)
         self.device = device if args["ema_device"] == "device" else torch.device("cpu")
-        self.shadow = {}
+        self._shadow = {}
         self.fast = accelerated and device.type == "cuda"
         self.source = device
         self.transfer = None
 
+    @property
+    def shadow(self):
+        # Sampling, save and restore must observe the latest complete step.
+        if self.transfer is not None and self.transfer.pending is not None:
+            self.finish()
+        return self._shadow
+
+    @shadow.setter
+    def shadow(self, value):
+        self.finish()
+        self._shadow = value
+
     @torch.no_grad()
-    def update(self, params):
+    def finish(self, *, during_forward=False):
+        if self.transfer is not None:
+            self.transfer.finish(during_forward=during_forward)
+
+    @torch.no_grad()
+    def update(self, params, *, defer=False):
         if not self.enabled:
             return
-        if not self.shadow:
+        shadow = self.shadow
+        if not shadow:
             self.shadow = {key: p.detach().to(self.device, copy=True) for key, p in params.items()}
             return
         if self.fast:
             if self.device.type == "cuda" and hasattr(torch, "_foreach_lerp_"):
-                torch._foreach_lerp_([self.shadow[k] for k in params], list(params.values()), self.rate)
+                torch._foreach_lerp_([shadow[k] for k in params], list(params.values()), self.rate)
                 return
             if self.device.type == "cpu":
                 from .kernels.ema import build
@@ -84,15 +102,18 @@ class Average:
                 if self.transfer is None:
                     self.transfer = build(params, self.source)
                 if self.transfer is not None:
-                    self.transfer.update(params, self.shadow, self.rate)
+                    if defer:
+                        self.transfer.defer(params, shadow, self.rate)
+                    else:
+                        self.transfer.update(params, shadow, self.rate)
                     return
             self.fast = False
         for key, p in params.items():
-            self.shadow[key].lerp_(p.detach().to(self.device), self.rate)
+            shadow[key].lerp_(p.detach().to(self.device), self.rate)
 
     @contextmanager
     def for_sampling(self, params, active):
-        if not active or not self.shadow:
+        if not active or not (shadow := self.shadow):
             yield
             return
         originals = {}
@@ -100,7 +121,7 @@ class Average:
             with torch.no_grad():
                 for key, param in params.items():
                     originals[key] = param.detach().to("cpu", copy=True)
-                    param.copy_(self.shadow[key])
+                    param.copy_(shadow[key])
             yield
         finally:
             with torch.no_grad():

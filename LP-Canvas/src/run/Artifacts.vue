@@ -5,7 +5,7 @@ import { notify, online } from '../client'
 import { creating, derive } from './history'
 import { bytes } from '../flow/preflight'
 import { data, error, loading, loadAssets, fileUrl } from './assets'
-import { target } from './state'
+import { target, tab } from './state'
 import { finished } from './protocol'
 import { fullWeightPath, resultFiles } from './resultInfo'
 const latest = computed(() => resultFiles(data.value, target.value?.plan.total_steps ?? 0))
@@ -29,15 +29,23 @@ async function copy(path: string, label: string) {
 <template>
   <div class="artifacts scroll" v-if="target">
     <div class="flex-row directory">
-      <span>{{ target.directory || '等待分配输出目录' }}</span>
+      <span>
+        {{ target.directory || (finished(target.status) ? '未分配输出目录' : '等待分配输出目录') }}
+      </span>
       <button v-if="target.directory" title="复制输出目录" @click="copy(target.directory, '输出目录')">
         复制路径
       </button>
       <button :disabled="loading" title="刷新产物" @click="loadAssets"><RefreshCw :size="14" /></button>
     </div>
+    <div class="task-documents">
+      <button @click="tab = '快照'" title="查看提交时的工作流和生效参数">工作流与参数</button>
+      <span v-for="name in data?.documents" :key="name">{{ name }}</span>
+    </div>
     <p v-if="error" class="error">{{ error }}</p>
     <p v-else-if="loading && !data" role="status">正在读取产物…</p>
-    <p v-else-if="target.status === 'canceled'">任务在排队时已取消，没有生成文件。</p>
+    <p v-else-if="target.status === 'canceled'">
+      任务在排队时已取消，未生成训练文件。可点「工作流与参数」导出提交时的内容。
+    </p>
     <template v-else-if="finished(target.status) && data">
       <div v-if="resume" class="recent-result recovery">
         <History :size="17" />
@@ -73,7 +81,10 @@ async function copy(path: string, label: string) {
         </div>
       </div>
       <p v-if="!weight && !resume && !loading && !data.checkpoints.length && !data.exports.length">
-        本次没有已校验的权重或保存点。可在日志中核对停止位置和保存过程。
+        <template v-if="target.status === 'stopped' && !target.progress && !data.documents?.length">
+          任务在首次更新前停止，输出目录可能为空。可点「工作流与参数」导出提交时的内容。
+        </template>
+        <template v-else>本次没有已校验的权重或保存点。可在日志中核对停止位置和保存过程。</template>
       </p>
     </template>
     <p v-if="!finished(target.status)">训练结束或正常停止后核验保存点与权重，采样图可在运行中查看。</p>
@@ -128,6 +139,22 @@ async function copy(path: string, label: string) {
 .artifacts {
   font-size: 13px;
   color: var(--muted);
+}
+.task-documents {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 12px;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.task-documents button {
+  color: var(--a);
+  padding: 3px 0;
+}
+.task-documents span {
+  font-family: var(--mono);
+  user-select: all;
 }
 .directory {
   min-width: 0;

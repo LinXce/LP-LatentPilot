@@ -75,6 +75,7 @@
 }
 .block {
   position: absolute;
+  transform-origin: 0 0;
   top: 0;
   left: 0;
   border: 1px solid var(--border);
@@ -89,6 +90,12 @@
 }
 .block:active {
   cursor: grabbing;
+}
+.block:has(.resize-grip.active) {
+  z-index: 3;
+}
+.linking .block .resize-grip {
+  pointer-events: none;
 }
 .block.chosen {
   outline: 2px solid var(--a);
@@ -277,7 +284,7 @@
 }
 .train-meta {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.23fr) minmax(0, 1fr);
   position: absolute;
   left: 13px;
   right: 13px;
@@ -312,12 +319,34 @@
   font-size: 13px;
   text-align: center;
 }
-.block.folded:is(.model, .train, .dataset, .subset, .runtime, .new_lora, .statistics) .pin.in,
+.block.folded:is(
+    .model,
+    .train,
+    .dataset,
+    .subset,
+    .runtime,
+    .new_lora,
+    .statistics,
+    .precision,
+    .optimizer
+  )
+  .pin.in,
 .block.train.folded .pin.out {
   pointer-events: none;
   height: 5px;
 }
-.block.folded:is(.model, .train, .dataset, .subset, .runtime, .new_lora, .statistics) .pin.in::before,
+.block.folded:is(
+    .model,
+    .train,
+    .dataset,
+    .subset,
+    .runtime,
+    .new_lora,
+    .statistics,
+    .precision,
+    .optimizer
+  )
+  .pin.in::before,
 .block.train.folded .pin.out::before {
   width: 7px;
   height: 5px;
@@ -347,8 +376,107 @@
 
 .block .card-detail {
   position: absolute;
-  inset: 0;
+  inset: 0 0 auto;
+  height: var(--card-height);
   pointer-events: none;
+}
+.block .has-details .properties {
+  bottom: 33px;
+  gap: 4px;
+}
+.block .has-details .properties .prop {
+  height: 28px;
+  padding-block: 1px;
+}
+.block .details-toggle {
+  position: absolute;
+  bottom: 4px;
+  left: 13px;
+  right: 13px;
+  height: 26px;
+  gap: 5px;
+  padding: 0 5px;
+  font-size: 12px;
+  font-weight: 600;
+  justify-content: flex-start;
+  color: var(--a);
+  white-space: nowrap;
+}
+.block .details-toggle:is([aria-expanded='true'], :hover, :focus-visible) {
+  background: var(--raised);
+}
+.details-toggle .extra-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.details-toggle small {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--a);
+}
+.block.train .has-details .train-meta {
+  bottom: 74px;
+}
+.block.train .has-details .target {
+  bottom: 36px;
+  height: 26px;
+  padding-inline: 8px;
+}
+.block .inline-extras {
+  display: grid;
+  position: absolute;
+  top: calc(var(--card-height) + 4px);
+  height: calc(var(--detail-height) - 12px);
+  grid-auto-rows: 32px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  overflow-anchor: none;
+  left: 13px;
+  right: 13px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.block .inline-extras.scrollable {
+  right: 3px;
+  padding-right: 3px;
+  scrollbar-gutter: stable;
+  scroll-snap-type: y proximity;
+}
+.inline-extras.scrollable > .card-setting {
+  scroll-snap-align: start;
+}
+.inline-extras::-webkit-scrollbar {
+  width: 7px;
+}
+.inline-extras::-webkit-scrollbar-track {
+  background: var(--raised);
+}
+.inline-extras::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--a) 58%, var(--surface));
+  min-height: 25px;
+}
+.inline-extras::-webkit-scrollbar-thumb:hover {
+  background: var(--a);
+}
+@supports not selector(::-webkit-scrollbar) {
+  .inline-extras {
+    scrollbar-width: thin;
+    scrollbar-color: var(--a) var(--raised);
+  }
+}
+.animate-cards .inline-extras {
+  animation: reveal-settings 150ms var(--ease);
+}
+@keyframes reveal-settings {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 .card-detail > * {
   pointer-events: auto;

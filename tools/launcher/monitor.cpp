@@ -64,10 +64,10 @@ void open(HWND window, bool dark, const wchar_t* problem) {
     last.name = L"正在读取任务";
     BOOL enabled = dark;
     DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &enabled, sizeof(enabled));
-    SetWindowTextW(window, L"轻量监视 · LP Training Suite");
+    SetWindowTextW(window, L"轻量监视 · LP-LatentPilot");
     back = command(window, ReturnButton, L"返回画布");
     refresh = command(window, RefreshButton, L"刷新");
-    minimize = command(window, MinButton, L"最小化到托盘");
+    minimize = command(window, MinButton, L"最小化到任务栏");
     maximize = command(window, MaxButton, L"最大化");
     exitButton = command(window, CloseButton, L"关闭窗口");
     layout(window);
@@ -182,9 +182,9 @@ void update(HWND window, Sample sample) {
     replaced = sample.replaced;
     if (!offline) last = std::move(sample);
     else if (!last.received) last.name = L"等待本机服务";
-    wstring title = L"轻量监视 · LP Training Suite";
+    wstring title = L"轻量监视 · LP-LatentPilot";
     if (offline) title = L"连接中断 · " + title;
-    else if (!last.step.empty()) title = last.percentText + L" · " + last.name + L" · 轻量监视";
+    else if (!last.step.empty()) title = last.percentText + L" · " + last.name + L" · " + title;
     // Do not publish a newer progress title while the old sample is still painted.
     if (!IsIconic(window)) RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
     SetWindowTextW(window, title.c_str());

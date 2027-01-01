@@ -2,7 +2,8 @@
 import ParamSelect from './ParamSelect.vue'
 import { computed, useId } from 'vue'
 import { ChevronRight, Folder, Cable } from '@lucide/vue'
-import SizeMode from './SizeMode.vue'
+import ParameterMode from './ParameterMode.vue'
+import { isDuration } from '../flow/duration'
 import VramPicker from './VramPicker.vue'
 import { budgetKey, vramContext } from '../flow/vramPresets'
 import { isSize, mpKey } from '../flow/size'
@@ -10,7 +11,7 @@ import { commitField, fieldKeydown, setField, catalogFor } from '../flow/fields'
 import { unavailability } from '../flow/parameterRows'
 import { current, doc, readonly, select } from '../flow/editor'
 import { specs, snapshot } from '../client'
-import { display, label, megapixels } from '../flow/labels'
+import { display, label, inlineLabel, megapixels } from '../flow/labels'
 import { acceptsDirectory } from '../flow/resources'
 import type { Block, Field, Value } from '../flow/types'
 
@@ -44,7 +45,7 @@ const blocked = computed(() =>
   props.name === 'runtime.compute_mode' ? unavailability(props.node, catalogFor(props.node)) : undefined,
 )
 const tooltip = computed(() => {
-  const field = props.hint || props.field.detail
+  const field = caption.value + ' · ' + (props.hint || props.field.detail)
   if (!source.value) return field
   const n = props.node
   return '修改来源「' + (n.label || specs.value[n.kind]?.title || n.kind) + '」的参数。' + field
@@ -96,9 +97,18 @@ function toggle() {
       <i class="toggle" :class="{ on: value }" />
     </button>
     <div v-else class="prop inline-setting">
-      <SizeMode v-if="isSize(name)" :node="node" compact />
+      <ParameterMode
+        v-if="isSize(name) || isDuration(name)"
+        :node="node"
+        :duration="isDuration(name)"
+        compact
+      />
       <VramPicker v-if="showTier" :node="node" compact @focus="focus" />
-      <label v-else :for="field.choices.length ? undefined : id" :class="{ 'size-hint': isSize(name) }">
+      <label
+        v-else-if="!isDuration(name)"
+        :for="field.choices.length ? undefined : id"
+        :class="{ 'size-hint': isSize(name) }"
+      >
         <Cable v-if="source && host.kind !== 'train'" :size="12" aria-hidden="true" />
         {{
           isSize(name)
@@ -107,7 +117,7 @@ function toggle() {
                 ? '旧服务'
                 : '上限'
               : '≈' + megapixels(Number(value))
-            : caption
+            : inlineLabel(name)
         }}
       </label>
       <ParamSelect
@@ -137,7 +147,7 @@ function toggle() {
         :class="{ 'size-input': isSize(name) }"
         :placeholder="placeholder"
         step="any"
-        :min="field.minimum ?? undefined"
+        :min="isDuration(name) ? 1 : (field.minimum ?? undefined)"
         :max="field.maximum ?? undefined"
         :title="String(value ?? '')"
         :value="value"

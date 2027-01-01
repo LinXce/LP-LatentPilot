@@ -3,7 +3,10 @@ import { computed, shallowRef, watch } from 'vue'
 type Mode = 'light' | 'dark' | 'system'
 export const temporaryPreferences = shallowRef(false)
 
-export function preference<T extends string | boolean>(name: string, decode: (raw: string | null) => T) {
+export function preference<T extends string | boolean | number>(
+  name: string,
+  decode: (raw: string | null) => T,
+) {
   const key = 'lp.canvas.' + name
   let raw: string | null = null
   try {

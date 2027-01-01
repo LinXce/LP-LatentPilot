@@ -10,7 +10,7 @@ await withPage(async (page) => {
       }))
       const hits = new Set()
       for (const el of stage.querySelectorAll(
-        '.block.new_lora,.block.statistics,.block.plan_preview,.block.comparison',
+        '.block.output,.block.new_lora,.block.statistics,.block.plan_preview,.block.comparison',
       )) {
         const props = el.querySelector('.properties')?.getBoundingClientRect()
         if (!props) continue
@@ -60,7 +60,7 @@ await withPage(async (page) => {
   ]) {
     await page.locator('.flowname').click()
     await page.locator('.file-menu').getByRole('button', { name, exact: true }).click()
-    await page.locator('.flowname').getByText(name, { exact: true }).waitFor()
+    await page.locator('.page-tab[aria-selected=true]').getByText(name, { exact: true }).waitFor()
     if (['anima', 'krea2', 'muon', 'sft'].includes(tag)) {
       const select = page.locator('.block.runtime .vram-select')
       for (const id of ['g24', 'g16', 'g8', 'g4']) {

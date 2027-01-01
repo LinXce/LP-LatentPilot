@@ -1,5 +1,5 @@
 .inspector {
-  width: clamp(282px, 21.5vw, 360px);
+  width: var(--inspector-width);
   border-left: 1px solid var(--line);
 }
 .inspector-empty {

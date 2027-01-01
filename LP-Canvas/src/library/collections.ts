@@ -3,6 +3,7 @@ import { label } from '../flow/labels.ts'
 import { modelKey, offline } from '../flow/graph.ts'
 import type { Params } from '../flow/types.ts'
 import type { PresetKind } from './bindings.ts'
+import { datasetResource, newDataset } from './subsets.ts'
 import type { Item } from './state.ts'
 
 export type Entry = { name: string; params: Params }
@@ -115,10 +116,12 @@ export function changeOrder(kind: PresetKind, group: Collection, current: number
     while (used.has(titleFor(kind, i))) i++
     const params: Params =
       op === 'copy'
-        ? { ...item.params }
+        ? kind === 'dataset'
+          ? datasetResource(item.params)
+          : { ...item.params }
         : kind === 'model'
           ? { [modelKey]: item.params[modelKey] ?? 'moss_image_base' }
-          : {}
+          : newDataset()
     if (kind === 'dataset') delete params['data.directory']
     active = { name: titleFor(kind, i), params }
     entries.push(active)

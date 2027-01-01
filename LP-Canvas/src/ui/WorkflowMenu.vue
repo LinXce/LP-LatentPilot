@@ -1,17 +1,31 @@
 <script setup lang="ts">
 import KeyHint from './KeyHint.vue'
 import { showLibrary } from '../library/state'
-import { LibraryBig } from '@lucide/vue'
 import { motion } from '../theme'
 import { ref, watch } from 'vue'
-import { ChevronDown, Download, FileInput, FilePlus2, FolderOpen, Redo2, Undo2 } from '@lucide/vue'
-import { notify, online, snapshot } from '../client'
-import { canRedo, canUndo, doc, edit, replace, save, undo } from '../flow/editor'
-import { blank, readWorkflow } from '../flow/graph'
+import {
+  ChevronDown,
+  LibraryBig,
+  ListChecks,
+  Workflow,
+  Save,
+  CopyPlus,
+  Download,
+  FileInput,
+  FilePlus2,
+  FolderOpen,
+  Redo2,
+  Undo2,
+  FileUp,
+} from '@lucide/vue'
+import { notify, online, snapshot, toast } from '../client'
+import { activePage, canRedo, canUndo, doc, edit, openPage, exportWorkflow, undo } from '../flow/editor'
+import { saveWorkflow } from '../library/workflowSave'
+import { blank } from '../flow/graph'
+import { readWorkflowFile } from '../flow/documents'
 import { importDialog } from '../flow/preflight'
 import WorkflowPicker from './WorkflowPicker.vue'
-import { ListChecks } from '@lucide/vue'
-import { prepareOpen } from './setup'
+import { prepareOpen, startOpen } from './setup'
 import { dismissOutside } from './menuDismiss'
 
 const root = ref<HTMLElement>()
@@ -39,6 +53,7 @@ function outside() {
 }
 watch(active, (open, _, cleanup) => {
   if (!open) return
+  toast.value = ''
   cleanup(dismissOutside(root, outside))
 })
 async function loadFile(e: Event) {
@@ -46,8 +61,10 @@ async function loadFile(e: Event) {
   try {
     const file = input.files?.[0]
     if (!file) return
-    if (file.size > 2 * 1024 * 1024) throw Error('工作流超过 2 MiB')
-    replace(readWorkflow(await file.text()))
+    const before = doc.value
+    const next = await readWorkflowFile(file)
+    if (before !== doc.value) throw Error('当前画布已更改，请重新选择工作流文件')
+    openPage(next)
   } catch (err) {
     notify(err)
   } finally {
@@ -59,11 +76,16 @@ function keydown(e: KeyboardEvent) {
   if (e.ctrlKey || e.metaKey) {
     if (e.key === ',') return
     e.stopPropagation()
-    if (e.key.toLowerCase() === 's') {
+    if (e.key.toLowerCase() === 'o' && !e.shiftKey && !e.altKey) {
       e.preventDefault()
       if (e.target === nameField.value) rename()
-      save()
       close()
+      startOpen.value = 'local'
+    } else if (e.key.toLowerCase() === 's') {
+      e.preventDefault()
+      if (e.target === nameField.value) rename()
+      close()
+      if (!e.repeat && !e.altKey) void saveWorkflow(e.shiftKey)
     }
     return
   }
@@ -92,13 +114,15 @@ function keydown(e: KeyboardEvent) {
     <button
       ref="trigger"
       class="flowname"
+      aria-label="工作流"
       :title="doc.name + ' · 工作流菜单'"
       :aria-expanded="active"
       :aria-controls="active ? 'file-menu' : undefined"
       @click="active = !active"
     >
-      <span>{{ doc.name }}</span>
-      <ChevronDown :size="15" />
+      <Workflow class="menu-icon" :size="17" />
+      <span>工作流</span>
+      <ChevronDown class="menu-arrow" :size="15" />
     </button>
     <Transition name="dismiss" :css="motion">
       <div v-if="active" id="file-menu" class="file-menu" role="group" aria-label="工作流菜单">
@@ -111,13 +135,23 @@ function keydown(e: KeyboardEvent) {
             <ListChecks />
             训练准备
           </button>
-          <button @click="replace(blank())">
+          <button @click="openPage(blank())">
             <FilePlus2 />
             空白工作流
           </button>
-          <button @click="picker?.click()">
+          <button
+            aria-label="打开工作流"
+            aria-haspopup="dialog"
+            aria-keyshortcuts="Control+o Meta+o"
+            @click="startOpen = 'local'"
+          >
             <FolderOpen />
             打开工作流
+            <KeyHint keys="Ctrl + O" />
+          </button>
+          <button title="从 .lpflow.json 或 .json 文件导入画布" @click="picker?.click()">
+            <FileUp />
+            导入工作流
           </button>
           <button
             :disabled="!online || !snapshot.capabilities.features.includes('native')"
@@ -130,10 +164,36 @@ function keydown(e: KeyboardEvent) {
             <LibraryBig />
             工作流管理
           </button>
-          <button class="save" aria-label="另存工作流" @click="save()">
-            <Download />
-            另存工作流
+          <button
+            class="save"
+            aria-label="保存工作流"
+            aria-keyshortcuts="Control+s Meta+s"
+            @click="saveWorkflow()"
+            :disabled="activePage.saving"
+          >
+            <Save />
+            保存
             <KeyHint keys="Ctrl + S" />
+          </button>
+          <button
+            class="save-as"
+            aria-label="另存为工作流"
+            aria-keyshortcuts="Control+Shift+s Meta+Shift+s"
+            @click="saveWorkflow(true)"
+            :disabled="activePage.saving"
+          >
+            <CopyPlus />
+            另存为
+            <KeyHint keys="Ctrl + Shift + S" />
+          </button>
+          <button
+            class="export-workflow"
+            aria-label="导出工作流"
+            title="下载 .lpflow.json 工作流文件"
+            @click="exportWorkflow()"
+          >
+            <Download />
+            导出工作流
           </button>
           <button class="small-action" :disabled="!canUndo" @click="undo()">
             <Undo2 />
@@ -153,6 +213,8 @@ function keydown(e: KeyboardEvent) {
 <style scoped>
 .file {
   position: relative;
+  z-index: 1;
+  flex-shrink: 0;
   min-width: 0;
 }
 .flowname {
@@ -172,16 +234,19 @@ function keydown(e: KeyboardEvent) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.flowname svg {
+.flowname .menu-arrow {
   color: var(--muted);
+}
+.flowname .menu-icon {
+  display: none;
 }
 .file-menu {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
-  width: 506px;
+  width: min(590px, calc(100vw - 84px));
   display: grid;
-  grid-template-columns: 199px minmax(0, 1fr);
+  grid-template-columns: 215px minmax(0, 1fr);
   max-height: calc(100dvh - 74px);
   overflow: auto;
   overscroll-behavior: contain;
@@ -220,6 +285,9 @@ function keydown(e: KeyboardEvent) {
 }
 .file-actions .key-hint {
   margin-left: auto;
+}
+.file-actions .save-as {
+  gap: 6px;
 }
 .file-actions .narrow-prepare {
   display: none;
@@ -276,6 +344,22 @@ function keydown(e: KeyboardEvent) {
     width: 100%;
   }
   .file-actions .key-hint {
+    display: none;
+  }
+}
+@media (max-width: 460px) {
+  .desktop .file {
+    min-width: 32px;
+  }
+  .desktop .flowname {
+    width: 32px;
+    height: 34px;
+  }
+  .desktop .flowname .menu-icon {
+    display: block;
+  }
+  .desktop .flowname span,
+  .desktop .flowname .menu-arrow {
     display: none;
   }
 }

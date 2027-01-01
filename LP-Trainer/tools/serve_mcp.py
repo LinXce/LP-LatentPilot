@@ -58,10 +58,11 @@ def invoke(home, action, request, *, digest=None):
 def main():
     sys.path.insert(0, str(TRAINER / "src"))
     from lp_service.agent.stdio import create_server
+    from lp_service.paths import default_home
 
     parser = argparse.ArgumentParser(description="LP Agent MCP · stdio")
     parser.add_argument("mode", nargs="?", choices=["mcp"], help=argparse.SUPPRESS)
-    parser.add_argument("--home", type=Path, default=Path.home() / ".lp-trainer")
+    parser.add_argument("--home", type=Path, default=default_home())
     parser.add_argument("--allow-write", action="store_true")
     args = parser.parse_args()
     if not PYTHON.is_file():

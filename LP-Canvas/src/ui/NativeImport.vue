@@ -5,9 +5,10 @@ import Modal from './Modal.vue'
 import PathPicker from './PathPicker.vue'
 import { api } from '../client'
 import { mpKey, mpUpgrade } from '../flow/size'
-import { replace } from '../flow/editor'
+import { openPage } from '../flow/editor'
 import { layout } from '../flow/visual'
 import { readWorkflow } from '../flow/graph'
+import { opened } from '../library/state'
 import { importDialog } from '../flow/preflight'
 const text = ref(''),
   base = ref(''),
@@ -35,7 +36,8 @@ async function apply() {
     const data = await api('/workflows/import', { native: text.value, base: base.value })
     if (importDialog.value) {
       const flow = readWorkflow(JSON.stringify(data))
-      replace({ ...flow, nodes: layout(flow) })
+      openPage({ ...flow, nodes: layout(flow) })
+      opened.value = undefined
       importDialog.value = false
     }
   } catch (e) {

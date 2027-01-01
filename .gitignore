@@ -1,5 +1,5 @@
 # Local workspace, generated files and dependency trees
-/LP-Training-Suite.exe
+/LP-LatentPilot.exe
 local/
 _backups/
 .venv/
@@ -55,6 +55,16 @@ Thumbs.db
 /AGENTS.md
 
 # Keep run data out of version control. Source packages can have a models subpackage.
+/user/
+/workflows/
+*.lpflow.json
+/drafts/
+/LP-Canvas/user/
+/LP-Canvas/workflows/
+/LP-Canvas/drafts/
+/LP-Trainer/user/
+/LP-Trainer/workflows/
+/LP-Trainer/drafts/
 /models/
 /datasets/
 /data/

@@ -13,7 +13,7 @@ from sdk import prepare
 
 SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[1]
-NAME = "LP-Training-Suite.exe"
+NAME = "LP-LatentPilot.exe"
 
 
 def toolchain():
@@ -66,9 +66,9 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "FileDescription", "LP Training Suite Desktop"
+      VALUE "FileDescription", "LP-LatentPilot Desktop"
       VALUE "FileVersion", "{version}"
-      VALUE "ProductName", "LP Training Suite"
+      VALUE "ProductName", "LP-LatentPilot"
       VALUE "ProductVersion", "{version}"
       VALUE "OriginalFilename", "{NAME}"
     END

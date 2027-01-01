@@ -79,6 +79,7 @@ export interface Report {
   issues: string[]
   warnings: string[]
   artifacts_checked: boolean
+  documents?: string[]
   checkpoints: Artifact[]
   samples: Artifact[]
   exports: Artifact[]

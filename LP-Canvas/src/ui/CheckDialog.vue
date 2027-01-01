@@ -16,6 +16,7 @@ import {
   CloudDownload,
 } from '@lucide/vue'
 import BatchReport from './BatchReport.vue'
+import CheckProgress from './CheckProgress.vue'
 import Modal from './Modal.vue'
 import { check as info, dismiss, bytes, checkedFlow } from '../flow/preflight'
 import { download } from '../flow/editor'
@@ -99,7 +100,12 @@ const fields = computed(() => {
   const query = filter.value.toLowerCase()
   const term = dataSearchTerm(query)
   return Object.entries(info.value?.sources || {})
-    .filter(([k]) => k.includes('.') && k.split('.').length === 2)
+    .filter(
+      ([k]) =>
+        k.includes('.') &&
+        k.split('.').length === 2 &&
+        k !== (Number(cfg.training?.max_epochs) > 0 ? 'training.max_steps' : 'training.max_epochs'),
+    )
     .map(([k, src]) => {
       const [group, sub] = k.split('.')
       const value = cfg[group]?.[sub]
@@ -175,12 +181,7 @@ function saveNative() {
       </span>
     </template>
     <template v-if="info.state === 'checking'">
-      <p>只读扫描图像、文本标签和模型。首次校验需要读取完整权重文件。</p>
-      <progress v-if="info.progress" :value="info.progress.bytes" :max="info.progress.total"></progress>
-      <progress v-else />
-      <p v-if="info.progress">
-        {{ info.progress.file }} · {{ bytes(info.progress.bytes) }} / {{ bytes(info.progress.total) }}
-      </p>
+      <CheckProgress :progress="info.progress" />
     </template>
     <template v-else-if="info.error">
       <p class="error">{{ info.error.message }}</p>
@@ -254,11 +255,11 @@ function saveNative() {
             <strong>{{ info.plan.steps_per_epoch }} 步</strong>
           </span>
           <span>
-            目标轮次
+            {{ Number(info.effective?.training?.max_epochs) > 0 ? '目标轮次' : '预计轮次' }}
             <strong>{{ info.plan.total_epochs }}</strong>
           </span>
           <span>
-            总更新
+            {{ Number(info.effective?.training?.max_epochs) > 0 ? '折算步数' : '目标步数' }}
             <strong>{{ info.plan.total_steps }} 步</strong>
           </span>
         </div>
@@ -436,7 +437,7 @@ function saveNative() {
       </div>
       <div v-else-if="tab === '生效参数'">
         <input v-model="filter" aria-label="筛选生效参数" placeholder="筛选参数、原生字段或来源" />
-        <p>引擎解析后的值与来源。步数和轮次同时显示时，以概览中的总更新为准。</p>
+        <p>引擎解析后的值与来源。概览按当前数据集和批次换算训练进度。</p>
         <div v-for="f in fields" :key="f.key" class="source-row">
           <span>
             {{ label(f.key) }}
@@ -572,10 +573,6 @@ function saveNative() {
   to {
     transform: rotate(360deg);
   }
-}
-progress {
-  accent-color: var(--a);
-  width: 100%;
 }
 .totals {
   display: grid;

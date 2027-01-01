@@ -24,6 +24,7 @@ import { online, specs } from '../client'
 import { preflight } from '../flow/preflight'
 import { modes, useTrainingPanel } from './useTrainingPanel'
 import ParameterFields from './ParameterFields.vue'
+import TuningButton from './TuningButton.vue'
 import { focusSetting, runTarget } from './setup'
 import './trainingPanel.css'
 
@@ -242,6 +243,7 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
                   <ClipboardCheck :size="14" />
                   {{ entry.node.kind === 'model' ? '检查模型' : '检查数据集' }}
                 </button>
+                <TuningButton v-if="entry.node.kind === 'runtime'" :node="entry.node" />
                 <button
                   v-if="!search.trim() && mode === 'common' && entry.extra"
                   class="form-more"
@@ -249,7 +251,8 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
                   :aria-label="(entry.showAll ? '收起' : '展开') + entry.name + '的更多参数'"
                   @click="toggle(entry.node.id)"
                 >
-                  {{ entry.showAll ? '收起' : '更多 ' + entry.extra }}
+                  {{ entry.showAll ? '收起' : '展开' }}详细设置 · {{ entry.extra }} 项
+                  <small v-if="entry.extraChanged">已改 {{ entry.extraChanged }}</small>
                   <component :is="entry.showAll ? ChevronUp : ChevronDown" :size="14" />
                 </button>
               </header>

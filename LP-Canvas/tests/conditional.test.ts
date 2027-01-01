@@ -54,6 +54,12 @@ test('SVD mode changes keep inactive calibration paths local, then restore in de
 
 for (const [mode, from, to, dep, value] of [
   ['training.warmup_ratio', 0, 0.05, 'training.warmup_steps', 50],
+  ['training.warmup_ratio', 0.05, 0, 'training.warmup_start_ratio', 0.1],
+  ['training.warmup_steps', 10, 0, 'training.warmup_start_ratio', 0.2],
+  ['training.schedule', 'cosine_restarts', 'linear', 'training.lr_cycles', 3],
+  ['training.schedule', 'polynomial', 'cosine', 'training.lr_power', 1.5],
+  ['training.schedule', 'polynomial', 'constant', 'training.hold_steps', 4],
+  ['lokr.rank', 4, 0, 'lokr.rank_dropout', 0.15],
   ['data.caption_format', 'tags', 'layout_json', 'data.prefix', 'subject, '],
   ['data.caption_format', 'tags', 'layout_json', 'data.suffix', ', scene'],
   ['data.caption_format', 'text', 'layout_json', 'data.flip', true],

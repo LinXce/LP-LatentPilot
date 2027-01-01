@@ -75,7 +75,7 @@ export async function withPage(test, opts = {}) {
     errors = []
   let chrome
   try {
-    chrome = await browser()
+    chrome = await browser({ showScrollbars: opts.showScrollbars })
     const context = await chrome.newContext({
       viewport: { width: 1440, height: 900 },
       deviceScaleFactor: opts.deviceScaleFactor ?? 1,

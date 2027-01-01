@@ -17,6 +17,11 @@ export function operatorIssues(w: Workflow, task: Block, specs: Specs) {
       issues.push({ host: runtime, field: 'runtime.' + field, message })
     if (r['runtime.int8_gemm'] === 'fused' && (!fast || mode !== 'fast_int8'))
       issue('int8_gemm', '矩阵优先融合需要 INT8 加速和启用融合算子，可先恢复自动')
+    if (r['runtime.nvfp4_backward']) {
+      const [base] = selection(w, task)
+      if (!base.startsWith('moss_image_') || !fast || mode !== 'fast_int8' || r['runtime.device'] === 'cpu')
+        issue('nvfp4_backward', 'NVFP4 反向需要 MOSS、CUDA、INT8 加速和融合算子，可关闭该选项')
+    }
     if (r['runtime.attention_backend'] && r['runtime.attention_backend'] !== 'auto' && !fast)
       issue('attention_backend', '指定注意力优先级需要加速和启用融合算子，可先恢复自动')
     if (r['runtime.weight_prefetch'] === 'overlap' && !fast)
@@ -29,8 +34,13 @@ export function operatorIssues(w: Workflow, task: Block, specs: Specs) {
         issue('ffn_chunk_rows', '手动前馈分块仅适用于 MOSS LoRA，改为 -1 可自动选择')
       else if (!fast || r['training.gradient_checkpointing'] === false)
         issue('ffn_chunk_rows', '手动前馈分块需要加速、启用融合算子和梯度重算')
-      else if (a['lora.dropout'] || a['lora.mod_rank'])
-        issue('ffn_chunk_rows', '手动前馈分块需要将 LoRA dropout 和 mod_rank 设为 0')
+      else if (
+        a['lora.dropout'] ||
+        a['lora.rank_dropout'] ||
+        a['lora.module_dropout'] ||
+        a['lora.mod_rank']
+      )
+        issue('ffn_chunk_rows', '手动前馈分块需要将 LoRA 的所有 dropout 和 mod_rank 设为 0')
     }
   }
   if (optimizer) {

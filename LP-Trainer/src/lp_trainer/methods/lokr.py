@@ -6,7 +6,9 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from ..components.adapters.base import uses_dropout
 from ..components.adapters.lokr import effective_alpha, factor_shapes
+from .branch import compute_dtype, mask_residual
 from ..kernels import lokr
 from ..kernels.registry import allows
 from .projections import attach_projections, parameters
@@ -14,7 +16,7 @@ from .weights import export_weights, initialize_weights
 
 
 class LoKrLinear(nn.Module):
-    def __init__(self, base, options, device):
+    def __init__(self, base, options, device, *, precision="auto"):
         super().__init__()
         self.base = base.requires_grad_(False)
         shapes = factor_shapes(base.in_features, base.out_features, options)
@@ -24,6 +26,9 @@ class LoKrLinear(nn.Module):
         self.alpha = effective_alpha(options)
         self.scale = self.alpha / self.rank if self.rank else 1.0
         self.dropout = options["dropout"]
+        self.rank_dropout = options.get("rank_dropout", 0.)
+        self.module_dropout = options.get("module_dropout", 0.)
+        self.compute_dtype = compute_dtype(precision)
         self.mix_plan = None
         self.cache_rows = 0
         for name, shape in shapes.items():
@@ -35,9 +40,13 @@ class LoKrLinear(nn.Module):
     def prepare_input(self, x):
         # For each flattened row X compute W1 @ X @ W2.T. Apply W1 while the
         # final dimension is small so the transposed intermediate stays compact.
+        if self.compute_dtype is not None:
+            x = x.to(self.compute_dtype)
         h = F.dropout(x, self.dropout, self.training).unflatten(-1, (self.factor, -1))
         if self.rank:
             h = F.linear(h, self.lokr_w2_b.to(x.dtype))
+        if self.training and (self.rank_dropout or self.module_dropout):
+            h = mask_residual(h, self.rank_dropout, self.module_dropout)
         weight = self.lokr_w1.to(x.dtype)
         if self.mix_plan is not None and self.training and torch.is_grad_enabled():
             mixed = self.mix_plan.mix(h, weight)
@@ -53,23 +62,24 @@ class LoKrLinear(nn.Module):
         else:
             frozen = self.base(x)
         h = self.prepare_input(x) if reduced is None else reduced
-        last = (self.lokr_w2_a if self.rank else self.lokr_w2).to(x.dtype)
+        last = (self.lokr_w2_a if self.rank else self.lokr_w2).to(h.dtype)
         if fuse:
             return lokr.project(self, x, frozen_input, h, last)
         delta = F.linear(h, last).flatten(-2)
-        return frozen + delta * self.scale
+        return frozen + (delta * self.scale).to(frozen.dtype)
 
 
 class LoKrBinding:
     def __init__(self, run, backbone, layout, device):
         self.run = run
         options = run.cfg[run.adapter.id]
-        self.targets = attach_projections(backbone, layout, lambda base: LoKrLinear(base, options, device))
+        precision = run.cfg.get("training", {}).get("adapter_precision", "auto")
+        self.targets = attach_projections(backbone, layout, lambda base: LoKrLinear(base, options, device, precision=precision))
         if allows(run.cfg, "lokr_mix"):
             self.mix_plan = lokr.enable(self.targets.values(), device, run.emit)
         self.params = parameters(self.targets)
         self.layer_count = len(self.targets)
-        self.preserve_rng = bool(options["dropout"])
+        self.preserve_rng = uses_dropout(options)
 
     def initialize(self, path):
         self.run.adapter.check_source(path, self.run.component)
@@ -78,4 +88,5 @@ class LoKrBinding:
     def export(self, step, final, ema):
         return export_weights(self.run.directory, self.run.cfg["output"]["name"], self.targets,
                               step, self.run.run_id, component=self.run.component, method=self.run.adapter.id,
-                              final=final, ema=ema, adapter_revision=self.run.adapter.revision)
+                              final=final, ema=ema, adapter_revision=self.run.adapter.revision,
+                              precision=self.run.cfg["output"].get("precision", "bf16"))

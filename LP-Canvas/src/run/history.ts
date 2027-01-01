@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { api, notify, snapshot } from '../client'
-import { leaveSnapshot, readSnapshot, replace, selected, doc, inspecting } from '../flow/editor'
+import { leaveSnapshot, readSnapshot, openPage, selected, doc, inspecting } from '../flow/editor'
 import { readWorkflow } from '../flow/graph'
 import type { Workflow } from '../flow/types'
 import type { Snapshot } from './protocol'
@@ -51,7 +51,7 @@ export async function derive(run: string, mode: 'copy' | 'state' | 'weights' = '
     if ((mode !== 'copy' || inspecting.value !== run) && (target.value?.id !== run || !panel.value)) return
     if (doc.value !== was) throw Error('画布已更改，请重新选择来源')
     leaveSnapshot()
-    replace(flow)
+    openPage(flow)
     panel.value = false
     const start = flow.edges.find((e) => e.target === flow.target && e.port === 'initial')
     if (mode !== 'copy' && start) selected.value = [start.source]

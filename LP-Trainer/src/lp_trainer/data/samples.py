@@ -86,9 +86,24 @@ def _layout_object(pairs):
     return result
 
 
-def _prompt(subset, file, tags, content):
+def validate_layout(text, file):
+    """Validate a ready-made layout identically in preflight and the gallery."""
     import json
 
+    try:
+        layout = json.loads(text, parse_constant=_bad_constant, parse_float=_json_number,
+                            object_pairs_hook=_layout_object)
+        # Reject unpaired Unicode surrogates before hashing or tokenization.
+        json.dumps(layout, ensure_ascii=False).encode("utf8")
+    except (ValueError, RecursionError) as exc:
+        raise UserError(f"布局 JSON 解析失败 {file}") from exc
+    if (not isinstance(layout, dict) or not isinstance(layout.get("summary"), dict)
+            or not isinstance(layout.get("items", []), list)
+            or not all(isinstance(item, dict) for item in layout.get("items", []))):
+        raise UserError(f"布局 JSON 缺少有效的 summary 或 items {file}")
+
+
+def _prompt(subset, file, tags, content):
     mode = subset["caption_format"]
     try:
         text = content.decode("utf-8-sig") if file else subset["fixed_caption"]
@@ -99,17 +114,7 @@ def _prompt(subset, file, tags, content):
         raise UserError(f"文本标签为空或含非法字符 {file}")
     if mode == "layout_json":
         if text.startswith("{"):
-            try:
-                layout = json.loads(text, parse_constant=_bad_constant, parse_float=_json_number,
-                                    object_pairs_hook=_layout_object)
-                # Reject unpaired Unicode surrogates before hashing or tokenization.
-                json.dumps(layout, ensure_ascii=False).encode("utf8")
-            except (ValueError, RecursionError) as exc:
-                raise UserError(f"布局 JSON 解析失败 {file}") from exc
-            if (not isinstance(layout.get("summary"), dict)
-                    or not isinstance(layout.get("items", []), list)
-                    or not all(isinstance(item, dict) for item in layout.get("items", []))):
-                raise UserError(f"布局 JSON 缺少有效的 summary 或 items {file}")
+            validate_layout(text, file)
             return text
         if tags is None:
             raise UserError(f"请为标签转布局提供 data.tag_csv 或使用现成布局 JSON {file}")

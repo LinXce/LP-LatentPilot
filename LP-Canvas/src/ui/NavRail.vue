@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import KeyHint from './KeyHint.vue'
+import PaneDivider from './PaneDivider.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { startOpen } from './setup'
-import { FilePlus2, PanelLeftClose, PanelLeftOpen, LibraryBig, ArrowUpRight } from '@lucide/vue'
+import { startOpen, type WorkflowSource } from './setup'
+import { FilePlus2, FolderOpen, PanelLeftClose, PanelLeftOpen, LibraryBig, ArrowUpRight } from '@lucide/vue'
 import { navFolded, setNavFolded } from '../theme'
 import { manage, opened, pageBusy, resourcePage, showLibrary } from '../library/state'
 import { readonly } from '../flow/editor'
@@ -24,9 +25,9 @@ function escape(e: KeyboardEvent) {
   e.stopPropagation()
   overlay.value = false
 }
-function beginWorkflow() {
+function beginWorkflow(source: WorkflowSource) {
   overlay.value = false
-  startOpen.value = true
+  startOpen.value = source
 }
 function preferences() {
   overlay.value = false
@@ -82,9 +83,9 @@ watch(opened, () => {
   <div class="nav-anchor" :class="{ folded, overlay, narrow }">
     <button v-if="overlay" aria-label="关闭导航" class="nav-shade" @click="overlay = false" />
     <aside aria-label="工作区侧栏" class="nav-rail" @keydown.esc="escape">
-      <div class="brand">
-        <img src="/mark.svg" width="30" height="30" alt="LP" />
-        <strong>LP Canvas</strong>
+      <div class="brand" title="LP-LatentPilot">
+        <img src="/mark.svg" width="30" height="30" alt="" />
+        <strong>LP-LatentPilot</strong>
       </div>
       <button
         class="rail-toggle"
@@ -104,10 +105,22 @@ watch(opened, () => {
         aria-label="新建工作流"
         aria-haspopup="dialog"
         :disabled="readonly || pageBusy"
-        @click="beginWorkflow"
+        @click="beginWorkflow('templates')"
       >
         <FilePlus2 :size="18" />
         <span>新建工作流</span>
+      </button>
+      <button
+        class="rail-open"
+        title="打开本地工作流 (Ctrl + O)"
+        aria-label="打开本地工作流"
+        aria-keyshortcuts="Control+o Meta+o"
+        aria-haspopup="dialog"
+        :disabled="readonly || pageBusy"
+        @click="beginWorkflow('local')"
+      >
+        <FolderOpen :size="18" />
+        <span>打开工作流</span>
       </button>
       <nav
         id="workspace-navigation"
@@ -163,5 +176,6 @@ watch(opened, () => {
         </button>
       </div>
     </aside>
+    <PaneDivider v-if="!folded" pane="menu" />
   </div>
 </template>

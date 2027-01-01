@@ -2,6 +2,7 @@ import { computed, ref, shallowRef } from 'vue'
 import { offline } from './flow/graph'
 import { nodeSearch } from './flow/nodeSearch'
 import { alignDataNames } from './flow/dataNames'
+import { alignSavePins } from './flow/outputLinks'
 import { enableSizeEditor } from './flow/size'
 import type { Capabilities, Catalog, Place, Snapshot } from './flow/types'
 
@@ -50,6 +51,7 @@ export async function reconnect() {
     await updateRoots()
     const live = { capabilities: cap, catalogs }
     alignDataNames(live, offline)
+    alignSavePins(cap, offline.capabilities)
     enableSizeEditor(live, offline)
     snapshot.value = live
     online.value = true

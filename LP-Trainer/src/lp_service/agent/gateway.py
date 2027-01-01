@@ -63,7 +63,7 @@ def check(ws, query):
         require(query.group is None, "工作流没有路径组")
         flow = deepcopy(item["payload"])
         target, scope = query.target or flow["target"], "train"
-        info = validate_flow(ws.roots, flow)
+        info, flow = validate_flow(ws.roots, flow)
         require(
             not query.target or any(n["id"] == query.target and n["kind"] == "train" for n in flow["nodes"]),
             "找不到指定训练目标",

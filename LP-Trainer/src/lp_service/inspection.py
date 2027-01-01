@@ -6,10 +6,11 @@ from pathlib import Path
 
 from lp_trainer import __version__
 from lp_trainer.components.registry import REGISTRY
-from lp_trainer.data.size import inactive_size
 from lp_trainer.data.report import summarize
 from lp_trainer.data.samples import scan, tag_digest
+from lp_trainer.data.size import inactive_size
 from lp_trainer.files import UserError, fingerprint, sha256
+from lp_trainer.models.inventory import verification_reader
 from lp_trainer.models.scope import limited_to
 from lp_trainer.plan import exposure, training_plan, uses_tokens
 from lp_trainer.validation import adapter_digests, preflight, resume_digest
@@ -94,9 +95,10 @@ def _model_check(selection, cfg, plan, result, identity, emit, check):
             pending = set(plan.missing.values())
             existing = {p for group in plan.sources.values() for p in group if p not in pending}
             identity["hashes"] = {}
+            reader = verification_reader(emit, sum(file.stat().st_size for file in existing))
             for file in existing:
                 check()
-                identity["hashes"][str(file)] = sha256(file)
+                identity["hashes"][str(file)] = reader(file)
         return
     if result["scope"] == "model":
         parts = selection.model.resolve(cfg["model"], full=True, acquire=False, emit=emit, plan=plan)
@@ -121,7 +123,8 @@ def _model_check(selection, cfg, plan, result, identity, emit, check):
 def _inspect(roots, comp, scope, emit, check):
     cfg = comp.cfg
     selection = REGISTRY.resolve(cfg)
-    inactive = inactive_size(comp.sources)
+    inactive = {inactive_size(comp.sources),
+                "training.max_steps" if cfg["training"]["max_epochs"] else "training.max_epochs"}
     origins = {
         k: comp.sources.get(
             k,
@@ -129,12 +132,12 @@ def _inspect(roots, comp, scope, emit, check):
             if k.split(".")[0] in comp.raw and "." in k and k.split(".")[1] in comp.raw[k.split(".")[0]]
             else "default",
         )
-        for k in comp.branch.fields if k != inactive
+        for k in comp.branch.fields if k not in inactive
     }
     result = dict(
         state="ready",
         scope=scope,
-        sources={**origins, **comp.sources},
+        sources={**origins, **{k: v for k, v in comp.sources.items() if k not in inactive}},
         signature=comp.key,
         target=comp.branch.target,
         effective=cfg,

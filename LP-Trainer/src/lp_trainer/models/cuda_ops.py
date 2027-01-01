@@ -273,6 +273,10 @@ def _tiled_result(codes, rhs, steps, scale, backward, kernels, rotation):
 
 
 def int8_product(x, module, backward, *, parts=None):
+    if backward and parts is None and (fp4 := getattr(module, "nvfp4_plan", None)) is not None:
+        out = fp4.input_gradient(x, module)
+        if out is not None:
+            return out
     codes, rhs, steps, scale = parts if parts is not None else int8_operands(x, module, backward)
     if module.training and (plan := getattr(module, "gemm_plan", None)) is not None:
         out = plan.project((codes, rhs, steps, scale), module, backward)

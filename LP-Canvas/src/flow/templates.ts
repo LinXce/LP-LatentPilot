@@ -13,7 +13,7 @@ export function compareTemplate() {
   const w = blank('LoRA 与 LoKr 对照')
   w.target = 'train-a'
   w.nodes = [
-    newBlock('model', 0, 222, { 'components.base_model': 'moss_image_base' }, 'model'),
+    newBlock('model', 0, 204, { 'components.base_model': 'moss_image_base' }, 'model'),
     newBlock('subset', 0, 428, {}, 'subset'),
     newBlock('dataset', 330, 428, {}, 'dataset'),
     newBlock(
@@ -31,7 +31,7 @@ export function compareTemplate() {
   w.edges.push(link('subset', 'dataset', 'subset'))
   for (const [tag, method, y] of [
     ['a', 'lora', 0],
-    ['b', 'lokr', 665],
+    ['b', 'lokr', 860],
   ] as const) {
     const name = tag === 'a' ? 'A · LoRA' : 'B · LoKr'
     const t = 'train-' + tag,
@@ -39,7 +39,7 @@ export function compareTemplate() {
       output = 'output-' + tag
     w.nodes.push(
       newBlock('adapter', 330, tag === 'a' ? 222 : 888, { 'components.adapter': method }, adapter),
-      newBlock('output', 330, tag === 'a' ? 0 : 1100, { 'output.name': 'moss-' + method }, output),
+      newBlock('output', 1130, y, { 'output.name': 'moss-' + method }, output),
       {
         ...newBlock('train', 765, y + 72, { 'training.max_steps': 20, 'training.seed': 42 }, t),
         label: name,
@@ -50,14 +50,14 @@ export function compareTemplate() {
       link(adapter, t, 'adapted'),
       link('dataset', t, 'data'),
       link('sample', t, 'sample'),
-      link(output, t, 'output'),
+      link(t, output, 'output'),
     )
     for (const [i, kind, port] of [
       [0, 'chart', 'metrics'],
       [1, 'gallery', 'previews'],
       [2, 'artifacts', 'artifacts'],
     ] as const) {
-      w.nodes.push(newBlock(kind, 1130, y + i * 205, {}, kind + '-' + tag))
+      w.nodes.push(newBlock(kind, 1130, y + 240 + i * 205, {}, kind + '-' + tag))
       w.edges.push(link(t, kind + '-' + tag, port))
     }
   }
@@ -68,7 +68,7 @@ function continueTemplate() {
   w.name = '从已有保存点继续'
   w.nodes.push(newBlock('state', 310, 700, {}, 'state'))
   w.edges.push(link('state', 'train', 'initial', 'state'))
-  return w
+  return { ...w, nodes: layout(w) }
 }
 
 function componentTemplate() {
@@ -234,7 +234,7 @@ export function experimentTemplate() {
       link('model', algo, 'base'),
       link(algo, task, 'adapted'),
       link('dataset', task, 'data'),
-      link(output, task, 'output'),
+      link(task, output, 'output'),
       link('grad_monitor', task, 'grad_monitor'),
       link(task, 'comparison', 'metrics'),
     )

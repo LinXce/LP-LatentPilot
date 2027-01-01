@@ -4,6 +4,8 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from contextvars import copy_context
+from threading import Lock
+from time import monotonic
 
 from ..files import UserError, file_stamp, fingerprint, sha256
 from .transfer import matches
@@ -11,19 +13,55 @@ from .transfer import matches
 _LARGE = 64 * 2**20
 
 
-def _hashes(files, full):
+class LiveVerification:
+    """Opt-in byte updates for an interactive check, never for the training event log."""
+
+    def __init__(self, emit):
+        self.emit = emit
+        self.lock = Lock()
+        self.total = self.read = 0
+        self.next_report = 0
+
+    def __call__(self, kind, **data):
+        # In parallel, bytes read can be ahead of the last file verified in order.
+        if kind == "model_verified" and data["bytes"] < self.total:
+            return
+        self.emit(kind, **data)
+
+    def digest(self, path):
+        def advance(size):
+            with self.lock:
+                self.read += size
+                now = monotonic()
+                # Only the normal verification path may report completion.
+                if now >= self.next_report and self.read < self.total:
+                    self.next_report = now + 0.2
+                    self.emit("model_reading", file=path.name, bytes=self.read, total=self.total)
+
+        return sha256(path, on_read=advance)
+
+
+def verification_reader(emit, total):
+    if not isinstance(emit, LiveVerification):
+        return sha256
+    emit.total = total
+    emit.read = emit.next_report = 0
+    return emit.digest if total >= _LARGE else sha256
+
+
+def _hashes(files, full, digest):
     if not full:
         yield from (None for _ in files)
         return
-    # Read at most two model streams at once. Headers, pins, emission and
-    # identity assembly stay in the calling thread and in manifest order.
+    # Only opt-in byte updates can come from workers. Headers, pins, verified
+    # events and identities stay in the calling thread and in manifest order.
     large = sum(stamp["size"] >= _LARGE for _, _, stamp in files)
     if large < 2 or os.getenv("LP_PARALLEL_VERIFY") == "0":
-        yield from (sha256(path) for _, path, _ in files)
+        yield from (digest(path) for _, path, _ in files)
         return
     pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="lp-verify")
     try:
-        jobs = [pool.submit(copy_context().run, sha256, path) for _, path, _ in files]
+        jobs = [pool.submit(copy_context().run, digest, path) for _, path, _ in files]
         yield from (job.result() for job in jobs)
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
@@ -45,7 +83,8 @@ def inventory(plan, full, emit, inspect):
     parts = {name: {**inspect(name, paths), "files": []} for name, paths in plan.sources.items()}
     total = sum(stamp["size"] for _, _, stamp in files)
     verified = 0
-    with closing(_hashes(files, full)) as hashes:
+    reader = verification_reader(emit, total)
+    with closing(_hashes(files, full, reader)) as hashes:
         for (name, path, stamp), digest in zip(files, hashes, strict=True):
             entry = {"path": str(path), **stamp}
             if digest is not None:

@@ -8,10 +8,10 @@ from lp_trainer.files import validate_name
 from ..catalog import NODES, accepts, catalog, shareable
 from ..compiler import _assemble, _block, compile_branch
 from ..errors import require
-from ..graph import Branch, Graph
+from ..graph import Branch, Graph, orient_output
 from ..library_content import BASE, MODEL_PATHS, validate
 from ..modules import MODULES
-from .routing import apply_edits
+from .routing import active_node, apply_edits
 
 
 def block(key, kind, x, y, **params):
@@ -26,15 +26,15 @@ def starter():
         block("adapter", "adapter", 310, 0, **{"components.adapter": "lora"}),
         block("subset", "subset", 0, 230),
         block("dataset", "dataset", 310, 230),
-        block("output", "output", 310, 452, **{"output.name": "study"}),
         block("train", "train", 640, 110),
+        block("output", "output", 1000, 110, **{"output.name": "study"}),
     ]
     links = [
         ("model", "adapter", "base"),
         ("adapter", "train", "adapted"),
         ("subset", "dataset", "subset"),
         ("dataset", "train", "data"),
-        ("output", "train", "output"),
+        ("train", "output", "output"),
     ]
     return dict(
         format=1,
@@ -52,9 +52,11 @@ def edit_flow(ws, flow, request):
     nodes = {n["id"]: n for n in flow["nodes"]}
     remove = set(request.remove_nodes)
     require(remove <= nodes.keys() and not remove.intersection(request.nodes), "移除的节点不存在或同时被修改")
+    flow["edges"] = [orient_output(e, nodes, downstream=True) for e in flow["edges"]]
     for edge in request.disconnect:
-        require(edge.link() in flow["edges"], "要断开的连线不存在")
-        flow["edges"].remove(edge.link())
+        link = orient_output(edge.link(), nodes, downstream=True)
+        require(link in flow["edges"], "要断开的连线不存在")
+        flow["edges"].remove(link)
     flow["nodes"] = [n for n in flow["nodes"] if n["id"] not in remove]
     flow["edges"] = [e for e in flow["edges"] if e["source"] not in remove and e["target"] not in remove]
     for key, edit in request.nodes.items():
@@ -64,7 +66,7 @@ def edit_flow(ws, flow, request):
             )
             nodes[key] = block(key, edit.kind, edit.x, edit.y)
             flow["nodes"].append(nodes[key])
-    flow["edges"].extend(e.link() for e in request.connect)
+    flow["edges"].extend(orient_output(e.link(), nodes, downstream=True) for e in request.connect)
     apply_edits(ws, flow, request.nodes)
     if request.target is not None:
         flow["target"] = request.target
@@ -96,9 +98,11 @@ def _detached(roots, node):
 
 
 def validate_flow(roots, flow):
+    """Return library metadata and the graph to use for preflight, preserving the editable flow."""
     info = validate(roots, "workflow", flow)
     graph = Graph(flow)
     graph.validate_draft()
+    flow = {**flow, "nodes": [active_node(graph, node) for node in flow["nodes"]]}
     targets = [key for key, n in graph.index.items() if n["kind"] == "train"]
     require(not flow["target"] or flow["target"] in targets, "请选择有效训练目标")
     visited, pending = set(), {}
@@ -129,4 +133,4 @@ def validate_flow(roots, flow):
             compile_branch(roots, flow, target)
     for key in graph.index.keys() - visited:
         _detached(roots, graph.index[key])
-    return {**info, "unbound": pending}
+    return {**info, "unbound": pending}, flow

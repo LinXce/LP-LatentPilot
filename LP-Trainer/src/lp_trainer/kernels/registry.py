@@ -6,6 +6,8 @@ validate the actual tensors, workspace and numerical contract on that device.
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from ..components.adapters.base import uses_dropout
+
 
 @dataclass(frozen=True)
 class Operator:
@@ -47,6 +49,7 @@ OPERATORS = MappingProxyType({
     "weight_prefetch": Operator("权重预取", switch="weight_prefetch"),
     "norm_rope": Operator("Q/K 归一化与旋转", models=(*MOSS, "anima")),
     "int8_gemm": Operator("INT8 矩阵乘法与反量化", modes=INT8, switch="int8_gemm"),
+    "nvfp4_backward": Operator("NVFP4 冻结层反向", modes=INT8, models=MOSS, switch="nvfp4_backward"),
     "int8_decode": Operator("INT8 向量反量化", modes=INT8),
     "lokr_mix": Operator("LoKr 因子混合", models=MOSS, adapters=("lokr",)),
     "lokr_projection": Operator("LoKr 残差融合", models=MOSS, modes=INT8, adapters=("lokr",), switch="int8_gemm"),
@@ -64,9 +67,17 @@ def allows(cfg, key):
 def reason(cfg, key):
     if why := OPERATORS[key].reason(cfg):
         return why
+    if key == "nvfp4_backward" and not cfg["runtime"].get("nvfp4_backward"):
+        return "disabled"
+    if key in ("lora_forward", "lora_backward", "lokr_mix", "lokr_projection", "ffn_gate"):
+        if cfg.get("training", {}).get("adapter_precision") == "fp32":
+            return "adapter_precision"
+        opts = cfg.get(cfg.get("components", {}).get("adapter", "lora"), {})
+        if opts.get("rank_dropout") or opts.get("module_dropout"):
+            return "dropout"
     if key in ("lokr_mix", "lokr_projection"):
         opts = cfg.get("lokr", {})
-        if opts.get("dropout"):
+        if uses_dropout(opts):
             return "dropout"
         if opts.get("factor", 0) not in (0, 8):
             return "factor"

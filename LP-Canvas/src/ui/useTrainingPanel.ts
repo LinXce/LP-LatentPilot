@@ -1,6 +1,6 @@
 import { computed, nextTick, ref, watch, useTemplateRef } from 'vue'
 import { add, current, doc, focus, readonly } from '../flow/editor'
-import { parameterRows, matchingRows, optionalParameter } from '../flow/parameterRows'
+import { parameterRows, matchingRows, optionalParameter, changedParameter } from '../flow/parameterRows'
 import { hasSettings, inputPosition, optionalSettings, parameterSections } from '../flow/parameterSections'
 import { specs } from '../client'
 import { runTarget, review } from './setup'
@@ -71,6 +71,7 @@ export function useTrainingPanel() {
           ...section,
           visible: found,
           extra: rows.filter(optionalParameter).length,
+          extraChanged: rows.filter((r) => optionalParameter(r) && changedParameter(r)).length,
           showAll,
         },
       ]

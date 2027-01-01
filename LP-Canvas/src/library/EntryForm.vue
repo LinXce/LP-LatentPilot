@@ -48,8 +48,10 @@ watch([name, group], () => {
   error.value = ''
 })
 const changed = computed(() => name.value !== props.initial.name || group.value !== original)
-const title = computed(
-  () => (updating ? '更新' : id ? '编辑' : kind === 'workflow' ? '保存' : '新建') + titles[kind],
+const title = computed(() =>
+  props.initial.saveAs
+    ? '另存为工作流'
+    : (updating ? '更新' : id ? '编辑' : kind === 'workflow' ? '保存' : '新建') + titles[kind],
 )
 const graph = computed(() => props.initial.payload as Workflow)
 function content() {
@@ -81,6 +83,7 @@ async function save() {
       revision,
       ...content(),
     })
+    props.initial.onStored?.(row)
     emit('saved', row)
   } catch (e) {
     error.value = message(e)
@@ -99,6 +102,7 @@ async function save() {
     @close="cancel"
   >
     <fieldset :disabled="busy">
+      <p v-if="initial.notice" role="alert" class="warning">{{ initial.notice }}</p>
       <div class="entry-field">
         <span>
           名称
@@ -121,8 +125,11 @@ async function save() {
       </div>
       <template v-if="kind === 'workflow'">
         <p>
-          {{ graph.nodes.length }} 个节点，{{ graph.edges.length }}
-          条连接。保存在当前引擎的本机资源库中，包含节点草稿和视图。
+          {{ graph.nodes.length }} 个节点，{{ graph.edges.length }} 条连接。{{
+            snapshot.capabilities.features.includes('workflow_files')
+              ? '保存为本机 .lpflow.json 文件'
+              : '保存到本机工作流库'
+          }}，包含节点草稿和视图。
         </p>
         <p class="overwrite" v-if="updating">
           确认保存后，将用当前画布覆盖库中「{{ initial.name }}」的内容。已提交的训练与历史快照保持原样。
@@ -182,20 +189,29 @@ async function save() {
 .entry-form .entry-field :is(input, select, textarea) {
   width: 100%;
 }
-.entry-form .switches {
-  gap: 10px 14px;
-  font-size: 13px;
-  margin: 4px 0 15px;
-}
-.entry-form .switches label {
-  justify-self: start;
-  cursor: pointer;
+.entry-form .directory-heading {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+}
+.entry-form .directory-heading label {
+  display: inline-flex;
   align-items: center;
   gap: 5px;
+  cursor: pointer;
 }
-.entry-form .switches input {
+.entry-form .directory-heading input[type='checkbox'] {
+  width: auto;
+  margin: 0;
   accent-color: var(--a);
+}
+.entry-form .dataset-note {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--sub);
+  margin: 8px 0;
 }
 .entry-form .overwrite {
   color: var(--warn);
@@ -219,7 +235,7 @@ async function save() {
   .modal.entry-form:not(.group-window) > .modal-content {
     padding: 12px;
   }
-  .entry-form .entry-grid:not(.switches) {
+  .entry-form .entry-grid {
     grid-template-columns: 1fr;
   }
 }

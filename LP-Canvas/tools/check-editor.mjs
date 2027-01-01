@@ -30,7 +30,7 @@ await withPage(async (page, api) => {
   assert.equal(await count(), 6)
   const download = page.waitForEvent('download')
   await page.locator('.flowname').click()
-  await page.locator('button.save').click()
+  await page.locator('.export-workflow').click()
   const file = await (await download).path()
   await page.locator('input[type=file]').first().setInputFiles(file)
   await page.waitForTimeout(460)

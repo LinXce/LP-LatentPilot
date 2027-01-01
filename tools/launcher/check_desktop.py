@@ -155,13 +155,13 @@ class Desktop:
         def find():
             assert p.poll() is None, p.poll()
             return next(
-                (h for h in self.windows(p.pid) if text(h, classname=True).startswith("LPTrainingSuite.")),
+                (h for h in self.windows(p.pid) if text(h, classname=True).startswith("LPLatentPilot.")),
                 None,
             )
 
         hwnd = wait(find, 40)
         self.prove()
-        assert text(hwnd, classname=True) == "LPTrainingSuite." + self.instance
+        assert text(hwnd, classname=True) == "LPLatentPilot." + self.instance
         return hwnd
 
     def prove(self):
@@ -188,7 +188,7 @@ class Desktop:
             for p in self.clients:
                 if p.poll() is None:
                     for hwnd in self.windows(p.pid):
-                        if text(hwnd, classname=True).startswith("LPTrainingSuite."):
+                        if text(hwnd, classname=True).startswith("LPLatentPilot."):
                             send(hwnd, 0x10)
                     try:
                         p.wait(timeout=6)
@@ -220,7 +220,7 @@ def choose_native(desk, process, button):
     def locate():
         return next((h for h in desk.windows(process.pid)
                      if text(h, classname=True) == "#32770" and user.IsWindowVisible(h)
-                     and text(h) in ("退出应用和服务 · LP Training Suite", "关闭失效窗口 · LP Training Suite")), None)
+                     and text(h) in ("退出应用和服务 · LP-LatentPilot", "关闭失效窗口 · LP-LatentPilot")), None)
 
     dialog = wait(locate)
     send(dialog, 0x400 + 102, button)  # TDM_CLICK_BUTTON
@@ -247,7 +247,7 @@ def check():
         refresh = wait(lambda: user.GetDlgItem(hwnd, 101))
         wait(lambda: user.IsWindowEnabled(refresh))
         print("Monitor", native.pid, text(hwnd), round(time.monotonic() - started, 3))
-        assert "轻量监视" in text(hwnd) and "中断" not in text(hwnd)
+        assert "轻量监视 · LP-LatentPilot" in text(hwnd) and "中断" not in text(hwnd)
         profile = desk.home / "desktop-webview"
         assert not profile.exists()
         assert_custom_frame(hwnd)
@@ -257,12 +257,17 @@ def check():
         wait(lambda: not user.IsZoomed(hwnd))
         send(user.GetDlgItem(hwnd, 102), 0xF5)  # custom monitor minimize
         wait(lambda: user.IsIconic(hwnd))
+        assert user.IsWindowVisible(hwnd)
+        restore_canvas(hwnd)
+        assert user.GetDlgItem(hwnd, 100) and not profile.exists()
+        send(hwnd, 0x112, 0xF020)
+        wait(lambda: user.IsIconic(hwnd))
         assert desk.launch("--monitor").wait(10) == 0
         wait(lambda: not user.IsIconic(hwnd))
         assert hwnd == desk.window(native) and not profile.exists()
         print("PASS no WebView profile, minimize and single-instance monitor")
         send(user.GetDlgItem(hwnd, 100), 0xF5)  # BM_CLICK
-        wait(lambda: "LP Canvas" in text(hwnd))
+        wait(lambda: text(hwnd) == "LP-LatentPilot · LP Canvas")
         assert profile.is_dir()
         print("Editor", native.pid, text(hwnd))
         assert desk.launch().wait(10) == 0
@@ -271,6 +276,7 @@ def check():
         send(hwnd, 0x112, 0xF020)
         wait(lambda: user.IsIconic(hwnd))
         time.sleep(1.2)  # let the WebView suspend
+        assert user.IsWindowVisible(hwnd)
         assert not user.GetDlgItem(hwnd, 100)  # idle, not training
         restore_canvas(hwnd)
         assert_custom_frame(hwnd)

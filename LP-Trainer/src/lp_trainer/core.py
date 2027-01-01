@@ -24,7 +24,7 @@ from .runtime import Meter, peak, select_device, training_math
 
 
 def update(session: TrainingSession, params, optimizer, args, reader, group, device, generator, *,
-           schedule=None, monitor=None, offload=None, profile=None):
+           schedule=None, monitor=None, offload=None, profile=None, pending_ema=None):
     optimizer.zero_grad(set_to_none=True)
     reduced = torch.zeros((), device=device)
     count = sum(len(indices) for indices in group)
@@ -35,6 +35,8 @@ def update(session: TrainingSession, params, optimizer, args, reader, group, dev
             stream = getattr(session, "projection_stream", None)
             with stream.batch() if stream else nullcontext():
                 loss = session.loss(reader, indices, generator)
+                if pos == 0 and pending_ema is not None:
+                    pending_ema.finish(during_forward=True)
                 if not torch.isfinite(loss):
                     raise UserError("损失出现非有限值，训练已停止")
                 # A short last bucket should count only the images it actually contains.
@@ -60,17 +62,34 @@ def update(session: TrainingSession, params, optimizer, args, reader, group, dev
     return reduced.item(), norm.item(), count
 
 
-def train(run):
+def _dispatch_report(session, adapter, optimizer, attention):
+    """Use the same evidence for the durable log and for local measurements."""
+    operators = {}
+    for owner, attribute, name in ((session, "gemm_plan", "int8_gemm"), (adapter, "grad_plan", "lora_backward"),
+                                   (session, "nvfp4_plan", "nvfp4_backward"),
+                                   (adapter, "mix_plan", "lokr_mix"),
+                                   (session, "projection_stream", "weight_prefetch"),
+                                   (optimizer, "kernel_plan", "muon_update")):
+        if plan_used := getattr(owner, attribute, None):
+            operators[name] = plan_used.summary()
+    if attention:
+        operators["attention"] = attention.summary()
+    if (report := getattr(session, "transfer_report", None)) and "weight_prefetch" not in operators:
+        operators["weight_prefetch"] = report
+    return operators
+
+
+def train(run, *, probe=None):
     started = time.monotonic()
     if run.stopping():
         run.emit("stopped", stage="train", saved=False)
         return 130
     reader = Reader(run)
     with Lookahead(reader, run) as ahead:
-        return _train(run, reader, ahead, started)
+        return _train(run, reader, ahead, started, probe=probe)
 
 
-def _train(run, reader, ahead, started):
+def _train(run, reader, ahead, started, *, probe=None):
     cfg, samples = run.cfg, run.inputs["samples"]
     args, sample = cfg["training"], cfg["sample"]
     plan = training_plan(args, samples)
@@ -98,7 +117,7 @@ def _train(run, reader, ahead, started):
     if accelerated and cfg["runtime"].get("kernel_mode") != "legacy":
         from .kernels.attention import Attention
 
-        attention = Attention(cfg["runtime"].get("attention_backend", "auto"))
+        attention = getattr(session, "attention_plan", None) or Attention(cfg["runtime"].get("attention_backend", "auto"))
     parameter_groups = getattr(adapter, "optimizer_groups", None) or params.values()
     optimizer = make_optimizer(parameter_groups, args, fused=accelerated)
     if accelerated and allows(cfg, "muon_update"):
@@ -136,7 +155,8 @@ def _train(run, reader, ahead, started):
     if run.stopping():
         run.emit("stopped", step=step, saved=False)
         return 130
-    write_json(run.directory / "training.started", {"run_id": run.run_id, **info}, replace=False)
+    if probe is None:
+        write_json(run.directory / "training.started", {"run_id": run.run_id, **info}, replace=False)
     profile = StepProfile.optional(cfg["runtime"], device)
     if accelerated:
         run.emit("kernel_plan", candidates=describe(cfg))
@@ -177,7 +197,7 @@ def _train(run, reader, ahead, started):
         preview_seconds += time.monotonic() - before
         return errors
 
-    sample_errors = preview(epoch + int(offset > 0)) if sample["at_start"] else 0
+    sample_errors = preview(epoch + int(offset > 0)) if probe is None and sample["at_start"] else 0
     batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
     while step < target and not run.stopping():
         start = time.perf_counter()
@@ -191,8 +211,9 @@ def _train(run, reader, ahead, started):
         active = profile.begin(warmup=step == start_step and target - start_step > 1) if profile else None
         with training_math(accelerated, attention):
             loss, norm, count = update(session, params, optimizer, args, reader, group, device, generator,
-                                       schedule=schedule, monitor=record, offload=offload, profile=active)
-        average.update(params)
+                                       schedule=schedule, monitor=record, offload=offload, profile=active,
+                                       pending_ema=average if average.transfer is not None else None)
+        average.update(params, defer=step + 1 < target and offload is None)
         if active:
             active.end()
         step += 1
@@ -202,6 +223,13 @@ def _train(run, reader, ahead, started):
         microbatches.update(map(len, group))
         if record is not None:
             stats["gradients"] = record.after()
+        if probe is not None:
+            # A local speed probe shares the full update and placement paths.
+            # Never create weights, run validation or render samples for it.
+            probe(step, count, device)
+            if not offset and step < target and not run.stopping():
+                batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
+            continue
         if validation.due(step, target) and not run.stopping():
             optimizer.zero_grad(set_to_none=True)
             try:
@@ -223,6 +251,10 @@ def _train(run, reader, ahead, started):
         if not offset and step < target and not run.stopping():
             batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
 
+    if probe is not None:
+        average.finish()
+        run.emit("kernel_dispatch", operators=_dispatch_report(session, adapter, optimizer, attention))
+        return 0 if step == target else 130
     # A stop arriving while rendering a preview must still save this exact update.
     save()
     # An interrupted final preview is still a stopped task with a valid final export.
@@ -230,21 +262,12 @@ def _train(run, reader, ahead, started):
     report_execution = getattr(adapter, "report_execution", None)
     if report_execution:
         report_execution()
-    operators = {}
-    for owner, attribute, name in ((session, "gemm_plan", "int8_gemm"), (adapter, "grad_plan", "lora_backward"),
-                                   (adapter, "mix_plan", "lokr_mix"),
-                                   (session, "projection_stream", "weight_prefetch"),
-                                   (optimizer, "kernel_plan", "muon_update")):
-        if plan_used := getattr(owner, attribute, None):
-            operators[name] = plan_used.summary()
-    if attention:
-        operators["attention"] = attention.summary()
-    if (report := getattr(session, "transfer_report", None)) and "weight_prefetch" not in operators:
-        operators["weight_prefetch"] = report
+    operators = _dispatch_report(session, adapter, optimizer, attention)
     if operators:
         run.emit("kernel_dispatch", operators=operators)
     if profile:
-        run.emit("kernel_profile", **profile.report())
+        run.emit("kernel_profile", **profile.report(),
+                 overlapped_ema_steps=average.transfer.overlaps if average.transfer else 0)
     if getattr(session.model, "ffn_chunk_rows", 0):
         run.emit("ffn_summary", rows=session.model.ffn_chunk_rows, blocks=session.model.chunked_blocks)
     report = {**run.selection.ids, "step": step, "updated": step - start_step,

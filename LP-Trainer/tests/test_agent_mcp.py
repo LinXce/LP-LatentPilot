@@ -69,7 +69,8 @@ class AgentProtocolTests(unittest.IsolatedAsyncioTestCase):
             args=["-I", "-B", "-X", "utf8", str(SCRIPT), "--home", str(self.home), *args],
         )
         async with stdio_client(opts) as (read, write), ClientSession(read, write) as session:
-            await session.initialize()
+            server = await session.initialize()
+            self.assertEqual(server.serverInfo.name, "LP-LatentPilot")
             yield session
 
     async def test_stdio_default_readonly(self):

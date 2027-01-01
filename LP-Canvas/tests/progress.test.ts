@@ -101,6 +101,14 @@ test('memory log separates optional activation estimates from actual prefetch', 
     /条件层内存预计 16.0 MiB.*权重换入缓冲 4.0 MiB/,
   )
   assert.equal(
+    memorySummary({ ...row, event: 'nvfp4_backward', projections: 252 }),
+    'NVFP4 反向 · 本机校验通过 · 可用冻结投影 252 个',
+  )
+  assert.match(
+    memorySummary({ ...row, event: 'acceleration', prefetched_blocks: 28, retained_projections: 16 })!,
+    /跳过注意力投影重算 16 层/,
+  )
+  assert.equal(
     memorySummary({ ...row, event: 'int8_kernels', vector_gradient: true }),
     'INT8 算子 · 并行梯度量化',
   )

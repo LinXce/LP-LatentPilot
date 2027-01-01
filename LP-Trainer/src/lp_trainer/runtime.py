@@ -55,7 +55,8 @@ def select_device(cfg, *, image_encoding=False):
     if device.type == "cuda":
         if not torch.cuda.is_available():
             raise UserError("没有可用的 CUDA 设备，请检查驱动和 PyTorch 安装")
-        if cfg["training"]["precision"] == "bf16" and not torch.cuda.is_bf16_supported():
+        args = cfg["training"]
+        if "bf16" in (args["precision"], args.get("adapter_precision")) and not torch.cuda.is_bf16_supported():
             raise UserError("当前 CUDA 设备不支持 BF16")
         torch.cuda.reset_peak_memory_stats(device)
     return device

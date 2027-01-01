@@ -9,6 +9,7 @@ from ...models.cuda_ops import build_kernels
 from ...models.paging import available_host_bytes, enable_prefetch
 from ...models.quant import FrozenProjection
 from ...models.qwen_vae import Images
+from ..adapters.base import uses_dropout
 from ..flow import FlowSession
 from ..memory import activation_budget, device_space, place, prefetch_window
 from .backbone import load_dit
@@ -35,7 +36,8 @@ def _retain(plan, cfg, depth, spare):
         return False, 0, 0
     reserve = attention * depth
     keep = 0
-    if cfg["components"]["adapter"] == "lora" and not cfg["lora"]["dropout"]:
+    if (cfg["components"]["adapter"] == "lora" and not uses_dropout(cfg["lora"])
+            and cfg["training"].get("adapter_precision") != "fp32"):
         # Conservative BF16 workspace for the three sublayers, MLP, norm,
         # attention, trainable projections, and materialized rotated heads.
         additional = 32 * rows * 2 * BASE.width

@@ -1,7 +1,6 @@
 import { captionAllowed, captionDependents } from './captions.ts'
 import type { Catalog, Params, Value } from './types.ts'
-const stepKey = 'training.max_steps',
-  epochsKey = 'training.max_epochs'
+import { epochs as epochsKey, steps as stepKey } from './duration.ts'
 const svdKeys = ['lora.svd_solver', 'lora.svd_slice', 'lora.svd_slice_count']
 const calibration = [
   'lora.svd_drop_loud',
@@ -23,6 +22,7 @@ export const placementKeys = [
 ]
 const int8Keys = [
   'runtime.int8_gemm',
+  'runtime.nvfp4_backward',
   'runtime.lora_forward',
   'runtime.lora_backward',
   'runtime.ffn_gate_cache',
@@ -72,12 +72,16 @@ export function enabled(key: string, p: Params, kind?: string) {
   }
   if (key.endsWith('.projections')) return p[key.split('.')[0] + '.targets'] === 'custom'
   if (key === 'training.huber_delta') return p['training.loss'] === 'huber'
+  if (key === 'training.lr_cycles') return p['training.schedule'] === 'cosine_restarts'
+  if (key === 'training.lr_power') return p['training.schedule'] === 'polynomial'
+  if (key === 'training.warmup_start_ratio')
+    return Number(p['training.warmup_steps']) > 0 || Number(p['training.warmup_ratio']) > 0
   if (key === 'training.warmup_steps') return !(Number(p['training.warmup_ratio']) > 0)
   if (key === stepKey) return !(Number(p[epochsKey]) > 0)
-  if (key === 'training.min_lr_ratio')
+  if (key === 'training.min_lr_ratio' || key === 'training.hold_steps')
     return !['constant', undefined].includes(p['training.schedule'] as string)
   if (key.startsWith('data.')) return captionAllowed(key, p)
-  if (key === 'lokr.alpha') return Number(p['lokr.rank'] ?? 16) !== 0
+  if (key === 'lokr.alpha' || key === 'lokr.rank_dropout') return Number(p['lokr.rank'] ?? 16) !== 0
   return true
 }
 const dependents: Record<string, string[]> = {
@@ -104,9 +108,15 @@ const dependents: Record<string, string[]> = {
     'muon_update',
   ].map((k) => 'training.' + k),
   'training.loss': ['training.huber_delta'],
-  'training.schedule': ['training.min_lr_ratio'],
-  'training.warmup_ratio': ['training.warmup_steps'],
-  'lokr.rank': ['lokr.alpha'],
+  'training.schedule': [
+    'training.min_lr_ratio',
+    'training.hold_steps',
+    'training.lr_cycles',
+    'training.lr_power',
+  ],
+  'training.warmup_ratio': ['training.warmup_steps', 'training.warmup_start_ratio'],
+  'training.warmup_steps': ['training.warmup_start_ratio'],
+  'lokr.rank': ['lokr.alpha', 'lokr.rank_dropout'],
   [epochsKey]: [stepKey],
 }
 // Only an intentional mode change parks an explicit override. Imported conflicts remain visible.

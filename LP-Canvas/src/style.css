@@ -123,6 +123,20 @@ button.outline {
   flex: none;
   color: var(--muted);
 }
+.topbar .quick-save {
+  color: var(--a);
+}
+@media (max-width: 960px) {
+  .topbar:has(.workflow-pages) {
+    position: relative;
+    margin-bottom: 40px;
+  }
+}
+@media (max-width: 490px) {
+  .topbar .quick-save {
+    display: none;
+  }
+}
 .topbar > button svg,
 .hud svg {
   width: 17px;
@@ -160,7 +174,8 @@ button.outline {
 }
 @media (max-width: 400px) {
   .topbar:has(.choose-target) .prepare-link,
-  .desktop .topbar .prepare-link {
+  .desktop .topbar .prepare-link,
+  .desktop .topbar:has(.choose-target) .primary svg {
     display: none;
   }
 }
@@ -211,6 +226,20 @@ i.lit {
   margin-right: 8px;
   text-overflow: ellipsis;
 }
+@media (min-width: 961px) {
+  .topbar:not(.readonly) .choose-target {
+    min-width: clamp(106px, 10vw, 180px);
+  }
+}
+@media (min-width: 961px) and (max-width: 1200px) {
+  .desktop .topbar:has(.choose-target) {
+    gap: 3px;
+    padding-left: 7px;
+  }
+  .desktop .topbar:has(.choose-target) .prepare-link span {
+    display: none;
+  }
+}
 .workspace {
   flex: 1;
   display: flex;
@@ -224,6 +253,7 @@ main {
   overflow: hidden;
 }
 .pane {
+  position: relative;
   display: flex;
   flex-direction: column;
   background: var(--panel);
@@ -260,8 +290,14 @@ main {
   padding: 4px;
 }
 .library {
-  width: 202px;
+  width: var(--library-width);
+  container: node-library / inline-size;
   border-right: 1px solid var(--line);
+}
+@container node-library (max-width: 182px) {
+  .library .scroll {
+    padding-inline: 5px;
+  }
 }
 .filter {
   background: var(--deep);
@@ -331,12 +367,15 @@ main {
   color: var(--sub);
 }
 .bar {
+  position: relative;
+  z-index: 14;
+  container: status / inline-size;
   background: var(--surface);
   border-top: 1px solid var(--line);
   display: flex;
   flex: none;
   align-items: center;
-  gap: 19px;
+  gap: clamp(5px, 1.25vw, 19px);
   padding: 0 18px;
   min-height: 35px;
   color: var(--muted);
@@ -348,21 +387,26 @@ main {
   gap: 6px;
   white-space: nowrap;
 }
-.toast {
-  position: absolute;
-  z-index: 90;
-  width: max-content;
-  max-width: min(500px, 92vw);
-  bottom: 62px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 13px 18px;
-  font-size: 13px;
-  background: var(--klein);
-  border: 1px solid var(--border);
-  color: white;
-  box-shadow: 3px 3px var(--offset);
-  overflow-wrap: anywhere;
+.resource-feedback {
+  grid-area: 3/1;
+}
+.resource-feedback:not(:has(.status-trigger)) {
+  display: none;
+}
+@container status (max-width: 870px) {
+  .bar:has(.status-trigger) .selection-count {
+    display: none;
+  }
+}
+@container status (max-width: 700px) {
+  .bar:has(.status-trigger) :is(.edge-count, .save-state) {
+    display: none;
+  }
+}
+@container status (max-width: 470px) {
+  .bar:has(.status-trigger) :is(.node-count, .connection span) {
+    display: none;
+  }
 }
 .tip {
   color: var(--muted);
@@ -370,11 +414,6 @@ main {
   line-height: 1.9;
   padding: 12px 17px;
   overflow-wrap: anywhere;
-}
-@media (max-width: 1250px) {
-  .library {
-    width: 182px;
-  }
 }
 @media (max-width: 899px) {
   .topbar {
@@ -397,7 +436,6 @@ main {
   }
   .library {
     left: 0;
-    width: 224px;
   }
   .shade {
     position: absolute;
@@ -447,7 +485,7 @@ main {
   }
 }
 
-.bar:has(.queue-cue) :is(.edge-count, .node-count, .wide:not(:last-of-type)) {
+.bar:has(.queue-cue) :is(.edge-count, .node-count, .selection-count) {
   display: none;
 }
 @media (max-width: 920px) {
@@ -500,6 +538,16 @@ main {
     padding-inline: 4px;
   }
 }
+@container status (max-width: 360px) {
+  .bar:has(.status-trigger):has(.queue-cue, .retry) .queue-title {
+    display: none;
+  }
+  .bar:has(.status-trigger):has(.queue-cue, .retry) .panel-toggle {
+    width: 28px;
+    height: 28px;
+    padding-inline: 0;
+  }
+}
 .snapshot-label,
 .branch-info {
   color: var(--a);
@@ -516,11 +564,4 @@ main {
 }
 .branch-info button {
   padding: 6px;
-}
-.compat-message {
-  font-size: 12px;
-  color: var(--warn);
-  padding: 5px 16px;
-  background: var(--warn-bg);
-  overflow-wrap: anywhere;
 }

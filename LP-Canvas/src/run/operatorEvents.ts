@@ -3,6 +3,7 @@ import { display } from '../flow/labels.ts'
 
 const names: Record<string, string> = {
   int8_gemm: 'INT8 矩阵融合',
+  nvfp4_backward: 'NVFP4 冻结层反向',
   lora_backward: 'LoRA 输入梯度',
   lokr_mix: 'LoKr 因子混合',
   lokr_projection: 'LoKr 残差融合',
@@ -20,6 +21,7 @@ const reasons: Record<string, string> = {
   shape_policy: '形状策略',
   factor: '分解因子',
   rank: '秩',
+  rows: '输入行数',
   dropout: '启用了 Dropout',
   addmm: '保留 addmm',
   layout: '数据布局',
@@ -55,6 +57,8 @@ interface Operator {
   preference?: string
   observed?: Record<string, number>
   probes?: number
+  aligned_queries?: number
+  short_sequences?: number
   initial_blocks?: number
   selected_blocks?: number
   prefetched_blocks?: number
@@ -70,6 +74,7 @@ export type OperatorEvent = EventRow & {
   mean_ms?: Record<string, number>
   updates?: number
   skipped?: number
+  overlapped_ema_steps?: number
   truncated?: boolean
   clock?: string
   rows?: number
@@ -87,7 +92,9 @@ function detail(key: string, op: Operator) {
       '优先级 ' +
       display(op.preference) +
       ' · ' +
-      (observed.length ? '抽样 ' + observed.join('、') : '没有抽样记录')
+      (observed.length ? '抽样 ' + observed.join('、') : '没有抽样记录') +
+      (op.aligned_queries ? ' · 查询补齐 ' + op.aligned_queries + ' 次' : '') +
+      (op.short_sequences ? ' · 短文本调度 ' + op.short_sequences + ' 次' : '')
     )
   }
   if (key === 'weight_prefetch') {
@@ -121,7 +128,7 @@ function detail(key: string, op: Operator) {
         .map((s) => s.rows + '×' + s.columns + ' (Rank ' + s.rank + ')')
     : []
   return (
-    '融合 ' +
+    (key === 'nvfp4_backward' ? '四位计算 ' : '融合 ') +
     (op.used ?? 0) +
     ' / ' +
     (op.calls ?? 0) +
@@ -154,6 +161,10 @@ export function operatorReport(e: OperatorEvent): Report | undefined {
   if (e.event === 'kernel_profile') {
     const stats = e.truncated ? [] : entries(e.mean_ms)
     const lines = stats.map(([name, ms]) => (stages[name] ?? name) + '　' + ms.toFixed(2) + ' ms')
+    if (e.overlapped_ema_steps)
+      lines.push(
+        '全程有 ' + e.overlapped_ema_steps + ' 次 CPU EMA 与前向重叠，EMA 耗时只反映主计算流上的等待。',
+      )
     const frame = e.truncated
       ? '采集达到上限，省略均值'
       : !stats.length

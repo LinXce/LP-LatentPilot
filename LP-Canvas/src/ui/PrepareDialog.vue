@@ -41,7 +41,7 @@ const canCheck = computed(
 )
 function openStart() {
   prepareOpen.value = false
-  startOpen.value = true
+  startOpen.value = 'templates'
 }
 function service() {
   prepareOpen.value = false
@@ -102,7 +102,7 @@ async function confirm() {
       <p v-if="tasks.length">只检查所选目标和它连接的上游节点。不同分支分别提交。</p>
       <template v-else>
         <p>
-          可以从模板开始，或回到画布添加「训练任务」并连接训练模型、训练数据和保存策略。只看图片时，把「数据集处理」接到「预处理预览」。
+          可以从模板开始，或回到画布，将训练模型和训练数据接入「训练任务」，再把右侧的「保存」连到「保存与输出」。只看图片时，把「数据集处理」接到「预处理预览」。
         </p>
         <button class="outline" @click="openStart">
           <Plus :size="15" />

@@ -134,7 +134,7 @@ test('every module is exposed, siblings are disjoint, and child fields belong to
       seen.add(pair)
     }
   }
-  assert.equal(Object.values(specs).filter((s) => s.module).length, 27)
+  assert.equal(Object.values(specs).filter((s) => s.module).length, 30)
   assert.equal(availableTemplates([]).length, 5)
   assert.equal(availableTemplates(offline.capabilities.features).length, 17)
 })
@@ -176,12 +176,12 @@ test('all compact inputs split into editable nodes and restore without discarded
   assert.deepEqual(base, original)
   const sent = exchange(expanded, version)
   assert.deepEqual(readWorkflow(JSON.stringify(sent)), sent)
-  assert.equal(expanded.nodes.length, base.nodes.length + 19)
+  assert.equal(expanded.nodes.length, base.nodes.length + 20)
   for (const n of sent.nodes) {
     assert.ok(!n.inactive && !n.drafts)
     for (const p of parts(sent, n)) {
-      if (n.kind === 'precision') {
-        assert.equal(p.kind, 'kernels')
+      if (n.kind === 'precision' || n.kind === 'schedule') {
+        assert.ok(n.kind === 'precision' ? ['kernels', 'dtypes'].includes(p.kind) : p.kind === 'warmup')
         assert.ok(!p.source)
         continue
       }
@@ -202,6 +202,46 @@ test('all compact inputs split into editable nodes and restore without discarded
   let small = expanded
   for (const host of base.nodes) if (parts(small, host).length) small = merge(small, host)
   assert.deepEqual(JSON.parse(JSON.stringify(small)), original)
+})
+
+test('precision and schedule subnodes retain active values and drafts across split and merge', () => {
+  const base = templates.find((t) => t.title === 'MOSS · 训练中采样')!.create()
+  const opt = node(base, 'optimizer')!,
+    runtime = node(base, 'runtime')!
+  Object.assign(opt.params, {
+    'training.warmup_ratio': 0.15,
+    'training.warmup_start_ratio': 0.3,
+    'training.lr_cycles': 3,
+    'training.schedule': 'cosine_restarts',
+    'training.hold_steps': 4,
+    'training.weight_decay': 0.07,
+    'training.max_grad_norm': 2,
+  })
+  delete opt.params['training.warmup_steps']
+  opt.inactive = { 'training.warmup_steps': 9, 'training.lr_power': 2 }
+  Object.assign(runtime.params, {
+    'training.precision': 'bf16',
+    'training.adapter_precision': 'fp32',
+    'runtime.base_storage': 'int8',
+  })
+  let w = split(split(split(base, opt, 'schedule'), opt, 'update_limits'), runtime, 'precision')
+  const schedule = w.nodes.find((n) => n.kind === 'schedule')!
+  const precision = w.nodes.find((n) => n.kind === 'precision')!
+  w = split(split(w, schedule, 'warmup'), precision, 'dtypes')
+  const sent = exchange(w, version)
+  for (const host of [opt, runtime]) assert.deepEqual(effective(sent, node(sent, host.id)!), host.params)
+  assert.deepEqual(sent.nodes.find((n) => n.kind === 'warmup')!.params, {
+    'training.warmup_ratio': 0.15,
+    'training.warmup_start_ratio': 0.3,
+  })
+  assert.deepEqual(sent.nodes.find((n) => n.kind === 'update_limits')!.params, {
+    'training.weight_decay': 0.07,
+    'training.max_grad_norm': 2,
+  })
+  assert.equal(sent.nodes.find((n) => n.kind === 'dtypes')!.params['training.adapter_precision'], 'fp32')
+  assert.throws(() => merge(w, opt, 'schedule'), /合并下一级/)
+  for (const host of [precision, schedule, runtime, opt]) w = merge(w, node(w, host.id)!)
+  assert.deepEqual(JSON.parse(JSON.stringify(w)), JSON.parse(JSON.stringify(base)))
 })
 
 test('two branches can share one policy, merge copies its value only into the chosen owner', () => {

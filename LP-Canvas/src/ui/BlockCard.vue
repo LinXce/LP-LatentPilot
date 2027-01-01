@@ -1,12 +1,29 @@
 <script setup lang="ts">
-import { cardProperties } from '../flow/cardProperties'
+import { cardSettings, detailRows } from '../flow/cardProperties'
+import {
+  cardHeight,
+  cardScale,
+  cardWidth,
+  defaultCardWidth,
+  minCardWidth,
+  maxCardWidth,
+  maxCardPercent,
+  minCardPercent,
+  naturalHeight,
+  shownRows,
+  detailHeight,
+  detailRowLimit,
+  detailRowPitch,
+  type StageBlock,
+} from '../flow/dimensions'
 import { fieldOwner } from '../flow/preparation'
 import { hints } from '../flow/hints'
-import { computed } from 'vue'
+import { computed, useId } from 'vue'
 import Observation from '../run/Observation.vue'
 import { comparisonNode } from '../run/state'
 import { branchIndex } from '../flow/branches'
 import InlineField from './InlineField.vue'
+import ResizeGrip from './ResizeGrip.vue'
 import {
   ChevronDown,
   Settings2,
@@ -18,20 +35,27 @@ import {
 } from '@lucide/vue'
 import { specs, online } from '../client'
 import { providers } from '../flow/valueLinks'
-import { parts } from '../flow/modules'
+import { effective, parts } from '../flow/modules'
+import DatasetPreviewButton from '../library/DatasetPreviewButton.vue'
 import { toggleParts } from '../flow/moduleActions'
 import { canPreview, preflight, previewFor, reopenPreview } from '../flow/preflight'
-import type { Block } from '../flow/types'
-import { doc, patch, jump, readonly, edit } from '../flow/editor'
-import { color, height, icons, width, socketY } from '../flow/visual'
+import { doc, patch, jump, readonly, edit, select } from '../flow/editor'
+import { color, icons, localSocketY } from '../flow/visual'
 import { quick } from '../flow/labels'
 import { fieldsFor } from '../flow/fields'
-const emit = defineEmits<{ editSettings: [id: string, key?: string] }>()
+const emit = defineEmits<{
+  editSettings: [id: string, key?: string]
+  toggleDetails: [id: string]
+  previewSize: [id: string, size?: Pick<StageBlock, 'card_scale' | 'card_width'>]
+  previewRows: [id: string, rows?: number]
+  resizeRows: [id: string, rows: number, revealAll?: boolean]
+}>()
 const props = defineProps<{
-  n: Block
+  n: StageBlock
   chosen: boolean
   active: boolean
   compact: boolean
+  resizable?: boolean
   animate?: boolean
   wireTypes?: { side: string; types: string[] }
 }>()
@@ -45,8 +69,29 @@ const expanded = computed(() => modules.value.every((p) => p.source))
 const connected = computed(() => new Set(modules.value.filter((p) => p.source).map((p) => p.kind)))
 const shared = computed(() => providers(doc.value, n.value))
 const warnings = computed(() => hints(doc.value, n.value, spec.value, fieldsFor(n.value)))
-const rows = computed(() =>
-  cardProperties(n.value).slice(0, height(n.value) >= 208 && !training.value ? 3 : 2),
+const fields = computed(() => cardSettings(n.value))
+const rows = computed(() => fields.value.common)
+const full = computed(() => !!n.value[detailHeight])
+const details = computed(() => (full.value ? detailRows(n.value, fields.value.extra) : []))
+const detailId = useId()
+const scrollable = computed(() => details.value.length > shownRows(n.value))
+function showAllRows() {
+  const count = fields.value.extra.length
+  const fit = shownRows(n.value) !== count
+  emit('resizeRows', n.value.id, fit ? count : count > detailRowLimit ? detailRowLimit : 0, true)
+}
+const toggleTitle = computed(
+  () =>
+    (full.value ? '收起' : '展开') +
+    '「' +
+    title.value +
+    '」的详细设置，共 ' +
+    fields.value.extra.length +
+    ' 项' +
+    (fields.value.changed ? '，已修改 ' + fields.value.changed + ' 项' : '') +
+    ((full.value ? scrollable.value : fields.value.extra.length > detailRowLimit)
+      ? '。可在节点内滚动查看'
+      : ''),
 )
 const editable = computed(
   () =>
@@ -54,12 +99,36 @@ const editable = computed(
     spec.value.version === n.value.version &&
     (!!quick[n.value.kind] || n.value.kind === 'value'),
 )
+// Native scrolling owns the wheel, including at the two ends of the list.
+// Keep a focused number input from changing the training value on scroll.
+function scrollDetails(e: WheelEvent) {
+  if (e.ctrlKey || e.metaKey) return
+  e.stopPropagation()
+  if (!(
+    e.target instanceof HTMLInputElement &&
+    e.target.type === 'number' &&
+    e.target === document.activeElement
+  ))
+    return
+  e.preventDefault()
+  const list = e.currentTarget as HTMLElement
+  const unit = e.deltaMode === 1 ? detailRowPitch : e.deltaMode === 2 ? list.clientHeight : 1
+  list.scrollTop += e.deltaY * unit
+}
 function openField(key: string) {
   jump(fieldOwner(doc.value, n.value, key, specs.value).id, key)
 }
 function chooseTarget() {
   edit({ target: n.value.id })
   jump(n.value.id)
+}
+function sizeTo(key: 'card_width' | 'card_scale', value: number) {
+  const original = branchIndex(doc.value).byId.get(n.value.id)
+  if (readonly.value || !original) return
+  const fallback = key === 'card_scale' ? 1 : defaultCardWidth(original)
+  if ((original[key] ?? fallback) === value) return
+  select(original.id)
+  patch(original.id, { [key]: value === fallback ? undefined : value })
 }
 </script>
 <template>
@@ -69,10 +138,13 @@ function chooseTarget() {
     :class="['block', n.kind, { chosen, active, compact, folded: n.folded }]"
     :style="{
       '--tint': color(n.kind),
-      width: width(n) + 'px',
-      height: height(n) + 'px',
-      '--summary-shift': (height(n) - 48) / 2 + 'px',
-      transform: 'translate(' + n.x + 'px,' + n.y + 'px)',
+      '--inverse-card': 1 / cardScale(n),
+      width: cardWidth(n) + 'px',
+      height: naturalHeight(n) + 'px',
+      '--card-height': cardHeight(n) + 'px',
+      '--detail-height': full ? naturalHeight(n) - cardHeight(n) + 'px' : undefined,
+      '--summary-shift': (naturalHeight(n) - 48) / 2 + 'px',
+      transform: 'translate(' + n.x + 'px,' + n.y + 'px) scale(' + cardScale(n) + ')',
     }"
     tabindex="0"
     @keydown.enter.self="jump(n.id)"
@@ -81,6 +153,11 @@ function chooseTarget() {
     <header>
       <component :is="icons[n.kind] || icons.unknown" :size="19" />
       <strong :title="compact ? undefined : title">{{ title }}</strong>
+      <DatasetPreviewButton
+        v-if="!compact && editable && n.kind === 'subset'"
+        icon-only
+        :params="effective(doc, n, specs)"
+      />
       <button
         v-if="!compact && editable"
         class="more-settings"
@@ -130,8 +207,14 @@ function chooseTarget() {
             suggested: wireTypes?.side === side && s.types.some((t) => wireTypes?.types.includes(t)),
           },
         ]"
-        :title="s.label + (side === 'in' ? ' 输入' : ' 输出')"
-        :style="{ top: socketY(n, side, i, s.id) + 'px', '--wire': color(s.id) }"
+        :title="
+          training && side === 'out' && s.id === 'output'
+            ? '保存 · 设置写入位置、间隔和导出精度'
+            : training && side === 'out' && s.id === 'artifacts'
+              ? '产物 · 查看或下载已生成的保存点与权重'
+              : s.label + (side === 'in' ? ' 输入' : ' 输出')
+        "
+        :style="{ top: localSocketY(n, side, i, s.id) - 1 + 'px', '--wire': color(s.id) }"
         :aria-label="title + ' ' + s.label + (side === 'in' ? ' 输入' : ' 输出')"
         :data-pin="s.id"
         :data-owner="n.id"
@@ -139,12 +222,16 @@ function chooseTarget() {
       >
         <span v-if="(!compact || animate) && !n.folded && (s.id !== 'value' || side !== 'in')">
           {{ s.label }}
-          <b v-if="side === 'in' && s.required">*</b>
+          <b v-if="s.required && (side === 'in' || (training && s.id === 'output'))">*</b>
         </span>
       </button>
     </template>
     <Transition name="card-detail" :css="!!animate">
-      <div v-if="!n.folded && !compact" class="card-detail">
+      <div
+        v-if="!n.folded && !compact"
+        class="card-detail"
+        :class="{ 'has-details': editable && fields.extra.length }"
+      >
         <div v-if="rows.length" :class="training ? 'train-meta' : 'properties'">
           <InlineField
             v-for="r in rows"
@@ -211,8 +298,50 @@ function chooseTarget() {
           </button>
         </div>
         <Observation v-else-if="['chart', 'artifacts', 'gallery'].includes(n.kind)" :node="n" />
-        <div v-else class="observe">
+        <div v-else-if="!editable" class="observe">
           {{ spec && n.version === spec.version ? '等待运行数据' : '未知节点或版本' }}
+        </div>
+        <button
+          v-if="editable && fields.extra.length"
+          type="button"
+          class="details-toggle nodrag"
+          :aria-label="toggleTitle"
+          :title="toggleTitle"
+          :aria-expanded="full"
+          :aria-controls="full ? detailId : undefined"
+          @click="emit('toggleDetails', n.id)"
+        >
+          <component :is="full ? ChevronUp : ChevronDown" :size="14" />
+          <span>{{ full ? '收起' : '展开' }}详细设置</span>
+          <span class="extra-count">· {{ fields.extra.length }} 项</span>
+          <small v-if="fields.changed">已改 {{ fields.changed }}</small>
+        </button>
+        <div
+          v-if="full && details.length"
+          :id="detailId"
+          class="inline-extras nodrag"
+          :class="{ scrollable }"
+          :tabindex="scrollable ? 0 : undefined"
+          role="region"
+          :aria-label="title + '的详细设置'"
+          @wheel="scrollDetails"
+          @keydown.space.self.stop
+          @keydown.delete.stop
+          @dblclick.stop
+        >
+          <InlineField
+            v-for="r in details"
+            :key="r.key"
+            :host="n"
+            :node="r.owner"
+            :name="r.key"
+            :field="r.field"
+            :value="r.value"
+            :placeholder="r.placeholder"
+            :hint="r.hint"
+            :summary="r.summary"
+            @open="emit('editSettings', r.owner.id, r.key)"
+          />
         </div>
         <button v-if="training" class="target" :disabled="readonly" @click="chooseTarget">
           <i :class="{ lit: doc.target === n.id }"></i>
@@ -221,5 +350,39 @@ function chooseTarget() {
         </button>
       </div>
     </Transition>
+    <ResizeGrip
+      v-if="resizable && !readonly && !compact && !n.folded && editable && fields.extra.length"
+      side="bottom"
+      :label="'调整「' + title + '」详细设置行数'"
+      :pitch="detailRowPitch"
+      :min="0"
+      :max="fields.extra.length"
+      :value="shownRows(n)"
+      @preview="emit('previewRows', n.id, $event)"
+      @change="emit('resizeRows', n.id, $event)"
+      @reset="showAllRows"
+    />
+    <ResizeGrip
+      v-if="resizable && !readonly && !compact && !n.folded"
+      side="edge"
+      :label="'调整「' + title + '」节点宽度'"
+      :min="minCardWidth(n)"
+      :max="maxCardWidth"
+      :value="cardWidth(n)"
+      @preview="emit('previewSize', n.id, $event === undefined ? undefined : { card_width: $event })"
+      @change="sizeTo('card_width', $event)"
+      @reset="sizeTo('card_width', defaultCardWidth(n))"
+    />
+    <ResizeGrip
+      v-if="resizable && !n.folded && !readonly"
+      side="corner"
+      :label="'缩放「' + title + '」节点'"
+      :min="minCardPercent"
+      :max="maxCardPercent"
+      :value="Math.round(cardScale(n) * 100)"
+      @preview="emit('previewSize', n.id, $event === undefined ? undefined : { card_scale: $event / 100 })"
+      @change="sizeTo('card_scale', $event / 100)"
+      @reset="sizeTo('card_scale', 1)"
+    />
   </article>
 </template>

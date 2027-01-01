@@ -27,7 +27,17 @@ await withPage(async (page, server) => {
     ...structuredClone(caps),
     features: caps.features.filter(
       (f) =>
-        !['library_sets', 'library_sort', 'browse_filter', 'vae_encode_cpu', 'vram_budget'].includes(f),
+        ![
+          'library_sets',
+          'library_sort',
+          'dataset_gallery',
+          'dataset_quality',
+          'storage',
+          'local_tuning',
+          'browse_filter',
+          'vae_encode_cpu',
+          'vram_budget',
+        ].includes(f),
     ),
   }
   single.nodes.subset.title = '数据子集'
@@ -43,6 +53,14 @@ await withPage(async (page, server) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.reload()
   await page.locator('.connection i.lit').waitFor()
+  await page.locator('.block.runtime header strong').click()
+  assert.equal(await button('本机测速').count(), 0)
+  await button('设置').click()
+  await page.getByRole('tab', { name: '存储空间' }).click()
+  await page.getByText('请连接支持存储管理的本机引擎。').waitFor()
+  assert.equal(await button('预览清理').count(), 0)
+  await page.keyboard.press('Escape')
+  await page.locator('.settings-dialog').waitFor({ state: 'hidden' })
   await button('新建工作流').click()
   const picker = page.locator('dialog.new-workflow')
   assert.equal(await picker.locator('.tier-filter').count(), 0)
@@ -90,8 +108,10 @@ await withPage(async (page, server) => {
   assert.equal(await button('添加路径组').count(), 0)
   await page.keyboard.press('Escape')
   await page.locator('.entry-form').waitFor({ state: 'detached' })
+  assert.equal(await page.locator('.block.subset .dataset-preview-button').count(), 0)
   await button('数据集管理').click()
   await button('新建数据集').click()
+  assert.equal(await button('预览图片').count(), 0)
   await page.locator('.entry-form').waitFor()
   assert.equal(
     await page.locator('.entry-form').getByRole('button', { name: '添加数据集', exact: true }).count(),
@@ -114,6 +134,7 @@ await withPage(async (page, server) => {
     (f) =>
       ![
         'control',
+        'output_sink',
         'modules',
         'preview',
         'lora_design',
@@ -126,6 +147,11 @@ await withPage(async (page, server) => {
         'model_projections',
       ].includes(f),
   )
+  const policy = legacy.nodes.train.outputs.shift()
+  assert.equal(policy.id, 'output')
+  legacy.nodes.train.inputs.splice(2, 0, policy)
+  legacy.nodes.output.inputs = legacy.nodes.output.inputs.filter((p) => p.id !== 'output')
+  legacy.nodes.output.outputs = [policy]
   delete legacy.components.base_models
   legacy.components.compatibility = legacy.components.compatibility.filter((pair) =>
     pair.base_model.startsWith('moss_'),
@@ -163,7 +189,20 @@ await withPage(async (page, server) => {
     0,
   )
   await page.locator('.flowname').click()
+  await page.locator('.block.train [data-pin=output][data-side=out]').waitFor()
+  await page.locator('.block.output [data-pin=output][data-side=in]').waitFor()
+  const checking = page.waitForRequest('**/api/v1/checks')
   await page.locator('.topbar .primary').click()
+  const submitted = (await checking).postDataJSON().flow
+  assert.deepEqual(
+    submitted.edges.find((e) => e.port === 'output'),
+    {
+      source: 'output',
+      out: 'output',
+      target: 'train',
+      port: 'output',
+    },
+  )
   await page.locator('.check-tag.ready').waitFor()
   await page.getByText(/服务缺少训练控制能力/).waitFor()
   assert.equal(await page.locator('.check .primary').count(), 0)

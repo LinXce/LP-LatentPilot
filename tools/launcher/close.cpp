@@ -28,7 +28,7 @@ void warn(HWND window, const wchar_t* message) {
     editor::post(L"service-close-failed");
     if (IsIconic(window) || !IsWindowVisible(window)) ShowWindow(window, SW_RESTORE);
     InvalidateRect(window, nullptr, FALSE);
-    MessageBoxW(window, message, L"尚未退出 · LP Training Suite", MB_OK | MB_ICONWARNING);
+    MessageBoxW(window, message, L"尚未退出 · LP-LatentPilot", MB_OK | MB_ICONWARNING);
     reset(window);
 }
 
@@ -70,7 +70,7 @@ void act(HWND window, LPARAM choice, bool editorReady) {
         return;
     }
     reset(window);
-    if (choice == Hide && !IsIconic(window)) PostMessageW(window, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+    if (choice == Hide) PostMessageW(window, MinimizeToTray, 0, 0);
 }
 
 // Native monitor, hidden tray and a WebView which has not acknowledged the
@@ -105,7 +105,7 @@ void nativePrompt(HWND window, bool editorReady) {
     if (!hidden) config.dwFlags |= TDF_POSITION_RELATIVE_TO_WINDOW;
     config.hMainIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
     config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
-    config.pszWindowTitle = detached ? L"关闭失效窗口 · LP Training Suite" : L"退出应用和服务 · LP Training Suite";
+    config.pszWindowTitle = detached ? L"关闭失效窗口 · LP-LatentPilot" : L"退出应用和服务 · LP-LatentPilot";
     config.pszMainInstruction = title.c_str();
     config.pszContent = body.c_str();
     config.cButtons = hidden || detached ? 1 : 2;
@@ -128,7 +128,7 @@ void prompt(HWND window, bool editorReady) {
         return;
     }
     if (!queue.received && !queue.replaced && !queue.stopped) {
-        warn(window, L"暂时无法核对训练任务，窗口已保留。请检查本机服务后再试，或最小化到托盘。");
+        warn(window, L"暂时无法核对训练任务，窗口已保留。请检查本机服务后再试，或最小化到任务栏。");
         return;
     }
     if (queue.received && (!queue.active || queue.closing)) {
@@ -215,7 +215,7 @@ void saved(HWND window, bool success) {
     const wchar_t* question = queue.received ?
         L"尚未确认草稿已保存。仍要丢弃未保存的编辑、停止本机服务并退出吗？" :
         L"尚未确认草稿已保存。仍要丢弃未保存的编辑并关闭失效窗口吗？";
-    if (MessageBoxW(window, question, L"LP Training Suite",
+    if (MessageBoxW(window, question, L"LP-LatentPilot",
                     MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
         stop(window);
     } else reset(window);

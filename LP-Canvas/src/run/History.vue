@@ -44,9 +44,17 @@ const text = (v: unknown) => (v === undefined ? '未指定' : JSON.stringify(v))
         <Copy :size="14" />
         复制为新工作流
       </button>
+      <button
+        @click="
+          download(target.name + '-' + target.id.slice(0, 7) + '.lpflow.json', JSON.stringify(record.flow))
+        "
+      >
+        <Download :size="14" />
+        导出任务工作流
+      </button>
       <button @click="download(target.name + '-' + target.id.slice(0, 7) + '.toml', record.native)">
         <Download :size="14" />
-        原生配置
+        导出训练参数
       </button>
     </div>
     <p>

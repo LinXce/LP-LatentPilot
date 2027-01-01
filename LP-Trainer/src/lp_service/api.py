@@ -11,12 +11,24 @@ from fastapi.staticfiles import StaticFiles
 
 from lp_trainer.files import UserError, plain_path
 
-from . import assets, checks, history, library, runs
+from . import (
+    assets,
+    checks,
+    dataset_gallery,
+    history,
+    library,
+    runs,
+    storage,
+    tuning,
+    workflow_drafts,
+    workflow_location,
+)
 from .catalog import capabilities, catalog
 from .errors import Problem
 from .resources import Roots
 from .scheduler import Scheduler
 from .store import Store
+from .workflow_watch import observe
 
 
 def policy(app, port, dev_port, store):
@@ -104,13 +116,16 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
     roots = Roots(home, grants, picker=picker)
     inspector = checks.Checks(roots)
     scheduler = Scheduler(Store(roots.home))
+    tuner = tuning.Tuner(scheduler.store, roots)
 
     @asynccontextmanager
     async def lifespan(app):
         scheduler.start()
         try:
-            yield
+            with observe(records.workflows):
+                yield
         finally:
+            tuner.close()
             scheduler.close()
             inspector.close()
 
@@ -120,7 +135,8 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
 
     @app.get("/api/v1/capabilities")
     def info():
-        return {**capabilities(), "picker": roots.allow_picker, "closing": scheduler.store.closing}
+        return {**capabilities(), "picker": roots.allow_picker, "workflow_folder": library.can_open_folder(),
+                "closing": scheduler.store.closing}
 
     @app.get("/api/v1/diagnostics")
     def diagnostics():
@@ -160,7 +176,12 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
     def choose(body: dict):
         return roots.pick(body.get("role"))
 
-    library.register(app, scheduler.store, roots)
+    records = library.register(app, scheduler.store, roots, canvas=plain_path(canvas) if canvas else None)
+    workflow_location.register(app, records.workflows, roots)
+    workflow_drafts.register(app, scheduler.store)
+    dataset_gallery.register(app, roots)
+    storage.register(app, roots, scheduler.store)
+    tuning.register(app, tuner)
     checks.register(app, inspector)
     assets.register(app, scheduler.store)
     history.register(app, scheduler.store, roots)

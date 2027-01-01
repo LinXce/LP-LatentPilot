@@ -5,7 +5,7 @@
 #include <roapi.h>
 
 namespace {
-constexpr wchar_t Title[] = L"LP Training Suite";
+constexpr wchar_t Title[] = L"LP-LatentPilot";
 Launch launch;
 bool monitoring = false, ready = false, wantMonitor = false, wantEditor = false;
 bool minimized = false, dark = false;
@@ -63,7 +63,7 @@ void startEditor(HWND window) {
         else if (!IsZoomed(window)) position(window);
     }
     ready = wantEditor = false;
-    SetWindowTextW(window, L"正在打开画布 · LP Training Suite");
+    SetWindowTextW(window, L"正在打开画布 · LP-LatentPilot");
     InvalidateRect(window, nullptr, FALSE);
     SetTimer(window, Startup, 25000, nullptr);
     editor::open(window, launch, returning, restoreDraft);
@@ -95,9 +95,11 @@ void resized(HWND window, bool hiding) {
         windowClose::cancelPrompt(window);
         ++minimizeId;
         triedPark = false;
-        PostMessageW(window, MinimizeToTray, 0, 0);
     }
     minimized = hiding;
+    // A normal Windows minimize leaves the window on the taskbar. Training
+    // can still park the WebView independently of how the window was hidden.
+    if (hiding) refresh(window);
     if (restored) {
         tray::remove(window);
         KillTimer(window, Refresh);
@@ -108,7 +110,7 @@ void resized(HWND window, bool hiding) {
             monitor::layout(window);
             InvalidateRect(window, nullptr, FALSE);
             if (restored) {
-                wantEditor = !forceMonitor;
+                wantEditor = restoreDraft && !forceMonitor;
                 if (restoreDraft && forceMonitor && !IsZoomed(window)) position(window);
                 refresh(window);
             }
@@ -157,14 +159,15 @@ void paint(HWND window) {
         FillRect(dc, &area, reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(0, 47, 167));
-        DrawTextW(dc, L"LP Canvas  ·  正在打开画布", -1, &area, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+        DrawTextW(dc, L"LP-LatentPilot  ·  正在打开画布", -1, &area, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
     }
     EndPaint(window, &ps);
 }
 
 LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
     if (tray::taskbarRestarted(message)) {
-        if (minimized && !tray::attach(window)) ShowWindow(window, SW_SHOWMINNOACTIVE);
+        if (minimized && !IsWindowVisible(window) && !tray::attach(window))
+            ShowWindow(window, SW_SHOWMINNOACTIVE);
         return 0;
     }
     switch (message) {
@@ -189,10 +192,9 @@ LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
     case FrameCommand: frame::command(window, w); return 0;
     case TrayEvent: tray::event(window, l); return 0;
     case MinimizeToTray:
-        if (minimized) {
-            if (tray::attach(window)) ShowWindow(window, SW_HIDE);
-            refresh(window);
-        }
+        // Only the explicit tray action in the exit prompt reaches here.
+        if (!IsIconic(window)) ShowWindow(window, SW_MINIMIZE);
+        if (minimized && tray::attach(window)) ShowWindow(window, SW_HIDE);
         return 0;
     case Parked:
         if (w == minimizeId && triedPark && minimized && ready && !monitoring && !windowClose::pending()) {
@@ -232,7 +234,7 @@ LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
         ready = true;
         frame::notifySize(window, true);
         if (!w) editor::post(L"manual-drag");
-        SetWindowTextW(window, L"LP Canvas · LP Training Suite");
+        SetWindowTextW(window, L"LP-LatentPilot · LP Canvas");
         if (wantMonitor) editor::post(L"monitor");
         wantMonitor = false;
         if (minimized) {
@@ -308,7 +310,7 @@ int showWindow(const std::wstring& name, int show) {
 }
 
 int run(int show) {
-    const auto name = L"LPTrainingSuite." + launch.instance;
+    const auto name = L"LPLatentPilot." + launch.instance;
     const auto mutex = L"Local\\" + name;
     HANDLE gate = CreateMutexW(nullptr, FALSE, mutex.c_str());
     if (!gate) return 1;

@@ -34,11 +34,38 @@ class _Observe(TorchDispatchMode):
         return out
 
 
+def _aligned_rows(rows):
+    return rows + (-rows) % 64
+
+
 class Attention:
-    def __init__(self, preference="auto"):
+    @classmethod
+    def for_run(cls, cfg, device):
+        # cuDNN builds separate execution plans for each unseen shape. Only
+        # change the automatic path on the tested non-Flash CUDA configuration.
+        from .registry import MOSS
+
+        r = cfg["runtime"]
+        preference = r.get("attention_backend", "auto")
+        optimize = (preference == "auto" and cfg["components"]["base_model"] in MOSS
+                    and r.get("compute_mode") == "fast_int8" and device.type == "cuda"
+                    and not torch.version.hip and torch.cuda.get_device_capability(device) == (12, 0)
+                    and torch.backends.cudnn.is_available()
+                    and not torch.backends.cuda.is_flash_attention_available())
+        return cls(preference, optimize_moss=optimize)
+
+    def __init__(self, preference="auto", *, optimize_moss=False):
         self.preference = preference
         self.observed = Counter()
         self.signatures = set()
+        self.optimize_moss = optimize_moss and preference == "auto"
+        self.aligned = self.short = 0
+
+    def query_rows(self, rows):
+        """Upper bound retained by a cropped SDPA output for this bucket."""
+        if self.optimize_moss and 2048 <= rows <= 65535:
+            return _aligned_rows(rows)
+        return rows
 
     def priority(self):
         order = list(_BACKENDS.values())
@@ -60,11 +87,51 @@ class Attention:
             _ACTIVE.reset(token)
 
     def summary(self):
-        return dict(preference=self.preference, probes=len(self.signatures), observed=dict(self.observed))
+        report = dict(preference=self.preference, probes=len(self.signatures), observed=dict(self.observed))
+        if self.optimize_moss:
+            report.update(aligned_queries=self.aligned, short_sequences=self.short)
+        return report
 
 
-def sdpa(q, k, v, attn_mask=None, *, enable_gqa=False):
-    plan = _ACTIVE.get()
+def sdpa(q, k, v, attn_mask=None, *, enable_gqa=False, plan=None):
+    plan = plan or _ACTIVE.get()
+    if (plan is not None and plan.optimize_moss and q.is_cuda and attn_mask is None and not enable_gqa
+            and q.ndim == 4 and q.shape == k.shape == v.shape and q.shape[:2] == (1, 24)
+            and q.size(3) == 128 and q.dtype == k.dtype == v.dtype == torch.bfloat16
+            and torch.is_grad_enabled() and not torch.are_deterministic_algorithms_enabled()):
+        length = q.size(2)
+        frozen = not (q.requires_grad or k.requires_grad or v.requires_grad)
+        if 0 < length <= 512 and frozen:
+            # Tiny text-only attention: avoid building a new cuDNN graph for
+            # each caption length. Keep all native fallbacks in the priority list.
+            order = plan.priority()
+            order.remove(SDPBackend.EFFICIENT_ATTENTION)
+            plan.short += 1
+            with sdpa_kernel([SDPBackend.EFFICIENT_ATTENTION, *order], set_priority=True):
+                return _dispatch(plan, q, k, v, None, False)
+        if 2048 <= length <= 65535:
+            return _aligned(plan, q, k, v, frozen)
+    return _dispatch(plan, q, k, v, attn_mask, enable_gqa)
+
+
+def _aligned(plan, q, k, v, frozen):
+    # A query never attends to another query. Pad only Q in BSHD layout:
+    # no extra K/V tokens, mask, softmax terms or gradient contributions.
+    length = q.size(2)
+    if tail := _aligned_rows(length) - length:
+        q = F.pad(q.transpose(1, 2), (0, 0, 0, 0, 0, tail)).transpose(1, 2)
+        plan.aligned += 1
+    if frozen:
+        # Request the same cuDNN training plan in the frozen prefix and
+        # adapted suffix. The temporary leaf is not connected to the model.
+        q = q.detach().requires_grad_()
+    out = _dispatch(plan, q, k, v, None, False)
+    if frozen:
+        out = out.detach()
+    return out[:, :, :length] if tail else out
+
+
+def _dispatch(plan, q, k, v, attn_mask, enable_gqa):
     if plan is not None and q.is_cuda and len(plan.signatures) < 16:
         key = q.shape, k.shape, q.dtype, attn_mask is not None, enable_gqa, q.requires_grad
         if key not in plan.signatures:

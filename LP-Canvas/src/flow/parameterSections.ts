@@ -2,8 +2,7 @@ import type { Block, Workflow } from './types.ts'
 import type { Specs } from './modules.ts'
 import { branchIndex, users } from './branches.ts'
 import { upstream, newBlock } from './graph.ts'
-import { freeInputY } from './modules.ts'
-import { height } from './visual.ts'
+import { freeColumnY, height } from './dimensions.ts'
 import { label } from './labels.ts'
 
 const sections = [
@@ -31,6 +30,8 @@ const sections = [
     'optimizer',
     'muon_kernel',
     'schedule',
+    'warmup',
+    'update_limits',
     'noise',
     'loss',
     'ema',
@@ -40,6 +41,7 @@ const sections = [
     '运行与输出',
     'runtime',
     'precision',
+    'dtypes',
     'kernels',
     'lora_kernel',
     'int8_kernel',
@@ -81,7 +83,7 @@ export function inputPosition(w: Workflow, task: Block, kind: string) {
   const column = inputs.find((n) => Math.abs(task.x - 306 - n.x) < 60)
   const x = column?.x ?? task.x - 306
   const y = Math.max(task.y, ...inputs.filter((n) => n.x < task.x).map((n) => n.y + height(n) + 30))
-  return { x, y: freeInputY(w.nodes, newBlock(kind, x, y, {}, 'candidate')) }
+  return { x, y: freeColumnY(w.nodes, newBlock(kind, x, y, {}, 'candidate')) }
 }
 export function parameterSections(w: Workflow, specs: Specs, target: string, includeOthers: boolean) {
   const active = target ? upstream(w, target) : undefined

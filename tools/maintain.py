@@ -1,4 +1,4 @@
-"""Manage LP-Training-Suite source snapshots with Python 3.12+ (standard library)."""
+"""Manage LP-LatentPilot source snapshots with Python 3.12+ (standard library)."""
 
 import argparse
 import subprocess

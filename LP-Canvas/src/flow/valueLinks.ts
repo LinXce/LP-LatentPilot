@@ -1,6 +1,7 @@
 import type { Block, Field, Spec, Workflow, Params } from './types.ts'
 import { branchIndex } from './branches.ts'
 import { isSize, mpKey, resolutionKey, sizeKeys } from './size.ts'
+import { durationKeys, epochs, isDuration, steps } from './duration.ts'
 
 export function grouped(w: Workflow, host: Block) {
   return (
@@ -37,18 +38,23 @@ export function providers(w: Workflow, host: Block) {
   }
   return sources
 }
-// A size input owns one slot regardless of its unit. Keep the source map
+// Size and training duration each own one slot regardless of unit. Keep the source map
 // one-to-one so that moving a connection never duplicates an edge.
 export function providedKeys(sources: Map<string, Block>) {
-  return [...sources.keys()].flatMap((k) => (isSize(k) ? [...sizeKeys] : [k]))
+  return [...sources.keys()].flatMap((k) =>
+    isDuration(k) ? [...durationKeys] : isSize(k) ? [...sizeKeys] : [k],
+  )
 }
 export function providerFor(sources: Map<string, Block>, key: string) {
+  if (isDuration(key)) return sources.get(epochs) ?? sources.get(steps)
   return isSize(key) ? (sources.get(mpKey) ?? sources.get(resolutionKey)) : sources.get(key)
 }
 export function withValues(w: Workflow, host: Block) {
   const fields = providers(w, host)
   if (!fields.size) return host.params
   const p: Params = { ...host.params }
+  if (fields.has(steps)) delete p[epochs]
+  if (fields.has(epochs)) delete p[steps]
   if (fields.has(mpKey)) delete p[resolutionKey]
   if (fields.has(resolutionKey)) delete p[mpKey]
   for (const [key, n] of fields) p[key] = n.params[key]
@@ -67,7 +73,8 @@ export function checkBinding(
   if (keys.length !== 1 || !f || !shareable(k, f) || !acceptsField(dst.kind, k, f.owner, specs[dst.kind]))
     throw Error('请选择可以接收此参数的节点')
   if (grouped(w, dst) && groupScope.includes(k)) throw Error('请将训练范围接到分层训练策略')
-  if (providerFor(providers(w, dst), k)) throw Error((isSize(k) ? '分辨率或 MP' : k) + ' 已接入共享参数')
+  if (providerFor(providers(w, dst), k))
+    throw Error((isDuration(k) ? '训练总量' : isSize(k) ? '分辨率或 MP' : k) + ' 已接入共享参数')
   for (const edge of branchIndex(w).incoming.get(dst.id) ?? [])
     if (specs[edge.port]?.module?.fields.includes(k)) throw Error('请将共享参数接入已拆分的组件')
 }

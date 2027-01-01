@@ -3,6 +3,7 @@ import { fallback, inheritedKeys } from './groupValues'
 import { computeConflicts, placementKeys } from './conditional'
 import { enabled, fieldsFor, shortKey } from './fields'
 import { isSize, sizeKey } from './size'
+import { durationKey, isDuration } from './duration'
 import { acceptsField, effective, parts } from './modules'
 import { grouped, groupScope, providers, providedKeys } from './valueLinks'
 import { budgetKey } from './vramPresets'
@@ -11,7 +12,7 @@ import { dataSearchTerm } from './dataNames'
 import { quick, label } from './labels'
 import { doc } from './editor'
 import { specs, snapshot } from '../client'
-import type { Block, Catalog, Params } from './types'
+import type { Block, Catalog, Field, Params, Spec } from './types'
 
 // Keep card priorities and the common section in sync when the user switches modes.
 export function primaryKeys(n: Block, values: Params) {
@@ -43,20 +44,23 @@ export function primaryKeys(n: Block, values: Params) {
     else if (format === 'layout_json') keys = ['data.caption_format', 'data.caption_extension']
     else keys = ['data.caption_format', 'data.prefix', 'data.suffix']
   }
-  return keys.map((key) => {
-    if (isSize(key)) return sizeKey(values)
-    if (
-      key === 'training.save_every' &&
-      Number(values['training.save_every_epochs']) > 0 &&
-      values[key] === 0
-    )
-      return 'training.save_every_epochs'
-    if (key === 'training.warmup_steps' && Number(values['training.warmup_ratio']) > 0)
-      return 'training.warmup_ratio'
-    if (key === 'training.max_steps' && Number(values['training.max_epochs']) > 0)
-      return 'training.max_epochs'
-    return shortKey(n, key)
-  })
+  return [
+    ...new Set(
+      keys.map((key) => {
+        if (isSize(key)) return sizeKey(values)
+        if (
+          key === 'training.save_every' &&
+          Number(values['training.save_every_epochs']) > 0 &&
+          values[key] === 0
+        )
+          return 'training.save_every_epochs'
+        if (key === 'training.warmup_steps' && Number(values['training.warmup_ratio']) > 0)
+          return 'training.warmup_ratio'
+        if (isDuration(key)) return durationKey(values)
+        return shortKey(n, key)
+      }),
+    ),
+  ]
 }
 
 export function unavailability(n: Block, catalog: Catalog) {
@@ -73,21 +77,36 @@ export function boundKeys(n: Block) {
     ...parts(w, n, specs.value).flatMap((p) => (p.source ? p.fields : [])),
   ])
 }
+// Filter the full catalog only once per descriptor and model/adapter pair.
+const entries = new WeakMap<Spec, WeakMap<Record<string, Field>, [string, Field][]>>()
+function ownedEntries(n: Block, spec: Spec) {
+  const fields = fieldsFor(n)
+  let cache = entries.get(spec)
+  if (!cache) entries.set(spec, (cache = new WeakMap()))
+  let fieldsForKind = cache.get(fields)
+  if (!fieldsForKind) {
+    fieldsForKind = Object.entries(fields).filter(
+      ([key, f]) =>
+        !['output.directory', 'data.subsets'].includes(key) && acceptsField(n.kind, key, f.owner, spec),
+    )
+    cache.set(fields, fieldsForKind)
+  }
+  return fieldsForKind
+}
 export function parameterRows(n: Block, bound = boundKeys(n)) {
   const w = doc.value,
     spec = specs.value[n.kind]
   if (!spec || spec.version !== n.version) return []
   const values = effective(w, n, specs.value)
   const common = primaryKeys(n, values)
-  return Object.entries(fieldsFor(n))
+  return ownedEntries(n, spec)
     .filter(
-      ([key, f]) =>
-        acceptsField(n.kind, key, f.owner, spec) &&
+      ([key]) =>
         (n.kind !== 'value' || Object.hasOwn(n.params, key)) &&
         !bound.has(key) &&
+        (n.kind === 'value' || !isDuration(key) || key === durationKey(values)) &&
         !(values['runtime.low_vram'] && placementKeys.includes(key)) &&
-        (!isSize(key) || key === sizeKey(values)) &&
-        !['output.directory', 'data.subsets'].includes(key),
+        (!isSize(key) || key === sizeKey(values)),
     )
     .map(([key, f]) => {
       const inherited = n.kind === 'layer_group' && inheritedKeys.includes(key)
@@ -110,6 +129,15 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
 }
 export type ParameterRow = ReturnType<typeof parameterRows>[number]
 
+export function changedParameter(row: ParameterRow) {
+  if (!row.modified) return false
+  const a = row.value,
+    b = row.f.default
+  return Array.isArray(a) && Array.isArray(b)
+    ? a.length !== b.length || a.some((v, i) => v !== b[i])
+    : a !== b
+}
+
 export function optionalParameter(row: ParameterRow) {
   return row.order === 99 && !row.f.required && !(row.allowed && row.key.endsWith('.projections'))
 }
@@ -120,6 +148,10 @@ export function matchingRows(rows: ParameterRow[], query: string) {
   return rows.filter(
     ({ key, f }) =>
       (key === budgetKey && matchesVramTier(search)) ||
+      (isDuration(key) &&
+        '训练总量 训练目标 总轮次 训练轮次 总更新步数 训练步数 training.max_epochs training.max_steps'.includes(
+          search,
+        )) ||
       (isSize(key) && '分辨率 mp 像素上限 data.resolution data.megapixels'.includes(search)) ||
       (key + label(key) + f.detail).toLowerCase().includes(search),
   )

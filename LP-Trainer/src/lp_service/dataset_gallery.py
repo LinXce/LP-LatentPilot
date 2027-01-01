@@ -1,0 +1,184 @@
+"""Session-scoped, read-only browsing of a bound dataset, independent of preflight."""
+
+import os
+import secrets
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass
+from pathlib import Path
+
+from fastapi import Query
+
+from lp_trainer import config
+from lp_trainer.data.samples import IMAGES
+from lp_trainer.files import plain_path
+
+from .dataset_media import caption_text, render
+from .dataset_quality import FILTERS, Quality
+from .errors import Problem, require
+from .library_content import DATA_PATH, resolve_path
+
+_PAGE = 48
+_STATES = ("all", "paired", "missing", "conflict", "fixed")
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    name: str
+    state: str
+    caption: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Index:
+    ref: str
+    entries: tuple[Entry, ...]
+    skipped: int
+    quality: Quality
+
+    def page(self, key, offset=0, q="", state="all"):
+        checked = self.quality.done
+        counts = dict.fromkeys(_STATES + FILTERS if checked else _STATES, 0)
+        require(state in counts, "不支持的图片筛选条件")
+        items = []
+        query = q.strip().casefold()
+        for i, entry in enumerate(self.entries):
+            if query and query not in entry.name.casefold():
+                continue
+            issues = self.quality.issues(i, entry.state) if checked else ()
+            if (state == "all" or state == entry.state or state in issues) and offset <= counts[state] < offset + _PAGE:
+                item = {"id": i, "name": entry.name, "state": entry.state}
+                if checked:
+                    item.update(issues=issues[1:], peer=self.quality.peer(i, self.entries))
+                items.append(item)
+            counts["all"] += 1
+            counts[entry.state] += 1
+            for issue in issues:
+                counts[issue] += 1
+        return {"key": key, "offset": offset, "limit": _PAGE, "total": counts[state],
+                "counts": counts, "items": items, "skipped": self.skipped,
+                **({"quality": self.quality.summary()} if checked else {})}
+
+    def file(self, roots, item, *, caption=False):
+        require(0 <= item < len(self.entries), "未找到图片，请刷新", status=404)
+        entry = self.entries[item]
+        name = entry.caption if caption else entry.name
+        require(name, "没有唯一匹配的文本标签", status=404)
+        # Recheck the current binding and every component, including directories
+        # that may have been replaced by junctions after the listing was built.
+        folder = resolve_path(roots, DATA_PATH, self.ref)
+        path = plain_path(folder / name)
+        require(path.is_file() and path.resolve().is_relative_to(folder.resolve()),
+                "文件已移动或删除，请刷新图片列表", status=404)
+        return path
+
+
+def scan(roots, payload):
+    require(isinstance(payload, dict), "请提供数据集设置")
+    ref = payload.get(DATA_PATH)
+    folder = resolve_path(roots, DATA_PATH, ref)
+
+    def setting(key):
+        field = config.COMMON_FIELDS[key]
+        return config.parse_value(key, field, payload.get(key, field.default))
+
+    recursive = setting("data.recursive")
+    mode = setting("data.caption_format")
+    extension = None if mode == "fixed" else setting("data.caption_extension")
+    # Same relative, case-insensitive stem as training. Keep conflicts visible
+    # instead of aborting the entire gallery at the first unpaired image.
+    images, captions = {}, {}
+    pending = [folder]
+    skipped = seen = 0
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(plain_path(directory)) as files:
+                for child in files:
+                    seen += 1
+                    require(seen <= 200_000, "目录过大，请选择较小的子目录预览")
+                    try:
+                        if child.is_symlink() or child.is_junction():
+                            continue
+                        if child.is_dir(follow_symlinks=False):
+                            if recursive:
+                                pending.append(Path(child.path))
+                            continue
+                        path = Path(child.path)
+                        suffix = path.suffix.lower()
+                        if (suffix not in IMAGES and suffix != extension) or not child.is_file(follow_symlinks=False):
+                            continue
+                        relative = path.relative_to(folder)
+                        stem = relative.with_suffix("").as_posix().casefold()
+                        group = images if suffix in IMAGES else captions
+                        group.setdefault(stem, []).append(relative.as_posix())
+                    except OSError:
+                        skipped += 1
+        except OSError:
+            if directory == folder:
+                raise Problem("无法读取数据集目录，请检查访问权限", code="disk") from None
+            skipped += 1
+    entries = []
+    for stem, names in sorted(images.items()):
+        matches = captions.get(stem, ())
+        if len(names) > 1 or len(matches) > 1:
+            state = "conflict"
+        elif not extension:
+            state = "fixed"
+        else:
+            state = "paired" if matches else "missing"
+        for name in sorted(names):
+            entries.append(Entry(name, state, matches[0] if state == "paired" else None))
+    return Index(ref, tuple(entries), skipped, Quality(mode))
+
+
+def register(app, roots):
+    indexes = OrderedDict()
+    lock = threading.Lock()
+    scanning = threading.Lock()
+    decoding = threading.BoundedSemaphore(2)
+    analyzing = threading.Lock()
+
+    def lookup(key):
+        with lock:
+            require(key in indexes, "预览已过期，请刷新图片列表", code="expired", status=410)
+            indexes.move_to_end(key)
+            return indexes[key]
+
+    @app.post("/api/v1/library/gallery")
+    def open_gallery(body: dict):
+        with scanning:
+            index = scan(roots, body.get("payload"))
+        key = secrets.token_urlsafe(18)
+        with lock:
+            indexes[key] = index
+            while len(indexes) > 4:
+                indexes.popitem(last=False)
+        return index.page(key)
+
+    @app.get("/api/v1/library/gallery/{key}")
+    def page(key: str, offset: int = Query(default=0, ge=0),
+             q: str = Query(default="", max_length=150), state: str = "all"):
+        return lookup(key).page(key, offset, q, state)
+
+    @app.post("/api/v1/library/gallery/{key}/quality")
+    def quality(key: str):
+        # The caller requests one bounded chunk at a time. Closing the gallery
+        # or pressing pause stops scheduling work without a background scanner.
+        require(analyzing.acquire(False), "已有图片检查正在进行，请稍后继续", status=409)
+        try:
+            index = lookup(key)
+            with decoding:
+                return index.quality.advance(roots, index)
+        finally:
+            analyzing.release()
+
+    @app.get("/api/v1/library/gallery/{key}/{item}/caption")
+    def caption(key: str, item: int):
+        return caption_text(lookup(key).file(roots, item, caption=True))
+
+    @app.get("/api/v1/library/gallery/{key}/{item}/{size}")
+    def image(key: str, item: int, size: str):
+        require(size in ("thumb", "large"), "预览尺寸无效", status=404)
+        with decoding:
+            return render(lookup(key).file(roots, item), large=size == "large")

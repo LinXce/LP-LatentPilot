@@ -31,7 +31,7 @@ await withPage(async (page, server) => {
   await form.getByText('3 项待核对').waitFor()
   await close(form)
 
-  const before = await page.locator('.flowname').innerText()
+  const before = await page.locator('.page-tab[aria-selected=true]').innerText()
   await button('新建工作流').click()
   const list = start.locator('.template-choices button')
   const names = () => list.evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')))
@@ -53,7 +53,7 @@ await withPage(async (page, server) => {
   assert.ok(original.every((name) => !/\d+ GB|低显存/.test(name)))
   await button('Anima Base · 分层 LoRA', start).click()
   assert.equal(await start.locator('.intro h3').innerText(), 'Anima Base · 分层 LoRA')
-  assert.equal(await page.locator('.flowname').innerText(), before)
+  assert.equal(await page.locator('.page-tab[aria-selected=true]').innerText(), before)
   const query = start.getByLabel('搜索工作流模板')
   await query.fill('预热 moss')
   assert.deepEqual(await names(), ['MOSS · 50 轮', 'MOSS SFT · 50 轮'])
@@ -76,14 +76,14 @@ await withPage(async (page, server) => {
       await start.locator('.choices [aria-pressed=true]').getAttribute('aria-label'),
       original[i],
     )
-    assert.equal(await page.locator('.flowname').innerText(), before)
+    assert.equal(await page.locator('.page-tab[aria-selected=true]').innerText(), before)
   }
   await button('空白画布', start).click()
   await button('创建空白画布', start).waitFor()
   await start.getByLabel('搜索工作流模板').fill('Krea')
   assert.ok((await list.count()) > 0 && (await list.count()) < count)
   await button('取消', start).click()
-  assert.equal(await page.locator('.flowname').innerText(), before)
+  assert.equal(await page.locator('.page-tab[aria-selected=true]').innerText(), before)
   await button('新建工作流').click()
   await start.locator('.preview-parts summary').click()
   assert.match(await start.locator('.preview-parts p').innerText(), /底模组件.*训练任务/)
@@ -93,7 +93,9 @@ await withPage(async (page, server) => {
   await button('从模板开始').click()
   await button('取消', start).click()
   await page.keyboard.press('Control+z')
-  assert.equal(await page.locator('.flowname').innerText(), before)
+  await page.locator('.blank-graph').waitFor()
+  await page.locator('.page-tab').first().click()
+  assert.equal(await page.locator('.page-tab[aria-selected=true]').innerText(), before)
   await select('LoRA 与 LoKr 对照')
   assert.equal(await input('分辨率').isDisabled(), true)
   assert.equal(await input('输出名称').inputValue(), 'moss-lora')
@@ -212,7 +214,7 @@ await withPage(async (page, server) => {
     await input(field).fill(v)
   // Keep the last number focused when changing selects to catch a lost uncommitted edit.
   await input('运行设备').selectOption('cpu')
-  await input('计算精度').selectOption('fp32')
+  await input('模型计算精度').selectOption('fp32')
   assert.match(await form.locator('[data-setting="data.resolution"]').innerText(), /0\.004 MP/)
   await shot('setup')
   // Simulate two download plans in the browser. The fixture and service stay
@@ -308,6 +310,7 @@ await withPage(async (page, server) => {
   assert.deepEqual(
     [
       cfg.data.resolution,
+      cfg.data.recursive,
       cfg.training.max_steps,
       cfg.training.batch_size,
       cfg.training.gradient_accumulation_steps,
@@ -315,7 +318,7 @@ await withPage(async (page, server) => {
       cfg.training.precision,
       cfg.output.name,
     ],
-    [64, 4, 1, 2, 'cpu', 'fp32', '第一个训练'],
+    [64, true, 4, 1, 2, 'cpu', 'fp32', '第一个训练'],
   )
   console.log(
     'PASS path binding, guarded edits, expired plan, new CPU workflow, resolved settings and verified run',

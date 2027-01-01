@@ -6,7 +6,7 @@ await withPage(async (page) => {
   await page.getByText('离线编辑', { exact: true }).waitFor()
   await page.locator('.flowname').click()
   await page.getByText('空白工作流', { exact: true }).click()
-  for (const kind of ['model', 'adapter', 'subset', 'dataset', 'output', 'train'])
+  for (const kind of ['model', 'adapter', 'subset', 'dataset', 'train', 'output'])
     await page.locator('[data-kind=' + kind + '] .choice-add').click()
   await page.locator('button[title="自动排布"]').click()
   const connect = async (out, port) => {
@@ -20,7 +20,7 @@ await withPage(async (page) => {
     ['adapter', 'adapted'],
     ['dataset', 'data'],
     ['subset', 'subset'],
-    ['output', 'output'],
+    ['train', 'output'],
   ])
     await connect(kind, port)
   assert.equal(await page.locator('.wires g').count(), 5)
@@ -53,4 +53,59 @@ await withPage(async (page) => {
   await page.waitForTimeout(450)
   assert.deepEqual((await read()).nodes.at(-1).params, { foreign: 12 })
   console.log('PASS offline blank to six nodes, edges saved, forward version never overwrites original')
+
+  // Reopen an existing v1 tab whose selected edge pointed into the task.
+  const legacy = structuredClone(previous)
+  const policy = legacy.nodes.find((n) => n.kind === 'output')
+  const task = legacy.nodes.find((n) => n.kind === 'train')
+  const oldEdge = legacy.edges.find((e) => e.port === 'output')
+  Object.assign(oldEdge, { source: policy.id, target: task.id })
+  Object.assign(policy, { x: 310, y: 452, params: { 'output.name': 'old-job', 'training.save_every': 17 } })
+  legacy.view = { x: 0, y: 0, zoom: 0.8 }
+  legacy.viewport = { w: 754, h: 808 }
+  await page.addInitScript(
+    ({ flow, selectedEdge }) => {
+      const primary = 'lp.canvas.workflow.v1'
+      localStorage.setItem(primary, JSON.stringify(flow))
+      localStorage.setItem(
+        'lp.canvas.pages.v1.' + primary,
+        JSON.stringify([
+          {
+            id: flow.id,
+            revision: flow.revision,
+            dirty: false,
+            selected: [],
+            edge: selectedEdge,
+          },
+        ]),
+      )
+    },
+    { flow: legacy, selectedEdge: [policy.id, 'output', task.id, 'output'].join(':') },
+  )
+  await page.reload()
+  await page.getByText('离线编辑', { exact: true }).waitFor()
+  const line = page.locator('.wires g.picked')
+  await line.waitFor({ state: 'attached' })
+  assert.equal(await line.getAttribute('data-edge'), [task.id, 'output', policy.id, 'output'].join(':'))
+  const place = await page.locator('.stage').boundingBox()
+  const src = await page.locator('.block.train').boundingBox()
+  const dst = await page.locator('.block.output').boundingBox()
+  assert.ok(
+    src.x + src.width < dst.x &&
+      dst.x + dst.width <= place.x + place.width &&
+      dst.y + dst.height <= place.y + place.height,
+  )
+  assert.equal(await page.locator('.page-tab .dirty').count(), 0)
+  await page.keyboard.press('Delete')
+  assert.equal(await page.locator('.wires g').count(), 4)
+  await page.keyboard.press('Control+z')
+  assert.equal(await page.locator('.wires g').count(), 5)
+  await page.waitForTimeout(490)
+  const restored = await read()
+  assert.deepEqual(restored.nodes.find((n) => n.id === policy.id).params, policy.params)
+  assert.deepEqual(
+    restored.edges.find((e) => e.port === 'output'),
+    { ...oldEdge, source: task.id, target: policy.id },
+  )
+  console.log('PASS legacy tab view, selection, save policy, undo and local draft')
 })

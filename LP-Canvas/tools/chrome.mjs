@@ -1,6 +1,6 @@
 import { chromium } from 'playwright-core'
 import { existsSync } from 'node:fs'
-export async function browser() {
+export async function browser({ showScrollbars = false } = {}) {
   const path = [
     process.env.CHROME_PATH,
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -11,6 +11,7 @@ export async function browser() {
   return chromium.launch({
     executablePath: path,
     headless: true,
+    ignoreDefaultArgs: showScrollbars ? ['--hide-scrollbars'] : undefined,
     args: ['--disable-background-timer-throttling'],
   })
 }

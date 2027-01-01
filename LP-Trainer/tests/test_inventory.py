@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from lp_trainer.files import UserError, sha256
 from lp_trainer.models import scope
-from lp_trainer.models.inventory import inventory
+from lp_trainer.models.inventory import LiveVerification, inventory
 
 
 class InventoryTests(unittest.TestCase):
@@ -55,6 +55,41 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(progress, self.progress)
         self.assertEqual([r["file"] for r in progress], [p.name for p in self.paths])
         self.assertEqual(progress[-1]["bytes"], progress[-1]["total"])
+
+    def test_live_checks_count_chunks_once_across_parallel_files_and_preserve_digests(self):
+        for i, path in enumerate(self.paths[:2]):
+            path.write_bytes(bytes([17 + i]) * (3 * 2**20 + i))
+        expected = self.verify()
+        total = sum(p.stat().st_size for p in self.paths)
+        for parallel in ("0", "1"):
+            updates = []
+            progress = LiveVerification(lambda event, **data: updates.append((event, data)))
+            with (patch.dict(os.environ, LP_PARALLEL_VERIFY=parallel),
+                  patch("lp_trainer.models.inventory.monotonic", side_effect=range(100))):
+                parts = inventory(self.plan, True, progress, lambda *args: {})
+            self.assertEqual(expected, parts)
+            self.assertEqual(progress.read, total)
+            self.assertTrue(all(data["total"] == total for _, data in updates))
+            self.assertTrue(all(event == "model_reading" for event, _ in updates[:-1]))
+            self.assertEqual(updates[-1][0], "model_verified")
+            amounts = [data["bytes"] for _, data in updates]
+            self.assertEqual(amounts, sorted(set(amounts)))
+            self.assertLess(amounts[0], self.paths[0].stat().st_size)
+            self.assertGreater(len(amounts), len(self.paths))
+            self.assertEqual(amounts[-1], total)
+
+    def test_live_checks_throttle_and_never_confirm_rejected_pins(self):
+        updates = []
+        self.paths[0].write_bytes(b"x" * (3 * 2**20))
+        self.plan.pinned[self.paths[0]] = {"size": self.paths[0].stat().st_size, "sha256": "0" * 64}
+        progress = LiveVerification(lambda event, **data: updates.append((event, data)))
+        with patch("lp_trainer.models.inventory.monotonic", return_value=1):
+            inventory(self.plan, False, progress, lambda *args: {})
+            self.assertFalse(updates)
+            with self.assertRaisesRegex(UserError, "固定版本校验不符"):
+                inventory(self.plan, True, progress, lambda *args: {})
+        self.assertEqual([event for event, _ in updates], ["model_reading"])
+        self.assertLess(updates[0][1]["bytes"], updates[0][1]["total"])
 
     def test_no_content_reads_for_dry_or_rejected_headers(self):
         def invalid(*args):

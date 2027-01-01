@@ -105,6 +105,7 @@ def catalog(store, key):
         issues=report.get("issues", []),
         warnings=report.get("warnings", []),
         metrics=report.get("metrics", {}),
+        documents=report.get("documents", []),
     )
     if row["status"] in FINAL or not row["directory"]:
         return result

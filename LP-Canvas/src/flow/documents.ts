@@ -1,6 +1,18 @@
 import type { Workflow } from './types.ts'
-import { offline, upstream } from './graph.ts'
+import { offline, readWorkflow, upstream } from './graph.ts'
 import { inlineParams } from './modules.ts'
+import { isSaveLink } from './outputLinks.ts'
+import { branchIndex } from './branches.ts'
+
+export async function readWorkflowFile(file: File): Promise<Workflow> {
+  if (file.size > 2 ** 21) throw Error('工作流超过 2 MiB')
+  try {
+    return readWorkflow(await file.text())
+  } catch (e) {
+    if (e instanceof SyntaxError) throw Error('无法解析工作流 JSON，请检查文件是否完整。当前画布已保留。')
+    throw e
+  }
+}
 
 // Local drafts never belong to an engine request or an exported template.
 export function exchange(w: Workflow, engine: string): Workflow {
@@ -29,9 +41,9 @@ export function differences(a: Workflow, b: Workflow, tid: string) {
       if (n.origin) fields.set(n.id + ' · 恢复身份', n.origin.sha256)
       if (n.subset_defaults) fields.set(n.id + ' · 数据集默认值', n.subset_defaults)
     }
-    for (const e of w.edges) {
+    for (const e of branchIndex(w).dependencies) {
       if (!seen.has(e.target)) continue
-      const key = e.target + ' · 输入 ' + e.port
+      const key = e.target + (isSaveLink(e) ? ' · 保存' : ' · 输入 ' + e.port)
       fields.set(key, [...((fields.get(key) as string[] | undefined) ?? []), e.source + '.' + e.out])
     }
     return fields

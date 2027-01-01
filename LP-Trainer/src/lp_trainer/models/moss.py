@@ -68,6 +68,7 @@ class AttentionBlock(nn.Module):
         super().__init__()
         self.heads = heads
         self.kernels = None
+        self.attention_plan = None
         self.norm1 = Norm(dim)
         self.norm2 = Norm(dim)
         self.q_norm = Norm(dim // heads)
@@ -82,7 +83,10 @@ class AttentionBlock(nn.Module):
         v = v.unflatten(-1, shape)
         query, key, value = (t.transpose(1, 2) for t in (q, k, v))
         with joint_scope():
-            out = sdpa(query, key, value, attn_mask=mask)
+            # CUDA autograd may replay a checkpoint on another Python thread.
+            # Keep structural decisions such as query padding on the block.
+            plan = self.attention_plan if self.training else None
+            out = sdpa(query, key, value, attn_mask=mask, plan=plan)
         return out.transpose(1, 2).flatten(2)
 
 
@@ -118,14 +122,20 @@ class TextEmbedding(nn.Module):
 class JointBlock(AttentionBlock):
     def __init__(self, dim, heads, hidden):
         super().__init__(dim, heads)
+        self.retain_projections = False
         self.proj = nn.ModuleDict({k: nn.Linear(dim, dim, bias=False) for k in "qkvo"})
         self.proj["ffn_up_gate"] = nn.Linear(dim, hidden * 2, bias=False)
         self.proj["ffn_down"] = nn.Linear(hidden, dim, bias=False)
 
-    def attention_residual(self, x, angles, mod, mask, fast):
-        offset, scale, gain, *_ = mod.chunk(6, dim=1)
+    def attention_input(self, x, mod, fast):
+        offset, scale = mod.chunk(6, dim=1)[:2]
         add_product = torch.addcmul if fast else _add_product
-        y = add_product(offset, self.norm1(x), 1 + scale)
+        return add_product(offset, self.norm1(x), 1 + scale)
+
+    def attention_residual(self, x, angles, mod, mask, fast):
+        gain = mod.chunk(6, dim=1)[2]
+        add_product = torch.addcmul if fast else _add_product
+        y = self.attention_input(x, mod, fast)
         with cuda_ops.share_input(y) if fast else nullcontext():
             q, k, v = (self.proj[key](y) for key in "qkv")
         return add_product(x, self.proj["o"](self.attend(q, k, v, angles, mask)), gain)
@@ -134,10 +144,6 @@ class JointBlock(AttentionBlock):
         f_offset, f_scale, f_gain = mod.chunk(6, dim=1)[3:]
         add_product = torch.addcmul if fast else _add_product
         return add_product(f_offset, self.norm2(x), 1 + f_scale), f_gain
-
-    def feed_input(self, x, angles, mod, mask, fast):
-        x = self.attention_residual(x, angles, mod, mask, fast)
-        return x, *self._feed_input(x, mod, fast)
 
     def forward(self, x, angles, mod, mask=None, *, cache_gate=None, split_rng=None,
                 ffn_width=0, retain=False):

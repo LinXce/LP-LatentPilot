@@ -18,6 +18,9 @@ export const supportsSets = computed(
 export const canOrder = computed(
   () => available.value && snapshot.value.capabilities.features.includes('library_sort'),
 )
+export const canPreviewDataset = computed(
+  () => available.value && snapshot.value.capabilities.features.includes('dataset_gallery'),
+)
 export const pageBusy = ref(false)
 export const resourcePage = computed(() => (opened.value?.page ? opened.value.kind : undefined))
 export function manage(kind: Kind) {
@@ -49,6 +52,9 @@ export type Draft = {
   id?: string
   revision?: number
   updating?: boolean
+  saveAs?: boolean
+  notice?: string
+  onStored?: (row: Summary) => void
   collection?: Collection
   active?: number
 }
@@ -65,15 +71,17 @@ export function details(row: Summary) {
   if (row.kind === 'dataset' && Number(i.groups) > 1)
     return (
       i.groups +
-      ' 个数据集 · ' +
-      (Number(i.groups) - Number(i.validation_count)) +
-      ' 训练 / ' +
-      i.validation_count +
-      ' 验证'
+      ' 个数据集' +
+      (Number(i.validation_count) ? ' · ' + i.validation_count + ' 个仅用于验证' : '')
     )
   if (row.kind === 'dataset')
-    return display(i.caption_format) + (i.validation_only ? ' · 验证集' : ' · 重复 ' + i.repeats + ' 次')
-  return i.nodes + ' 个节点 · ' + i.targets + ' 个训练目标'
+    return (
+      display(i.caption_format) +
+      (i.recursive ? ' · 包含子目录' : '') +
+      (i.validation_only ? ' · 仅用于验证' : '')
+    )
+  const folder = typeof i.file === 'string' ? i.file.slice(0, i.file.lastIndexOf('/') + 1) : ''
+  return (folder ? folder.slice(0, -1) + ' · ' : '') + i.nodes + ' 个节点 · ' + i.targets + ' 个训练目标'
 }
 export const dateLabel = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric',
@@ -111,7 +119,7 @@ async function recordVisit(row: Summary) {
     return
   }
 }
-export function useRecords(kind: Ref<Kind>) {
+export function useRecords(kind: Ref<Kind>, preview = true) {
   const { order, sortBy } = useLibraryOrder(kind, canOrder)
   const query = ref(''),
     offset = ref(0),
@@ -194,7 +202,7 @@ export function useRecords(kind: Ref<Kind>) {
           true,
           begin(),
         ),
-        refresh ? updateRoots() : undefined,
+        refresh && preview ? updateRoots() : undefined,
       ])
       if (request !== sequence) return
       if (start && page.items.length === 0) {
@@ -205,7 +213,8 @@ export function useRecords(kind: Ref<Kind>) {
       offset.value = page.offset ?? start
       total.value = page.total
       limit.value = page.limit
-      await select(page.items.find((row) => row.id === prefer)?.id ?? page.items[0]?.id ?? '')
+      if (preview) await select(page.items.find((row) => row.id === prefer)?.id ?? page.items[0]?.id ?? '')
+      else loading.value = false
     } catch (e) {
       if (request === sequence) {
         error.value = message(e)

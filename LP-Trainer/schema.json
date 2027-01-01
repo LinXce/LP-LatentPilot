@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.4.0.dev29",
+  "engine_version": "0.4.0.dev37",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -357,7 +357,9 @@
           "training.schedule": [
             "constant",
             "linear",
-            "cosine"
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
           ],
           "runtime.base_storage": [
             "native",
@@ -475,7 +477,9 @@
           "training.schedule": [
             "constant",
             "linear",
-            "cosine"
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
           ],
           "runtime.base_storage": [
             "native",
@@ -593,7 +597,9 @@
           "training.schedule": [
             "constant",
             "linear",
-            "cosine"
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
           ],
           "runtime.base_storage": [
             "native",
@@ -711,7 +717,9 @@
           "training.schedule": [
             "constant",
             "linear",
-            "cosine"
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
           ],
           "runtime.base_storage": [
             "native",
@@ -829,7 +837,9 @@
           "training.schedule": [
             "constant",
             "linear",
-            "cosine"
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
           ],
           "runtime.base_storage": [
             "native",
@@ -956,7 +966,9 @@
           "training.schedule": [
             "constant",
             "linear",
-            "cosine"
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
           ],
           "runtime.base_storage": [
             "native",
@@ -1083,7 +1095,9 @@
           "training.schedule": [
             "constant",
             "linear",
-            "cosine"
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
           ],
           "runtime.base_storage": [
             "native",
@@ -1201,7 +1215,9 @@
           "training.schedule": [
             "constant",
             "linear",
-            "cosine"
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
           ],
           "runtime.base_storage": [
             "native",
@@ -1321,7 +1337,9 @@
       "training.schedule": [
         "constant",
         "linear",
-        "cosine"
+        "cosine",
+        "cosine_restarts",
+        "polynomial"
       ],
       "runtime.base_storage": [
         "native",
@@ -1756,8 +1774,23 @@
     },
     "training.precision": {
       "default": "bf16",
-      "detail": "模型计算精度，CPU 测试可用 fp32",
+      "detail": "底模的计算精度。加速模式使用 BF16，确定性模式也支持 FP32",
       "choices": [
+        "bf16",
+        "fp32"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "training.adapter_precision": {
+      "default": "auto",
+      "detail": "LoRA 或 LoKr 分支的矩阵计算精度。自动跟随底模输入。主权重和优化器更新保留 FP32。单独使用 FP32 会增加开销，不能复用依赖 BF16 的微调融合算子",
+      "choices": [
+        "auto",
         "bf16",
         "fp32"
       ],
@@ -1891,11 +1924,13 @@
     },
     "training.schedule": {
       "default": "constant",
-      "detail": "学习率曲线",
+      "detail": "学习率曲线。预热和保持结束后，按剩余更新次数衰减",
       "choices": [
         "constant",
         "linear",
-        "cosine"
+        "cosine",
+        "cosine_restarts",
+        "polynomial"
       ],
       "minimum": null,
       "maximum": null,
@@ -1926,9 +1961,53 @@
       "multiple_of": null,
       "type": "float"
     },
+    "training.warmup_start_ratio": {
+      "default": 0.0,
+      "detail": "预热开始前的学习率占目标学习率的比例。第一个更新从该比例向目标值迈进一步",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 1,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "training.hold_steps": {
+      "default": 0,
+      "detail": "预热完成后按峰值学习率保持的更新次数，仅适用于衰减曲线",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 100000000,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "training.lr_cycles": {
+      "default": 2,
+      "detail": "余弦重启的总周期数，每个周期至少需要两个衰减步，最后一步达到下限",
+      "choices": [],
+      "minimum": 1,
+      "maximum": 1000000,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "training.lr_power": {
+      "default": 1.0,
+      "detail": "多项式衰减的指数。1 为线性，大于 1 时前段下降更快",
+      "choices": [],
+      "minimum": 0.01,
+      "maximum": 100,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
     "training.min_lr_ratio": {
       "default": 0.0,
-      "detail": "线性或余弦衰减的最低学习率比例",
+      "detail": "衰减结束时学习率占峰值的比例，如 0.1 表示保留 10%",
       "choices": [],
       "minimum": 0,
       "maximum": 1,
@@ -2394,6 +2473,21 @@
       "multiple_of": null,
       "type": "str"
     },
+    "output.precision": {
+      "default": "bf16",
+      "detail": "LoRA 和 LoKr 导出精度。作用于中间、最终及 EMA 权重。Alpha 和完整续训的主权重始终为 FP32",
+      "choices": [
+        "bf16",
+        "fp16",
+        "fp32"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
     "lora.down_init": {
       "default": "kaiming",
       "detail": "新建时的降维矩阵初始化。去均值 SVD 会排除校准的输入均值方向",
@@ -2558,7 +2652,29 @@
     },
     "lora.dropout": {
       "default": 0.0,
-      "detail": "训练时 LoRA 分支的输入丢弃率",
+      "detail": "仅在训练时随机丢弃微调分支的输入元素",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 0.95,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "lora.rank_dropout": {
+      "default": 0.0,
+      "detail": "训练时按样本随机屏蔽秩通道，保留的通道按概率补偿。LoKr 需要分解秩大于 0",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 0.95,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "lora.module_dropout": {
+      "default": 0.0,
+      "detail": "训练时以此概率跳过整层微调残差，保留底模输出。每次前向独立抽取",
       "choices": [],
       "minimum": 0,
       "maximum": 0.95,
@@ -3005,6 +3121,17 @@
       "required": false,
       "multiple_of": null,
       "type": "str"
+    },
+    "runtime.nvfp4_backward": {
+      "default": false,
+      "detail": "实验性 NVFP4 反向加速。仅在 MOSS 的 INT8 加速模式下，将冻结投影的输入梯度矩阵乘法改为原生四位计算。需支持 NVFP4 的 NVIDIA Blackwell 和匹配的 PyTorch、CUDA。前向、适配器参数与导出精度不变，训练轨迹会改变。完整续训须保持原开关，不支持时请关闭。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
     },
     "model.transformer": {
       "default": "",

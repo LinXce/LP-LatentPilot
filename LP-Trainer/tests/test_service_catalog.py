@@ -14,9 +14,19 @@ from lp_trainer.config import schema
 class ServiceCatalog(unittest.TestCase):
     def test_eight_contracts_cover_native_schema_and_ports(self):
         snap = snapshot()
-        self.assertEqual((len(snap["catalogs"]), len(NODES)), (8, 48))
-        self.assertEqual(len(NODES["train"]["inputs"]), 13)
-        self.assertEqual(len(MODULES), 27)
+        self.assertEqual((len(snap["catalogs"]), len(NODES)), (8, 51))
+        self.assertIn("output_sink", snap["capabilities"]["features"])
+        train, output = NODES["train"], NODES["output"]
+        self.assertEqual(len(train["inputs"]), 12)
+        self.assertEqual([p["id"] for p in train["inputs"] if p["required"]], ["adapted", "data"])
+        self.assertEqual([p["id"] for p in train["outputs"] if p["required"]], ["output"])
+        self.assertFalse(train["outputs"][0]["many"])
+        self.assertEqual([p["label"] for p in train["outputs"]], ["保存", "指标", "样图", "产物"])
+        self.assertIn("training_controls", snap["capabilities"]["features"])
+        self.assertEqual(output["outputs"], [])
+        self.assertEqual(output["inputs"][0]["id"], "output")
+        self.assertTrue(output["inputs"][0]["many"])
+        self.assertEqual(len(MODULES), 30)
         for kind, module in MODULES.items():
             inputs = {p["id"]: p for p in NODES[module.host]["inputs"]}
             self.assertTrue(inputs[kind]["module"])

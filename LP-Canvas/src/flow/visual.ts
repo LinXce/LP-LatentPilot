@@ -1,7 +1,12 @@
 import type { Component } from 'vue'
+import { cardScale, defaultCardWidth, height, width } from './dimensions.ts'
+export { height, width } from './dimensions.ts'
 import { theme } from '../theme.ts'
 import {
   CircuitBoard,
+  Thermometer,
+  SlidersVertical,
+  Gauge,
   Binary,
   BookOpenText,
   Frame,
@@ -51,7 +56,19 @@ export const groups = [
   { name: '数据处理', kinds: ['caption', 'augment', 'buckets', 'validation', 'preview', 'statistics'] },
   {
     name: '训练策略',
-    kinds: ['precision', 'cache', 'schedule', 'noise', 'loss', 'ema', 'grad_monitor', 'prompts'],
+    kinds: [
+      'precision',
+      'dtypes',
+      'cache',
+      'schedule',
+      'warmup',
+      'update_limits',
+      'noise',
+      'loss',
+      'ema',
+      'grad_monitor',
+      'prompts',
+    ],
   },
   {
     name: '训练算子',
@@ -81,6 +98,9 @@ export const icons: Record<string, Component> = {
   plan_preview: Workflow,
   cache: HardDrive,
   precision: Microchip,
+  dtypes: Gauge,
+  warmup: Thermometer,
+  update_limits: SlidersVertical,
   kernels: Zap,
   lora_kernel: ArrowLeftRight,
   int8_kernel: Grid2x2,
@@ -124,7 +144,7 @@ const palette = [
   ['adapter adapted new_lora group layer_group layers lora_init calibration', '#6932a7', '#d3a6ff'],
   ['subset dataset data caption augment buckets validation preview statistics', '#006497', '#82d3ff'],
   [
-    'optimizer runtime cache precision kernels schedule batch value muon_kernel transfer',
+    'optimizer runtime cache precision dtypes kernels schedule warmup update_limits batch value muon_kernel transfer',
     '#985316',
     '#f6bc80',
   ],
@@ -140,36 +160,24 @@ export const color = (k: string) => {
   const dark = theme.value === 'dark'
   return colors.get(k)?.[dark ? 1 : 0] ?? (dark ? '#93acff' : '#002fa7')
 }
-export const width = (n: Block) => (n.kind === 'train' ? 270 : 236)
-// Use the same dimensions for hit testing, automatic layout and SVG sockets.
-const heights = new Map<string, number>()
-for (const [px, kinds] of [
-  [136, 'value dit text_encoder tokenizer vae int8_kernel attention_kernel transfer'],
-  [
-    208,
-    'layer_group layers kernels model subset optimizer runtime sample output precision schedule noise loss caption validation prompts',
-  ],
-  [210, 'preview plan_preview batch cache'],
-  [244, 'new_lora'],
-  [282, 'statistics'],
-  [420, 'train'],
-] as const)
-  for (const kind of kinds.split(' ')) heights.set(kind, px)
-export const height = (n: Block) => (n.folded ? 48 : (heights.get(n.kind) ?? 176))
-export const socketY = (n: Block, side: 'in' | 'out', index: number, id?: string) => {
+export const localSocketY = (n: Block, side: 'in' | 'out', index: number, id?: string) => {
   if (id === 'value' && side === 'in') return n.folded ? 3 : 23
   if (n.folded) {
-    if (n.kind === 'train') return side === 'in' ? 6 + index * 3.5 : 9 + index * 15
+    if (n.kind === 'train') return side === 'in' ? 6 + index * 3.5 : 8 + index * 11
     if (side === 'in' && n.kind === 'new_lora') return 10 + index * 8
     if (side === 'in' && ['model', 'kernels'].includes(n.kind)) return 9 + index * 10
     if (side === 'in' && ['statistics', 'dataset', 'runtime'].includes(n.kind)) return 9 + index * 15
-    if (side === 'in' && ['subset', 'optimizer'].includes(n.kind)) return 16 + index * 16
+    if (side === 'in' && n.kind === 'optimizer') return 9 + index * 10
+    if (side === 'in' && ['subset', 'precision'].includes(n.kind)) return 12 + index * 14
+    if (side === 'in' && n.kind === 'schedule') return 18
     return 24
   }
   if (n.kind === 'train') return 67 + index * (side === 'in' ? 23 : 26)
   if (side === 'in') return 68 + index * 36
   return 68
 }
+export const socketY = (n: Block, side: 'in' | 'out', index: number, id?: string) =>
+  localSocketY(n, side, index, id) * cardScale(n)
 export function pinAt(n: Block, spec: Spec, pin: Pin): Point {
   const sockets = (pin.side === 'in' ? spec?.inputs : spec?.outputs) ?? []
   return {
@@ -258,16 +266,16 @@ function singleRun(w: Graph): Block[] | undefined {
   if (sets.length === 1 && byKind.size === layered.length && layered.every((k) => byKind.has(k))) {
     const columns = [
       [0, ['model', 'layers', 'subset']],
-      [0, ['new_lora', 'dataset', 'output']],
-      [580, ['optimizer', 'runtime', 'batch']],
-      [190, ['train']],
+      [0, ['new_lora', 'dataset', 'optimizer', 'runtime', 'batch']],
+      [290, ['train']],
+      [290, ['output']],
     ] as const
     const slots = new Map<string, Point>()
     columns.forEach(([start, kinds], i) => {
       let y: number = start
       for (const kind of kinds) {
         const card = kind === 'subset' ? sets[0] : byKind.get(kind)!
-        slots.set(card.id, { x: 305 * i, y })
+        slots.set(card.id, { x: [0, 305, 665, 1025][i], y })
         y += height({ ...card, folded: false }) + 32
       }
     })
@@ -276,7 +284,6 @@ function singleRun(w: Graph): Block[] | undefined {
   if (!sets.length || !['train', 'model', 'adapter', 'dataset', 'output'].every((k) => byKind.has(k)))
     return
   const lower = [
-    'output',
     'optimizer',
     'runtime',
     'sample',
@@ -288,53 +295,87 @@ function singleRun(w: Graph): Block[] | undefined {
     'ema',
     'grad_monitor',
   ].filter((k) => byKind.has(k))
-  const extra = lower.length - 1
+  const extra = lower.length
   if (extra > 6) return
+  // Keep common templates in four columns, including the save destination.
+  // The long wire from the first lower card runs below the dataset and above
+  // the next card, leaving the runtime controls visible at normal zoom.
+  const compact = extra <= 4
   const expanded = extra === 6
-  const lanes = expanded ? 5 : 4
+  const lanes = 4
   const spacing = expanded ? 280 : 305
   const shift = sets.length > 1 || extra < 2 ? 1 : 0
-  const trainX = (shift + Math.min(extra + 1, lanes)) * spacing + (expanded ? 75 : 58)
+  const trainColumn = Math.max(extra ? 3 : 2, shift + Math.min(extra, lanes))
+  const trainX = compact ? 665 : trainColumn * spacing + (expanded ? 75 : 58)
   const places = new Map<string, Point>()
   function put(kind: string, x: number, y: number) {
     const n = byKind.get(kind)
     if (n) places.set(n.id, { x, y })
   }
-  put('model', extra ? spacing : 0, 0)
-  put('adapter', extra ? 2 * spacing : spacing, 0)
+  put('model', compact ? 0 : spacing, 0)
+  put('adapter', compact ? spacing : 2 * spacing, 0)
   put('dataset', spacing, 235)
-  put('train', trainX, Math.min(265, 115 + extra * 60))
+  const trainY = compact && extra >= 2 ? 300 : Math.min(265, 115 + extra * 60)
+  put('train', trainX, trainY)
   sets.forEach((n, i) => places.set(n.id, { x: 0, y: 235 + i * 238 }))
+  const offsetFirst = sets.length === 1 && extra >= 2
+  let nextY = offsetFirst ? 590 : 453
   lower.forEach((kind, i) => {
+    if (compact) {
+      if (offsetFirst && !i) put(kind, 0, 473)
+      else {
+        put(kind, spacing, nextY)
+        nextY += Math.max(240, height(byKind.get(kind)!) + 30)
+      }
+      return
+    }
     const col = Math.min(i, lanes - 1)
     const baseline = expanded ? 458 : shift ? 452 : 477
     const stagger = expanded ? 86 : 96
     put(kind, (shift + col) * spacing, baseline + col * stagger + (i - col) * 235)
   })
-  const views = ['chart', 'gallery', 'artifacts'].filter((k) => byKind.has(k))
-  views.forEach((k, i) =>
-    put(
-      k,
-      trainX + 370,
-      Math.max(0, places.get(byKind.get('train')!.id)!.y + 176 - 105 * views.length) + i * 210,
-    ),
-  )
+  const views = ['output', 'chart', 'gallery', 'artifacts'].filter((k) => byKind.has(k))
+  let resultY = Math.max(0, trainY - 105 * (views.length - 1))
+  for (const kind of views) {
+    put(kind, trainX + 360, resultY)
+    resultY += height(byKind.get(kind)!) + 34
+  }
   if (places.size === w.nodes.length) return w.nodes.map((n) => ({ ...n, ...places.get(n.id) }))
 }
 export function layout(w: Graph): Block[] {
   const one = singleRun(w)
-  if (one) return one
+  if (one) {
+    if (!one.some((n) => cardScale(n) > 1 || width(n) > defaultCardWidth(n))) return one
+    // Keep the template's columns and socket order, opening up only the
+    // gaps that larger cards no longer fit. singleRun returns fresh blocks.
+    const columns = new Map<number, Block[]>()
+    for (const n of one) {
+      if (!columns.has(n.x)) columns.set(n.x, [])
+      columns.get(n.x)!.push(n)
+    }
+    let left = 0
+    for (const [x, column] of [...columns].sort(([a], [b]) => a - b)) {
+      let top = 0
+      for (const n of column.sort((a, b) => a.y - b.y)) {
+        n.x = Math.max(x, left)
+        n.y = Math.max(n.y, top)
+        top = n.y + height(n) + 24
+      }
+      left = column[0].x + Math.max(...column.map(width)) + 54
+    }
+    return one
+  }
   const withGroups = w.nodes.some((n) => n.kind === 'layer_group')
   const order = [
     'value',
-    'lora_kernel int8_kernel ffn_kernel attention_kernel',
+    'lora_kernel int8_kernel ffn_kernel attention_kernel dtypes warmup',
     'dit text_encoder tokenizer vae caption augment kernels' + (withGroups ? ' layers' : ''),
     'model lora_init calibration ' +
       (withGroups ? 'layer_group' : 'layers') +
-      ' subset buckets validation schedule muon_kernel precision cache transfer prompts',
-    'new_lora adapter dataset output optimizer runtime sample state weights noise loss ema batch grad_monitor',
+      ' subset buckets validation schedule update_limits muon_kernel precision cache transfer prompts',
+    'new_lora adapter dataset optimizer runtime sample state weights noise loss ema batch grad_monitor',
     'statistics train preview',
-    'gallery artifacts chart plan_preview comparison',
+    'output chart gallery artifacts plan_preview comparison',
   ]
   let x = 0
   const positioned = new Map<string, Block>()

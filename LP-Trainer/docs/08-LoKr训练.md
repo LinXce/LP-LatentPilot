@@ -18,7 +18,7 @@ targets = "all"
 blocks = []
 ```
 
-`targets` 和 `blocks` 与该底模的 LoRA 选层方式相同。`dropout` 只作用于训练中的微调分支。原生读取和导出的键使用 MOSS 模块路径。
+`targets` 和 `blocks` 与该底模的 LoRA 选层方式相同。`dropout`、`rank_dropout`、`module_dropout` 只作用于训练中的微调分支。Rank 为 0 时需将秩丢弃率设为 0。微调计算默认跟随输入，可以用 `training.adapter_precision` 指定 BF16 或 FP32。融合实现要求微调计算使用 BF16，且三种丢弃率均为 0。导出文件可通过 `output.precision` 选择 BF16、FP16 或 FP32，Alpha 与保存点中的主权重保留 FP32。原生读取和导出的键使用 MOSS 模块路径。
 
 | 选项 | 含义 |
 | --- | --- |

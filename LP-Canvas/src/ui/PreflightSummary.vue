@@ -9,10 +9,18 @@ const model = computed(() => {
   if (!c) return ''
   const type = String(c.components?.adapter ?? '')
   const rank = c[type]?.rank
+  const alpha = c[type]?.alpha
   return [
     display(c.components?.base_model),
     display(type),
-    Number(rank) > 0 && !check.value?.estimates?.groups?.length ? 'Rank ' + rank : '',
+    Number(rank) > 0 && !check.value?.estimates?.groups?.length
+      ? 'Rank ' + rank
+      : type === 'lokr' && rank === 0
+        ? '完整第二矩阵'
+        : '',
+    alpha != null && Number(rank) > 0 && !check.value?.estimates?.groups?.length
+      ? 'Alpha ' + (type === 'lokr' && alpha === 0 ? rank + '（自动）' : alpha)
+      : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -28,7 +36,12 @@ const compute = computed(() => {
       ? `预算 ${c.runtime.vram_budget_gib} GiB`
       : '',
     c.runtime?.vae_encode_cpu ? 'CPU 编码图像' : '',
-    String(t?.precision ?? '').toUpperCase(),
+    t?.precision ? '模型 ' + display(t.precision) : '',
+    t?.adapter_precision
+      ? '微调 ' + (t.adapter_precision === 'auto' ? '跟随模型' : display(t.adapter_precision))
+      : '',
+    c.runtime?.base_storage ? '底模存储 ' + display(c.runtime.base_storage) : '',
+    c.output?.precision ? '导出 ' + display(c.output.precision) : '',
     c.data?.megapixels !== undefined
       ? `像素上限 ${c.data.megapixels} MP`
       : c.data?.resolution
@@ -51,7 +64,12 @@ const optimizer = computed(() => {
     display(t.optimizer),
     '学习率 ' + t.learning_rate,
     display(t.schedule),
+    t.schedule === 'cosine_restarts' ? t.lr_cycles + ' 个周期' : '',
+    t.schedule === 'polynomial' ? '指数 ' + t.lr_power : '',
     warmup.length ? '预热 ' + warmup.join(' / ') : '',
+    t.warmup_start_ratio ? '起始 ' + Number((Number(t.warmup_start_ratio) * 100).toFixed(4)) + '%' : '',
+    t.hold_steps ? '峰值保持 ' + t.hold_steps + ' 步' : '',
+    t.min_lr_ratio ? '最低 ' + Number((Number(t.min_lr_ratio) * 100).toFixed(4)) + '%' : '',
   ]
     .filter(Boolean)
     .join(' · ')

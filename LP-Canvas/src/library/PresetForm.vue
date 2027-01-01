@@ -6,6 +6,7 @@ import PathPicker from '../ui/PathPicker.vue'
 import { display, label } from '../flow/labels'
 import { captionHint } from '../flow/captions'
 import { snapshot } from '../client'
+import { legacyOptions } from './subsets'
 import { modelPaths, type PresetKind } from './bindings'
 import type { Params, Value } from '../flow/types'
 const props = defineProps<{ kind: PresetKind; params: Params }>()
@@ -20,11 +21,6 @@ function set(key: string, value?: Value) {
   else params[key] = value
   emit('change', params)
 }
-function resetEmptyNumber(key: string, event: Event) {
-  const input = event.target as HTMLInputElement
-  if (!input.value && !input.validity.badInput) set(key)
-}
-const boolKeys = ['data.recursive', 'data.flip', 'data.alpha_mask', 'data.validation_only']
 const parts = modelPaths.filter((key) => key !== 'model.root')
 const partCount = computed(() =>
   parts.reduce((count, key) => {
@@ -51,18 +47,7 @@ const example = computed(() => {
         : '云朵飘过天空'
   return (String(value('data.prefix')) + content + String(value('data.suffix'))).trim()
 })
-const trainingSummary = computed(() => {
-  const active = boolKeys
-    .filter((k) => value(k) && !(layout.value && k === 'data.flip'))
-    .map((k) => label(k))
-  if (!value('data.validation_only')) {
-    if (!Number.isFinite(value('data.repeats')) || !Number.isFinite(value('data.weight')))
-      return '请检查数值'
-    active.unshift('重复 ' + value('data.repeats') + ' 次')
-    if (value('data.weight') !== 1) active.push('损失 ×' + value('data.weight'))
-  }
-  return active.join(' · ')
-})
+const legacy = computed(() => legacyOptions(props.params))
 </script>
 <template>
   <template v-if="kind === 'model'">
@@ -92,10 +77,20 @@ const trainingSummary = computed(() => {
   </template>
   <template v-else>
     <div class="entry-field">
-      <span>
-        数据目录
-        <small class="required-note">必填</small>
-      </span>
+      <div class="directory-heading">
+        <span>
+          数据目录
+          <small class="required-note">必填</small>
+        </span>
+        <label>
+          <input
+            type="checkbox"
+            :checked="Boolean(value('data.recursive'))"
+            @change="set('data.recursive', ($event.target as HTMLInputElement).checked)"
+          />
+          {{ label('data.recursive') }}
+        </label>
+      </div>
       <PathPicker
         field="data.directory"
         control-label="数据目录"
@@ -178,42 +173,10 @@ const trainingSummary = computed(() => {
         </template>
       </div>
     </details>
-    <details class="preset-options">
-      <summary>
-        <ChevronDown :size="15" />
-        读取与训练选项
-        <small>{{ trainingSummary }}</small>
-      </summary>
-      <div class="preset-body">
-        <div class="entry-grid">
-          <div class="entry-field" v-for="key in ['data.repeats', 'data.weight']" :key="key">
-            <span>{{ label(key) }}</span>
-            <input
-              type="number"
-              :aria-label="label(key)"
-              :min="fields[key].minimum ?? undefined"
-              :max="fields[key].maximum ?? undefined"
-              :step="fields[key].type === 'int' ? 1 : 'any'"
-              :value="Number.isFinite(value(key)) ? value(key) : ''"
-              :placeholder="String(fields[key].default)"
-              @blur="resetEmptyNumber(key, $event)"
-              @input="set(key, ($event.target as HTMLInputElement).valueAsNumber)"
-            />
-          </div>
-        </div>
-        <div class="entry-grid switches">
-          <label v-for="key in boolKeys" :key="key">
-            <input
-              type="checkbox"
-              :disabled="key === 'data.flip' && layout"
-              :checked="key === 'data.flip' && layout ? false : Boolean(value(key))"
-              @change="set(key, ($event.target as HTMLInputElement).checked)"
-            />
-            {{ label(key) }}
-          </label>
-        </div>
-        <p v-if="value('data.validation_only')" class="preset-note">仅评估此目录的图片，不用于更新权重。</p>
-      </div>
-    </details>
+    <p v-if="legacy.length" class="dataset-note">
+      旧预设保留了「{{ legacy.map(label).join('」「') }}」，可在工作流中调整。
+      <template v-if="layout && params['data.flip']">保存布局 JSON 时会移除不兼容的水平翻转。</template>
+    </p>
+    <p v-else class="dataset-note">在「数据集」节点设置训练和验证选项，这些设置随工作流保存。</p>
   </template>
 </template>

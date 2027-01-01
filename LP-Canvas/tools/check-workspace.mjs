@@ -79,15 +79,17 @@ await withPage(async (page, server) => {
   assert.equal((await read()).name, '主窗口草稿')
   await other.close()
   await page.locator('.flowname').click()
-  await page.getByRole('tab', { name: '最近工作流' }).click()
+  await page.getByRole('tab', { name: '最近草稿' }).click()
   await page.locator('.workflow-list button').filter({ hasText: '另一窗口改动' }).click()
   await page.waitForTimeout(470)
   assert.equal((await read()).name, '另一窗口改动')
   const file = page.waitForEvent('download')
   await page.locator('.flowname').click()
-  await page.locator('.save').click()
+  await page.locator('.export-workflow').click()
   const exported = JSON.parse(await readFile(await (await file).path(), 'utf8'))
   assert.ok(exported.engine && !JSON.stringify(exported).includes('drafts'))
+  const workspace = page.locator('.workspace')
+  const beforeWarning = await workspace.boundingBox()
   await page
     .locator('input[type=file]')
     .first()
@@ -96,8 +98,62 @@ await withPage(async (page, server) => {
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify({ ...exported, engine: '9.0.0' })),
     })
-  await page.locator('.compat-message').filter({ hasText: '9.0.0' }).waitFor()
+  const bar = page.locator('.bar')
+  const warning = bar.locator('.compat-message')
+  const trigger = bar.locator('.status-trigger')
+  const details = bar.locator('.message-details')
+  await warning.waitFor()
+  const impact = warning.getByText('参数默认值可能不同', { exact: true })
+  const action = warning.getByText('，请先预检', { exact: true })
+  const [first, second] = await Promise.all([impact.boundingBox(), action.boundingBox()])
+  assert.ok(first && second && first.y === second.y && first.x + first.width <= second.x)
+  assert.match(await trigger.getAttribute('aria-label'), /来源引擎 9\.0\.0/)
+  assert.deepEqual(
+    await workspace.boundingBox(),
+    beforeWarning,
+    'a version warning must not move the canvas',
+  )
+  await trigger.press('Enter')
+  await details.waitFor()
+  const explanation = await details.innerText()
+  assert.match(explanation, /来源引擎 9\.0\.0 · 当前引擎/)
+  assert.match(explanation, /未指定的参数.*当前引擎的默认值/)
+  assert.match(explanation, /「预检」.*「生效参数」.*「引擎默认」/)
+  await page.keyboard.press('Escape')
+  await details.waitFor({ state: 'detached' })
+
+  // A long queue, persistent warning and transient notice must share a single row.
+  await page.route('**/api/v1/monitor?**', (route) =>
+    route.fulfill({ json: { active: 103, queued: 103, paused: true, recent: [] } }),
+  )
+  const queue = bar.locator('.panel-toggle')
+  await queue.click()
+  await page.locator('.run-panel').waitFor()
+  await queue.click()
+  await bar.locator('.queue-cue').filter({ hasText: '等待恢复出队' }).waitFor()
+  await page.setViewportSize({ width: 320, height: 580 })
+  await page
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles({
+      name: 'bad.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{bad-json'),
+    })
+  await bar.locator('.toast').filter({ hasText: '无法解析' }).waitFor()
+  assert.equal(await queue.getAttribute('aria-label'), '队列暂停 · 103')
+  assert.ok(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.offsetHeight <= 36))
+  await trigger.click()
+  await details.waitFor()
+  assert.match(await details.innerText(), /来源引擎 9\.0\.0/)
+  assert.match(await details.innerText(), /无法解析/)
+  const bounds = await details.boundingBox()
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320 && bounds.y + bounds.height <= 545)
+  await bar.getByRole('button', { name: '关闭消息', exact: true }).click()
+  await details.waitFor({ state: 'detached' })
+  assert.equal(await bar.locator('.toast').count(), 0)
+  assert.ok(await warning.isVisible())
   console.log(
-    'PASS native field search, group, Alt drag, undo, recover two windows, workflow engine warning',
+    'PASS native field search, group, Alt drag, undo, recover two windows, status bar warnings and messages',
   )
 })

@@ -1,19 +1,27 @@
 ﻿[CmdletBinding()]
 param(
     [string]$Python = (Join-Path $PSScriptRoot '..\LP-Trainer\.venv\Scripts\python.exe'),
-    [string]$ServiceHome = (Join-Path $env:USERPROFILE '.lp-trainer'),
+    [string]$ServiceHome,
     [ValidateRange(1, 65535)][int]$Port = 7357,
     [switch]$NoOpen,
     [switch]$NoPicker
 )
 $ErrorActionPreference = 'Stop'
-if ([string]::IsNullOrWhiteSpace($ServiceHome) -or [string]::IsNullOrWhiteSpace($Python)) {
+if (($PSBoundParameters.ContainsKey('ServiceHome') -and [string]::IsNullOrWhiteSpace($ServiceHome)) -or
+    [string]::IsNullOrWhiteSpace($Python)) {
     throw '请指定引擎解释器和独立的服务目录。'
 }
 if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
     throw '找不到 LP-Trainer 的 Python。请先安装服务依赖，或使用 -Python 指定其解释器。'
 }
 $executable = (Resolve-Path -LiteralPath $Python).Path
+if (-not $PSBoundParameters.ContainsKey('ServiceHome')) {
+    # Use the same installed workspace as the EXE, CLI and Agent, including standalone installs.
+    $ServiceHome = & $executable -I -B -X utf8 -c 'from lp_service.paths import default_home; print(default_home())'
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($ServiceHome)) {
+        throw '无法确定本机服务目录。请检查引擎环境或使用 -ServiceHome 指定独立目录。'
+    }
+}
 $canvas = Join-Path $PSScriptRoot 'dist'
 if (-not (Test-Path -LiteralPath (Join-Path $canvas 'index.html') -PathType Leaf)) {
     throw '缺少 dist 目录。请先构建前端，或使用完整的静态包。'

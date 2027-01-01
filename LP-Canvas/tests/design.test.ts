@@ -21,7 +21,7 @@ test('non-contiguous and individual layer choices match the 42-block MOSS refere
 })
 test('shared parameters bind by key, move on split and leave local drafts untouched', () => {
   const w = example(),
-    host = w.nodes.at(-1)!
+    host = w.nodes.find((n) => n.id === w.target)!
   host.params['training.batch_size'] = 2
   const src = newBlock('value', 0, 0, { 'training.batch_size': 4 })
   w.nodes.push(src)

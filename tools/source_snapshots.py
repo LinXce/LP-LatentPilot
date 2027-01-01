@@ -21,6 +21,9 @@ from suite_files import (
 STORE = ROOT.parent / "_backups" / SUITE / "versions"
 ID = re.compile(r"\d{8}-\d{6}-\d{6}")
 ARCHIVE = f"{SUITE}.zip"
+# The original manifests and ZIPs keep their own project name.
+# Only these exact labels may be used to select a file or strip a ZIP prefix.
+_PROJECTS = (SUITE, "LP-Training-Suite")
 
 
 def outside_tree(path: Path) -> Path:
@@ -63,7 +66,7 @@ def metadata(path: Path) -> dict:
     if not file.is_file() or is_link(file) or file.stat().st_size > MAX_FILE:
         raise ValueError(f"{path.name} 的清单缺失或未完成，请选择完整版本")
     info = json.loads(file.read_bytes())
-    if info["format"] != 1 or info["id"] != path.name or info["project"] != SUITE:
+    if info["format"] != 1 or info["id"] != path.name or info["project"] not in _PROJECTS:
         raise ValueError("快照版本或项目不匹配")
     return info
 
@@ -71,12 +74,15 @@ def metadata(path: Path) -> dict:
 def load(store: Path, name: str = "latest") -> tuple[dict, dict[str, bytes]]:
     path = locate(store, name)
     info = metadata(path)
-    archive = path / ARCHIVE
+    archive = path / (info["project"] + ".zip")
     return info, read_archive(archive, info)
 
 
 def read_archive(archive: Path, info: dict) -> dict[str, bytes]:
     name = info["id"]
+    project = info["project"]
+    if project not in _PROJECTS or archive.name != f"{project}.zip":
+        raise ValueError(f"{name} 的归档名与项目不符")
     if is_link(archive) or not archive.is_file() or archive.stat().st_size > MAX_SUM + MAX_FILE:
         raise ValueError(f"{name} 的归档缺失或大小异常")
     raw = archive.read_bytes()
@@ -87,7 +93,7 @@ def read_archive(archive: Path, info: dict) -> dict[str, bytes]:
     total = 0
     with ZipFile(BytesIO(raw)) as z:
         for entry in z.infolist():
-            key = entry.filename.removeprefix(SUITE + "/")
+            key = entry.filename.removeprefix(project + "/")
             validate_path(key)
             if key == entry.filename or key.casefold() in seen or entry.is_dir():
                 raise ValueError(f"归档的文件名或层级错误 {entry.filename!r}")

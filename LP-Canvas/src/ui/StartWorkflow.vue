@@ -1,14 +1,28 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from 'vue'
-import { FilePlus2, Search, ArrowRight } from '@lucide/vue'
+import { FilePlus2, Search, ArrowRight, Workflow, FolderOpen, FileInput, Save } from '@lucide/vue'
 import { blank } from '../flow/graph'
 import { useTemplateFilter } from './templateFilter'
 import TemplateChoices from './TemplateChoices.vue'
-import { doc, readonly, replace } from '../flow/editor'
-import { opened, pageBusy } from '../library/state'
-import { startOpen, prepareOpen } from './setup'
+import { activePage, doc, readonly, openPage } from '../flow/editor'
+import { available, opened, pageBusy } from '../library/state'
+import { startOpen, prepareOpen, type WorkflowSource } from './setup'
 import WorkflowPreview from '../library/WorkflowPreview.vue'
 import Modal from './Modal.vue'
+import MenuTabs from './MenuTabs.vue'
+import LocalWorkflows from './LocalWorkflows.vue'
+import ImportWorkflow from './ImportWorkflow.vue'
+
+const sources = [
+  { id: 'templates', label: '工作流模板', icon: Workflow },
+  { id: 'local', label: '本地工作流', icon: FolderOpen },
+  { id: 'import', label: '导入工作流', icon: FileInput },
+] as const
+const source = ref<WorkflowSource>(startOpen.value ?? 'templates')
+const local = ref<InstanceType<typeof LocalWorkflows>>()
+function close() {
+  startOpen.value = undefined
+}
 
 const empty = {
   group: '',
@@ -52,71 +66,96 @@ function create() {
   if (!w || readonly.value || pageBusy.value || !startOpen.value) return
   const next = { ...w, name: name.value.trim() || w.name }
   opened.value = undefined
-  replace(next)
-  startOpen.value = false
+  openPage(next)
+  close()
   if (w.nodes.length) prepareOpen.value = true
 }
 </script>
 <template>
   <Modal
-    title="新建工作流"
+    title="选择工作流"
     :data-unsaved="name.trim() ? true : undefined"
     class="new-workflow"
-    @close="startOpen = false"
+    :class="{ 'browsing-local': source === 'local' }"
+    @close="close"
   >
-    <div class="start-grid">
-      <div class="catalog" @keydown="move">
-        <label class="search">
-          <Search :size="15" />
-          <input
-            type="search"
-            v-model="query"
-            aria-label="搜索工作流模板"
-            placeholder="搜索底模或训练用途"
-            autofocus
+    <MenuTabs id="start" v-model="source" label="选择工作流来源" :items="sources" />
+    <div id="start-panel" role="tabpanel" :aria-labelledby="'start-' + source">
+      <LocalWorkflows v-if="source === 'local'" ref="local" @opened="close" />
+      <ImportWorkflow v-else-if="source === 'import'" />
+      <div v-else class="start-grid">
+        <div class="catalog" @keydown="move">
+          <label class="search">
+            <Search :size="15" />
+            <input
+              type="search"
+              v-model="query"
+              aria-label="搜索工作流模板"
+              placeholder="搜索底模或训练用途"
+              autofocus
+            />
+          </label>
+          <p v-if="hint" class="template-hint">{{ hint }}</p>
+          <div class="choices scroll" ref="list" role="group" aria-label="选择起点">
+            <TemplateChoices
+              v-if="choice"
+              :items="filtered"
+              :selection="choice.title"
+              @choose="selected = filtered[$event].title"
+            />
+            <p v-else>
+              没有找到模板。
+              <button type="button" @click="reset">清空筛选</button>
+            </p>
+          </div>
+        </div>
+        <div class="example" v-if="choice && graph">
+          <div class="intro" aria-live="polite">
+            <h3>{{ choice.title }}</h3>
+            <p>{{ choice.summary }}</p>
+          </div>
+          <WorkflowPreview
+            v-if="graph.nodes.length"
+            :graph="graph"
+            :key="choice.title"
+            show-parts
+            label="所选模板的节点与连线"
           />
-        </label>
-        <p v-if="hint" class="template-hint">{{ hint }}</p>
-        <div class="choices scroll" ref="list" role="group" aria-label="选择起点">
-          <TemplateChoices
-            v-if="choice"
-            :items="filtered"
-            :selection="choice.title"
-            @choose="selected = filtered[$event].title"
-          />
-          <p v-else>
-            没有找到模板。
-            <button type="button" @click="reset">清空筛选</button>
-          </p>
+          <div v-else class="empty">
+            <FilePlus2 :size="38" />
+            自主编排节点
+          </div>
+          <label class="name">
+            工作流名称
+            <input v-model="name" :placeholder="graph.name" aria-label="新工作流名称" />
+          </label>
+          <small>工作流名称用于区分草稿。权重名称在「保存与输出」中设置。</small>
         </div>
-      </div>
-      <div class="example" v-if="choice && graph">
-        <div class="intro" aria-live="polite">
-          <h3>{{ choice.title }}</h3>
-          <p>{{ choice.summary }}</p>
-        </div>
-        <WorkflowPreview
-          v-if="graph.nodes.length"
-          :graph="graph"
-          :key="choice.title"
-          show-parts
-          label="所选模板的节点与连线"
-        />
-        <div v-else class="empty">
-          <FilePlus2 :size="38" />
-          自主编排节点
-        </div>
-        <label class="name">
-          工作流名称
-          <input v-model="name" :placeholder="graph.name" aria-label="新工作流名称" />
-        </label>
-        <small>工作流名称用于区分草稿。权重名称在「保存与输出」中设置。</small>
       </div>
     </div>
     <template #footer>
-      <span class="previous" :title="doc.name">创建后可撤销，返回「{{ doc.name }}」</span>
-      <button class="outline" @click="startOpen = false">取消</button>
-      <button class="primary" :disabled="!graph || pageBusy || readonly" @click="create">
+      <button
+        v-if="source === 'local' && available"
+        class="save-local"
+        @click="local?.saveCurrent()"
+        :disabled="local?.pending || pageBusy"
+        :title="'将「' + doc.name + '」另存为本地工作流'"
+      >
+        <Save :size="15" />
+        {{ activePage.binding ? '另存为副本' : '保存当前画布' }}
+      </button>
+      <span class="previous" :title="doc.name">在新页签中打开，保留「{{ doc.name }}」</span>
+      <button class="outline" @click="close">取消</button>
+      <button v-if="source === 'local'" class="primary" :disabled="!local?.canOpen" @click="local?.open()">
+        <FolderOpen :size="16" />
+        打开工作流
+      </button>
+      <button
+        v-else-if="source === 'templates'"
+        class="primary"
+        :disabled="!graph || pageBusy || readonly"
+        @click="create"
+      >
         {{ graph?.nodes.length ? '创建并配置' : '创建空白画布' }}
         <ArrowRight :size="16" />
       </button>
@@ -126,6 +165,48 @@ function create() {
 <style scoped>
 .modal.new-workflow {
   width: min(94vw, 830px);
+}
+/* Keep the list under the pointer while the first click replaces the preview. */
+.modal.new-workflow.browsing-local {
+  height: min(88dvh, 690px);
+}
+.browsing-local :deep(.modal-content) {
+  flex: 1;
+  overflow-anchor: none;
+}
+.new-workflow :deep(.modal-content) {
+  padding-top: 6px;
+}
+.new-workflow :deep(.menu-tabs) {
+  margin-bottom: 15px;
+}
+@media (max-width: 500px) {
+  .new-workflow :deep(.menu-tabs button) {
+    padding-inline: 3px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .new-workflow :deep(.menu-tabs svg) {
+    display: none;
+  }
+}
+.save-local {
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--a);
+  gap: 6px;
+}
+.save-local + .previous {
+  text-align: center;
+}
+@media (max-width: 420px) {
+  .new-workflow :deep(footer button) {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+  .save-local svg {
+    display: none;
+  }
 }
 .start-grid {
   display: grid;

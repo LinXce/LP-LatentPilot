@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Protocol
 
+LR_SCHEDULES = ("constant", "linear", "cosine", "cosine_restarts", "polynomial")
+
 
 @dataclass(frozen=True)
 class Field:
@@ -72,7 +74,7 @@ class Support:
     precisions: tuple[str, ...] = ("bf16", "fp32")
     devices: tuple[str, ...] = ("cuda", "cpu")
     optimizers: tuple[str, ...] = ("adamw", "lion")
-    schedules: tuple[str, ...] = ("constant", "linear", "cosine")
+    schedules: tuple[str, ...] = LR_SCHEDULES
     storage: tuple[str, ...] = ()
     objective: str | None = None
     sampler: str | None = None

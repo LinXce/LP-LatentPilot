@@ -2,7 +2,7 @@
 
 from ...files import UserError
 from ..base import Field
-from .base import Adapter
+from .base import Adapter, DROPOUT_FIELDS
 from .weights import ProjectionExport, check_source
 
 
@@ -37,7 +37,7 @@ class LoKr(Adapter):
             "rank": Field(16, "第二矩阵的分解秩。0 使用完整第二矩阵，显存与文件大小可能增加", minimum=0),
             "alpha": Field(0.0, "分解模式按 alpha / rank 缩放。0 表示比例 1，完整模式请保持 0",
                            minimum=0, maximum=4096),
-            "dropout": Field(0.0, "训练时 LoKr 分支的输入丢弃率", (), 0, 0.95),
+            **DROPOUT_FIELDS,
         }
 
     def validate_options(self, options, explicit):
@@ -45,6 +45,8 @@ class LoKr(Adapter):
             raise UserError("lokr.factor 请选择 0 或大于等于 2 的公共因子")
         if options["rank"] == 0 and options["alpha"]:
             raise UserError("lokr.rank 为 0 时完整矩阵固定按比例 1 计算，请将 lokr.alpha 设为 0")
+        if options["rank"] == 0 and options.get("rank_dropout"):
+            raise UserError("lokr.rank_dropout 需要分解模式，请将 lokr.rank 设为正数")
         if 0 < options["alpha"] < 1e-6:
             raise UserError("lokr.alpha 请设为 0 或至少 0.000001")
 

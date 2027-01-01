@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
@@ -28,7 +29,7 @@ class SourceTests(TempCase):
         code = "LP-Trainer/src/lp_trainer/models/model.py"
         for name in (
             "local/notes.md",
-            "LP-Training-Suite.exe",
+            "LP-LatentPilot.exe",
             "AGENTS.md",
             "LP-Canvas/.env",
             "LP-Canvas/node_modules/m/a.js",
@@ -55,7 +56,7 @@ class SourceTests(TempCase):
 
     def test_reject_nonportable_and_private_archive_names(self):
         for name in (
-            "LP-Training-Suite.exe",
+            "LP-LatentPilot.exe",
             "tools/elsewhere.c",
             "tools/elsewhere.cpp",
             "tools/launcher/unexpected.hpp",
@@ -75,7 +76,7 @@ class SourceTests(TempCase):
                 validate_path(name)
 
     def test_unexpected_launcher_directory_is_reported(self):
-        (self.base / "LP-Training-Suite.exe").mkdir()
+        (self.base / "LP-LatentPilot.exe").mkdir()
         with self.assertRaises(ValueError):
             collect(self.base)
 
@@ -87,9 +88,9 @@ class SourceTests(TempCase):
         for leaf in ("windows.c", "desktop.hpp", "desktop.cpp", "close.cpp", "frame.cpp", "tray.cpp", "editor.cpp", "monitor.cpp", "summary.cpp", "localApi.hpp", "shutdown.cpp"):
             file.with_name(leaf).write_bytes(b"// UTF-8")
             expected["tools/launcher/" + leaf] = b"// UTF-8"
-        (self.base / "LP-Training-Suite.exe").write_bytes(b"MZ\0")
+        (self.base / "LP-LatentPilot.exe").write_bytes(b"MZ\0")
         self.assertEqual(collect(self.base), expected)
-        (file.parent / "LP-Training-Suite.exe").write_bytes(b"MZ\0")
+        (file.parent / "LP-LatentPilot.exe").write_bytes(b"MZ\0")
         with self.assertRaises(ValueError):
             collect(self.base)
 
@@ -118,6 +119,34 @@ class SnapshotTests(TempCase):
 
     def save(self):
         return snapshots.save(self.store, self.files, "新增说明", None)
+
+    def test_pre_rename_archives_keep_their_names_and_restore_alongside_new_ones(self):
+        with patch.object(snapshots, "SUITE", "LP-Training-Suite"), patch.object(
+            snapshots, "ARCHIVE", "LP-Training-Suite.zip"
+        ):
+            legacy = self.save()
+        archive = legacy / "LP-Training-Suite.zip"
+        original = archive.read_bytes()
+        current = self.save()
+        self.assertEqual(snapshots.snapshots(self.store), [legacy.name, current.name])
+        self.assertEqual(snapshots.metadata(current)["project"], "LP-LatentPilot")
+        with ZipFile(current / "LP-LatentPilot.zip") as z:
+            self.assertTrue(all(n.startswith("LP-LatentPilot/") for n in z.namelist()))
+        self.assertEqual(snapshots.load(self.store)[1], self.files)
+        restored = snapshots.restore(self.store, legacy.name, self.base / "旧版")
+        self.assertEqual(collect(restored), self.files)
+        self.assertEqual(archive.read_bytes(), original)
+
+    def test_snapshot_project_must_match_both_the_allowlist_and_zip_prefix(self):
+        path = self.save()
+        manifest = path / "manifest.json"
+        info = json.loads(manifest.read_bytes())
+        for name in ("../other", "unknown", "LP-Training-Suite"):
+            with self.subTest(project=name), self.assertRaises(ValueError):
+                manifest.write_text(json.dumps({**info, "project": name}), encoding="utf8")
+                if name == "LP-Training-Suite":
+                    (path / snapshots.ARCHIVE).rename(path / (name + ".zip"))
+                snapshots.load(self.store)
 
     def test_roundtrip_rechecks_all_files_and_refuses_overwrite(self):
         first = self.save()

@@ -2,11 +2,19 @@
 import KeyHint from './KeyHint.vue'
 import ParameterFields from './ParameterFields.vue'
 import { captionHint } from '../flow/captions'
-import { boundKeys, parameterRows, matchingRows, optionalParameter } from '../flow/parameterRows'
+import {
+  boundKeys,
+  parameterRows,
+  matchingRows,
+  optionalParameter,
+  changedParameter,
+} from '../flow/parameterRows'
 import LayerSummary from './LayerSummary.vue'
 import SharedInputs from './SharedInputs.vue'
 import { grouped } from '../flow/valueLinks'
 import { showLibrary } from '../library/state'
+import DatasetPreviewButton from '../library/DatasetPreviewButton.vue'
+import TuningButton from './TuningButton.vue'
 import { resolved } from '../flow/resources'
 import { LibraryBig } from '@lucide/vue'
 import KernelRecipients from './KernelRecipients.vue'
@@ -133,7 +141,7 @@ const common = computed(() =>
   needle.value.trim() ? fields.value : fields.value.filter((row) => !optionalParameter(row)),
 )
 const extra = computed(() => (needle.value.trim() ? [] : fields.value.filter(optionalParameter)))
-const modifiedCount = computed(() => extra.value.filter((row) => row.modified).length)
+const modifiedCount = computed(() => extra.value.filter(changedParameter).length)
 const captionNote = computed(() => {
   const n = current.value
   if (!n || !['subset', 'caption'].includes(n.kind) || needle.value.trim()) return ''
@@ -184,7 +192,7 @@ function duplicateSelection() {
 }
 </script>
 <template>
-  <aside class="inspector pane">
+  <aside class="inspector pane" aria-label="节点参数">
     <div class="pane-title">
       <i class="pixel-tile"><PixelGlyph name="sliders" :size="16" /></i>
       <strong>节点参数</strong>
@@ -242,6 +250,11 @@ function duplicateSelection() {
                 : '从数据集库选用'
           }}
         </button>
+        <DatasetPreviewButton
+          v-if="current.kind === 'subset' && current.version === specs[current.kind]?.version"
+          :params="effective(doc, current, specs)"
+        />
+        <TuningButton v-if="current.kind === 'runtime'" :node="current" />
         <SharedInputs :host="current" />
         <LayerSummary
           v-if="['adapter', 'new_lora', 'layers', 'layer_group'].includes(current.kind)"
@@ -357,7 +370,7 @@ function duplicateSelection() {
           @click="advanced = !advanced"
         >
           <ChevronDown :size="15" />
-          更多参数 · {{ extra.length }}
+          {{ advanced ? '收起' : '展开' }}详细设置 · {{ extra.length }} 项
           <small v-if="modifiedCount">已修改 {{ modifiedCount }} 项</small>
         </button>
         <ParameterFields

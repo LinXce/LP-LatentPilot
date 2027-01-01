@@ -78,7 +78,7 @@ def acknowledge_warning(desk, process):
     def notice():
         return next((h for h in desk.windows(process.pid)
                      if text(h, classname=True) == "#32770" and user.IsWindowVisible(h)
-                     and text(h) == "尚未退出 · LP Training Suite"), None)
+                     and text(h) == "尚未退出 · LP-LatentPilot"), None)
 
     dialog = wait(notice)
     send(dialog, 0x10)  # Acknowledge the single-action message box.
@@ -88,7 +88,7 @@ def acknowledge_warning(desk, process):
 def draft_warning(desk, process):
     return wait(lambda: next((h for h in desk.windows(process.pid)
                               if text(h, classname=True) == "#32770" and user.IsWindowVisible(h)
-                              and text(h) == "LP Training Suite"), None))
+                              and text(h) == "LP-LatentPilot"), None))
 
 
 def check():
@@ -106,8 +106,9 @@ def check():
             return process, hwnd, desk.prove()
 
         p, h, key = open_canvas()
-        control(desk, p, h, "最小化到托盘")
+        control(desk, p, h, "最小化到任务栏")
         wait(lambda: user.IsIconic(h))
+        assert user.IsWindowVisible(h)
         assert desk.prove() == key
         restore_canvas(h)
         control(desk, p, h, "关闭窗口")

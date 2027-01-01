@@ -5,7 +5,9 @@ import { resolve } from 'node:path'
 // Synthetic CPU fixtures only. Real model tests require their own explicit manifest.
 const checks = [
   'check-editor',
+  'check-resizing',
   'check-parameters',
+  'check-card-details',
   'check-muon',
   'check-operators',
   'check-low-vram',
@@ -15,11 +17,17 @@ const checks = [
   'check-prepare',
   'check-results',
   'check-menu',
+  'check-workflow-picker',
+  'check-workflow-pages',
+  'check-workflow-menu',
+  'check-workflow-files',
+  'check-workflow-location',
   'check-catalog',
   'check-models',
   'check-manual',
   'check-wires',
   'check-checks',
+  'check-progress',
   'check-offline',
   'check-queue',
   'check-monitor',
@@ -34,6 +42,9 @@ const checks = [
   'check-modules',
   'check-megapixels',
   'check-library',
+  'check-gallery',
+  'check-storage',
+  'check-tuning',
   'check-resource-form',
   'check-library-order',
   'check-agent',
@@ -58,6 +69,8 @@ if (suite.some((name) => !['check-file', 'check-catalog'].includes(name)) && !pr
 if (
   !pick.length ||
   suite.includes('check-parameters') ||
+  suite.includes('check-tuning') ||
+  suite.includes('check-card-details') ||
   suite.includes('check-muon') ||
   suite.includes('check-operators') ||
   suite.includes('check-low-vram') ||

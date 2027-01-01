@@ -95,6 +95,17 @@ def _workflow(w):
                 and isinstance(node.get("params"), dict)
                 and all(type(node.get(k)) in (int, float) and abs(node[k]) < 1e7 and math.isfinite(node[k])
                         for k in ("x", "y")), "工作流节点格式不正确")
+        # Canvas-only metadata. Keep it alongside coordinates, never in params.
+        scale = node.get("card_scale", 1)
+        rows = node.get("card_rows", "all")
+        minimum_width = 252 if node["kind"] == "train" else 220
+        width = node.get("card_width", minimum_width)
+        require(type(scale) in (int, float) and 0.65 <= scale <= 2,
+                "节点缩放比例应在 65% 到 200% 之间")
+        require(type(width) is int and minimum_width <= width <= 640,
+                f"节点宽度应在 {minimum_width} 到 640 之间")
+        require(rows == "all" or (type(rows) is int and 0 < rows < 2**53),
+                "节点详细设置行数应为正整数或 all")
         ids.add(node["id"])
     for edge in edges:
         require(isinstance(edge, dict), "工作流连线格式不正确")

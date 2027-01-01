@@ -1,12 +1,13 @@
 import { waitForVisibility } from '../visibility'
 import { dataIssue } from './dataNames'
 import { upstream } from './graph'
+import { engineFlow } from './outputLinks'
 import { fieldsFor } from './fields'
 import { mpKey, mpUpgrade } from './size'
 import { computed, ref, shallowRef, watch } from 'vue'
 import type { Workflow, Issue, Params, Origin } from './types'
 import { api, notify, online, snapshot } from '../client'
-import { doc, readonly } from './editor'
+import { doc, draft, readonly } from './editor'
 import { differences, exchange } from './documents'
 
 export interface Plan {
@@ -173,7 +174,7 @@ export async function preflight(scope = 'train', target = doc.value.target) {
   }
   const current = ++job
   if (scope === 'preview') preview.value = undefined
-  const flow = exchange(doc.value, snapshot.value.capabilities.engine_version)
+  const flow = exchange(draft(), snapshot.value.capabilities.engine_version)
   checkedFlow.value = flow
   check.value = { id: '', scope, state: 'checking' }
   showCheck.value = true
@@ -193,7 +194,11 @@ export async function preflight(scope = 'train', target = doc.value.target) {
         return
       }
     }
-    const { id } = await api<{ id: string }>('/checks', { flow, target, scope })
+    const { id } = await api<{ id: string }>('/checks', {
+      flow: engineFlow(flow, snapshot.value.capabilities),
+      target,
+      scope,
+    })
     while (current === job) {
       if (document.hidden) await waitForVisibility()
       if (current !== job) return

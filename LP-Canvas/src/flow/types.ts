@@ -24,6 +24,9 @@ export interface Block extends Point {
   origin?: Origin
   group?: string
   folded?: boolean
+  card_scale?: number
+  card_width?: number
+  card_rows?: number | 'all'
   drafts?: Record<string, Params>
   inactive?: Params
   subset_keys?: Record<string, string[]>
@@ -107,6 +110,7 @@ export interface Capabilities {
   components: { base_models?: ModelInfo[]; compatibility: { base_model: string; adapter: string }[] }
   features: string[]
   picker?: boolean
+  workflow_folder?: boolean
   closing?: boolean
   limits: { nodes: number; edges: number }
 }

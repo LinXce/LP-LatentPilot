@@ -33,6 +33,19 @@ await withPage(async (page, server) => {
   const record = await api('/runs/' + id + '/snapshot')
   const files = await api('/runs/' + id + '/artifacts')
   assert.ok(files.exports.some((f) => f.ema))
+  assert.deepEqual(files.documents.sort(), ['config.toml', 'workflow.lpflow.json'])
+  const submitted = async () => {
+    assert.deepEqual(
+      JSON.parse(await readFile(resolve(original.directory, 'workflow.lpflow.json'), 'utf8')),
+      record.flow,
+    )
+    assert.equal(await readFile(resolve(original.directory, 'config.toml'), 'utf8'), record.native)
+    const resolved = JSON.parse(await readFile(resolve(original.directory, 'resolved.json'), 'utf8'))
+    assert.equal(resolved.run_id, id)
+    assert.deepEqual(resolved.config.training, record.config.training)
+    assert.equal(resolved.config.output.directory, original.directory)
+  }
+  await submitted()
   const evidence = async () =>
     Promise.all(
       [...files.exports, ...files.checkpoints].map(async (item) => {
@@ -70,6 +83,17 @@ await withPage(async (page, server) => {
   assert.equal(await inDraft.inputValue(), '6')
   await button('快照').click()
   await page.getByText(/处输入差异/).waitFor()
+  await submitted()
+  for (const [label, content] of [
+    ['导出任务工作流', record.flow],
+    ['导出训练参数', record.native],
+  ]) {
+    const download = page.waitForEvent('download')
+    await button(label).click()
+    const file = await download
+    const text = await readFile(await file.path(), 'utf8')
+    assert.deepEqual(typeof content === 'string' ? text : JSON.parse(text), content)
+  }
   await button('查看只读画布').click()
   await button('回到草稿').waitFor()
   assert.equal(await inDraft.inputValue(), '4')
@@ -81,13 +105,15 @@ await withPage(async (page, server) => {
   assert.equal(await inDraft.inputValue(), '6')
   await page.locator('.panel-toggle').click()
   await button('复制为新工作流').click()
-  await page.locator('.flowname').filter({ hasText: '副本' }).waitFor()
+  await page.locator('.page-tab[aria-selected=true]').filter({ hasText: '副本' }).waitFor()
   assert.equal(await inDraft.inputValue(), '4')
   for (const mode of ['state', 'weights', 'ema']) {
     if (!(await body.isVisible())) await page.locator('.panel-toggle').click()
     await page.locator('[data-run="' + id + '"]').click()
     await page.locator('.run-body[data-current="' + id + '"]').waitFor()
     await button('产物').click()
+    await page.locator('.task-documents').getByText('workflow.lpflow.json').waitFor()
+    await page.locator('.task-documents').getByText('config.toml').waitFor()
     const group = page.locator('.artifact-item')
     if (mode === 'state') {
       assert.ok(await button('已达目标').isDisabled())

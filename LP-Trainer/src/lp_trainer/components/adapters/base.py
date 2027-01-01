@@ -9,6 +9,16 @@ from ..base import BaseModel, Field
 
 type Layout = dict[str, tuple[int, int]]
 
+DROPOUT_FIELDS = {
+    "dropout": Field(0.0, "仅在训练时随机丢弃微调分支的输入元素", (), 0, 0.95),
+    "rank_dropout": Field(0.0, "训练时按样本随机屏蔽秩通道，保留的通道按概率补偿。LoKr 需要分解秩大于 0", (), 0, 0.95),
+    "module_dropout": Field(0.0, "训练时以此概率跳过整层微调残差，保留底模输出。每次前向独立抽取", (), 0, 0.95),
+}
+
+
+def uses_dropout(options):
+    return any(options.get(k) for k in DROPOUT_FIELDS)
+
 
 class BoundAdapter(Protocol):
     """A single run's named parameters and weight format, including EMA exports."""

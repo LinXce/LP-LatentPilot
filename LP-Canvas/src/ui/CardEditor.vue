@@ -12,6 +12,7 @@ import { users } from '../flow/branches'
 import Modal from './Modal.vue'
 import PathPicker from './PathPicker.vue'
 import ParameterFields from './ParameterFields.vue'
+import TuningButton from './TuningButton.vue'
 const props = defineProps<{ node: Block; field?: string }>()
 defineEmits<{ close: []; open: [id: string] }>()
 const needle = ref('')
@@ -61,6 +62,7 @@ const sources = computed(() => {
         {{ title(source) }}
       </button>
     </div>
+    <TuningButton v-if="!single && node.kind === 'runtime'" :node="node" />
     <ParameterFields :current="node" :fields="fields" prefix="card-" />
     <p v-if="!fields.length">{{ needle ? '没有匹配的参数' : '此节点没有独立参数' }}</p>
     <template #footer>

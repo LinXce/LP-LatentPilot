@@ -19,14 +19,13 @@ const fields = computed(() => Object.values(snapshot.value.catalogs)[0].fields)
 function summary(entry: Entry) {
   const p = entry.params
   if (!model.value)
-    return (
-      (p['data.validation_only'] ? '验证' : '训练') +
-      ' · ' +
-      display(p['data.caption_format'] ?? fields.value['data.caption_format'].default) +
-      ' · ' +
-      (p['data.repeats'] ?? fields.value['data.repeats'].default) +
-      ' 次'
-    )
+    return [
+      display(p['data.caption_format'] ?? fields.value['data.caption_format'].default),
+      p['data.recursive'] && '包含子目录',
+      p['data.validation_only'] && '旧预设仅用于验证',
+    ]
+      .filter(Boolean)
+      .join(' · ')
   return (
     (p['model.root'] ? '管线' : '分件') +
     ' · ' +

@@ -20,7 +20,7 @@ POSITIONS = {
     "layer_group": (0, -248),
     "subset": (0, 242),
     "dataset": (334, 242),
-    "output": (334, 453),
+    "output": (1078, 80),
     "train": (708, 80),
     "optimizer": (0, 716),
     "runtime": (332, 716),
@@ -125,7 +125,9 @@ def import_native(roots, content, base_ref=None):
         spec = NODES[kind]
         block = dict(id=key, kind=kind, version=spec["version"], params=params, x=x, y=y + offset)
         blocks.append(block)
-        if kind != "train":
+        if kind == "output":
+            edges.append(dict(source="train", target=key, port="output", out="output"))
+        elif kind != "train":
             out = spec["outputs"][0]["id"]
             port = "initial" if kind in ("state", "weights") else out
             edges.append(dict(source=key, target=DEST.get(kind, "train"), port=port, out=out))

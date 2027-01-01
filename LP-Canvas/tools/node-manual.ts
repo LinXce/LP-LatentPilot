@@ -177,7 +177,13 @@ function connection(kind: string) {
       p.label +
       '」接 ' +
       sources.map(([k]) => nodeLink(k)).join(' 或 ') +
-      (p.many ? (p.id === 'value' ? '（每个字段一个来源）' : '（可接多个，顺序生效）') : '')
+      (p.id === 'output'
+        ? '（多个任务可共用同一保存节点）'
+        : p.many
+          ? p.id === 'value'
+            ? '（每个字段一个来源）'
+            : '（可接多个，顺序生效）'
+          : '')
     )
   }
   const lines: string[] = []
@@ -194,7 +200,9 @@ function connection(kind: string) {
     const sinks = entries.flatMap(([k, n]) =>
       n.inputs.filter((p) => p.types.includes(out.id)).map((p) => nodeLink(k) + ' 的「' + p.label + '」'),
     )
-    lines.push('- **输出「' + out.label + '」** → ' + sinks.join('、'))
+    lines.push(
+      (out.id === 'output' ? '- **必接输出「' : '- **输出「') + out.label + '」** → ' + sinks.join('、'),
+    )
   }
   return lines.join('\n')
 }

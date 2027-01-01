@@ -4,7 +4,7 @@ import torch
 from torch.utils.checkpoint import checkpoint
 
 from .attention import retain_joint_attention
-from .cuda_ops import PackedGate
+from .cuda_ops import PackedGate, share_input
 
 
 def eligible(block):
@@ -26,13 +26,38 @@ def eligible(block):
     return True
 
 
+def can_retain_projections(block):
+    from ..methods.lora import LoRALinear
+
+    for key in "qkvo":
+        layer = block.proj[key]
+        if (type(layer) is not LoRALinear or not layer.fused_add or not layer.int8_up
+                or layer.dropout or layer.rank_dropout or layer.module_dropout
+                or not layer.base.kernels or layer.compute_dtype == torch.float32):
+            return False
+    return True
+
+
+def _attention(block, x, angles, mod, mask):
+    # Keep the LoRA and frozen edges interleaved in Q/K/V order. Precomputing
+    # all three low-rank branches first changes the BF16 gradient sum for y.
+    y = checkpoint(block.attention_input, x, mod, True, use_reentrant=False, preserve_rng_state=False)
+    with share_input(y):
+        qkv = tuple(block.proj[key](y) for key in "qkv")
+    out = checkpoint(block.attend, *qkv, angles, mask, use_reentrant=False, preserve_rng_state=False,
+                     context_fn=retain_joint_attention)
+    return torch.addcmul(x, block.proj["o"](out), mod.chunk(6, dim=1)[2])
+
+
 def _tail(block, packed):
     activated = PackedGate.apply(packed, block.kernels)
     return activated, block.proj["ffn_down"].prepare_input(activated)
 
 
 def _head(block, x, angles, mod, mask, cache_gate):
-    x, y, gain = block.feed_input(x, angles, mod, mask, True)
+    if not block.retain_projections:
+        x = block.attention_residual(x, angles, mod, mask, True)
+    y, gain = block._feed_input(x, mod, True)
     up = block.proj["ffn_up_gate"]
     if cache_gate:
         return x, gain, y, up.prepare_input(y)
@@ -47,9 +72,12 @@ def checkpoint_ffn(block, x, angles, mod, mask, cache_gate):
     is consumed immediately and is not retained by the fused up projection.
     Both paths reuse SDPA. No dropout or trainable modulation is allowed here.
     """
+    if block.retain_projections:
+        x = _attention(block, x, angles, mod, mask)
+    contexts = {} if block.retain_projections else {"context_fn": retain_joint_attention}
     x, gain, y, low = checkpoint(
         _head, block, x, angles, mod, mask, cache_gate, use_reentrant=False,
-        preserve_rng_state=False, context_fn=retain_joint_attention,
+        preserve_rng_state=False, **contexts,
     )
     if cache_gate:
         packed = block.proj["ffn_up_gate"](y, reduced=low)

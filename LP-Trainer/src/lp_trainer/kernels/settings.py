@@ -1,5 +1,6 @@
 """Static fields and explicit request guards. No torch import in the catalog process."""
 
+from ..components.adapters.base import uses_dropout
 from ..components.base import Field
 from ..files import UserError
 from .registry import MOSS, allows
@@ -42,6 +43,8 @@ def validate_requests(cfg):
     r, t = cfg["runtime"], cfg["training"]
     if t["muon_update"] == "fused" and not allows(cfg, "muon_update"):
         raise UserError("training.muon_update 优先融合需要加速模式、启用融合算子并开启 Muon 分组更新")
+    if r.get("nvfp4_backward") and not allows(cfg, "nvfp4_backward"):
+        raise UserError("runtime.nvfp4_backward 需要 MOSS、CUDA、INT8 加速并启用融合算子")
     if r.get("int8_gemm") == "fused" and not allows(cfg, "int8_gemm"):
         raise UserError("runtime.int8_gemm 优先融合需要 INT8 加速并启用融合算子")
     if r.get("weight_prefetch") == "overlap" and not allows(cfg, "weight_prefetch"):
@@ -53,5 +56,5 @@ def validate_requests(cfg):
             raise UserError("runtime.ffn_chunk_rows 自定义行数需要 MOSS 和 LoRA")
         if not allows(cfg, "ffn_chunks") or not t["gradient_checkpointing"]:
             raise UserError("runtime.ffn_chunk_rows 自定义行数需要加速模式、启用融合算子和梯度重算")
-        if cfg["lora"].get("dropout") or cfg["lora"].get("mod_rank"):
-            raise UserError("runtime.ffn_chunk_rows 自定义行数需要将 LoRA dropout 与 mod_rank 设为 0")
+        if uses_dropout(cfg["lora"]) or cfg["lora"].get("mod_rank"):
+            raise UserError("runtime.ffn_chunk_rows 自定义行数需要将 LoRA 的所有 dropout 与 mod_rank 设为 0")

@@ -44,7 +44,7 @@ dark.addEventListener('change', theme)
 window.addEventListener('storage', (e) => {
   if (!e.key || e.key === 'lp.canvas.theme') theme()
 })
-text('version', 'LP Canvas ' + __CANVAS_VERSION__)
+text('version', 'LP-Canvas ' + __CANVAS_VERSION__)
 element('canvas').onclick = (event) => {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
   event.preventDefault()
@@ -66,7 +66,7 @@ function show(summary: Summary) {
   )
   element('metrics').hidden = !run
   if (!run) {
-    if (document.title !== '轻量监视 · LP Canvas') document.title = '轻量监视 · LP Canvas'
+    if (document.title !== '轻量监视 · LP-LatentPilot') document.title = '轻量监视 · LP-LatentPilot'
     return
   }
   const { progress: p, plan, status } = run
@@ -81,7 +81,7 @@ function show(summary: Summary) {
   text('speed', speed(p?.it_per_sec))
   text('loss', p?.loss == null ? '—' : p.loss.toPrecision(5))
   text('eta', finished(status) || status === 'stopping' ? '—' : duration(p?.eta_seconds))
-  const title = shown + '% · ' + run.name + ' · 轻量监视'
+  const title = shown + '% · ' + run.name + ' · 轻量监视 · LP-LatentPilot'
   if (document.title !== title) document.title = title
 }
 function warning(message: string) {
@@ -118,7 +118,7 @@ async function poll() {
     warning(received ? '连接中断，保留上次读取的进度。' : '无法连接本地服务，请检查启动器和版本。')
     element('stage').dataset.state = 'lost'
     text('stage', '连接中断')
-    if (document.title !== '连接中断 · LP Canvas') document.title = '连接中断 · LP Canvas'
+    if (document.title !== '连接中断 · LP-LatentPilot') document.title = '连接中断 · LP-LatentPilot'
     text('queue', '')
     if (!received) text('name', '等待本地服务')
     text('frequency', received ? '自动重连中 · 上次读取' : '自动重连中')
@@ -134,7 +134,7 @@ refresh.onclick = () => void poll()
 if (location.protocol === 'file:') {
   text('stage', '未连接')
   text('name', '请使用启动器打开轻量监视')
-  text('model', '运行 LP-Training-Suite.exe --monitor 可查看本机训练。')
+  text('model', '运行 LP-LatentPilot.exe --monitor 可查看本机训练。')
   refresh.hidden = true
 } else
   watchVisibility((active) => {

@@ -16,7 +16,8 @@ import type { ParameterRow } from '../flow/parameterRows'
 import PathPicker from './PathPicker.vue'
 import LayerPicker from './LayerPicker.vue'
 import ProjectionPicker from './ProjectionPicker.vue'
-import SizeMode from './SizeMode.vue'
+import ParameterMode from './ParameterMode.vue'
+import { durationConflict, epochs, isDuration } from '../flow/duration'
 import VramPicker from './VramPicker.vue'
 import { budgetKey } from '../flow/vramPresets'
 import SizeNote from './SizeNote.vue'
@@ -66,6 +67,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         o.f.type === 'list' ||
         o.f.path ||
         isSize(o.key) ||
+        isDuration(o.key) ||
         o.key === budgetKey ||
         ['model.search_dirs', 'data.fixed_caption', 'sample.negative_prompt'].includes(o.key),
     }"
@@ -95,7 +97,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
               : prefix + 'in-' + o.key
           "
         >
-          {{ label(o.key) }}
+          {{ isDuration(o.key) ? '训练总量' : label(o.key) }}
         </label>
         <button
           :title="o.f.detail"
@@ -124,9 +126,13 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         </button>
       </div>
       <p v-if="help === o.key" class="detail">
-        {{ o.f.detail }}
+        {{
+          isDuration(o.key)
+            ? '只提交选中单位的值。切换时会恢复上次填写的数值，换算结果见预检。'
+            : o.f.detail
+        }}
         <br />
-        {{ o.key }} · 默认 {{ display(o.f.default) || '空' }}
+        {{ o.key }} · {{ o.key === epochs ? '首次切换为 1 轮' : '默认 ' + (display(o.f.default) || '空') }}
       </p>
       <p v-if="o.key === 'runtime.low_vram' && o.value && help !== o.key" class="detail">
         需 CUDA 和梯度重算。逐层换入、卸载激活、分块编码，自动解码使用
@@ -158,8 +164,13 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
       </p>
       <p v-if="o.key === 'sample.use_ema' && !o.allowed" class="detail">先在训练任务中启用 EMA 窗口。</p>
       <p v-if="!o.allowed && o.modified" class="error">与当前模式可能冲突，可点恢复默认移除此项。</p>
-      <div class="control" :class="{ 'size-control': isSize(o.key) }">
-        <SizeMode v-if="isSize(o.key)" :node="current" :disabled="!o.allowed" />
+      <div class="control" :class="{ 'size-control': isSize(o.key) || isDuration(o.key) }">
+        <ParameterMode
+          v-if="isSize(o.key) || isDuration(o.key)"
+          :duration="isDuration(o.key)"
+          :node="current"
+          :disabled="!o.allowed"
+        />
         <button
           v-if="o.f.type === 'bool'"
           :id="prefix + 'in-' + o.key"
@@ -231,10 +242,11 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           v-else
           :id="prefix + 'in-' + o.key"
           :value="o.value"
+          :aria-label="isDuration(o.key) ? label(o.key) : undefined"
           :disabled="readonly || !o.allowed"
           :type="o.f.type === 'str' ? 'text' : 'number'"
           :placeholder="o.placeholder"
-          :min="o.f.minimum ?? undefined"
+          :min="isDuration(o.key) ? 1 : (o.f.minimum ?? undefined)"
           :max="o.f.maximum ?? undefined"
           step="any"
           @keydown="fieldKeydown($event, o.value)"
@@ -248,6 +260,16 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         0 跟随可用显存。实际峰值可能超过预算。
       </p>
       <SizeNote v-if="isSize(o.key)" :node="current" :value="Number(o.value)" />
+      <p v-if="isDuration(o.key) && durationConflict(current.params)" class="error">
+        文件同时设置了步数和轮次，请选择要使用的单位。
+      </p>
+      <p v-else-if="isDuration(o.key)" class="detail">
+        {{
+          o.key === epochs
+            ? '每轮遍历一次训练数据，预检时计算总步数。'
+            : '每次优化器更新计 1 步，包含续训已完成的步数。'
+        }}
+      </p>
     </div>
   </div>
 </template>

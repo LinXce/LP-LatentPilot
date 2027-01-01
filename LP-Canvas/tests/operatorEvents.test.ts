@@ -39,6 +39,28 @@ test('diagnostics distinguish planned, used, skipped and sampled operators', () 
   assert.equal(operatorReport({ ...row, event: 'progress' }), undefined)
   assert.equal(operatorReport({ ...row, event: 'kernel_dispatch' }), undefined)
 })
+test('MOSS distinguishes eligible projections, measured NVFP4 calls and CPU EMA overlap', () => {
+  const report = operatorReport({
+    ...row,
+    event: 'kernel_dispatch',
+    operators: {
+      nvfp4_backward: { calls: 190, used: 189, fallbacks: { rows: 1 } },
+      attention: { preference: 'auto', aligned_queries: 52, short_sequences: 2 },
+    },
+  })!
+  assert.match(report.lines[0], /NVFP4 冻结层反向.*四位计算 189 \/ 190 次.*输入行数 1/)
+  assert.match(report.lines[1], /查询补齐 52 次.*短文本调度 2 次/)
+  const profile = operatorReport({
+    ...row,
+    event: 'kernel_profile',
+    clock: 'cuda',
+    mean_ms: { ema: 0.91 },
+    updates: 70,
+    overlapped_ema_steps: 75,
+  })!
+  assert.equal(profile.lines[0], 'EMA　0.91 ms')
+  assert.match(profile.lines[1], /75 次 CPU EMA 与前向重叠.*等待/)
+})
 test('only complete profiles report measured means and unrecognized events stay readable', () => {
   const event = {
     ...row,

@@ -19,6 +19,10 @@ PROJECTION_FIELDS = {
 
 FIELDS = {
     **flow_fields(JOINT_BLOCKS),
+    "runtime.nvfp4_backward": Field(
+        False, "实验性 NVFP4 反向加速。仅在 MOSS 的 INT8 加速模式下，将冻结投影的输入梯度矩阵乘法改为原生四位计算。"
+        "需支持 NVFP4 的 NVIDIA Blackwell 和匹配的 PyTorch、CUDA。前向、适配器参数与导出精度不变，"
+        "训练轨迹会改变。完整续训须保持原开关，不支持时请关闭。"),
     "model.transformer": Field("", "优先使用的 DiT 目录或 safetensors 文件", path=True),
     "model.text_encoder": Field("", "本地 Qwen3.5 目录或分件权重", path=True),
     "model.tokenizer": Field("", "本地 tokenizer 及聊天模板目录", path=True),

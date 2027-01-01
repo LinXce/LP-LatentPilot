@@ -13,6 +13,7 @@ import {
 } from '../src/desktop.ts'
 import { parkHistory, resumeHistory, forgetParkedHistory, type Session } from '../src/flow/trayHistory.ts'
 import { example } from '../src/flow/graph.ts'
+import { makePage, modified, decodePages, encodePages } from '../src/flow/pages.ts'
 
 test('native requests commit the focused field, reject unknown messages and preserve unsaved edits', async (t) => {
   const events: string[] = []
@@ -234,6 +235,46 @@ test('tray restore is one-shot and cannot apply history from a different draft',
   assert.equal(store.size, 0)
   assert.equal(parkHistory(w, [{ ...w, name: 'x'.repeat(2000001) }], [], ui), false)
   assert.equal(store.size, 0)
+  const primary = makePage(w)
+  const second = makePage({ ...w, name: 'second' })
+  primary.undo.push(prev[0])
+  second.redo.push(next[0])
+  const list = [primary, second]
+  const raw = encodePages(list, primary)
+  assert.ok(parkHistory(w, primary.undo, primary.redo, ui, list))
+  const restored = decodePages(w, raw)
+  const page = restored.active
+  assert.deepEqual(resumeHistory(w, page.undo, page.redo, restored.pages), ui)
+  assert.equal(page.undo[0].name, 'before')
+  assert.equal(restored.pages[1].redo[0].name, 'after')
+  assert.ok(parkHistory(w, primary.undo, primary.redo, ui, list))
+  const stale = decodePages(w, raw)
+  stale.pages[1].flow.revision++
+  assert.equal(resumeHistory(w, stale.active.undo, stale.active.redo, stale.pages), undefined)
+  assert.equal(stale.active.undo.length, 0)
+  assert.equal(stale.pages[1].redo.length, 0)
+  // A saved version can be in either direction. Restore its exact history
+  // entry so undo/redo back to that version clears the unsaved indicator.
+  const primaryDraft = makePage(w)
+  const backgroundDraft = makePage({ ...w, name: 'other' })
+  primaryDraft.undo.push(prev[0], primaryDraft.flow)
+  backgroundDraft.redo.push(backgroundDraft.flow, next[0])
+  primaryDraft.flow = { ...w, name: 'edited' }
+  backgroundDraft.flow = {
+    ...backgroundDraft.flow,
+    nodes: w.nodes.map((node) => ({ ...node, x: node.x + 25 })),
+  }
+  const tabs = [primaryDraft, backgroundDraft]
+  const cached = decodePages(primaryDraft.flow, encodePages(tabs, primaryDraft))
+  assert.ok(parkHistory(primaryDraft.flow, primaryDraft.undo, primaryDraft.redo, ui, tabs))
+  assert.deepEqual(
+    resumeHistory(cached.active.flow, cached.active.undo, cached.active.redo, cached.pages),
+    ui,
+  )
+  assert.ok(cached.pages.every((p) => modified(p)))
+  cached.active.flow = cached.active.undo[1]
+  cached.pages[1].flow = cached.pages[1].redo[0]
+  assert.ok(cached.pages.every((p) => !modified(p)))
   storage.setItem('lp.canvas.park.v1', 'invalid')
   assert.equal(resumeHistory(w, a, b), undefined)
   assert.equal(a.length, 1)

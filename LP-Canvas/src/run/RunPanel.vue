@@ -20,8 +20,7 @@ import {
   inspecting,
   parameterMode,
   readonly,
-  canUndo,
-  canRedo,
+  pages,
   saveBeforeNavigation,
   saveBeforeClose,
   saveToTray,
@@ -119,7 +118,7 @@ onBeforeUnmount(() => {
 const confirming = shallowRef<Run>()
 const switching = shallowRef(false)
 function openMonitor() {
-  if (!switching.value && (canUndo.value || canRedo.value)) {
+  if (!switching.value && pages.value.some((p) => p.undo.length || p.redo.length)) {
     switching.value = true
     return
   }
@@ -224,7 +223,13 @@ const tabs = ['指标', '日志', '样图', '产物', '快照']
       </div>
       <div class="run-head">
         <div class="tabs">
-          <button v-for="t in tabs" :key="t" :class="{ selected: tab === t }" @click="tab = t">
+          <button
+            v-for="t in tabs"
+            :key="t"
+            :class="{ selected: tab === t }"
+            :title="t === '快照' ? '查看与导出提交时的工作流和训练参数' : undefined"
+            @click="tab = t"
+          >
             {{ t }}
           </button>
         </div>
@@ -310,7 +315,7 @@ const tabs = ['指标', '日志', '样图', '产物', '快照']
         </template>
       </div>
       <Modal v-if="switching" title="切换到轻量监视" @close="switching = false">
-        <p>训练会继续，画布草稿将保存在本机。返回时可以接着编辑，本次撤销和重做记录会清空。</p>
+        <p>训练会继续，所有页签的草稿将缓存在本机。返回时可以接着编辑，各页签的撤销和重做记录会清空。</p>
         <template #footer>
           <button @click="switching = false">留在画布</button>
           <button class="primary" @click="openMonitor">保存草稿并切换</button>

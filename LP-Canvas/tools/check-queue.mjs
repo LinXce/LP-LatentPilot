@@ -28,12 +28,41 @@ await withPage(async (page, server) => {
   await notice.getByText(/已有 1 个未完成的任务。队列已暂停/).waitFor()
   await page.getByRole('button', { name: '返回画布', exact: true }).click()
   assert.equal((await api('/runs')).total, 1)
+  // Once accepted, the run has its own snapshot. Edit the source while it waits.
+  const prior = await api('/runs/' + id + '/snapshot')
+  assert.deepEqual(prior.flow, request.flow)
+  assert.equal(prior.config.training.max_steps, 4)
+  const field = page.locator('[id="in-training.max_steps"]')
+  await field.fill('63')
+  await field.press('Tab')
+  await page.keyboard.press('Control+s')
+  const form = page.locator('dialog.entry-form')
+  await form.getByLabel('名称', { exact: true }).fill('队列提交后的工作流')
+  await form.getByRole('button', { name: '保存', exact: true }).click()
+  await form.waitFor({ state: 'detached' })
+  assert.deepEqual(await api('/runs/' + id + '/snapshot'), prior)
   const canceled = await api('/runs', { ...request, request_id: crypto.randomUUID() })
   await page.locator('[title=刷新任务]').click()
   await page.locator('[data-run="' + canceled.id + '"]').click()
   await page.getByRole('button', { name: '取消排队', exact: true }).click()
   await page.getByRole('button', { name: '确认取消排队', exact: true }).click()
   await page.locator('[data-status=canceled]').waitFor()
+  assert.deepEqual((await api('/runs/' + canceled.id + '/snapshot')).flow, request.flow)
+  assert.ok(!(await api('/runs/' + canceled.id)).directory)
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  await button('产物').click()
+  await page.locator('.artifacts').getByText('未分配输出目录', { exact: true }).waitFor()
+  await page
+    .locator('.artifacts')
+    .getByText(/任务在排队时已取消/)
+    .waitFor()
+  assert.equal(await page.locator('.artifacts [title="复制输出目录"]').count(), 0)
+  await button('工作流与参数').click()
+  await button('导出任务工作流').waitFor()
+  const download = page.waitForEvent('download')
+  await button('导出训练参数').click()
+  assert.equal(await readFile(await (await download).path(), 'utf8'), prior.native)
+  await button('指标').click()
   await page.locator('[data-run="' + id + '"]').click()
   const release = Promise.withResolvers()
   const toggles = []
@@ -71,6 +100,14 @@ await withPage(async (page, server) => {
   assert.equal((await readdir(resolve(opts.home, 'output'))).length, 1)
   const snap = await api('/runs/' + id + '/snapshot')
   const actual = JSON.parse(await readFile(resolve(row.directory, 'resolved.json'), 'utf8'))
+  assert.deepEqual(snap, prior)
+  assert.equal(await field.inputValue(), '63')
+  assert.deepEqual(
+    JSON.parse(await readFile(resolve(row.directory, 'workflow.lpflow.json'), 'utf8')),
+    prior.flow,
+  )
+  assert.equal(await readFile(resolve(row.directory, 'config.toml'), 'utf8'), prior.native)
+  assert.ok(row.result.exports.some((f) => f.path.endsWith('.safetensors')))
   const expected = structuredClone(snap.config)
   expected.output.directory = row.directory
   expected.output.parent = ''
@@ -98,6 +135,16 @@ await withPage(async (page, server) => {
   )
   await page.getByRole('button', { name: '日志', exact: true }).click()
   await waitUntil(async () => (await page.locator('.log-line').count()) === row.seq, 10000)
+  await page.locator('.panel-toggle').click()
+  await page
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles(resolve(row.directory, 'workflow.lpflow.json'))
+  await page.waitForFunction(() => document.getElementById('in-training.max_steps')?.value === '4')
+  await page.locator('.topbar .primary').click()
+  await page.locator('.check-tag.ready').waitFor({ timeout: 30000 })
+  await page.getByRole('button', { name: '返回画布', exact: true }).click()
+  assert.equal((await api('/runs')).total, 2)
   console.log(
     'PASS queue notice, single resume, idempotent queue, conflict, cancel, reload, metrics and verified archive',
     row.id,

@@ -9,6 +9,37 @@ from ..graph import Graph
 from ..library_content import BASE, DATA_FIELDS, MODEL_PATHS
 from ..modules import MODULES
 
+_DURATION = ("training.max_steps", "training.max_epochs")
+
+
+def active_node(graph, node):
+    """Match Canvas submission without changing the local values saved in the workflow."""
+    # Canvas retains a compact node's settings for when a component is
+    # disconnected. Only its connected provider participates in compilation,
+    # including when the provider delegates again or uses engine defaults.
+    delegated = set()
+    for edge in graph.incoming[node["id"]]:
+        part = MODULES.get(graph.index[edge["source"]]["kind"])
+        if part:
+            delegated.update(part.fields)
+    if delegated.intersection(node["params"]):
+        node = {**node, "params": {k: v for k, v in node["params"].items() if k not in delegated}}
+    if node["kind"] != "train":
+        return node
+    linked = sum(
+        any(key in graph.index[edge["source"]]["params"] for key in _DURATION)
+        for edge in graph.incoming[node["id"]] if edge["port"] == "value"
+    )
+    require(linked <= 1, "训练总量只能连接一个共享参数", node=node["id"], port="value")
+    params = node["params"]
+    if linked:
+        return {**node, "params": {k: v for k, v in params.items() if k not in _DURATION}}
+    steps, epochs = _DURATION
+    if type(params.get(epochs)) is int and params[epochs] == 0:
+        return {**node, "params": {k: v for k, v in params.items() if k != epochs}}
+    require(epochs not in params or steps not in params, "训练总量只能选择轮次或步数", node=node["id"])
+    return node
+
 
 def _owner(graph, start, field):
     path = []
@@ -16,7 +47,10 @@ def _owner(graph, start, field):
         for edge in graph.incoming[start]:
             source = graph.index[edge["source"]]
             part = MODULES.get(source["kind"])
-            if (part and field in part.fields) or (source["kind"] == "value" and field in source["params"]):
+            shared = source["kind"] == "value" and (
+                field in source["params"] or (field in _DURATION and any(k in source["params"] for k in _DURATION))
+            )
+            if (part and field in part.fields) or shared:
                 start = source["id"]
                 path.append(start)
                 break
@@ -26,6 +60,20 @@ def _owner(graph, start, field):
 
 def _switch(node, changes):
     params = node["params"]
+    if node["kind"] in ("train", "value") and any(k in changes for k in _DURATION):
+        steps, epochs = _DURATION
+        if changes.get(epochs) == 0 and type(changes[epochs]) is int:
+            if epochs in params:
+                changes[epochs] = None
+                if steps not in changes and steps in node.get("inactive", {}):
+                    changes[steps] = node["inactive"][steps]
+            else:
+                del changes[epochs]
+        require(not all(changes.get(k) is not None for k in _DURATION),
+                "训练总量只能选择轮次或步数", node=node["id"])
+        for key, other in (_DURATION, _DURATION[::-1]):
+            if changes.get(key) is not None and other in params and other not in changes:
+                node.setdefault("inactive", {})[other] = params.pop(other)
     if node["kind"] == "model":
         base = params.get(BASE, "moss_image_base")
         if changes.get(BASE, base) != base:

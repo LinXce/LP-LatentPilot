@@ -54,6 +54,19 @@ def _ocr_lines(body, quoted):
             yield line.replace("\\n", "\n")
 
 
+def _tag_head(clause):
+    tags = [s.strip() for s in clause.replace("\n", ",").split(",") if s.strip()]
+    if not tags:
+        raise UserError("标签为空")
+    return list(dict.fromkeys(tags))
+
+
+def tag_names(caption):
+    """Only count the tag head, excluding OCR and prose clauses."""
+    clauses, quoted = _segments(caption)
+    return [_restore(item, quoted) for item in _tag_head(clauses[0])]
+
+
 def tags_prompt(caption, categories):
     """Order the flat tag head when a dictionary is supplied. Preserve OCR and prose."""
     if caption.startswith("{"):
@@ -63,10 +76,7 @@ def tags_prompt(caption, categories):
         except ValueError:
             pass
     clauses, quoted = _segments(caption)
-    tags = [s.strip() for s in clauses[0].replace("\n", ",").split(",") if s.strip()]
-    tags = list(dict.fromkeys(tags))
-    if not tags:
-        raise UserError("标签为空")
+    tags = _tag_head(clauses[0])
     if categories is not None:
         def order(tag):
             key = normalize(tag)

@@ -36,6 +36,15 @@ await withPage(async (page, server) => {
       .replace('precision = "fp32"', 'precision = "bf16"')
       .replace('device = "cpu"', 'device = "cuda"\ncompute_mode = "fast_int8"\nbase_storage = "int8"'),
   )
+  // The compact runtime, training panel and split operator share one value.
+  await pick('runtime')
+  await button('展开训练面板').click()
+  const form = page.locator('.training-panel')
+  await form.getByLabel('搜索训练参数', { exact: true }).fill('nvfp4')
+  const compact = form.locator('[data-parameter="runtime.nvfp4_backward"] [role=switch]')
+  assert.equal(await compact.isChecked(), false)
+  await compact.check()
+  await button('返回画布', form).click()
   await splitOperatorNodes(page)
   await pick('muon_kernel')
   await set('training.muon_update', 'fused')
@@ -47,6 +56,12 @@ await withPage(async (page, server) => {
   await set('runtime.weight_prefetch', 'overlap')
   await pick('int8_kernel')
   await set('runtime.int8_gemm', 'fused')
+  const nvfp4 = field('runtime.nvfp4_backward')
+  assert.equal(await nvfp4.isChecked(), true)
+  await nvfp4.uncheck()
+  assert.equal(await nvfp4.isChecked(), false)
+  await nvfp4.check()
+  assert.equal(await nvfp4.isChecked(), true)
   await pick('ffn_kernel')
   await set('runtime.ffn_chunk_rows', 2048)
   await field('runtime.ffn_gate_cache').click()
@@ -65,6 +80,7 @@ await withPage(async (page, server) => {
     'kernel_profile = true',
     'muon_update = "fused"',
     'int8_gemm = "fused"',
+    'nvfp4_backward = true',
     'weight_prefetch = "overlap"',
     'ffn_chunk_rows = 2048',
     'ffn_gate_cache = false',
@@ -86,6 +102,8 @@ await withPage(async (page, server) => {
     await pick(kind)
     await set(key, val)
   }
+  assert.equal(await nvfp4.isChecked(), true)
+  await nvfp4.uncheck()
   await pick('precision')
   await set('runtime.compute_mode', 'deterministic')
   await set('runtime.device', 'cpu')
@@ -108,6 +126,7 @@ await withPage(async (page, server) => {
     kernel_profile: true,
     weight_prefetch: 'off',
     int8_gemm: 'legacy',
+    nvfp4_backward: false,
     lora_backward: 'legacy',
     ffn_chunk_rows: 0,
     ffn_gate_cache: false,

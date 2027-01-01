@@ -103,7 +103,7 @@ def _validate(ws, data):
     kind = data["kind"]
     if kind == "workflow":
         stored = data["payload"]
-        info = validate_flow(ws.roots, stored)
+        info, _ = validate_flow(ws.roots, stored)
     elif "collection" in data:
         stored, info = pack(ws.roots, kind, data["collection"])
         info.pop("_keywords", None)

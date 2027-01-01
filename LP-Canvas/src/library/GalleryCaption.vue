@@ -1,0 +1,94 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { Copy, Check } from '@lucide/vue'
+import { api } from '../http'
+import type { Params } from '../flow/types'
+import { message } from './state'
+import { sourceOf, type Photo } from './gallery'
+
+const props = defineProps<{ photo: Photo; gallery: string; params: Params }>()
+const text = ref('')
+const file = ref('')
+const warning = ref('')
+const copied = ref<'idle' | 'copied' | 'manual'>('idle')
+const fixed = computed(() => props.params['data.caption_format'] === 'fixed')
+const source = computed(() => sourceOf(props.gallery, props.photo.id))
+const tags = computed(() => {
+  if (props.params['data.caption_format'] !== 'tags' || text.value.length > 4000) return []
+  const words = text.value
+    .split(',')
+    .map((v) => v.trim())
+    .filter(Boolean)
+  return words.length < 160 ? words : []
+})
+watch(
+  [source, () => props.params['data.fixed_caption']],
+  async (_, __, cleanup) => {
+    copied.value = 'idle'
+    text.value = file.value = warning.value = ''
+    if (props.photo.state === 'conflict') {
+      warning.value = '同一目录有多个同名图片或标签文件，请检查文件名。'
+    } else if (fixed.value) {
+      text.value = String(props.params['data.fixed_caption'] ?? '').trim()
+      if (!text.value) warning.value = '还没有填写固定提示词'
+    } else if (props.photo.state === 'missing') {
+      warning.value = '缺少同名 ' + (props.params['data.caption_extension'] ?? '.txt') + ' 文本标签文件'
+    } else {
+      const controller = new AbortController()
+      const { signal } = controller
+      cleanup(() => controller.abort())
+      try {
+        const result = await api<{ name: string; text: string }>(
+          source.value + '/caption',
+          undefined,
+          true,
+          signal,
+        )
+        if (signal.aborted) return
+        text.value = result.text
+        file.value = result.name
+      } catch (e) {
+        if (!signal.aborted) warning.value = message(e)
+      }
+    }
+  },
+  { immediate: true },
+)
+
+async function copy() {
+  const key = source.value
+  try {
+    await navigator.clipboard.writeText(text.value)
+    if (key === source.value) copied.value = 'copied'
+  } catch {
+    if (key === source.value) copied.value = 'manual'
+  }
+}
+</script>
+
+<template>
+  <section class="gallery-caption">
+    <div class="gallery-caption-head">
+      <strong>{{ fixed ? '固定提示词' : '文本标签' }}</strong>
+      <span v-if="tags.length">{{ tags.length }} 个</span>
+      <button
+        v-if="text"
+        type="button"
+        @click="copy"
+        :aria-label="fixed ? '复制固定提示词' : '复制文本标签'"
+      >
+        <Check v-if="copied === 'copied'" :size="14" />
+        <Copy v-else :size="14" />
+        {{ copied === 'copied' ? '已复制' : '复制' }}
+      </button>
+    </div>
+    <small v-if="file" :title="file">{{ file }}</small>
+    <p v-if="copied === 'manual'" role="status">请手动选择下方文本并复制</p>
+    <p v-if="warning" class="gallery-warning" role="status">{{ warning }}</p>
+    <p v-else-if="!text" role="status">正在读取标签…</p>
+    <div v-else-if="tags.length && copied !== 'manual'" class="gallery-tags">
+      <span v-for="(tag, i) in tags" :key="i">{{ tag }}</span>
+    </div>
+    <div v-else class="gallery-text" dir="auto">{{ text }}</div>
+  </section>
+</template>

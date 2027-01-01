@@ -34,7 +34,11 @@ await withPage(async (page, server) => {
   const rect = await card('adapter').boundingBox()
   const rankInput = await rank.elementHandle()
   await page.mouse.move(rect.x + rect.width + 18, rect.y + rect.height * 0.64)
-  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -110)
+  // The initial fit depends on how many columns the template uses.
+  const initialZoom = await page
+    .locator('.surface')
+    .evaluate((n) => new DOMMatrix(getComputedStyle(n).transform).a)
+  for (let i = 0; i < Math.ceil(Math.log(1.6 / initialZoom) / 0.22); i++) await page.mouse.wheel(0, -110)
   await page.waitForFunction(() => {
     const style = getComputedStyle(document.querySelector('.surface'))
     return new DOMMatrix(style.transform).a > 1.5 && style.willChange === 'auto'

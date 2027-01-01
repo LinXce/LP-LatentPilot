@@ -183,7 +183,7 @@ Sample decodeSample(const JsonObject& body) {
 }
 
 Sample fetch(const Launch& launch, bool countsOnly, const Sample* confirmed) {
-    Http client(WinHttpOpen(L"LP Training Suite", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+    Http client(WinHttpOpen(L"LP-LatentPilot", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
                 WinHttpCloseHandle);
     require(client && WinHttpSetTimeouts(client.get(), 1200, 1200, 2000, 2500));
     Http host(WinHttpConnect(client.get(), L"127.0.0.1", launch.port, 0), WinHttpCloseHandle);

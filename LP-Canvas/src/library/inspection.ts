@@ -1,6 +1,7 @@
 import { computed, shallowReactive, ref, onScopeDispose, watch } from 'vue'
 import { api, ApiError } from '../client'
 import { available, message, type Item } from './state'
+import { datasetResource } from './subsets'
 import type { PresetKind } from './bindings'
 import type { Params } from '../flow/types'
 
@@ -10,8 +11,6 @@ type Report = {
   parts?: Record<string, number>
   files?: Record<string, string[]>
   missing_bytes?: number
-  examples?: number
-  validation_only?: boolean
   images?: number
   caption_format?: string
 }
@@ -35,15 +34,13 @@ export function useInspection(props: Readonly<Inspection>) {
       ),
   )
   const summary = computed(() => {
-    let train = 0,
-      validation = 0
+    let images = 0
     const failed: number[] = []
     for (const [i, { report, error }] of results) {
       if (error || report?.missing?.length) failed.push(i)
-      else if (report?.validation_only) validation += report.images ?? 0
-      else train += report?.examples ?? 0
+      else images += report?.images ?? 0
     }
-    return { train, validation, failed, done: results.size }
+    return { images, failed, done: results.size }
   })
   let task: AbortController | undefined
   function cancel() {
@@ -78,7 +75,8 @@ export function useInspection(props: Readonly<Inspection>) {
           continue
         }
         results.delete(i)
-        const payload = entries.value[i]?.params ?? props.payload
+        const params = entries.value[i]?.params ?? props.payload
+        const payload = props.kind === 'dataset' ? datasetResource(params) : params
         try {
           // LP-Trainer admits one inventory operation at a time. Stop on
           // cancellation rather than dispatching the remaining inspections.

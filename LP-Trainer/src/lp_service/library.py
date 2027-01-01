@@ -1,18 +1,21 @@
 """Named, explicitly saved Canvas records. No changes to job or resource ownership."""
 
 import json
+import re
 import sqlite3
 import threading
 import time
 import uuid
 
-from fastapi import Query
+from fastapi import Query, Request
 
 from . import library_content as content
+from . import workflow_shell
 from .errors import Problem, require
 from .library_order import normalized, prepare, projection, selection
 from .library_sets import pack, path_issues
 from .store import dump
+from .workflow_index import WorkflowIndex
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS library (
@@ -27,12 +30,16 @@ _COLUMNS = "id,kind,name,revision,updated,accessed,info,substr(name_key,1,1) AS 
 _PAGE = 50
 
 
+def can_open_folder():
+    return workflow_shell.available()
+
+
 def _record(row):
     require(row is not None, "未找到资源库条目，请刷新", status=404, code="missing")
     item = dict(row)
     item["info"] = json.loads(item["info"])
     item["info"].pop("_keywords", None)
-    if "payload" in item:
+    if "payload" in item and item["kind"] != "workflow":
         item["payload"] = json.loads(item["payload"])
     return item
 
@@ -49,26 +56,33 @@ def _changed(cursor):
 
 
 class Library:
-    def __init__(self, store, roots, *, initialize=True):
+    def __init__(self, store, roots, *, initialize=True, canvas=None):
         self.store = store
         self.roots = roots
         self.checking = threading.Lock()
         if not initialize:
-            # An Agent attaches to a Canvas workspace without creating or migrating it.
             require(store.path.is_file(), "请先启动一次桌面端以初始化资源库", code="workspace")
+        self.workflows = WorkflowIndex(store, canvas)
+        if not initialize:
+            # An Agent attaches to a Canvas workspace without creating or migrating it.
             with store.connection() as db:
                 require(db.execute("PRAGMA user_version").fetchone()[0] == 1
-                        and "index_revision" in {r["name"] for r in db.execute("PRAGMA table_info(library)")},
+                        and {"index_revision", "file_path", "file_title"} <= {
+                            r["name"] for r in db.execute("PRAGMA table_info(library)")},
                         "资源库版本不兼容，请先用匹配的桌面端打开", code="version")
             return
         with store.connection() as db:
             db.executescript(_SCHEMA)
         with store.connection(True) as db:
             prepare(db)
+            self.workflows.prepare(db)
+        self.workflows.start()
 
     def listing(self, kind, q="", offset=0, *, sort="updated", direction="", focus=""):
         require(kind in _TYPES, "不支持的资源类型")
         where, args, order = selection(kind, q, sort, direction)
+        if kind == "workflow":
+            self.workflows.refresh_listing(q, offset)
         with self.store.connection() as db:
             db.execute("BEGIN")
             count = db.execute(f"SELECT count(*) FROM library WHERE {where}", args).fetchone()[0]
@@ -95,14 +109,30 @@ class Library:
         return {"accessed": stamp}
 
     def read(self, key):
-        with self.store.connection() as db:
-            item = _record(db.execute(f"SELECT {_COLUMNS},payload FROM library WHERE id=?", (key,)).fetchone())
+        for refresh in (False, True):
+            if refresh:
+                self.workflows.sync(force=key)
+            with self.store.connection() as db:
+                row = db.execute(f"SELECT {_COLUMNS},payload,file_path,file_hash FROM library WHERE id=?",
+                                 (key,)).fetchone()
+            item = _record(row)
+            del item["file_path"], item["file_hash"]
+            if item["kind"] != "workflow":
+                break
+            try:
+                item["payload"] = self.workflows.read(row)
+                break
+            except Problem:
+                if refresh:
+                    raise
         # Missing paths must not trap a user in a broken record. Leave it editable.
         issues = path_issues(self.roots, item)
         return {**item, "issues": issues}
 
     def check_name(self, kind, name, exclude=""):
         """Early feedback for previews. The unique index still decides any save race."""
+        if kind == "workflow":
+            self.workflows.sync()
         with self.store.connection() as db:
             found = db.execute("SELECT id FROM library WHERE kind=? AND normalized=? AND id<>?",
                                (kind, normalized(name), exclude)).fetchone()
@@ -134,12 +164,16 @@ class Library:
         except (ValueError, OverflowError, TypeError, RecursionError) as exc:
             raise Problem(f"资源内容无效 {exc}") from exc
         order, terms = projection(name, info)
+        if kind == "workflow":
+            self.workflows.sync()
         try:
             with self.store.connection(True) as db:
                 values = (name, normalized(name), revision + 1, time.time_ns() // 1_000_000, dump(info),
                           encoded, order, terms, revision + 1, key, kind)
-                if updating:
-                    if not restoring and kind != "workflow" and "collection" not in body:
+                if kind == "workflow":
+                    self.workflows.save(db, key, revision, name, payload, info)
+                elif updating:
+                    if not restoring and "collection" not in body:
                         previous = db.execute("SELECT info FROM library WHERE id=? AND kind=? AND revision=?",
                                               (key, kind, revision)).fetchone()
                         require(not previous or "groups" not in json.loads(previous["info"]),
@@ -157,8 +191,13 @@ class Library:
         return _record(row)
 
     def remove(self, body):
+        key, revision = _version(body)
         with self.store.connection(True) as db:
-            _changed(db.execute("DELETE FROM library WHERE id=? AND revision=?", _version(body)))
+            row = db.execute("SELECT id,file_path,file_hash FROM library WHERE id=? AND revision=? "
+                             "AND kind='workflow'", (key, revision)).fetchone()
+            _changed(db.execute("DELETE FROM library WHERE id=? AND revision=?", (key, revision)))
+            if row:
+                self.workflows.remove(db, row)
         return {"removed": True}
 
     def inspect(self, body):
@@ -173,8 +212,23 @@ class Library:
             self.checking.release()
 
 
-def register(app, store, roots):
-    library = Library(store, roots)
+def register(app, store, roots, *, canvas=None):
+    library = Library(store, roots, canvas=canvas)
+
+    @app.post("/api/v1/library/open-folder")
+    def open_folder(body: dict, request: Request):
+        # Never accept a path, filename or shell operation from the client.
+        key = body.get("id")
+        require(set(body) == {"id"} and isinstance(key, str) and re.fullmatch("[0-9a-f]{32}", key)
+                and not request.query_params, "请指定已保存的工作流编号")
+        require(can_open_folder(), "当前系统无法打开本地文件夹", status=403)
+        require(not store.closing, "服务正在退出", status=409)
+        path = library.workflows.locate(key)
+        try:
+            workflow_shell.reveal(path)
+        except OSError as exc:
+            raise Problem("无法在资源管理器中选中工作流文件，请确认文件存在后重试", status=409) from exc
+        return {"opened": True}
 
     @app.get("/api/v1/library")
     def listing(kind: str, q: str = Query(default="", max_length=120),
@@ -205,3 +259,5 @@ def register(app, store, roots):
     @app.post("/api/v1/library/inspect")
     def inspect(body: dict):
         return library.inspect(body)
+
+    return library

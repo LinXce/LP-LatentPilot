@@ -4,6 +4,7 @@ import { watchVisibility } from '../visibility'
 import { appendTraces, emptyTraces, historyWindow, type Traces } from './traces'
 import { api, ApiError, notify, online, reconnect, snapshot } from '../client'
 import { checkedFlow, check, dismiss } from '../flow/preflight'
+import { engineFlow } from '../flow/outputLinks'
 import {
   applyEvents,
   finished,
@@ -309,7 +310,7 @@ export async function enqueue(approved = false, retry = false) {
           request_id: id(),
           check_id: check.value.id,
           target: flow.target,
-          flow,
+          flow: engineFlow(flow, snapshot.value.capabilities),
           allow_download: approved,
         }
       : null

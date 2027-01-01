@@ -9,6 +9,21 @@ import { selectedItem, validateCollection, type Collection } from '../src/librar
 import type { Item } from '../src/library/state.ts'
 import { criteria, nextOrder, libraryPageSize } from '../src/library/order.ts'
 import { pageSize } from '../src/ui/pathListing.ts'
+import { galleryPayload } from '../src/library/subsets.ts'
+import { groups, encodings, ages } from '../src/ui/storage.ts'
+import { fieldsForTuning } from '../src/flow/tuning.ts'
+
+test('runtime probes expose only the agreed performance fields', () => {
+  assert.ok(offline.capabilities.features.includes('local_tuning'))
+  assert.deepEqual(fieldsForTuning, contract.local_tuning.fields)
+})
+
+test('storage cleanup targets only shared encodings in the service contract', () => {
+  assert.ok(offline.capabilities.features.includes('storage'))
+  assert.deepEqual(Object.keys(groups), contract.storage.groups)
+  assert.deepEqual(encodings, contract.storage.preview.kinds)
+  assert.deepEqual(ages, contract.storage.ages)
+})
 
 test('shared resource search capabilities, initial order and page limits', () => {
   for (const flag of ['library_sort', 'browse_filter']) {
@@ -20,6 +35,22 @@ test('shared resource search capabilities, initial order and page limits', () =>
   )
   assert.equal(libraryPageSize, contract.library_sort.limit)
   assert.equal(pageSize, contract.browse_filter.limit)
+})
+
+test('gallery accepts directory and pairing settings without the draft or training options', () => {
+  assert.ok(offline.capabilities.features.includes('dataset_gallery'))
+  assert.ok(offline.capabilities.features.includes('dataset_quality'))
+  const { payload } = contract.dataset_gallery
+  assert.deepEqual(
+    galleryPayload({
+      ...payload,
+      'data.fixed_caption': 'private',
+      'data.prefix': 'prefix',
+      'data.flip': true,
+      'data.repeats': 7,
+    }),
+    payload,
+  )
 })
 
 test('shared library sets preserve the default, secondary paths, subset order and independent settings', () => {

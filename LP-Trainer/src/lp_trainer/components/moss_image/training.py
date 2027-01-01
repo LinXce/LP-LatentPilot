@@ -12,7 +12,7 @@ from ...models.paging import available_host_bytes, enable_prefetch
 from ...models.quant import FrozenProjection
 from ..flow import FlowSession
 from ..memory import device_space
-from .memory import balance, gate_retention, place, prefetch_budget, retention
+from .memory import balance, gate_retention, place, prefetch_budget, projection_retention, retention
 
 
 class MossSession(FlowSession):
@@ -24,6 +24,18 @@ class MossSession(FlowSession):
         part = run.parts["transformer"]
         mode = runtime.get("compute_mode", "deterministic")
         int8 = mode == "fast_int8"
+        self.retention_plan = run.resources
+        if allows(cfg, "attention"):
+            from ...kernels.attention import Attention
+
+            self.attention_plan = Attention.for_run(cfg, device)
+            rows = run.resources["microbatch_token_rows"]
+            if (padded := self.attention_plan.query_rows(rows)) > rows:
+                self.retention_plan = dict(run.resources, attention_rows=padded)
+        if allows(cfg, "nvfp4_backward"):
+            from ...kernels import nvfp4
+
+            self.nvfp4_plan = nvfp4.build(device)
         kernels = build_kernels(device, int8, run.emit) if mode != "deterministic" else None
         if kernels and allows(cfg, "norm_rope"):
             kernels = norm_rope.extend(kernels, device, run.emit)
@@ -35,17 +47,17 @@ class MossSession(FlowSession):
         host = available_host_bytes() if free is not None and transfer != "off" else 0
         if (kernels and int8 and transfer != "off" and device.type == "cuda"
                 and (transfer == "overlap" or torch.cuda.get_device_capability(device) == (12, 0))):
-            self.offloaded, need = balance(run.resources, cfg, part["config"], free, host, self.offloaded, need)
+            self.offloaded, need = balance(self.retention_plan, cfg, part["config"], free, host, self.offloaded, need)
         if mode != "deterministic" and self.offloaded >= 2 and transfer != "off":
             prefetch, pinned, staging = prefetch_budget(run.resources, part["config"], free, need,
                                                        self.offloaded, host)
-        retain, keep, extra = retention(run.resources, cfg, part["config"], free,
+        retain, keep, extra = retention(self.retention_plan, cfg, part["config"], free,
                                         need + prefetch, fused=bool(kernels))
         # Splitting the FFN precludes retaining whole blocks. The attention
         # result is still useful and has its own independent, smaller budget.
         limit = chunk_limit(cfg)
         if keep and limit and run.resources["microbatch_token_rows"] > limit:
-            retain, keep, extra = retention(run.resources, cfg, part["config"], free,
+            retain, keep, extra = retention(self.retention_plan, cfg, part["config"], free,
                                             need + prefetch, fused=False)
         run.emit("memory_plan", **run.selection.ids, **run.resources, free_device_bytes=physical,
                  planning_device_bytes=free, selected_offload_blocks=self.offloaded, estimated_after_offload_bytes=need + extra + prefetch,
@@ -67,6 +79,7 @@ class MossSession(FlowSession):
             model.retain_attention = retain
             for layer in model.layers:
                 layer.kernels = kernels
+                layer.attention_plan = getattr(self, "attention_plan", None)
                 for child in layer.modules():
                     if isinstance(child, Norm):
                         child.fused = True
@@ -93,6 +106,8 @@ class MossSession(FlowSession):
         # the adapter and optional kernels are attached. Partial, sparse and
         # unsupported layouts keep the original whole-block checkpoints.
         run, model = self.run, self.model
+        if plan := getattr(self, "nvfp4_plan", None):
+            run.emit("nvfp4_backward", projections=plan.bind(model))
         keep = info["retained_blocks"]
         limit = chunk_limit(run.cfg) if not preserve_rng else 0
         if limit and partition(1, run.resources["microbatch_token_rows"], limit):
@@ -102,10 +117,10 @@ class MossSession(FlowSession):
             model.uncheckpointed_prefix = first_adapted(run.cfg["lora"])
             run.emit("ffn_chunks", rows=limit)
             keep = 0
-        count, size = gate_retention(run.resources, run.cfg, run.parts["transformer"]["config"],
+        count, size = gate_retention(self.retention_plan, run.cfg, run.parts["transformer"]["config"],
                                      keep, info["retention_bytes"])
         if count and not preserve_rng and model.retain_attention:
-            from ...models.moss_ffn import eligible
+            from ...models.moss_ffn import can_retain_projections, eligible
 
             first = model.uncheckpointed_prefix - keep
             if all(eligible(model.layers[i]) for i in range(first, len(model.layers))):
@@ -113,6 +128,16 @@ class MossSession(FlowSession):
                 model.cached_gates = count
                 for i in range(first, first + count):
                     model.layers[i].proj["ffn_up_gate"].cache_rows = run.resources["microbatch_token_rows"]
+                projections, total = projection_retention(
+                    self.retention_plan, run.cfg, run.parts["transformer"]["config"],
+                    count, size, info["retention_bytes"],
+                )
+                if projections and all(can_retain_projections(model.layers[i])
+                                       for i in range(first, first + projections)):
+                    for i in range(first, first + projections):
+                        model.layers[i].retain_projections = True
+                    size = total
+                    info["retained_projections"] = projections
                 info.update(retained_blocks=0, retention_bytes=size)
                 run.emit("moss_ffn", cached_gates=count, split_down=len(model.layers) - first,
                          retention_bytes=size)

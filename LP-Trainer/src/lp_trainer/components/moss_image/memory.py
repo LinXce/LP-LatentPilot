@@ -6,6 +6,7 @@ from ...files import UserError
 from ...models.inputs import canonical_key
 from ...models.moss_layout import PROJECTIONS
 from ...kernels.registry import allows
+from ..adapters.base import uses_dropout
 from ..memory import activation_budget, estimate_flow, prefetch_window
 from ..memory import place as place
 
@@ -105,7 +106,8 @@ def retention(plan, cfg, dit, free, need, *, fused):
     rows = plan["microbatch_token_rows"]
     width = dit["dim"]
     # BF16 output and FP32 log-sum-exp. Account for the maximum training bucket.
-    attention = rows * (2 * width + 4 * dit["num_heads"])
+    # A cropped SDPA view still owns the storage of the aligned query rows.
+    attention = plan.get("attention_rows", rows) * (2 * width + 4 * dit["num_heads"])
     # The placement estimate already includes the user's full training reserve
     # and both staging buffers. The caller compares eligible placements.
     spare = activation_budget(runtime, free - need)
@@ -117,7 +119,8 @@ def retention(plan, cfg, dit, free, need, *, fused):
         gates, cost = gate_retention(plan, cfg, dit, 0, spare)
         if gates:
             reserved = cost
-    if (fused and method == "lora" and max_rank(opts) <= 64 and not opts["dropout"]
+    if (fused and method == "lora" and max_rank(opts) <= 64 and not uses_dropout(opts)
+            and cfg["training"].get("adapter_precision") != "fp32"
             and width == 3072 and dit["ffn_dim"] == 8192 and dit["num_heads"] == 24):
         # The saved block input and attention output are already budgeted.
         # Allow nine more hidden states, the packed gate plus its output and
@@ -151,18 +154,38 @@ def gate_retention(plan, cfg, dit, keep, reserved):
                 or set(blocks) != set(range(first_adapted(opts), dit["num_layers"]))):
             return 0, reserved
     # If most blocks already fit, recomputing Q/K/V can cost more than it saves.
-    if (keep * 2 > depth or opts.get("mod_rank") or opts["dropout"]
+    if (keep * 2 > depth or opts.get("mod_rank") or uses_dropout(opts)
             or (width, channels, dit["num_heads"]) != (3072, 16384, 24)):
         return 0, reserved
     rows = plan["microbatch_token_rows"]
     # Each LoKr branch saves eight reduced rows per token but only one
     # shared W2 projection with 1/8 of the output channels.
     factor = 8 if method == "lokr" else 1
-    fixed = depth * (rows * (2 * width + 4 * dit["num_heads"])
+    fixed = depth * (plan.get("attention_rows", rows) * (2 * width + 4 * dit["num_heads"])
                      + 2 * max_rank(opts) * (2 * rows * factor + (channels + width) // factor))
     gate = 2 * rows * channels
     count = min(depth, (reserved - fixed) // gate) if gate else 0
     return (count, fixed + count * gate) if count > 0 else (0, reserved)
+
+
+def projection_retention(plan, cfg, dit, gates, used, reserved):
+    """Use only the remainder of the gate plan for complete LoRA attention blocks."""
+    if not gates or cfg["components"]["adapter"] != "lora" or used >= reserved:
+        return 0, used
+    opts = cfg["lora"]
+    depth = dit["num_layers"]
+    blocks = opts.get("blocks") or range(depth)
+    if (opts.get("targets", "all") != "all" or opts.get("projections") or opts.get("groups")
+            or opts.get("rank") not in (16, 32, 64) or gates != len(blocks)
+            or set(blocks) != set(range(min(blocks), depth))):
+        return 0, used
+    rows, width, rank = plan["microbatch_token_rows"], dit["dim"], opts["rank"]
+    # In addition to SDPA, retain the shared input, Q/K/V and the residual for the
+    # FFN checkpoint. Include four adapter activations and their cast weights.
+    per_block = 2 * ((4 * rows + plan.get("attention_rows", rows)) * width
+                     + 4 * rank * (rows + 2 * width))
+    count = min(gates, (reserved - used) // per_block)
+    return count, used + count * per_block
 
 
 def prefetch_budget(plan, dit, free, need, offloaded, host):
@@ -172,7 +195,7 @@ def prefetch_budget(plan, dit, free, need, offloaded, host):
 
 
 def balance(plan, cfg, dit, free, host, count, need):
-    """Exchange a minimal number of resident weights for reusable FFN gates.
+    """Trade resident weights for FFN gates, then for whole attention projections.
 
     Only consider extra offload with a double-buffered, fully pinned source
     and a dense trainable suffix. Preserve both the user's offload floor and
@@ -185,7 +208,7 @@ def balance(plan, cfg, dit, free, host, count, need):
             or runtime["activation_offload"] or runtime.get("activation_cache_mib", -1) >= 0
             or not allows(cfg, "ffn_gate")
             or not cfg["training"]["gradient_checkpointing"] or rows < 2048
-            or opts.get("mod_rank") or opts.get("dropout") or opts.get("groups")
+            or opts.get("mod_rank") or uses_dropout(opts) or opts.get("groups")
             or opts.get("rank") not in (16, 32, 64) or opts.get("targets", "all") not in ("all", "ffn")
             or opts.get("projections") or runtime.get("ffn_chunk_rows", -1) > 0):
         return count, need
@@ -205,12 +228,16 @@ def balance(plan, cfg, dit, free, host, count, need):
         _, keep, extra = retention(plan, cfg, dit, free, cost + window, fused=True)
         if candidate == count and keep * 2 > len(blocks):
             return result
-        gates, _ = gate_retention(plan, cfg, dit, keep, extra)
+        gates, used = gate_retention(plan, cfg, dit, keep, extra)
+        projections, _ = projection_retention(plan, cfg, dit, gates, used, extra)
+        # Cache projections only after all gates fit, so an extra offload
+        # never trades away a gate. Keep the first placement at an equal score.
+        score = gates + projections
         if candidate == count:
-            initial = best = gates
-        elif gates > best and gates >= initial + 4:
-            best = gates
+            initial = best = score
+        elif score > best and score >= initial + 4:
+            best = score
             result = candidate, cost
-        if gates == len(blocks):
+        if projections == len(blocks):
             break
     return result

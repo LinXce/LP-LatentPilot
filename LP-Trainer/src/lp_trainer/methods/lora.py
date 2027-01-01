@@ -6,7 +6,9 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from ..components.adapters.base import uses_dropout
 from ..files import UserError
+from .branch import compute_dtype, mask_residual
 from ..kernels.registry import allows
 from .projections import attach_projections, parameters
 
@@ -14,7 +16,8 @@ from .projections import attach_projections, parameters
 class LoRALinear(nn.Module):
     export_names = {"down": "lora_down.weight", "up": "lora_up.weight"}
 
-    def __init__(self, base, rank, alpha, device, dropout, *, allow_bias=False):
+    def __init__(self, base, rank, alpha, device, dropout, *, allow_bias=False,
+                 precision="auto", rank_dropout=0., module_dropout=0.):
         super().__init__()
         if (base.bias is not None and not allow_bias) or rank > min(base.in_features, base.out_features):
             raise UserError("LoRA 秩超过目标投影维度或目标含偏置")
@@ -25,18 +28,27 @@ class LoRALinear(nn.Module):
         self.alpha = float(alpha)
         self.scale = self.alpha / rank
         self.dropout = dropout
+        self.rank_dropout = rank_dropout
+        self.module_dropout = module_dropout
+        self.compute_dtype = compute_dtype(precision)
         self.fused_add = False
         self.int8_up = None
         self.cache_rows = 0
 
     def reduce_input(self, x):
         """The small LoRA projection can be checkpointed separately from the frozen GEMM."""
-        return F.linear(F.dropout(x, self.dropout, self.training), self.down.to(x.dtype))
+        if self.compute_dtype is not None:
+            x = x.to(self.compute_dtype)
+        low = F.linear(F.dropout(x, self.dropout, self.training), self.down.to(x.dtype))
+        if self.training and (self.rank_dropout or self.module_dropout):
+            low = mask_residual(low, self.rank_dropout, self.module_dropout)
+        return low
 
     def prepare_input(self, x):
         """Keep dW on the checkpointed linear edge. Only move the dX contribution."""
         if (self.int8_up and getattr(self.base, "lora_grad", None) is not None
-                and not self.dropout and x.requires_grad and self.down.requires_grad
+                and not (self.dropout or self.rank_dropout or self.module_dropout)
+                and self.compute_dtype in (None, x.dtype) and x.requires_grad and self.down.requires_grad
                 and self.training and self.fused_add and torch.is_grad_enabled()
                 and x.is_cuda and x.dtype == torch.bfloat16):
             from ..models.cuda_ops import shared
@@ -48,7 +60,8 @@ class LoRALinear(nn.Module):
         return self.reduce_input(x)
 
     def forward(self, x, *, reduced=None):
-        fast = self.fused_add and self.training and torch.is_grad_enabled()
+        fast = (self.fused_add and self.training and torch.is_grad_enabled()
+                and self.compute_dtype in (None, x.dtype))
         fused_up = self.int8_up if fast else None
         if fused_up is None:
             frozen = self.base(x)
@@ -58,7 +71,7 @@ class LoRALinear(nn.Module):
             frozen_input = x.view_as(x) if x.requires_grad else x
         prepared = self.prepare_input(x) if reduced is None else reduced
         low, down = prepared if isinstance(prepared, tuple) else (prepared, None)
-        up = self.up.to(x.dtype)
+        up = self.up.to(low.dtype)
         if fused_up is not None:
             from .lora_int8 import fused, supported
 
@@ -72,7 +85,7 @@ class LoRALinear(nn.Module):
         if fast:
             result = torch.addmm(frozen.flatten(0, -2), low.flatten(0, -2), up.T, alpha=self.scale)
             return result.view_as(frozen)
-        return frozen + F.linear(low, up) * self.scale
+        return frozen + (F.linear(low, up) * self.scale).to(frozen.dtype)
 
 
 def inject(model, rank, alpha, targets="all", blocks=(), dropout=0.0):
@@ -96,7 +109,9 @@ class LoRABinding:
         def build(name, base):
             policy = self.overrides.get(name, args)
             return LoRALinear(base, policy["rank"], policy["alpha"], device, args["dropout"],
-                              allow_bias=getattr(layout, "include_bias", False) or policy.get("modulation", False))
+                              allow_bias=getattr(layout, "include_bias", False) or policy.get("modulation", False),
+                              precision=run.cfg.get("training", {}).get("adapter_precision", "auto"),
+                              rank_dropout=args.get("rank_dropout", 0.), module_dropout=args.get("module_dropout", 0.))
 
         self.targets = attach_projections(backbone, layout, build, named=True)
         if run.cfg["runtime"].get("compute_mode", "deterministic") != "deterministic":
@@ -125,7 +140,7 @@ class LoRABinding:
                 self.optimizer_groups = [{"params": tensors, "lr_scale": scale}
                                          for scale, tensors in groups.items()]
         self.layer_count = len(self.targets)
-        self.preserve_rng = bool(args["dropout"])
+        self.preserve_rng = uses_dropout(args)
 
     def report_execution(self):
         plans = {layer.int8_up[1] for layer in self.targets.values() if layer.int8_up}
@@ -153,4 +168,5 @@ class LoRABinding:
 
         return export_lora(self.run.directory, self.run.cfg["output"]["name"], self.targets,
                            step, self.run.run_id, component=self.run.component, final=final,
-                           ema=ema, adapter_revision=self.run.adapter.revision)
+                           ema=ema, adapter_revision=self.run.adapter.revision,
+                           precision=self.run.cfg["output"].get("precision", "bf16"))

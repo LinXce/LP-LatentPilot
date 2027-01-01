@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { ScanSearch } from '@lucide/vue'
 import { available } from './state'
+import DatasetPreviewButton from './DatasetPreviewButton.vue'
 import { useInspection, type Inspection } from './inspection'
 const props = defineProps<Inspection>()
 defineEmits<{ select: [index: number] }>()
@@ -32,6 +33,7 @@ function bytes(n: number) {
 </script>
 <template>
   <div class="inventory">
+    <DatasetPreviewButton v-if="!row && kind === 'dataset'" :params="payload" />
     <button v-if="!invalid.has(selected)" class="outline" :disabled="busy || !available" @click="check()">
       <ScanSearch :size="15" />
       {{ busy && !scanningAll ? '正在检查…' : kind === 'model' ? '检查本地分件' : '检查图片与文本标签' }}
@@ -42,9 +44,7 @@ function bytes(n: number) {
     <button v-if="busy && scanningAll" class="outline" @click="cancel">停止检查</button>
     <div class="inventory-total" v-if="batch" role="status">
       已检查 {{ summary.done }} / {{ entries.length }}
-      <template v-if="kind === 'dataset'">
-        · 训练 {{ summary.train }} 个样本（含重复） · 验证 {{ summary.validation }} 张
-      </template>
+      <template v-if="kind === 'dataset'">· {{ summary.images }} 张图片</template>
       <span v-if="summary.failed.length" class="error">
         · {{ summary.failed.length }} 项需处理
         <button v-for="i in summary.failed" :key="i" :title="entries[i].name" @click="$emit('select', i)">
@@ -63,9 +63,6 @@ function bytes(n: number) {
       <template v-if="report.images !== undefined">
         {{ report.images }} 张图片 ·
         {{ report.caption_format === 'fixed' ? '使用固定提示词' : '文本标签已配对' }}
-        <span v-if="report.examples !== undefined">
-          · {{ report.validation_only ? '验证集' : '按重复次数计 ' + report.examples + ' 个样本' }}
-        </span>
       </template>
       <template v-else-if="report.missing?.length">
         本机缺少 {{ report.missing.length }} 项，未下载

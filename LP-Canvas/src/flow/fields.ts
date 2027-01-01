@@ -1,5 +1,14 @@
 import { isSize, mpKey, sizeKey, sizeChange, validMP, type SizeKey } from './size'
+import {
+  durationChange,
+  durationConflict,
+  durationKey,
+  durationValue,
+  isDuration,
+  type DurationKey,
+} from './duration'
 import { branchIndex } from './branches'
+import { providers } from './valueLinks'
 import { updateMode } from './conditional'
 export { enabled } from './conditional'
 import type { Block, Field, Value } from './types'
@@ -24,9 +33,14 @@ export function fieldsFor(n: Block) {
 }
 export function shortKey(n: Block, key: string) {
   if (key === 'rank' || key === 'alpha') return String(n.params[adapterKey] ?? 'lora') + '.' + key
-  if (key === 'training.max_steps' && Number(n.params['training.max_epochs']) > 0)
-    return 'training.max_epochs'
   return key
+}
+export function switchDuration(n: Block, key: DurationKey) {
+  const live = branchIndex(doc.value).byId.get(n.id)
+  if (readonly.value || !live || (!durationConflict(live.params) && durationKey(live.params) === key))
+    return
+  const fields = fieldsFor(live)
+  if (fields[key]) patch(n.id, durationChange(live, key, fields, durationValue(live, key, fields)))
 }
 export function switchSize(n: Block, next: SizeKey) {
   // A blur may have just committed a new value before the mode button's click.
@@ -42,6 +56,10 @@ export function setField(source: Block, key: string, value?: Value) {
   // A blur and click may update two fields of this node in one event turn.
   const n = branchIndex(doc.value).byId.get(source.id)
   if (readonly.value || !n || n.kind !== source.kind || n.version !== source.version) return
+  if (isDuration(key)) {
+    patch(n.id, durationChange(n, key, fieldsFor(n), value))
+    return
+  }
   if (isSize(key)) {
     patch(n.id, sizeChange(n, key, fieldsFor(n), value))
     return
@@ -62,12 +80,25 @@ export function setField(source: Block, key: string, value?: Value) {
     else patch(n.id, changeMethod(n, next))
     return
   }
+  // Default only the first directory picked in an unbound dataset. A supplied
+  // value, a linked option or an already configured directory takes priority.
+  if (
+    n.kind === 'subset' &&
+    key === 'data.directory' &&
+    value &&
+    !params[key] &&
+    !('data.recursive' in params) &&
+    !providers(doc.value, n).has('data.recursive')
+  )
+    params['data.recursive'] = true
   const next = updateMode(params, n.inactive, key, value, n.kind)
   if (n.origin && key === 'resume.' + n.kind && params[key] !== next.params[key])
     patch(n.id, { ...next, origin: undefined })
   else patch(n.id, next)
 }
 export function parsed(text: string, f: Field, key: string): Value | undefined {
+  if (isDuration(key) && (!text.trim() || !Number.isSafeInteger(Number(text)) || Number(text) < 1))
+    throw Error('训练总量必须是大于 0 的整数')
   if (!text && isSize(key)) throw Error('请填写' + (key === mpKey ? '有效的 MP 值' : '分辨率'))
   if (!text) return undefined
   if (f.type === 'int' || f.type === 'float') {
@@ -106,7 +137,7 @@ export function commitField(n: Block, key: string, e: Event) {
         throw Error('请每行填写一个整数层号')
       v = lines.length ? (key.endsWith('.blocks') ? lines.map(Number) : lines) : undefined
     }
-    if (isSize(key) && v === n.params[key]) return
+    if ((isSize(key) || isDuration(key)) && v === n.params[key]) return
     setField(n, key, v)
   } catch (err) {
     const issue = err instanceof Error ? err.message : String(err)

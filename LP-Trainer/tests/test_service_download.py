@@ -85,6 +85,22 @@ class PartialPlanTests(unittest.TestCase):
         ):
             yield
 
+    def test_partial_progress_counts_only_local_files_without_acquiring_missing_ones(self):
+        from lp_trainer.models.inventory import LiveVerification
+
+        samples = []
+        progress = LiveVerification(lambda kind, **data: samples.append((kind, data)))
+        with patch("lp_trainer.models.inventory._LARGE", 1):
+            view, identity = inspect_branch(self.roots, self.comp, emit=progress)
+        self.assertEqual(view["state"], "download")
+        self.assertEqual(identity, self.identity)
+        total = sum(Path(file).stat().st_size for file in identity["hashes"])
+        self.assertEqual(progress.read, total)
+        self.assertTrue(samples)
+        self.assertTrue(all(kind == "model_reading" and data["total"] == total for kind, data in samples))
+        self.assertFalse(self.requests)
+        self.assertFalse(self.destination.exists())
+
     def test_partial_download_only_after_consent_and_resume(self):
         checks = Checks(self.roots)
         self.addCleanup(checks.close)

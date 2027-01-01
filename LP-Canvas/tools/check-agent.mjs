@@ -86,6 +86,7 @@ await withPage(async (page, server) => {
     await button('复制给 Agent').click()
     await page.getByText(/已复制第 1 版引用/).waitFor()
     const text = await page.evaluate(() => window.agentText)
+    assert.equal(text.split('\n')[0], 'LP-LatentPilot 本机资源库')
     assert.deepEqual(JSON.parse(text.split('\n')[1]), { kind: row.kind, ...ref(row) })
     assert.ok(!text.includes(opts.home) && !text.includes('model.root'))
   }
@@ -124,6 +125,18 @@ await withPage(async (page, server) => {
   assert.equal(checked.effective.model.offline, true)
   assert.equal(checked.effective.data.directory, resolve(process.env.LP_FIXTURE, 'data'))
   assert.equal(checked.effective.model.root, resolve(process.env.LP_FIXTURE, 'model'))
+  const shared = save({
+    kind: 'workflow',
+    ...ref(latest),
+    nodes: { duration: { kind: 'value', x: 300, y: 900, params: { 'training.max_epochs': 5 } } },
+    connect: [{ source: 'duration', target: 'train', port: 'value' }],
+  })
+  const report = agent('check', { ...ref(shared), full: true })
+  assert.equal(report.state, 'ready')
+  assert.equal(report.plan.total_steps, 5 * checked.plan.steps_per_epoch)
+  const local = await api('/library/' + shared.id)
+  assert.equal(local.payload.nodes.find((n) => n.id === 'train').params['training.max_steps'], 4)
+  console.log('PASS agent preflight uses shared epochs and preserves the local step draft')
   console.log(
     'PASS agent JSON edits, three clipboard references, focus refresh, mobile fallback, draft isolation and actual preflight',
   )

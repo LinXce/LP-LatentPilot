@@ -12,6 +12,7 @@ from lp_trainer.files import exclusive_lock, plain_path, write_json
 from lp_trainer.models.scope import limited_to
 from lp_trainer.runtime import event
 
+from .documents import publish_documents
 from .errors import require
 from .inspection import authorized, check_data, check_inputs, check_plan
 from .processes import job, locks
@@ -60,6 +61,11 @@ def execute(store, key, stage, actor, token):
     watcher = threading.Thread(
         target=stop_watcher, args=(store, key, stage, token, folder, done), daemon=True
     )
+
+    def stage_ready(run):
+        if stage == STAGES[0] and record.get("documents"):
+            publish_documents(run, key, directory, record)
+
     watcher.start()
     try:
         with limited_to(
@@ -68,7 +74,7 @@ def execute(store, key, stage, actor, token):
             lambda checked: check_inputs(identity, checked),
             lambda rows, tags: check_data(identity, rows, tags),
         ):
-            code = main(args)
+            code = main(args, stage_ready=stage_ready)
     finally:
         done.set()
         watcher.join(timeout=1)

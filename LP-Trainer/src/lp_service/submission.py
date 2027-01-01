@@ -46,6 +46,7 @@ def submit(store, checks, body):
     require(compiled.key == rec["identity"]["config"], "生效配置已改变，请重新预检", status=409)
     record = dict(
         flow=flow,
+        documents=1,
         target=target,
         identity=rec["identity"],
         native=compiled.native,

@@ -16,7 +16,7 @@ defineEmits<{ add: [] }>()
         d="M35 20h3v3h3v3h-3v3h-3v-3h3v-3h-3zM43 27h9v2h-9zM73 13h2v8h-2zM70 16h8v2h-8zM19 31h1v5h-1zM17 33h5v1h-5z"
       />
     </svg>
-    <button v-if="!readonly" class="primary" @click="startOpen = true">
+    <button v-if="!readonly" class="primary" @click="startOpen = 'templates'">
       <PanelsTopLeft :size="16" />
       从模板开始
     </button>

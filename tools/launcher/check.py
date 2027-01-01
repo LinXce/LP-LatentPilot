@@ -12,7 +12,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-EXE = ROOT / "LP-Training-Suite.exe"
+EXE = ROOT / "LP-LatentPilot.exe"
 
 
 def invoke(home, port, *options):
@@ -84,7 +84,7 @@ def verify(home, port, *, concurrent, from_script=False):
             conn.request("GET", "/monitor.html")
             reply = conn.getresponse()
             assert reply.status == 200 and reply.headers["cache-control"] == "no-store"
-            assert "轻量监视" in reply.read().decode("utf-8")
+            assert "轻量监视 · LP-LatentPilot" in reply.read().decode("utf-8")
         finally:
             conn.close()
         assert invoke(home.parent / "另一目录", port)[0] != 0

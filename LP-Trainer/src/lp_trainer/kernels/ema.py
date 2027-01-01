@@ -7,7 +7,33 @@ import torch
 class HostAverage:
     def __init__(self, groups, device, workspace):
         self.groups, self.device = groups, device
+        self.stream = None
+        self.pending = None
+        self.overlaps = 0
         self.slots = [(slot, torch.cuda.Event()) for slot in workspace.unbind()]
+
+    def defer(self, params, shadow, rate):
+        """Fence this update before the next forward is submitted.
+
+        The forward only reads parameters. The trainer drains the download
+        before backward, any weight swap, or checkpoint access. Reuse the
+        original two bounded host buffers, with no background Python thread.
+        """
+        if self.pending is not None:
+            raise RuntimeError("previous EMA update has not been consumed")
+        if self.stream is None:
+            self.stream = torch.cuda.Stream(device=self.device)
+        self.stream.wait_stream(torch.cuda.current_stream(self.device))
+        self.pending = params, shadow, rate
+
+    def finish(self, *, during_forward=False):
+        if self.pending is None:
+            return
+        with torch.cuda.stream(self.stream):
+            self.update(*self.pending)
+        self.pending = None
+        if during_forward:
+            self.overlaps += 1
 
     @staticmethod
     def _apply(batch, shadow, rate):

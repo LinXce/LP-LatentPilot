@@ -42,7 +42,7 @@ OUTPUTS = {
     "dataset": ("data", "训练数据"),
     "optimizer": ("optimizer", "更新策略"),
     "runtime": ("runtime", "资源"),
-    "output": ("output", "保存策略"),
+    "output": ("output", "保存"),
     "sample": ("sample", "采样计划"),
     "state": ("state", "完整状态"),
     "weights": ("weights", "权重"),
@@ -60,7 +60,7 @@ OPTIM = {
     "max_grad_norm",
     "schedule",
     "warmup_steps",
-    "warmup_ratio",
+    "warmup_ratio", "warmup_start_ratio", "hold_steps", "lr_cycles", "lr_power",
     "min_lr_ratio",
 }
 SUBSET = {
@@ -100,7 +100,7 @@ def owner(key, adapter):
     if section == "training":
         if name in OPTIM:
             return "optimizer"
-        if name in ("precision", "gradient_checkpointing"):
+        if name in ("precision", "adapter_precision", "gradient_checkpointing"):
             return "runtime"
         if name in ("save_every", "save_every_epochs"):
             return "output"
@@ -114,7 +114,8 @@ def socket(key, label, *types, optional=False, many=False):
     return dict(id=key, label=label, types=types or (key,), many=many, required=not optional)
 
 
-def nodes():
+def dependency_nodes():
+    """Input dependencies for compilation, including the policy needed before training."""
     result = {key: dict(title=title, version=1, inputs=[], outputs=[]) for key, title in NAMES.items()}
     for key, spec in OUTPUTS.items():
         result[key]["outputs"] = [socket(*spec)]
@@ -124,7 +125,7 @@ def nodes():
     result["train"]["inputs"] = [
         socket("adapted", "训练模型"),
         socket(*OUTPUTS["dataset"]),
-        socket("output", "保存策略"),
+        socket("output", "保存"),
         socket("optimizer", "更新策略", optional=True),
         socket("runtime", "运行资源", optional=True),
         socket("sample", "采样计划", optional=True),
@@ -155,6 +156,25 @@ def nodes():
     return result
 
 
+DEPENDENCIES = dependency_nodes()
+
+
+def nodes():
+    """Expose the data flow on the canvas without changing execution dependencies."""
+    result = dict(DEPENDENCIES)
+    train, output = result["train"], result["output"]
+    result["train"] = dict(
+        train,
+        inputs=[pin for pin in train["inputs"] if pin["id"] != "output"],
+        outputs=[socket("output", "保存"),
+                 *(dict(pin, required=False, many=True) for pin in train["outputs"])],
+    )
+    result["output"] = dict(
+        output, inputs=[socket("output", "训练任务", many=True), *output["inputs"]], outputs=[]
+    )
+    return result
+
+
 NODES = nodes()
 
 
@@ -179,6 +199,7 @@ def capabilities():
             "history",
             "restore",
             "branches",
+            "output_sink",
             "control",
             "diagnostics",
             "modules",
@@ -187,6 +208,7 @@ def capabilities():
             "layer_groups",
             "batch_planning",
             "warmup_ratio",
+            "training_controls",
             "low_vram",
             "vram_budget",
             "vae_encode_cpu",
@@ -197,6 +219,12 @@ def capabilities():
             "library",
             "library_sets",
             "library_sort",
+            "workflow_files",
+            "workflow_storage",
+            "dataset_gallery",
+            "dataset_quality",
+            "storage",
+            "local_tuning",
             "browse_filter",
             "monitor",
         ],

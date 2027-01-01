@@ -11,7 +11,8 @@ import { fieldOwner } from '../flow/preparation'
 import { fieldsFor, setField, parsed, enabled } from '../flow/fields'
 import { display, label } from '../flow/labels'
 import { isSize, sizeKey } from '../flow/size'
-import SizeMode from './SizeMode.vue'
+import ParameterMode from './ParameterMode.vue'
+import { durationKey, isDuration } from '../flow/duration'
 import SizeNote from './SizeNote.vue'
 import { optionalSettings, inputPosition } from '../flow/parameterSections'
 import { focusSetting, review, runTarget } from './setup'
@@ -67,7 +68,7 @@ const controls = computed(() => {
   if (data) include(data, sizeKey(values(data)))
   if (task.kind === 'train') {
     const p = values(task)
-    include(task, Number(p['training.max_epochs']) > 0 ? 'training.max_epochs' : 'training.max_steps')
+    include(task, durationKey(p))
     include(task, 'training.batch_size')
     include(task, 'training.gradient_accumulation_steps')
     include(runtime.value, 'runtime.device')
@@ -123,14 +124,15 @@ function reset(item: Setting, e: KeyboardEvent) {
         :title="item.shared ? '此参数已共享，前往来源节点修改' : '前往节点查看完整参数'"
         @click="focusSetting(item.node.id, item.key)"
       >
-        {{ label(item.key) }}
+        {{ isDuration(item.key) ? '训练总量' : label(item.key) }}
         <small v-if="item.shared">共享</small>
         <ArrowUpRight :size="13" />
       </button>
       <span v-else>{{ label(item.key) }} · 默认</span>
-      <div class="setting-input" :class="{ 'size-control': isSize(item.key) }">
-        <SizeMode
-          v-if="item.node && isSize(item.key)"
+      <div class="setting-input" :class="{ 'size-control': isSize(item.key) || isDuration(item.key) }">
+        <ParameterMode
+          v-if="item.node && (isSize(item.key) || isDuration(item.key))"
+          :duration="isDuration(item.key)"
           :node="item.node"
           :disabled="item.shared || !!errors[item.key]"
           compact
@@ -151,7 +153,7 @@ function reset(item: Setting, e: KeyboardEvent) {
           :aria-label="label(item.key)"
           :disabled="!item.node || item.shared"
           type="number"
-          :min="item.field.minimum ?? undefined"
+          :min="isDuration(item.key) ? 1 : (item.field.minimum ?? undefined)"
           :max="item.field.maximum ?? undefined"
           :step="item.field.multiple_of || (item.field.type === 'int' ? 1 : 'any')"
           :value="drafts[item.key] ?? item.value"
@@ -201,7 +203,7 @@ function reset(item: Setting, e: KeyboardEvent) {
   flex-wrap: wrap;
   gap: 4px;
 }
-.size-control :deep(.size-mode) {
+.size-control :deep(.parameter-mode) {
   border: 1px solid var(--line);
   padding: 2px;
   background: var(--raised);

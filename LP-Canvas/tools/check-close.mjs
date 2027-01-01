@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { withPage } from './with-engine.mjs'
+import { example } from '../src/flow/graph.ts'
 
 // Native WM_CLOSE, the tray and fresh service counts are covered separately
 // on an isolated Windows desktop. Here we exercise the production Vue bridge.
@@ -49,15 +50,69 @@ async function resumeParameterPanel(browser, url) {
     await page.goto(url + '/#tray')
     await page.locator('.connection i.lit').waitFor()
     assert.equal(await batch.inputValue(), '7')
+    const dirty = page.locator('.page-tab[aria-selected=true] .dirty')
+    assert.equal(await dirty.count(), 1)
     assert.equal(await page.locator('.stage').count(), 0)
     await page.keyboard.press('Control+z')
     assert.equal(await batch.inputValue(), '1')
+    assert.equal(await dirty.count(), 0)
+    await page.keyboard.press('Control+y')
+    assert.equal(await dirty.count(), 1)
+    await checkPageStrip(page)
     console.log(
       'PASS desktop bridge commits a focused panel field and restores panel and undo after parking',
     )
   } finally {
     await context.close()
   }
+}
+
+async function checkPageStrip(page) {
+  const input = page.locator('input[type=file]').first()
+  const tabs = page.locator('.workflow-page')
+  for (let i = 1; i <= 9; i++) {
+    const flow = example()
+    flow.name = 'MOSS 图像风格微调 · 第 ' + i + ' 版 · 多分支的长名称'
+    flow.nodes.push({
+      ...flow.nodes.find((n) => n.kind === 'train'),
+      id: 'train_copy',
+      label: '训练目标名称很长的备用训练分支',
+    })
+    await input.setInputFiles({
+      name: 'page.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(flow)),
+    })
+    await tabs.nth(i).waitFor()
+  }
+  for (const width of [1366, 1101, 961, 960, 640, 360, 320]) {
+    await page.setViewportSize({ width, height: 680 })
+    await page.locator('.page-tab[aria-selected=true]').press('Home')
+    await page.locator('.page-tab[aria-selected=true]').press('End')
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    const valid = await page.evaluate(() => {
+      const rect = (sel) => document.querySelector(sel).getBoundingClientRect()
+      const menu = rect('.flowname')
+      const save = rect('.quick-save')
+      const list = rect('.page-list')
+      const tab = rect('.workflow-page.current')
+      const target = rect('.choose-target')
+      const name = document.querySelector('.flowname span')
+      const visible = name.clientWidth > 0 && name.scrollWidth <= name.clientWidth + 1
+      return (
+        menu.width >= 32 &&
+        (visible || rect('.flowname .menu-icon').width > 0) &&
+        (!save.width || menu.right <= save.left) &&
+        tab.left >= list.left - 1 &&
+        tab.right <= list.right + 1 &&
+        rect('.page-tab[aria-selected=true] .page-name').width > 37 &&
+        target.width >= (innerWidth >= 500 ? 96 : 52) &&
+        rect('.window-exit').right <= innerWidth + 1
+      )
+    })
+    assert.ok(valid, 'Desktop menu, selected page or target squeezed at ' + width)
+  }
+  console.log('PASS multi-target workflow tabs keep the desktop menu, save and window controls reachable')
 }
 
 async function smallTouchWindow(browser, url) {

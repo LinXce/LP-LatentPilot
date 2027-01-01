@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, onScopeDispose } from 'vue'
+import { computed, ref, watch, onScopeDispose, defineAsyncComponent } from 'vue'
 import {
   Box,
   Database,
@@ -18,11 +18,12 @@ import {
 import Modal from '../ui/Modal.vue'
 import MenuTabs from '../ui/MenuTabs.vue'
 import { online, reconnect, connecting, specs } from '../client'
-import { doc } from '../flow/editor'
+import { activePage, doc } from '../flow/editor'
 import { display } from '../flow/labels'
 import { modelKey, readWorkflow } from '../flow/graph'
 import type { Params } from '../flow/types'
 import { emptySlot } from './subsets'
+import { effective } from '../flow/modules'
 import { selectedItem } from './collections'
 import CollectionPicker from './CollectionPicker.vue'
 import {
@@ -35,6 +36,7 @@ import {
   dateLabel,
   useRecords,
   canOrder,
+  canPreviewDataset,
 } from './state'
 import ShelfIndex from './ShelfIndex.vue'
 import { useTargets } from './targets'
@@ -47,6 +49,7 @@ import AgentReference from './AgentReference.vue'
 import './styles.css'
 import './collections.css'
 
+const DatasetGallery = defineAsyncComponent(() => import('./DatasetGallery.vue'))
 const tabs = [
   { id: 'model', label: '模型', icon: Box },
   { id: 'dataset', label: '数据集', icon: Database },
@@ -97,10 +100,20 @@ watch(
   { flush: 'sync' },
 )
 const choice = computed(() => row.value && selectedItem(row.value, choiceIndex.value))
+const gallery = computed(() => canPreviewDataset.value && choice.value?.kind === 'dataset')
 const multiData = computed(
   () => row.value?.kind === 'dataset' && (row.value.collection?.entries.length ?? 0) > 1,
 )
-const empty = computed(() => multiData.value && emptySlot(doc.value, host.value))
+const slot = computed(() => emptySlot(doc.value, host.value))
+const empty = computed(() => multiData.value && slot.value)
+const trainsHoldout = computed(
+  () =>
+    choice.value?.kind === 'dataset' &&
+    (choice.value.payload as Params)['data.validation_only'] === true &&
+    host.value?.kind === 'subset' &&
+    (directoryOnly.value || !slot.value) &&
+    !effective(doc.value, host.value)['data.validation_only'],
+)
 const graph = computed(() => {
   if (row.value?.kind !== 'workflow') return
   try {
@@ -128,7 +141,7 @@ const action = computed(() =>
         ? '填入模型路径'
         : directoryOnly.value
           ? '填入数据目录'
-          : '应用数据集设置',
+          : '应用目录与标签',
 )
 const canCapture = computed(() => host.value && (!append.value || supportsSets.value) && !workflow.value)
 function close() {
@@ -166,6 +179,7 @@ async function remove() {
     :inline="inline"
     :title="inline ? title + '管理' : '资源库'"
     class="resource-window"
+    :class="{ 'with-gallery': kind === 'dataset' && canPreviewDataset }"
     @close="close"
   >
     <template #heading><span class="shelf-tag">本机</span></template>
@@ -197,7 +211,7 @@ async function remove() {
         </button>
         <button class="primary" @click="create()">
           <Plus />
-          {{ workflow ? '保存当前工作流' : '新建' + title }}
+          {{ workflow ? (activePage.binding ? '另存为副本' : '保存当前工作流') : '新建' + title }}
         </button>
       </div>
     </div>
@@ -216,7 +230,7 @@ async function remove() {
         <strong>{{ online ? '当前引擎未提供资源库' : '请先连接本机引擎' }}</strong>
         <p>
           模型、数据集和命名工作流保存在 LP-Trainer
-          的本机服务目录。离线时可在工作流菜单中打开文件、另存或查看最近工作流。
+          的本机服务目录。离线时可以导入或导出工作流文件，也可以打开最近草稿。
         </p>
         <button class="outline" :disabled="connecting" @click="reconnect">
           <RefreshCw />
@@ -285,7 +299,20 @@ async function remove() {
               </p>
             </template>
             <template v-else-if="choice">
-              <CollectionPicker v-if="row.collection" v-model="choiceIndex" :row="row" />
+              <template v-if="gallery && row.collection && !multiData">
+                <p v-if="row.collection.note" class="resource-note">{{ row.collection.note }}</p>
+                <p
+                  v-if="
+                    row.collection.entries[0]?.name &&
+                    row.collection.entries[0].name !== '数据集 1' &&
+                    row.collection.entries[0].name !== row.name
+                  "
+                  class="shelf-effect"
+                >
+                  {{ row.collection.entries[0].name }}
+                </p>
+              </template>
+              <CollectionPicker v-else-if="row.collection" v-model="choiceIndex" :row="row" />
               <p v-if="empty" class="shelf-effect">
                 「接入整组」会先填入空白的「数据集」节点，再把其余数据集按顺序接到「数据集处理」，可一次撤销。
               </p>
@@ -297,21 +324,26 @@ async function remove() {
                   将新建「数据集」节点，并追加到「数据集处理」的输入末尾，保留现有顺序。
                 </template>
                 <template v-else-if="directoryOnly">
-                  只更换图片目录，保留目标的文本标签、重复次数和增强等设置。
+                  只更换图片目录，保留子目录、文本标签和训练设置。
                 </template>
-                <template v-else>
-                  将替换「数据集」节点的全部设置。「数据集处理」中的分辨率和分桶保持不变。
-                </template>
+                <template v-else>更新目录、子目录读取方式和文本标签，保留节点的训练和验证设置。</template>
               </p>
-              <PresetPreview :row="choice" :key="choiceIndex" />
-              <Inventory
-                v-if="!choice.issues.length || (row.collection?.entries.length ?? 0) > 1"
-                :kind="row.kind"
-                :payload="choice.payload as Params"
-                :row="row"
-                :index="choiceIndex"
-                @select="choiceIndex = $event"
-              />
+              <component
+                :is="gallery ? DatasetGallery : 'div'"
+                v-bind="
+                  gallery ? { params: choice.issues.length ? undefined : (choice.payload as Params) } : {}
+                "
+              >
+                <PresetPreview :row="choice" :key="choiceIndex" :trains-holdout="trainsHoldout" />
+                <Inventory
+                  v-if="!choice.issues.length || (row.collection?.entries.length ?? 0) > 1"
+                  :kind="row.kind"
+                  :payload="choice.payload as Params"
+                  :row="row"
+                  :index="choiceIndex"
+                  @select="choiceIndex = $event"
+                />
+              </component>
             </template>
           </template>
           <div class="shelf-empty" v-else-if="!error">
@@ -324,19 +356,19 @@ async function remove() {
                     ? '保存常用工作流'
                     : kind === 'model'
                       ? '为模型绑定本机路径'
-                      : '管理训练集与验证集'
+                      : '管理图片与文本标签'
               }}
             </h2>
             <p v-if="!query">
               {{
                 workflow
-                  ? '保存后可从本机服务重新打开，不占用最近工作流的名额。'
+                  ? '保存后可从本机服务重新打开，不占用最近草稿的名额。'
                   : kind === 'model'
                     ? supportsSets
                       ? '为底模保存一套或多套路径。每套可绑定完整管线，也能指定独立分件。'
                       : '选择底模类型和本地管线，或单独指定分件。'
                     : supportsSets
-                      ? '每个目录对应一个「数据集」节点，可分别设置文本标签、重复次数和增强。'
+                      ? '为每个目录配置文本标签，在工作流的「数据集」节点中设置训练和验证选项。'
                       : '保存图片目录和文本标签等设置。'
               }}
             </p>
@@ -412,7 +444,13 @@ async function remove() {
       class="shelf-confirm"
       @close="!pending && (removing = undefined)"
     >
-      <p>确认从资源库移除「{{ removing.name }}」？本机模型文件、图片、当前画布和历史任务均会保留。</p>
+      <p v-if="removing.kind === 'workflow' && removing.info.file">
+        确认移除「{{ removing.name }}」及其工作流文件？文件将备份到
+        backups/workflows，当前画布和历史任务会保留。
+      </p>
+      <p v-else>
+        确认从资源库移除「{{ removing.name }}」？本机模型文件、图片、当前画布和历史任务均会保留。
+      </p>
       <template #footer>
         <button :disabled="pending" @click="removing = undefined">取消</button>
         <button class="danger" :disabled="pending" @click="remove">确认移除</button>

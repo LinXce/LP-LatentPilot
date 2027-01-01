@@ -7,6 +7,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from lp_trainer.files import fingerprint
+from lp_trainer.models.inventory import LiveVerification
 
 from .compiler import compile_branch
 from .errors import Problem, require
@@ -55,7 +56,7 @@ class Checks:
         extra = {}
         try:
             comp = compile_branch(self.roots, flow, target, scope)
-            result, identity = inspect_branch(self.roots, comp, scope, emit)
+            result, identity = inspect_branch(self.roots, comp, scope, LiveVerification(emit))
             if scope == "train" and result["state"] in {"ready", "download"}:
                 extra.update(identity=identity)
         except Problem as exc:

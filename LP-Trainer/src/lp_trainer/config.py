@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import __version__
 from .components import registry
-from .components.base import Field
+from .components.base import Field, LR_SCHEDULES
 from .components.selection import Selection
 from .data.size import SIZE_FIELDS, inactive_size, mp_pixels
 from .files import UserError, plain_path, validate_name
@@ -46,7 +46,10 @@ COMMON_FIELDS = {
     "data.megapixels": Field(1.048576, "MP 模式的像素上限。1 MP 为 100 万像素，最多 6 位小数。与分辨率二选一，实际尺寸根据原图和分桶向下对齐", (), 0.004096, 4.194304),
     "data.buckets": Field(True, "按宽高比选择分桶，关闭时取正方形中心裁切"),
     "data.max_tokens": Field(0, "含聊天模板的 token 上限，0 不限制。设置正整数后超限报错，不截断", minimum=0),
-    "training.precision": Field("bf16", "模型计算精度，CPU 测试可用 fp32", ("bf16", "fp32")),
+    "training.precision": Field("bf16", "底模的计算精度。加速模式使用 BF16，确定性模式也支持 FP32", ("bf16", "fp32")),
+    "training.adapter_precision": Field(
+        "auto", "LoRA 或 LoKr 分支的矩阵计算精度。自动跟随底模输入。主权重和优化器更新保留 FP32。"
+                "单独使用 FP32 会增加开销，不能复用依赖 BF16 的微调融合算子", ("auto", "bf16", "fp32")),
     "training.optimizer": Field("adamw", "AdamW 使用两组矩估计，Lion 仅保留一组动量。"
                                 "Muon 对二维矩阵做正交化更新，可批量处理同形矩阵",
                                 ("adamw", "lion", "muon")),
@@ -60,10 +63,14 @@ COMMON_FIELDS = {
                                    ("match_rms_adamw", "original")),
     "training.muon_update": MUON_UPDATE,
     "training.muon_batch": Field(True, "Muon 将同形状的矩阵分组更新，关闭时逐矩阵更新"),
-    "training.schedule": Field("constant", "学习率曲线", ("constant", "linear", "cosine")),
+    "training.schedule": Field("constant", "学习率曲线。预热和保持结束后，按剩余更新次数衰减", LR_SCHEDULES),
     "training.warmup_steps": Field(0, "线性预热更新次数，使用预热比例时设为 0", (), 0, 100000000),
     "training.warmup_ratio": Field(0., "按总更新次数线性预热，如 0.05 表示 5%。向下取整，启用时至少 1 步。0 使用预热步数", (), 0, 1),
-    "training.min_lr_ratio": Field(0.0, "线性或余弦衰减的最低学习率比例", (), 0, 1),
+    "training.warmup_start_ratio": Field(0., "预热开始前的学习率占目标学习率的比例。第一个更新从该比例向目标值迈进一步", (), 0, 1),
+    "training.hold_steps": Field(0, "预热完成后按峰值学习率保持的更新次数，仅适用于衰减曲线", (), 0, 100000000),
+    "training.lr_cycles": Field(2, "余弦重启的总周期数，每个周期至少需要两个衰减步，最后一步达到下限", (), 1, 1000000),
+    "training.lr_power": Field(1., "多项式衰减的指数。1 为线性，大于 1 时前段下降更快", (), 0.01, 100),
+    "training.min_lr_ratio": Field(0.0, "衰减结束时学习率占峰值的比例，如 0.1 表示保留 10%", (), 0, 1),
     "training.ema_window": Field(0.0, "EMA 平均窗口占总更新次数的比例，0 关闭", (), 0, 1),
     "training.ema_device": Field("cpu", "EMA 保存位置", ("cpu", "device")),
     "training.learning_rate": Field(0.0001, "每次更新的学习率", (), 1e-12, 1.0),
@@ -108,6 +115,8 @@ COMMON_FIELDS = {
     "output.directory": Field("", "显式指定尚未创建的独占目录", path=True),
     "output.parent": Field("", "自动分配名称、日期与序号的输出根目录", path=True),
     "output.name": Field("lora", "导出文件名，不含目录或扩展名"),
+    "output.precision": Field("bf16", "LoRA 和 LoKr 导出精度。作用于中间、最终及 EMA 权重。"
+                               "Alpha 和完整续训的主权重始终为 FP32", ("bf16", "fp16", "fp32")),
 }
 
 
@@ -223,8 +232,15 @@ def _validate_training(config, items):
         raise UserError("training.max_epochs 与显式 max_steps 只能选择一个")
     if train["warmup_ratio"] and train["warmup_steps"]:
         raise UserError("training.warmup_ratio 与预热步数不能同时大于 0")
-    if train["schedule"] == "constant" and train["min_lr_ratio"]:
-        raise UserError("恒定学习率不使用 min_lr_ratio")
+    if train["warmup_start_ratio"] and not (train["warmup_ratio"] or train["warmup_steps"]):
+        raise UserError("training.warmup_start_ratio 需要启用预热比例或预热步数")
+    if train["schedule"] == "constant":
+        for key in ("min_lr_ratio", "hold_steps"):
+            if train[key]:
+                raise UserError(f"恒定学习率不使用 training.{key}")
+    for field, curve in (("lr_cycles", "cosine_restarts"), ("lr_power", "polynomial")):
+        if train["schedule"] != curve and train[field] != COMMON_FIELDS["training." + field].default:
+            raise UserError(f"training.{field} 只用于 training.schedule = {curve}")
     if config["sample"]["use_ema"] and not train["ema_window"]:
         raise UserError("sample.use_ema 需要启用 training.ema_window")
 

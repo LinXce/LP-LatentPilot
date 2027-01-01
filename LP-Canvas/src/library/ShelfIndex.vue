@@ -23,11 +23,14 @@ const props = defineProps<{
   total: number
   limit: number
   loading: boolean
+  openOnEnter?: boolean
+  focusSearch?: boolean
   order: SortOrder
 }>()
 const emit = defineEmits<{
   sort: [field: SortField]
   select: [id: string]
+  activate: [id: string]
   page: [offset: number]
   refresh: []
 }>()
@@ -60,6 +63,17 @@ const direction = computed(() =>
 function clear() {
   query.value = ''
   search.value?.focus()
+}
+function move(event: KeyboardEvent) {
+  if (!props.openOnEnter || event.isComposing || !['ArrowDown', 'ArrowUp'].includes(event.key)) return
+  const rows = Array.from(list.value?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? [])
+  const index = rows.indexOf(event.target as HTMLButtonElement)
+  if (!rows.length || (index === -1 && event.target !== search.value)) return
+  event.preventDefault()
+  event.stopPropagation()
+  const next = index + (event.key === 'ArrowDown' ? 1 : -1)
+  if (next < 0 && index >= 0) search.value?.focus()
+  else rows[(next < 0 ? rows.length - 1 : next) % rows.length].focus()
 }
 function keyboard(event: KeyboardEvent) {
   if (
@@ -96,12 +110,13 @@ watch(
 )
 </script>
 <template>
-  <div class="shelf-index">
+  <div class="shelf-index" @keydown="move">
     <div class="shelf-filter">
       <div class="shelf-search">
         <Search aria-hidden="true" />
         <input
           ref="search"
+          :autofocus="focusSearch"
           v-model="query"
           maxlength="120"
           type="search"
@@ -109,6 +124,14 @@ watch(
           :aria-label="'搜索' + title"
           aria-keyshortcuts="Control+f Meta+f"
           :title="canOrder ? 'Ctrl+F 搜索全部条目，多个关键词用空格分开' : 'Ctrl+F 搜索'"
+          @keydown.enter="
+            openOnEnter &&
+            !$event.isComposing &&
+            !loading &&
+            query.trim() &&
+            items.length &&
+            emit('activate', active || items[0].id)
+          "
           @keydown.esc="!$event.isComposing && query && ($event.preventDefault(), clear())"
         />
         <button
@@ -166,6 +189,10 @@ watch(
         :title="item.name + ' · ' + details(item)"
         :disabled="loading && !active"
         @click="emit('select', item.id)"
+        @dblclick="emit('activate', item.id)"
+        @keydown.enter="
+          openOnEnter && !$event.isComposing && ($event.preventDefault(), emit('activate', item.id))
+        "
       >
         <b class="shelf-initial" v-if="field === 'name'" aria-hidden="true">
           {{ item.initial?.match(/^[a-z]$/i) ? item.initial.toUpperCase() : '#' }}

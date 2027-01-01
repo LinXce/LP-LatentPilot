@@ -24,13 +24,15 @@ def _selection_flags(cmd):
 
 
 def add_serve(sub):
+    from lp_service.paths import default_home
+
     def local_dir(raw):
         if not raw.strip() or "\0" in raw:
             raise argparse.ArgumentTypeError("本地目录不能为空")
         return Path(raw)
 
     serve = sub.add_parser("serve", help="启动独立本地训练服务")
-    serve.add_argument("--home", type=local_dir, default=Path.home() / ".lp-trainer")
+    serve.add_argument("--home", type=local_dir, default=default_home())
     serve.add_argument("--canvas", type=local_dir, help="已构建的 LP-Canvas dist 目录")
     serve.add_argument("--port", type=int, default=7357)
     serve.add_argument("--no-picker", action="store_true", help="禁用本机目录授权对话框")
@@ -175,7 +177,7 @@ def _workers(run, path, debug, session):
             signal.signal(sig, handler)
 
 
-def execute(args):
+def execute(args, *, stage_ready=None):
     if args.command == "agent":
         from lp_service.agent.cli import run
 
@@ -289,6 +291,10 @@ def execute(args):
     run.stage_request = request
     sequence_id = None if args.managed else os.environ.get("LP_TRAINER_SEQUENCE")
     with run.stage(args.command, sequence_id=sequence_id):
+        # The host can attach its own documents only after we have exclusively
+        # claimed the directory and checked the run identity, before any work.
+        if stage_ready is not None:
+            stage_ready(run)
         if run.stopping():
             run.emit("stopped", stage=args.command, saved=False)
             return 130
@@ -303,11 +309,11 @@ def execute(args):
         return status
 
 
-def main(argv=None):
+def main(argv=None, *, stage_ready=None):
     configure()
     args = parser().parse_args(argv)
     try:
-        return execute(args)
+        return execute(args, stage_ready=stage_ready)
     except (KeyboardInterrupt, ManagedStop):
         event(getattr(args, "run_id", None) or "cli", "stopped", saved=False)
         return 130

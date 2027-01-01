@@ -55,6 +55,119 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
         reply = await self.client.post("/api/v1/resources/pick", json={"role": "output"}, headers=auth)
         self.assertEqual(reply.status_code, 403)
 
+    async def test_workflow_folder_selects_only_the_bound_library_file(self):
+        spec = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())["workflow_folder"]
+        url = "/api/v1" + spec["path"]
+        auth = await self.session()
+        home = self.app.state.roots.home
+        flow = {"format": 1, "name": "demo", "id": "same", "revision": 1,
+                "nodes": [], "edges": [], "target": ""}
+        async def save(name):
+            result = await self.client.post("/api/v1/library/save", headers=auth,
+                                            json={"kind": "workflow", "name": name, "payload": flow})
+            self.assertEqual(result.status_code, 200, result.text)
+            return result.json()["id"]
+        other = await save("原始配置")
+        key = await save("独立 & 副本, 训练")
+        request = {**spec["request"], "id": key}
+        path = home / "workflows" / "独立 & 副本, 训练.lpflow.json"
+        self.assertTrue(path.is_file())
+        with (patch("lp_service.workflow_shell.available", return_value=True),
+              patch("lp_service.workflow_shell.reveal") as native):
+            self.assertTrue((await self.client.get("/api/v1/capabilities")).json()["workflow_folder"])
+            self.assertEqual((await self.client.get(url)).status_code, 404)
+            self.assertEqual((await self.client.post(url, json={})).status_code, 403)
+            for suffix, body in [("", {"path": str(home.parent)}), ("?path=other", request),
+                                 ("", {"id": "x"}), ("", {}), ("", {**request, "path": str(path)})]:
+                reply = await self.client.post(url + suffix, json=body, headers=auth)
+                self.assertEqual(reply.status_code, 422)
+            native.assert_not_called()
+            self.assertEqual((await self.client.post(url, json=spec["request"], headers=auth)).status_code, 404)
+            reply = await self.client.post(url, json=request, headers=auth)
+            self.assertEqual(reply.json(), spec["response"])
+            native.assert_called_once_with(path)
+            dest = home / "workflows" / "用户 文件夹" / path.name
+            dest.parent.mkdir()
+            path.rename(dest)
+            self.assertEqual((await self.client.post(url, json=request, headers=auth)).status_code, 200)
+            native.assert_called_with(dest)
+            self.assertNotEqual(other, key)
+            native.side_effect = OSError("no explorer")
+            self.assertEqual((await self.client.post(url, json=request, headers=auth)).status_code, 409)
+            dest.unlink()
+            self.assertEqual((await self.client.post(url, json=request, headers=auth)).status_code, 404)
+        with patch("lp_service.workflow_shell.available", return_value=False):
+            self.assertFalse((await self.client.get("/api/v1/capabilities")).json()["workflow_folder"])
+            self.assertEqual((await self.client.post(url, json=request, headers=auth)).status_code, 403)
+
+    async def test_workflow_storage_requires_picker_and_moves_the_watched_tree(self):
+        spec = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())["workflow_storage"]
+        base = "/api/v1"
+        auth = await self.session()
+        roots = self.app.state.roots
+        home = roots.home
+        dest = home / "我的工作流 & 2"
+        dest.mkdir()
+
+        async def post(route, body):
+            return await self.client.post(base + spec[route], json=body, headers=auth)
+
+        flow = {"format": 1, "name": "示例", "id": "same", "revision": 1, "nodes": [], "edges": [], "target": ""}
+        row = (await self.client.post(base + "/library/save", headers=auth,
+                                     json={"kind": "workflow", "name": "示例", "payload": flow})).json()
+        self.assertEqual((await post("pick", {})).status_code, 403)
+        self.assertEqual((await post("change", {"path": str(dest)})).status_code, 422)
+        self.assertEqual((await self.client.post(base + spec["change"], json=spec["default"])).status_code, 403)
+        original = (await self.client.get(base + spec["status"])).json()
+        self.assertEqual(original["count"], 1)
+        self.assertTrue(original["available"])
+        self.assertEqual(Path(original["directory"]), home / "workflows")
+        with patch.object(roots, "choose", side_effect=["", str(dest)]):
+            self.assertIsNone((await post("pick", {})).json()["token"])
+            choice = (await post("pick", {})).json()
+        self.assertEqual(Path(choice["directory"]), dest)
+        self.assertEqual(list(dest.iterdir()), [])
+        req = {"generation": original["generation"], "token": choice["token"]}
+        switched = (await post("change", req)).json()
+        self.assertEqual(switched["moved"], 1)
+        self.assertTrue((dest / row["info"]["file"]).is_file())
+        self.assertFalse((home / "workflows" / row["info"]["file"]).exists())
+        self.assertEqual((await post("change", req)).status_code, 409)
+        self.assertEqual((await post("change", spec["default"])).status_code, 409)
+        with (patch("lp_service.workflow_shell.available", return_value=True),
+              patch("lp_service.workflow_shell.reveal") as reveal):
+            opened = await self.client.post(base + "/library/open-folder", headers=auth, json={"id": row["id"]})
+            self.assertEqual(opened.status_code, 200)
+            reveal.assert_called_once_with(dest / row["info"]["file"])
+        restored = (await post("change", {**spec["default"], "generation": switched["generation"]})).json()
+        self.assertEqual(restored["directory"], original["directory"])
+        self.assertEqual(restored["count"], 1)
+        self.assertTrue((home / "workflows" / row["info"]["file"]).is_file())
+        self.assertNotIn(str(dest), roots.path.read_text(encoding="utf-8"))
+
+    async def test_draft_files_are_bounded_and_separate_from_named_workflows(self):
+        url = "/api/v1/workflow-drafts"
+        self.assertEqual((await self.client.get(url)).status_code, 403)
+        auth = await self.session()
+        flow = {"format": 1, "name": "同一名称", "id": "same", "revision": 1,
+                "nodes": [], "edges": [], "target": ""}
+        body = {"flow": flow, "key": "f" * 32}
+        self.assertEqual((await self.client.post(url, json=body)).status_code, 403)
+        for wrong in ({"key": "../workflows"}, {"key": None}, {"flow": {}}):
+            self.assertEqual((await self.client.post(url, json={**body, **wrong}, headers=auth)).status_code, 422)
+        for n in range(10):
+            request = {"key": f"{n:032x}", "flow": {**flow, "revision": n + 1}}
+            response = await self.client.post(url, json=request, headers=auth)
+            self.assertEqual(response.status_code, 200, response.text)
+        entries = (await self.client.get(url)).json()["items"]
+        self.assertEqual(len(entries), 8)
+        latest = f"{9:032x}"
+        self.assertEqual((await self.client.get(url + "/" + latest)).json()["revision"], 10)
+        root = self.app.state.roots.home
+        self.assertEqual(len(list((root / "drafts").glob("*.lpflow.json"))), 8)
+        self.assertEqual((await self.client.get("/api/v1/library?kind=workflow")).json()["total"], 0)
+        self.assertFalse(list((root / "workflows").rglob("*.lpflow.json")))
+
     async def test_monitor_is_read_only_authenticated_and_uncached(self):
         url = "/api/v1/monitor"
         self.assertEqual((await self.client.get(url)).status_code, 403)

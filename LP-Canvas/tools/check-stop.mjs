@@ -54,6 +54,19 @@ await withPage(async (page, server, chrome) => {
   assert.equal(completed.status, 'succeeded', completed.error)
   assert.equal(completed.progress.step, 4)
   assert.notEqual(completed.directory, stopped.directory)
+  for (const [run, body] of [
+    [stopped, request],
+    [completed, other],
+  ]) {
+    const snap = await api('/runs/' + run.id + '/snapshot')
+    assert.deepEqual(snap.flow, body.flow)
+    assert.deepEqual(
+      JSON.parse(await readFile(resolve(run.directory, 'workflow.lpflow.json'), 'utf8')),
+      body.flow,
+    )
+    assert.equal(await readFile(resolve(run.directory, 'config.toml'), 'utf8'), snap.native)
+    assert.deepEqual(run.result.documents.sort(), ['config.toml', 'workflow.lpflow.json'])
+  }
   assert.equal((await readdir(resolve(opts.home, 'output'))).length, 2)
   const result = JSON.parse(await readFile(resolve(stopped.directory, 'result.json'), 'utf8'))
   assert.equal(result.step, stopped.result.step)

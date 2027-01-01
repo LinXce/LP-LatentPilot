@@ -5,9 +5,9 @@ from unittest.mock import patch
 
 import torch
 
-from lp_trainer.components.moss_image.memory import balance, prefetch_budget
+from lp_trainer.components.moss_image.memory import balance, prefetch_budget, projection_retention
 from lp_trainer.kernels import ema
-from lp_trainer.kernels.attention import Attention, sdpa
+from lp_trainer.kernels.attention import Attention, _aligned, sdpa
 from lp_trainer.kernels.transfer import ProjectionStream
 from lp_trainer.models.attention import joint_scope, retain_joint_attention
 from lp_trainer.models.paging import _TransferBuffers
@@ -47,6 +47,69 @@ class PolicyTests(unittest.TestCase):
                 self.assertEqual(choose(), 0)
         with patch.dict(cfg["lora"], blocks=[1, 2, 31]):
             self.assertEqual(choose(), 0)
+
+    def test_projection_cache_uses_only_the_remainder(self):
+        cfg = dict(components=dict(adapter="lora"), lora=dict(blocks=list(range(10, 42)), rank=32))
+        plan = dict(microbatch_token_rows=4397)
+        dit = dict(dim=3072, num_layers=42)
+        for gates, used, budget in ((32, 1024, 1024), (9, 512, 4096), (0, 0, 512)):
+            self.assertEqual(projection_retention(plan, cfg, dit, gates, used, budget), (0, used))
+        saved = 5290 * MIB
+        allowance = 7431 * MIB
+        count, cost = projection_retention(plan, cfg, dit, 32, saved, allowance)
+        self.assertGreater(count, 0)
+        self.assertLessEqual(cost, allowance)
+        self.assertGreaterEqual(cost - saved, count * 4 * 2 * 4397 * dit["dim"])
+        for change in (dict(rank=128), dict(targets="ffn"), dict(blocks=[1, 2, 5]),
+                       dict(projections=["q"]), dict(groups=[{"rank": 32}])):
+            with patch.dict(cfg["lora"], change):
+                self.assertEqual(projection_retention(plan, cfg, dit, 32, saved, allowance), (0, saved))
+        cfg["components"]["adapter"] = "lokr"
+        self.assertEqual(projection_retention(plan, cfg, dit, 32, saved, allowance), (0, saved))
+
+    def test_retention_includes_the_cropped_output_and_padded_query(self):
+        from lp_trainer.components.moss_image.memory import retention
+
+        policy = Attention("auto", optimize_moss=True)
+        self.assertEqual([policy.query_rows(n) for n in (512, 2048, 4097, 65535, 65537)],
+                         [512, 2048, 4160, 65536, 65537])
+        self.assertEqual(Attention("auto").query_rows(4097), 4097)
+        cfg = dict(components=dict(adapter="lora"), lora=dict(blocks=[0], rank=32),
+                   runtime=dict(compute_mode="fast_int8", activation_offload=False),
+                   training=dict(gradient_checkpointing=True))
+        dit = dict(num_layers=1, dim=3072, num_heads=24)
+        plan = dict(microbatch_token_rows=4097, attention_rows=4160)
+        expected = 4160 * (2 * 3072 + 4 * 24)
+        self.assertEqual(retention(plan, cfg, dit, 256 * MIB + expected, 0, fused=False), (True, 0, expected))
+        self.assertEqual(retention(plan, cfg, dit, 256 * MIB + expected - 1, 0, fused=False), (False, 0, 0))
+        _, cost = projection_retention(plan, cfg, dit, 1, expected, 1024 * MIB)
+        del plan["attention_rows"]
+        _, original = projection_retention(plan, cfg, dit, 1, expected, 1024 * MIB)
+        self.assertEqual(cost - original, 63 * 2 * 3072)
+
+    def test_query_padding_keeps_all_tokens_and_crops_the_gradient(self):
+        from torch.nn.attention import SDPBackend, sdpa_kernel
+
+        policy = Attention("auto", optimize_moss=True)
+        with sdpa_kernel(SDPBackend.MATH), torch.random.fork_rng(devices=[]):
+            torch.manual_seed(67)
+            for length in (63, 64, 65):
+                tensors = tuple(torch.randn(1, 2, length, 8, dtype=torch.float64, requires_grad=True)
+                                for _ in range(3))
+                out = _aligned(policy, *tensors, False)
+                ref = torch.nn.functional.scaled_dot_product_attention(*tensors)
+                torch.testing.assert_close(out, ref)
+                grad = torch.randn_like(ref)
+                for x, y in zip(torch.autograd.grad(out, tensors, grad),
+                                torch.autograd.grad(ref, tensors, grad), strict=True):
+                    torch.testing.assert_close(x, y)
+                frozen = tuple(t.detach() for t in tensors)
+                result = _aligned(policy, *frozen, True)
+                self.assertFalse(result.requires_grad)
+                self.assertFalse(any(t.requires_grad for t in frozen))
+                torch.testing.assert_close(result, ref.detach())
+        self.assertEqual(policy.aligned, 4)
+        self.assertFalse(Attention("cudnn", optimize_moss=True).optimize_moss)
 
     def test_preference_is_local_and_fallbacks_stay_available(self):
         from torch.nn.attention import SDPBackend
@@ -119,6 +182,61 @@ class DeviceTests(unittest.TestCase):
                     fast.shadow = {k: v.clone() for k, v in ref.shadow.items()}
         with patch("lp_trainer.models.paging.available_host_bytes", return_value=1):
             self.assertIsNone(ema.build(params, self.device))
+
+    def test_ema_overlap_fences_updates_and_drains_on_sampling_or_checkpoint(self):
+        args = {"ema_device": "cpu", "ema_window": .3}
+        params = {str(i): torch.randn(513, 2048, device=self.device) for i in range(3)}
+        ref = Average(args, 64, self.device)
+        fast = Average(args, 64, self.device, accelerated=True)
+        ref.update(params)
+        fast.update(params)
+        for i in range(4):
+            for p in params.values():
+                p.add_(i + .5)
+            ref.update(params)
+            fast.update(params, defer=True)
+            self.assertIsNotNone(fast.transfer.pending)
+            if i == 0:
+                # This operation reads parameters while the dedicated copy
+                # stream updates the CPU shadow. No source mutation is legal yet.
+                original = params["1"] @ params["1"].T
+                fast.finish(during_forward=True)
+                self.assertTrue(torch.isfinite(original).all())
+            elif i == 1:
+                saved = {k: v.clone() for k, v in params.items()}
+                with fast.for_sampling(params, True):
+                    for key, p in params.items():
+                        self.assertTrue(torch.equal(p.cpu(), ref.shadow[key]))
+                for key, p in params.items():
+                    self.assertTrue(torch.equal(p, saved[key]))
+            for key, value in ref.shadow.items():
+                self.assertTrue(torch.equal(fast.shadow[key], value))
+            self.assertIsNone(fast.transfer.pending)
+        self.assertEqual(fast.transfer.overlaps, 1)
+
+    def test_odd_length_block_replays_on_cuda_without_thread_local_policy(self):
+        from torch.utils.checkpoint import checkpoint
+
+        from lp_trainer.models.moss import AttentionBlock
+
+        if not torch.backends.cudnn.is_available():
+            self.skipTest("cuDNN required")
+        block = AttentionBlock(3072, 24).to(device=self.device, dtype=torch.bfloat16).requires_grad_(False)
+        block.attention_plan = Attention("auto", optimize_moss=True)
+        inputs = tuple(torch.randn(1, 2049, 3072, device=self.device, dtype=torch.bfloat16,
+                                   requires_grad=True) for _ in range(3))
+        angles = torch.randn(1, 2049, 1, 64, device=self.device, dtype=torch.bfloat16)
+
+        def run(q, k, v):
+            # Force a full attention replay with the original residual shape.
+            return (q + block.attend(q, k, v, (angles.cos(), angles.sin()))).square()
+
+        with training_math(True):
+            out = checkpoint(run, *inputs, use_reentrant=False, context_fn=retain_joint_attention)
+            grads = torch.autograd.grad(out.float().mean(), inputs)
+        self.assertEqual(out.shape, inputs[0].shape)
+        self.assertEqual(block.attention_plan.aligned, 2)
+        self.assertTrue(all(torch.isfinite(g).all() for g in grads))
 
     def test_attention_probe_and_gradient_rematerialization(self):
         from torch.utils.checkpoint import checkpoint

@@ -7,6 +7,35 @@ import { place } from './placement.ts'
 
 const defaults = Object.values(offline.catalogs)[0].fields
 export const subsetKeys = Object.keys(defaults).filter((k) => defaults[k].owner === 'subset')
+// Older entries can include workflow settings. Keep those only when
+// initializing nodes, never when replacing a resource in a configured node.
+export const datasetResourceKeys = [
+  'data.directory',
+  'data.recursive',
+  'data.caption_format',
+  'data.caption_extension',
+  'data.fixed_caption',
+  'data.prefix',
+  'data.suffix',
+]
+// Gallery indexing needs pairing rules only. Keep training settings, the
+// fixed prompt and any other values on the canvas.
+export function galleryPayload(params: Params) {
+  return Object.fromEntries(
+    ['data.directory', 'data.recursive', 'data.caption_format', 'data.caption_extension']
+      .filter((key) => key in params)
+      .map((key) => [key, params[key]]),
+  )
+}
+export const newDataset = (): Params => ({ 'data.recursive': true })
+export function datasetResource(params: Params): Params {
+  return Object.fromEntries(Object.entries(params).filter(([key]) => datasetResourceKeys.includes(key)))
+}
+export function legacyOptions(params: Params) {
+  return subsetKeys.filter(
+    (key) => !datasetResourceKeys.includes(key) && key in params && params[key] !== defaults[key].default,
+  )
+}
 export type DirectoryKey = (ref: string) => string
 function directoryCheck(toKey: DirectoryKey) {
   const seen = new Map<string, boolean>()

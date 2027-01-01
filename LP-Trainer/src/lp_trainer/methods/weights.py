@@ -13,25 +13,33 @@ from .parameters import restore_parameters
 from .projections import parameters
 
 
+def export_tensor(value, precision, key):
+    """Only cast the exported copy. Check for overflow after narrowing to FP16."""
+    dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}.get(precision)
+    if dtype is None:
+        raise UserError(f"无法识别 output.precision {precision}")
+    data = value.detach().to(device="cpu", dtype=dtype)
+    if not torch.isfinite(data).all():
+        raise UserError(f"导出张量含非有限值 {key}，请检查权重范围与 output.precision={precision}")
+    return data.contiguous()
+
+
 def export_weights(directory, name, targets, step, run_id, *, component, method, final=False,
-                   ema=None, adapter_revision=1):
+                   ema=None, adapter_revision=1, precision="bf16"):
     state = {}
     for key, layer in targets.items():
         prefix = component.export_prefix(key)
         for side, suffix_name in layer.export_names.items():
             value = getattr(layer, side) if ema is None else ema[f"{key}.{side}"]
-            data = value.detach().to(device="cpu", dtype=torch.bfloat16)
-            if not torch.isfinite(data).all():
-                raise UserError(f"导出张量含非有限值 {key}.{side}")
-            state[f"{prefix}.{suffix_name}"] = data.contiguous()
+            state[f"{prefix}.{suffix_name}"] = export_tensor(value, precision, f"{key}.{side}")
         state[f"{prefix}.alpha"] = torch.tensor(layer.alpha, dtype=torch.float32)
     return write_export(directory, name, state, step, run_id, component=component, method=method,
                         final=final, is_ema=ema is not None, adapter_revision=adapter_revision,
-                        layers=len(targets))
+                        layers=len(targets), precision=precision)
 
 
 def write_export(directory, name, state, step, run_id, *, component, method, final,
-                 is_ema, adapter_revision, layers):
+                 is_ema, adapter_revision, layers, precision="bf16"):
     """Use the same serialization and round-trip checks for training and recovery."""
     suffix = ("-ema" if is_ema else "") + ("" if final else f"-step_{step:08d}")
     path = directory / "exports" / f"{name}{suffix}.safetensors"
@@ -39,7 +47,7 @@ def write_export(directory, name, state, step, run_id, *, component, method, fin
         save_file(state, temp, metadata={
             "base_model": component.id, "architecture": component.architecture,
             "adapter": method, "adapter_revision": str(adapter_revision),
-            "variant": component.variant, "format": "pt",
+            "variant": component.variant, "format": "pt", "output_precision": precision,
             "lp_trainer_version": __version__, "step": str(step), "run_id": run_id,
             "final": str(final).lower(), "network_type": method, "ema": str(is_ema).lower(),
         })
@@ -51,7 +59,7 @@ def write_export(directory, name, state, step, run_id, *, component, method, fin
                     raise UserError(f"导出文件回读不一致 {k}")
     write_json(path.with_suffix(".json"),
                {"run_id": run_id, "step": step, "final": final, "sha256": sha256(path),
-                "path": path.name, "layers": layers, "ema": is_ema,
+                "path": path.name, "layers": layers, "ema": is_ema, "precision": precision,
                 "base_model": component.id, "architecture": component.architecture,
                 "variant": component.variant, "adapter": method, "adapter_revision": adapter_revision},
                replace=False)

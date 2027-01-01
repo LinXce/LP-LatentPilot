@@ -30,6 +30,10 @@ watch(
 import BlankGraph from './BlankGraph.vue'
 const {
   size,
+  previewSize,
+  previewRows,
+  resizeRows,
+  toggleDetails,
   visible,
   items,
   moving,
@@ -115,6 +119,8 @@ const dense = computed(
 )
 // Dense graphs should not allocate hundreds of compositing layers at once.
 const animateCards = computed(() => motion.value && visible.value.length <= 64 && !dense.value)
+// Quantize only the size of the handles, leaving pan and the graph transform continuous.
+const inverseZoom = computed(() => Math.round(8 / Math.max(0.29, view.value.zoom)) / 8)
 function dropNode(e: DragEvent) {
   const kind = e.dataTransfer?.getData('lp-kind')
   if (kind && !readonly.value && Object.hasOwn(specs.value, kind)) place(kind, local(e))
@@ -157,7 +163,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
     @dragover.prevent
     @drop.prevent="dropNode"
   >
-    <div class="surface" :class="{ zooming }" :style="{ transform }">
+    <div class="surface" :class="{ zooming }" :style="{ transform, '--inverse-zoom': inverseZoom }">
       <div
         v-for="(g, i) in clusters"
         :key="g.key"
@@ -205,8 +211,13 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
         :active="participants.has(n.id)"
         :class="{ dim: doc.target && !participants.has(n.id) }"
         :compact="compact"
+        resizable
         :animate="animateCards"
         @edit-settings="editSettings"
+        @preview-size="previewSize"
+        @preview-rows="previewRows"
+        @resize-rows="resizeRows"
+        @toggle-details="toggleDetails"
         :wire-types="wireTypes"
       />
     </div>

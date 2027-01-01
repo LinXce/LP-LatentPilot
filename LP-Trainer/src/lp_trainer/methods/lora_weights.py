@@ -6,6 +6,6 @@ __all__ = ["export_lora", "initialize_weights"]
 
 
 def export_lora(directory, name, targets, step, run_id, *, component, final=False, ema=None,
-                adapter_revision=1):
+                adapter_revision=1, precision="bf16"):
     return export_weights(directory, name, targets, step, run_id, component=component, method="lora",
-                          final=final, ema=ema, adapter_revision=adapter_revision)
+                          final=final, ema=ema, adapter_revision=adapter_revision, precision=precision)

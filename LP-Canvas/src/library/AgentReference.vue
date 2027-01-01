@@ -10,7 +10,7 @@ const instruction = computed(() => {
   const { kind, id, revision, collection } = props.row
   const reference = { kind, id, revision, ...(collection ? { group: props.index } : {}) }
   return [
-    'LP-Training-Suite 本机资源库',
+    'LP-LatentPilot 本机资源库',
     JSON.stringify(reference),
     '可用 lp_get 读取该 id，或在套件根目录用 PowerShell 运行下行命令。',
     `'${JSON.stringify({ id })}' | .\\lp-agent.cmd get --input -`,

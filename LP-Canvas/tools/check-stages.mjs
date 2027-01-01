@@ -1,3 +1,5 @@
+import { readFile, readdir } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { engine } from './with-engine.mjs'
 import { fixture, http } from './flows.mjs'
 import assert from 'node:assert/strict'
@@ -30,6 +32,22 @@ try {
     }
     assert.ok(sent, 'missed ' + stage)
     assert.equal(end.status, 'stopped', end.error || end.status)
+    const snapshot = await api(path + '/snapshot')
+    assert.deepEqual(snapshot.flow, req.flow)
+    assert.ok(snapshot.native.includes('max_steps'))
+    if (end.result) {
+      assert.equal(end.result.integrity, 'verified')
+      assert.deepEqual(end.result.documents.slice().sort(), ['config.toml', 'workflow.lpflow.json'])
+      assert.equal(await readFile(resolve(end.directory, 'config.toml'), 'utf8'), snapshot.native)
+      assert.deepEqual(
+        JSON.parse(await readFile(resolve(end.directory, 'workflow.lpflow.json'), 'utf8')),
+        snapshot.flow,
+      )
+    } else {
+      // Preparation may stop before the engine even initializes a run.
+      assert.equal(stage, 'prepare')
+      if (end.directory) assert.deepEqual(await readdir(end.directory), [])
+    }
     const saved = end.result?.checkpoints || []
     console.log(
       stage,

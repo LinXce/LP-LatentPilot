@@ -6,13 +6,21 @@ import { parts, effective } from '../flow/modules.ts'
 import { providers } from '../flow/valueLinks.ts'
 import { changeModel, modelPaths } from '../flow/modelSwitch.ts'
 import { height } from '../flow/visual.ts'
-import { siblings, distinct, subsetKeys, type DirectoryKey } from './subsets.ts'
+import {
+  siblings,
+  distinct,
+  subsetKeys,
+  datasetResource,
+  datasetResourceKeys,
+  newDataset,
+  emptySlot,
+  type DirectoryKey,
+} from './subsets.ts'
 import { place } from './placement.ts'
 
 export type PresetKind = 'model' | 'dataset'
 export { modelPaths }
 const defaults = Object.values(offline.catalogs)[0].fields
-export { subsetKeys }
 const allowed = (kind: PresetKind) => (kind === 'model' ? [modelKey, ...modelPaths] : subsetKeys)
 const accepts = (target: Block, kind: PresetKind) =>
   target.version === 1 && target.kind === (kind === 'model' ? 'model' : 'subset')
@@ -21,8 +29,12 @@ export function capture(w: Workflow, host: Block, kind: PresetKind): Params {
   if (!accepts(host, kind)) throw Error('请选择匹配的节点')
   if (parts(w, host).some((p) => p.invalid)) throw Error('请先修复组件连线')
   const params = effective(w, host)
+  if (kind === 'dataset') {
+    const saved = datasetResource(params)
+    return saved['data.directory'] ? saved : { ...newDataset(), ...saved }
+  }
   const values = Object.fromEntries(Object.entries(params).filter(([key]) => allowed(kind).includes(key)))
-  if (kind === 'model') values[modelKey] ??= 'moss_image_base'
+  values[modelKey] ??= 'moss_image_base'
   return values
 }
 
@@ -162,5 +174,9 @@ export function applyPreset(
     }
   }
   if (!accepts(host, kind)) throw Error('目标节点不匹配')
-  return write(w, host, kind === 'dataset' && onlyDirectory ? ['data.directory'] : keys, params)
+  if (kind === 'model') return write(w, host, keys, params)
+  if (onlyDirectory) return write(w, host, ['data.directory'], params)
+  if (params['data.caption_format'] === 'layout_json' && effective(w, host)['data.flip'] === true)
+    throw Error('布局 JSON 不支持水平翻转，请先在工作流中关闭此数据集的水平翻转')
+  return write(w, host, emptySlot(w, host) ? keys : datasetResourceKeys, params)
 }

@@ -2,6 +2,8 @@
 
 适用于 LP Agent 0.1.0、LP-Trainer 0.4.0.dev22、LP-Canvas 0.2.0-dev.28。桌面端、本地命令和 MCP 共用同一份资源库。用本机命令即可完成所有编辑，MCP 是可选入口。
 
+编辑训练工作流前先查询服务的节点目录。支持 `output_sink` 的服务从训练任务右侧的 `output` 端口连到保存节点的 `output` 输入。旧服务沿用相反方向。每个训练任务需要一个保存节点。旧工作流在新服务中仍可编辑，见[保存连线与兼容性](11-训练画布与节点.md#save-policy)。
+
 ## 直接告诉 Agent 要改什么
 
 1. 先用桌面端初始化本机服务。在「工作流管理」保存当前工作流，或从「模型管理」「数据集管理」选择条目。多组资源先选中要用的组。
@@ -20,6 +22,8 @@
 
 **保存边界**　浏览器或 WebView 中尚未保存的草稿、已打开的画布、历史任务和运行中任务的配置快照保持原样。资源是填入时复制的参数，修改资源库不会联动改写已有工作流。模型和数据集需要在桌面端预先授权目录。这里没有目录授权、删除库条目、直接编辑权重、下载、训练、停止或关闭服务的命令。
 
+从引擎 `0.4.0.dev37` 起，套件默认将命名工作流保存在项目根目录的 `workflows`，可在「设置 → 存储空间」更改。条目摘要的 `info.file` 相对于当前工作流目录。Agent 读取工作区的目录设置，`--home` 仍指定服务数据目录。首次升级先启动一次新版套件完成[旧库迁移](12-本地服务与任务协议.md#workflow-files)。Agent 仍使用库条目的 `id` 和 `revision`。外部改动后先重新 `get`，核对内容并重新预览。直接编辑 JSON 时请保留工作流内部编号，先备份文件。直接编辑会跳过 Agent 的预览和历史备份。
+
 <a id="cli"></a>
 
 ## 本地 JSON 命令
@@ -34,7 +38,11 @@
 .\lp-agent.cmd schema
 ```
 
-输入为一个 UTF-8 JSON 对象。`--input -` 从标准输入读取，也可传 `--input 文件路径`。默认工作区为当前用户的 `.lp-trainer`。启动桌面端时若指定了自定义 `--home`，每次调用时传相同的绝对目录。工具只连接已初始化的资源库，不会在错误路径创建空库。
+输入为一个 UTF-8 JSON 对象。`--input -` 从标准输入读取，也可传 `--input 文件路径`。套件内默认连接项目的 `user/`，独立安装沿用用户目录的 `.lp-trainer`。首次升级先[复制旧服务目录](14-独立安装与验收.md#portable-home)，项目搬动后先打开一次桌面端核对工作流目录。启动桌面端时若指定了自定义 `--home`，每次调用时传相同的绝对目录。工具只连接已初始化的资源库，不会在错误路径创建空库。
+
+修改训练总量时，用 `training.max_epochs` 指定轮次或用 `training.max_steps` 指定更新步数。只传一个正整数，另一单位的旧值会暂存在节点的 `inactive` 中。继续使用旧版输入时，0 轮表示回到步数模式。切换单位不会自动修改保存、采样或验证周期。
+
+步数和轮次共用一个共享参数输入。接入后，预检只读取来源节点的值，断开后恢复训练任务本地的值。多个任务共用来源时，需明确编辑来源节点或先拆分连线。
 
 ### 完整示例
 
@@ -137,14 +145,14 @@ uv pip install --python $python -r "$root\requirements-mcp.txt"
 uv pip check --python $python
 ```
 
-在支持 stdio 的客户端填写以下示例，把 `D:/LP-Training-Suite` 换成实际套件目录。默认提供八个只读工具。需要保存操作时，在 `args` 最后追加 `"--allow-write"`，才会提供第九个工具 `lp_apply`。自定义工作区可追加 `"--home"` 和数据目录的绝对路径。
+在支持 stdio 的客户端填写以下示例，把 `D:/LP-LatentPilot` 换成实际套件目录。默认提供八个只读工具。需要保存操作时，在 `args` 最后追加 `"--allow-write"`，才会提供第九个工具 `lp_apply`。自定义工作区可追加 `"--home"` 和数据目录的绝对路径。
 
 ```json
 {
   "mcpServers": {
     "lp_training": {
-      "command": "D:/LP-Training-Suite/LP-Trainer/local/mcp-env/Scripts/python.exe",
-      "args": ["-I", "-B", "-X", "utf8", "D:/LP-Training-Suite/LP-Trainer/tools/serve_mcp.py"]
+      "command": "D:/LP-LatentPilot/LP-Trainer/local/mcp-env/Scripts/python.exe",
+      "args": ["-I", "-B", "-X", "utf8", "D:/LP-LatentPilot/LP-Trainer/tools/serve_mcp.py"]
     }
   }
 }

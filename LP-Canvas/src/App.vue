@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import KeyHint from './ui/KeyHint.vue'
+import StatusMessages from './ui/StatusMessages.vue'
 import { motion } from './theme'
 import ComparisonDialog from './run/ComparisonDialog.vue'
 import { comparisonNode } from './run/state'
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import {
+  Save,
   Undo2,
   Redo2,
   PanelLeft,
@@ -23,14 +25,23 @@ import QueueCue from './run/QueueCue.vue'
 import ResourceLibrary from './library/ResourceLibrary.vue'
 import { opened, resourcePage, titles, pageBusy } from './library/state'
 import NavRail from './ui/NavRail.vue'
+import PaneDivider from './ui/PaneDivider.vue'
+import { usePaneWidths } from './ui/usePaneWidths'
 import WindowControls from './ui/WindowControls.vue'
 import { isDesktop, drag, closePrompt, serviceClosing } from './desktop'
 import CloseDialog from './ui/CloseDialog.vue'
 import ExitProgress from './ui/ExitProgress.vue'
 import WorkflowMenu from './ui/WorkflowMenu.vue'
+import WorkflowPages from './ui/WorkflowPages.vue'
+import SaveWorkflowDialogs from './ui/SaveWorkflowDialogs.vue'
+import { saveWorkflow } from './library/workflowSave'
+import { modified } from './flow/pages'
+import { checkRestoredPages } from './flow/restoredPages'
 import SettingsDialog from './ui/SettingsDialog.vue'
 import NativeImport from './ui/NativeImport.vue'
 import CheckDialog from './ui/CheckDialog.vue'
+import TuningDialog from './ui/TuningDialog.vue'
+import { closeTuning, tuningNode } from './ui/useTuning'
 import { showCheck, importDialog, canPreview } from './flow/preflight'
 import { ListChecks } from '@lucide/vue'
 import {
@@ -59,7 +70,7 @@ import {
   undo,
   copy,
   paste,
-  save,
+  activePage,
   remove,
   library,
   inspector,
@@ -85,12 +96,13 @@ function showCanvas() {
   parameterMode.value = false
   if (innerWidth < 900) inspector.value = false
 }
+watch(activePage, () => {
+  expanded.value = false
+})
+watch([activePage, readonly], closeTuning)
 watch(focus, ({ fit }) => {
   if (parameterMode.value && fit) resumeView.value = false
 })
-const mismatched = computed(
-  () => doc.value.engine && doc.value.engine !== snapshot.value.capabilities.engine_version,
-)
 function hideLibrary() {
   if (innerWidth < 900) library.value = false
 }
@@ -98,11 +110,35 @@ function place(k: string) {
   board.value?.place(k)
   hideLibrary()
 }
+function saveKey(e: KeyboardEvent) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 's') return
+  e.preventDefault()
+  if (
+    e.repeat ||
+    e.isComposing ||
+    document.querySelector('dialog[open]') ||
+    resourcePage.value ||
+    readonly.value
+  )
+    return
+  // The tab menu can target a different page from the visible editor.
+  if (e.target instanceof Element && e.target.closest('.file-menu, .workflow-page-menu')) return
+  // Commit the currently focused number, prompt or inline name before capture.
+  if (e.target instanceof HTMLElement && e.target.matches('input,textarea,select,[contenteditable]'))
+    e.target.blur()
+  void saveWorkflow(e.shiftKey)
+}
 function keydown(e: KeyboardEvent) {
   // A dialog button can disappear after a successful action. A key arriving
   // before focus is restored must not edit the background graph.
   if (e.target === document.body && document.querySelector('dialog[open]')) return
   if (e.isComposing || e.defaultPrevented || e.target instanceof HTMLOptionElement) return
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'o') {
+    e.preventDefault()
+    if (!readonly.value && !pageBusy.value && !document.querySelector('dialog[open]'))
+      startOpen.value = 'local'
+    return
+  }
   if (resourcePage.value) {
     if (e.key === 'Escape' && !pageBusy.value) opened.value = undefined
     if ((e.metaKey || e.ctrlKey) && e.key === ',') {
@@ -136,7 +172,6 @@ function keydown(e: KeyboardEvent) {
   // A native selection (for example a log line) must keep the browser's copy action.
   if (mod && k === 'c' && window.getSelection()?.isCollapsed === false) return
   if (mod && k === ',') settings.value = 'appearance'
-  else if (mod && k === 's') save()
   else if (mod && k === 'z') undo(!e.shiftKey)
   else if (mod && k === 'y') undo(false)
   else if (parameterMode.value) return
@@ -155,19 +190,23 @@ function keydown(e: KeyboardEvent) {
   else return
   e.preventDefault()
 }
-let previousWidth = innerWidth
+const windowWidth = ref(innerWidth)
+const paneStyle = usePaneWidths(windowWidth)
 function adapt() {
-  if (innerWidth < 1160 && previousWidth >= 1160) library.value = false
-  if (innerWidth < 900 && previousWidth >= 900) inspector.value = false
-  previousWidth = innerWidth
+  if (innerWidth < 1160 && windowWidth.value >= 1160) library.value = false
+  if (innerWidth < 900 && windowWidth.value >= 900) inspector.value = false
+  windowWidth.value = innerWidth
 }
 onMounted(() => {
+  checkRestoredPages()
   reconnect()
   window.addEventListener('resize', adapt)
+  window.addEventListener('keydown', saveKey, true)
   window.addEventListener('keydown', keydown)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('resize', adapt)
+  window.removeEventListener('keydown', saveKey, true)
   window.removeEventListener('keydown', keydown)
 })
 function closeSides() {
@@ -182,12 +221,15 @@ function openInspector() {
   inspector.value = true
   hideLibrary()
 }
+const queueLabel = computed(
+  () => (paused.value ? '队列暂停' : '任务队列') + (activeCount.value ? ' · ' + activeCount.value : ''),
+)
 function togglePanel() {
   panel.value = !panel.value
 }
 </script>
 <template>
-  <div class="app" :class="{ desktop: isDesktop }">
+  <div class="app" :class="{ desktop: isDesktop }" :style="paneStyle">
     <NavRail @settings="settings = 'appearance'" @canvas="showCanvas" />
     <div class="studio">
       <header class="topbar" :class="{ readonly }" @mousedown="drag">
@@ -220,6 +262,15 @@ function togglePanel() {
             </button>
           </template>
           <template v-else>
+            <button
+              class="quick-save"
+              title="保存当前工作流 (Ctrl S)"
+              aria-label="保存当前页签"
+              :disabled="activePage.saving"
+              @click="saveWorkflow()"
+            >
+              <Save />
+            </button>
             <i class="separator wide" />
             <button class="wide" title="撤销 (Ctrl Z)" :disabled="!canUndo" @click="undo()">
               <Undo2 />
@@ -227,6 +278,7 @@ function togglePanel() {
             <button class="wide" title="重做 (Ctrl Y)" :disabled="!canRedo" @click="undo(false)">
               <Redo2 />
             </button>
+            <WorkflowPages />
           </template>
           <div class="grow" />
           <select
@@ -282,14 +334,11 @@ function togglePanel() {
         <WindowControls v-if="isDesktop" />
       </header>
       <div class="editing-deck" :class="{ 'focus-run': expanded }" :inert="!!resourcePage">
-        <div v-if="mismatched" class="compat-message">
-          来源引擎 {{ doc.engine }} · 当前
-          {{ snapshot.capabilities.engine_version }}，未指定的参数将跟随当前引擎，请先核对预检结果。
-        </div>
-        <div class="workspace" :inert="expanded">
+        <div id="workflow-editor" class="workspace" :key="activePage.key" :inert="expanded">
           <TrainingPanel v-if="parameterMode" @close="showCanvas" />
           <template v-else>
             <Transition name="dismiss" :css="motion"><Library v-if="library" @place="place" /></Transition>
+            <PaneDivider v-if="library" pane="library" />
             <div v-if="library || inspector" class="shade" @click="closeSides"></div>
             <main>
               <Canvas ref="board" :resume="resumeView" />
@@ -303,24 +352,27 @@ function togglePanel() {
             <Transition name="dismiss" :css="motion">
               <Inspector v-if="inspector" @expand="openParameters" />
             </Transition>
+            <PaneDivider v-if="inspector" pane="inspector" />
           </template>
         </div>
         <RunPanel />
         <footer class="bar">
           <button
             class="panel-toggle"
+            :aria-label="queueLabel"
+            :title="queueLabel"
             :aria-expanded="panel"
             :class="{ running: activeCount, open: panel }"
             @click="togglePanel"
           >
             <ListVideo :size="16" />
-            {{ paused ? '队列暂停' : '任务队列' }}{{ activeCount ? ' · ' + activeCount : '' }}
+            <span class="queue-title">{{ queueLabel }}</span>
           </button>
           <button
             class="retry"
             v-if="pending && !busy"
             @click="enqueue(false, true)"
-            title="沿用原请求编号，避免重复提交"
+            :title="'重试「' + pending.flow.name + '」的原提交，参数沿用提交时快照'"
           >
             <RotateCw :size="14" />
             重试提交
@@ -332,7 +384,7 @@ function togglePanel() {
               {{ doc.nodes.length }} 个节点
             </span>
             <span class="edge-count">{{ doc.edges.length }} 条连接</span>
-            <span class="wide">
+            <span class="wide selection-count">
               <template v-if="selectionEdge">
                 已选连接，按
                 <KeyHint keys="Delete" />
@@ -343,10 +395,16 @@ function togglePanel() {
               </template>
             </span>
           </template>
-          <div class="grow" />
-          <span v-if="saved && !readonly" class="wide">
+          <StatusMessages v-if="!resourcePage" :key="activePage.key" :source="doc.engine" />
+          <span v-if="saved && !readonly" class="wide save-state">
             <Check :size="13" />
-            已保存到本机
+            {{
+              activePage.saving
+                ? '正在保存…'
+                : activePage.binding && !modified(activePage)
+                  ? '已保存到工作流库'
+                  : '草稿已缓存'
+            }}
           </span>
           <button
             class="connection"
@@ -361,7 +419,11 @@ function togglePanel() {
         </footer>
       </div>
       <ResourceLibrary v-if="opened && !readonly" :key="resourcePage ?? 'popup'" />
+      <footer v-if="resourcePage" class="bar resource-feedback">
+        <StatusMessages />
+      </footer>
     </div>
+    <SaveWorkflowDialogs />
     <SettingsDialog v-if="settings" :initial="settings" @close="settings = undefined" />
     <NativeImport v-if="importDialog" />
     <StartWorkflow v-if="startOpen && !readonly" />
@@ -371,11 +433,9 @@ function togglePanel() {
       @service="settings = 'service'"
     />
     <CheckDialog v-if="showCheck" :parameter-mode="parameterMode" />
+    <TuningDialog v-if="tuningNode" :node="tuningNode" @close="closeTuning" />
     <ComparisonDialog v-if="comparisonNode" />
     <ExitProgress v-if="serviceClosing" :busy="serviceClosing === 'busy'" />
     <CloseDialog v-else-if="closePrompt" :key="closePrompt.id" :prompt="closePrompt" />
-    <Transition name="feedback" :css="motion">
-      <div v-if="toast" class="toast" role="status" @click="toast = ''">{{ toast }}</div>
-    </Transition>
   </div>
 </template>

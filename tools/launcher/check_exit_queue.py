@@ -50,7 +50,7 @@ def check():
         hwnd = desk.window(old)
         assert desk.prove() == key
         send(wait(lambda: user.GetDlgItem(hwnd, 104)), 0xF5)
-        wait(lambda: any(user.IsWindowVisible(h) and text(h) == "退出应用和服务 · LP Training Suite"
+        wait(lambda: any(user.IsWindowVisible(h) and text(h) == "退出应用和服务 · LP-LatentPilot"
                          for h in desk.windows(old.pid)))
         # Replace the service *after* the warning is shown. The new service
         # has the exact same port, directory, job IDs and paused state.

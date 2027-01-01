@@ -95,7 +95,7 @@ async function loadTemplate(page, api) {
   const source = await api('/workflows/import', { native: content })
   await page.locator('.flowname').click()
   await page.locator('.file-menu').getByRole('button', { name: template, exact: true }).click()
-  await page.locator('.flowname').getByText(template, { exact: true }).waitFor()
+  await page.locator('.page-tab[aria-selected=true]').getByText(template, { exact: true }).waitFor()
   if (budget) {
     const picker = page.locator('.block.runtime .vram-select')
     await picker.selectOption(tier)
@@ -110,7 +110,8 @@ async function loadTemplate(page, api) {
     await page.locator('[id="in-runtime.low_vram"]').click()
   }
   const download = page.waitForEvent('download')
-  await page.keyboard.press('Control+s')
+  await page.locator('.flowname').click()
+  await page.locator('.export-workflow').click()
   const workflow = JSON.parse(await readFile(await (await download).path(), 'utf8'))
   await page.screenshot({ path: resolve(home, 'template.png') })
   const paths = {
@@ -177,7 +178,7 @@ async function loadTemplate(page, api) {
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(workflow)),
     })
-  await page.locator('.flowname').getByText(workflow.name, { exact: true }).waitFor()
+  await page.locator('.page-tab[aria-selected=true]').getByText(workflow.name, { exact: true }).waitFor()
 }
 
 // Optional exercise for manifests with a compact runtime and a bound subset.
@@ -195,7 +196,7 @@ async function useLibrary(page) {
       '填入模型路径',
       ['model.root', 'model.transformer', 'model.text_encoder', 'model.tokenizer', 'model.vae'],
     ],
-    ['subset', '从数据集库选用', '应用数据集设置', ['data.directory']],
+    ['subset', '从数据集库选用', '应用目录与标签', ['data.directory']],
   ]) {
     await pick(kind)
     await click(action)
@@ -256,7 +257,7 @@ async function useLibrary(page) {
   await page.locator('.file-menu').getByRole('button', { name: '工作流管理', exact: true }).click()
   await heading.waitFor()
   await shelf.getByRole('button', { name: '打开工作流', exact: true }).click()
-  await page.locator('.flowname').getByText(title, { exact: true }).waitFor()
+  await page.locator('.page-tab[aria-selected=true]').getByText(title, { exact: true }).waitFor()
   await pick('kernels')
   assert.equal(await page.locator('[id="in-runtime.kernel_mode"]').inputValue(), kernelMode)
   console.log('PASS model paths, data subset and kernel strategy restored from named workflow', model)

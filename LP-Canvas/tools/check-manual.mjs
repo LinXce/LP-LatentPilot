@@ -85,6 +85,21 @@ await withPage(async (page, server) => {
       const inspect = () => page.locator('.field[id^=field-]').evaluateAll(readFields)
       const lines = await inspect()
       if (lines.length) reference.set(kind, lines.slice())
+      if (kind === 'train') {
+        const mode = page.locator('.inspector .duration-mode')
+        assert.equal(
+          lines.some((l) => l.key === 'training.max_epochs'),
+          false,
+        )
+        await mode.getByRole('button', { name: '按轮次设置' }).click()
+        const other = await inspect()
+        assert.equal(
+          other.some((l) => l.key === 'training.max_steps'),
+          false,
+        )
+        lines.push(...other.filter((l) => l.key === 'training.max_epochs'))
+        await mode.getByRole('button', { name: '按步数设置' }).click()
+      }
       if (['dataset', 'buckets'].includes(kind)) {
         const mode = page.locator('.inspector .size-mode')
         assert.equal(
@@ -115,16 +130,21 @@ await withPage(async (page, server) => {
         .map((x) => x[0])
       assert.deepEqual(lines.map((l) => l.key).sort(), expected.sort(), kind)
       for (const { key, name, value, choices } of lines) {
-        assert.equal(name, label(key))
+        const duration = key === 'training.max_epochs' || key === 'training.max_steps'
+        assert.equal(name, duration ? '训练总量' : label(key))
         if (kind === 'layer_group' && ['lora.rank', 'lora.alpha', 'training.learning_rate'].includes(key)) {
           assert.equal(value, '', key)
           continue
         }
-        assert.equal(rows.get(key)?.name, name, key)
+        assert.equal(rows.get(key)?.name, label(key), key)
         const f = scoped.fields[key]
         assert.equal(
           value,
-          Array.isArray(f.default) ? f.default.join('\n') : String(f.default),
+          key === 'training.max_epochs'
+            ? '1'
+            : Array.isArray(f.default)
+              ? f.default.join('\n')
+              : String(f.default),
           kind + '/' + key,
         )
         assert.deepEqual(choices, f.choices.map(String), key)
@@ -153,7 +173,9 @@ await withPage(async (page, server) => {
       rows.map((row) => {
         // The budget row includes a batch-edit selector and the native GiB input.
         const preset = row.querySelector('.vram-select')
-        const input = row.querySelector(preset ? 'input' : 'input,select,button')
+        const input = row.querySelector(
+          preset || row.querySelector('.parameter-mode') ? 'input' : 'input,select,button',
+        )
         const kind = row.closest('[data-node]').dataset.node
         return {
           kind,

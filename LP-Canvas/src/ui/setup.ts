@@ -6,7 +6,8 @@ import { reviewBranch, fieldOwner } from '../flow/preparation'
 import { branchIndex } from '../flow/branches'
 import { preflight } from '../flow/preflight'
 
-export const startOpen = ref(false)
+export type WorkflowSource = 'templates' | 'local' | 'import'
+export const startOpen = ref<WorkflowSource>()
 export const prepareOpen = ref(false)
 export const targets = computed(() => doc.value.nodes.filter((n) => n.kind === 'train'))
 export const chosen = computed(() => targets.value.find((n) => n.id === doc.value.target))

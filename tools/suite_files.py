@@ -4,7 +4,7 @@ import hashlib
 import re
 from pathlib import Path, PureWindowsPath
 
-SUITE = "LP-Training-Suite"
+SUITE = "LP-LatentPilot"
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC = {
     ".": {"LP-Canvas", "LP-Trainer", "docs", "tools", "tests", ".github"},
@@ -31,6 +31,9 @@ LOCAL = {
     ".lp",
 }
 RUN_DATA = {
+    "user",
+    "workflows",
+    "drafts",
     "models",
     "datasets",
     "data",
@@ -66,7 +69,7 @@ TEXT = {
 }
 # Limit binary artwork to the named UI asset, never generated samples or datasets.
 CANVAS_ART = "LP-Canvas/public/inspector-idle.png"
-LAUNCHER = "LP-Training-Suite.exe"
+LAUNCHER = f"{SUITE}.exe"
 NATIVE_LAUNCHER = {
     "tools/launcher/" + source
     for source in ("windows.c", "desktop.hpp", "desktop.cpp", "close.cpp", "frame.cpp", "tray.cpp", "editor.cpp", "monitor.cpp", "summary.cpp", "localApi.hpp", "shutdown.cpp")
@@ -104,6 +107,7 @@ def ignored(name: str) -> bool:
         or s.startswith(".credential")
         or (s.startswith(".env") and name != ".env.example")
         or ".local." in s
+        or s.endswith(".lpflow.json")
         or s.endswith(
             (".log", ".tmp", ".bak", ".tsbuildinfo", ".pyc", ".pyo", ".pem", ".key", ".p12", ".pfx")
         )

@@ -21,6 +21,7 @@ const kinds: Record<string, string> = {
   memory_plan: '显存计划',
   low_vram: '显存优先',
   acceleration: '训练加速',
+  nvfp4_backward: 'NVFP4 反向',
   fp8_decode: 'FP8 解码',
   int8_kernels: 'INT8 算子',
   moss_ffn: 'MOSS 前馈层',
@@ -63,6 +64,7 @@ type MemoryEvent = EventRow & {
   vector_decode?: boolean
   vector_gradient?: boolean
   cached_gates?: number
+  retained_projections?: number
   split_down?: number
   convrot_projections?: number
   convrot_impl?: string
@@ -108,10 +110,13 @@ export function memorySummary(e: MemoryEvent) {
     items.push(e.pinned_bytes ? '权重换入缓冲 ' + mib(e.pinned_bytes) : '普通内存换入')
     return items.join(' · ')
   }
+  if (e.event === 'nvfp4_backward' && e.projections)
+    return 'NVFP4 反向 · 本机校验通过 · 可用冻结投影 ' + e.projections + ' 个'
   if (e.event === 'acceleration' && e.prefetched_blocks != null) {
     const items = ['训练加速', '权重预取 ' + e.prefetched_blocks + ' 层']
     if (e.staging) items.push('双缓冲暂存')
     if (e.fused_kernels) items.push('融合算子')
+    if (e.retained_projections) items.push('跳过注意力投影重算 ' + e.retained_projections + ' 层')
     if (e.retained_blocks) items.push('整层保留 ' + e.retained_blocks + ' 层')
     if (e.retained_attention_blocks) items.push('注意力保留 ' + e.retained_attention_blocks + ' 层')
     return items.join(' · ')

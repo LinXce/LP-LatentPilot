@@ -217,7 +217,7 @@ def located(branch, message, sources):
     return Problem(message, node=who, field=key)
 
 
-def compile_branch(roots, flow, target, scope="train"):
+def compile_branch(roots, flow, target, scope="train", *, tuning=False):
     branch = Branch(flow, target, scope)
     flat, sources = {}, {}
     for key in branch.order:
@@ -285,6 +285,10 @@ def compile_branch(roots, flow, target, scope="train"):
                 )
                 flat["model.root"] = str(source if source.is_dir() else source.parent)
     if scope == "train":
+        if tuning:
+            # A speed probe never reserves an output directory. An ordinary job
+            # must still bind its own output and pass the unmodified checks.
+            flat.setdefault("output.parent", str(roots.data / "output"))
         if "runtime.cache_dir" not in flat:
             flat["runtime.cache_dir"] = str(roots.default_cache("encoding"))
         require(

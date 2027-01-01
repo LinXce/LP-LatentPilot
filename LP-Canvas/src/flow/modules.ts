@@ -1,7 +1,8 @@
 import { enabled, operatorKeys } from './conditional.ts'
 import { branchIndex } from './branches.ts'
+import { epochs } from './duration.ts'
 import { link, newBlock, offline } from './graph.ts'
-import { height, width } from './visual.ts'
+import { freeColumnY, height } from './dimensions.ts'
 import { grouped, groupScope } from './valueLinks.ts'
 import type { Block, Params, Spec, Workflow } from './types.ts'
 
@@ -50,8 +51,10 @@ export function parts(w: Workflow, host: Block, specs: Specs = bundled) {
 export function inlineParams(w: Workflow, host: Block, specs: Specs = bundled) {
   const bound = parts(w, host, specs).filter((p) => p.source)
   const reused = providers(w, host)
-  if (!bound.length && !reused.size && !grouped(w, host)) return host.params
+  const legacyEpochs = host.kind === 'train' && host.params[epochs] === 0
+  if (!bound.length && !reused.size && !grouped(w, host) && !legacyEpochs) return host.params
   const result = { ...host.params }
+  if (legacyEpochs) delete result[epochs]
   if (grouped(w, host)) for (const key of groupScope) delete result[key]
   for (const key of providedKeys(reused)) delete result[key]
   for (const part of bound) for (const key of part.fields) delete result[key]
@@ -98,16 +101,6 @@ export function makePart(source: Block, kind: string, fields: string[], x: numbe
 }
 
 // Find a free spot on the input side without rearranging existing nodes.
-export function freeInputY(nodes: Block[], child: Block) {
-  const column = nodes.filter((n) => child.x < n.x + width(n) + 34 && child.x + width(child) + 34 > n.x)
-  let y = child.y
-  for (const n of column.sort((a, b) => a.y - b.y)) {
-    if (y + height(child) + 30 <= n.y) break
-    y = Math.max(y, n.y + height(n) + 30)
-  }
-  return y
-}
-
 export function expandParts(w: Workflow, host: Block, specs: Specs, only?: string) {
   const slots = parts(w, host, specs).filter((p) => !p.source && !p.invalid && (!only || p.kind === only))
   if (!slots.length) throw Error('没有可拆分的组件')
@@ -116,7 +109,7 @@ export function expandParts(w: Workflow, host: Block, specs: Specs, only?: strin
   let y = host.y - Math.max(0, slots.length - 1) * 112
   for (const { kind, fields } of slots) {
     const child = makePart(host, kind, fields, host.x - 306, y)
-    child.y = freeInputY(nodes, child)
+    child.y = freeColumnY(nodes, child)
     y = child.y + height(child) + 30
     nodes.push(child)
     const shared = providers(w, host)

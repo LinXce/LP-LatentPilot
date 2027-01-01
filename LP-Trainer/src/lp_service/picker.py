@@ -13,7 +13,9 @@ def main():
     window.withdraw()
     try:
         window.attributes("-topmost", True)
-        print(askdirectory(parent=window, title=f"LP Canvas · 授权{LABELS[sys.argv[1]]}目录", mustexist=True))
+        role = sys.argv[1]
+        action = "选择工作流存储目录" if role == "workflows" else f"授权{LABELS[role]}目录"
+        print(askdirectory(parent=window, title=f"LP Canvas · {action}", mustexist=True))
     finally:
         window.destroy()
 

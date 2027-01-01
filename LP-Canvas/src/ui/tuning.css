@@ -1,0 +1,218 @@
+.speed-dialog {
+  width: min(710px, 94vw);
+}
+.speed-dialog :deep(footer) {
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.speed-target,
+.speed-progress,
+.sample-rate,
+.speed-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 13px;
+}
+.speed-target {
+  color: var(--a);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+}
+.speed-target strong {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.speed-target span {
+  color: var(--muted);
+}
+.speed-option {
+  padding: 10px 12px;
+  background: var(--raised);
+  cursor: pointer;
+  font-weight: 600;
+}
+.speed-option input {
+  accent-color: var(--a);
+  margin: 0;
+}
+.speed-dialog .speed-warning,
+.speed-row .over {
+  color: var(--warn);
+}
+.speed-progress {
+  padding: 8px 0;
+  justify-content: space-between;
+  color: var(--a);
+}
+.speed-progress p {
+  margin: 0;
+  font-size: 12px;
+}
+.meter,
+.track {
+  display: block;
+  position: relative;
+  height: 6px;
+  background: var(--line);
+  overflow: hidden;
+}
+.meter {
+  flex-basis: 100%;
+  margin-block: 5px;
+}
+.meter i,
+.track i {
+  display: block;
+  height: 100%;
+  background: var(--a);
+  transform-origin: left;
+}
+.meter.pending i {
+  width: 32%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .meter i {
+    transition: transform 0.45s ease;
+  }
+  .meter.pending i {
+    animation: check-moving 1.6s infinite ease-in-out alternate;
+  }
+}
+@keyframes check-moving {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(212%);
+  }
+}
+.speed-heading,
+.speed-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(12px, 1.35fr) 92px 100px;
+  gap: 10px;
+  align-items: center;
+  text-align: right;
+  width: 100%;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.speed-heading {
+  background: var(--raised);
+  font-size: 12px;
+  color: var(--muted);
+}
+.speed-heading strong {
+  text-align: left;
+  grid-column: 1/3;
+}
+.cpu .speed-heading,
+.cpu .speed-row {
+  grid-template-columns: minmax(150px, 1fr) minmax(12px, 1.8fr) 92px;
+}
+.speed-row {
+  min-height: 48px;
+  border-bottom-color: var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.speed-row:disabled {
+  opacity: 0.82;
+}
+.speed-row[aria-pressed='true'] {
+  border-color: var(--a);
+  background: var(--raised);
+  color: var(--a);
+}
+.speed-row small {
+  font-size: 11px;
+  display: block;
+}
+.speed-row .which {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  flex-wrap: wrap;
+}
+.speed-row .which small {
+  display: flex;
+  align-items: center;
+  color: var(--a);
+  font-weight: 650;
+}
+.trial-error {
+  color: var(--error);
+  grid-column: 2/-1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.trial-error.inactive {
+  color: var(--muted);
+}
+.speed-summary {
+  border-left: 3px solid var(--a);
+  background: var(--tint-bg);
+  margin: 14px 0 8px;
+  padding: 10px 12px;
+}
+.speed-summary p {
+  margin: 5px 0 0;
+}
+.speed-summary .speed-comparison {
+  color: var(--a);
+  font-weight: 600;
+  font-size: 13px;
+}
+.speed-diff {
+  display: flex;
+  align-items: center;
+  gap: 5px 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  padding-top: 7px;
+}
+.speed-diff s {
+  margin-left: auto;
+  color: var(--muted);
+}
+.speed-diff strong {
+  color: var(--a);
+}
+.speed-dialog .speed-notes {
+  font-size: 12px;
+  margin-bottom: 0;
+}
+@media (max-width: 620px) {
+  .speed-dialog .speed-row,
+  .speed-dialog .speed-heading {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px;
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+  .speed-dialog.cpu .speed-row,
+  .speed-dialog.cpu .speed-heading {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .speed-row .track {
+    display: none;
+  }
+  .speed-heading strong {
+    grid-column: auto;
+  }
+  .speed-row .which {
+    white-space: normal;
+  }
+  .speed-dialog :deep(footer) {
+    padding: 9px;
+    gap: 4px;
+  }
+  .speed-dialog :deep(footer button) {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+}

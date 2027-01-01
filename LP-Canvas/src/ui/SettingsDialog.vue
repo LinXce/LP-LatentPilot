@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import KeyHint from './KeyHint.vue'
-import { ref } from 'vue'
-import { HardDrive, Keyboard, Palette } from '@lucide/vue'
+import { defineAsyncComponent, ref } from 'vue'
+import { Database, HardDrive, Keyboard, Palette } from '@lucide/vue'
 import { online, snapshot } from '../client'
 import AppearanceSettings from './AppearanceSettings.vue'
 import ServiceSettings from './ServiceSettings.vue'
@@ -9,9 +9,11 @@ import MenuTabs from './MenuTabs.vue'
 import Modal from './Modal.vue'
 
 const version = __CANVAS_VERSION__
+const StorageSettings = defineAsyncComponent(() => import('./StorageSettings.vue'))
 const pages = [
   { id: 'appearance', label: '外观', icon: Palette },
   { id: 'service', label: '资源与服务', icon: HardDrive },
+  { id: 'storage', label: '存储空间', icon: Database },
   { id: 'shortcuts', label: '快捷键', icon: Keyboard },
 ] as const
 const props = defineProps<{ initial: 'appearance' | 'service' }>()
@@ -19,7 +21,11 @@ const emit = defineEmits<{ close: [] }>()
 const page = ref<(typeof pages)[number]['id']>(props.initial)
 const confirming = ref(false)
 const shortcuts = [
-  ['另存工作流', 'Ctrl + S'],
+  ['打开本地工作流', 'Ctrl + O'],
+  ['保存工作流', 'Ctrl + S'],
+  ['另存为工作流', 'Ctrl + Shift + S'],
+  ['重命名选中的页签', 'F2'],
+  ['打开工作流页签菜单', 'Shift + F10'],
   ['打开设置', 'Ctrl + ,'],
   ['适应视图', 'F'],
   ['添加节点', '空格'],
@@ -41,12 +47,14 @@ const shortcuts = [
     <div
       :key="page"
       class="settings-panel"
+      :class="{ 'storage-page': page === 'storage' }"
       :tabindex="page === 'shortcuts' ? 0 : undefined"
       id="settings-panel"
       :role="confirming ? undefined : 'tabpanel'"
       :aria-labelledby="confirming ? undefined : 'settings-' + page"
     >
       <AppearanceSettings v-if="page === 'appearance'" />
+      <StorageSettings v-else-if="page === 'storage'" />
       <ServiceSettings
         v-else-if="page === 'service'"
         @close="emit('close')"
@@ -66,7 +74,7 @@ const shortcuts = [
     </div>
     <template v-if="!confirming" #footer>
       <div class="versions">
-        <span>LP Canvas {{ version }}</span>
+        <span>LP-Canvas {{ version }}</span>
         <span v-if="online">LP-Trainer {{ snapshot.capabilities.engine_version }}</span>
       </div>
       <button class="outline" @click="emit('close')">关闭</button>
@@ -95,6 +103,21 @@ const shortcuts = [
 }
 .settings-panel[role='tabpanel'] {
   height: 352px;
+}
+.settings-panel.storage-page {
+  height: auto;
+  min-height: min(352px, 46dvh);
+  max-height: 62dvh;
+}
+@media (max-width: 520px) {
+  .menu-tabs :deep(button svg) {
+    display: none;
+  }
+  .menu-tabs :deep(button) {
+    padding-inline: 3px;
+    font-size: 12px;
+    flex: 1;
+  }
 }
 .versions {
   display: flex;

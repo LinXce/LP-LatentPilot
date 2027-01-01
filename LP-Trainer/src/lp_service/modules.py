@@ -13,12 +13,16 @@ class Module:
 
 KERNEL_PARTS = {
     "lora_kernel": Module("kernels", "LoRA 前向与反向", "LoRA", ("runtime.lora_forward", "runtime.lora_backward")),
-    "int8_kernel": Module("kernels", "INT8 矩阵融合", "INT8", ("runtime.int8_gemm",)),
+    "int8_kernel": Module("kernels", "INT8 矩阵融合", "INT8", ("runtime.int8_gemm", "runtime.nvfp4_backward")),
     "ffn_kernel": Module("kernels", "前馈分块与缓存", "前馈", ("runtime.ffn_chunk_rows", "runtime.ffn_gate_cache")),
     "attention_kernel": Module("kernels", "注意力后端", "注意力", ("runtime.attention_backend",)),
 }
 KERNEL_FIELDS = ("runtime.kernel_mode", "runtime.kernel_profile",
                  *(key for part in KERNEL_PARTS.values() for key in part.fields))
+
+
+DTYPE_FIELDS = ("training.precision", "training.adapter_precision", "runtime.base_storage")
+WARMUP_FIELDS = ("training.warmup_steps", "training.warmup_ratio", "training.warmup_start_ratio")
 
 
 MODULES = {
@@ -52,14 +56,20 @@ MODULES = {
         "runtime.text_encoder_batch_size", "runtime.prefetch_batches",
     )),
     "precision": Module("runtime", "计算与精度", "计算", (
-        "runtime.device", "runtime.compute_mode", *KERNEL_FIELDS, "training.precision", "runtime.base_storage",
+        "runtime.device", "runtime.compute_mode", *KERNEL_FIELDS, *DTYPE_FIELDS,
     )),
+    "dtypes": Module("precision", "训练精度", "精度", DTYPE_FIELDS),
     "kernels": Module("precision", "融合算子", "算子", KERNEL_FIELDS),
     **KERNEL_PARTS,
     "transfer": Module("runtime", "权重搬运", "搬运", ("runtime.weight_prefetch",)),
     "muon_kernel": Module("optimizer", "Muon 更新", "Muon", ("training.muon_batch", "training.muon_update")),
     "schedule": Module("optimizer", "学习率调度", "调度", (
-        "training.schedule", "training.warmup_steps", "training.warmup_ratio", "training.min_lr_ratio",
+        "training.schedule", *WARMUP_FIELDS, "training.min_lr_ratio", "training.hold_steps",
+        "training.lr_cycles", "training.lr_power",
+    )),
+    "warmup": Module("schedule", "学习率预热", "预热", WARMUP_FIELDS),
+    "update_limits": Module("optimizer", "权重衰减与梯度裁剪", "更新约束", (
+        "training.weight_decay", "training.max_grad_norm",
     )),
     "noise": Module("train", "时间步采样", "时间步", (
         "training.timestep", "training.sigma_mu", "training.sigma_std", "training.sigma_cutoff",

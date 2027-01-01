@@ -8,7 +8,7 @@ import { changeModel } from '../src/flow/modelSwitch.ts'
 import type { Workflow } from '../src/flow/types.ts'
 
 const specs = offline.capabilities.nodes
-const set = (w: Workflow, key: string) => capture(w, node(w, key)!, 'dataset')
+const set = (w: Workflow, key: string) => effective(w, node(w, key)!)
 const model = (w: Workflow, key = 'model') => capture(w, node(w, key)!, 'model')
 const paths = {
   [modelKey]: 'anima',
@@ -74,7 +74,7 @@ test('only the selected recipient of a shared model part changes', () => {
   for (const key of modelPaths) assert.equal(model(applied)[key], paths[key as keyof typeof paths])
 })
 
-test('directory replacement preserves user caption, repeat and augmentation values, a full preset updates their owners', () => {
+test('dataset resources capture and replace only files and captions, preserving split training settings', () => {
   const w = example()
   const host = node(w, 'subset')!
   host.params = {
@@ -83,15 +83,73 @@ test('directory replacement preserves user caption, repeat and augmentation valu
     'data.caption_format': 'fixed',
     'data.fixed_caption': 'old',
     'data.weight': 0.5,
+    'data.flip': false,
+    'data.alpha_mask': true,
+    'data.validation_only': true,
   }
   const expanded = { ...w, ...expandParts(w, host, specs) }
   const only = { ...expanded, ...applyPreset(expanded, 'dataset', data, host.id, true) }
   assert.deepEqual(set(only, 'subset'), { ...host.params, 'data.directory': '@data_new' })
   const all = { ...expanded, ...applyPreset(expanded, 'dataset', data, host.id) }
-  assert.deepEqual(set(all, 'subset'), data)
+  assert.deepEqual(set(all, 'subset'), {
+    ...data,
+    'data.repeats': 2,
+    'data.weight': 0.5,
+    'data.flip': false,
+    'data.alpha_mask': true,
+    'data.validation_only': true,
+  })
+  assert.deepEqual(capture(all, node(all, 'subset')!, 'dataset'), {
+    'data.directory': '@data_new',
+    'data.caption_format': 'text',
+  })
   assert.equal(before(all, host.id, 'caption')!.params['data.fixed_caption'], undefined)
-  assert.equal(before(all, host.id, 'augment')!.params['data.flip'], true)
+  assert.equal(before(all, host.id, 'augment')!.params['data.flip'], false)
   assert.deepEqual(set(expanded, 'subset'), host.params)
+})
+
+test('legacy defaults only initialize a fresh template slot, never a configured dataset or linked value', () => {
+  const w = example()
+  const legacy = { ...data, 'data.validation_only': true }
+  const initialized = { ...w, ...applyPreset(w, 'dataset', legacy, 'subset') }
+  assert.deepEqual(set(initialized, 'subset'), legacy)
+  const only = { ...w, ...applyPreset(w, 'dataset', legacy, 'subset', true) }
+  assert.deepEqual(set(only, 'subset'), { 'data.directory': '@data_new' })
+  const linked = newBlock('value', 0, 300, { 'data.repeats': 7 }, 'repeats')
+  const connected = {
+    ...w,
+    nodes: [...w.nodes, linked],
+    edges: [...w.edges, link(linked.id, 'subset', 'value')],
+  }
+  const applied = { ...connected, ...applyPreset(connected, 'dataset', legacy, 'subset') }
+  assert.deepEqual(set(applied, 'subset'), {
+    'data.directory': '@data_new',
+    'data.caption_format': 'text',
+    'data.repeats': 7,
+  })
+  assert.equal(node(applied, 'repeats'), linked)
+  const resource = { 'data.directory': '@data_third', 'data.recursive': true }
+  const replaced = { ...initialized, ...applyPreset(initialized, 'dataset', resource, 'subset') }
+  assert.deepEqual(set(replaced, 'subset'), {
+    ...resource,
+    'data.repeats': 5,
+    'data.flip': true,
+    'data.validation_only': true,
+  })
+  assert.deepEqual(capture(replaced, node(replaced, 'subset')!, 'dataset'), resource)
+})
+
+test('layout captions cannot silently disable horizontal flipping in the workflow', () => {
+  const w = example()
+  const host = node(w, 'subset')!
+  host.params = { 'data.flip': true }
+  const expanded = { ...w, ...expandParts(w, host, specs) }
+  const original = structuredClone(expanded)
+  const layout = { 'data.directory': '@data_other', 'data.caption_format': 'layout_json' }
+  assert.throws(() => applyPreset(expanded, 'dataset', layout, host.id), /水平翻转/)
+  assert.deepEqual(expanded, original)
+  const only = { ...expanded, ...applyPreset(expanded, 'dataset', layout, host.id, true) }
+  assert.deepEqual(set(only, 'subset'), { 'data.flip': true, 'data.directory': '@data_other' })
 })
 
 test('a shared caption node with its own value provider stays independent for both subsets', () => {

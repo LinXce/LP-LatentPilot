@@ -141,13 +141,21 @@ class FFNCheckpoints(unittest.TestCase):
             self.assertTrue(torch.equal(split, ref))
             for actual, target in zip(torch.autograd.grad(split, targets, dy), expected, strict=True):
                 torch.testing.assert_close(actual, target, atol=0, rtol=0)
-            for cache in (True, False):
+            self.assertTrue(moss_ffn.can_retain_projections(block))
+            with patch.object(block.proj["q"], "int8_up", None):
+                self.assertFalse(moss_ffn.can_retain_projections(block))
+            for cache, retain in ((True, False), (False, False), (True, True)):
+                block.retain_projections = retain
                 with patch.object(cuda_ops, "int8_operands", wraps=cuda_ops.int8_operands) as calls:
                     out = block(*args, cache_gate=cache)
                     gradients = torch.autograd.grad(out, targets, dy)
                 forwards = [c.args[1] for c in calls.call_args_list if not c.args[2]]
                 self.assertEqual(forwards.count(up.base), 1 if cache else 2)
                 self.assertEqual(forwards.count(down.base), 1)
+                if retain:
+                    for key in "qkvo":
+                        self.assertEqual(forwards.count(block.proj[key].base), 1)
+                block.retain_projections = False
                 self.assertTrue(torch.equal(out, ref))
                 for actual, target in zip(gradients, expected, strict=True):
                     torch.testing.assert_close(actual, target, atol=0, rtol=0)

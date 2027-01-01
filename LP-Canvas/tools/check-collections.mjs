@@ -160,27 +160,64 @@ await withPage(async (page, server) => {
   await click('数据集管理')
   await click('新建数据集')
   await click('分组与备注', form)
+  await click('添加数据集', form)
+  assert.ok(await input('包含子目录').isChecked())
+  await click('移除数据集', form)
+  await click('确认移除')
   await fill('数据集名称', '白天场景')
   await path('data.directory', folders[0])
-  await form.getByText('读取与训练选项').click()
-  await fill('重复次数', '3')
+  assert.equal(await input('重复次数').count(), 0)
   await form.getByLabel('文本标签格式').selectOption('fixed')
   await fill('固定提示词', 'clear daylight')
   await click('复制数据集')
   await fill('数据集名称', '黄昏验证')
   await path('data.directory', folders[1])
-  await form.getByText('读取与训练选项').click()
-  await fill('重复次数', '1')
   await form.getByLabel('文本标签格式').selectOption('text')
-  await input('仅用于验证').check()
+  assert.equal(await input('仅用于验证').count(), 0)
   await fill('备注', '两套取景，验证图不参与更新')
   await click('检查图片与文本标签', form)
   await form.getByText(/张图片/).waitFor()
   await capture('data-edit')
   await save('建筑场景')
+  const fresh = await first('dataset')
+  assert.equal(fresh.info.validation_count, 0)
+  assert.equal(fresh.collection.entries[1].params['data.fixed_caption'], undefined)
+  assert.ok(!JSON.stringify(fresh.collection).includes('data.repeats'))
+  // Simulate a saved entry from a previous Canvas version. Editing its
+  // resource metadata must not mix held-out validation images into training.
+  await close()
+  fresh.collection.entries[0].params['data.repeats'] = 3
+  fresh.collection.entries[1].params['data.validation_only'] = true
+  delete fresh.collection.entries[1].params['data.recursive']
+  await api('/library/save', {
+    id: fresh.id,
+    revision: fresh.revision,
+    kind: fresh.kind,
+    name: fresh.name,
+    collection: fresh.collection,
+  })
+  await click('数据集管理')
+  await click('选择数据集 黄昏验证')
+  await detail.getByText(/旧预设保留了「仅用于验证」/).waitFor()
+  await sheet.getByLabel('目标节点').selectOption(chosen.nodes.find((n) => n.kind === 'subset').id)
+  await detail.getByText(/这些图片将参与训练/).waitFor()
+  await sheet.getByLabel('目标节点').selectOption('dataset')
+  assert.equal(await detail.getByText(/这些图片将参与训练/).count(), 0)
+  await click('编辑', detail)
+  assert.equal(await input('仅用于验证').count(), 0)
+  assert.equal(await input('包含子目录').isChecked(), false)
+  await save('建筑场景（旧预设）')
   const data = await first('dataset')
   assert.equal(data.info.validation_count, 1)
-  assert.equal(data.collection.entries[1].params['data.fixed_caption'], undefined)
+  assert.deepEqual(data.collection.entries, fresh.collection.entries)
+  await click('复制', detail)
+  await save('目录和标签副本')
+  const duplicate = await first('dataset')
+  assert.equal(duplicate.collection.entries[0].params['data.repeats'], undefined)
+  assert.equal(duplicate.collection.entries[0].params['data.fixed_caption'], 'clear daylight')
+  assert.equal(duplicate.collection.entries[1].params['data.validation_only'], undefined)
+  await sheet.locator('.shelf-list button').filter({ hasText: data.name }).click()
+  await detail.getByRole('heading', { name: data.name, exact: true }).waitFor()
   await sheet.getByLabel('目标节点').selectOption('dataset')
   await click('选择数据集 黄昏验证')
   // Hold one inspection open, then cancel. A stale response cannot start
@@ -196,7 +233,8 @@ await withPage(async (page, server) => {
   })
   const started = page.waitForRequest(inspect)
   await click('检查全部数据集')
-  await started
+  const inspected = (await started).postDataJSON()
+  assert.equal(inspected.payload['data.repeats'], undefined)
   await click('停止检查')
   release()
   await page.unroute(inspect)
@@ -214,7 +252,8 @@ await withPage(async (page, server) => {
   await page.unroute(inspect)
   await click('检查全部数据集')
   await totals.getByText(/全部通过/).waitFor()
-  assert.match(await totals.innerText(), /训练 3 个样本.*验证 1 张/)
+  assert.match(await totals.innerText(), /2 张图片/)
+  assert.doesNotMatch(await totals.innerText(), /重复|样本/)
   await detail.getByText(/文本标签已配对/).waitFor()
   for (const w of [320, 360, 640, 740, 900, 1200, 1440]) {
     await viewport(w)
@@ -245,6 +284,12 @@ await withPage(async (page, server) => {
   await click('保存所连数据集')
   assert.equal(await form.locator('.group-list button').count(), 3)
   await save('完整数据集')
+  const captured = await first('dataset')
+  assert.ok(
+    captured.collection.entries.every(
+      ({ params }) => !('data.repeats' in params) && !('data.validation_only' in params),
+    ),
+  )
   await sheet.getByLabel('目标节点').selectOption('')
   await click('新建整组数据集')
   const entire = await draft()

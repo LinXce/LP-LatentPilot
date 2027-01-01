@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from itertools import pairwise
 from pathlib import Path
 from unittest.mock import patch
 
@@ -51,6 +52,56 @@ class AgentTests(unittest.TestCase):
     def save(self, args):
         token = self.invoke("plan", args)["digest"]
         return self.invoke("apply", args, token)["saved"]
+
+    def test_duration_changes_keep_one_goal_and_round_trip_old_draft(self):
+        steps, epochs = "training.max_steps", "training.max_epochs"
+
+        def edit(row, params):
+            saved = self.save({"kind": "workflow", **ref(row), "nodes": {"train": {"params": params}}})
+            nodes = self.library.read(saved["id"])["payload"]["nodes"]
+            return saved, next(n for n in nodes if n["kind"] == "train")
+
+        row = self.save({"kind": "workflow", "name": "目标", "nodes": {"train": {"params": {steps: 73}}}})
+        first, node = edit(row, {epochs: 50})
+        self.assertEqual(node["params"][epochs], 50)
+        self.assertNotIn(steps, node["params"])
+        self.assertEqual(node["inactive"][steps], 73)
+        second, node = edit(first, {epochs: 0})
+        self.assertEqual(node["params"][steps], 73)
+        self.assertNotIn(epochs, node["params"])
+        with self.assertRaisesRegex(ValueError, "只能选择"):
+            edit(second, {steps: 35, epochs: 18})
+        third, _ = edit(second, {epochs: 9})
+        _, node = edit(third, {steps: 14})
+        self.assertEqual(node["params"][steps], 14)
+        self.assertNotIn(epochs, node["params"])
+        self.assertEqual(node["inactive"][epochs], 9)
+
+    def test_shared_duration_masks_the_hosts_saved_value_until_disconnected(self):
+        steps, epochs = "training.max_steps", "training.max_epochs"
+        row = self.save({"kind": "workflow", "name": "共享训练总量",
+                         "nodes": {"train": {"params": {steps: 73}}}})
+        link = {"source": "duration", "target": "train", "port": "value"}
+        row = self.save({
+            "kind": "workflow", **ref(row),
+            "nodes": {"duration": {"kind": "value", "x": 0, "y": 500, "params": {steps: 24}}},
+            "connect": [link],
+        })
+        row = self.save({"kind": "workflow", **ref(row), "nodes": {"train": {"params": {epochs: 5}}}})
+        self.assertEqual(self.invoke("check", ref(row))["scope"], "graph")
+        nodes = {n["id"]: n for n in self.library.read(row["id"])["payload"]["nodes"]}
+        self.assertEqual(nodes["duration"]["params"], {epochs: 5})
+        self.assertEqual(nodes["duration"]["inactive"][steps], 24)
+        self.assertEqual(nodes["train"]["params"], {steps: 73})
+        with self.assertRaisesRegex(Problem, "只能连接一个"):
+            self.invoke("plan", {
+                "kind": "workflow", **ref(row),
+                "nodes": {"second": {"kind": "value", "x": 0, "y": 700, "params": {steps: 17}}},
+                "connect": [{**link, "source": "second"}],
+            })
+        row = self.save({"kind": "workflow", **ref(row), "disconnect": [link]})
+        nodes = {n["id"]: n for n in self.library.read(row["id"])["payload"]["nodes"]}
+        self.assertEqual(nodes["train"]["params"], {steps: 73})
 
     def test_preview_cannot_write_grant_directories_or_change_access_time(self):
         resources = (self.home / "resources.json").read_bytes()
@@ -278,6 +329,33 @@ class AgentTests(unittest.TestCase):
         )
         self.assertEqual(updated["revision"], 4)
 
+    def test_expanded_canvas_runtime_keeps_compact_values_only_as_drafts(self):
+        from lp_service.agent.workflow import validate_flow
+
+        mode, memory = "runtime.compute_mode", "runtime.ram_cache_mib"
+        row = self.save({
+            "kind": "workflow", "name": "保留节点本地值",
+            "nodes": {"runtime": {"kind": "runtime", "x": 0, "y": 500,
+                                  "params": {mode: "deterministic", memory: 256}}},
+            "connect": [{"source": "runtime", "target": "train", "port": "runtime"}],
+        })
+        row = self.save({
+            "kind": "workflow", **ref(row),
+            "nodes": {"precision": {"kind": "precision", "x": -300, "y": 500,
+                                    "params": {mode: "fast_int8"}},
+                      "cache": {"kind": "cache", "x": -300, "y": 700}},
+            "connect": [{"source": k, "target": "runtime", "port": k} for k in ("precision", "cache")],
+        })
+        flow = self.library.read(row["id"])["payload"]
+        _, submitted = validate_flow(self.roots, flow)
+        active = {n["id"]: n["params"] for n in submitted["nodes"]}
+        self.assertEqual(active["runtime"], {})
+        self.assertEqual(active["precision"][mode], "fast_int8")
+        self.assertEqual(active["cache"], {})
+        self.assertEqual(next(n for n in flow["nodes"] if n["id"] == "runtime")["params"],
+                         {mode: "deterministic", memory: 256})
+        self.assertEqual(self.invoke("check", ref(row))["scope"], "graph")
+
     def test_nested_operator_edits_and_shared_policy_are_explicit(self):
         # A runtime can delegate the same values through three typed inputs.
         path = ("train", "runtime", "precision", "kernels", "int8_kernel")
@@ -285,7 +363,7 @@ class AgentTests(unittest.TestCase):
         row = self.save({
             "kind": "workflow", "name": "独立算子",
             "nodes": {key: {"kind": key, "x": -300 * i, "y": 650} for i, key in enumerate(path[1:])},
-            "connect": [{"source": b, "target": a, "port": b} for a, b in zip(path, path[1:])],
+            "connect": [{"source": b, "target": a, "port": b} for a, b in pairwise(path)],
         })
         row = self.save({
             "kind": "workflow", **ref(row),

@@ -1,10 +1,24 @@
 import { computed, ref, shallowRef, onScopeDispose, type Ref } from 'vue'
 import { api, notify, snapshot, updateRoots } from '../client'
-import { doc, draft, edit, download, focus, replace, select, readonly } from '../flow/editor'
-import { exchange } from '../flow/documents'
+import {
+  activePage,
+  doc,
+  pageDraft,
+  edit,
+  download,
+  focus,
+  openPage,
+  select,
+  readonly,
+  markSaved,
+  libraryRenamed,
+  libraryRemoved,
+} from '../flow/editor'
+import { workflowForm } from './workflowSave'
+import { exchange, readWorkflowFile } from '../flow/documents'
 import { readWorkflow, modelKey, id } from '../flow/graph'
 import { selectedItem } from './collections'
-import { appendSubsets, emptySlot } from './subsets'
+import { appendSubsets, datasetResource, emptySlot, newDataset } from './subsets'
 import { captureSubsets, capture, applyPreset } from './bindings'
 import {
   supportsSets,
@@ -14,6 +28,7 @@ import {
   visit,
   message,
   type Item,
+  type Summary,
   type Draft,
   type Kind,
 } from './state'
@@ -30,16 +45,11 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
     alive = false
   })
   const engine = () => snapshot.value.capabilities.engine_version
-  function snapshotDraft() {
-    const w = draft()
-    return { ...w, canvas: __CANVAS_VERSION__, engine: w.engine || engine() }
-  }
   function create(fromNode = false) {
     try {
       error.value = ''
       if (kind.value === 'workflow') {
-        const payload = snapshotDraft()
-        form.value = { kind: 'workflow', name: payload.name, payload }
+        form.value = workflowForm(activePage.value, !!activePage.value.binding)
       } else {
         const n = host.value
         if (fromNode && n?.kind === 'dataset' && kind.value === 'dataset') {
@@ -58,7 +68,7 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
             ? capture(doc.value, n, kind.value)
             : kind.value === 'model'
               ? { [modelKey]: n?.params[modelKey] ?? 'moss_image_base' }
-              : {}
+              : newDataset()
         const path = payload['data.directory'] ?? payload['model.transformer'] ?? payload['model.root']
         const suggestion = path ? resolved(String(path)).split(/[/\\]/).at(-1) : display(payload[modelKey])
         form.value = { kind: kind.value, name: fromNode ? n?.label || suggestion || '' : '', payload }
@@ -68,26 +78,37 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
     }
   }
   function revise(row: Item, action: 'copy' | 'edit' | 'update' = 'edit', active?: number) {
-    const payload = action === 'update' ? snapshotDraft() : row.payload
-    form.value =
-      action === 'copy'
-        ? {
-            kind: row.kind,
-            collection: row.collection,
-            active,
-            name: row.name.slice(0, 114) + ' 副本',
-            payload: row.kind === 'workflow' ? { ...payload, id: id() } : payload,
-          }
-        : {
-            kind: row.kind,
-            collection: row.collection,
-            active,
-            name: row.name,
-            payload,
-            id: row.id,
-            revision: row.revision,
-            updating: action === 'update',
-          }
+    let { payload, collection } = row
+    if (action === 'copy') {
+      if (row.kind === 'workflow') payload = { ...payload, id: id() }
+      if (row.kind === 'dataset') {
+        payload = datasetResource(payload as Params)
+        if (collection) {
+          const entries = collection.entries.map((e) => ({ ...e, params: datasetResource(e.params) }))
+          collection = { ...collection, entries }
+        }
+      }
+      form.value = { kind: row.kind, name: row.name.slice(0, 114) + ' 副本', payload, collection, active }
+      return
+    }
+    const page = activePage.value
+    const current = action === 'update' ? pageDraft(page) : undefined
+    form.value = {
+      kind: row.kind,
+      collection,
+      active,
+      name: row.name,
+      payload: current ?? payload,
+      onStored:
+        current && page.binding?.id === row.id
+          ? (saved) => markSaved(page, current, saved, { ...current, name: saved.name })
+          : row.kind === 'workflow' && action === 'edit'
+            ? (saved) => libraryRenamed(row, saved)
+            : undefined,
+      id: row.id,
+      revision: row.revision,
+      updating: action === 'update',
+    }
   }
   async function importFile(event: Event) {
     const input = event.target as HTMLInputElement
@@ -95,8 +116,7 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
     if (!file) return
     pending.value = true
     try {
-      if (file.size > 2 ** 21) throw Error('工作流超过 2 MiB')
-      const payload = readWorkflow(await file.text())
+      const payload = await readWorkflowFile(file)
       form.value = { name: payload.name, kind: 'workflow', payload }
     } catch (e) {
       error.value = message(e)
@@ -114,7 +134,7 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
     }
   }
   const workflow = computed(() => kind.value === 'workflow')
-  async function apply(row: Item, onlyDirectory: boolean, index = 0, batch = false) {
+  async function apply(row: Summary, onlyDirectory: boolean, index = 0, batch = false) {
     if (pending.value || !available.value || readonly.value) return
     pending.value = true
     error.value = ''
@@ -137,7 +157,7 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
       if (before !== doc.value) throw Error('当前画布已经更改，请重新选择')
       if (latest.kind === 'workflow') {
         const w = readWorkflow(JSON.stringify(latest.payload))
-        replace(w)
+        notify(openPage(w, latest))
       } else {
         if (batch && (latest.kind !== 'dataset' || !latest.collection))
           throw Error('该数据集不支持批量添加')
@@ -157,9 +177,8 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
         : latest.collection && latest.collection.entries.length > 1
           ? ' · ' + latest.collection.entries[index].name
           : ''
-      notify(
-        (latest.kind === 'workflow' ? '已打开「' : '已应用「') + row.name + detail + '」，可按 Ctrl Z 撤销',
-      )
+      if (latest.kind !== 'workflow') notify('已应用「' + row.name + detail + '」，可按 Ctrl Z 撤销')
+      return true
     } catch (e) {
       error.value = message(e)
     } finally {
@@ -172,6 +191,7 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
     pending.value = true
     try {
       await api('/library/remove', { id, revision })
+      if (removing.value?.kind === 'workflow') libraryRemoved(id)
       return true
     } catch (e) {
       error.value = message(e)

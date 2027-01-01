@@ -1,5 +1,6 @@
 import type { Block, Field, Spec, Workflow } from './types.ts'
 import { mpKey, resolutionKey, validMP } from './size.ts'
+import { durationConflict, epochs, steps } from './duration.ts'
 import { providers, providedKeys, shareable, grouped, groupScope } from './valueLinks.ts'
 import { modelProfile } from './layers.ts'
 import { layerPlan } from './layerPlan.ts'
@@ -10,7 +11,19 @@ export type Hint = { message: string; field?: string; port?: string }
 export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Record<string, Field>) {
   const items: Hint[] = []
   if (!spec || spec.version !== n.version) return [{ message: '未知节点或版本，保留原始内容' }] as Hint[]
-  const attached = branchIndex(w).incoming.get(n.id) ?? []
+  const index = branchIndex(w)
+  const attached = index.incoming.get(n.id) ?? []
+  if (n.kind === 'train') {
+    const outputs = index.outgoing.get(n.id)?.filter((e) => e.out === 'output' || e.port === 'output') ?? []
+    if (!outputs.length) items.push({ message: '请从右侧「保存」连接到「保存与输出」', port: 'output' })
+    else if (
+      outputs.length > 1 ||
+      outputs.some(
+        (e) => e.out !== 'output' || e.port !== 'output' || index.byId.get(e.target)?.kind !== 'output',
+      )
+    )
+      items.push({ message: '每个训练任务只能连接一个「保存与输出」', port: 'output' })
+  }
   for (const s of spec.inputs) {
     const incoming = attached.filter((e) => e.port === s.id)
     if (s.required && !incoming.length)
@@ -129,10 +142,20 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   }
   if (Number(p['training.warmup_ratio']) > 0 && Number(p['training.warmup_steps']) > 0)
     items.push({ field: 'training.warmup_ratio', message: '预热比例和预热步数只能启用一项' })
+  if (p['training.warmup_start_ratio'] && !p['training.warmup_ratio'] && !p['training.warmup_steps'])
+    items.push({ field: 'training.warmup_start_ratio', message: '设置起始比例时请先启用预热步数或比例' })
+  if (p['training.hold_steps'] && (!p['training.schedule'] || p['training.schedule'] === 'constant'))
+    items.push({ field: 'training.hold_steps', message: '峰值保持只用于衰减曲线' })
+  if (p['lokr.rank'] === 0 && p['lokr.rank_dropout'])
+    items.push({ field: 'lokr.rank_dropout', message: '完整第二矩阵没有可丢弃的秩通道，请改用正数 Rank' })
   if (p['lokr.factor'] === 1) items.push({ field: 'lokr.factor', message: 'LoKr 分解因子不能为 1' })
   if (p['lokr.rank'] === 0 && p['lokr.alpha'])
     items.push({ field: 'lokr.alpha', message: '完整第二矩阵需要 Alpha 为 0' })
   const shared = providers(w, n)
+  if (shared.has(steps) && shared.has(epochs))
+    items.push({ port: 'value', message: '训练总量只能连接一个共享参数，请保留轮次或步数中的一条连线' })
+  else if (n.kind === 'train' && durationConflict(p))
+    items.push({ field: epochs, message: '文件同时设置了轮次和步数，请在「训练总量」选择单位' })
   if (shared.has(mpKey) && shared.has(resolutionKey))
     items.push({ port: 'value', message: '分辨率和 MP 只能连接一个共享参数' })
   const bound = new Set([

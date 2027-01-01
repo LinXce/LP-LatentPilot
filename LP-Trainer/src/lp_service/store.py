@@ -13,6 +13,7 @@ from .measurements import INDEXES
 from .measurements import compact as compact_event
 
 LIVE = ("starting", "running", "stopping", "verifying")
+_BUSY = "status IN ('queued','starting','running','stopping','verifying')"
 FINAL = ("succeeded", "failed", "stopped", "canceled", "interrupted")
 PUBLIC = """id, created, updated, name, target, device, base_model, adapter, status, stage,
             directory, seq, error, progress, activity, plan, workflow, engine, start_step"""
@@ -88,6 +89,7 @@ class Store:
         self.home = plain_path(home)
         self.path = plain_path(home / "runs.sqlite3")
         self.closing = False
+        self.operation = ""
         if initialize:
             with self.connection() as db:
                 require(db.execute("PRAGMA user_version").fetchone()[0] in (0, 1), "任务库来自更高版本")
@@ -120,6 +122,30 @@ class Store:
             return row["id"]
         return None
 
+    def active_count(self, db=None):
+        """Count queued and running work without loading any task's plan or events."""
+        if db is None:
+            with self.connection() as conn:
+                return self.active_count(conn)
+        return db.execute("SELECT count(*) FROM runs WHERE " + _BUSY).fetchone()[0]
+
+    @contextmanager
+    def idle_operation(self, name):
+        """Serialize admission with enqueue without keeping SQLite locked during I/O."""
+        admitted = False
+        try:
+            with self.connection(True) as db:
+                active = self.active_count(db)
+                require(not active and not self.closing, "有训练或排队任务，或服务正在退出，请在空闲时重试", status=409)
+                require(not self.operation, f"正在{self.operation}，请稍后重试", status=409)
+                self.operation = name
+                admitted = True
+            yield
+        finally:
+            # A failed SQLite commit must not leave admissions blocked forever.
+            if admitted:
+                self.operation = ""
+
     def enqueue(self, request, digest, record):
         cfg = record["config"]
         identity = record["identity"]
@@ -127,6 +153,7 @@ class Store:
             if existing := self.submitted(request, digest, db):
                 return existing
             require(not self.closing, "本地服务正在停止，不再接收任务", status=409)
+            require(not self.operation, f"正在{self.operation}，请结束后再提交训练", status=409)
             key = uuid.uuid4().hex
             now = time.time()
             db.execute(
@@ -167,8 +194,7 @@ class Store:
             return decode(db.execute(f"SELECT {PUBLIC},result FROM runs WHERE id=?", (key,)).fetchone())
 
     def page(self, limit=30, offset=0, *, active=False, workflow=None, target=None):
-        busy = "status IN ('queued','starting','running','stopping','verifying')"
-        filters = [busy] if active else []
+        filters = [_BUSY] if active else []
         params = []
         if workflow is not None:
             filters.append("workflow=?")
@@ -186,7 +212,7 @@ class Store:
                 "runs": [decode(r) for r in rows],
                 "paused": self.paused(db),
                 "total": db.execute("SELECT count(*) FROM runs " + where, params).fetchone()[0],
-                "active": db.execute("SELECT count(*) FROM runs WHERE " + busy).fetchone()[0],
+                "active": self.active_count(db),
             }
 
     def events(self, key, after=0, limit=100, *, before=0, metrics=False, compact=False):
@@ -267,7 +293,7 @@ class Store:
     def claim(self, key):
         with self.connection(True) as db:
             row = db.execute(
-                "SELECT id,status FROM runs WHERE status IN ('queued','starting','running','stopping','verifying') ORDER BY rowid LIMIT 1"
+                f"SELECT id,status FROM runs WHERE {_BUSY} ORDER BY rowid LIMIT 1"
             ).fetchone()
             if self.paused(db) or not row or row["id"] != key or row["status"] != "queued":
                 return None

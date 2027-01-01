@@ -25,7 +25,6 @@
   height: 34px;
 }
 .nav-anchor {
-  --rail-wide: 174px;
   --rail-slim: 58px;
   --gutter: 10px;
   --icon-x: 9px;
@@ -36,7 +35,7 @@
   flex: none;
   position: relative;
   z-index: 16;
-  transition: width 0.21s var(--ease);
+  transition: width var(--rail-duration, 0.21s) var(--ease);
 }
 .nav-anchor.narrow,
 .nav-anchor.folded {
@@ -57,7 +56,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   transition:
-    width 0.21s var(--ease),
+    width var(--rail-duration, 0.21s) var(--ease),
     box-shadow 0.21s var(--ease);
 }
 .folded .nav-rail {
@@ -88,8 +87,11 @@
   padding-left: 14px;
   color: var(--fg);
   border-bottom: 1px solid var(--line);
-  font: 700 18px/1 var(--mono);
+  font: 700 15px/1 var(--sans);
   letter-spacing: -0.02em;
+}
+.nav-rail .brand {
+  gap: 8px;
 }
 .brand img {
   flex: none;
@@ -162,18 +164,23 @@
   font-size: 10px;
   padding: 1px 3px;
 }
+.nav-rail .rail-open,
 .nav-rail .rail-new {
   margin: 4px var(--gutter) 1px;
   padding: 0 var(--icon-x);
   height: var(--row-height);
-  color: var(--a);
-  background: var(--raised);
-  border: 1px solid var(--line);
   font-size: 14px;
+  color: var(--a);
+  border: 1px solid var(--line);
 }
+.nav-rail .rail-new {
+  background: var(--raised);
+}
+.rail-open svg,
 .rail-new svg {
   flex: none;
 }
+.nav-rail .rail-open:hover:not(:disabled),
 .nav-rail .rail-new:hover:not(:disabled) {
   border-color: var(--a);
 }

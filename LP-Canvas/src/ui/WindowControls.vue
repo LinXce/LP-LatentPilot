@@ -9,8 +9,8 @@ function resize(edge: (typeof edges)[number]) {
   <div class="window-commands" role="group" aria-label="窗口控制">
     <button
       type="button"
-      aria-label="最小化到托盘"
-      title="最小化到托盘，继续后台训练"
+      aria-label="最小化到任务栏"
+      title="最小化到任务栏，继续后台训练"
       @click="frame('minimize')"
     >
       <svg viewBox="0 0 16 16"><path d="M2 8.5H14" /></svg>

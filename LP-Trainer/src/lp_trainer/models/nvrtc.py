@@ -7,10 +7,16 @@ import torch
 _thread = local()
 
 
-def compile_kernel(source, name):
+def compile_kernel(source, name, *, arch_specific=False):
     """Called under the device guard belonging to the training session."""
     index = torch.cuda.current_device()
-    kernel = torch.cuda._compile_kernel(source, name)
+    options = {}
+    if arch_specific:
+        # PTX conversions such as E2M1x2 require the architecture-specific
+        # target. Compile only for the current GPU, never reuse across devices.
+        major, minor = torch.cuda.get_device_capability(index)
+        options["compute_capability"] = f"{major}{minor}a"
+    kernel = torch.cuda._compile_kernel(source, name, **options)
 
     def launch(*, grid, block, args):
         if torch.cuda.current_device() != index:

@@ -97,7 +97,8 @@ def check(footprint=False):
         # alone must be able to detect it, save the draft and release the view.
         api("queue", {"paused": False})
         wait(lambda: user.GetDlgItem(hwnd, 100), 40)
-        assert user.IsIconic(hwnd) and "轻量监视" in text(hwnd)
+        assert user.IsIconic(hwnd) and "轻量监视 · LP-LatentPilot" in text(hwnd)
+        assert user.IsWindowVisible(hwnd)  # still on the taskbar during training
         if footprint:
             time.sleep(2)
             assert measure(process.pid, "parked")["webview"] == 0

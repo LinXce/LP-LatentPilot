@@ -81,7 +81,14 @@ await withPage(async (page, server) => {
     .replace('max_steps = 4', 'max_steps = 256')
     .replace('save_every = 2', 'save_every = 0')
   await page.emulateMedia({ reducedMotion: 'no-preference' })
+  // Import opens a new page with no history. Switching must also protect
+  // the undo stack in the background page.
+  await page.locator('.page-tab[aria-selected=true]').dblclick()
+  const rename = page.getByLabel('重命名工作流')
+  await rename.fill('后台草稿')
+  await rename.press('Enter')
   await submitNative(page, native)
+  assert.equal(await page.locator('.page-tab').count(), 2)
   assert.equal(
     await page.locator('.run-meter i').evaluate((el) => getComputedStyle(el).transitionDuration),
     '0s',
@@ -106,7 +113,14 @@ await withPage(async (page, server) => {
   await page.locator('.panel-toggle').click()
   await page.waitForFunction(() => window.streams.size === 1)
   await open()
+  await page.getByText(/各页签的撤销和重做记录会清空/).waitFor()
   await button('留在画布').click()
+  await page.locator('.page-tab').first().click()
+  await page.keyboard.press('Control+z')
+  assert.doesNotMatch(await page.locator('.page-tab').first().innerText(), /后台草稿/)
+  await page.keyboard.press('Control+y')
+  assert.match(await page.locator('.page-tab').first().innerText(), /后台草稿/)
+  await page.locator('.page-tab').last().click()
   assert.equal((await inspect()).status, 'queued')
   await hide(page, true)
   assert.equal(await page.evaluate(() => window.streams.size), 0)
@@ -134,6 +148,7 @@ await withPage(async (page, server) => {
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
   assert.equal(await page.locator('#step').innerText(), '256')
   assert.equal(await page.locator('#percent').innerText(), '100%')
+  assert.match(await page.title(), /^100% · .+ · 轻量监视 · LP-LatentPilot$/)
   assert.equal(await page.locator('#loss').innerText(), row.progress.loss.toPrecision(5))
   assert.match(await page.locator('#epoch').innerText(), new RegExp('^' + row.progress.epoch + ' / '))
   assert.equal(await page.locator('#eta').innerText(), '—')
@@ -151,6 +166,7 @@ await withPage(async (page, server) => {
   assert.match(await page.locator('#frequency').innerText(), /每 5 秒/)
   assert.equal(await page.locator('#speed').innerText(), '2.00 s/it')
   assert.equal(await page.locator('#percent').innerText(), '50%')
+  assert.match(await page.title(), /^50% · .+ · 轻量监视 · LP-LatentPilot$/)
   for (const [width, height] of [
     [320, 580],
     [640, 400],
@@ -174,13 +190,14 @@ await withPage(async (page, server) => {
   assert.equal(await page.locator('#warning').isVisible(), false)
   await back()
   await page.locator('[data-status=succeeded]').waitFor()
+  assert.match(await page.locator('.page-tab').first().innerText(), /后台草稿/)
   const after = JSON.parse(await draft())
   assert.deepEqual(after.nodes, before.nodes)
   assert.equal(after.id, before.id)
   const newer = JSON.stringify({ ...after, name: '其他窗口的编辑' })
   await page.evaluate(([key, value]) => localStorage.setItem(key, value), [draftKey, newer])
   await open()
-  await page.getByText(/当前草稿无法在返回时自动恢复/).waitFor()
+  await page.getByText(/当前页签无法在返回时自动恢复/).waitFor()
   assert.equal(await draft(), newer)
   await page.reload()
   await page.locator('.connection i.lit').waitFor()
@@ -199,8 +216,8 @@ await withPage(async (page, server) => {
   await name.press('Escape')
   await open()
   await button('保存草稿并切换').click()
-  await page.getByText(/当前草稿无法在返回时自动恢复/).waitFor()
-  assert.match(await page.locator('.flowname').innerText(), /空间已满时的改动/)
+  await page.getByText(/当前页签无法在返回时自动恢复/).waitFor()
+  assert.match(await page.locator('.page-tab[aria-selected=true]').innerText(), /空间已满时的改动/)
   assert.equal(JSON.parse(await draft()).name, '其他窗口的编辑')
   assert.equal((await api('/runs')).total, 1)
   console.log(

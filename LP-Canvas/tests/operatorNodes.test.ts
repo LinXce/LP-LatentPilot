@@ -27,6 +27,7 @@ const runtime = {
   'runtime.ffn_gate_cache': false,
   'runtime.weight_prefetch': 'overlap',
   'runtime.int8_gemm': 'fused',
+  'runtime.nvfp4_backward': true,
   'runtime.attention_backend': 'flash',
 }
 const optimizer = {
@@ -100,6 +101,7 @@ test('all six operator nodes split once, stay upstream and merge with identical 
 test('changing mode and optimizer parks only incompatible compact fields and restores the draft', () => {
   const a = updateMode(runtime, undefined, 'runtime.compute_mode', 'fast_bf16', 'precision')
   assert.equal(a.params['runtime.int8_gemm'], undefined)
+  assert.equal(a.params['runtime.nvfp4_backward'], undefined)
   assert.equal(a.params['runtime.attention_backend'], 'flash')
   const b = updateMode(a.params, a.inactive, 'runtime.kernel_mode', 'legacy', 'precision')
   assert.equal(b.params['runtime.ffn_chunk_rows'], undefined)
@@ -148,6 +150,7 @@ test('a shared kernel is checked per destination and review points to the third-
     find('other').sort(),
     [
       ['int8_kernel', 'runtime.int8_gemm'],
+      ['int8_kernel', 'runtime.nvfp4_backward'],
       ['ffn_kernel', 'runtime.ffn_chunk_rows'],
       ['attention_kernel', 'runtime.attention_backend'],
     ].sort(),
@@ -158,6 +161,7 @@ test('MOSS custom FFN choice stays in its model draft when switching to Anima', 
   const w = splitAll()
   const alt = { ...w, nodes: changeModel(w, get(w, 'model'), 'anima') }
   assert.equal(get(alt, 'ffn_kernel').params['runtime.ffn_chunk_rows'], undefined)
+  assert.equal(get(alt, 'int8_kernel').params['runtime.nvfp4_backward'], undefined)
   const back = { ...alt, nodes: changeModel(alt, get(alt, 'model'), 'moss_image_base') }
   assert.deepEqual(effective(back, get(back, 'runtime')), runtime)
 })

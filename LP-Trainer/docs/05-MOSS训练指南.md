@@ -190,6 +190,7 @@ kernel_profile = false
 lora_forward = "auto"
 lora_backward = "auto"
 int8_gemm = "auto"
+nvfp4_backward = false
 ffn_chunk_rows = -1
 ffn_gate_cache = true
 attention_backend = "auto"
@@ -199,11 +200,12 @@ weight_prefetch = "auto"
 - `muon_update` 可改为 `legacy`，保持同形矩阵分组并使用原有更新。自动模式先让行数大于列数的矩阵尝试融合。选 `fused` 时也会尝试其他形状。关闭分组后使用 PyTorch 的逐矩阵 Muon。
 - `lora_forward` 和 `lora_backward` 都可设为 `legacy` 做对照。上投影融合停用时，依赖它的输入梯度和门控复用一起停用。参数梯度仍由原生计算。LoKr 使用独立微调路径。
 - `int8_gemm` 可选 `auto`、`legacy`、`fused`。自动按设备和形状选择，优先融合仍要通过布局和本机数值检查。单次校验只覆盖特定输入和实现，无法保证整轮训练逐位一致。
+- `nvfp4_backward` 默认为 `false`。使用 MOSS Base 或 SFT、CUDA、BF16、`fast_int8` 与非 `legacy` 的融合算子策略时，可以设为 `true` 测速。需要原生 NVFP4 的 NVIDIA Blackwell 显卡和支持分块缩放矩阵乘法的 PyTorch、CUDA。无需转换模型文件。冻结层前向仍走 INT8，反向计算输入梯度时才临时将梯度与权重打包为四位。LoRA、LoKr 的参数和导出精度保持原设置，训练轨迹会改变。完整恢复时保持原开关。硬件或数值探测不通过时，关闭该项后重试。训练结束看 `kernel_dispatch` 的 `nvfp4_backward.used` 和 `fallbacks`，仅启动时列出的可用投影数无法说明实际加速次数。
 - `ffn_chunk_rows` 设为 0 关闭。正数指定整个微批每段的目标行数，每张图至少保留一行。自动模式只对显存优先的大输入尝试分块。手动分块需要 MOSS LoRA 加速、梯度重算且 dropout 和 mod_rank 均为 0。使用分块会放弃相应的门控缓存，通常建议先从自动开始。
-- `attention_backend` 可优先尝试 `flash`、`cudnn`、`efficient` 或 `math`，仍保留兼容实现。长输入使用数学实现可能显著增加峰值。查看实际抽样后端再判断。
+- `attention_backend` 可优先尝试 `flash`、`cudnn`、`efficient` 或 `math`，仍保留兼容实现。长输入使用数学实现可能显著增加峰值。查看实际抽样后端再判断。在实测支持的 MOSS INT8 环境下，自动模式会为无掩码的短文本选择高效实现，并按需补齐长输入的查询行。文本和图像的有效长度保持不变。手动指定优先级会停用这两项自动选择。
 - `weight_prefetch` 可选 `auto`、`off`、`overlap`。合适时可多卸载部分层，利用异步搬运留出显存复用门控，系统内存可能增加。手动激活预算和卸载下限继续生效。这里的预取独立于数据批次预读。
 
-选择 8 GB、16 GB 等档位只影响规划。检查峰值时同时留意其他程序、驱动和系统内存。
+选择 8 GB、16 GB 等档位只影响规划。检查峰值时同时留意其他程序、驱动和系统内存。加速模式会按可用资源减少重算，CPU EMA 可与下一次前向重叠。
 
 详见[训练加速实测和复测步骤](../experiments/0.3.1-dev1训练加速验证.md)。
 

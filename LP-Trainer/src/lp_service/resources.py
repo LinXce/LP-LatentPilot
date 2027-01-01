@@ -10,6 +10,7 @@ from lp_trainer.files import fingerprint, plain_path, read_json, write_json
 
 from .errors import Problem, require
 from .library_order import initials, name_key, normalized
+from .paths import data_root
 
 ROLES = ("models", "data", "output", "cache", "imports", "restore")
 LABELS = dict(zip(ROLES, ("模型", "数据集", "训练输出", "缓存", "配置文件", "恢复来源"), strict=True))
@@ -47,6 +48,7 @@ def safe_root(raw):
 class Roots:
     def __init__(self, home: Path, supplied=(), *, picker=False, existing=False):
         self.home = plain_path(home)
+        self.data = data_root(self.home)
         if not existing:
             self.home.mkdir(parents=True, exist_ok=True)
         self.path = self.home / "resources.json"
@@ -54,27 +56,52 @@ class Roots:
         self.allow_picker = picker
         self.picking = threading.Lock()
         self.items = read_json(plain_path(self.path)) if self.path.is_file() else {}
+        # Resource IDs are part of saved graphs. Rebase only built-in roots on
+        # a project move. All explicitly granted paths stay exactly as chosen.
+        changed = False
+        for entry in self.items.values():
+            if entry.get("project") is True and entry["role"] in ("output", "cache"):
+                base = plain_path(self.data / entry["role"])
+                if Path(entry["path"]) != base:
+                    entry["path"] = str(base)
+                    changed = True
         if existing:
             require(self.path.is_file(), "资源登记信息已丢失")
+            require(not changed, "项目位置已改变，请先启动一次桌面端核对工作流目录", code="workspace")
             return
+        if changed:
+            write_json(self.path, self.items)
         for key in ("output", "cache"):
-            base = plain_path(self.home / key)
-            if not any(v["role"] == key and Path(v["path"]) == base for v in self.items.values()):
+            base = plain_path(self.data / key)
+            if not self._registered(key, base):
                 base.mkdir(exist_ok=True)
                 self.add(key, base)
         for role, raw in supplied:
             self.add(role, raw)
 
+    def _registered(self, role, folder):
+        return next((item["id"] for item in self.items.values()
+                     if item["role"] == role and Path(item["path"]) == folder), None)
+
     def add(self, role, raw):
         require(role in ROLES, "不支持的目录类型")
         folder = safe_root(raw)
-        rid = role + "_" + fingerprint(os.path.normcase(str(folder)))[:16]
         with self.lock:
-            if rid not in self.items:
-                entry = {"id": rid, "role": role, "name": folder.name, "path": str(folder)}
-                items = {**self.items, rid: entry}
-                write_json(self.path, items)
-                self.items = items
+            if registered := self._registered(role, folder):
+                return "@" + registered
+            project = self.data != self.home and role in ("output", "cache") and folder == self.data / role
+            key = ["project", role] if project else os.path.normcase(str(folder))
+            rid = role + "_" + fingerprint(key)[:16]
+            # A migrated default may still own the hash of its original path.
+            if rid in self.items:
+                rid = role + "_" + fingerprint(["external", key])[:16]
+            require(rid not in self.items, "资源编号冲突，请检查目录登记信息")
+            entry = {"id": rid, "role": role, "name": folder.name, "path": str(folder)}
+            if project:
+                entry["project"] = True
+            items = {**self.items, rid: entry}
+            write_json(self.path, items)
+            self.items = items
         return "@" + rid
 
     def describe(self):
@@ -89,7 +116,7 @@ class Roots:
         return result
 
     def default_cache(self, kind):
-        base = self.home / "cache"
+        base = self.data / "cache"
         ref = self.reference(base, ("cache",))
         return self.resolve(ref + "/" + kind, ("cache",), must_exist=False)
 
@@ -179,6 +206,12 @@ class Roots:
         require(
             self.allow_picker and role in ROLES, "本机选目录功能未启用，请使用启动参数指定目录", status=403
         )
+        folder = self.choose(role)
+        return {"ref": self.add(role, folder) if folder else None}
+
+    def choose(self, role):
+        require(self.allow_picker and (role == "workflows" or role in ROLES),
+                "本机目录选择器未启用", status=403)
         require(self.picking.acquire(False), "已有目录选择器打开", status=409)
         try:
             result = subprocess.run(
@@ -189,8 +222,7 @@ class Roots:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             require(not result.returncode, "无法打开系统目录选择器，请用启动参数绑定目录")
-            folder = result.stdout.strip()
-            return {"ref": self.add(role, folder) if folder else None}
+            return result.stdout.strip()
         except subprocess.TimeoutExpired as exc:
             raise Problem("目录选择已超时") from exc
         finally:

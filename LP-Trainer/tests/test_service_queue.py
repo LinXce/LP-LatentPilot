@@ -14,6 +14,7 @@ try:
 except ImportError:
     raise unittest.SkipTest("lp-trainer[service] only") from None
 
+from lp_service.documents import publish_documents, verify_documents
 from lp_service.errors import Problem
 from lp_service.events import collect
 from lp_service.monitor import summary
@@ -22,6 +23,7 @@ from lp_service.resources import Roots
 from lp_service.scheduler import Scheduler
 from lp_service.store import Store
 from lp_service.submission import allocate, submit, verify_config
+from lp_trainer.files import UserError
 from tests.fixtures import tiny_pipeline
 
 
@@ -162,6 +164,49 @@ class QueueTests(unittest.TestCase):
             db.execute("UPDATE submissions SET data='{}' WHERE id=?", (key,))
         with self.assertRaisesRegex(Problem, "损坏"):
             self.store.snapshot(key)
+
+    def test_run_documents_are_frozen_replayable_and_do_not_overwrite(self):
+        from types import SimpleNamespace
+
+        key = self.add()
+        original = copy.deepcopy(self.body["flow"])
+        self.body["flow"]["name"] = "编辑中的下一版"
+        saved = Store(self.home).snapshot(key)
+        self.assertEqual(saved["flow"], original)
+        (self.home / "jobs" / key).mkdir()
+        folder = allocate(self.store, key, saved)
+        self.assertEqual(list(folder.iterdir()), [])  # Engine still owns the empty-directory check.
+        run = SimpleNamespace(run_id=key, directory=folder)
+        with self.assertRaisesRegex(Problem, "不匹配"):
+            publish_documents(run, "wrong", folder, saved)
+        params, flow = folder / "config.toml", folder / "workflow.lpflow.json"
+        params.write_text("existing", encoding="utf8")
+        with self.assertRaisesRegex(UserError, "拒绝覆盖"):
+            publish_documents(run, key, folder, saved)
+        self.assertFalse(flow.exists())
+        self.assertEqual(params.read_text(encoding="utf8"), "existing")
+        params.unlink()
+        publish_documents(run, key, folder, saved)
+        self.assertEqual(json.loads(flow.read_bytes()), original)
+        self.assertEqual(params.read_bytes(), saved["native"].encode("utf8"))
+        imported = import_native(self.roots, saved["native"], self.roots.reference(self.p, ["imports"]))
+        self.assertTrue(any(n["kind"] == "output" for n in imported["nodes"]))
+        report = {"issues": [], "integrity": "verified"}
+        verify_documents(folder, saved, report)
+        self.assertEqual(set(report["documents"]), {params.name, flow.name})
+        self.assertFalse(report["issues"])
+        with self.assertRaisesRegex(UserError, "拒绝覆盖"):
+            publish_documents(run, key, folder, saved)
+        flow.write_bytes(b"{}")
+        params.unlink()
+        verify_documents(folder, saved, report)
+        self.assertEqual(report["integrity"], "failed")
+        self.assertEqual(len(report["issues"]), 2)
+        self.assertFalse(report["documents"])
+        saved.pop("documents")
+        old_report = {}
+        verify_documents(folder, saved, old_report)
+        self.assertEqual(old_report, {})
 
     def test_rollback_and_process_creation_failure(self):
         s = self.store

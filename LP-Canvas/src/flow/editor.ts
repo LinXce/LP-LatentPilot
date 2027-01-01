@@ -1,20 +1,31 @@
 import { branchIndex } from './branches'
-import { resizedView } from './visual'
+import { fit, resizedView } from './visual'
+import { encodePages, makePage, modified, type Page, type Binding } from './pages'
 import { computed, ref, shallowRef, watch } from 'vue'
-import { connect, edgeKey, id, newBlock, node, offline, selection, upstream } from './graph'
+import {
+  blank,
+  connect,
+  edgeKey,
+  id,
+  newBlock,
+  node,
+  offline,
+  restoreEdge,
+  selection,
+  upstream,
+} from './graph'
 import type { Block, Link, Params, Pin, Point, View, Workflow } from './types'
 import { notify, snapshot, specs } from '../client'
 import { archiveDraft, persistDraft, restorableDraft, restore } from './storage'
+import { draftFilesAvailable, queueDraft } from './draftFiles'
 import { exchange } from './documents'
 import { parkHistory, resumeHistory } from './trayHistory'
 import { makePart, parts } from './modules'
-export const doc = shallowRef(restore())
-function firstSelection(w: Workflow) {
-  if (w.target) return [w.target]
-  const input = w.nodes.some((n) => n.kind === 'preview') && w.nodes.find((n) => n.kind === 'subset')
-  return input ? [input.id] : []
-}
-export const selected = shallowRef<string[]>(firstSelection(doc.value))
+const restored = restore()
+export const pages = shallowRef(restored.pages)
+export const activePage = shallowRef(restored.active)
+export const doc = shallowRef(activePage.value.flow)
+export const selected = shallowRef<string[]>(activePage.value.selected)
 export const current = computed(() => node(doc.value, selected.value.at(-1) ?? ''))
 export const choice = computed(() => selection(doc.value, current.value))
 export const catalog = computed(
@@ -26,7 +37,7 @@ export const catalog = computed(
 export const active = computed(() => upstream(doc.value))
 export const viewport = shallowRef({ w: innerWidth, h: innerHeight })
 export const view = shallowRef<View>(doc.value.view ?? { x: 0, y: 0, zoom: 1 })
-export const selectionEdge = ref('')
+export const selectionEdge = ref(activePage.value.edge)
 export const canUndo = ref(false),
   canRedo = ref(false),
   saved = ref(true),
@@ -36,8 +47,9 @@ export const library = ref(innerWidth >= 1160),
   inspector = ref(innerWidth >= 900),
   parameterMode = ref(false),
   drawer = ref(false)
-const undoStack: Workflow[] = [],
-  redoStack: Workflow[] = []
+let undoStack = activePage.value.undo,
+  redoStack = activePage.value.redo,
+  pagesChanged = false
 let timer = 0,
   edited = false
 export const draft = () => ({ ...doc.value, view: view.value, viewport: viewport.value })
@@ -46,54 +58,92 @@ function persist() {
   clearTimeout(timer)
   if (readonly.value || saved.value) return
   try {
-    saved.value = persistDraft(draft(), edited)
-    if (saved.value) edited = false
+    const page = activePage.value
+    page.selected = selected.value
+    page.edge = selectionEdge.value
+    const current = draft()
+    saved.value = persistDraft(current, edited, () => encodePages(pages.value, page), pagesChanged)
+    if (edited && modified(page) && restorableDraft()) queueDraft(page.key, current)
+    if (saved.value) edited = pagesChanged = false
   } catch {
     saved.value = false
-    notify('本地存储空间不足，请另存工作流')
+    notify('页签草稿未能完整缓存，请保存工作流或导出文件')
   }
 }
 watch(
   [doc, view],
   ([next], [prev]) => {
     if (readonly.value) return
-    if (next !== prev) edited = true
+    if (next !== prev) {
+      const page = activePage.value
+      const before = modified(page)
+      page.flow = next
+      if (before !== modified(page)) pagesChanged = true
+      edited = true
+    }
     saved.value = false
     clearTimeout(timer)
     timer = window.setTimeout(persist, 360)
   },
   { flush: 'sync' },
 )
+watch(
+  [selected, selectionEdge],
+  () => {
+    if (readonly.value) return
+    activePage.value.selected = selected.value
+    activePage.value.edge = selectionEdge.value
+  },
+  { flush: 'sync' },
+)
+watch(draftFilesAvailable, (connected) => {
+  if (connected && !readonly.value && restorableDraft()) {
+    for (const page of pages.value) {
+      if (modified(page)) queueDraft(page.key, page === activePage.value ? draft() : page.flow)
+    }
+  }
+})
 window.addEventListener('pagehide', persist)
 export function saveBeforeNavigation() {
   if (readonly.value) return false
+  if (pages.value.some((page) => page.saving)) {
+    notify('工作流正在保存，请稍后再切换')
+    return false
+  }
   persist()
   if (saved.value && restorableDraft()) return true
-  notify('当前草稿无法在返回时自动恢复。请先另存工作流。')
+  notify('当前页签无法在返回时自动恢复。请先保存工作流或导出文件。')
   return false
 }
 export const inspecting = ref('')
 let prior: { w: Workflow; selected: string[]; edge: string; saved: boolean } | undefined
 export function saveToTray(panel: boolean, tab: string) {
-  if (readonly.value || !restorableDraft()) return false
+  if (readonly.value || pages.value.some((page) => page.saving) || !restorableDraft()) return false
   // Even a brand new, untouched default graph needs a stable id on reload.
   saved.value = false
   persist()
   return (
     saved.value &&
     restorableDraft() &&
-    parkHistory(doc.value, undoStack, redoStack, {
-      selected: selected.value,
-      edge: selectionEdge.value,
-      library: library.value,
-      inspector: inspector.value,
-      parameterMode: parameterMode.value,
-      panel,
-      tab,
-    })
+    parkHistory(
+      doc.value,
+      undoStack,
+      redoStack,
+      {
+        selected: selected.value,
+        edge: selectionEdge.value,
+        library: library.value,
+        inspector: inspector.value,
+        parameterMode: parameterMode.value,
+        panel,
+        tab,
+      },
+      pages.value,
+    )
   )
 }
 export function saveBeforeClose() {
+  if (pages.value.some((page) => page.saving)) return false
   if (readonly.value) return prior?.saved === true
   persist()
   return saved.value
@@ -138,10 +188,10 @@ function historyFlags() {
   const { byId } = branchIndex(doc.value)
   selected.value = selected.value.filter((k) => byId.has(k))
 }
-export const restoredSession = resumeHistory(doc.value, undoStack, redoStack)
+export const restoredSession = resumeHistory(doc.value, undoStack, redoStack, pages.value)
 if (restoredSession) {
   selected.value = restoredSession.selected
-  selectionEdge.value = restoredSession.edge
+  selectionEdge.value = restoreEdge(doc.value, restoredSession.edge)
   library.value = restoredSession.library && innerWidth >= 900
   inspector.value = restoredSession.inspector && innerWidth >= 900
   parameterMode.value = restoredSession.parameterMode === true
@@ -172,7 +222,7 @@ export function undo(back = true) {
   const next = from.pop()
   if (!next) return
   to.push(doc.value)
-  doc.value = { ...next, revision: doc.value.revision + 1 }
+  doc.value = { ...next, id: doc.value.id, revision: doc.value.revision + 1 }
   historyFlags()
 }
 export function restoredView(w: Workflow, size: { w: number; h: number }) {
@@ -181,19 +231,123 @@ export function restoredView(w: Workflow, size: { w: number; h: number }) {
   if (!old || ![old.w, old.h].every((t) => Number.isFinite(t) && t > 0 && t < 1e5)) return v
   return resizedView(w.nodes, v, old, size)
 }
-export function replace(w: Workflow) {
-  if (readonly.value) return
-  if (w !== doc.value) archiveDraft(draft())
-  undoStack.push(doc.value)
-  if (undoStack.length > 70) undoStack.shift()
-  redoStack.length = 0
-  doc.value = w
-  selected.value = firstSelection(w)
-  selectionEdge.value = ''
-  if (w.view) view.value = restoredView(w, viewport.value)
-  else focus.value = { fit: true }
-  historyFlags()
+function rememberPages() {
+  if (readonly.value && prior) prior.saved = false
+  pagesChanged = edited = true
+  saved.value = false
+  persist()
 }
+
+export function switchPage(page: Page) {
+  if (readonly.value || activePage.value === page || !pages.value.includes(page)) return
+  activePage.value.flow = draft()
+  activePage.value = page
+  undoStack = page.undo
+  redoStack = page.redo
+  const w = page.flow
+  doc.value = w
+  const edge = page.edge
+  selected.value = page.selected
+  selectionEdge.value = edge
+  view.value = w.view ? restoredView(w, viewport.value) : fit(w.nodes, viewport.value.w, viewport.value.h)
+  focus.value = w.view ? {} : { fit: true }
+  historyFlags()
+  rememberPages()
+}
+
+export function openPage(w: Workflow, binding?: Binding) {
+  if (readonly.value) return
+  const found = binding && pages.value.find((page) => page.binding?.id === binding.id)
+  if (found) {
+    if (found.binding!.revision >= binding.revision || modified(found) || found.saving) {
+      switchPage(found)
+      if (found.binding!.revision < binding.revision)
+        return '本机已有新版，已保留未保存的页签。可另存为副本，或关闭此页后重新打开。'
+      return '已切换到「' + found.flow.name + '」'
+    }
+  }
+  const page = makePage(
+    w,
+    binding,
+    !binding && (w.nodes.length > 0 || w.name !== '未命名工作流' || w.revision > 1),
+  )
+  if (!found) archiveDraft(draft(), activePage.value.key)
+  pages.value = found ? pages.value.map((p) => (p === found ? page : p)) : [...pages.value, page]
+  switchPage(page)
+  return '已打开「' + w.name + '」'
+}
+
+export function closePage(page: Page) {
+  if (readonly.value || page.saving) return
+  const index = pages.value.indexOf(page)
+  if (index < 0) return
+  const remaining = pages.value.filter((p) => p !== page)
+  if (!remaining.length) remaining.push(makePage(blank()))
+  pages.value = remaining
+  if (activePage.value === page) switchPage(remaining[Math.min(index, remaining.length - 1)])
+  else rememberPages()
+}
+
+export function pageDraft(page: Page) {
+  const w = page === activePage.value && !readonly.value ? draft() : page.flow
+  return {
+    ...w,
+    canvas: __CANVAS_VERSION__,
+    engine: w.engine || snapshot.value.capabilities.engine_version,
+  }
+}
+
+// A response may arrive after another edit, after switching pages, or while
+// viewing a run. Only the exact submitted content becomes the saved baseline.
+export function markSaved(page: Page, before: Workflow, binding: Binding, stored: Workflow) {
+  if (!pages.value.includes(page)) return
+  page.baseline = stored
+  setPageIdentity(page, before.name, binding, stored)
+}
+
+function setPageIdentity(page: Page, oldName: string, binding: Binding, stored: Workflow) {
+  page.binding = { id: binding.id, revision: binding.revision }
+  // Giving a new document its permanent name must not make the next undo
+  // revert to the template name or to the id of the original copy.
+  if (page.flow.id !== stored.id || oldName !== stored.name) {
+    for (const stack of [page.undo, page.redo]) {
+      for (const [index, w] of stack.entries())
+        stack[index] = { ...w, id: stored.id, name: w.name === oldName ? stored.name : w.name }
+    }
+  }
+  const next = {
+    ...page.flow,
+    name: page.flow.name === oldName ? stored.name : page.flow.name,
+    id: stored.id,
+    engine: stored.engine,
+    canvas: stored.canvas,
+  }
+  page.flow = next
+  if (page === activePage.value) {
+    if (!readonly.value) doc.value = next
+    else if (prior) {
+      prior.w = { ...prior.w, name: next.name, id: next.id, engine: next.engine, canvas: next.canvas }
+      prior.saved = false
+    }
+  }
+  rememberPages()
+}
+
+export function libraryRenamed(before: Binding & { name: string }, after: Binding & { name: string }) {
+  const page = pages.value.find((p) => p.binding?.id === before.id)
+  if (!page || page.binding?.revision !== before.revision) return
+  if (page.baseline) page.baseline = { ...page.baseline, name: after.name }
+  setPageIdentity(page, before.name, after, { ...page.flow, name: after.name })
+}
+
+export function libraryRemoved(key: string) {
+  const page = pages.value.find((p) => p.binding?.id === key)
+  if (!page) return
+  page.binding = undefined
+  page.baseline = undefined
+  rememberPages()
+}
+
 export function select(key: string, multi = false) {
   selectionEdge.value = ''
   const ids = selected.value
@@ -269,7 +423,12 @@ export function wire(a: Pin, b: Pin) {
     const host = node(doc.value, input.target)!
     const fields = specs.value[input.port]?.module?.fields
     if (!edit({ edges })) return
-    if (replaced) notify('已替换原来的输入连接，按 Ctrl Z 可撤销')
+    if (replaced)
+      notify(
+        input.port === 'output'
+          ? '已更换保存节点，按 Ctrl Z 可撤销'
+          : '已替换原来的输入连接，按 Ctrl Z 可撤销',
+      )
     else if (fields?.some((k) => k in host.params)) notify('已改用组件参数，断开连线可恢复本地草稿')
   } catch (e) {
     notify(e)
@@ -329,7 +488,7 @@ export function download(filename: string, content: string) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 5000)
 }
-export function save() {
+export function exportWorkflow() {
   persist()
   const w = exchange(draft(), snapshot.value.capabilities.engine_version)
   download(w.name + '.lpflow.json', JSON.stringify(w, null, 2))

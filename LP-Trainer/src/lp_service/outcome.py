@@ -7,6 +7,7 @@ from lp_trainer.files import UserError, plain_path, read_json, sha256
 from lp_trainer.report import summarize_run
 
 from .assets import seal
+from .documents import verify_documents
 from .processes import job
 
 
@@ -50,6 +51,7 @@ def verified_report(store, key):
         raise UserError("结果与提交任务不匹配")
     if not report.get("artifacts_checked"):
         raise UserError("任务产物尚未完成核验")
+    verify_documents(directory, store.snapshot(key), report)
     return seal(key, directory, report)
 
 

@@ -1,6 +1,8 @@
 import { checkBinding, providers, grouped, groupScope } from './valueLinks.ts'
 import { mpKey, resolutionKey } from './size.ts'
 import { branchIndex, targetFor } from './branches.ts'
+import { isSaveLink, migrateSaveLinks } from './outputLinks.ts'
+import { maxCardWidth, minCardWidth, validCardScale } from './dimensions.ts'
 import data from '../catalog.json' with { type: 'json' }
 import type { Block, Link, Params, Pin, Snapshot, Spec, Workflow } from './types.ts'
 
@@ -32,15 +34,15 @@ export function example(): Workflow {
     newBlock('adapter', 310, 0, { [adapterKey]: 'lora' }, 'adapter'),
     newBlock('subset', 0, 230, {}, 'subset'),
     newBlock('dataset', 310, 230, {}, 'dataset'),
-    newBlock('output', 310, 452, { 'output.name': 'moss-study' }, 'output'),
     newBlock('train', 640, 110, {}, 'train'),
+    newBlock('output', 1000, 110, { 'output.name': 'moss-study' }, 'output'),
   ]
   w.edges = [
     link('model', 'adapter', 'base'),
     link('adapter', 'train', 'adapted'),
     link('subset', 'dataset', 'subset'),
     link('dataset', 'train', 'data'),
-    link('output', 'train', 'output'),
+    link('train', 'output', 'output'),
   ]
   return w
 }
@@ -51,24 +53,27 @@ export const link = (source: string, target: string, port: string, out = port): 
   out,
 })
 export const edgeKey = (e: Link) => [e.source, e.out, e.target, e.port].join(':')
+export function restoreEdge(w: Workflow, key: string) {
+  if (!key || w.edges.some((e) => edgeKey(e) === key)) return key
+  const previous = w.edges.find(
+    (e) => isSaveLink(e) && edgeKey({ ...e, source: e.target, target: e.source }) === key,
+  )
+  return previous ? edgeKey(previous) : ''
+}
 export const node = (w: Workflow, key: string) => w.nodes.find((n) => n.id === key)
 export function before(w: Workflow, to: string, port: string) {
   const { incoming, byId } = branchIndex(w)
   return byId.get(incoming.get(to)?.find((e) => e.port === port)?.source ?? '')
 }
 export function upstream(w: Workflow, target = w.target): Set<string> {
-  const result = new Set<string>(),
-    parents = new Map<string, string[]>()
-  for (const e of w.edges) {
-    if (!parents.has(e.target)) parents.set(e.target, [])
-    parents.get(e.target)!.push(e.source)
-  }
+  const result = new Set<string>()
+  const { parents } = branchIndex(w)
   const todo = [target]
   while (todo.length) {
     const current = todo.pop()!
     if (result.has(current)) continue
     result.add(current)
-    todo.push(...(parents.get(current) ?? []))
+    for (const edge of parents.get(current) ?? []) todo.push(edge.source)
   }
   return result
 }
@@ -123,9 +128,13 @@ export function connect(w: Workflow, a: Pin, b: Pin, specs: Record<string, Spec>
   }
   if (dst && specs[to.id]?.module?.fields.some((k) => providers(w, dst).has(k)))
     throw Error('该参数已共享，请在参数面板执行拆分以保留连线')
-  if (upstream(w, from.node).has(to.node)) throw Error('不能形成循环连接')
   const edge = link(from.node, to.node, to.id, from.id)
+  const save = isSaveLink(edge)
+  if (upstream(w, save ? to.node : from.node).has(save ? from.node : to.node))
+    throw Error('不能形成循环连接')
   if (w.edges.some((e) => edgeKey(e) === edgeKey(edge))) throw Error('这些端口已经相连')
+  // A task has exactly one policy. A policy can serve multiple tasks.
+  if (save) return [...w.edges.filter((e) => !(e.source === from.node && isSaveLink(e))), edge]
   return [...w.edges.filter((e) => input.many || e.target !== to.node || e.port !== to.id), edge]
 }
 export function readWorkflow(raw: string): Workflow {
@@ -196,7 +205,17 @@ export function readWorkflow(raw: string): Workflow {
     if (
       (n.label !== undefined && typeof n.label !== 'string') ||
       (n.group !== undefined && typeof n.group !== 'string') ||
-      (n.folded !== undefined && typeof n.folded !== 'boolean')
+      (n.folded !== undefined && typeof n.folded !== 'boolean') ||
+      (n.card_scale !== undefined && !validCardScale(n.card_scale)) ||
+      (n.card_width !== undefined &&
+        !(
+          Number.isInteger(n.card_width) &&
+          n.card_width >= minCardWidth(n) &&
+          n.card_width <= maxCardWidth
+        )) ||
+      (n.card_rows !== undefined &&
+        n.card_rows !== 'all' &&
+        !(Number.isSafeInteger(n.card_rows) && n.card_rows > 0))
     )
       throw Error('节点外观信息不完整')
     if (spec && spec.version === n.version) {
@@ -241,6 +260,9 @@ export function readWorkflow(raw: string): Workflow {
   for (const e of w.edges) {
     if (!e || !ids.has(e.source) || !ids.has(e.target) || !valid(e.port) || !valid(e.out))
       throw Error('连接引用了不存在的节点或端口')
+  }
+  migrateSaveLinks(w)
+  for (const e of w.edges) {
     const k = edgeKey(e)
     if (links.has(k)) throw Error('存在重复连线')
     links.add(k)

@@ -128,6 +128,15 @@ watch(expanded, async (show) => {
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
+@container node-library (max-width: 182px) {
+  .node-choice .choice-name {
+    gap: 5px;
+    padding-inline: 5px 1px;
+  }
+  .choice-name span {
+    font-size: 12px;
+  }
+}
 .node-choice .choice-add {
   width: 33px;
   flex: 0 0 33px;

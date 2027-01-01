@@ -14,6 +14,7 @@ from pathlib import Path
 from lp_trainer.files import UserError, exclusive_lock, lock_held, plain_path
 
 from .instance import descriptor
+from .paths import default_home
 
 START_TIMEOUT = 30
 
@@ -28,9 +29,9 @@ def directory(text):
 
 
 def arguments(argv):
-    parser = argparse.ArgumentParser(prog="LP-Training-Suite.exe", allow_abbrev=False)
+    parser = argparse.ArgumentParser(prog="LP-LatentPilot.exe", allow_abbrev=False)
     parser.add_argument("canvas", type=directory, help=argparse.SUPPRESS)
-    parser.add_argument("--home", type=directory, default=Path.home() / ".lp-trainer", help="服务数据目录")
+    parser.add_argument("--home", type=directory, default=default_home(), help="服务数据目录")
     parser.add_argument("--port", type=int, default=7357, help="本机端口，默认 7357")
     parser.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--monitor", action="store_true", help="仅打开原生轻量监视窗口")

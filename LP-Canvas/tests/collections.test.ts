@@ -27,9 +27,12 @@ test('group previews prefer the pipeline or transformer and show a component or 
 
 test('changing order follows the original primary, editing normalizes hidden controls without touching other entries', () => {
   const initial = { entries, primary: 0, note: 'test' }
+  const added = changeOrder('dataset', initial, 0, 'add')
+  assert.deepEqual(added.group.entries[2].params, { 'data.recursive': true })
   const copied = changeOrder('dataset', initial, 0, 'copy')
   assert.equal(copied.group.entries[2].params['data.directory'], undefined)
-  assert.equal(copied.group.entries[2].params['data.repeats'], 4)
+  assert.deepEqual(copied.group.entries[2].params, {})
+  assert.equal(initial.entries[0].params['data.repeats'], 4)
   const moved = changeOrder('dataset', initial, 1, 'up')
   assert.equal(moved.group.primary, 1)
   assert.equal(moved.current, 0)
@@ -99,7 +102,11 @@ test('batch attach reuses only a single untouched placeholder and preserves upst
     assert.equal(change.nodes.length, 7)
     assert.equal(change.edges.length, 6)
     const combined = { ...w, ...change }
-    assert.deepEqual(captureSubsets(combined, node(combined, 'dataset')!).entries, entries)
+    assert.deepEqual(captureSubsets(combined, node(combined, 'dataset')!).entries, [
+      { name: 'Train', params: { 'data.directory': '@dir/a' } },
+      { name: 'Holdout', params: { 'data.directory': '@dir/b' } },
+    ])
+    assert.deepEqual(combined.nodes.find((n) => n.label === 'Holdout')!.params, entries[1].params)
     assert.equal(node(combined, 'subset')!.label, 'Train')
     assert.deepEqual(node(combined, 'subset')!.params, entries[0].params)
     assert.equal(emptySlot(combined, node(combined, 'dataset')), undefined)

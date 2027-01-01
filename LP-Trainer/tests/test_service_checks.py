@@ -156,9 +156,13 @@ class ServiceChecks(unittest.TestCase):
                                    validation_split=0.25, validation_every=2, validation_limit=1)
                 raw["training"].update(
                     loss="huber", huber_delta=0.3, weighting="none", timestep="uniform",
-                    ema_window=0.1, schedule="cosine", warmup_steps=1, batch_size=1, gradient_every=2,
+                    ema_window=0.1, schedule="polynomial", lr_power=2., warmup_steps=2, batch_size=1,
+                    warmup_start_ratio=0.1, weight_decay=0.02, max_grad_norm=0.7,
+                    adapter_precision="fp32", gradient_every=2,
                 )
                 raw["training"].update(optimizer="muon", muon_batch=True, muon_update="legacy")
+                raw[adapter].update(rank_dropout=0.1, module_dropout=0.15)
+                raw["output"]["precision"] = "fp16"
                 raw["runtime"].update(cache_dir="cache/enc", ram_cache_mib=120, kernel_mode="auto",
                                       kernel_profile=True, lora_forward="legacy", lora_backward="legacy",
                                       int8_gemm="legacy", ffn_chunk_rows=0, ffn_gate_cache=False,
@@ -179,6 +183,11 @@ class ServiceChecks(unittest.TestCase):
                                   ("training.muon_update", "muon_kernel"), ("runtime.weight_prefetch", "transfer")):
                     self.assertEqual(after.sources[key], kind)
                 self.assertEqual(after.sources["training.huber_delta"], "loss")
+                self.assertEqual(after.sources["training.warmup_start_ratio"], "warmup")
+                self.assertEqual(after.sources["training.lr_power"], "schedule")
+                self.assertEqual(after.sources["training.adapter_precision"], "dtypes")
+                self.assertEqual(after.sources["training.weight_decay"], "update_limits")
+                self.assertEqual(after.sources["output.precision"], "output")
                 self.assertEqual(after.sources["data.flip"], "augment")
                 self.assertEqual(self.compile(import_native(self.roots, after.native)).cfg, after.cfg)
                 model = compile_branch(self.roots, w, "model", "model")
@@ -724,6 +733,39 @@ class ServiceChecks(unittest.TestCase):
                 with run.stage("train"):
                     self.fail("changed initialization file used")
 
+    def test_live_progress_visible_while_file_is_open_and_identity_is_unchanged(self):
+        import threading
+        from lp_service.checks import Checks
+        from lp_trainer.files import sha256
+
+        _, expected = inspect_branch(self.roots, self.compile())
+        checks = Checks(self.roots)
+        reading, release = threading.Event(), threading.Event()
+
+        def observe(path, *, on_read):
+            def chunk(size):
+                on_read(size)
+                reading.set()
+                if not release.wait(10):
+                    raise AssertionError("read did not resume")
+            return sha256(path, on_read=chunk)
+
+        with (patch("lp_trainer.models.inventory._LARGE", 1),
+              patch("lp_trainer.models.inventory.sha256", side_effect=observe)):
+            try:
+                key = checks.begin({"flow": self.flow, "target": "train"})["id"]
+                self.assertTrue(reading.wait(10))
+                view = checks.get(key)["view"]
+                self.assertEqual(view["state"], "checking")
+                self.assertEqual(view["progress"]["type"], "model_reading")
+                self.assertLess(view["progress"]["bytes"], view["progress"]["total"])
+            finally:
+                release.set()
+                checks.close()
+        record = checks.get(key)
+        self.assertEqual(record["view"]["state"], "ready")
+        self.assertEqual(record["identity"], expected)
+
     def test_real_check_pins_content_and_has_no_side_effects(self):
         c = self.compile()
         with patch("lp_trainer.models.discovery.download", side_effect=AssertionError("network")):
@@ -779,11 +821,72 @@ class ServiceChecks(unittest.TestCase):
             self.assertEqual(error.exception.info["node"], kind)
             self.assertEqual(error.exception.info["field"], "resume." + kind)
 
+    def test_downstream_output_and_legacy_input_compile_identically(self):
+        current = self.compile()
+        flow = copy.deepcopy(self.flow)
+        edge = next(e for e in flow["edges"] if e["port"] == "output")
+        self.assertEqual((edge["source"], edge["target"]), ("train", "output"))
+        self.assertGreater(blocks(flow)["output"]["x"], blocks(flow)["train"]["x"])
+        edge.update(source="output", target="train")
+        original = copy.deepcopy(flow)
+        old = self.compile(flow)
+        self.assertEqual(flow, original)
+        self.assertEqual(old.key, current.key)
+        self.assertEqual(old.native, current.native)
+        self.assertEqual(old.sources, current.sources)
+        for broken in ({"target": "missing"}, {"port": "other"}, {"out": "other"}):
+            bad = dict(source="train", target="output", port="output", out="output")
+            bad.update(broken)
+            with self.subTest(broken=broken), self.assertRaisesRegex(Problem, "「保存」"):
+                self.compile({**flow, "edges": [*flow["edges"], bad]})
+        flow["edges"].append(dict(source="train", target="output", port="output", out="output"))
+        with self.assertRaisesRegex(Problem, "重复"):
+            self.compile(flow)
+        flow["edges"] = [e for e in flow["edges"] if e["port"] != "output"]
+        with self.assertRaisesRegex(Problem, "「保存」") as missing:
+            self.compile(flow)
+        self.assertEqual(missing.exception.info["node"], "train")
+        self.assertEqual(missing.exception.info["port"], "output")
+
+    def test_downstream_outputs_keep_branch_paths_and_shared_values_separate(self):
+        w = self.flow
+        nodes = blocks(w)
+        other = dict(nodes["output"], id="out_b", params={**nodes["output"]["params"],
+                                                          "output.name": "branch-b"})
+        w["nodes"].extend([dict(nodes["train"], id="b"), other,
+                           dict(id="interval", kind="value", version=1, params={"training.save_every": 3})])
+        w["edges"].extend([{**e, "target": "b"} for e in w["edges"] if e["target"] == "train"])
+        w["edges"].append(dict(source="interval", target="out_b", out="value", port="value"))
+        edge = dict(source="b", target="out_b", port="output", out="output")
+        w["edges"].append(edge)
+        first = self.compile()
+        with self.assertRaisesRegex(Problem, "重复设置"):
+            compile_branch(self.roots, w, "b")
+        other["params"].pop("training.save_every")
+        second = compile_branch(self.roots, w, "b")
+        self.assertNotEqual(first.cfg["output"]["name"], "branch-b")
+        self.assertEqual(second.cfg["output"]["name"], "branch-b")
+        self.assertEqual(second.cfg["training"]["save_every"], 3)
+        self.assertEqual(second.sources["training.save_every"], "interval")
+        self.assertNotIn("out_b", first.branch.order)
+        self.assertNotIn("train", second.branch.order)
+        w["edges"].append(dict(source="b", target="output", port="output", out="output"))
+        with self.assertRaisesRegex(Problem, "只能连接一个"):
+            compile_branch(self.roots, w, "b")
+        self.assertEqual(self.compile().key, first.key)
+        w["edges"].remove(edge)
+        other["params"].pop("output.parent")
+        shared = compile_branch(self.roots, w, "b")
+        self.assertEqual(shared.cfg["output"], first.cfg["output"])
+        self.assertNotIn("interval", shared.branch.order)
+        self.assertNotIn("b", self.compile().branch.order)
+
     def test_branch_isolation_with_separate_bad_target(self):
         w = self.flow
         w["nodes"].append(dict(id="b", kind="train", version=1, params={"training.max_steps": 0}))
         # Both see the same inputs but only b has an invalid explicit parameter.
         w["edges"].extend([{**e, "target": "b"} for e in w["edges"] if e["target"] == "train"])
+        w["edges"].append(dict(source="b", target="output", port="output", out="output"))
         self.assertEqual(self.compile(w).cfg["training"]["max_steps"], 4)
         with self.assertRaises(Problem) as error:
             compile_branch(self.roots, w, "b")

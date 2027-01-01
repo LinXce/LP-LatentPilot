@@ -4,11 +4,11 @@ import { example, newBlock, link } from '../src/flow/graph.ts'
 await withPage(async (page) => {
   const w = example()
   const second = { ...newBlock('train', 1300, 400, { 'training.batch_size': 6 }, 'other'), label: '目标 B' }
-  w.nodes.push(second, newBlock('output', 950, 550, { 'output.name': 'other' }, 'out2'))
+  w.nodes.push(second, newBlock('output', 1660, 400, { 'output.name': 'other' }, 'out2'))
   w.edges.push(
     link('adapter', 'other', 'adapted'),
     link('dataset', 'other', 'data'),
-    link('out2', 'other', 'output'),
+    link('other', 'out2', 'output'),
   )
   for (let i = 0; i < 26; i++) {
     const sub = newBlock('subset', -320, 400 + i * 275, {}, 'sub' + i)

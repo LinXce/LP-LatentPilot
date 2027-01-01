@@ -1,4 +1,5 @@
 """Row-bounded MOSS FFN. Never partition attention, batch or a reduction dimension."""
+from ..components.adapters.base import uses_dropout
 from .registry import allows
 
 
@@ -7,7 +8,7 @@ def chunk_limit(cfg):
     if not allows(cfg, "ffn_chunks") or not cfg["training"].get("gradient_checkpointing"):
         return 0
     opts = cfg.get("lora", {})
-    if opts.get("dropout") or opts.get("mod_rank"):
+    if uses_dropout(opts) or opts.get("mod_rank"):
         return 0
     runtime = cfg["runtime"]
     rows = runtime.get("ffn_chunk_rows", -1)

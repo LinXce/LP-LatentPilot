@@ -116,6 +116,13 @@ def training_plan(args, samples):
     warmup = warmup_updates(args, target)
     if warmup > target:
         raise UserError(f"预热步数不能超过总更新次数 {target}")
+    hold = args.get("hold_steps", 0)
+    if hold and warmup + hold >= target:
+        raise UserError(f"training.hold_steps 与预热步数之和必须小于总更新次数 {target}")
+    if args.get("schedule") == "cosine_restarts":
+        remaining = target - max(1, warmup + hold)
+        if remaining < 2 * args.get("lr_cycles", 2):
+            raise UserError(f"training.lr_cycles 每个周期至少需要两个衰减步，当前可用 {remaining} 步")
     if target > 100000000:
         raise UserError("总更新次数超过 1 亿，请调整轮次或重复数")
     examples = sum(size*n for size,n in counts.items())
@@ -192,14 +199,24 @@ def learning_rate(args, step, target):
     """The next update is one-based. Resume recomputes the schedule from its cursor."""
     base, warmup = args["learning_rate"], warmup_updates(args, target)
     if step <= warmup:
-        return base * step / warmup
-    if args["schedule"] == "constant":
+        start = args.get("warmup_start_ratio", 0.)
+        if not start:
+            return base * step / warmup
+        return base * (start + (1 - start) * step / warmup)
+    peak = max(1, warmup + args.get("hold_steps", 0))
+    curve = args["schedule"]
+    if curve == "constant" or step <= peak:
         return base
-    # Start at the peak. For very short runs do not turn the only update into zero.
-    fraction = (step - max(1, warmup)) / max(1, target - max(1, warmup))
+    fraction = (step - peak) / max(1, target - peak)
     factor = 1 - fraction
-    if args["schedule"] == "cosine":
+    if curve == "cosine_restarts":
+        # Compute cycle boundaries with integer steps. Resume never accumulates drift.
+        phase = ((step - peak) * args.get("lr_cycles", 2)) % (target - peak)
+        fraction = 1. if step == target else phase / (target - peak)
+    if curve in ("cosine", "cosine_restarts"):
         factor = 0.5 * (1 + math.cos(math.pi * fraction))
+    elif curve == "polynomial":
+        factor = factor ** args.get("lr_power", 1.)
     floor = args["min_lr_ratio"]
     return base * (floor + (1 - floor) * factor)
 

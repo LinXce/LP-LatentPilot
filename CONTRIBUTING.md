@@ -27,6 +27,7 @@ try {
 - 改参数定义时，先在引擎侧维护原生配置和 `schema.json`，核对变更后重新导出画布目录。不要单独修改画布副本来消除报错。
 - 改协议时，同步两端 `tests/contract-v*.json`。新增不兼容协议须规定旧工作流的读取和错误提示，并覆盖离线编辑与重新连接。
 - 影响服务或界面时按[浏览器联调步骤](LP-Canvas/docs/联调与复查.md)建立独立 CPU 测试目录。日常选择受影响的场景，复查时覆盖队列、重启、同名任务、停止、采样与恢复等完整流程。实机验证另用空闲设备和单独的数据目录。
+- 在空闲 CUDA 设备上复查算子时，可在独立的 PowerShell 会话里设置 `$env:LP_TEST_CUDA = '1'` 再执行引擎测试。与测速、队列、启动器和浏览器训练用例顺序运行。`check-storage` 只操作临时服务目录中的合成缓存，`check-tuning` 使用独立微型管线，确认测速不入队、应用后的配置正确且可撤销。
 
 ### Agent 编辑与 MCP
 
@@ -34,16 +35,19 @@ try {
 
 ```powershell
 .\.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_agent tests.test_library
+.\.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_workflow_files tests.test_service_http
 .\local\mcp-env\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_agent_mcp
 ```
 
 在画布目录按[联调说明](LP-Canvas/docs/联调与复查.md)生成微型管线后执行 `npm run test:e2e -- check-agent`。检查代理命令、剪贴板失败回退、返回窗口刷新、草稿隔离及实际预检参数。此场景也会随默认浏览器套件运行。
 
+涉及工作流存储时，在画布目录运行 `npm run test:e2e -- check-workflow-files check-workflow-menu check-workflow-pages check-workflow-picker`。使用一次性服务目录验证文件名、移位、复制、备份、冲突和清空测试浏览器缓存后的恢复。测试不会在用户桌面打开资源管理器。升级演练先用 SQLite 备份接口取副本，核对迁移前后的图、条目编号、修订和访问时间，再从文件重建副本索引。参见[文件迁移约定](LP-Trainer/docs/12-本地服务与任务协议.md#workflow-files)。
+
 <a id="launcher"></a>
 
 ## 验证 Windows 启动器
 
-总目录的 `LP-Training-Suite.exe` 是 x64 本机构建产物，版本资源跟随 LP-Canvas。快照保留 `tools/launcher/` 下的 C 和 C++ 源码、图标生成器、许可证、构建及验证工具，以及 LP-Trainer 中的启动辅助模块。前端仍构建 `index.html` 和 `monitor.html`，后者供浏览器使用。
+总目录的 `LP-LatentPilot.exe` 是 x64 本机构建产物，版本资源跟随 LP-Canvas。快照保留 `tools/launcher/` 下的 C 和 C++ 源码、图标生成器、许可证、构建及验证工具，以及 LP-Trainer 中的启动辅助模块。前端仍构建 `index.html` 和 `monitor.html`，后者供浏览器使用。
 
 在 Windows 安装 MSVC x64 C++20 生成工具和 Windows 11 SDK（含 C++/WinRT）。构建脚本使用 [WebView2 SDK 1.0.4402.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50) 的 x64 静态加载器。首次构建会从 NuGet 下载指定包，先验证 SHA-256 再提取声明的文件。离线构建可预先放入 `local/sdk/microsoft.web.webview2.1.0.4402.50.nupkg`。升级 SDK 时核对 `tools/launcher/sdk.py`、[许可](tools/launcher/licenses/WebView2-LICENSE.txt)与[随附声明](tools/launcher/licenses/WebView2-NOTICE.txt)。完整画布另需本机 WebView2 Evergreen 运行时。见[微软分发说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)。
 
@@ -60,7 +64,7 @@ python -B tools\launcher\measure.py
 python -B tools\launcher\measure.py --gpu-ui
 ```
 
-- `check.py` 使用 `--no-open --no-picker` 核对启动、复用、冲突、失效记录和脚本兼容性。`check_desktop.py` 在单独的 Windows 桌面上检查原生窗口、唤回、最小化、编辑器切换和关闭。两者使用临时端口和测试目录，退出请求只发往已确认归属的空闲测试服务。
+- `check.py` 使用 `--no-open --no-picker` 核对启动、复用、冲突、失效记录和脚本兼容性。`check_desktop.py` 在单独的 Windows 桌面上检查原生窗口、唤回、任务栏最小化、编辑器切换和关闭。两者使用临时端口和测试目录，退出请求只发往已确认归属的空闲测试服务。
 - `check_close.py` 在独立 Windows 桌面通过 Windows PowerShell 与 UI Automation 操作生产窗口，覆盖画布、原生监视、托盘的关闭提醒和渲染异常回退。用隔离的 CPU 任务核对最小化后的进度、关闭前的任务清单、服务端口释放、保存点核验与重启后的队列状态，无需操作用户桌面或打开浏览器调试端口。构建还会用 Windows SDK 的 `mt.exe` 核对通用控件清单，校验通过才替换 EXE。详见[桌面退出联调](LP-Canvas/docs/联调与复查.md#close21)。
 - `check_exit_queue.py` 在暂停出队的独立目录中提交 103 个小型 CPU 任务，核对跨页确认、退出期间替换服务、同实例复用和重开后的编号清单。该用例不启动训练。
 - `check_tray.py` 使用训练器的测试环境构造小型 CPU 模型，在独立 Windows 桌面与临时服务目录验证暂停队列、自动轻量监视、恢复画布和 512 步完整产物。加 `--measure` 时采集与下列脚本相同的界面计数。常规启动不会执行测试。
@@ -75,15 +79,20 @@ python -B tools\launcher\measure.py --gpu-ui
 - 在生成标记外写使用说明。新增节点时按节点库顺序添加 `<a id="node-节点编号"></a>`、同名三级标题、用途、`<!-- lp:auto 节点编号 -->` 和 `<!-- lp:end -->`。同步程序只更新标记内的内容。删除或改名时检查旧链接。新增模板也要补充模板速查表。
 - `npm --prefix .\LP-Canvas run docs:nodes -- --check` 和 `npm --prefix .\LP-Canvas test` 只核对手册。总项目 `check` 另核对版本、目录与字段名称来源，`check --live` 再与后端实时目录比对。保持一份手册，历史版本随源码快照存档。
 
-以下命令仅在需要同步参数时运行，会更新画布内置目录。
+参数、组件或引擎版本变动后，先同步原生 `schema.json` 和画布内置目录。两份文件都包含引擎版本，单独升版也要同步。
 
 ```powershell
+$schema = & .\LP-Trainer\.venv\Scripts\python.exe -I -B -X utf8 -m lp_trainer schema
+if ($LASTEXITCODE -ne 0 -or -not $schema) { throw '引擎参数表生成失败' }
+($schema -join "`n") + "`n" | Set-Content -LiteralPath .\LP-Trainer\schema.json -Encoding utf8NoBOM -NoNewline
 .\LP-Trainer\.venv\Scripts\python.exe -I -B -X utf8 .\LP-Trainer\tools\export_catalog.py --output .\LP-Canvas\src\catalog.json
 npm --prefix .\LP-Canvas run docs:nodes
 python -B tools\maintain.py check --live
 ```
 
 ## 本地源码快照
+
+命名工作流默认保存在套件根目录的 `workflows/`。根目录的运行数据目录及任意子目录中的 `*.lpflow.json` 都不进入公开源码快照。更改工作流目录后，可运行 `node tools/check.mjs check-workflow-location check-workflow-files` 验证迁移、恢复和文件同步。该命令在 LP-Canvas 目录运行，使用上文配置的隔离环境。
 
 大改前、完成一个可验证的改动后、当天收工时按需保存。说明中写清改动和实际测试结果。前后端没有同时改完也能保存，此时静态配套检查失败会显示为「工作中」。快照校验只核对内容，功能测试要单独运行。
 
@@ -95,13 +104,13 @@ python -B tools\maintain.py list
 python -B tools\maintain.py verify
 ```
 
-首次保存前可跳过 `diff`。省略编号时读取最近完成的快照。`diff` 逐文件标出新增 A、修改 M、删除 D。默认存放于总目录的同级路径 `_backups/LP-Training-Suite/versions/<编号>/`，内含源码 ZIP 和 `manifest.json`。清单保留本机时间、说明、静态检查结果、归档和各文件的 SHA-256。用 `--store` 指定其他盘时，把它放在子命令之前。
+首次保存前可跳过 `diff`。省略编号时读取最近完成的快照。`diff` 逐文件标出新增 A、修改 M、删除 D。默认存放于总目录的同级路径 `_backups/LP-LatentPilot/versions/<编号>/`，内含源码 ZIP 和 `manifest.json`。清单保留本机时间、说明、静态检查结果、归档和各文件的 SHA-256。用 `--store` 指定其他盘时，把它放在子命令之前。
 
 ```powershell
 $id = Read-Host '输入 list 中的快照编号'
 python -B tools\maintain.py verify $id
 python -B tools\maintain.py diff $id
-python -B tools\maintain.py restore $id --to "..\LP-Training-Suite-review-$id"
+python -B tools\maintain.py restore $id --to "..\LP-LatentPilot-review-$id"
 ```
 
 恢复要求一个全新的目录，路径不能位于工作区或快照库内。先对照恢复的文件，确认后只取需要的改动。快照仅含源码、文档、测试、依赖清单和构建工具。依赖环境、模型权重、用户数据、队列数据库、训练记录与产物需另外备份。请定期把完整的快照目录复制到另一块物理盘，并从副本验证恢复。

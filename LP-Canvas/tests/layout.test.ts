@@ -55,6 +55,25 @@ test('TOML layout and optional branches leave each train input unobstructed and 
     }
 })
 
+test('compact layouts keep late input wires above the next card alongside all result views', () => {
+  for (const first of ['loss', 'ema']) {
+    const w = example()
+    for (const kind of [first, 'grad_monitor']) {
+      w.nodes.push(newBlock(kind, 0, 0, {}, kind))
+      w.edges.push(link(kind, 'train', kind))
+    }
+    for (const [kind, port] of [
+      ['chart', 'metrics'],
+      ['gallery', 'previews'],
+      ['artifacts', 'artifacts'],
+    ]) {
+      w.nodes.push(newBlock(kind, 0, 0, {}, kind))
+      w.edges.push(link('train', kind, port))
+    }
+    checkGeometry({ ...w, nodes: layout(w) })
+  }
+})
+
 test('expanded training inputs stay clear of each other and keep controls visible on a desktop', () => {
   const w = example()
   for (const kind of ['runtime', 'batch', 'noise', 'loss', 'ema', 'grad_monitor']) {

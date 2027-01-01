@@ -30,22 +30,24 @@ def environment():
 OPTIONAL_DEFAULTS = {
     "data": {"validation_only": False, "validation_split": 0., "validation_seed": 42,
              "validation_every": 100, "validation_limit": 0},
-    "lora": {"groups": [], "up_lr_ratio": 1., "mod_rank": 0, "mod_alpha": 0.,
+    "output": {"precision": "bf16"},
+    "lora": {"rank_dropout": 0., "module_dropout": 0., "groups": [], "up_lr_ratio": 1., "mod_rank": 0, "mod_alpha": 0.,
              "projections": [], "down_init": "kaiming", "svd_solver": "auto", "svd_slice": 0,
              "svd_slice_count": 0, "svd_drop_loud": 0, "channel_mean": "", "channel_stats": "",
              "calibration_samples": 8},
     "runtime": {"low_vram": False, "vram_budget_gib": 0.0, "vae_encode_cpu": False, "vae_batch_size": 1,
                 "text_encoder_batch_size": 1, "prefetch_batches": 0,
                 "activation_cache_mib": -1, "kernel_mode": "auto",
-                "kernel_profile": False, "int8_gemm": "auto", "lora_forward": "auto",
+                "kernel_profile": False, "nvfp4_backward": False, "int8_gemm": "auto", "lora_forward": "auto",
                 "lora_backward": "auto", "ffn_chunk_rows": -1, "ffn_gate_cache": True,
                 "weight_prefetch": "auto", "attention_backend": "auto"},
-    "training": {"warmup_ratio": 0., "dynamic_batch_size": False, "max_batch_tokens": 0, "token_bucketing": False,
+    "training": {"adapter_precision": "auto", "warmup_start_ratio": 0., "hold_steps": 0,
+                 "lr_cycles": 2, "lr_power": 1., "warmup_ratio": 0., "dynamic_batch_size": False, "max_batch_tokens": 0, "token_bucketing": False,
                  "drop_last": False, "gradient_every": 0, "gradient_top_k": 3,
                  "beta1": 0.9, "beta2": -1., "eps": 0., "momentum": 0.95, "nesterov": True,
                  "ns_steps": 5, "adjust_lr_fn": "match_rms_adamw", "muon_batch": True,
                  "muon_update": "auto"},
-    "lokr": {"projections": []},
+    "lokr": {"projections": [], "rank_dropout": 0., "module_dropout": 0.},
 }
 
 
@@ -208,7 +210,15 @@ def verify_identity(stored, expected, *, preflight=False, cfg=None):
         # storing the policy separately. Suggest a field only on an exact match.
         from .config import fields_for
 
-        field = fields_for(registry.REGISTRY.resolve(cfg)).get("runtime.kernel_mode")
+        fields = fields_for(registry.REGISTRY.resolve(cfg))
+        if "runtime.nvfp4_backward" in fields:
+            enabled = not cfg["runtime"].get("nvfp4_backward", False)
+            runtime = {**cfg["runtime"], "nvfp4_backward": enabled}
+            if settings_digest({**cfg, "runtime": runtime}) == stored["settings"]:
+                action = "开启" if enabled else "关闭"
+                raise UserError(f"完整恢复的 NVFP4 反向设置不匹配，请{action}「NVFP4 反向」"
+                                f"（runtime.nvfp4_backward = {str(enabled).lower()}）")
+        field = fields.get("runtime.kernel_mode")
         for policy in field.choices if field else ():
             runtime = {**cfg["runtime"], "kernel_mode": policy}
             if settings_digest({**cfg, "runtime": runtime}) == stored["settings"]:

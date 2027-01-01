@@ -7,7 +7,8 @@ from .artifacts import Archive, inspect_only
 from .files import UserError, fingerprint, plain_path, read_json, sha256, validate_name, write_json
 
 
-def _weights(source, spec):
+def _weights(source, spec, precision="bf16"):
+    from .methods.weights import export_tensor
     import torch
     from safetensors.torch import load_file
 
@@ -19,10 +20,7 @@ def _weights(source, spec):
             value = params.pop(key, None)
             if value is None or tuple(value.shape) != shapes[external]:
                 raise UserError(f"保存点与目标层不匹配 {key}")
-            value = value.to(dtype=torch.bfloat16)
-            if not torch.isfinite(value).all():
-                raise UserError(f"导出张量含非有限值 {key}")
-            values[f"{spec.external(prefix)}.{external}"] = value.contiguous()
+            values[f"{spec.external(prefix)}.{external}"] = export_tensor(value, precision, key)
         values[f"{spec.external(prefix)}.alpha"] = torch.tensor(spec.alpha_for(prefix), dtype=torch.float32)
     if params:
         raise UserError(f"保存点包含未绑定参数 {min(params)}")
@@ -68,14 +66,15 @@ def recover_exports(state_path, output):
         from .methods.weights import write_export
 
         outputs = []
+        precision = cfg["output"].get("precision", "bf16")
         for ema in ([False, True] if state["ema"] else [False]):
             source = plain_path(folder / ("ema.safetensors" if ema else "trainable.safetensors"))
-            weights = _weights(source, spec)
+            weights = _weights(source, spec, precision)
             if sha256(source) != manifest["files"][source.name]["sha256"]:
                 raise UserError("重新导出期间保存点发生变化")
             path = write_export(target, name, weights, state["step"], archive.run_id,
                                 component=component, method=adapter.id, final=state["step"] == archive.target,
-                                is_ema=ema, adapter_revision=adapter.revision, layers=len(layout))
+                                is_ema=ema, adapter_revision=adapter.revision, layers=len(layout), precision=precision)
             spec.check(path)
             outputs.append(path.relative_to(target).as_posix())
             del weights
