@@ -25,6 +25,7 @@ import QuickSettings from './QuickSettings.vue'
 import PathPicker from './PathPicker.vue'
 import Modal from './Modal.vue'
 
+defineProps<{ parameterMode?: boolean }>()
 const emit = defineEmits<{ service: [] }>()
 const invalid = ref(false)
 const paths = computed(() => review.value.filter((r) => r.path !== undefined))
@@ -189,7 +190,7 @@ async function confirm() {
       </div>
       <QuickSettings v-model:invalid="invalid" />
       <p class="note">
-        修改会同步到画布，可撤销。点击名称可定位参数。{{
+        修改会同步到工作流，可撤销。点击名称可定位参数。{{
           preview ? '数据预览不会提交训练。' : '预检通过后需再次确认才会入队。'
         }}
       </p>
@@ -199,7 +200,9 @@ async function confirm() {
         {{ online ? '检查引擎版本' : '离线编辑 · 连接引擎' }}
       </button>
       <span class="grow" />
-      <button class="outline" @click="prepareOpen = false">返回画布</button>
+      <button class="outline" @click="prepareOpen = false">
+        {{ parameterMode ? '返回训练面板' : '返回画布' }}
+      </button>
       <button class="primary" v-if="runTarget" :disabled="!canCheck || invalid" @click="confirm">
         <CircleCheck :size="16" />
         {{ preview ? '预览数据' : '开始预检' }}

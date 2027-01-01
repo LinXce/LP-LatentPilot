@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.4.0.dev17",
+  "engine_version": "0.4.0.dev19",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -1336,7 +1336,7 @@
     },
     "data.caption_format": {
       "default": "text",
-      "detail": "纯文本、逗号分隔的标签、布局 JSON 或固定提示词",
+      "detail": "文本、逗号分隔的标签和固定提示词都可以同时加前后缀。布局 JSON 含空间信息，不支持前后缀和水平翻转",
       "choices": [
         "text",
         "tags",
@@ -1389,7 +1389,7 @@
     },
     "data.prefix": {
       "default": "",
-      "detail": "在文本标签开头添加的内容，包含分隔符",
+      "detail": "在文本标签开头添加内容，如需逗号和空格请一并填写。可与后缀同时使用",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -1400,7 +1400,7 @@
     },
     "data.suffix": {
       "default": "",
-      "detail": "在文本标签末尾追加的内容，包含分隔符",
+      "detail": "在文本标签末尾追加内容，如需逗号和空格请一并填写。可与前缀同时使用",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -1590,7 +1590,7 @@
     },
     "training.optimizer": {
       "default": "adamw",
-      "detail": "优化器，Lion 仅保留一组动量",
+      "detail": "AdamW 使用两组矩估计，Lion 仅保留一组动量。Muon 对二维矩阵做正交化更新，可批量处理同形矩阵",
       "choices": [
         "adamw",
         "lion",
@@ -1711,7 +1711,7 @@
     },
     "training.warmup_steps": {
       "default": 0,
-      "detail": "线性预热更新次数",
+      "detail": "线性预热更新次数，使用预热比例时设为 0",
       "choices": [],
       "minimum": 0,
       "maximum": 100000000,
@@ -1719,6 +1719,17 @@
       "required": false,
       "multiple_of": null,
       "type": "int"
+    },
+    "training.warmup_ratio": {
+      "default": 0.0,
+      "detail": "按总更新次数线性预热，如 0.05 表示 5%。向下取整，启用时至少 1 步。0 使用预热步数",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 1,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
     },
     "training.min_lr_ratio": {
       "default": 0.0,
@@ -1923,7 +1934,7 @@
     },
     "training.save_every_epochs": {
       "default": 0,
-      "detail": "按完整轮次保存，0 关闭此项",
+      "detail": "按完整轮次保存，0 关闭此项。只按轮次保存时，请将每隔步数保存设为 0",
       "choices": [],
       "minimum": 0,
       "maximum": 1000000,

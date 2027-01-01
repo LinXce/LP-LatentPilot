@@ -31,9 +31,10 @@ export const canUndo = ref(false),
   canRedo = ref(false),
   saved = ref(true),
   readonly = ref(false)
-export const focus = shallowRef<{ id?: string; fit?: boolean }>({})
+export const focus = shallowRef<{ id?: string; fit?: boolean; field?: string }>({})
 export const library = ref(innerWidth >= 1160),
   inspector = ref(innerWidth >= 900),
+  parameterMode = ref(false),
   drawer = ref(false)
 const undoStack: Workflow[] = [],
   redoStack: Workflow[] = []
@@ -41,6 +42,8 @@ let timer = 0,
   edited = false
 export const draft = () => ({ ...doc.value, view: view.value, viewport: viewport.value })
 function persist() {
+  // An explicit save supersedes the queued debounce, including its failure notification.
+  clearTimeout(timer)
   if (readonly.value || saved.value) return
   try {
     saved.value = persistDraft(draft(), edited)
@@ -84,6 +87,7 @@ export function saveToTray(panel: boolean, tab: string) {
       edge: selectionEdge.value,
       library: library.value,
       inspector: inspector.value,
+      parameterMode: parameterMode.value,
       panel,
       tab,
     })
@@ -140,6 +144,7 @@ if (restoredSession) {
   selectionEdge.value = restoredSession.edge
   library.value = restoredSession.library && innerWidth >= 900
   inspector.value = restoredSession.inspector && innerWidth >= 900
+  parameterMode.value = restoredSession.parameterMode === true
   historyFlags()
 }
 export function edit(change: Partial<Workflow>) {
@@ -200,11 +205,9 @@ export function select(key: string, multi = false) {
         : [...ids, key]
       : [key]
 }
-export const focusField = shallowRef<{ key: string }>({ key: '' })
 export function jump(key: string, field = '') {
-  focusField.value = { key: field }
   select(key)
-  focus.value = { id: key }
+  focus.value = { id: key, field }
   inspector.value = true
   if (innerWidth < 900) library.value = false
 }
@@ -255,6 +258,7 @@ export function add(kind: string, at: Point, origin?: Pin) {
   if (edit(next)) {
     select(block.id)
     if (slot?.source) notify('已从原组件复制参数并切换连接，按 Ctrl Z 可撤销')
+    return block
   }
 }
 export function wire(a: Pin, b: Pin) {

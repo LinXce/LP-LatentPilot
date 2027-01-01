@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { grouped, groupScope } from '../flow/valueLinks'
-import { fallback, inheritedKeys } from '../flow/groupValues'
+import { cardProperties } from '../flow/cardProperties'
+import { fieldOwner } from '../flow/preparation'
 import { hints } from '../flow/hints'
 import { computed } from 'vue'
 import Observation from '../run/Observation.vue'
@@ -9,31 +9,30 @@ import { branchIndex } from '../flow/branches'
 import InlineField from './InlineField.vue'
 import {
   ChevronDown,
-  ChevronRight,
-  Folder,
+  Settings2,
   ChevronsRight,
   ChevronUp,
   UnfoldHorizontal,
   FoldHorizontal,
   ScanEye,
 } from '@lucide/vue'
-import { specs, roots, online, snapshot } from '../client'
-import { ranges } from '../flow/layers'
-import { providers, providerFor } from '../flow/valueLinks'
-import { isSize, sizeKey } from '../flow/size'
+import { specs, online } from '../client'
+import { providers } from '../flow/valueLinks'
 import { parts } from '../flow/modules'
 import { toggleParts } from '../flow/moduleActions'
 import { canPreview, preflight, previewFor, reopenPreview } from '../flow/preflight'
 import type { Block } from '../flow/types'
 import { doc, patch, jump, readonly, edit } from '../flow/editor'
 import { color, height, icons, width, socketY } from '../flow/visual'
-import { quick, display, label, megapixels } from '../flow/labels'
-import { fieldsFor, shortKey, setField, enabled } from '../flow/fields'
+import { quick } from '../flow/labels'
+import { fieldsFor } from '../flow/fields'
+const emit = defineEmits<{ editSettings: [id: string, key?: string] }>()
 const props = defineProps<{
   n: Block
   chosen: boolean
   active: boolean
   compact: boolean
+  animate?: boolean
   wireTypes?: { side: string; types: string[] }
 }>()
 const n = computed(() => props.n)
@@ -45,52 +44,18 @@ const modules = computed(() => parts(doc.value, n.value, specs.value))
 const expanded = computed(() => modules.value.every((p) => p.source))
 const connected = computed(() => new Set(modules.value.filter((p) => p.source).map((p) => p.kind)))
 const shared = computed(() => providers(doc.value, n.value))
-const ownerFor = (key: string) => {
-  const owner = modules.value.find((p) => p.source && p.fields.includes(key))?.source ?? n.value
-  return providerFor(owner === n.value ? shared.value : providers(doc.value, owner), key) ?? owner
-}
 const warnings = computed(() => hints(doc.value, n.value, spec.value, fieldsFor(n.value)))
-const rows = computed(() => {
-  if (spec.value?.version !== n.value.version) return []
-  const fields = fieldsFor(n.value)
-  const keys =
-    n.value.kind === 'value'
-      ? Object.keys(n.value.params)
-      : n.value.kind === 'subset' && ownerFor('data.validation_only').params['data.validation_only']
-        ? ['data.directory', 'data.caption_format', 'data.validation_only']
-        : n.value.kind === 'caption' && n.value.params['data.caption_format'] === 'fixed'
-          ? ['data.caption_format', 'data.fixed_caption', 'data.prefix']
-          : (quick[n.value.kind] ?? [])
-  return keys
-    .filter((k) => !grouped(doc.value, n.value) || !groupScope.includes(k))
-    .map((k) => {
-      const key = isSize(k) ? sizeKey(ownerFor(k).params) : shortKey(n.value, k),
-        field = fields[key],
-        v =
-          ownerFor(key).params[key] ??
-          (n.value.kind === 'layer_group' && inheritedKeys.includes(key)
-            ? fallback(doc.value, n.value, key, snapshot.value)
-            : field?.default)
-      const path = !!field?.path
-      const text =
-        path && v ? (roots.value.find((x) => x.ref === v)?.name ?? String(v).split('/').at(-1)) : display(v)
-      const short =
-        key.endsWith('.blocks') && Array.isArray(v)
-          ? ranges(v as number[]) || '全部层'
-          : key === 'runtime.compute_mode' && v === 'fast_int8'
-            ? 'INT8 加速'
-            : text
-      return { key, field, v, path, text, short }
-    })
-    .filter(
-      (row) =>
-        row.field &&
-        (ownerFor(row.key).kind === 'value' ||
-          enabled(row.key, ownerFor(row.key).params, ownerFor(row.key).kind)),
-    )
-})
+const rows = computed(() =>
+  cardProperties(n.value).slice(0, height(n.value) >= 208 && !training.value ? 3 : 2),
+)
+const editable = computed(
+  () =>
+    !!spec.value &&
+    spec.value.version === n.value.version &&
+    (!!quick[n.value.kind] || n.value.kind === 'value'),
+)
 function openField(key: string) {
-  jump(ownerFor(key).id, key)
+  jump(fieldOwner(doc.value, n.value, key, specs.value).id, key)
 }
 function chooseTarget() {
   edit({ target: n.value.id })
@@ -106,15 +71,25 @@ function chooseTarget() {
       '--tint': color(n.kind),
       width: width(n) + 'px',
       height: height(n) + 'px',
+      '--summary-shift': (height(n) - 48) / 2 + 'px',
       transform: 'translate(' + n.x + 'px,' + n.y + 'px)',
     }"
     tabindex="0"
     @keydown.enter.self="jump(n.id)"
-    @dblclick.stop="jump(n.id)"
+    @dblclick.self.stop="jump(n.id)"
   >
     <header>
       <component :is="icons[n.kind] || icons.unknown" :size="19" />
-      <strong>{{ title }}</strong>
+      <strong :title="compact ? undefined : title">{{ title }}</strong>
+      <button
+        v-if="!compact && editable"
+        class="more-settings"
+        :title="'编辑「' + title + '」的全部参数'"
+        :aria-label="title + ' · 全部参数'"
+        @click="emit('editSettings', n.id)"
+      >
+        <Settings2 :size="15" />
+      </button>
       <button
         v-if="modules.length && !compact && !readonly"
         class="split"
@@ -162,122 +137,89 @@ function chooseTarget() {
         :data-owner="n.id"
         :data-side="side"
       >
-        <span v-if="!compact && !n.folded && (s.id !== 'value' || side !== 'in')">
+        <span v-if="(!compact || animate) && !n.folded && (s.id !== 'value' || side !== 'in')">
           {{ s.label }}
           <b v-if="side === 'in' && s.required">*</b>
         </span>
       </button>
     </template>
-    <template v-if="!n.folded && !compact">
-      <template v-if="training">
-        <div class="train-meta">
-          <button v-for="r in rows.slice(0, 2)" :key="r.key" @click="openField(r.key)">
-            <small>{{ label(r.key) }}</small>
-            <b>{{ r.text }}</b>
+    <Transition name="card-detail" :css="!!animate">
+      <div v-if="!n.folded && !compact" class="card-detail">
+        <div v-if="rows.length" :class="training ? 'train-meta' : 'properties'">
+          <InlineField
+            v-for="r in rows"
+            :key="r.owner.id + '-' + r.key"
+            :host="n"
+            :node="r.owner"
+            :name="r.key"
+            :field="r.field"
+            :value="r.value"
+            :placeholder="r.placeholder"
+            :hint="r.hint"
+            :summary="r.summary"
+            @open="emit('editSettings', r.owner.id, r.key)"
+          />
+        </div>
+        <div v-else-if="n.kind === 'comparison'" class="properties">
+          <span class="prop">
+            {{ branchIndex(doc).incoming.get(n.id)?.length ?? 0 }} 个分支 · 指标与提交参数
+          </span>
+          <button class="prop" @click="comparisonNode = n.id">
+            对比运行记录
+            <ChevronsRight :size="15" />
           </button>
         </div>
-        <button class="target" :disabled="readonly" @click="chooseTarget">
+        <div v-else-if="['statistics', 'plan_preview'].includes(n.kind)" class="properties">
+          <div class="sample-placeholder">
+            <ScanEye :size="20" />
+            <span>
+              {{ n.kind === 'statistics' ? '分辨率 · 重复图 · Token' : '微批 · 更新次数 · 用时' }}
+            </span>
+          </div>
+          <button
+            class="outline"
+            :disabled="!online || readonly || !!warnings.length"
+            @click="preflight(n.kind, n.id)"
+          >
+            {{ n.kind === 'statistics' ? '统计数据集' : '预览训练计划' }}
+          </button>
+        </div>
+        <div v-else-if="n.kind === 'preview'" class="properties">
+          <button
+            v-if="preview?.examples"
+            class="sample-strip"
+            title="查看上次预览"
+            @click="reopenPreview(n.id)"
+          >
+            <img
+              v-for="(item, i) in preview.examples.slice(0, 3)"
+              :key="i"
+              :alt="item.name"
+              :src="'data:image/jpeg;base64,' + item.jpeg"
+            />
+          </button>
+          <div v-else class="sample-placeholder">
+            <ScanEye :size="24" />
+            <span>{{ warnings.length ? '请先连接「数据集处理」' : '检查裁剪、翻转与文本标签' }}</span>
+          </div>
+          <button
+            class="outline"
+            :disabled="!canPreview || readonly || !!warnings.length"
+            @click="preflight('preview', n.id)"
+          >
+            {{ preview ? '刷新预览' : '预览处理结果' }}
+          </button>
+        </div>
+        <Observation v-else-if="['chart', 'artifacts', 'gallery'].includes(n.kind)" :node="n" />
+        <div v-else class="observe">
+          {{ spec && n.version === spec.version ? '等待运行数据' : '未知节点或版本' }}
+        </div>
+        <button v-if="training" class="target" :disabled="readonly" @click="chooseTarget">
           <i :class="{ lit: doc.target === n.id }"></i>
           {{ doc.target === n.id ? '当前训练目标' : '设为训练目标' }}
           <ChevronsRight :size="15" />
         </button>
-      </template>
-      <div v-else-if="rows.length" class="properties">
-        <template v-for="r in rows.slice(0, height(n) >= 208 ? 3 : 2)" :key="r.key">
-          <InlineField
-            v-if="
-              (isSize(r.key) ||
-                spec?.module ||
-                n.kind === 'value' ||
-                n.kind === 'new_lora' ||
-                (n.kind === 'layer_group' && (r.field.choices.length || r.key in n.params))) &&
-              ownerFor(r.key) === n &&
-              (r.field.choices.length || r.field.type === 'int' || r.field.type === 'float')
-            "
-            :node="n"
-            :name="r.key"
-            :field="r.field"
-            @open="openField(r.key)"
-          />
-          <button
-            v-else
-            class="prop"
-            :title="String(r.text ?? '')"
-            :class="{ provided: ownerFor(r.key) !== n }"
-            @click="
-              typeof r.v === 'boolean' && ownerFor(r.key) === n
-                ? setField(n, r.key, !r.v)
-                : openField(r.key)
-            "
-          >
-            <span>
-              {{ label(r.key) }}
-              <template v-if="r.key === 'data.resolution'">· ≈{{ megapixels(Number(r.v)) }}</template>
-            </span>
-            <i v-if="typeof r.v === 'boolean'" :class="['toggle', { on: r.v }]"></i>
-            <template v-else>
-              <b :class="{ missing: r.path && !r.text }">
-                {{
-                  r.short || (spec?.module?.host === 'model' ? '自动查找' : r.path ? '选择目录' : '未设置')
-                }}
-              </b>
-              <component :is="r.path ? Folder : ChevronRight" :size="13" />
-            </template>
-          </button>
-        </template>
       </div>
-      <div v-else-if="n.kind === 'comparison'" class="properties">
-        <span class="prop">
-          {{ branchIndex(doc).incoming.get(n.id)?.length ?? 0 }} 个分支 · 指标与提交参数
-        </span>
-        <button class="prop" @click="comparisonNode = n.id">
-          对比运行记录
-          <ChevronsRight :size="15" />
-        </button>
-      </div>
-      <div v-else-if="['statistics', 'plan_preview'].includes(n.kind)" class="properties">
-        <div class="sample-placeholder">
-          <ScanEye :size="20" />
-          <span>{{ n.kind === 'statistics' ? '分辨率 · 重复图 · Token' : '微批 · 更新次数 · 用时' }}</span>
-        </div>
-        <button
-          class="outline"
-          :disabled="!online || readonly || !!warnings.length"
-          @click="preflight(n.kind, n.id)"
-        >
-          {{ n.kind === 'statistics' ? '统计数据集' : '预览训练计划' }}
-        </button>
-      </div>
-      <div v-else-if="n.kind === 'preview'" class="properties">
-        <button
-          v-if="preview?.examples"
-          class="sample-strip"
-          title="查看上次预览"
-          @click="reopenPreview(n.id)"
-        >
-          <img
-            v-for="(item, i) in preview.examples.slice(0, 3)"
-            :key="i"
-            :alt="item.name"
-            :src="'data:image/jpeg;base64,' + item.jpeg"
-          />
-        </button>
-        <div v-else class="sample-placeholder">
-          <ScanEye :size="24" />
-          <span>{{ warnings.length ? '请先连接「数据集处理」' : '检查裁剪、翻转与文本标签' }}</span>
-        </div>
-        <button
-          class="outline"
-          :disabled="!canPreview || readonly || !!warnings.length"
-          @click="preflight('preview', n.id)"
-        >
-          {{ preview ? '刷新预览' : '预览处理结果' }}
-        </button>
-      </div>
-      <Observation v-else-if="['chart', 'artifacts', 'gallery'].includes(n.kind)" :node="n" />
-      <div v-else class="observe">
-        {{ spec && n.version === spec.version ? '等待运行数据' : '未知节点或版本' }}
-      </div>
-    </template>
+    </Transition>
   </article>
 </template>

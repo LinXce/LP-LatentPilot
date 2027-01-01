@@ -2,6 +2,42 @@
   width: clamp(282px, 21.5vw, 360px);
   border-left: 1px solid var(--line);
 }
+.inspector-empty {
+  display: grid;
+  grid-template: max-content minmax(0, 1fr) / minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  container-type: size;
+}
+.inspector-empty img {
+  place-self: center;
+  width: min(68%, 210px);
+  min-height: 0;
+  max-height: 80%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  mask-image: linear-gradient(#000 88%, transparent);
+  user-select: none;
+  pointer-events: none;
+  animation: veil 0.18s ease;
+}
+@container (max-height: 210px) {
+  .inspector-empty img {
+    display: none;
+  }
+}
+.inspector .expand-parameters {
+  font-size: 12px;
+  padding: 4px 7px;
+  gap: 5px;
+  color: var(--a);
+  border-color: var(--line);
+  background: var(--surface);
+}
+.inspector .expand-parameters:hover {
+  border-color: var(--border);
+}
 .inspector .scroll {
   padding: 0 17px 19px;
 }
@@ -27,6 +63,30 @@
 }
 .identity input:focus {
   border-color: var(--border);
+}
+.optional-parameters {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  margin: 12px 0 5px;
+  padding: 10px;
+  background: var(--panel);
+  justify-content: flex-start;
+  font-size: 13px;
+}
+.optional-parameters small {
+  font-size: 12px;
+  margin-left: auto;
+  color: var(--sub);
+}
+.optional-parameters[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .optional-parameters svg {
+    transition: transform 0.16s var(--ease);
+  }
 }
 .inspector .filter {
   margin-inline: 17px;
@@ -97,6 +157,11 @@
   position: absolute;
   top: 8px;
   right: 0;
+}
+.field-rejection {
+  color: var(--error);
+  font-size: 12px;
+  margin: 5px 0;
 }
 .field .detail {
   padding: 9px 11px;

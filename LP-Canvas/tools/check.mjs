@@ -5,6 +5,9 @@ import { resolve } from 'node:path'
 // Synthetic CPU fixtures only. Real model tests require their own explicit manifest.
 const checks = [
   'check-editor',
+  'check-parameters',
+  'check-muon',
+  'check-parameter-panel',
   'check-node-actions',
   'check-close',
   'check-prepare',
@@ -29,7 +32,9 @@ const checks = [
   'check-modules',
   'check-megapixels',
   'check-library',
+  'check-resource-form',
   'check-library-order',
+  'check-agent',
   'check-collections',
   'check-lora',
   'check-groups',
@@ -50,6 +55,8 @@ if (suite.some((name) => !['check-file', 'check-catalog'].includes(name)) && !pr
   throw Error('Set LP_PYTHON to a service interpreter')
 if (
   !pick.length ||
+  suite.includes('check-parameters') ||
+  suite.includes('check-muon') ||
   suite.includes('check-prepare') ||
   suite.includes('check-results') ||
   suite.includes('check-monitor') ||
@@ -57,6 +64,8 @@ if (
   suite.includes('check-modules') ||
   suite.includes('check-megapixels') ||
   suite.includes('check-library') ||
+  suite.includes('check-resource-form') ||
+  suite.includes('check-agent') ||
   suite.includes('check-collections') ||
   suite.includes('check-budget') ||
   suite.includes('check-experiments') ||

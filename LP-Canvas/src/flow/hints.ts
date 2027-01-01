@@ -127,6 +127,8 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
     if (p['sample.use_ema'] && users(w, n.id).some((t) => !effective(w, t)['training.ema_window']))
       items.push({ field: 'sample.use_ema', message: '部分分支未启用 EMA' })
   }
+  if (Number(p['training.warmup_ratio']) > 0 && Number(p['training.warmup_steps']) > 0)
+    items.push({ field: 'training.warmup_ratio', message: '预热比例和预热步数只能启用一项' })
   if (p['lokr.factor'] === 1) items.push({ field: 'lokr.factor', message: 'LoKr 分解因子不能为 1' })
   if (p['lokr.rank'] === 0 && p['lokr.alpha'])
     items.push({ field: 'lokr.alpha', message: '完整第二矩阵需要 Alpha 为 0' })

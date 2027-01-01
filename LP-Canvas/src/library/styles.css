@@ -57,7 +57,7 @@
 .shelf-filter,
 .shelf-pager,
 .shelf-target,
-.shelf-target label {
+.shelf-target :is(label, .target-choice) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -360,7 +360,7 @@
   gap: 6px 16px;
   font-size: 13px;
 }
-.shelf-target label {
+.shelf-target :is(label, .target-choice) {
   min-width: 0;
   white-space: nowrap;
   gap: 6px;
@@ -496,7 +496,7 @@
     max-width: none;
     width: 0;
   }
-  .shelf-target label:first-child {
+  .shelf-target .target-choice {
     width: 100%;
   }
   .shelf-current {

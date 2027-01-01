@@ -23,9 +23,30 @@ try {
   assert.equal(await page.locator('.block').count(), 6)
   assert.equal(await page.locator('.topbar .primary').isDisabled(), true)
   assert.ok(await page.evaluate(() => document.querySelector('.brand img').naturalWidth > 0))
+  const illustration = page.locator('.inspector-empty img')
+  assert.equal(await illustration.count(), 0)
+  await page.locator('.stage').click({ position: { x: 18, y: 20 } })
+  await illustration.waitFor()
+  await illustration.evaluate((image) => image.decode())
+  assert.ok(
+    await illustration.evaluate((image) => {
+      const panel = image.closest('.inspector-empty')
+      const area = panel.getBoundingClientRect()
+      const hints = panel.querySelector('.tip').getBoundingClientRect()
+      const box = image.getBoundingClientRect()
+      return (
+        image.alt === '' &&
+        !image.draggable &&
+        box.top >= hints.bottom &&
+        Math.abs(box.left + box.right - area.left - area.right) < 2 &&
+        Math.abs(box.top + box.bottom - hints.bottom - area.bottom) < 2
+      )
+    }),
+  )
   const selectData = () => page.locator('.block.dataset header strong').first().click()
   const mp = page.locator('[id="in-data.megapixels"]')
   await selectData()
+  assert.equal(await illustration.count(), 0)
   await page.locator('.inspector').getByRole('button', { name: '按MP设置' }).click()
   await mp.fill('0.777777')
   await mp.blur()

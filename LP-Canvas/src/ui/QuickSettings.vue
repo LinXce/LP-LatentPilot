@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ParamSelect from './ParamSelect.vue'
+import KeyHint from './KeyHint.vue'
 import { computed, ref, watch, nextTick } from 'vue'
 import { Plus, ArrowUpRight } from '@lucide/vue'
 import { specs } from '../client'
@@ -11,7 +13,7 @@ import { display, label } from '../flow/labels'
 import { isSize, sizeKey } from '../flow/size'
 import SizeMode from './SizeMode.vue'
 import SizeNote from './SizeNote.vue'
-import { height } from '../flow/visual'
+import { optionalSettings, inputPosition } from '../flow/parameterSections'
 import { focusSetting, review, runTarget } from './setup'
 import type { Block, Field } from '../flow/types'
 
@@ -21,27 +23,19 @@ const errors = ref<Record<string, string>>({})
 // Keep uncommitted text until blur, including invalid entries the user is fixing.
 const drafts = ref<Record<string, string>>({})
 const runtime = computed(() => review.value.find((row) => row.node.kind === 'runtime')?.node)
-const canAttach = computed(() => {
-  const task = runTarget.value
-  return (
-    task?.kind === 'train' &&
-    specs.value.runtime &&
-    specs.value.train?.inputs.some((i) => i.id === 'runtime') &&
-    !branchIndex(doc.value)
-      .incoming.get(task.id)
-      ?.some((e) => e.port === 'runtime')
-  )
-})
+const canAttach = computed(() =>
+  optionalSettings(doc.value, specs.value, runTarget.value).includes('runtime'),
+)
 const quick = ref<HTMLElement>()
 async function attach() {
   const task = runTarget.value
   if (!task || !canAttach.value) return
-  const x = task.x - 331
-  const y = Math.max(
-    task.y,
-    ...doc.value.nodes.filter((n) => Math.abs(n.x - x) < 290).map((n) => n.y + height(n) + 46),
-  )
-  add('runtime', { x, y }, { node: task.id, side: 'in', id: 'runtime' })
+  const child = add('runtime', inputPosition(doc.value, task, 'runtime'), {
+    node: task.id,
+    side: 'in',
+    id: 'runtime',
+  })
+  if (!child) return
   focus.value = { fit: true }
   await nextTick()
   quick.value?.querySelector<HTMLSelectElement>('[data-setting="runtime.device"] select:enabled')?.focus()
@@ -141,7 +135,7 @@ function reset(item: Setting, e: KeyboardEvent) {
           :disabled="item.shared || !!errors[item.key]"
           compact
         />
-        <select
+        <ParamSelect
           v-if="item.field.choices.length"
           :aria-label="label(item.key)"
           :disabled="!item.node || item.shared"
@@ -151,7 +145,7 @@ function reset(item: Setting, e: KeyboardEvent) {
           <option v-for="v in item.field.choices" :key="String(v)" :value="String(v)">
             {{ display(v) }}
           </option>
-        </select>
+        </ParamSelect>
         <input
           v-else
           :aria-label="label(item.key)"
@@ -168,7 +162,11 @@ function reset(item: Setting, e: KeyboardEvent) {
           @keydown.esc="reset(item, $event)"
         />
       </div>
-      <small v-if="errors[item.key]" class="error" role="alert">{{ errors[item.key] }}，按 Esc 还原</small>
+      <small v-if="errors[item.key]" class="error" role="alert">
+        {{ errors[item.key] }}，按
+        <KeyHint keys="Esc" />
+        还原
+      </small>
       <SizeNote
         v-else-if="item.node && isSize(item.key)"
         :node="item.node"

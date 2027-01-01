@@ -26,6 +26,11 @@ test('SVD mode changes keep inactive calibration paths local, then restore in de
 })
 
 for (const [mode, from, to, dep, value] of [
+  ['training.warmup_ratio', 0, 0.05, 'training.warmup_steps', 50],
+  ['data.caption_format', 'tags', 'layout_json', 'data.prefix', 'subject, '],
+  ['data.caption_format', 'tags', 'layout_json', 'data.suffix', ', scene'],
+  ['data.caption_format', 'text', 'layout_json', 'data.flip', true],
+  ['data.caption_format', 'tags', 'fixed', 'data.caption_extension', '.caption'],
   ['training.max_epochs', 0, 3, 'training.max_steps', 35],
   ['training.schedule', 'cosine', 'constant', 'training.min_lr_ratio', 0.2],
   ['training.loss', 'huber', 'mae', 'training.huber_delta', 0.15],

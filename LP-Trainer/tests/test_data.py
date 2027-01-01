@@ -29,6 +29,18 @@ class DataTests(unittest.TestCase):
         self.file.write_text("schema_version=1\n[data]\n" + text, encoding="utf8")
         return config.load(self.file)
 
+    def test_prefix_and_suffix_combine_with_each_plain_caption_source(self):
+        Image.new("RGB", (64, 64), "blue").save(self.folder / "sky.png")
+        file = self.folder / "sky.txt"
+        file.write_text("blue, sky, blue", encoding="utf8")
+        for mode, expected in [("text", "blue, sky, blue"), ("tags", "blue, sky"), ("fixed", "sky")]:
+            with self.subTest(mode=mode):
+                extra = '\nfixed_caption="sky"' if mode == "fixed" else ""
+                cfg = self.config(f'directory="first"\ncaption_format="{mode}"\n'
+                                  'prefix="style, "\nsuffix=", daylight"' + extra)
+                self.assertEqual(scan(cfg["data"])[0]["prompt"], f"style, {expected}, daylight")
+        self.assertEqual(file.read_text(encoding="utf8"), "blue, sky, blue")
+
     def test_multi_subsets_nested_tags_fixed_and_masks(self):
         image = Image.new("RGBA", (96, 64), "blue")
         image.paste((255, 0, 0, 0), (0, 0, 48, 64))

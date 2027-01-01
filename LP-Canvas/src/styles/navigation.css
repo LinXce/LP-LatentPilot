@@ -95,12 +95,12 @@
   flex: none;
   box-shadow: 2px 2px var(--offset);
 }
-.nav-rail :is(span, strong, kbd, .rail-toggle i) {
+.nav-rail :is(span, strong, .key-hint, .rail-toggle i) {
   transition:
     opacity 0.15s var(--ease),
     translate 0.19s var(--ease);
 }
-.folded .nav-rail :is(span, strong, kbd, .rail-toggle i) {
+.folded .nav-rail :is(span, strong, .key-hint, .rail-toggle i) {
   position: absolute;
   max-width: 0;
   overflow: hidden;
@@ -147,12 +147,9 @@
   color: var(--muted);
   font-weight: 550;
 }
-.rail-link b,
-.nav-tail kbd {
+.rail-link b {
   margin-left: auto;
   font: 12px var(--mono);
-}
-.rail-link b {
   color: var(--a);
   background: var(--raised);
   padding: 2px 5px;
@@ -252,8 +249,8 @@
 .nav-tail button {
   width: 100%;
 }
-.nav-tail kbd {
-  color: var(--sub);
+.nav-tail .key-hint {
+  margin-left: auto;
 }
 .desktop .topbar,
 .desktop .brand {

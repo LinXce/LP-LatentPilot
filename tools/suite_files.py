@@ -64,6 +64,8 @@ TEXT = {
     ".rst",
     ".ini",
 }
+# Limit binary artwork to the named UI asset, never generated samples or datasets.
+CANVAS_ART = "LP-Canvas/public/inspector-idle.png"
 LAUNCHER = "LP-Training-Suite.exe"
 NATIVE_LAUNCHER = {
     "tools/launcher/" + source
@@ -145,15 +147,32 @@ def validate_path(name: str) -> None:
         name.casefold() == "agents.md"
         or ignored(leaf)
         or (
-            name not in NATIVE_LAUNCHER and leaf not in PUBLIC_FILES and Path(leaf).suffix.lower() not in TEXT
+            name != CANVAS_ART
+            and name not in NATIVE_LAUNCHER
+            and leaf not in PUBLIC_FILES
+            and Path(leaf).suffix.lower() not in TEXT
         )
     ):
         raise ValueError(f"不可归档的文件 {name}。本机文件请放入 local/，新源码类型请复核收集规则。")
 
 
 def validate_bytes(name: str, value: bytes) -> None:
-    if len(value) > MAX_FILE or b"\x00" in value or PRIVATE.search(value):
-        raise ValueError(f"发现过大的文件、二进制内容或疑似密钥 {name}")
+    if len(value) > MAX_FILE or PRIVATE.search(value):
+        raise ValueError(f"发现过大的文件或疑似密钥 {name}")
+    if name == CANVAS_ART:
+        if not value.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") or not value.endswith(b"\0\0\0\0IEND\xaeB\x60\x82"):
+            raise ValueError(f"无效的 PNG 插图 {name}")
+        # ComfyUI can embed a workflow, prompts and machine-specific paths in text chunks.
+        offset = 8
+        while offset < len(value):
+            if value[offset + 4 : offset + 8] in {b"tEXt", b"iTXt", b"zTXt", b"eXIf"}:
+                raise ValueError(f"请先移除插图中的文字和拍摄元数据 {name}")
+            offset += 12 + int.from_bytes(value[offset : offset + 4], "big")
+        if offset != len(value):
+            raise ValueError(f"PNG 数据长度不匹配 {name}")
+        return
+    if b"\x00" in value:
+        raise ValueError(f"发现未登记的二进制内容 {name}")
     try:
         value.decode("utf-8")
     except UnicodeDecodeError as exc:

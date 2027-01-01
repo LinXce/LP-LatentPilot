@@ -33,6 +33,24 @@ const compute = computed(() => {
     .filter(Boolean)
     .join(' · ')
 })
+const optimizer = computed(() => {
+  const t = config.value?.training
+  if (!t?.optimizer) return ''
+  const steps = check.value?.plan?.warmup_steps ?? t.warmup_steps
+  const ratio = Number(t.warmup_ratio)
+  const warmup = [
+    steps ? steps + ' 步' : '',
+    ratio > 0 ? Number((ratio * 100).toFixed(4)) + '%' : '',
+  ].filter(Boolean)
+  return [
+    display(t.optimizer),
+    '学习率 ' + t.learning_rate,
+    display(t.schedule),
+    warmup.length ? '预热 ' + warmup.join(' / ') : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+})
 const batch = computed(() => {
   const t = config.value?.training
   if (!t?.batch_size || !t.gradient_accumulation_steps) return ''
@@ -55,6 +73,9 @@ const batch = computed(() => {
     <div class="facts-line">
       <span>{{ compute }}</span>
       <span>{{ batch }}</span>
+    </div>
+    <div v-if="optimizer" class="facts-line">
+      <span>{{ optimizer }}</span>
     </div>
     <details v-if="check?.preview" class="destination">
       <summary :title="check.preview">

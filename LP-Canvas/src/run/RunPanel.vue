@@ -18,6 +18,7 @@ import {
 import {
   doc,
   inspecting,
+  parameterMode,
   readonly,
   canUndo,
   canRedo,
@@ -274,7 +275,7 @@ const tabs = ['指标', '日志', '样图', '产物', '快照']
             title="查看提交时的只读画布，保留当前草稿和监视器"
             @click="inspect"
           >
-            {{ loadingGraph ? '正在读取…' : '查看运行画布' }}
+            {{ loadingGraph ? '正在读取…' : parameterMode ? '查看运行参数' : '查看运行画布' }}
           </button>
           <small v-else-if="inspecting === target.id">当前运行快照</small>
           <div class="grow" />

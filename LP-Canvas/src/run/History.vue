@@ -4,7 +4,7 @@ import { Workflow, Copy, Download } from '@lucide/vue'
 import { target } from './state'
 import type { Snapshot } from './protocol'
 import { requestSnapshot, derive, viewGraph, creating } from './history'
-import { doc, download } from '../flow/editor'
+import { doc, download, parameterMode } from '../flow/editor'
 import { differences } from '../flow/documents'
 import { online, snapshot } from '../client'
 const record = shallowRef<Snapshot>(),
@@ -38,7 +38,7 @@ const text = (v: unknown) => (v === undefined ? '未指定' : JSON.stringify(v))
     <div class="flex-row commands">
       <button class="outline" @click="viewGraph(target.id, record)">
         <Workflow :size="14" />
-        查看只读画布
+        {{ parameterMode ? '查看只读参数' : '查看只读画布' }}
       </button>
       <button class="outline" :disabled="creating || !online" @click="derive(target.id)">
         <Copy :size="14" />

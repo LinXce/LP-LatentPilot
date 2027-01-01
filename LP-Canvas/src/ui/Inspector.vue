@@ -1,55 +1,37 @@
 <script setup lang="ts">
-import LayerPicker from './LayerPicker.vue'
+import KeyHint from './KeyHint.vue'
+import ParameterFields from './ParameterFields.vue'
+import { captionHint } from '../flow/captions'
+import { boundKeys, parameterRows, matchingRows, optionalParameter } from '../flow/parameterRows'
 import LayerSummary from './LayerSummary.vue'
 import SharedInputs from './SharedInputs.vue'
-import ProjectionPicker from './ProjectionPicker.vue'
-import { fallback, inheritedKeys, selectionValues } from '../flow/groupValues'
-import { isSize, sizeKey } from '../flow/size'
-import SizeMode from './SizeMode.vue'
-import SizeNote from './SizeNote.vue'
-import { grouped, groupScope, providers, providedKeys } from '../flow/valueLinks'
-import { promote, promotable } from '../flow/promote'
+import { grouped } from '../flow/valueLinks'
 import { showLibrary } from '../library/state'
 import { resolved } from '../flow/resources'
 import { LibraryBig } from '@lucide/vue'
 import KernelRecipients from './KernelRecipients.vue'
-import { Cable } from '@lucide/vue'
 import Modal from './Modal.vue'
 import ModuleInputs from './ModuleInputs.vue'
 import PixelGlyph from './PixelGlyph.vue'
-import { acceptsField, effective, parts } from '../flow/modules'
-import PathPicker from './PathPicker.vue'
+import { effective } from '../flow/modules'
 import { canPreview, preflight } from '../flow/preflight'
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   Search,
   PanelRightClose,
+  Maximize2,
   Trash2,
   Copy,
   RotateCcw,
-  CircleHelp,
   ArrowUp,
+  ChevronDown,
   ArrowDown,
   ScanSearch,
 } from '@lucide/vue'
-import {
-  current,
-  doc,
-  copy,
-  paste,
-  patch,
-  remove,
-  inspector,
-  readonly,
-  focusField,
-  edit,
-} from '../flow/editor'
-import { catalogFor, enabled, fieldsFor, setField, commitField } from '../flow/fields'
-import { computeConflicts } from '../flow/conditional'
-import { modelProfile } from '../flow/layers'
-import { specs, notify, online, snapshot } from '../client'
-import { dataSearchTerm } from '../flow/dataNames'
-import { label, display, quick } from '../flow/labels'
+import { current, doc, copy, paste, patch, remove, inspector, readonly, edit } from '../flow/editor'
+import { fieldsFor, setField } from '../flow/fields'
+import { specs, notify, online } from '../client'
+import { label, display } from '../flow/labels'
 import { icons, color } from '../flow/visual'
 import { selectedRun, recentFor } from '../run/observers'
 import { observe } from '../run/state'
@@ -57,35 +39,35 @@ import { statuses } from '../run/protocol'
 import { hints } from '../flow/hints'
 import { users, isolate, targetFor, branchIndex } from '../flow/branches'
 import { select, focus } from '../flow/editor'
-import { shortKey } from '../flow/fields'
-const needle = ref(''),
-  help = ref('')
+defineEmits<{ expand: [] }>()
+const needle = ref('')
+const advanced = ref(false)
+const fieldHelp = ref('')
 watch(
   () => current.value?.id,
   () => {
     needle.value = ''
-    help.value = ''
+    advanced.value = false
+    fieldHelp.value = ''
   },
 )
 watch(
-  focusField,
-  async ({ key }) => {
-    if (!key) return
+  focus,
+  async ({ id, field: key }) => {
+    if (!key || id !== current.value?.id) return
     needle.value = ''
     await nextTick()
+    if (!advanced.value && extra.value.some((row) => row.key === key)) {
+      advanced.value = true
+      await nextTick()
+    }
+    if (id !== current.value?.id) return
     const item = document.getElementById('in-' + key)
     item?.scrollIntoView({ block: 'center' })
     item?.focus({ preventScroll: true })
   },
   { immediate: true },
 )
-const unavailable = computed(() => {
-  const n = current.value
-  return n && ['runtime', 'precision'].includes(n.kind)
-    ? computeConflicts(catalogFor(n), effective(doc.value, n))
-    : new Map<string, string[]>()
-})
-const modeReasons = computed(() => [...new Set([...unavailable.value.values()].flat())].join('。'))
 const warnings = computed(() =>
   current.value
     ? hints(doc.value, current.value, specs.value[current.value.kind], fieldsFor(current.value))
@@ -134,18 +116,7 @@ function reorder(i: number, delta: number) {
   ;[edges[a], edges[b]] = [edges[b], edges[a]]
   edit({ edges })
 }
-const bound = computed(
-  () =>
-    new Set(
-      current.value
-        ? [
-            ...providedKeys(providers(doc.value, current.value)),
-            ...(grouped(doc.value, current.value) ? groupScope : []),
-            ...parts(doc.value, current.value, specs.value).flatMap((p) => (p.source ? p.fields : [])),
-          ]
-        : [],
-    ),
-)
+const bound = computed(() => (current.value ? boundKeys(current.value) : new Set<string>()))
 const moduleHost = computed(() => {
   const kind = current.value && specs.value[current.value.kind]?.module?.host
   if (current.value?.kind === 'layers') return '新建 LoRA 或分层训练策略'
@@ -156,49 +127,22 @@ const connectedHosts = computed(() =>
     ? (branchIndex(doc.value).outgoing.get(current.value.id)?.length ?? 0)
     : 0,
 )
-const fields = computed(() => {
-  const n = current.value
-  if (!n) return []
-  if (n.version !== specs.value[n.kind]?.version) return []
-  const values = effective(doc.value, n, specs.value)
-  const search = dataSearchTerm(needle.value.toLowerCase().trim())
-  const common = (quick[n.kind] ?? []).map((k) => (isSize(k) ? sizeKey(values) : shortKey(n, k)))
-  return Object.entries(fieldsFor(n))
-    .filter(
-      ([k, f]) =>
-        acceptsField(n.kind, k, f.owner, specs.value[n.kind]) &&
-        (n.kind !== 'value' || Object.hasOwn(n.params, k)) &&
-        !bound.value.has(k) &&
-        (!isSize(k) || k === sizeKey(values)) &&
-        !['output.directory', 'data.subsets'].includes(k),
-    )
-    .map(([k, f]) => ({
-      key: k,
-      f,
-      modified: k in n.params,
-      value: n.params[k] ?? (n.kind === 'layer_group' && inheritedKeys.includes(k) ? '' : f.default),
-      placeholder:
-        n.kind === 'layer_group' && inheritedKeys.includes(k)
-          ? fallback(doc.value, n, k, snapshot.value)
-          : undefined,
-      allowed:
-        (n.kind === 'value' || enabled(k, values, n.kind)) &&
-        (k !== 'sample.use_ema' ||
-          !affected.value.length ||
-          affected.value.some((t) => Number(effective(doc.value, t)['training.ema_window'] ?? 0) > 0)),
-      order: common.indexOf(k) < 0 ? 99 : common.indexOf(k),
-    }))
-    .filter(
-      (o) =>
-        (isSize(o.key) && '分辨率 mp 像素上限 data.resolution data.megapixels'.includes(search)) ||
-        (o.key + label(o.key) + o.f.detail).toLowerCase().includes(search),
-    )
-    .sort((a, b) => a.order - b.order)
-})
-const layerSpec = computed(() => current.value && modelProfile(doc.value, current.value, snapshot.value))
-const layerParams = computed(() =>
-  current.value ? selectionValues(doc.value, current.value, snapshot.value) : {},
+const editable = computed(() => (current.value ? parameterRows(current.value, bound.value) : []))
+const fields = computed(() => matchingRows(editable.value, needle.value))
+const common = computed(() =>
+  needle.value.trim() ? fields.value : fields.value.filter((row) => !optionalParameter(row)),
 )
+const extra = computed(() => (needle.value.trim() ? [] : fields.value.filter(optionalParameter)))
+const modifiedCount = computed(() => extra.value.filter((row) => row.modified).length)
+const captionNote = computed(() => {
+  const n = current.value
+  if (!n || !['subset', 'caption'].includes(n.kind) || needle.value.trim()) return ''
+  const values = effective(doc.value, n, specs.value)
+  return captionHint(
+    String(values['data.caption_format'] ?? 'text'),
+    String(values['data.caption_extension'] ?? '.txt'),
+  )
+})
 const microbatch = computed(() => {
   const n = current.value
   if (!n || !['train', 'batch'].includes(n.kind)) return
@@ -244,6 +188,15 @@ function duplicateSelection() {
     <div class="pane-title">
       <i class="pixel-tile"><PixelGlyph name="sliders" :size="16" /></i>
       <strong>节点参数</strong>
+      <button
+        class="expand-parameters"
+        title="展开训练面板，集中编辑参数"
+        aria-label="展开训练面板"
+        @click="$emit('expand')"
+      >
+        <Maximize2 :size="14" />
+        训练面板
+      </button>
       <button title="收起参数" @click="inspector = false"><PanelRightClose :size="17" /></button>
     </div>
     <template v-if="current">
@@ -332,9 +285,10 @@ function duplicateSelection() {
         <p v-if="current.kind === 'runtime' && !affected.length" class="warning hint">
           将「资源」输出连到训练任务的「运行资源」输入，设置才会生效。
         </p>
-        <label v-if="records.length && !readonly" class="branch-info">
+        <div v-if="records.length && !readonly" class="branch-info">
           画布观察记录
           <select
+            aria-label="画布观察记录"
             :value="selectedRun(doc.id, current.id) ?? records[0]?.id"
             @change="observe(($event.target as HTMLSelectElement).value, true)"
           >
@@ -342,7 +296,7 @@ function duplicateSelection() {
               {{ r.id.slice(0, 7) }} · {{ r.name }} · {{ statuses[r.status] }}
             </option>
           </select>
-        </label>
+        </div>
         <div v-if="current.origin" class="branch-info">
           来源 {{ current.origin.run_id.slice(0, 8) }} · {{ current.origin.step }} 步
           {{ current.origin.ema ? ' · EMA' : '' }}
@@ -387,158 +341,26 @@ function duplicateSelection() {
             </button>
           </div>
         </div>
-        <div v-for="(o, i) in fields" :key="o.key">
-          <div v-if="!i || (fields[i - 1].order !== 99 && o.order === 99)" class="section-name">
-            {{ o.order === 99 ? '更多参数' : '常用设置' }}
-          </div>
-          <div
-            :id="'field-' + o.key"
-            :class="['field', { blocked: !o.allowed, boolean: o.f.type === 'bool' }]"
-          >
-            <div
-              class="field-head"
-              @contextmenu="
-                (e) => {
-                  if (o.allowed && promotable(current!, o.key, o.f)) {
-                    e.preventDefault()
-                    promote(current!, o.key, o.f)
-                  }
-                }
-              "
-            >
-              <label :for="'in-' + o.key">{{ label(o.key) }}</label>
-              <button
-                :title="o.f.detail"
-                :aria-label="label(o.key) + ' 参数详情'"
-                @click="help = help === o.key ? '' : o.key"
-              >
-                <CircleHelp :size="14" />
-              </button>
-              <button
-                v-if="promotable(current, o.key, o.f)"
-                :disabled="readonly || !o.allowed"
-                :aria-label="label(o.key) + ' 转为输入'"
-                title="转为共享参数输入"
-                @click="promote(current, o.key, o.f)"
-              >
-                <Cable :size="14" />
-              </button>
-              <button
-                v-if="o.modified"
-                class="modified"
-                title="恢复默认"
-                :disabled="readonly"
-                @click="setField(current!, o.key)"
-              >
-                <RotateCcw :size="12" />
-              </button>
-            </div>
-            <p v-if="help === o.key" class="detail">
-              {{ o.f.detail }}
-              <br />
-              {{ o.key }} · 默认 {{ display(o.f.default) || '空' }}
-            </p>
-            <p
-              v-if="o.key === 'runtime.compute_mode' && modeReasons"
-              :class="unavailable.has(String(o.value)) ? 'error' : 'detail'"
-            >
-              {{ modeReasons }}
-            </p>
-            <p
-              v-else-if="o.key === 'runtime.compute_mode' && o.value !== o.f.default && help !== o.key"
-              class="detail"
-            >
-              <template v-if="o.value === 'fast_int8'">
-                已量化的 INT8 底模可保留原始精度，浮点底模需将底模存储精度设为 INT8。
-              </template>
-              加速训练可能产生数值差异，完整续训需保留此模式。
-            </p>
-            <p
-              v-if="o.key === 'runtime.kernel_mode' && o.value === 'experimental' && help !== o.key"
-              class="detail"
-            >
-              额外融合可能改变浮点求和顺序和训练结果。完整续训请保留此策略，实际启用情况见训练日志。
-            </p>
-            <p v-if="o.key === 'sample.use_ema' && !o.allowed" class="detail">
-              先在训练任务中启用 EMA 窗口。
-            </p>
-            <p v-if="!o.allowed && o.modified" class="error">与当前模式可能冲突，可点恢复默认移除此项。</p>
-            <div class="control" :class="{ 'size-control': isSize(o.key) }">
-              <SizeMode v-if="isSize(o.key)" :node="current" :disabled="!o.allowed" />
-              <button
-                v-if="o.f.type === 'bool'"
-                :id="'in-' + o.key"
-                class="toggle"
-                :class="{ on: o.value }"
-                role="switch"
-                :aria-checked="Boolean(o.value)"
-                :disabled="readonly || !o.allowed"
-                @click="setField(current, o.key, !o.value)"
-              ></button>
-              <select
-                v-else-if="o.f.choices.length"
-                :id="'in-' + o.key"
-                :value="o.value"
-                :disabled="readonly || !o.allowed"
-                @change="commitField(current!, o.key, $event)"
-              >
-                <option
-                  v-for="v in o.f.choices"
-                  :key="String(v)"
-                  :value="v"
-                  :disabled="o.key === 'runtime.compute_mode' && unavailable.has(String(v))"
-                >
-                  {{ display(v) }}
-                </option>
-              </select>
-              <PathPicker
-                v-else-if="o.f.path || o.key === 'model.search_dirs'"
-                :field="o.key"
-                :value="o.value"
-                :disabled="readonly || !o.allowed"
-                @change="setField(current!, o.key, $event)"
-              />
-              <LayerPicker
-                v-else-if="o.key.endsWith('.blocks') && layerSpec"
-                :layout="layerSpec"
-                :params="layerParams"
-                :ids="o.value as number[]"
-                :field="o.key"
-                :disabled="readonly || !o.allowed"
-                @change="(v) => setField(current!, o.key, v)"
-              />
-              <ProjectionPicker
-                v-else-if="o.key.endsWith('.projections') && layerSpec"
-                :projections="layerSpec.targets.all"
-                :values="o.value as string[]"
-                :disabled="readonly || !o.allowed"
-                @change="(v) => setField(current!, o.key, v)"
-              />
-              <textarea
-                v-else-if="o.f.type === 'list'"
-                :id="'in-' + o.key"
-                rows="3"
-                :value="(o.value as string[]).join('\n')"
-                :disabled="readonly"
-                placeholder="每行一项"
-                @change="commitField(current!, o.key, $event)"
-              ></textarea>
-              <input
-                v-else
-                :id="'in-' + o.key"
-                :value="o.value"
-                :disabled="readonly || !o.allowed"
-                :type="o.f.type === 'str' ? 'text' : 'number'"
-                :placeholder="o.placeholder"
-                :min="o.f.minimum ?? undefined"
-                :max="o.f.maximum ?? undefined"
-                step="any"
-                @change="commitField(current!, o.key, $event)"
-              />
-            </div>
-            <SizeNote v-if="isSize(o.key)" :node="current" :value="Number(o.value)" />
-          </div>
-        </div>
+        <ParameterFields v-model:help="fieldHelp" :current="current" :fields="common" sections />
+        <p v-if="captionNote" class="tip">{{ captionNote }}</p>
+        <button
+          v-if="extra.length"
+          class="optional-parameters outline"
+          :aria-label="advanced ? '收起更多参数' : '展开更多参数'"
+          :aria-expanded="advanced"
+          @click="advanced = !advanced"
+        >
+          <ChevronDown :size="15" />
+          更多参数 · {{ extra.length }}
+          <small v-if="modifiedCount">已修改 {{ modifiedCount }} 项</small>
+        </button>
+        <ParameterFields
+          v-if="advanced && extra.length"
+          v-model:help="fieldHelp"
+          :current="current"
+          :fields="extra"
+          sections
+        />
         <template v-if="['plan_preview', 'statistics'].includes(current.kind)">
           <p class="tip">
             {{
@@ -606,14 +428,19 @@ function duplicateSelection() {
         </template>
       </Modal>
     </template>
-    <div v-else class="tip">
-      选择节点以编辑参数。
-      <br />
-      双击空白处添加节点。
-      <br />
-      按住 Shift 拖动可框选多个节点。
-      <br />
-      当前工作流有 {{ doc.nodes.length }} 个节点。
+    <div v-else class="inspector-empty">
+      <div class="tip">
+        选择节点以编辑参数。
+        <br />
+        双击空白处添加节点。
+        <br />
+        按住
+        <KeyHint keys="Shift" />
+        拖动可框选多个节点。
+        <br />
+        当前工作流有 {{ doc.nodes.length }} 个节点。
+      </div>
+      <img src="/inspector-idle.png" alt="" draggable="false" decoding="async" />
     </div>
   </aside>
 </template>

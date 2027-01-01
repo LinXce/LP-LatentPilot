@@ -13,6 +13,7 @@ export interface Plan {
   examples: number
   batches: number
   steps_per_epoch: number
+  warmup_steps?: number
   total_steps: number
   total_epochs: number
   batch_counts?: { size: number; batches: number }[]

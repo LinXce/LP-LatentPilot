@@ -1,112 +1,231 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import ParamSelect from './ParamSelect.vue'
+import { computed, useId } from 'vue'
+import { ChevronRight, Folder, Cable } from '@lucide/vue'
 import SizeMode from './SizeMode.vue'
 import { isSize, mpKey } from '../flow/size'
-import { catalogFor, commitField } from '../flow/fields'
-import { computeConflicts } from '../flow/conditional'
+import { commitField, fieldKeydown, setField, catalogFor } from '../flow/fields'
+import { unavailability } from '../flow/parameterRows'
 import { current, readonly, select } from '../flow/editor'
+import { specs } from '../client'
 import { display, label, megapixels } from '../flow/labels'
-import type { Block, Field } from '../flow/types'
-const props = defineProps<{ node: Block; name: string; field: Field }>()
-defineEmits<{ open: [] }>()
-const value = computed(() => props.node.params[props.name] ?? props.field.default)
-const blocked = computed(() =>
-  props.name === 'runtime.compute_mode'
-    ? computeConflicts(catalogFor(props.node), props.node.params)
-    : undefined,
+import { acceptsDirectory } from '../flow/resources'
+import type { Block, Field, Value } from '../flow/types'
+
+const props = defineProps<{
+  host: Block
+  node: Block
+  name: string
+  field: Field
+  value: Value
+  hint?: string
+  placeholder?: string
+  summary?: string
+}>()
+const emit = defineEmits<{ open: [] }>()
+const id = useId()
+const source = computed(() => props.node.id !== props.host.id)
+const caption = computed(() => label(props.name))
+const accessibleName = computed(
+  () =>
+    caption.value +
+    (source.value
+      ? ' · 编辑来源「' +
+        (props.node.label || specs.value[props.node.kind]?.title || props.node.kind) +
+        '」'
+      : ' · 节点内编辑'),
 )
+const blocked = computed(() =>
+  props.name === 'runtime.compute_mode' ? unavailability(props.node, catalogFor(props.node)) : undefined,
+)
+const tooltip = computed(() => {
+  const field = props.hint || props.field.detail
+  if (!source.value) return field
+  const n = props.node
+  return '修改来源「' + (n.label || specs.value[n.kind]?.title || n.kind) + '」的参数。' + field
+})
 function focus() {
-  if (current.value?.id !== props.node.id) select(props.node.id)
+  if (current.value?.id !== props.host.id) select(props.host.id)
 }
-function blur(event: KeyboardEvent) {
-  ;(event.target as HTMLElement).blur()
+function open() {
+  focus()
+  emit('open')
+}
+function toggle() {
+  focus()
+  setField(props.node, props.name, !props.value)
 }
 </script>
 <template>
-  <div class="prop inline-setting">
-    <SizeMode v-if="isSize(name)" :node="node" compact />
-    <button v-if="isSize(name)" class="size-hint" :title="field.detail" @click="$emit('open')">
-      {{ name === mpKey ? (field.editorOnly ? '旧服务' : '上限') : '≈' + megapixels(Number(value)) }}
-    </button>
-    <button v-else :title="field.detail" @click="$emit('open')">
-      {{ label(name) }}
-    </button>
-    <select
-      v-if="field.choices.length"
-      :aria-label="label(name) + ' · 节点内编辑'"
+  <div
+    class="card-setting nodrag"
+    :class="{ provided: source }"
+    :data-param="name"
+    :title="tooltip"
+    @dblclick.stop
+    @contextmenu.stop
+  >
+    <button
+      v-if="field.path || field.type === 'list'"
+      class="prop"
       :disabled="readonly"
-      :value="value"
-      :title="display(value)"
-      @focus="focus"
-      @change="commitField(node, name, $event)"
+      :aria-label="accessibleName"
+      @click="open"
     >
-      <option
-        v-for="item in field.choices"
-        :key="String(item)"
-        :value="item"
-        :disabled="blocked?.has(String(item))"
-      >
-        {{ display(item) }}
-      </option>
-    </select>
-    <input
-      v-else
-      :aria-label="label(name) + ' · 节点内编辑'"
-      type="number"
-      :class="{ 'size-input': isSize(name) }"
-      step="any"
-      :min="field.minimum ?? undefined"
-      :max="field.maximum ?? undefined"
-      :value="value"
+      <span>{{ caption }}</span>
+      <b :class="{ missing: field.path && !summary }">
+        {{ summary || (field.path ? (acceptsDirectory(name) ? '选择目录' : '选择文件') : '未设置') }}
+      </b>
+      <component :is="field.path ? Folder : ChevronRight" :size="13" />
+    </button>
+    <button
+      v-else-if="field.type === 'bool'"
+      class="prop"
       :disabled="readonly"
-      @focus="focus"
-      @keydown.enter="blur"
-      @change="commitField(node, name, $event)"
-    />
+      role="switch"
+      :aria-label="accessibleName"
+      :aria-checked="Boolean(value)"
+      @click="toggle"
+    >
+      <span>{{ caption }}</span>
+      <i class="toggle" :class="{ on: value }" />
+    </button>
+    <div v-else class="prop inline-setting">
+      <SizeMode v-if="isSize(name)" :node="node" compact />
+      <label :for="field.choices.length ? undefined : id" :class="{ 'size-hint': isSize(name) }">
+        <Cable v-if="source && host.kind !== 'train'" :size="12" aria-hidden="true" />
+        {{
+          isSize(name)
+            ? name === mpKey
+              ? field.editorOnly
+                ? '旧服务'
+                : '上限'
+              : '≈' + megapixels(Number(value))
+            : caption
+        }}
+      </label>
+      <ParamSelect
+        v-if="field.choices.length"
+        :id="id"
+        :aria-label="accessibleName"
+        :disabled="readonly"
+        :value="value"
+        :title="display(value)"
+        @focus="focus"
+        @change="commitField(node, name, $event)"
+      >
+        <option
+          v-for="item in field.choices"
+          :key="String(item)"
+          :value="item"
+          :disabled="blocked?.has(String(item))"
+        >
+          {{ display(item) }}
+        </option>
+      </ParamSelect>
+      <input
+        v-else
+        :id="id"
+        :aria-label="accessibleName"
+        :type="field.type === 'str' ? 'text' : 'number'"
+        :class="{ 'size-input': isSize(name) }"
+        :placeholder="placeholder"
+        step="any"
+        :min="field.minimum ?? undefined"
+        :max="field.maximum ?? undefined"
+        :title="String(value ?? '')"
+        :value="value"
+        :disabled="readonly"
+        @focus="focus"
+        @keydown="fieldKeydown($event, value)"
+        @change="commitField(node, name, $event)"
+      />
+    </div>
   </div>
 </template>
 <style scoped>
-.inline-setting {
+.card-setting {
+  min-width: 0;
+  cursor: default;
+}
+.card-setting .prop {
   display: flex;
   align-items: center;
-  gap: 2px;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+  gap: 4px;
+  justify-content: space-between;
 }
-.inline-setting button {
-  padding: 0;
+.card-setting .prop :is(input, select, b) {
+  font-size: inherit;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.card-setting .prop:is(:focus-within, :has(select:open)) {
+  border-color: var(--a);
+  box-shadow: inset 2px 0 var(--a);
+}
+.card-setting.provided .prop {
+  border-left: 3px solid var(--a);
+}
+.card-setting .prop > span,
+.inline-setting > label {
+  overflow: hidden;
+  text-overflow: ellipsis;
   min-width: 0;
+  max-width: 55%;
+}
+.inline-setting > label {
+  cursor: pointer;
   flex: none;
-  font-size: 12px;
+}
+.inline-setting > label svg {
+  vertical-align: -2px;
+  color: var(--a);
+}
+.card-setting .inline-setting {
+  gap: 2px;
+  padding: 3px 4px 3px 6px;
 }
 .inline-setting :is(select, input) {
-  font-size: 12.5px;
-  padding: 2px;
   color: var(--fg);
-  text-align: right;
-  flex: 1;
+  background-color: transparent;
+  border: 1px solid transparent;
+  min-width: 0;
   width: 0;
-  background: transparent;
-  border-color: transparent;
-  font-weight: 550;
+  flex: 1;
+  height: 25px;
+  text-align: right;
+  padding: 1px 2px;
+  user-select: text;
 }
-.inline-setting :is(select, input):focus {
-  border-color: var(--border);
-  background: var(--surface);
+.inline-setting select {
+  padding-right: 0;
+  text-align-last: right;
+}
+.inline-setting input {
+  appearance: textfield;
+}
+.inline-setting input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.inline-setting select:is(:focus, :open) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  outline: 0;
+}
+.inline-setting input:focus {
+  border-color: var(--line);
+  background-color: var(--surface);
+  box-shadow: none;
+  outline: 0;
+}
+.inline-setting :is(select, input):disabled {
+  cursor: default;
 }
 .inline-setting .size-hint {
   font-size: 11px;
-  color: var(--muted);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.inline-setting .size-input {
-  min-width: 0;
-  appearance: textfield;
-  font-variant-numeric: tabular-nums;
-}
-.inline-setting .size-input::-webkit-inner-spin-button {
-  appearance: none;
-}
-.inline-setting option {
-  background: var(--surface);
 }
 </style>

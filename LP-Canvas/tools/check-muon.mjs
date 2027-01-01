@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict'
+import { readFile, readdir } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { fixture, http, waitUntil } from './flows.mjs'
+import { withPage } from './with-engine.mjs'
+
+const opts = await fixture()
+opts.args.push('--output', resolve(opts.home, 'output'))
+const depth = JSON.parse(
+  await readFile(resolve(process.env.LP_FIXTURE, 'model/transformer/config.json'), 'utf8'),
+).num_layers
+assert.ok(depth === 2 || depth === 42, 'Use a tiny 2 or 42 layer CPU fixture')
+console.log('Muon fixture', opts.home)
+await withPage(async (page, server) => {
+  const { api } = await http(server)
+  const button = (name, root = page) => root.getByRole('button', { name, exact: true })
+  const choose = (key) => page.locator('[id="in-' + key + '"]')
+  const setup = page.locator('dialog.prepare')
+  const title = 'MOSS · Muon 50 轮'
+  await button('新建工作流').click()
+  await page.getByLabel('搜索工作流模板').fill('Muon')
+  await button(title, page.locator('dialog.new-workflow')).click()
+  await button('创建并配置').click()
+  await setup.waitFor()
+  assert.equal(await setup.getByLabel('总轮次', { exact: true }).inputValue(), '50')
+  const paths = page.locator('dialog.paths')
+  for (const id of ['model', 'subset', 'output']) {
+    await setup.locator('#setup-' + id).click()
+    await paths.locator('.use-root').first().click()
+    await paths.waitFor({ state: 'detached' })
+  }
+  await page.keyboard.press('Escape')
+  await setup.waitFor({ state: 'detached' })
+  const card = (kind, key) =>
+    page.locator('.block.' + kind + ' [data-param="' + key + '"] :is(input,select)').first()
+  assert.equal(await card('optimizer', 'training.optimizer').inputValue(), 'muon')
+  assert.equal(await card('train', 'training.max_epochs').inputValue(), '50')
+  assert.equal(await card('output', 'training.save_every_epochs').inputValue(), '4')
+  await page.locator('.block.optimizer header strong').click()
+  const extra = button('展开更多参数')
+  await extra.waitFor()
+  assert.equal(await choose('training.warmup_ratio').isVisible(), false)
+  const search = page.getByPlaceholder('搜索参数 / 原生字段')
+  await search.fill('预热比例')
+  assert.equal(await choose('training.warmup_ratio').inputValue(), '0.05')
+  await search.fill('')
+  await extra.click()
+  assert.ok(await choose('training.warmup_steps').isDisabled())
+  await page.waitForTimeout(560)
+  const flow = await page.evaluate(() => JSON.parse(localStorage.getItem('lp.canvas.workflow.v1')))
+  const params = (kind) => flow.nodes.find((n) => n.kind === kind).params
+  assert.ok(
+    params('model')['model.root'] &&
+      params('subset')['data.directory'] &&
+      params('output')['output.parent'],
+  )
+  assert.equal(params('runtime')['runtime.compute_mode'], 'fast_int8')
+  assert.equal(params('runtime')['runtime.offload_blocks'], 36)
+  assert.equal(params('dataset')['data.resolution'], 1024)
+  assert.equal(params('adapter')['lora.rank'], 32)
+  assert.equal(params('adapter')['lora.alpha'], 128)
+  assert.deepEqual(
+    params('adapter')['lora.blocks'],
+    Array.from({ length: 32 }, (_, i) => 10 + i),
+  )
+  assert.equal(params('train')['training.max_steps'], undefined)
+  // Full-depth fixture can preflight the unmodified recipe. Never submit this CUDA check.
+  if (depth === 42) {
+    const { id } = await api('/checks', { flow, target: flow.target })
+    const report = await waitUntil(async () => {
+      const r = await api('/checks/' + id)
+      return r.state !== 'checking' && r
+    })
+    assert.equal(report.state, 'ready', JSON.stringify(report.error))
+    assert.equal(report.effective.training.optimizer, 'muon')
+    assert.equal(report.effective.runtime.base_storage, 'int8')
+    assert.equal(report.effective.training.warmup_ratio, 0.05)
+    assert.equal(report.plan.warmup_steps, 7)
+    assert.equal(report.plan.total_steps, 150)
+    console.log('PASS original 42-layer Muon template preflight, 150 updates and 7 warmup updates')
+  }
+  // Only synthetic reduced resolution CPU runs can reach the queue.
+  Object.assign(params('runtime'), {
+    'runtime.device': 'cpu',
+    'training.precision': 'fp32',
+    'runtime.compute_mode': 'deterministic',
+    'runtime.base_storage': 'native',
+    'runtime.offload_blocks': 0,
+  })
+  params('dataset')['data.resolution'] = 64
+  if (depth === 2) params('adapter')['lora.blocks'] = [0, 1]
+  await page.evaluate((w) => localStorage.setItem('lp.canvas.workflow.v1', JSON.stringify(w)), flow)
+  await page.reload()
+  await page.locator('.connection i.lit').waitFor()
+  await page.locator('.topbar .primary').click()
+  const check = page.locator('dialog.check')
+  await check.locator('.check-tag.ready,.check-tag.failed').waitFor({ timeout: 30000 })
+  assert.equal(await check.locator('.check-tag.failed').count(), 0, await check.innerText())
+  const summary = await check.locator('.submit-summary').innerText()
+  assert.match(summary, /CPU/)
+  assert.match(summary, /Muon.*0\.00005.*恒定.*预热 7 步.*5%/)
+  await page.screenshot({ path: 'local/muon-check.png' })
+  await button('原生 TOML', check).click()
+  const toml = await check.locator('pre').innerText()
+  for (const entry of [
+    'device = "cpu"',
+    'optimizer = "muon"',
+    'warmup_ratio = 0.05',
+    'max_epochs = 50',
+    'save_every_epochs = 4',
+    'save_every = 0',
+  ])
+    assert.ok(toml.includes(entry), entry)
+  assert.doesNotMatch(toml, /^max_steps =/m)
+  await button('排队运行', check).click()
+  await page.locator('[data-status=succeeded],[data-status=failed]').waitFor({ timeout: 240000 })
+  const id = await page.locator('.run-body').getAttribute('data-current')
+  const row = await api('/runs/' + id)
+  assert.equal(row.status, 'succeeded', row.error)
+  const snapshot = await api('/runs/' + id + '/snapshot')
+  assert.equal(snapshot.native.trim(), toml.trim())
+  const actual = JSON.parse(await readFile(resolve(row.directory, 'resolved.json'), 'utf8')).config
+  for (const section of ['lora', 'training', 'runtime'])
+    assert.deepEqual(actual[section], snapshot.config[section])
+  assert.equal(actual.training.optimizer, 'muon')
+  assert.equal(actual.training.warmup_ratio, 0.05)
+  assert.equal(actual.training.warmup_steps, 0)
+  assert.equal(actual.training.max_epochs, 50)
+  assert.equal(actual.training.save_every_epochs, 4)
+  assert.equal(actual.training.save_every, 0)
+  assert.deepEqual(actual.lora.blocks, params('adapter')['lora.blocks'])
+  const checkpoints = (await readdir(resolve(row.directory, 'checkpoints')))
+    .filter((x) => x.startsWith('step_'))
+    .sort()
+  const expected = Array.from({ length: 12 }, (_, i) => (i + 1) * 12)
+    .concat(150)
+    .map((n) => 'step_' + String(n).padStart(8, '0'))
+  assert.deepEqual(checkpoints, expected)
+  console.log(
+    'PASS Muon template, CPU preflight, native TOML, queue snapshot, 50 epochs, 12 periodic and 1 final checkpoint',
+  )
+}, opts)

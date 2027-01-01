@@ -65,102 +65,91 @@ function continueTemplate() {
 }
 
 const speedTitle = 'MOSS 16 GB · INT8 测速'
+const muonTitle = 'MOSS · Muon 50 轮'
 
-// Keep the memory-first template independent of the opt-in training benchmark.
-function preset(speed = false) {
+// Keep the short demo, fixed benchmark and full epoch-based recipe independent.
+// Only the benchmark preserves the two measured 672x1568 buckets at 1040.
+function preset(mode: 'standard' | 'speed' | 'muon' = 'standard') {
+  const muon = mode === 'muon'
+  const speed = mode === 'speed'
+  const accelerated = muon || speed
   const w = example()
-  w.name = speed ? speedTitle : 'MOSS 16 GB · 1024'
+  w.name = muon ? muonTitle : speed ? speedTitle : 'MOSS 16 GB · 1024'
   const options: Record<string, Params> = {
     model: { 'model.offline': true },
     subset: { 'data.caption_format': 'text' },
-    dataset: { 'data.resolution': 1024, 'data.buckets': true, 'data.max_tokens': 0 },
-    adapter: { 'lora.rank': 16, 'lora.alpha': 16, 'lora.targets': 'all' },
-    output: { 'output.name': 'demo', 'training.save_every': 10 },
+    dataset: {
+      'data.resolution': speed ? 1040 : 1024,
+      'data.buckets': true,
+      'data.max_tokens': muon ? 4096 : 0,
+    },
+    adapter: {
+      'lora.targets': 'all',
+      'lora.rank': accelerated ? 32 : 16,
+      'lora.alpha': accelerated ? 128 : 16,
+    },
+    output: muon
+      ? { 'output.name': 'moss-muon', 'training.save_every': 0, 'training.save_every_epochs': 4 }
+      : { 'output.name': speed ? 'moss-int8-speed' : 'demo', 'training.save_every': speed ? 76 : 10 },
     train: {
-      'training.max_steps': 20,
-      'training.seed': 42,
-      'training.gradient_accumulation_steps': 2,
+      ...(muon ? { 'training.max_epochs': 50 } : { 'training.max_steps': speed ? 152 : 20 }),
+      'training.seed': accelerated ? 0 : 42,
+      'training.gradient_accumulation_steps': accelerated ? 1 : 2,
       'training.batch_size': 1,
     },
+    optimizer: muon
+      ? {
+          'training.optimizer': 'muon',
+          'training.learning_rate': 0.00005,
+          'training.schedule': 'constant',
+          'training.warmup_ratio': 0.05,
+          'training.weight_decay': 0.01,
+          'training.max_grad_norm': 1,
+        }
+      : {
+          'training.optimizer': 'adamw',
+          'training.learning_rate': speed ? 0.00005 : 0.0001,
+          'training.schedule': 'cosine',
+          'training.warmup_steps': speed ? 8 : 2,
+          'training.min_lr_ratio': 0.1,
+        },
+    runtime: {
+      'training.precision': 'bf16',
+      'runtime.activation_offload': !accelerated,
+      'runtime.auto_offload': true,
+      'runtime.train_reserve_gib': 6,
+      'runtime.vae_tiling': true,
+      'runtime.ram_cache_mib': 256,
+    },
+  }
+  if (accelerated) {
+    options.adapter['lora.blocks'] = Array.from({ length: 32 }, (_, i) => i + 10)
+    Object.assign(options.train, { 'training.ema_window': 0.1, 'training.ema_device': 'device' })
+    Object.assign(options.runtime, {
+      'runtime.device': 'cuda',
+      'runtime.compute_mode': 'fast_int8',
+      'runtime.offload_blocks': 36,
+      'training.gradient_checkpointing': true,
+    })
+    if (muon) options.runtime['runtime.base_storage'] = 'int8'
+  } else {
+    options.sample = {
+      'sample.prompts': ['an orange grid on a pale blue background'],
+      'sample.negative_prompt': 'blurry, text, watermark, low quality',
+      'sample.width': 768,
+      'sample.height': 768,
+      'sample.steps': 12,
+      'sample.guidance': 3,
+      'sample.every_steps': 10,
+      'sample.at_end': true,
+    }
   }
   for (const n of w.nodes) Object.assign(n.params, options[n.kind])
-  w.nodes.push(
-    newBlock(
-      'optimizer',
-      0,
-      0,
-      {
-        'training.optimizer': 'adamw',
-        'training.learning_rate': 0.0001,
-        'training.schedule': 'cosine',
-        'training.warmup_steps': 2,
-        'training.min_lr_ratio': 0.1,
-      },
-      'optimizer',
-    ),
-    newBlock(
-      'runtime',
-      0,
-      0,
-      {
-        'training.precision': 'bf16',
-        'runtime.activation_offload': true,
-        'runtime.auto_offload': true,
-        'runtime.train_reserve_gib': 6,
-        'runtime.vae_tiling': true,
-        'runtime.ram_cache_mib': 256,
-      },
-      'runtime',
-    ),
-    newBlock(
-      'sample',
-      0,
-      0,
-      {
-        'sample.prompts': ['an orange grid on a pale blue background'],
-        'sample.negative_prompt': 'blurry, text, watermark, low quality',
-        'sample.width': 768,
-        'sample.height': 768,
-        'sample.steps': 12,
-        'sample.guidance': 3,
-        'sample.every_steps': 10,
-        'sample.at_end': true,
-      },
-      'sample',
-    ),
-  )
-  if (speed) {
-    // The benchmark matches the measured 76-example workload. A 1040 area
-    // limit preserves the two 672x1568 buckets without changing the images.
-    const overrides: Record<string, Params> = {
-      dataset: { 'data.resolution': 1040 },
-      adapter: {
-        'lora.blocks': Array.from({ length: 32 }, (_, i) => i + 10),
-        'lora.rank': 32,
-        'lora.alpha': 128,
-      },
-      optimizer: { 'training.learning_rate': 0.00005, 'training.warmup_steps': 8 },
-      runtime: {
-        'runtime.device': 'cuda',
-        'runtime.compute_mode': 'fast_int8',
-        'runtime.offload_blocks': 36,
-        'runtime.activation_offload': false,
-        'training.gradient_checkpointing': true,
-      },
-      train: {
-        'training.max_steps': 152,
-        'training.seed': 0,
-        'training.gradient_accumulation_steps': 1,
-        'training.ema_window': 0.1,
-        'training.ema_device': 'device',
-      },
-      output: { 'output.name': 'moss-int8-speed', 'training.save_every': 76 },
-    }
-    w.nodes = w.nodes.filter((n) => n.kind !== 'sample')
-    for (const n of w.nodes) Object.assign(n.params, overrides[n.kind])
+  for (const port of ['optimizer', 'runtime', 'sample']) {
+    if (!options[port]) continue
+    w.nodes.push(newBlock(port, 0, 0, options[port], port))
+    w.edges.push(link(port, 'train', port))
   }
-  const ports = speed ? ['optimizer', 'runtime'] : ['optimizer', 'runtime', 'sample']
-  for (const port of ports) w.edges.push(link(port, 'train', port))
   return { ...w, nodes: layout(w) }
 }
 
@@ -405,9 +394,16 @@ export const templates: {
     create: preset,
   },
   {
+    title: muonTitle,
+    summary:
+      'MOSS Base · Rank 32 / Alpha 128 · 第 10–41 层。5% 预热后保持 0.00005，每 4 轮保存。使用 CUDA 与 INT8 加速。',
+    create: () => preset('muon'),
+    requires: 'warmup_ratio',
+  },
+  {
     title: speedTitle,
     summary: '在同一数据集上测试 INT8 配置，比较训练速度和占用。',
-    create: () => preset(true),
+    create: () => preset('speed'),
   },
   {
     title: 'LoRA 与 LoKr 对照',

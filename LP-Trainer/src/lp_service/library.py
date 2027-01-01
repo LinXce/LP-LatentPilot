@@ -49,10 +49,18 @@ def _changed(cursor):
 
 
 class Library:
-    def __init__(self, store, roots):
+    def __init__(self, store, roots, *, initialize=True):
         self.store = store
         self.roots = roots
         self.checking = threading.Lock()
+        if not initialize:
+            # An Agent attaches to a Canvas workspace without creating or migrating it.
+            require(store.path.is_file(), "请先启动一次桌面端以初始化资源库", code="workspace")
+            with store.connection() as db:
+                require(db.execute("PRAGMA user_version").fetchone()[0] == 1
+                        and "index_revision" in {r["name"] for r in db.execute("PRAGMA table_info(library)")},
+                        "资源库版本不兼容，请先用匹配的桌面端打开", code="version")
+            return
         with store.connection() as db:
             db.executescript(_SCHEMA)
         with store.connection(True) as db:
@@ -93,7 +101,14 @@ class Library:
         issues = path_issues(self.roots, item)
         return {**item, "issues": issues}
 
-    def save(self, body):
+    def check_name(self, kind, name, exclude=""):
+        """Early feedback for previews. The unique index still decides any save race."""
+        with self.store.connection() as db:
+            found = db.execute("SELECT id FROM library WHERE kind=? AND normalized=? AND id<>?",
+                               (kind, normalized(name), exclude)).fetchone()
+        require(found is None, "已有同名条目，请换一个名称或在原条目中编辑", code="duplicate", status=409)
+
+    def save(self, body, *, restoring=False):
         kind, name, payload = body.get("kind"), body.get("name"), body.get("payload")
         require(kind in _TYPES and isinstance(name, str), "请选择类型并输入名称")
         name = name.strip()
@@ -124,7 +139,7 @@ class Library:
                 values = (name, normalized(name), revision + 1, time.time_ns() // 1_000_000, dump(info),
                           encoded, order, terms, revision + 1, key, kind)
                 if updating:
-                    if kind != "workflow" and "collection" not in body:
+                    if not restoring and kind != "workflow" and "collection" not in body:
                         previous = db.execute("SELECT info FROM library WHERE id=? AND kind=? AND revision=?",
                                               (key, kind, revision)).fetchone()
                         require(not previous or "groups" not in json.loads(previous["info"]),

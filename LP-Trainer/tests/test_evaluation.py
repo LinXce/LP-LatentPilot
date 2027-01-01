@@ -96,12 +96,12 @@ class ValidationTrainingTests(unittest.TestCase):
             Image.new("RGB", (64, 64), color).save(folder / f"{i}.png")
             (folder / f"{i}.txt").write_text(["green", "black"][i], encoding="utf8")
 
-    def execute(self, *, validation=True, state=None, every=1, limit=0, interrupt=False):
+    def execute(self, *, validation=True, state=None, every=1, limit=0, interrupt=False, ratio=0.):
         cfg = config.load(self.path)
         cfg["lora"].update(dropout=0.2, down_init="weight_svd_nodc", svd_drop_loud=1, calibration_samples=2)
         cfg["data"]["caption_dropout"] = 0.2
         cfg["runtime"].update(text_encoder_batch_size=3, vae_batch_size=2, prefetch_batches=1)
-        cfg["training"].update(ema_window=.1, optimizer="muon", max_grad_norm=.01)
+        cfg["training"].update(ema_window=.1, optimizer="muon", max_grad_norm=.01, warmup_ratio=ratio)
         if validation:
             cfg["data"].update(directory="", validation_every=every, validation_limit=limit, subsets=[
                 dict(directory=str(self.root / "validation"), validation_only=True, flip=True, weight=5., repeats=4),
@@ -124,6 +124,22 @@ class ValidationTrainingTests(unittest.TestCase):
             with run.stage("train"):
                 self.assertEqual(train(run), 130 if interrupt else 0)
         return run.directory, points, json.loads((run.directory / "result.json").read_text("utf8"))
+
+    def test_muon_resume_inside_ratio_warmup(self):
+        full, points, _ = self.execute(validation=False, ratio=.75)
+        mid = full / "checkpoints/step_00000002"
+        resumed, tail, _ = self.execute(validation=False, state=mid, ratio=.75)
+        self.assertNotEqual(full, resumed)
+        self.assertEqual([p["lr"] for p in tail], [p["lr"] for p in points[2:]])
+        self.assertEqual([p["step"] for p in tail], [3, 4])
+        for i, point in enumerate(points):
+            self.assertAlmostEqual(point["lr"], points[-1]["lr"] * min(1., (i + 1) / 3))
+        for name in ("trainable.safetensors", "optimizer/muon.safetensors", "ema.safetensors"):
+            a, b = (load_file(path / "checkpoints/step_00000004" / name) for path in (full, resumed))
+            self.assertEqual(a.keys(), b.keys())
+            self.assertTrue(all(torch.equal(a[k], b[k]) for k in a), name)
+        with self.assertRaises(UserError):
+            self.execute(validation=False, state=mid, ratio=.5)
 
     def test_evaluation_does_not_change_training_and_resumes_exactly(self):
         base, baseline, _ = self.execute(validation=False)

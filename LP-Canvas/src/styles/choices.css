@@ -1,0 +1,128 @@
+.param-select {
+  text-overflow: ellipsis;
+}
+.param-select:enabled {
+  cursor: pointer;
+}
+.param-select option {
+  font: 13px/1.5 var(--sans);
+  text-align: left;
+  text-align-last: left;
+  background: var(--surface);
+}
+
+/* Keep native selection, type-ahead and top-layer positioning in the zoomable canvas.
+   Older WebViews continue to use the system picker. */
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  .param-select,
+  .param-select::picker(select) {
+    appearance: base-select;
+  }
+  .param-select {
+    align-items: center;
+    gap: 6px;
+    border-radius: 0;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .param-select > button {
+    all: unset;
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .param-select::picker-icon {
+    content: '';
+    width: 6px;
+    height: 6px;
+    flex: none;
+    margin: 0 4px 3px 1px;
+    border: solid var(--sub);
+    border-width: 0 1.5px 1.5px 0;
+    rotate: 45deg;
+  }
+  .param-select:open::picker-icon {
+    border-color: var(--a);
+    rotate: 225deg;
+    translate: 0 3px;
+  }
+  .param-select::picker(select) {
+    width: max-content;
+    min-width: min(96vw, max(144px, anchor-size(width)));
+    max-width: min(420px, 96vw);
+    max-height: min(320px, 60dvh);
+    margin-block: 4px;
+    padding: 4px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    color: var(--fg);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    box-shadow:
+      0 6px 20px #1d33541c,
+      2px 2px var(--shadow);
+  }
+  .inline-setting .param-select::picker(select) {
+    position-area: block-end span-inline-start;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
+  }
+  .param-select option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 32px;
+    padding: 5px 9px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border-radius: 2px;
+    color: var(--fg);
+    cursor: pointer;
+    outline: none;
+  }
+  .param-select option:checked {
+    background: var(--raised);
+    color: var(--a);
+    font-weight: 600;
+  }
+  .param-select option::checkmark {
+    content: '';
+    order: 1;
+    flex: none;
+    width: 5px;
+    height: 10px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    rotate: 45deg;
+    translate: -3px -1px;
+  }
+  .param-select option:not(:disabled, :checked):hover {
+    background: var(--tint-bg);
+    color: var(--a);
+  }
+  .param-select option:focus-visible {
+    outline: 1px solid var(--border);
+    outline-offset: -1px;
+  }
+  .param-select option:disabled {
+    color: var(--muted);
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .param-select::picker-icon {
+      transition:
+        rotate 0.14s var(--ease),
+        translate 0.14s var(--ease);
+    }
+    .param-select::picker(select) {
+      animation: veil 0.12s ease;
+    }
+  }
+}

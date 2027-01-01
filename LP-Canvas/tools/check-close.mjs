@@ -25,6 +25,41 @@ async function desktop(page, url) {
   return { prompt, send, response, button, active }
 }
 
+async function resumeParameterPanel(browser, url) {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    reducedMotion: 'reduce',
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(6000)
+  try {
+    const { send, response } = await desktop(page, url)
+    await page.getByRole('button', { name: '展开训练面板' }).click()
+    const batch = page.locator('.training-panel [data-parameter="training.batch_size"] input')
+    assert.equal(await batch.inputValue(), '1')
+    await batch.fill('7')
+    await page.evaluate(() =>
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true }),
+    )
+    await send('park:52')
+    await response('park-light:52')
+    // Tray restoration creates a fresh renderer. A hash-only navigation would
+    // reuse the current document and would not exercise session restoration.
+    await page.goto('about:blank')
+    await page.goto(url + '/#tray')
+    await page.locator('.connection i.lit').waitFor()
+    assert.equal(await batch.inputValue(), '7')
+    assert.equal(await page.locator('.stage').count(), 0)
+    await page.keyboard.press('Control+z')
+    assert.equal(await batch.inputValue(), '1')
+    console.log(
+      'PASS desktop bridge commits a focused panel field and restores panel and undo after parking',
+    )
+  } finally {
+    await context.close()
+  }
+}
+
 async function smallTouchWindow(browser, url) {
   const page = await browser.newPage({
     viewport: { width: 375, height: 650 },
@@ -215,6 +250,7 @@ await withPage(async (page, server, browser) => {
     posts.filter((p) => /\/(service\/shutdown|runs|queue)(\/|$)/.test(p)),
     [],
   )
+  await resumeParameterPanel(browser, server.url)
   await smallTouchWindow(browser, server.url)
   console.log(
     'PASS safe default, status variants, duplicate prompt, tray, close, unsaved editor, theme, compact widths and no mutations',

@@ -11,17 +11,15 @@ def identifier(key):
     return isinstance(key, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", key) is not None
 
 
-class Branch:
-    """Verify only the requested upstream DAG, preserving incoming edge order."""
+class Graph:
+    """Shared edge and node validation for runnable branches and editable drafts."""
 
-    def __init__(self, flow, target, scope="train"):
-        require(scope in ("train", "model", "dataset", "preview", "statistics", "plan_preview"), "未知检查范围")
+    def __init__(self, flow):
         require(
             isinstance(flow, dict) and type(flow.get("format")) is int and flow["format"] == 1,
             "无法执行此工作流版本",
             code="version",
         )
-        require(identifier(target), "请选择目标节点")
         nodes, edges = flow.get("nodes"), flow.get("edges")
         require(
             isinstance(nodes, list) and len(nodes) <= 1000 and isinstance(edges, list) and len(edges) <= 4000,
@@ -31,7 +29,6 @@ class Branch:
         self.incoming = defaultdict(list)
         self.visited = set()
         self.order = []
-        self.target = target
         for n in nodes:
             require(
                 isinstance(n, dict) and identifier(n.get("id")) and n["id"] not in self.index,
@@ -41,26 +38,12 @@ class Branch:
         for link in edges:
             require(isinstance(link, dict) and identifier(link.get("target")), "无效的端口连接")
             self.incoming[link["target"]].append(link)
-        seed = self.index.get(target)
-        require(seed and seed.get("kind") == scope, f"请选择{NODES[scope]['title']}节点")
-        self._visit(target, set())
-        self.groups = defaultdict(list)
-        for key in self.order:
-            n = self.index[key]
-            self.groups[n["kind"]].append(n)
-        self.model = self._selector("model", "components.base_model", "moss_image_base")
-        self.method = self._selector("adapter", "components.adapter", "lora")
-        self.fields = catalog(self.model, self.method)["fields"]
 
-    def _selector(self, kind, field, default):
-        if not self.groups[kind]:
-            return default
-        block = self.groups[kind][0]
-        value = block["params"].get(field, default)
-        require(isinstance(value, str), "组件编号无效", node=block["id"], field=field)
-        return value
+    def validate_draft(self):
+        for key in self.index:
+            self._visit(key, set(), draft=True)
 
-    def _visit(self, key, pending):
+    def _visit(self, key, pending, *, draft=False):
         require(key not in pending and len(pending) < 30, "发现循环依赖或依赖过深", node=key)
         if key in self.visited:
             return
@@ -84,7 +67,7 @@ class Branch:
             pin = pins[port]
             require(source not in attached[port], "同一端口存在重复连线", **detail)
             require(not attached[port] or pin["many"], "输入端口只能连接一个来源", **detail)
-            self._visit(source, pending)
+            self._visit(source, pending, draft=draft)
             origin = self.index[source]["kind"]
             require(
                 e.get("out") in pin["types"] and any(p["id"] == e["out"] for p in NODES[origin]["outputs"]),
@@ -93,8 +76,36 @@ class Branch:
             )
             attached[port].add(source)
         for name, pin in pins.items():
-            if pin["required"] and not attached[name]:
+            if not draft and pin["required"] and not attached[name]:
                 raise Problem(f"请连接{pin['label']}", node=key, port=name)
         pending.remove(key)
         self.visited.add(key)
         self.order.append(key)
+
+
+class Branch(Graph):
+    """Verify only the requested upstream DAG, preserving incoming edge order."""
+
+    def __init__(self, flow, target, scope="train"):
+        require(scope in ("train", "model", "dataset", "preview", "statistics", "plan_preview"), "未知检查范围")
+        super().__init__(flow)
+        require(identifier(target), "请选择目标节点")
+        self.target = target
+        seed = self.index.get(target)
+        require(seed and seed.get("kind") == scope, f"请选择{NODES[scope]['title']}节点")
+        self._visit(target, set())
+        self.groups = defaultdict(list)
+        for key in self.order:
+            n = self.index[key]
+            self.groups[n["kind"]].append(n)
+        self.model = self._selector("model", "components.base_model", "moss_image_base")
+        self.method = self._selector("adapter", "components.adapter", "lora")
+        self.fields = catalog(self.model, self.method)["fields"]
+
+    def _selector(self, kind, field, default):
+        if not self.groups[kind]:
+            return default
+        block = self.groups[kind][0]
+        value = block["params"].get(field, default)
+        require(isinstance(value, str), "组件编号无效", node=block["id"], field=field)
+        return value

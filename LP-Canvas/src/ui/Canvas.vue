@@ -2,7 +2,7 @@
 import { computed, ref, watch, nextTick } from 'vue'
 import { Minus, Plus, Maximize, LayoutDashboard, MousePointer2, Hand, Group, Ungroup } from '@lucide/vue'
 import { useStage } from '../flow/useStage'
-import { grid, minimap } from '../theme'
+import { grid, minimap, motion } from '../theme'
 import { dismissOutside } from './menuDismiss'
 import { active, selected, selectionEdge, view, doc, groupSelection, readonly, jump } from '../flow/editor'
 import OverviewMap from './OverviewMap.vue'
@@ -14,6 +14,19 @@ import type { Block } from '../flow/types'
 import { branchIndex } from '../flow/branches'
 import { matchesNode, specs } from '../client'
 import BlockCard from './BlockCard.vue'
+import CardEditor from './CardEditor.vue'
+const props = defineProps<{ resume?: boolean }>()
+const editing = ref<{ id: string; field?: string }>()
+const editedNode = computed(() => editing.value && branchIndex(doc.value).byId.get(editing.value.id))
+function editSettings(id: string, field?: string) {
+  editing.value = { id, field }
+}
+watch(
+  () => doc.value.id,
+  () => {
+    editing.value = undefined
+  },
+)
 import BlankGraph from './BlankGraph.vue'
 const {
   size,
@@ -27,6 +40,7 @@ const {
   popup,
   tool,
   transform,
+  zooming,
   fitAll,
   zoomAt,
   wheel,
@@ -39,7 +53,7 @@ const {
   arrange,
   box,
   local,
-} = useStage()
+} = useStage(props.resume)
 const needle = ref(''),
   query = ref<HTMLInputElement>(),
   popover = ref<HTMLElement>()
@@ -99,13 +113,15 @@ const participants = computed(() => {
 const dense = computed(
   () => view.value.zoom < 0.29 && doc.value.nodes.length >= 160 && visible.value.length >= 90,
 )
+// Dense graphs should not allocate hundreds of compositing layers at once.
+const animateCards = computed(() => motion.value && visible.value.length <= 64 && !dense.value)
 function dropNode(e: DragEvent) {
   const kind = e.dataTransfer?.getData('lp-kind')
   if (kind && !readonly.value && Object.hasOwn(specs.value, kind)) place(kind, local(e))
 }
 function doubleClick(e: MouseEvent) {
   const hit = document.elementFromPoint(e.clientX, e.clientY)
-  if (!hit || hit.closest('button,input,select,.hud,.port-menu')) return
+  if (!hit || hit.closest('button,input,select,.nodrag,.hud,.port-menu')) return
   const n = hit.closest<HTMLElement>('[data-node]')?.dataset.node
   if (n) {
     e.stopPropagation()
@@ -128,7 +144,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
     class="stage"
     ref="stage"
     tabindex="0"
-    :class="{ linking: !!pin }"
+    :class="{ linking: !!pin, 'animate-cards': animateCards }"
     aria-label="工作流画布"
     :style="background"
     @wheel="wheel"
@@ -141,7 +157,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
     @dragover.prevent
     @drop.prevent="dropNode"
   >
-    <div class="surface" :style="{ transform }">
+    <div class="surface" :class="{ zooming }" :style="{ transform }">
       <div
         v-for="(g, i) in clusters"
         :key="g.key"
@@ -174,6 +190,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
       <DenseCards
         v-if="dense"
         :visible="visible"
+        :zooming="zooming"
         :moving="moving"
         :picked="selectedIds"
         :participants="participants"
@@ -188,6 +205,8 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
         :active="participants.has(n.id)"
         :class="{ dim: doc.target && !participants.has(n.id) }"
         :compact="compact"
+        :animate="animateCards"
+        @edit-settings="editSettings"
         :wire-types="wireTypes"
       />
     </div>
@@ -237,4 +256,12 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
       <p v-if="!options.length">没有匹配的节点</p>
     </div>
   </div>
+  <CardEditor
+    v-if="editedNode"
+    :key="editedNode.id"
+    :node="editedNode"
+    :field="editing?.field"
+    @open="editSettings"
+    @close="editing = undefined"
+  />
 </template>

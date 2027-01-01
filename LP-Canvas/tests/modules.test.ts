@@ -32,11 +32,14 @@ test('every module is exposed, siblings are disjoint, and child fields belong to
   }
   assert.equal(Object.values(specs).filter((s) => s.module).length, 21)
   assert.equal(availableTemplates([]).length, 5)
-  assert.equal(availableTemplates(offline.capabilities.features).length, 14)
+  assert.equal(availableTemplates(offline.capabilities.features).length, 15)
 })
 
 test('only offer model templates that the connected service can execute', () => {
   const features = offline.capabilities.features
+  const old = availableTemplates(features.filter((f) => f !== 'warmup_ratio'))
+  assert.ok(!old.some((t) => t.title.includes('Muon')))
+  assert.equal(old.length, 14)
   const names = availableTemplates(features, { 'krea2/lora': {}, 'anima/lokr': {} }).map((t) => t.title)
   assert.equal(names.length, 2)
   assert.ok(names.some((name) => name.startsWith('Krea 2')))

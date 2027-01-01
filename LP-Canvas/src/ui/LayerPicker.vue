@@ -6,6 +6,7 @@ import type { Params, ProjectionSchema } from '../flow/types'
 const props = defineProps<{
   layout: ProjectionSchema
   field: string
+  controlId?: string
   ids: number[]
   params: Params
   disabled: boolean
@@ -50,7 +51,7 @@ function apply(e: Event) {
 <template>
   <div class="layer-choice">
     <input
-      :id="'in-' + field"
+      :id="controlId || 'in-' + field"
       :value="ranges(ids)"
       :placeholder="'全部层，例 0-5,12,20-' + (layout.depth - 1)"
       :disabled="disabled"

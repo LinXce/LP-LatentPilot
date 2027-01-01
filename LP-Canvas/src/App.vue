@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import KeyHint from './ui/KeyHint.vue'
 import { motion } from './theme'
 import ComparisonDialog from './run/ComparisonDialog.vue'
 import { comparisonNode } from './run/state'
-import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import {
   Undo2,
   Redo2,
@@ -46,10 +47,12 @@ import {
 import StartWorkflow from './ui/StartWorkflow.vue'
 import PrepareDialog from './ui/PrepareDialog.vue'
 import Canvas from './ui/Canvas.vue'
+import TrainingPanel from './ui/TrainingPanel.vue'
 import Library from './ui/Library.vue'
 import Inspector from './ui/Inspector.vue'
 import {
   doc,
+  focus,
   selected,
   canUndo,
   canRedo,
@@ -60,6 +63,7 @@ import {
   remove,
   library,
   inspector,
+  parameterMode,
   saved,
   selectionEdge,
   groupSelection,
@@ -71,6 +75,19 @@ import { derive, creating } from './run/history'
 import { toast, online, connecting, reason, reconnect, snapshot } from './client'
 const settings = ref<'appearance' | 'service'>()
 const board = ref<InstanceType<typeof Canvas>>()
+const resumeView = ref(false)
+function openParameters() {
+  resumeView.value = true
+  parameterMode.value = true
+}
+function showCanvas() {
+  if (!parameterMode.value) return
+  parameterMode.value = false
+  if (innerWidth < 900) inspector.value = false
+}
+watch(focus, ({ fit }) => {
+  if (parameterMode.value && fit) resumeView.value = false
+})
 const mismatched = computed(
   () => doc.value.engine && doc.value.engine !== snapshot.value.capabilities.engine_version,
 )
@@ -85,7 +102,7 @@ function keydown(e: KeyboardEvent) {
   // A dialog button can disappear after a successful action. A key arriving
   // before focus is restored must not edit the background graph.
   if (e.target === document.body && document.querySelector('dialog[open]')) return
-  if (e.isComposing || e.defaultPrevented) return
+  if (e.isComposing || e.defaultPrevented || e.target instanceof HTMLOptionElement) return
   if (resourcePage.value) {
     if (e.key === 'Escape' && !pageBusy.value) opened.value = undefined
     if ((e.metaKey || e.ctrlKey) && e.key === ',') {
@@ -104,6 +121,11 @@ function keydown(e: KeyboardEvent) {
     return
   }
   if (e.key === 'Escape') {
+    if (parameterMode.value) {
+      if (!(e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable]')))
+        showCanvas()
+      return
+    }
     board.value?.cancel()
     toast.value = ''
     return
@@ -117,6 +139,7 @@ function keydown(e: KeyboardEvent) {
   else if (mod && k === 's') save()
   else if (mod && k === 'z') undo(!e.shiftKey)
   else if (mod && k === 'y') undo(false)
+  else if (parameterMode.value) return
   else if (mod && k === 'c') copy()
   else if (mod && k === 'v') paste()
   else if (mod && k === 'd') {
@@ -165,14 +188,14 @@ function togglePanel() {
 </script>
 <template>
   <div class="app" :class="{ desktop: isDesktop }">
-    <NavRail @settings="settings = 'appearance'" />
+    <NavRail @settings="settings = 'appearance'" @canvas="showCanvas" />
     <div class="studio">
       <header class="topbar" :class="{ readonly }" @mousedown="drag">
         <template v-if="resourcePage">
           <button
             class="return-board"
-            title="返回画布"
-            aria-label="返回画布"
+            :title="parameterMode ? '返回训练面板' : '返回画布'"
+            :aria-label="parameterMode ? '返回训练面板' : '返回画布'"
             :disabled="pageBusy"
             @click="opened = undefined"
           >
@@ -264,18 +287,23 @@ function togglePanel() {
           {{ snapshot.capabilities.engine_version }}，未指定的参数将跟随当前引擎，请先核对预检结果。
         </div>
         <div class="workspace" :inert="expanded">
-          <Transition name="dismiss" :css="motion"><Library v-if="library" @place="place" /></Transition>
-          <div v-if="library || inspector" class="shade" @click="closeSides"></div>
-          <main>
-            <Canvas ref="board" />
-            <button v-if="!library" title="打开节点库" class="hud expand-left" @click="openLibrary">
-              <PanelLeft />
-            </button>
-            <button v-if="!inspector" title="打开参数" class="hud expand-right" @click="openInspector">
-              <PanelRight />
-            </button>
-          </main>
-          <Transition name="dismiss" :css="motion"><Inspector v-if="inspector" /></Transition>
+          <TrainingPanel v-if="parameterMode" @close="showCanvas" />
+          <template v-else>
+            <Transition name="dismiss" :css="motion"><Library v-if="library" @place="place" /></Transition>
+            <div v-if="library || inspector" class="shade" @click="closeSides"></div>
+            <main>
+              <Canvas ref="board" :resume="resumeView" />
+              <button v-if="!library" title="打开节点库" class="hud expand-left" @click="openLibrary">
+                <PanelLeft />
+              </button>
+              <button v-if="!inspector" title="打开参数" class="hud expand-right" @click="openInspector">
+                <PanelRight />
+              </button>
+            </main>
+            <Transition name="dismiss" :css="motion">
+              <Inspector v-if="inspector" @expand="openParameters" />
+            </Transition>
+          </template>
         </div>
         <RunPanel />
         <footer class="bar">
@@ -298,20 +326,23 @@ function togglePanel() {
             重试提交
           </button>
           <QueueCue v-if="!pending" />
-          <span class="node-count">
-            <Layers :size="14" />
-            {{ doc.nodes.length }} 个节点
-          </span>
-          <span class="edge-count">{{ doc.edges.length }} 条连接</span>
-          <span class="wide">
-            {{
-              selectionEdge
-                ? '已选连接，按 Delete 移除'
-                : selected.length
-                  ? '已选 ' + selected.length + ' 个节点'
-                  : '双击画布搜索节点'
-            }}
-          </span>
+          <template v-if="!parameterMode">
+            <span class="node-count">
+              <Layers :size="14" />
+              {{ doc.nodes.length }} 个节点
+            </span>
+            <span class="edge-count">{{ doc.edges.length }} 条连接</span>
+            <span class="wide">
+              <template v-if="selectionEdge">
+                已选连接，按
+                <KeyHint keys="Delete" />
+                移除
+              </template>
+              <template v-else>
+                {{ selected.length ? '已选 ' + selected.length + ' 个节点' : '双击画布搜索节点' }}
+              </template>
+            </span>
+          </template>
           <div class="grow" />
           <span v-if="saved && !readonly" class="wide">
             <Check :size="13" />
@@ -334,8 +365,12 @@ function togglePanel() {
     <SettingsDialog v-if="settings" :initial="settings" @close="settings = undefined" />
     <NativeImport v-if="importDialog" />
     <StartWorkflow v-if="startOpen && !readonly" />
-    <PrepareDialog v-if="prepareOpen && !readonly" @service="settings = 'service'" />
-    <CheckDialog v-if="showCheck" />
+    <PrepareDialog
+      :parameter-mode="parameterMode"
+      v-if="prepareOpen && !readonly"
+      @service="settings = 'service'"
+    />
+    <CheckDialog v-if="showCheck" :parameter-mode="parameterMode" />
     <ComparisonDialog v-if="comparisonNode" />
     <ExitProgress v-if="serviceClosing" :busy="serviceClosing === 'busy'" />
     <CloseDialog v-else-if="closePrompt" :key="closePrompt.id" :prompt="closePrompt" />

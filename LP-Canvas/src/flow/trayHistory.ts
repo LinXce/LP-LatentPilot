@@ -9,6 +9,7 @@ export type Session = {
   edge: string
   library: boolean
   inspector: boolean
+  parameterMode?: boolean
   panel: boolean
   tab: string
 }

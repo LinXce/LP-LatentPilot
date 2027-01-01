@@ -21,7 +21,7 @@ import { edgeKey } from './graph'
 import { branchIndex } from './branches'
 import type { Block, Pin, Point } from './types'
 
-export function useStage() {
+export function useStage(resume = false) {
   const el = useTemplateRef<HTMLElement>('stage')
   const size = shallowRef({ w: 0, h: 0 })
   const byId = computed(() => branchIndex(doc.value).byId)
@@ -38,7 +38,31 @@ export function useStage() {
     pointer = shallowRef<Point>()
   const popup = shallowRef<{ at: Point; client: Point; origin?: Pin }>()
   const box = shallowRef<{ x: number; y: number; w: number; h: number }>()
-  const compact = computed(() => view.value.zoom < 0.46)
+  // Release the compositor's scaled surface and redraw the dense overview at
+  // the final resolution together, for wheel, touch and programmatic zoom.
+  const zooming = ref(false)
+  let settle = 0
+  watch(
+    () => view.value.zoom,
+    () => {
+      zooming.value = true
+      window.clearTimeout(settle)
+      settle = window.setTimeout(() => (zooming.value = false), 120)
+    },
+    { flush: 'sync' },
+  )
+  // Hysteresis prevents jitter from a precision trackpad at the boundary.
+  const compact = computed<boolean>(
+    (previous) => view.value.zoom < (previous === undefined ? 0.46 : previous ? 0.48 : 0.44),
+  )
+  watch(compact, (small) => {
+    if (
+      small &&
+      document.activeElement instanceof HTMLInputElement &&
+      el.value?.contains(document.activeElement)
+    )
+      document.activeElement.blur()
+  })
   const transform = computed(() => {
     const { x, y, zoom } = view.value
     return `translate3d(${x}px,${y}px,0) scale(${zoom})`
@@ -134,7 +158,13 @@ export function useStage() {
     fitAll()
   }
   function wheel(e: WheelEvent) {
-    if ((e.target as Element).closest('input,select,.port-menu')) return
+    const target = e.target as Element
+    // Native picker options and their padding bubble wheel events through the stage.
+    if (target.closest('.port-menu, :is(select:open)')) return
+    if (target.matches('input:focus,select:focus')) {
+      e.preventDefault()
+      return
+    }
     e.preventDefault()
     if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
       view.value = {
@@ -360,8 +390,10 @@ export function useStage() {
     const w = el.value.clientWidth,
       h = el.value.clientHeight
     size.value = { w, h }
+    const prior = viewport.value
     viewport.value = size.value
-    if (!prev.w) {
+    if (!prev.w && resume) view.value = resizedView(doc.value.nodes, view.value, prior, size.value)
+    else if (!prev.w) {
       if (!doc.value.view) fitAll()
       else view.value = restoredView(doc.value, viewport.value)
     } else view.value = resizedView(doc.value.nodes, view.value, prev, size.value)
@@ -386,6 +418,7 @@ export function useStage() {
     window.addEventListener('pointerup', releaseOutside)
   })
   onUnmounted(() => {
+    window.clearTimeout(settle)
     observer.disconnect()
     window.removeEventListener('pointerup', releaseOutside)
   })
@@ -416,6 +449,7 @@ export function useStage() {
     moving,
     tool,
     transform,
+    zooming,
     visible,
     compact,
     wires,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ParamSelect from './ParamSelect.vue'
 import { computed } from 'vue'
 import { doc, jump, patch, edit, readonly } from '../flow/editor'
 import { branchIndex } from '../flow/branches'
@@ -30,12 +31,12 @@ function disconnect(src: string) {
 </script>
 <template>
   <div v-if="host.kind === 'value'" class="module-box">
-    <label>
+    <div>
       共享字段
-      <select aria-label="共享字段" :value="field" :disabled="readonly || !!linked" @change="choose">
+      <ParamSelect aria-label="共享字段" :value="field" :disabled="readonly || !!linked" @change="choose">
         <option v-for="[key] in options" :key="key" :value="key">{{ label(key) }} · {{ key }}</option>
-      </select>
-    </label>
+      </ParamSelect>
+    </div>
     <p class="tip">
       {{
         linked

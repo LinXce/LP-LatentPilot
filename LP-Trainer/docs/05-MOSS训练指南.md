@@ -63,10 +63,32 @@
 | 计划训练量 | 默认 `max_steps = 100`。按轮次时省略显式 `max_steps`，改设正数 `max_epochs`。`batch_size` 和 `gradient_accumulation_steps` 分别控制实际微批大小和累积次数 |
 | 时间步 | 默认 `moss` 为带均匀混合的截断离散分布。也支持 `uniform` 和 `logit_normal`。`time_shift` 控制训练时间偏移，与采样的 `sample.shift` 独立 |
 | 流匹配 | 浮点潜变量与噪声线性插值，速度目标为噪声减干净样本。`loss` 支持 `mse`、`mae`、`huber`。`weighting` 默认 `none`，`x0` 乘 σ²，`eps` 乘 (1−σ)² |
-| 优化器 | `adamw` 默认保留两组矩估计。`lion` 使用一组动量和符号更新。切换优化器时建议单独验证学习率 |
-| 学习率 | `schedule` 可选 `constant`、`linear`、`cosine`，`warmup_steps` 按更新次数预热，`min_lr_ratio` 控制衰减下限。`max_grad_norm = 0` 关闭裁剪，仍检查非有限梯度 |
+| 优化器 | `adamw` 默认保留两组矩估计。`lion` 使用一组动量和符号更新。`muon` 适用于矩阵参数，可批量处理同形矩阵。切换优化器时建议单独验证学习率 |
+| 学习率 | `schedule` 可选 `constant`、`linear`、`cosine`，`warmup_steps` 按更新次数预热，`warmup_ratio` 按总更新次数的比例线性预热，两项不能同时为正。`min_lr_ratio` 控制衰减下限。`max_grad_norm = 0` 关闭裁剪，仍检查非有限梯度 |
 | 平滑权重 | `ema_window` 默认 0。大于 0 时用首次更新初始化，后续每次按 `1 / max(1, ema_window × 总步数)` 向新值移动。`ema_device` 默认 `cpu`，也可用 `device` |
 | 保存 | `save_every` 按更新次数，`save_every_epochs` 按完整轮次。0 关闭对应间隔。正常结束或收到停止请求后，有新更新便保存，同一步去重 |
+
+### MOSS Base 按轮训练示例
+
+画布「MOSS · Muon 50 轮」按 1024 分辨率上限分桶，选择第 10–41 层的全部联合块投影，LoRA Rank 32、Alpha 128。运行前检查 CUDA、BF16 和 INT8 加速支持，绑定本地模型、数据与输出目录。模板使用本引擎的精度、卸载和检查点实现。以下是可用于已有 TOML 的训练段示例，替换时请保留适用于本机的其他设置并移除显式 `max_steps`。
+
+```toml
+[training]
+optimizer = "muon"
+learning_rate = 0.00005
+schedule = "constant"
+warmup_ratio = 0.05
+max_epochs = 50
+batch_size = 1
+gradient_accumulation_steps = 1
+ema_window = 0.1
+ema_device = "device"
+save_every = 0
+save_every_epochs = 4
+seed = 0
+```
+
+比例为正时，按总更新次数乘以比例并向下取整，至少预热一次。每轮 76 次更新、50 轮时预热 190 次。改变批量或数据后应核对预检给出的实际次数。比例为 0 或省略时沿用旧的固定步数逻辑。
 
 ## 显存和速度
 

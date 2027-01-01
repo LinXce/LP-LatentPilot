@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KeyHint from './KeyHint.vue'
 import { showLibrary } from '../library/state'
 import { LibraryBig } from '@lucide/vue'
 import { motion } from '../theme'
@@ -132,7 +133,7 @@ function keydown(e: KeyboardEvent) {
           <button class="save" aria-label="另存工作流" @click="save()">
             <Download />
             另存工作流
-            <kbd>Ctrl S</kbd>
+            <KeyHint keys="Ctrl + S" />
           </button>
           <button class="small-action" :disabled="!canUndo" @click="undo()">
             <Undo2 />
@@ -217,10 +218,8 @@ function keydown(e: KeyboardEvent) {
   height: 16px;
   color: var(--muted);
 }
-.file-actions kbd {
+.file-actions .key-hint {
   margin-left: auto;
-  font-size: 12px;
-  color: var(--muted);
 }
 .file-actions .narrow-prepare {
   display: none;
@@ -276,7 +275,7 @@ function keydown(e: KeyboardEvent) {
   .file-actions .small-action {
     width: 100%;
   }
-  .file-actions kbd {
+  .file-actions .key-hint {
     display: none;
   }
 }

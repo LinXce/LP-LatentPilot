@@ -23,6 +23,7 @@ class TrainingPlan:
     batch_counts: list[dict]
     peak_tokens: int
     validation_files: int
+    warmup_steps: int
 
 
 def uses_tokens(args):
@@ -88,6 +89,12 @@ def buckets(args, samples, *, expand=False):
     return groups.values()
 
 
+def warmup_updates(args, target):
+    """Count optimizer updates, including the completed prefix on resume."""
+    ratio = args.get("warmup_ratio", 0.)
+    return max(1, int(target * ratio)) if ratio else args["warmup_steps"]
+
+
 def training_plan(args, samples):
     counts = Counter()
     peak = dropped = 0
@@ -106,7 +113,8 @@ def training_plan(args, samples):
             raise UserError("training.drop_last 丢弃了全部样本，请关闭丢尾或减小 Batch Size")
         raise UserError("没有可用训练样本")
     target = per_epoch * args["max_epochs"] if args["max_epochs"] else args["max_steps"]
-    if args["warmup_steps"] > target:
+    warmup = warmup_updates(args, target)
+    if warmup > target:
         raise UserError(f"预热步数不能超过总更新次数 {target}")
     if target > 100000000:
         raise UserError("总更新次数超过 1 亿，请调整轮次或重复数")
@@ -114,7 +122,7 @@ def training_plan(args, samples):
     return TrainingPlan(examples, batches, per_epoch, target, math.ceil(target / per_epoch),
                         dropped, min(counts), max(counts),
                         [dict(size=size, batches=n) for size,n in sorted(counts.items())], peak,
-                        len({s["image_hash"] for s in samples if s.get("validation")}))
+                        len({s["image_hash"] for s in samples if s.get("validation")}), warmup)
 
 
 @dataclass(frozen=True)
@@ -182,7 +190,7 @@ def cursor(step, count, accumulation):
 
 def learning_rate(args, step, target):
     """The next update is one-based. Resume recomputes the schedule from its cursor."""
-    base, warmup = args["learning_rate"], args["warmup_steps"]
+    base, warmup = args["learning_rate"], warmup_updates(args, target)
     if step <= warmup:
         return base * step / warmup
     if args["schedule"] == "constant":

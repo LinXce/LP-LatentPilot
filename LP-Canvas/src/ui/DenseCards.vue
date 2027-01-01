@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch, watchPostEffect } from 'vue'
+import { computed, onBeforeUnmount, ref, watchPostEffect } from 'vue'
 import { theme } from '../theme'
 import type { Block } from '../flow/types'
 import { rasterWindow, type BufferView } from '../flow/raster'
@@ -12,6 +12,7 @@ import BlockCard from './BlockCard.vue'
 
 const props = defineProps<{
   visible: Block[]
+  zooming: boolean
   moving: Set<string>
   size: { w: number; h: number }
   picked: Set<string>
@@ -35,27 +36,14 @@ const labels = computed(() => {
 })
 // A viewport-sized raster bounds GPU memory even when nodes are arbitrarily far apart.
 // Keep one accessible hit target per node. Only a hovered card mounts its actual controls.
+const family = getComputedStyle(document.documentElement).fontFamily
 const screenScale = () => Math.min(2, window.devicePixelRatio || 1)
 const ratio = ref(screenScale())
 const resize = () => (ratio.value = screenScale())
 window.addEventListener('resize', resize)
+onBeforeUnmount(() => window.removeEventListener('resize', resize))
 // Keep overscan fixed in CSS pixels. A drag only invalidates the background at its boundaries.
-const zooming = ref(false)
-let settle = 0
-watch(
-  () => view.value.zoom,
-  () => {
-    zooming.value = true
-    window.clearTimeout(settle)
-    settle = window.setTimeout(() => (zooming.value = false), 120)
-  },
-  { flush: 'sync' },
-)
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', resize)
-  window.clearTimeout(settle)
-})
-const buffer = computed<BufferView>((prev) => rasterWindow(view.value, props.size, zooming.value, prev))
+const buffer = computed<BufferView>((prev) => rasterWindow(view.value, props.size, props.zooming, prev))
 // On smaller surfaces the software canvas hint reduces layer compositing cost.
 // Leave larger buffers at browser defaults to avoid costly copies while zooming.
 const pixelWidth = computed(() => Math.ceil(buffer.value.w * ratio.value))
@@ -72,6 +60,8 @@ watchPostEffect(() => {
   ctx.setTransform(scale, 0, 0, scale, x * ratio.value, y * ratio.value)
   ctx.textBaseline = 'middle'
   const dark = theme.value === 'dark'
+  const titleFont = '600 ' + Math.min(40, Math.max(24, 6 / z)) + 'px ' + family
+  const countFont = '600 26px ' + family
   for (const n of doc.value.nodes) {
     const w = width(n),
       h = height(n),
@@ -97,11 +87,11 @@ watchPostEffect(() => {
     ctx.stroke()
     const text = labels.value.get(n.id)!
     ctx.fillStyle = dark ? '#f2f4ff' : '#101221'
-    ctx.font = '600 ' + Math.min(40, Math.max(24, 6 / z)) + 'px Segoe UI, sans-serif'
+    ctx.font = titleFont
     ctx.fillText(text.name, n.x + 17, n.y + h / 2, w - 36)
     if (text.issues) {
       ctx.fillStyle = dark ? '#eeb772' : '#925514'
-      ctx.font = 'bold 26px Segoe UI'
+      ctx.font = countFont
       ctx.fillText(String(text.issues), n.x + w - 34, n.y + 19)
     }
     const spec = specs.value[n.kind]

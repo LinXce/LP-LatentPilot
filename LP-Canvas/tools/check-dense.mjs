@@ -94,6 +94,7 @@ await withPage(async (page) => {
       const hit = document.querySelector('.tiny-hit[data-node="model0"]')?.getBoundingClientRect()
       if (
         !hit ||
+        getComputedStyle(stage.querySelector('.surface')).willChange !== 'auto' ||
         Math.abs(bounds.width - stage.clientWidth - 400) > 0.1 ||
         Math.abs(bounds.height - stage.clientHeight - 400) > 0.1 ||
         ctx.getContextAttributes().willReadFrequently !== software

@@ -1,4 +1,6 @@
-import { modelKey } from '../flow/graph.ts'
+import { captionAllowed, captionDependents } from '../flow/captions.ts'
+import { label } from '../flow/labels.ts'
+import { modelKey, offline } from '../flow/graph.ts'
 import type { Params } from '../flow/types.ts'
 import type { PresetKind } from './bindings.ts'
 import type { Item } from './state.ts'
@@ -29,27 +31,62 @@ export function collectionOf(kind: PresetKind, params: Params): Collection {
 export function cleaned(kind: PresetKind, input: Params) {
   const p = { ...input }
   if (kind === 'dataset') {
-    if (p['data.caption_format'] !== 'fixed') delete p['data.fixed_caption']
-    if (p['data.caption_format'] === 'layout_json') {
-      delete p['data.prefix']
-      delete p['data.suffix']
-      delete p['data.flip']
-    }
+    for (const key of captionDependents) if (!captionAllowed(key, p)) delete p[key]
   }
   return p
 }
 
-export function validateCollection(kind: PresetKind, group: Collection): Collection {
+export class CollectionError extends Error {
+  index: number
+  field: string
+  constructor(message: string, index: number, field: string) {
+    super(message)
+    this.index = index
+    this.field = field
+  }
+}
+
+export function validateCollection(
+  kind: PresetKind,
+  group: Collection,
+  fields = Object.values(offline.catalogs)[0].fields,
+): Collection {
   const names = new Set<string>()
   const entries = group.entries.map(({ name, params }, idx) => {
     const row = titleFor(kind, idx)
     name = name.trim()
-    if (!name) throw Error(row + ' 需要名称')
+    const problem = (message: string, field: string) => new CollectionError(row + ' ' + message, idx, field)
+    if (!name) throw problem('需要名称', 'name')
     const key = name.normalize('NFKC').toLowerCase()
-    if (names.has(key)) throw Error(row + ' 的名称重复')
+    if (names.has(key)) throw problem('的名称重复', 'name')
     names.add(key)
-    if (Object.values(params).some((value) => typeof value === 'number' && !Number.isFinite(value)))
-      throw Error(row + ' 含无效数字')
+    for (const [key, n] of Object.entries(params)) {
+      if (typeof n !== 'number') continue
+      const f = fields[key]
+      if (!Number.isFinite(n)) throw problem(label(key) + ' 含无效数字', key)
+      if (
+        f &&
+        ((f.minimum !== null && n < f.minimum) ||
+          (f.maximum !== null && n > f.maximum) ||
+          (f.type === 'int' && !Number.isInteger(n)))
+      ) {
+        throw problem(
+          label(key) +
+            ' 应为 ' +
+            f.minimum +
+            ' 到 ' +
+            f.maximum +
+            ' 之间的' +
+            (f.type === 'int' ? '整数' : '数值'),
+          key,
+        )
+      }
+    }
+    if (kind === 'dataset') {
+      if (!params['data.directory']) throw problem('请选择数据目录', 'data.directory')
+      if (params['data.caption_format'] === 'fixed' && !String(params['data.fixed_caption'] ?? '').trim())
+        throw problem('请填写固定提示词', 'data.fixed_caption')
+    } else if (!representative(params)) throw problem('请选择管线目录或模型分件', 'model.root')
     return { name, params: cleaned(kind, params) }
   })
   return { ...group, note: group.note.trim(), entries }

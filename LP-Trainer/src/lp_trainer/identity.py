@@ -36,7 +36,7 @@ OPTIONAL_DEFAULTS = {
              "calibration_samples": 8},
     "runtime": {"vae_batch_size": 1, "text_encoder_batch_size": 1, "prefetch_batches": 0,
                 "activation_cache_mib": -1, "kernel_mode": "auto"},
-    "training": {"dynamic_batch_size": False, "max_batch_tokens": 0, "token_bucketing": False,
+    "training": {"warmup_ratio": 0., "dynamic_batch_size": False, "max_batch_tokens": 0, "token_bucketing": False,
                  "drop_last": False, "gradient_every": 0, "gradient_top_k": 3,
                  "beta1": 0.9, "beta2": -1., "eps": 0., "momentum": 0.95, "nesterov": True,
                  "ns_steps": 5, "adjust_lr_fn": "match_rms_adamw", "muon_batch": True},

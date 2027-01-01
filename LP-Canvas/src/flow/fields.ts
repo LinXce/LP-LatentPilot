@@ -5,7 +5,7 @@ export { enabled } from './conditional'
 import type { Block, Field, Value } from './types'
 import { changeMethod, changeModel } from './modelSwitch'
 import { adapterKey, modelKey, offline, selection } from './graph'
-import { doc, edit, patch } from './editor'
+import { doc, edit, patch, readonly } from './editor'
 import { snapshot, notify } from '../client'
 export function catalogFor(n: Block) {
   const [model, method] = selection(doc.value, n)
@@ -31,14 +31,17 @@ export function shortKey(n: Block, key: string) {
 export function switchSize(n: Block, next: SizeKey) {
   // A blur may have just committed a new value before the mode button's click.
   const live = branchIndex(doc.value).byId.get(n.id)
-  if (!live || sizeKey(live.params) === next) return
+  if (readonly.value || !live || sizeKey(live.params) === next) return
   try {
     patch(n.id, sizeChange(live, next, fieldsFor(live)))
   } catch (error) {
     notify(error)
   }
 }
-export function setField(n: Block, key: string, value?: Value) {
+export function setField(source: Block, key: string, value?: Value) {
+  // A blur and click may update two fields of this node in one event turn.
+  const n = branchIndex(doc.value).byId.get(source.id)
+  if (readonly.value || !n || n.kind !== source.kind || n.version !== source.version) return
   if (isSize(key)) {
     patch(n.id, sizeChange(n, key, fieldsFor(n), value))
     return
@@ -80,6 +83,17 @@ export function parsed(text: string, f: Field, key: string): Value | undefined {
   return text
 }
 
+// Use one editing contract on the canvas, in the inspector and in both forms.
+// Native IME composition and multi-line line breaks always take priority.
+export function fieldKeydown(e: KeyboardEvent, previous: Value) {
+  if (e.isComposing) return
+  const control = e.currentTarget as HTMLInputElement | HTMLTextAreaElement
+  if (e.key === 'Escape') {
+    control.value = Array.isArray(previous) ? previous.join('\n') : String(previous ?? '')
+  } else if (e.key !== 'Enter' || (control.tagName === 'TEXTAREA' && !e.ctrlKey && !e.metaKey)) return
+  e.preventDefault()
+  control.blur()
+}
 export function commitField(n: Block, key: string, e: Event) {
   const input = e.target as HTMLInputElement
   const f = fieldsFor(n)[key]
@@ -95,12 +109,14 @@ export function commitField(n: Block, key: string, e: Event) {
     if (isSize(key) && v === n.params[key]) return
     setField(n, key, v)
   } catch (err) {
-    notify(err)
+    const issue = err instanceof Error ? err.message : String(err)
+    notify(issue)
     const v =
       n.params[key] ??
       (n.kind === 'layer_group' && ['lora.rank', 'lora.alpha', 'training.learning_rate'].includes(key)
         ? ''
         : f.default)
-    input.value = Array.isArray(v) ? v.join('\n') : String(v)
+    input.value = Array.isArray(v) ? v.join('\n') : String(v ?? '')
+    return issue
   }
 }

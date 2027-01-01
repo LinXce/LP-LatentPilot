@@ -76,6 +76,7 @@ await withPage(async (page) => {
   await page.waitForTimeout(120)
   assert.ok(await page.locator('.tools').innerText())
   await page.locator('[data-node="train"] header strong').click()
+  await page.getByRole('button', { name: '展开更多参数' }).click()
   await page.locator('[id="in-training.loss"]').selectOption('huber')
   const delta = page.locator('[id="in-training.huber_delta"]')
   await delta.fill('0.62')

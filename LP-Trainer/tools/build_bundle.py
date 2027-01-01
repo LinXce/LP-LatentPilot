@@ -14,6 +14,7 @@ ROOT_FILES = (
     "pyproject.toml",
     "THIRD_PARTY.md",
     "requirements-service-win-cu130.txt",
+    "requirements-mcp.txt",
     "requirements-win-cu130.txt",
     "requirements-torch-cu130.txt",
     "lp_engine.py",
@@ -23,7 +24,7 @@ ROOT_FILES = (
 )
 FOLDERS = {
     "src/lp_trainer": {".py", ".json"},
-    "src/lp_service": {".py"},
+    "src/lp_service": {".py", ".json"},
     "docs": {".md"},
     "experiments": {".md"},
     "licenses": {".txt"},

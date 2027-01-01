@@ -1,0 +1,2 @@
+# Optional local stdio client bridge. Install in its own Python 3.12/3.13 venv.
+mcp>=1.30,<2

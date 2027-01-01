@@ -16,6 +16,21 @@ const columns = (text) =>
   )
 const rows = columns(manual)
 const hidden = columns(appendix)
+// Capture the same identity, value and choices across the inspector and each page
+// of the classic form. Prefixes keep controls of repeated nodes independent.
+function readFields(fields) {
+  return fields.map((row) => {
+    const key = row.dataset.parameter
+    const prefix = row.id.slice(0, -(key.length + 6))
+    const inp = document.getElementById(prefix + 'in-' + key)
+    return {
+      key,
+      name: row.querySelector('label').textContent.trim(),
+      value: inp?.getAttribute('aria-checked') ?? inp?.value ?? '',
+      choices: inp?.options ? [...inp.options].map((o) => o.value) : [],
+    }
+  })
+}
 const visible = new Set()
 await withPage(async (page, server) => {
   const { api } = await http(server)
@@ -47,6 +62,7 @@ await withPage(async (page, server) => {
     await page.locator('.connection i.lit').waitFor()
     await page.locator('button[title="适应视图 (F)"]').click()
     assert.equal(await page.locator('article.block[data-node]').count(), kinds.length)
+    const reference = new Map()
     const edits = new Set()
     let controls = 0
     for (const kind of kinds) {
@@ -58,20 +74,11 @@ await withPage(async (page, server) => {
         .first()
         .click()
       assert.equal(await page.getByLabel('重命名节点').inputValue(), spec.title, kind)
-      const readFields = () =>
-        page.locator('.field[id^=field-]').evaluateAll((fields) =>
-          fields.map((row) => {
-            const key = row.id.slice(6)
-            const inp = document.getElementById('in-' + key)
-            return {
-              key,
-              name: row.querySelector('label').textContent.trim(),
-              value: inp?.getAttribute('aria-checked') ?? inp?.value ?? '',
-              choices: inp?.options ? [...inp.options].map((o) => o.value) : [],
-            }
-          }),
-        )
-      const lines = await readFields()
+      const extra = page.getByRole('button', { name: '展开更多参数', exact: true })
+      if (await extra.isVisible()) await extra.click()
+      const inspect = () => page.locator('.field[id^=field-]').evaluateAll(readFields)
+      const lines = await inspect()
+      if (lines.length) reference.set(kind, lines.slice())
       if (['dataset', 'buckets'].includes(kind)) {
         const mode = page.locator('.inspector .size-mode')
         assert.equal(
@@ -79,7 +86,7 @@ await withPage(async (page, server) => {
           false,
         )
         await mode.getByRole('button', { name: '按MP设置' }).click()
-        const other = await readFields()
+        const other = await inspect()
         assert.equal(
           other.some((l) => l.key === 'data.resolution'),
           false,
@@ -136,7 +143,55 @@ await withPage(async (page, server) => {
         controls++
       }
     }
-    console.log('PASS inspector', base_model, adapter, kinds.length, edits.size, controls)
+    const inline = await page.locator('.block [data-param]').evaluateAll((rows) =>
+      rows.map((row) => {
+        const input = row.querySelector('input,select,button')
+        const kind = row.closest('[data-node]').dataset.node
+        return {
+          kind,
+          key: row.dataset.param,
+          value: input?.getAttribute('aria-checked') ?? input?.value,
+          choices: input?.options ? [...input.options].map((o) => o.value) : [],
+          linked: row.classList.contains('provided'),
+          picker: input?.tagName === 'BUTTON' && !input.hasAttribute('aria-checked'),
+        }
+      }),
+    )
+    assert.ok(inline.length > 40)
+    for (const ctrl of inline) {
+      assert.notEqual(ctrl.value, undefined, ctrl.kind + '/' + ctrl.key)
+      if (ctrl.linked) continue
+      const expected = reference.get(ctrl.kind)?.find((f) => f.key === ctrl.key)
+      assert.ok(expected, ctrl.kind + '/' + ctrl.key)
+      if (!ctrl.picker) assert.equal(ctrl.value, expected.value, ctrl.kind + '/' + ctrl.key)
+      assert.deepEqual(ctrl.choices, expected.choices, ctrl.key)
+    }
+    await page.getByRole('button', { name: '展开训练面板', exact: true }).click()
+    const form = page.locator('.training-panel')
+    await form.getByLabel('参数范围').selectOption('true')
+    await form.getByRole('button', { name: '全部参数', exact: true }).click()
+    const next = form.getByRole('button', { name: '下一页参数', exact: true })
+    for (;;) {
+      const sections = form.locator('.training-section')
+      for (const node of await sections.all()) {
+        const kind = await node.getAttribute('data-section')
+        const values = await node.locator('[data-parameter]').evaluateAll(readFields)
+        assert.deepEqual(values, reference.get(kind), base_model + '/' + adapter + '/' + kind)
+        reference.delete(kind)
+      }
+      if (!(await next.count()) || (await next.isDisabled())) break
+      await next.click()
+    }
+    assert.deepEqual([...reference.keys()], [])
+    console.log(
+      'PASS inspector, cards, training panel',
+      base_model,
+      adapter,
+      kinds.length,
+      edits.size,
+      controls,
+      inline.length,
+    )
   }
   assert.deepEqual([...visible].sort(), [...rows.keys()].filter((k) => !hidden.has(k)).sort())
   assert.equal((await api('/runs')).total, 0)

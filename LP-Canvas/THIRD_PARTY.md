@@ -2,6 +2,10 @@
 
 静态包包含 Vue 的浏览器运行时、响应式实现和共享工具，以及按需使用的 Lucide 图标。确切版本见源码包的 `package-lock.json`。对照实验所用的 React Flow、Vue Flow 不进入静态画布。参考项目和测量边界见[参考与性能](docs/参考与性能.md)。下列许可来自构建所用的 npm 发行包。
 
+## 界面插图
+
+节点参数栏的插图 `inspector-idle.png` 由项目方提供。已移除嵌入的工作流、提示词和 XMP 信息。原作者与再分发许可尚待确认。
+
 ## Vue 3.5.48
 
 The MIT License (MIT)

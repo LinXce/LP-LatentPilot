@@ -55,8 +55,7 @@
 code,
 pre,
 kbd,
-time,
-.field input[type='number'] {
+time {
   font-family: var(--mono);
 }
 .pixel {

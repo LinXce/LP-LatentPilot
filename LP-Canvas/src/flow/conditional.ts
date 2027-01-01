@@ -1,3 +1,4 @@
+import { captionAllowed, captionDependents } from './captions.ts'
 import type { Catalog, Params, Value } from './types.ts'
 const stepKey = 'training.max_steps',
   epochsKey = 'training.max_epochs'
@@ -39,22 +40,37 @@ export function enabled(key: string, p: Params, kind?: string) {
   }
   if (key.endsWith('.projections')) return p[key.split('.')[0] + '.targets'] === 'custom'
   if (key === 'training.huber_delta') return p['training.loss'] === 'huber'
+  if (key === 'training.warmup_steps') return !(Number(p['training.warmup_ratio']) > 0)
   if (key === stepKey) return !(Number(p[epochsKey]) > 0)
   if (key === 'training.min_lr_ratio')
     return !['constant', undefined].includes(p['training.schedule'] as string)
-  if (key === 'data.fixed_caption') return p['data.caption_format'] === 'fixed'
+  if (key.startsWith('data.')) return captionAllowed(key, p)
   if (key === 'lokr.alpha') return Number(p['lokr.rank'] ?? 16) !== 0
   return true
 }
-const dependents: Record<string, string> = {
-  'runtime.compute_mode': 'runtime.kernel_mode',
-  'lora.targets': 'lora.projections',
-  'lokr.targets': 'lokr.projections',
-  'training.loss': 'training.huber_delta',
-  'training.schedule': 'training.min_lr_ratio',
-  'data.caption_format': 'data.fixed_caption',
-  'lokr.rank': 'lokr.alpha',
-  [epochsKey]: stepKey,
+const dependents: Record<string, string[]> = {
+  'data.caption_format': captionDependents,
+  'runtime.compute_mode': ['runtime.kernel_mode'],
+  'lora.targets': ['lora.projections'],
+  'lokr.targets': ['lokr.projections'],
+  'lora.down_init': [...svdKeys, ...calibration],
+  'lora.svd_drop_loud': ['lora.channel_stats'],
+  'lora.mod_rank': ['lora.mod_alpha'],
+  'training.optimizer': [
+    'beta1',
+    'beta2',
+    'eps',
+    'momentum',
+    'nesterov',
+    'ns_steps',
+    'adjust_lr_fn',
+    'muon_batch',
+  ].map((k) => 'training.' + k),
+  'training.loss': ['training.huber_delta'],
+  'training.schedule': ['training.min_lr_ratio'],
+  'training.warmup_ratio': ['training.warmup_steps'],
+  'lokr.rank': ['lokr.alpha'],
+  [epochsKey]: [stepKey],
 }
 // Only an intentional mode change parks an explicit override. Imported conflicts remain visible.
 export function updateMode(values: Params, draft: Params | undefined, key: string, value?: Value) {
@@ -63,20 +79,7 @@ export function updateMode(values: Params, draft: Params | undefined, key: strin
   if (value === undefined || value === '') delete params[key]
   else params[key] = value
   delete inactive[key]
-  const dependentKeys =
-    key === 'training.optimizer'
-      ? ['beta1', 'beta2', 'eps', 'momentum', 'nesterov', 'ns_steps', 'adjust_lr_fn', 'muon_batch'].map(
-          (k) => 'training.' + k,
-        )
-      : key === 'lora.down_init'
-        ? [...svdKeys, ...calibration]
-        : key === 'lora.svd_drop_loud'
-          ? ['lora.channel_stats']
-          : key === 'lora.mod_rank'
-            ? ['lora.mod_alpha']
-            : [dependents[key]]
-  for (const dependent of dependentKeys) {
-    if (!dependent) continue
+  for (const dependent of dependents[key] ?? []) {
     const usable = enabled(dependent, params, key === 'lora.svd_drop_loud' ? 'calibration' : undefined)
     if (!usable && dependent in params) {
       inactive[dependent] = params[dependent]

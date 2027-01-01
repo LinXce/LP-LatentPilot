@@ -35,6 +35,7 @@ export const labels: Record<string, string> = {
   optimizer: '优化器',
   schedule: '学习率曲线',
   warmup_steps: '预热步数',
+  warmup_ratio: '预热比例',
   min_lr_ratio: '最低学习率比例',
   ema_window: 'EMA 窗口比例',
   ema_device: 'EMA 设备',

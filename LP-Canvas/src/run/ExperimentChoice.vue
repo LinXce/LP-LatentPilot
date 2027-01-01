@@ -80,7 +80,7 @@ watch(chosen, async (id, _, onCleanup) => {
 </script>
 <template>
   <div class="experiment-choice" :class="{ second: lane }">
-    <label>
+    <div class="branch-choice">
       <strong>{{ label }}</strong>
       <select v-model="task" :aria-label="label + ' 训练分支'">
         <option v-for="n in tasks" :value="n.id" :key="n.id">
@@ -88,7 +88,7 @@ watch(chosen, async (id, _, onCleanup) => {
         </option>
         <option value="">全部历史任务</option>
       </select>
-    </label>
+    </div>
     <select v-model="chosen" :aria-label="label + ' 运行记录'" :disabled="!rows.length">
       <option v-if="!rows.length" value="">{{ loading ? '读取中…' : '暂无记录，请先提交训练' }}</option>
       <option v-for="row in rows" :key="row.id" :value="row.id">
@@ -116,7 +116,7 @@ watch(chosen, async (id, _, onCleanup) => {
 .experiment-choice.second {
   --color: var(--warn);
 }
-label {
+.branch-choice {
   display: flex;
   gap: 10px;
   align-items: center;

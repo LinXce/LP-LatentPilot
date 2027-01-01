@@ -1,0 +1,239 @@
+<script setup lang="ts">
+import ParamSelect from './ParamSelect.vue'
+import { computed, ref, watch } from 'vue'
+import { Cable, CircleHelp, RotateCcw } from '@lucide/vue'
+import { snapshot } from '../client'
+import { doc, readonly } from '../flow/editor'
+import { catalogFor, commitField, fieldKeydown, setField } from '../flow/fields'
+import { label, display } from '../flow/labels'
+import { unavailability } from '../flow/parameterRows'
+import { modelProfile } from '../flow/layers'
+import { selectionValues } from '../flow/groupValues'
+import { promote, promotable } from '../flow/promote'
+import { isSize } from '../flow/size'
+import type { Block } from '../flow/types'
+import type { ParameterRow } from '../flow/parameterRows'
+import PathPicker from './PathPicker.vue'
+import LayerPicker from './LayerPicker.vue'
+import ProjectionPicker from './ProjectionPicker.vue'
+import SizeMode from './SizeMode.vue'
+import SizeNote from './SizeNote.vue'
+const props = withDefaults(
+  defineProps<{
+    current: Block
+    fields: ParameterRow[]
+    prefix?: string
+    sections?: boolean
+  }>(),
+  { prefix: '' },
+)
+const help = defineModel<string>('help', { default: '' })
+const rejection = ref<{ key: string; message: string }>()
+function reset(key: string) {
+  rejection.value = undefined
+  setField(props.current, key)
+}
+function commit(key: string, event: Event) {
+  const message = commitField(props.current, key, event)
+  rejection.value = message ? { key, message } : undefined
+}
+watch(
+  () => props.current.id,
+  () => {
+    help.value = ''
+    rejection.value = undefined
+  },
+)
+const layerSpec = computed(() => modelProfile(doc.value, props.current, snapshot.value))
+const layerParams = computed(() => selectionValues(doc.value, props.current, snapshot.value))
+const unavailable = computed(() => {
+  const n = props.current
+  return ['runtime', 'precision'].includes(n.kind)
+    ? unavailability(n, catalogFor(n))
+    : new Map<string, string[]>()
+})
+const modeReasons = computed(() => [...new Set([...unavailable.value.values()].flat())].join('。'))
+</script>
+<template>
+  <div
+    v-for="(o, i) in fields"
+    :key="o.key"
+    class="setting-cell"
+    :class="{
+      'long-setting':
+        o.f.type === 'list' ||
+        o.f.path ||
+        isSize(o.key) ||
+        ['model.search_dirs', 'data.fixed_caption', 'sample.negative_prompt'].includes(o.key),
+    }"
+  >
+    <div v-if="sections && !i && o.order !== 99" class="section-name">常用设置</div>
+    <div
+      :id="prefix + 'field-' + o.key"
+      :data-parameter="o.key"
+      :class="['field', { blocked: !o.allowed, boolean: o.f.type === 'bool' }]"
+    >
+      <div
+        class="field-head"
+        @contextmenu="
+          (e) => {
+            if (sections && !readonly && o.allowed && promotable(current, o.key, o.f)) {
+              e.preventDefault()
+              promote(current, o.key, o.f)
+            }
+          }
+        "
+      >
+        <label
+          :for="
+            o.f.choices.length || o.f.type === 'bool' || (o.key.endsWith('.projections') && layerSpec)
+              ? undefined
+              : prefix + 'in-' + o.key
+          "
+        >
+          {{ label(o.key) }}
+        </label>
+        <button
+          :title="o.f.detail"
+          :aria-label="label(o.key) + ' 参数详情'"
+          @click="help = help === o.key ? '' : o.key"
+        >
+          <CircleHelp :size="14" />
+        </button>
+        <button
+          v-if="sections && promotable(current, o.key, o.f)"
+          :disabled="readonly || !o.allowed"
+          :aria-label="label(o.key) + ' 转为输入'"
+          title="转为共享参数输入"
+          @click="promote(current, o.key, o.f)"
+        >
+          <Cable :size="14" />
+        </button>
+        <button
+          v-if="o.modified"
+          class="modified"
+          title="恢复默认"
+          :disabled="readonly"
+          @click="reset(o.key)"
+        >
+          <RotateCcw :size="12" />
+        </button>
+      </div>
+      <p v-if="help === o.key" class="detail">
+        {{ o.f.detail }}
+        <br />
+        {{ o.key }} · 默认 {{ display(o.f.default) || '空' }}
+      </p>
+      <p
+        v-if="o.key === 'runtime.compute_mode' && modeReasons"
+        :class="unavailable.has(String(o.value)) ? 'error' : 'detail'"
+      >
+        {{ modeReasons }}
+      </p>
+      <p
+        v-else-if="o.key === 'runtime.compute_mode' && o.value !== o.f.default && help !== o.key"
+        class="detail"
+      >
+        <template v-if="o.value === 'fast_int8'">
+          已量化的 INT8 底模可保留原始精度，浮点底模需将底模存储精度设为 INT8。
+        </template>
+        加速训练可能产生数值差异，完整续训需保留此模式。
+      </p>
+      <p
+        v-if="o.key === 'runtime.kernel_mode' && o.value === 'experimental' && help !== o.key"
+        class="detail"
+      >
+        额外融合可能改变浮点求和顺序和训练结果。完整续训请保留此策略，实际启用情况见训练日志。
+      </p>
+      <p v-if="o.key === 'sample.use_ema' && !o.allowed" class="detail">先在训练任务中启用 EMA 窗口。</p>
+      <p v-if="!o.allowed && o.modified" class="error">与当前模式可能冲突，可点恢复默认移除此项。</p>
+      <div class="control" :class="{ 'size-control': isSize(o.key) }">
+        <SizeMode v-if="isSize(o.key)" :node="current" :disabled="!o.allowed" />
+        <button
+          v-if="o.f.type === 'bool'"
+          :id="prefix + 'in-' + o.key"
+          class="toggle"
+          :class="{ on: o.value }"
+          role="switch"
+          :aria-label="label(o.key)"
+          :aria-checked="Boolean(o.value)"
+          :disabled="readonly || !o.allowed"
+          @click="setField(current, o.key, !o.value)"
+        ></button>
+        <ParamSelect
+          v-else-if="o.f.choices.length"
+          :aria-label="label(o.key)"
+          :id="prefix + 'in-' + o.key"
+          :value="o.value"
+          :disabled="readonly || !o.allowed"
+          @change="commit(o.key, $event)"
+        >
+          <option
+            v-for="v in o.f.choices"
+            :key="String(v)"
+            :value="v"
+            :disabled="o.key === 'runtime.compute_mode' && unavailable.has(String(v))"
+          >
+            {{ display(v) }}
+          </option>
+        </ParamSelect>
+        <PathPicker
+          v-else-if="o.f.path || o.key === 'model.search_dirs'"
+          :field="o.key"
+          :control-id="prefix + 'in-' + o.key"
+          :value="o.value"
+          :disabled="readonly || !o.allowed"
+          @change="setField(current, o.key, $event)"
+        />
+        <LayerPicker
+          v-else-if="o.key.endsWith('.blocks') && layerSpec"
+          :layout="layerSpec"
+          :params="layerParams"
+          :ids="o.value as number[]"
+          :field="o.key"
+          :control-id="prefix + 'in-' + o.key"
+          :disabled="readonly || !o.allowed"
+          @change="(v) => setField(current, o.key, v)"
+        />
+        <ProjectionPicker
+          v-else-if="o.key.endsWith('.projections') && layerSpec"
+          :id="prefix + 'in-' + o.key"
+          role="group"
+          :aria-label="label(o.key)"
+          tabindex="-1"
+          :projections="layerSpec.targets.all"
+          :values="o.value as string[]"
+          :disabled="readonly || !o.allowed"
+          @change="(v) => setField(current, o.key, v)"
+        />
+        <textarea
+          v-else-if="o.f.type === 'list'"
+          :id="prefix + 'in-' + o.key"
+          rows="3"
+          @keydown="fieldKeydown($event, o.value)"
+          :value="(o.value as string[]).join('\n')"
+          :disabled="readonly || !o.allowed"
+          placeholder="每行一项"
+          @change="commit(o.key, $event)"
+        ></textarea>
+        <input
+          v-else
+          :id="prefix + 'in-' + o.key"
+          :value="o.value"
+          :disabled="readonly || !o.allowed"
+          :type="o.f.type === 'str' ? 'text' : 'number'"
+          :placeholder="o.placeholder"
+          :min="o.f.minimum ?? undefined"
+          :max="o.f.maximum ?? undefined"
+          step="any"
+          @keydown="fieldKeydown($event, o.value)"
+          @change="commit(o.key, $event)"
+        />
+      </div>
+      <p v-if="rejection?.key === o.key" role="alert" class="field-rejection">
+        {{ rejection.message }}，已保留原值。
+      </p>
+      <SizeNote v-if="isSize(o.key)" :node="current" :value="Number(o.value)" />
+    </div>
+  </div>
+</template>

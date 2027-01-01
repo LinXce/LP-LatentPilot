@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { fixture, http, loadNative } from './flows.mjs'
+import { offline } from '../src/flow/graph.ts'
+import { withPage } from './with-engine.mjs'
+const opts = await fixture()
+await withPage(async (page, server) => {
+  const { api } = await http(server)
+  const button = (name, root = page) => root.getByRole('button', { name, exact: true })
+  const card = (kind) => page.locator('.block.' + kind).first()
+  const option = (kind, key, sel = 'input') => card(kind).locator('[data-param="' + key + '"] ' + sel)
+  const form = page.locator('.training-panel')
+  const search = page.getByLabel('搜索训练参数', { exact: true })
+  const open = async () => {
+    if (await page.locator('[title="打开参数"]').isVisible())
+      await page.locator('[title="打开参数"]').click()
+    await button('展开训练面板').click()
+  }
+  const back = () => button('返回画布', form).click()
+  const fit = () => page.locator('button[title="适应视图 (F)"]').click()
+  const field = (key, root = form) => root.locator('[data-parameter="' + key + '"] .control')
+  const fill = async (input, value, key = 'Tab') => {
+    await input.fill(value)
+    await input.press(key)
+  }
+  const xy = (kind) => card(kind).evaluate((el) => el.style.transform)
+  const zoom = page.locator('[title="恢复 100%"]')
+  const rank = option('adapter', 'lora.rank')
+  const toggle = option('model', 'model.offline', 'button')
+  const start = await xy('adapter')
+  // Keep the cursor in a gap between cards. Hovering or clipping a screenshot to
+  // one field can trigger a repaint and mask stale, upscaled text elsewhere.
+  const rect = await card('adapter').boundingBox()
+  const rankInput = await rank.elementHandle()
+  await page.mouse.move(rect.x + rect.width + 18, rect.y + rect.height * 0.64)
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -110)
+  await page.waitForFunction(() => {
+    const style = getComputedStyle(document.querySelector('.surface'))
+    return new DOMMatrix(style.transform).a > 1.5 && style.willChange === 'auto'
+  })
+  assert.ok(await rankInput.evaluate((input) => input.isConnected))
+  await fit()
+  // Both sides of the overview threshold should animate. No layout jump for the wires.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.locator('.animate-cards').waitFor()
+  await page.evaluate(() => {
+    window.transitions = []
+    document.addEventListener('transitionrun', (e) => {
+      if (e.target.matches('.adapter > header,.adapter .card-detail'))
+        window.transitions.push([e.target.tagName, e.propertyName].join(':'))
+    })
+  })
+  for (let i = 0; i < 4; i++) await button('缩小').click()
+  await page.locator('.adapter.compact .card-detail').waitFor({ state: 'detached' })
+  await page.waitForFunction(
+    () => window.transitions.includes('HEADER:transform') && window.transitions.includes('DIV:opacity'),
+  )
+  assert.equal((await card('adapter').locator('.pin').count()) > 0, true)
+  assert.equal(await rank.count(), 0)
+  await page.evaluate(() => (window.transitions.length = 0))
+  await card('adapter').locator('header strong').dblclick()
+  await rank.waitFor()
+  await page.waitForFunction(() => window.transitions.includes('DIV:opacity'))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.locator('.animate-cards').waitFor({ state: 'detached' })
+  await fit()
+  assert.equal(await xy('adapter'), start)
+  // Plain values can be edited with the inspector closed, including Esc/invalid rollback.
+  await page.locator('button[title="收起参数"]').click()
+  await page.locator('.inspector').waitFor({ state: 'detached' })
+  await fill(rank, '8', 'Enter')
+  await fill(rank, '12', 'Escape')
+  assert.equal(await rank.inputValue(), '8')
+  await fill(rank, '-1', 'Enter')
+  assert.equal(await rank.inputValue(), '8')
+  const alg = option('adapter', 'components.adapter', 'select')
+  const fonts = await page.locator('.card-setting :is(input, select, b)').evaluateAll((fields) =>
+    fields.map((field) => {
+      const { fontFamily, fontSize, fontWeight } = getComputedStyle(field)
+      return [fontFamily, fontSize, fontWeight].join(' ')
+    }),
+  )
+  assert.equal(new Set(fonts).size, 1)
+  if (
+    await page.evaluate(() =>
+      CSS.supports('(appearance: base-select) and selector(select::picker(select))'),
+    )
+  ) {
+    // Exercise the open picker. selectOption() alone bypasses the menu and its wheel events.
+    const priorZoom = await zoom.innerText()
+    await alg.click()
+    assert.ok(
+      await alg.evaluate((el) => {
+        const [current, next] = el.options
+        const style = getComputedStyle(current)
+        return (
+          el.matches(':open') &&
+          current.getBoundingClientRect().height >= 30 &&
+          style.textAlignLast === 'left' &&
+          style.backgroundColor !== getComputedStyle(next).backgroundColor
+        )
+      }),
+    )
+    await alg.locator('option').first().dispatchEvent('wheel', { deltaY: 110 })
+    assert.equal(await zoom.innerText(), priorZoom)
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Escape')
+    assert.equal(await alg.inputValue(), 'lora')
+    await alg.click()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    assert.equal(await alg.inputValue(), 'lokr')
+  } else await alg.selectOption('lokr')
+  assert.equal(
+    await option('adapter', 'lokr.rank').inputValue(),
+    String(offline.catalogs['moss_image_base/lokr'].fields['lokr.rank'].default),
+  )
+  await alg.selectOption('lora')
+  assert.equal(await rank.inputValue(), '8')
+  const prior = await toggle.getAttribute('aria-checked')
+  await toggle.click()
+  assert.notEqual(await toggle.getAttribute('aria-checked'), prior)
+  await option('subset', 'data.directory', 'button').click()
+  await page.locator('dialog[open] .path-list button').first().click()
+  await button('选用当前目录').click()
+  assert.match(await option('subset', 'data.directory', 'button').innerText(), /data/)
+  const caption = option('subset', 'data.caption_format', 'select')
+  await fill(option('subset', 'data.repeats'), '3', 'Enter')
+  await caption.selectOption('fixed')
+  await fill(option('subset', 'data.fixed_caption'), 'light over water', 'Enter')
+  await caption.selectOption('text')
+  assert.equal(await option('subset', 'data.repeats').inputValue(), '3')
+  await caption.selectOption('fixed')
+  assert.equal(await option('subset', 'data.fixed_caption').inputValue(), 'light over water')
+  const dialog = page.locator('dialog.card-editor')
+  await card('adapter').locator('.more-settings').click()
+  await dialog.getByLabel('筛选节点参数').fill('lora.alpha')
+  await fill(field('lora.alpha', dialog).locator('input'), '-9', 'Enter')
+  assert.match(await dialog.getByRole('alert').innerText(), /已保留原值/)
+  await fill(field('lora.alpha', dialog).locator('input'), '6', 'Enter')
+  assert.equal(await dialog.getByRole('alert').count(), 0)
+  await button('完成', dialog).click()
+  assert.equal(await page.locator('.inspector').count(), 0)
+  assert.equal(await xy('adapter'), start)
+  await page.locator('[title="打开参数"]').click()
+  await open()
+  assert.equal(await page.locator('.stage,.inspector,.library').count(), 0)
+  assert.equal(await field('lora.alpha').locator('input').inputValue(), '6')
+  assert.equal(await field('data.fixed_caption').locator('input').inputValue(), 'light over water')
+  assert.equal(await field('data.repeats').locator('input').inputValue(), '3')
+  await button('定位参数', form.locator('[data-section=model]')).click()
+  assert.equal(await field('model.root').locator(':focus').count(), 1)
+  await button('常用', form).click()
+  await page.keyboard.press('Control+f')
+  assert.ok(await search.evaluate((n) => document.activeElement === n))
+  await search.fill('training.seed')
+  assert.equal(await field('training.seed').count(), 1)
+  await search.press('Escape')
+  assert.equal(await search.inputValue(), '')
+  await button('已修改', form).click()
+  assert.equal(await field('lora.alpha').count(), 1)
+  await button('常用', form).click()
+  await button('展开微调算法的更多参数', form).click()
+  assert.equal(await field('lora.down_init').count(), 1)
+  await button('收起微调算法的更多参数', form).click()
+  assert.equal(await field('lora.down_init').count(), 0)
+  await button('添加采样计划', form).click()
+  assert.equal(await field('sample.prompts').count(), 1)
+  await page.keyboard.press('Delete')
+  assert.equal(await field('sample.prompts').count(), 1)
+  await page.keyboard.press('Control+z')
+  assert.equal(await field('sample.prompts').count(), 0)
+  await page.keyboard.press('Control+y')
+  assert.equal(await field('sample.prompts').count(), 1)
+  await back()
+  await fit()
+  await option('sample', 'sample.prompts', 'button').click()
+  await fill(dialog.locator('textarea'), 'blue\nred')
+  await button('完成', dialog).click()
+  assert.match(await option('sample', 'sample.prompts', 'button').innerText(), /2 项/)
+  const previousZoom = await zoom.innerText()
+  await open()
+  assert.equal(await field('sample.prompts').locator('textarea').inputValue(), 'blue\nred')
+  await page.keyboard.press('Escape')
+  assert.equal(await zoom.innerText(), previousZoom)
+  console.log('PASS overview transitions, direct values, path, lists, undo, search and view restoration')
+
+  // The same fields must be sent to LP-Trainer, both in a snapshot and in the worker.
+  await loadNative(page, opts.native)
+  if (await card('train').evaluate((n) => n.classList.contains('compact')))
+    await card('train').locator('header strong').dblclick()
+  await fill(option('train', 'training.max_steps'), '2', 'Enter')
+  await fill(option('train', 'training.batch_size'), '2', 'Enter')
+  await fill(option('output', 'output.name'), 'form-run', 'Enter')
+  await open()
+  assert.equal(await field('training.batch_size').locator('input').inputValue(), '2')
+  assert.equal(await field('output.name').locator('input').inputValue(), 'form-run')
+  await fill(field('training.batch_size').locator('input'), '10', 'Escape')
+  assert.equal(await field('training.batch_size').locator('input').inputValue(), '2')
+  await fill(field('training.gradient_accumulation_steps').locator('input'), '1', 'Enter')
+  await button('添加优化器与学习率', form).click()
+  await fill(field('training.learning_rate').locator('input'), '0.0002')
+  assert.equal(await button('添加优化器与学习率', form).count(), 0)
+  await button('全部参数', form).click()
+  assert.equal(await field('runtime.compute_mode').locator('[value="fast_int8"]').isDisabled(), true)
+  assert.equal(
+    await form.evaluate((el) => {
+      const ids = [...el.querySelectorAll('[id]')].map((n) => n.id)
+      return ids.length === new Set(ids).size
+    }),
+    true,
+  )
+  await page.setViewportSize({ width: 420, height: 750 })
+  assert.equal(await form.getByLabel('跳转参数分组').isVisible(), true)
+  await form.getByLabel('跳转参数分组').selectOption('train')
+  assert.equal(await form.getByLabel('跳转参数分组').inputValue(), 'train')
+  assert.equal(
+    await form.evaluate((el) =>
+      [
+        el,
+        ...el.querySelectorAll('.settings-toolbar,.parameter-scroll,.parameter-nav,.setting-cell'),
+      ].every((n) => n.scrollWidth <= n.clientWidth + 1),
+    ),
+    true,
+  )
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.locator('.topbar .primary').click()
+  await button('排队运行').waitFor({ timeout: 120000 })
+  await button('原生 TOML').click()
+  const toml = await page.locator('.check pre').innerText()
+  assert.match(toml, /learning_rate = 0\.0002/)
+  assert.match(toml, /max_steps = 2/)
+  assert.match(toml, /batch_size = 2/)
+  await button('排队运行').click()
+  await page.locator('[data-status=succeeded],[data-status=failed]').waitFor({ timeout: 120000 })
+  const id = await page.locator('.run-body').getAttribute('data-current')
+  const row = await api('/runs/' + id)
+  assert.equal(row.status, 'succeeded', row.error)
+  const snap = await api('/runs/' + id + '/snapshot')
+  assert.equal(snap.native.trim(), toml.trim())
+  assert.equal(snap.config.output.name, 'form-run')
+  assert.equal(snap.config.training.max_steps, 2)
+  assert.equal(snap.config.training.batch_size, 2)
+  assert.equal(snap.config.training.gradient_accumulation_steps, 1)
+  assert.equal(snap.config.training.learning_rate, 0.0002)
+  const worker = JSON.parse(await readFile(resolve(row.directory, 'resolved.json'), 'utf8'))
+  const expected = structuredClone(snap.config)
+  expected.output.directory = row.directory
+  expected.output.parent = ''
+  assert.deepEqual(worker.config, expected)
+  assert.equal(row.result.integrity, 'verified')
+  await button('查看运行参数').click()
+  await button('回到草稿').waitFor()
+  assert.ok(await field('training.batch_size').locator('input').isDisabled())
+  assert.equal(await form.locator('.optional-settings').count(), 0)
+  await back()
+  await fit()
+  if (await card('train').evaluate((n) => n.classList.contains('compact')))
+    await card('train').locator('header strong').dblclick()
+  assert.ok(await option('train', 'training.batch_size').isDisabled())
+  await button('回到草稿').click()
+  await open()
+  assert.ok(await field('training.batch_size').locator('input').isEnabled())
+  console.log('PASS panel CPU, preflight TOML, snapshot, resolved worker, read-only run and draft', id)
+}, opts)

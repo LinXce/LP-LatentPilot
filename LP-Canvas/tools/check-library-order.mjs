@@ -9,11 +9,11 @@ await mkdir('local', { recursive: true })
 const home = await mkdtemp(resolve('local', 'library-order-'))
 const args = []
 for (let i = 1; i <= 9; i++) {
-  const dir = resolve(home, '素材盘 ' + i)
+  const dir = resolve(home, '素材盘 ' + i + (i === 9 ? '号' : ''))
   await mkdir(dir)
   args.push('--data', dir)
 }
-const directory = resolve(home, '素材盘 9')
+const directory = resolve(home, '素材盘 9号')
 for (let i = 1; i <= 205; i++) await mkdir(resolve(directory, '插画 ' + i))
 console.log('Library order fixture', home)
 await withPage(
@@ -184,7 +184,7 @@ await withPage(
     const paths = page.locator('.paths')
     await paths.getByLabel('授权目录排序').selectOption('desc')
     assert.match(await paths.locator('.root-choice .browse').first().innerText(), /素材盘 9/)
-    await paths.getByLabel('搜索授权目录').fill('素材盘 9')
+    await paths.getByLabel('搜索授权目录').fill('素材盘 9号')
     await paths.locator('.root-choice .browse').click()
     const directorySearch = paths.getByLabel('搜索当前目录', { exact: true })
     await directorySearch.waitFor()

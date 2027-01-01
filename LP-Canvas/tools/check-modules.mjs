@@ -49,6 +49,7 @@ await withPage(async (page, server) => {
   assert.equal(await page.locator('.module-entry').count(), 4)
   assert.equal(await field('model.transformer').count(), 0)
   await click('全部合并')
+  await click('展开更多参数')
   assert.equal(await page.locator('.block').count(), 6)
   await field('model.transformer').waitFor()
   await click('全部拆分')
@@ -130,6 +131,7 @@ await withPage(async (page, server) => {
   for (const kind of ['dataset', 'buckets'])
     assert.match(await page.locator('.block.' + kind).innerText(), /0\.016 MP/)
   await select('caption')
+  await click('展开更多参数')
   await click('标签文件扩展名 参数详情')
   assert.match(await page.locator('.detail').innerText(), /data\.caption_extension/)
   await click('文本标签后缀 参数详情')
@@ -237,6 +239,10 @@ await withPage(async (page, server) => {
   assert.equal(await field('training.precision').inputValue(), 'fp32')
   assert.ok(await field('runtime.compute_mode').locator('[value=fast_int8]').isDisabled())
   await page.locator('.block.precision header strong').dblclick()
+  const linkedMode = page.locator('.block.runtime [data-param="runtime.compute_mode"] select')
+  assert.match(await linkedMode.getAttribute('aria-label'), /编辑来源/)
+  assert.ok(await linkedMode.locator('[value=fast_int8]').isDisabled())
+  assert.equal(await linkedMode.inputValue(), await field('runtime.compute_mode').inputValue())
   assert.ok(
     await page
       .getByRole('combobox', { name: '训练计算模式 · 节点内编辑' })

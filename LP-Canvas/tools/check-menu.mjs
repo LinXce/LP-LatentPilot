@@ -41,6 +41,8 @@ await withPage(async (page, server) => {
   const rail = page.locator('.nav-rail')
   const width = async (el) => (await el.boundingBox()).width
   assert.equal(await page.locator('.topbar .settings-trigger,.window-commands').count(), 0)
+  const keycaps = async (root) => root.locator('.keycap').allTextContents()
+  assert.deepEqual(await keycaps(settings), ['Ctrl', ','])
   const w0 = await width(rail)
   await button('折叠侧边栏').click()
   assert.ok((await width(rail)) < w0 * 0.5)
@@ -81,6 +83,11 @@ await withPage(async (page, server) => {
   await press('ArrowLeft')
   await selected('快捷键')
   await focused(tab('快捷键'))
+  assert.deepEqual(await keycaps(page.locator('.shortcuts div').filter({ hasText: '取消分组' })), [
+    'Ctrl',
+    'Shift',
+    'G',
+  ])
   await press('Delete')
   await press('Escape')
   await focused(settings)

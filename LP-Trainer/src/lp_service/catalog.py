@@ -60,6 +60,7 @@ OPTIM = {
     "max_grad_norm",
     "schedule",
     "warmup_steps",
+    "warmup_ratio",
     "min_lr_ratio",
 }
 SUBSET = {
@@ -185,6 +186,7 @@ def capabilities():
             "lora_design",
             "layer_groups",
             "batch_planning",
+            "warmup_ratio",
             "experiments",
             "metric_windows",
             "model_projections",

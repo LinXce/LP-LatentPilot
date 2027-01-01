@@ -46,7 +46,7 @@ MODULES = {
     )),
     "kernels": Module("precision", "融合算子", "算子", ("runtime.kernel_mode",)),
     "schedule": Module("optimizer", "学习率调度", "调度", (
-        "training.schedule", "training.warmup_steps", "training.min_lr_ratio",
+        "training.schedule", "training.warmup_steps", "training.warmup_ratio", "training.min_lr_ratio",
     )),
     "noise": Module("train", "时间步采样", "时间步", (
         "training.timestep", "training.sigma_mu", "training.sigma_std", "training.sigma_cutoff",

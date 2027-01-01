@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, nextTick } from 'vue'
 import { ChevronUp, ChevronDown, Plus, Copy, Trash2, Star, Folder, Box } from '@lucide/vue'
+import { label } from '../flow/labels'
 import { modelKey } from '../flow/graph'
 import { resolved } from '../flow/resources'
 import { snapshot } from '../client'
@@ -9,6 +10,7 @@ import {
   representative,
   modifyEntry,
   cleaned,
+  type CollectionError,
   type Collection,
   type Operation,
   type Entry,
@@ -19,11 +21,14 @@ import GroupFilter from './GroupFilter.vue'
 import Inventory from './Inventory.vue'
 import PresetForm from './PresetForm.vue'
 import Modal from '../ui/Modal.vue'
+import ParamSelect from '../ui/ParamSelect.vue'
 
 const props = defineProps<{ kind: PresetKind; multiple: boolean; active?: number }>()
 const group = defineModel<Collection>({ required: true })
 const index = ref(props.active ?? group.value.primary)
 const removing = ref(false)
+const details = ref(false)
+const expanded = computed(() => props.multiple && (details.value || group.value.entries.length > 1))
 const model = props.kind === 'model'
 const title = model ? '路径组' : '数据集'
 const row = computed(() => group.value.entries[index.value])
@@ -32,6 +37,24 @@ const list = ref<HTMLElement>()
 const { query, choices } = useChoiceFilter(() => group.value.entries)
 useChoiceList(list, index, () => choices.value)
 const nickname = ref<HTMLInputElement>()
+const panel = ref<HTMLElement>()
+async function reveal({ index: i, field }: Pick<CollectionError, 'index' | 'field'>) {
+  query.value = ''
+  select(i)
+  if (field === 'name') details.value = true
+  await nextTick()
+  const input =
+    field === 'name'
+      ? nickname.value
+      : panel.value?.querySelector<HTMLElement>(
+          '[id="in-' + field + '"], [aria-label="' + label(field) + '"]',
+        )
+  const options = input?.closest('details')
+  if (options) options.open = true
+  input?.scrollIntoView({ block: 'nearest' })
+  input?.focus({ preventScroll: true })
+}
+defineExpose({ reveal })
 function change(patch: Partial<Entry>) {
   group.value = modifyEntry(props.kind, group.value, index.value, patch)
 }
@@ -52,8 +75,8 @@ function hint(entry: Entry) {
 }
 </script>
 <template>
-  <div class="group-editor" :class="{ single: !multiple }">
-    <aside v-if="multiple" class="group-index">
+  <div class="group-editor" :class="{ single: !expanded }">
+    <aside v-if="expanded" class="group-index">
       <div class="group-index-head">
         <strong>
           {{ model ? '模型路径组' : '数据集列表' }}
@@ -94,28 +117,30 @@ function hint(entry: Entry) {
           <Star v-if="i === group.primary" :size="14" aria-label="默认" fill="currentColor" />
         </button>
       </div>
-      <label class="entry-field note">
-        备注
+      <div class="entry-field note">
+        <span>备注</span>
         <textarea
+          aria-label="备注"
           rows="3"
           maxlength="2048"
           :value="group.note"
           placeholder="用途、版本或来源，可选"
           @input="group = { ...group, note: ($event.target as HTMLTextAreaElement).value }"
         />
-      </label>
+      </div>
     </aside>
-    <section class="group-fields">
-      <div v-if="multiple" class="group-edit-head">
-        <label class="entry-field">
-          {{ title }}名称
+    <section class="group-fields" ref="panel">
+      <div v-if="expanded" class="group-edit-head">
+        <div class="entry-field">
+          <span>{{ title }}名称</span>
           <input
             ref="nickname"
+            :aria-label="title + '名称'"
             :value="row.name"
             maxlength="80"
             @input="change({ name: ($event.target as HTMLInputElement).value })"
           />
-        </label>
+        </div>
         <div class="group-options">
           <button
             :class="{ 'is-default': index === group.primary }"
@@ -155,9 +180,10 @@ function hint(entry: Entry) {
           </button>
         </div>
       </div>
-      <label v-if="model" class="entry-field">
-        底模类型
-        <select
+      <div v-if="model" class="entry-field">
+        <span>底模类型</span>
+        <ParamSelect
+          aria-label="底模类型"
           :value="row.params[modelKey]"
           @change="
             change({ params: { ...row.params, [modelKey]: ($event.target as HTMLSelectElement).value } })
@@ -166,13 +192,28 @@ function hint(entry: Entry) {
           <option v-for="m in snapshot.capabilities.components.base_models" :key="m.id" :value="m.id">
             {{ m.label }}
           </option>
-        </select>
-      </label>
+        </ParamSelect>
+      </div>
       <p v-if="model && group.entries.length > 1" class="shared-base">
         同一模型的所有路径组共用底模类型。每次填入一组。
       </p>
       <PresetForm :key="index" :kind="kind" :params="row.params" @change="change({ params: $event })" />
       <Inventory :kind="kind" :payload="data" />
+      <div class="single-actions" v-if="multiple && group.entries.length === 1">
+        <button :aria-expanded="expanded" @click="details = !details">
+          {{ expanded ? '收起分组' : group.note ? '分组与备注 · 已填写' : '分组与备注' }}
+        </button>
+        <template v-if="!expanded">
+          <button @click="alter('copy')" :title="model ? '复制路径组' : '复制设置，另选目录'">
+            <Copy :size="14" />
+            复制{{ title }}
+          </button>
+          <button @click="alter('add')">
+            <Plus :size="15" />
+            添加{{ title }}
+          </button>
+        </template>
+      </div>
     </section>
   </div>
   <Modal v-if="removing" :title="'移除' + title" @close="removing = false">

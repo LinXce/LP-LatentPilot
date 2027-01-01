@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KeyHint from './KeyHint.vue'
 import { ref } from 'vue'
 import { HardDrive, Keyboard, Palette } from '@lucide/vue'
 import { online, snapshot } from '../client'
@@ -56,7 +57,7 @@ const shortcuts = [
           <div v-for="[action, keys] in shortcuts" :key="keys">
             <dt>{{ action }}</dt>
             <dd>
-              <kbd>{{ keys }}</kbd>
+              <KeyHint :keys="keys" />
             </dd>
           </div>
         </dl>
@@ -111,7 +112,8 @@ const shortcuts = [
 }
 .shortcuts div {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  gap: 6px;
   justify-content: space-between;
   border-bottom: 1px solid var(--line);
   padding: 9px 0;

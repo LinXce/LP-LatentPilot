@@ -50,6 +50,22 @@ name = "测试 LoRA"
         self.assertEqual(cfg["lora"]["rank"], 16)
         self.assertEqual(config.schema()["fields"]["training.save_every"]["minimum"], 0)
 
+    def test_ratio_warmup_validation_and_legacy_identity(self):
+        from lp_trainer.identity import settings_digest, snapshot_defaults
+
+        current = self.cfg()
+        self.assertEqual(current["training"]["warmup_ratio"], 0.)
+        digest = settings_digest(current)
+        del current["training"]["warmup_ratio"]
+        self.assertEqual(settings_digest(current), digest)
+        self.assertEqual(snapshot_defaults(current)["training"]["warmup_ratio"], 0.)
+        self.assertNotIn("warmup_ratio", current["training"])
+        ratio = self.cfg('[training]\nwarmup_ratio=0.05\nwarmup_steps=0')
+        self.assertNotEqual(settings_digest(ratio), digest)
+        for bad in ('-0.001', '1.01', 'nan', 'true', '0.05\nwarmup_steps=4'):
+            with self.subTest(value=bad), self.assertRaises(UserError):
+                self.cfg('[training]\nwarmup_ratio=' + bad)
+
     def test_max_tokens_is_an_optional_user_limit(self):
         field = config.schema()["fields"]["data.max_tokens"]
         self.assertEqual((field["default"], field["minimum"], field["maximum"]), (0, 0, None))

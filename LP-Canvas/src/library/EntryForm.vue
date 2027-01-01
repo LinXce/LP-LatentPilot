@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import Modal from '../ui/Modal.vue'
 import CollectionEditor from './CollectionEditor.vue'
-import { collectionOf, validateCollection } from './collections'
-import { api } from '../client'
+import { resolved } from '../flow/resources'
+import { CollectionError, collectionOf, representative, validateCollection } from './collections'
+import { api, snapshot } from '../client'
 import { readWorkflow } from '../flow/graph'
 import type { Params, Workflow } from '../flow/types'
 import { type Draft, type Summary, available, message, titles, supportsSets } from './state'
@@ -18,10 +19,34 @@ const original =
     kind === 'workflow' ? {} : (props.initial.payload as Params),
   )
 const group = shallowRef(original)
+const suggestion = computed(() => {
+  if (kind === 'workflow' || id || props.initial.name) return ''
+  const path = representative(group.value.entries[group.value.primary].params)
+  if (!path) return ''
+  const leaf = resolved(path).split(/[/\\]/).filter(Boolean).at(-1) ?? ''
+  return Array.from(leaf.trim()).slice(0, 120).join('')
+})
+const customName = ref(false)
+watch(suggestion, (next) => {
+  if (!customName.value) name.value = next
+})
+const saveName = computed(() => name.value.trim() || suggestion.value)
+const editor = ref<InstanceType<typeof CollectionEditor>>()
+const startAtDirectory =
+  kind === 'dataset' &&
+  !id &&
+  !props.initial.name &&
+  !representative(original.entries[original.primary].params)
+onMounted(() => {
+  if (startAtDirectory) void editor.value?.reveal({ index: original.primary, field: 'data.directory' })
+})
 const multiple = kind !== 'workflow' && supportsSets.value
 const busy = ref(false),
   error = ref(''),
   discard = ref(false)
+watch([name, group], () => {
+  error.value = ''
+})
 const changed = computed(() => name.value !== props.initial.name || group.value !== original)
 const title = computed(
   () => (updating ? '更新' : id ? '编辑' : kind === 'workflow' ? '保存' : '新建') + titles[kind],
@@ -30,7 +55,7 @@ const graph = computed(() => props.initial.payload as Workflow)
 function content() {
   if (kind === 'workflow')
     return { payload: readWorkflow(JSON.stringify({ ...graph.value, name: name.value.trim() })) }
-  const collection = validateCollection(kind, group.value)
+  const collection = validateCollection(kind, group.value, Object.values(snapshot.value.catalogs)[0].fields)
   if (multiple) {
     if (!supportsSets.value) throw Error('当前服务已改变，请确认版本后重试')
     return { collection }
@@ -45,14 +70,21 @@ function cancel() {
   else emit('close')
 }
 async function save() {
-  if (busy.value || !available.value || !name.value.trim()) return
+  if (busy.value || !available.value || !saveName.value) return
   error.value = ''
   busy.value = true
   try {
-    const row = await api<Summary>('/library/save', { kind, name: name.value, id, revision, ...content() })
+    const row = await api<Summary>('/library/save', {
+      kind,
+      name: saveName.value,
+      id,
+      revision,
+      ...content(),
+    })
     emit('saved', row)
   } catch (e) {
     error.value = message(e)
+    if (e instanceof CollectionError) void editor.value?.reveal(e)
   } finally {
     busy.value = false
   }
@@ -67,16 +99,26 @@ async function save() {
     @close="cancel"
   >
     <fieldset :disabled="busy">
-      <label class="entry-field">
-        名称
+      <div class="entry-field">
+        <span>
+          名称
+          <small v-if="suggestion && !customName" class="required-note">自动</small>
+        </span>
         <input
+          aria-label="名称"
           v-model="name"
-          autofocus
+          @input="customName = !!($event.target as HTMLInputElement).value.trim()"
+          :autofocus="!startAtDirectory"
           maxlength="120"
-          :placeholder="titles[kind] + '名称'"
+          :placeholder="
+            suggestion ||
+            (kind === 'workflow' || id || initial.name
+              ? titles[kind] + '名称'
+              : '选好路径后自动命名，也可以自行填写')
+          "
           @keydown.enter.prevent="!$event.isComposing && save()"
         />
-      </label>
+      </div>
       <template v-if="kind === 'workflow'">
         <p>
           {{ graph.nodes.length }} 个节点，{{ graph.edges.length }}
@@ -86,13 +128,20 @@ async function save() {
           确认保存后，将用当前画布覆盖库中「{{ initial.name }}」的内容。已提交的训练与历史快照保持原样。
         </p>
       </template>
-      <CollectionEditor v-else :kind="kind" :multiple="multiple" v-model="group" :active="initial.active" />
+      <CollectionEditor
+        ref="editor"
+        v-else
+        :kind="kind"
+        :multiple="multiple"
+        v-model="group"
+        :active="initial.active"
+      />
     </fieldset>
     <template #footer>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-else-if="!available" class="error" role="alert">资源库暂时不可用。请恢复连接后再保存。</p>
       <button :disabled="busy" @click="cancel">取消</button>
-      <button class="primary" :disabled="busy || !available || !name.trim()" @click="save">
+      <button class="primary" :disabled="busy || !available || !saveName" @click="save">
         {{ busy ? '正在保存…' : updating ? '确认更新' : '保存' }}
       </button>
     </template>
@@ -139,6 +188,8 @@ async function save() {
   margin: 4px 0 15px;
 }
 .entry-form .switches label {
+  justify-self: start;
+  cursor: pointer;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -165,7 +216,7 @@ async function save() {
   overflow: auto;
 }
 @media (max-width: 430px) {
-  .modal.entry-form > .modal-content {
+  .modal.entry-form:not(.group-window) > .modal-content {
     padding: 12px;
   }
   .entry-form .entry-grid:not(.switches) {

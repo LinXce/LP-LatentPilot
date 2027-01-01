@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineProps<{ parameterMode?: boolean }>()
 import { computed, ref, useId } from 'vue'
 import { busy, canSubmit, issue, lost, paused, pending } from '../run/state'
 import { usePreflightSubmit } from './usePreflightSubmit'
@@ -390,7 +391,9 @@ function saveNative() {
         导出 TOML
       </button>
       <div class="grow" />
-      <button class="outline" :disabled="busy" @click="dismiss">返回画布</button>
+      <button class="outline" :disabled="busy" @click="dismiss">
+        {{ parameterMode ? '返回训练面板' : '返回画布' }}
+      </button>
       <p v-if="!canSubmit && info.scope === 'train'" class="warning">服务缺少训练控制能力，请检查版本。</p>
       <button v-if="expired && canSubmit" class="primary" :disabled="busy || !!pending" @click="repeat">
         重新预检

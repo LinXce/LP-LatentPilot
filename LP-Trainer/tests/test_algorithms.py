@@ -66,6 +66,24 @@ class AlgorithmTests(unittest.TestCase):
         for a, b in zip(*results, strict=True):
             torch.testing.assert_close(a, b, atol=0, rtol=0)
 
+    def test_ratio_warmup_uses_optimizer_updates(self):
+        args = dict(batch_size=1, gradient_accumulation_steps=1, max_epochs=50, warmup_ratio=.05,
+                    warmup_steps=0, schedule="constant", learning_rate=5e-5)
+        for count, epochs, expected in [(76, 50, 190), (90, 50, 225), (70, 40, 140), (3, 1, 1)]:
+            with self.subTest(count=count):
+                samples = [{"bucket": [64, 64], "repeats": count}]
+                plan = training_plan(dict(args, max_epochs=epochs), samples)
+                self.assertEqual(plan.total_steps, epochs * count)
+                self.assertEqual(plan.warmup_steps, expected)
+                self.assertAlmostEqual(learning_rate(args, 1, plan.total_steps), 5e-5 / expected)
+                for step in (expected, plan.total_steps):
+                    self.assertAlmostEqual(learning_rate(args, step, plan.total_steps), 5e-5)
+        plan = training_plan(dict(args, gradient_accumulation_steps=2, batch_size=2),
+                             [{"bucket": [64, 64], "repeats": 9}])
+        self.assertEqual((plan.steps_per_epoch, plan.total_steps, plan.warmup_steps), (3, 150, 7))
+        plan = training_plan(dict(args, max_epochs=0, max_steps=11, warmup_ratio=1.), samples)
+        self.assertEqual((plan.total_steps, plan.warmup_steps), (11, 11))
+
     def test_buckets_repeated_tail_and_schedule(self):
         samples = [{"bucket": [64, 80], "repeats": 3},
                    {"bucket": [64, 64], "repeats": 2},

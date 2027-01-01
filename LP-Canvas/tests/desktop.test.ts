@@ -213,6 +213,7 @@ test('tray restore is one-shot and cannot apply history from a different draft',
     edge: '',
     library: true,
     inspector: true,
+    parameterMode: true,
     panel: true,
     tab: '指标',
   }

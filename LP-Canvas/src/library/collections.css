@@ -3,6 +3,26 @@
   width: min(956px, 95vw);
   max-height: 93dvh;
 }
+.modal.entry-form.group-window:has(.group-editor.single) {
+  width: min(604px, 95vw);
+}
+.single-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px -6px -4px;
+}
+.single-actions button {
+  color: var(--a);
+  padding: 5px 6px;
+  gap: 4px;
+  font-size: 12px;
+}
+.single-actions button:first-child {
+  margin-right: auto;
+  color: var(--sub);
+}
 .group-window > .modal-content {
   padding: 0;
 }
@@ -136,11 +156,6 @@
 .group-options .danger:not(:disabled):hover {
   background: var(--warn-bg);
 }
-.group-window .model-bindings {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 14px;
-}
 .group-window .group-fields .inventory {
   padding-top: 14px;
   border-top: 1px solid var(--line);
@@ -155,18 +170,85 @@
 .group-fields .shared-base {
   color: var(--a);
 }
-.group-window .model-bindings > .entry-field {
+.entry-form .entry-grid.model-parts {
+  padding: 14px;
+}
+.model-parts > .entry-field {
   align-content: start;
 }
-.group-window .model-bindings > .entry-field:first-child,
-.group-window .model-bindings > .entry-field:last-child {
+.model-parts > .entry-field:last-child {
   grid-column: 1/-1;
+  margin-bottom: 0;
 }
-.group-window .model-bindings > .entry-field:first-child {
-  padding-top: 6px;
+.entry-form .required-note {
+  font-size: 12px;
+  margin-left: 5px;
+  color: var(--a);
 }
-.group-window .model-bindings > .entry-field:last-child {
-  margin-bottom: 4px;
+.entry-form .preset-note,
+.entry-form .caption-example {
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: -7px 0 14px;
+}
+.entry-form .caption-example {
+  margin-top: 0;
+  padding: 8px 10px;
+  background: var(--panel);
+  max-height: 100px;
+  overflow: auto;
+}
+.caption-example span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}
+.preset-options {
+  font-size: 13px;
+  margin: 0 0 10px;
+  border: 1px solid var(--line);
+}
+.preset-options > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  background: var(--panel);
+  font-weight: 600;
+}
+.preset-options > summary::-webkit-details-marker {
+  display: none;
+}
+.preset-options > summary small {
+  font-size: 12px;
+  color: var(--sub);
+  font-weight: 400;
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
+.preset-options > summary:hover,
+.preset-options[open] > summary {
+  background: var(--raised);
+  color: var(--a);
+}
+.preset-options[open] > summary svg {
+  transform: rotate(180deg);
+}
+.preset-body {
+  padding: 14px 14px 0;
+  display: flow-root;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .preset-options > summary svg {
+    transition: transform 0.16s var(--ease);
+  }
+  .preset-options[open] > :not(summary) {
+    animation: veil 0.12s ease;
+  }
 }
 .shelf-detail .empty-action {
   margin-top: 12px;
@@ -328,10 +410,10 @@
   }
 }
 @media (max-width: 480px) {
-  .group-window .model-bindings {
+  .entry-form .entry-grid.model-parts {
     grid-template-columns: minmax(0, 1fr);
   }
-  .group-window .model-bindings > .entry-field {
+  .model-parts > .entry-field {
     margin-bottom: 10px;
   }
   .collection-choices {

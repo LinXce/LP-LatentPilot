@@ -10,6 +10,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = json.loads((ROOT / "package.json").read_bytes())["version"]
 SHARED = ("README.md", "CHANGELOG.md", "THIRD_PARTY.md", "Start-Canvas.ps1")
+ARTWORK = "inspector-idle.png"
 SOURCE = (
     "package.json",
     "package-lock.json",
@@ -46,6 +47,9 @@ def collect(source):
             ]
             for leaf in names:
                 path = directory / leaf
+                if path == ROOT / ("public" if source else "dist") / ARTWORK:
+                    include(files, path)
+                    continue
                 if path.suffix not in {
                     ".ts",
                     ".vue",
@@ -63,7 +67,7 @@ def collect(source):
                     raise ValueError(path)
                 include(files, path)
     if not source:
-        allowed = {"dist/mark.svg"}
+        allowed = {"dist/mark.svg", f"dist/{ARTWORK}"}
         for entry in ("index", "monitor"):
             page = f"dist/{entry}.html"
             html = files[page].decode()

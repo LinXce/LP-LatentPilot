@@ -43,6 +43,7 @@ import EntryForm from './EntryForm.vue'
 import WorkflowPreview from './WorkflowPreview.vue'
 import PresetPreview from './PresetPreview.vue'
 import Inventory from './Inventory.vue'
+import AgentReference from './AgentReference.vue'
 import './styles.css'
 import './collections.css'
 
@@ -148,6 +149,11 @@ watch(
   },
   { flush: 'post' },
 )
+async function agentChanged(key: string, revision: number) {
+  await load(offset.value, key, true)
+  if (row.value?.id === key && row.value.revision >= revision)
+    notice.value = '已刷新到第 ' + row.value.revision + ' 版，当前画布保持原样'
+}
 async function remove() {
   if (await removeItem()) {
     await load(offset.value)
@@ -238,7 +244,12 @@ async function remove() {
           <p v-else-if="notice" role="status">{{ notice }}</p>
           <p v-if="loading" role="status">正在读取{{ title }}…</p>
           <template v-else-if="row">
-            <h2>{{ row.name }}</h2>
+            <AgentReference
+              :row="row"
+              :index="choiceIndex"
+              :busy="pending || !!form || !!removing"
+              @changed="agentChanged"
+            />
             <div class="shelf-meta">
               <span>
                 更新于
@@ -341,13 +352,13 @@ async function remove() {
     <template v-if="available" #footer>
       <template v-if="!workflow">
         <div class="shelf-target">
-          <label>
+          <div class="target-choice">
             目标节点
-            <select v-model="target" :disabled="pending">
+            <select aria-label="目标节点" v-model="target" :disabled="pending">
               <option v-for="t in targets" :key="t.id" :value="t.id">{{ t.name }}</option>
               <option value="">新建{{ kind === 'model' ? '底模组件' : '数据集' }}节点</option>
             </select>
-          </label>
+          </div>
           <span v-if="shared > 1" class="shelf-warn">影响 {{ shared }} 个训练目标</span>
           <label v-if="host?.kind === 'subset'">
             <input type="checkbox" v-model="directoryOnly" :disabled="pending" />

@@ -1,15 +1,19 @@
 # LP-Training-Suite
 
-在本机用节点画布或命令行训练 LoRA 和 LoKr。可选 MOSS-Image Base、MOSS-Image SFT、[Anima Base](LP-Trainer/docs/17-Anima.md) 和 [Krea 2](LP-Trainer/docs/18-Krea2.md)，共八种组合。可以先核对模型来源和有效参数，排队后查看[训练进度、样图、权重和保存点](LP-Canvas/docs/用户节点手册.md#results)。
+在本机用节点画布、[训练面板](LP-Canvas/docs/用户节点手册.md#training-panel)或命令行训练 LoRA 和 LoKr。可选 MOSS-Image Base、MOSS-Image SFT、[Anima Base](LP-Trainer/docs/17-Anima.md) 和 [Krea 2](LP-Trainer/docs/18-Krea2.md)，共八种组合。可以先核对模型来源和有效参数，排队后查看[训练进度、样图、权重和保存点](LP-Canvas/docs/用户节点手册.md#results)。
 
 从[用户节点手册](LP-Canvas/docs/用户节点手册.md)查找节点接线、参数默认值和范围。第一次使用可在侧栏点「新建工作流」，预览[六节点训练工作流](LP-Canvas/docs/用户节点手册.md#start)，在「训练准备」集中设置模型、数据、输出和常用参数。需要分别控制注意力层和 FFN 时，可试用「分组 LoRA · ATTN 与 FFN」模板，或查看[六步示例和验证方法](LP-Trainer/docs/15-精细化训练与验证.md)。
 
 | 子项目 | 当前版本 | 可独立使用的功能 |
 | --- | --- | --- |
-| [LP-Canvas](LP-Canvas/README.md) | 0.2.0-dev.22 | 42 类节点、14 个模板、离线编辑。接入引擎后可管理模型、数据集和工作流，预览、预检、排队、对照和恢复 |
-| [LP-Trainer](LP-Trainer/README.md) | 0.4.0.dev17 | 原生 TOML、CLI、按目标组装组件、模型与数据检查、训练、采样、保存和恢复。按需启用本地 API |
+| [LP-Canvas](LP-Canvas/README.md) | 0.2.0-dev.25 | 42 类节点、15 个模板、离线编辑。接入引擎后可管理模型、数据集和工作流，预览、预检、排队、对照和恢复 |
+| [LP-Trainer](LP-Trainer/README.md) | 0.4.0.dev19 | 原生 TOML、CLI、按目标组装组件、模型与数据检查、训练、采样、保存和恢复。按需启用本地 API |
 
 从侧栏打开[模型和数据集管理](LP-Canvas/docs/用户节点手册.md#resources)。三个资源库都支持跨页搜索、按更新时间、访问时间或首字母排序。一个模型可保存多套本地路径，每套可分别指定管线、权重、编码器、分词器和 VAE。图片和文本标签配成图文对，组成「数据集」。把一个或多个数据集接入「数据集处理」，按[分辨率或 MP](LP-Canvas/docs/用户节点手册.md#size-mode)设置每张图的像素上限，再选择是否分桶并设置 Token 上限。支持逐项检查、整组接入和一次撤销。要在多条分支共享加速策略，在「运行资源」点「拆出融合算子」，详见[融合算子节点](LP-Canvas/docs/用户节点手册.md#node-kernels)。
+
+### 让自己的 Agent 编辑工作流
+
+在模型、数据集或工作流管理里选中条目，点「复制给 Agent」，把引用和修改要求发给你使用的本地 Agent。它可以用根目录的 `lp-agent.cmd` 直接修改资源库，也可以用可选的 [MCP 工具](LP-Trainer/docs/19-Agent接入.md#mcp)。先预览，校验条目版本后再保存。旧版本可恢复，不会自动开始训练。详见[接入与操作示例](LP-Trainer/docs/19-Agent接入.md)。
 
 两个子项目共用一个源码目录，各自构建、测试和编号。当前配套使用 API v1、工作流格式 1 和原生配置格式 1。引擎负责参数校验和任务执行，画布通过本地服务访问引擎。
 

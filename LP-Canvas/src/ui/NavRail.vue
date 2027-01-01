@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KeyHint from './KeyHint.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { startOpen } from './setup'
 import { FilePlus2, PanelLeftClose, PanelLeftOpen, LibraryBig, ArrowUpRight } from '@lucide/vue'
@@ -7,7 +8,7 @@ import { manage, opened, pageBusy, resourcePage, showLibrary } from '../library/
 import { readonly } from '../flow/editor'
 import { panel, activeCount } from '../run/state'
 
-const emit = defineEmits<{ settings: [] }>()
+const emit = defineEmits<{ settings: []; canvas: [] }>()
 const screen = matchMedia('(max-width: 1100px)')
 const narrow = ref(screen.matches),
   overlay = ref(false)
@@ -70,6 +71,7 @@ function go(id: (typeof pages)[number]['id']) {
   if (id === 'canvas' || id === 'queue') {
     opened.value = undefined
     panel.value = id === 'queue'
+    if (id === 'canvas') emit('canvas')
   } else manage(id)
 }
 watch(opened, () => {
@@ -157,7 +159,7 @@ watch(opened, () => {
             />
           </svg>
           <span>设置</span>
-          <kbd>Ctrl ,</kbd>
+          <KeyHint keys="Ctrl + ," />
         </button>
       </div>
     </aside>

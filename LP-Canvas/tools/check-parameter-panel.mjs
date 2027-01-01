@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict'
+import { withPage } from './with-engine.mjs'
+import { example, newBlock, link } from '../src/flow/graph.ts'
+await withPage(async (page) => {
+  const w = example()
+  const second = { ...newBlock('train', 1300, 400, { 'training.batch_size': 6 }, 'other'), label: '目标 B' }
+  w.nodes.push(second, newBlock('output', 950, 550, { 'output.name': 'other' }, 'out2'))
+  w.edges.push(
+    link('adapter', 'other', 'adapted'),
+    link('dataset', 'other', 'data'),
+    link('out2', 'other', 'output'),
+  )
+  for (let i = 0; i < 26; i++) {
+    const sub = newBlock('subset', -320, 400 + i * 275, {}, 'sub' + i)
+    sub.label = '样本集 ' + i
+    w.nodes.push(sub)
+    w.edges.push(link(sub.id, 'dataset', 'subset'))
+  }
+  await page.waitForFunction(() => localStorage.getItem('lp.canvas.workflow.v1'))
+  await page.evaluate((w) => localStorage.setItem('lp.canvas.workflow.v1', JSON.stringify(w)), w)
+  await page.reload()
+  await page.locator('.connection i.lit').waitFor()
+  const form = page.locator('.training-panel')
+  const btn = (name, root = page) => root.getByRole('button', { name, exact: true })
+  await btn('展开训练面板').click()
+  const nav = form.locator('.section-links')
+  const search = form.getByLabel('搜索训练参数')
+  const scope = form.getByLabel('参数范围')
+  assert.equal(await nav.getByText('目标 B', { exact: true }).count(), 0)
+  assert.equal(await form.locator('.training-section').count(), 18)
+  assert.match(await form.locator('[data-section=model] .shared-note').innerText(), /影响 2 个目标/)
+  await btn('样本集 25', nav).click()
+  const last = form.locator('[data-section=sub25]')
+  assert.ok(await last.isVisible())
+  assert.equal(await btn('样本集 25', nav).getAttribute('aria-current'), 'true')
+  await btn('上一页参数').click()
+  assert.ok(await form.locator('[data-section=model]').isVisible())
+  await search.fill('training.batch_size')
+  const batch = form.locator('[data-parameter="training.batch_size"] input')
+  assert.equal(await batch.count(), 1)
+  await batch.fill('3')
+  await batch.press('Tab')
+  await scope.selectOption('true')
+  assert.equal(await batch.count(), 2)
+  assert.equal(await batch.nth(1).inputValue(), '6')
+  await page.getByLabel('训练目标', { exact: true }).selectOption('other')
+  assert.equal(await scope.inputValue(), 'false')
+  assert.equal(await search.inputValue(), '')
+  await search.fill('training.batch_size')
+  assert.equal(await batch.inputValue(), '6')
+  await search.fill('not-an-option')
+  await btn('训练准备').click()
+  await page.locator('[data-resource=model] .node-link').click()
+  assert.equal(await search.inputValue(), '')
+  assert.ok(await form.locator('[data-parameter="model.root"] :focus').count())
+  await search.fill('training.batch_size')
+  await page.getByLabel('训练目标', { exact: true }).selectOption('train')
+  await search.fill('training.batch_size')
+  assert.equal(await batch.inputValue(), '3')
+  await search.fill('lora.alpha')
+  await btn('模型管理').click()
+  await btn('返回训练面板').click()
+  assert.equal(await search.inputValue(), 'lora.alpha')
+  await btn('训练画布').click()
+  assert.equal(await form.count(), 0)
+  assert.ok(await page.locator('.stage').isVisible())
+  console.log('PASS branch isolation, shared groups, paging, preparation links and library return')
+})

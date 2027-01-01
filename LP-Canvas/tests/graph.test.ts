@@ -18,8 +18,8 @@ test('catalog and native selection cover all eight supported pairs', () => {
   for (const pair of offline.capabilities.components.compatibility) {
     const catalog = offline.catalogs[pair.base_model + '/' + pair.adapter]
     const expected = pair.base_model.startsWith('moss_image_')
-      ? { lora: 133, lokr: 122 }
-      : { lora: 128, lokr: 119 }
+      ? { lora: 134, lokr: 123 }
+      : { lora: 129, lokr: 120 }
     assert.equal(
       Object.keys(catalog.fields).length,
       pair.adapter === 'lora' ? expected.lora : expected.lokr,
@@ -92,6 +92,46 @@ test('corrupted list drafts, duplicate links and invalid zoom never reach compon
   assert.deepEqual(read().nodes[1], w.nodes[1])
   w.edges.push(w.edges[0])
   assert.throws(read)
+})
+
+test('MOSS Muon uses complete epochs, no benchmark target and no private or sample inputs', () => {
+  const w = templates.find((t) => t.title === 'MOSS · Muon 50 轮')!.create()
+  assert.deepEqual(readWorkflow(JSON.stringify(w)), w)
+  assert.equal(upstream(w).size, w.nodes.length)
+  assert.deepEqual(selection(w), ['moss_image_base', 'lora'])
+  const { fields } = offline.catalogs['moss_image_base/lora']
+  for (const n of w.nodes)
+    for (const key of Object.keys(n.params)) {
+      assert.equal(fields[key]?.owner, n.kind, key)
+      assert.equal(fields[key].path, false, key)
+    }
+  const p = Object.assign({}, ...w.nodes.map((n) => n.params))
+  assert.equal(p['training.optimizer'], 'muon')
+  assert.equal(p['training.learning_rate'], 0.00005)
+  assert.equal(p['training.warmup_ratio'], 0.05)
+  assert.equal(p['training.schedule'], 'constant')
+  assert.equal(p['training.max_epochs'], 50)
+  assert.equal(p['training.save_every_epochs'], 4)
+  assert.equal(p['training.save_every'], 0)
+  assert.equal(p['training.ema_window'], 0.1)
+  assert.equal(p['data.resolution'], 1024)
+  assert.equal(p['data.max_tokens'], 4096)
+  assert.equal(p['lora.rank'], 32)
+  assert.equal(p['lora.alpha'], 128)
+  assert.equal(p['lora.targets'], 'all')
+  assert.deepEqual(
+    p['lora.blocks'],
+    Array.from({ length: 32 }, (_, i) => i + 10),
+  )
+  for (const key of [
+    'training.max_steps',
+    'training.warmup_steps',
+    'training.min_lr_ratio',
+    'sample.prompts',
+  ])
+    assert.ok(!(key in p), key)
+  assert.equal(fields['training.optimizer'].default, 'adamw')
+  assert.equal(fields['training.warmup_ratio'].default, 0)
 })
 
 test('the opt-in INT8 benchmark binds every override to its owner and leaves the 16 GB template intact', () => {

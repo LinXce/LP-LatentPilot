@@ -1,14 +1,18 @@
 # LP-Trainer
 
-**LP-Trainer 0.4.0.dev17** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
+**LP-Trainer 0.4.0.dev19** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
 
 [版本说明](CHANGELOG.md) · [MOSS](docs/05-MOSS训练指南.md) · [Anima](docs/17-Anima.md) · [Krea 2](docs/18-Krea2.md) · [选择底模](docs/06-底模组件.md) · [微调算法与保存点](docs/07-微调算法与保存点.md) · [LoKr 训练](docs/08-LoKr训练.md) · [诊断与故障恢复](docs/09-诊断与故障恢复.md) · [融合算子实测](experiments/0.4.0-dev9融合算子实测.md) · [多底模与显存验证](experiments/0.4.0-dev8多底模与显存验证.md) · [MOSS 早期加速验证](experiments/0.3.1-dev1训练加速验证.md) · [0.3.0 开发与复查](experiments/0.3.0独立画布联调与复查.md) · [MOSS 实测](experiments/MOSS训练与采样验证.md) · [配置字段](schema.json) · [支持范围](docs/01-项目范围.md)
 
 在 CUDA 上使用 BF16 训练时，可通过 `runtime.compute_mode` 选择 `fast_bf16` 或实验性 `fast_int8`。默认 `deterministic` 保留旧配置的计算方式。加速会改变浮点计算顺序，INT8 还会量化冻结投影的输入与反向梯度。融合算子默认按本机能力自动选择，用 `runtime.kernel_mode = "legacy"` 保留上一版路径，`"experimental"` 可额外试用 ConvRot 蝶形变换。请按[训练计算模式](docs/05-MOSS训练指南.md#训练计算模式)设置底模和显存选项。
 
+## 用 Agent 修改工作流与资源
+
+`lp-trainer agent` 提供本地 JSON 接口，可读取节点参数目录，预览并保存工作流、模型或数据集，检查本机模型，恢复修改前的条目。命令行复用本地服务环境。MCP 可选，单独安装在轻量环境中。见 [Agent 接入指南](docs/19-Agent接入.md)。
+
 ## 使用独立画布
 
-配套 LP-Canvas 0.2.0-dev.22 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和命名工作流保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
+配套 LP-Canvas 0.2.0-dev.25 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和命名工作流保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
 
 Windows 总项目安装环境、构建画布后可双击 `LP-Training-Suite.exe`，在独立窗口打开桌面画布。默认服务目录为当前用户的 `.lp-trainer`。`--monitor` 直接打开原生轻量监视，`--no-open` 仅启动服务。`--gpu-ui` 允许编辑器使用硬件加速，与引擎训练设备和显存策略无关。下面的独立 CLI 示例通过 `--open` 明确要求打开浏览器，且指定了不同的服务目录。如需用 EXE 连接该实例，请传入同一目录的绝对路径和相同端口。
 

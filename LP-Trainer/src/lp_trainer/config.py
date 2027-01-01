@@ -22,13 +22,14 @@ COMMON_FIELDS = {
     "model.max_download_gib": Field(0.0, "允许自动补齐的缺件总大小上限，0 不限制", (), 0, 1024),
     "data.directory": Field("", "存放图片和同名 UTF-8 文本标签文件的目录，也可改用 subsets", path=True),
     "data.subsets": Field([], "按连接顺序列出的数据集，各自设置图片目录、文本标签、重复次数和损失倍率"),
-    "data.caption_format": Field("text", "纯文本、逗号分隔的标签、布局 JSON 或固定提示词",
+    "data.caption_format": Field("text", "文本、逗号分隔的标签和固定提示词都可以同时加前后缀。"
+                                 "布局 JSON 含空间信息，不支持前后缀和水平翻转",
                                  ("text", "tags", "layout_json", "fixed")),
     "data.fixed_caption": Field("", "fixed 模式共用的非空提示词，无需同名文本标签文件"),
     "data.caption_extension": Field(".txt", "与图片同名的文本标签文件的扩展名", (".txt", ".caption", ".json")),
     "data.tag_csv": Field("", "将标签转布局或分类排序时使用的本地 CSV，已有布局 JSON 可省略", path=True),
-    "data.prefix": Field("", "在文本标签开头添加的内容，包含分隔符"),
-    "data.suffix": Field("", "在文本标签末尾追加的内容，包含分隔符"),
+    "data.prefix": Field("", "在文本标签开头添加内容，如需逗号和空格请一并填写。可与后缀同时使用"),
+    "data.suffix": Field("", "在文本标签末尾追加内容，如需逗号和空格请一并填写。可与前缀同时使用"),
     "data.recursive": Field(False, "递归扫描子目录，忽略链接和目录联接"),
     "data.repeats": Field(1, "每轮内每个样本出现次数", (), 1, 1000),
     "data.weight": Field(1.0, "当前目录中训练样本的损失倍率", (), 0.0001, 100),
@@ -45,7 +46,9 @@ COMMON_FIELDS = {
     "data.buckets": Field(True, "按宽高比选择分桶，关闭时取正方形中心裁切"),
     "data.max_tokens": Field(0, "含聊天模板的 token 上限，0 不限制。设置正整数后超限报错，不截断", minimum=0),
     "training.precision": Field("bf16", "模型计算精度，CPU 测试可用 fp32", ("bf16", "fp32")),
-    "training.optimizer": Field("adamw", "优化器，Lion 仅保留一组动量", ("adamw", "lion", "muon")),
+    "training.optimizer": Field("adamw", "AdamW 使用两组矩估计，Lion 仅保留一组动量。"
+                                "Muon 对二维矩阵做正交化更新，可批量处理同形矩阵",
+                                ("adamw", "lion", "muon")),
     "training.beta1": Field(0.9, "AdamW 与 Lion 的第一动量系数", (), 0, 0.99999999),
     "training.beta2": Field(-1.0, "第二动量系数，-1 自动采用 AdamW 0.999 或 Lion 0.99", (), -1, 0.99999999),
     "training.eps": Field(0.0, "数值稳定项，0 使用 AdamW 1e-8 或 Muon 1e-7", (), 0, 1),
@@ -56,7 +59,8 @@ COMMON_FIELDS = {
                                    ("match_rms_adamw", "original")),
     "training.muon_batch": Field(True, "Muon 将同形状的矩阵分组更新，关闭时逐矩阵更新"),
     "training.schedule": Field("constant", "学习率曲线", ("constant", "linear", "cosine")),
-    "training.warmup_steps": Field(0, "线性预热更新次数", (), 0, 100000000),
+    "training.warmup_steps": Field(0, "线性预热更新次数，使用预热比例时设为 0", (), 0, 100000000),
+    "training.warmup_ratio": Field(0., "按总更新次数线性预热，如 0.05 表示 5%。向下取整，启用时至少 1 步。0 使用预热步数", (), 0, 1),
     "training.min_lr_ratio": Field(0.0, "线性或余弦衰减的最低学习率比例", (), 0, 1),
     "training.ema_window": Field(0.0, "EMA 平均窗口占总更新次数的比例，0 关闭", (), 0, 1),
     "training.ema_device": Field("cpu", "EMA 保存位置", ("cpu", "device")),
@@ -75,7 +79,7 @@ COMMON_FIELDS = {
     "training.max_steps": Field(100, "包含续训已完成步数的全程更新目标", (), 1, 100000000),
     "training.max_epochs": Field(0, "按完整轮次训练，正数时请省略 max_steps", (), 0, 1000000),
     "training.save_every": Field(10, "按更新次数保存完整状态与微调权重，0 关闭间隔保存", (), 0, 100000000),
-    "training.save_every_epochs": Field(0, "按完整轮次保存，0 关闭此项", (), 0, 1000000),
+    "training.save_every_epochs": Field(0, "按完整轮次保存，0 关闭此项。只按轮次保存时，请将每隔步数保存设为 0", (), 0, 1000000),
     "training.seed": Field(42, "固定初始化、噪声与每轮样本顺序", (), 0, 2**32 - 1),
     "runtime.device": Field("cuda", "单设备执行", ("cuda", "cpu")),
     "runtime.cache_dir": Field("", "可选跨任务编码缓存，只复用校验通过的相同内容", path=True),
@@ -211,6 +215,8 @@ def _validate_training(config, items):
             raise UserError(f"training.{k} 不用于 {kind} 优化器")
     if train["max_epochs"] and "training.max_steps" in items:
         raise UserError("training.max_epochs 与显式 max_steps 只能选择一个")
+    if train["warmup_ratio"] and train["warmup_steps"]:
+        raise UserError("training.warmup_ratio 与预热步数不能同时大于 0")
     if train["schedule"] == "constant" and train["min_lr_ratio"]:
         raise UserError("恒定学习率不使用 min_lr_ratio")
     if config["sample"]["use_ema"] and not train["ema_window"]:

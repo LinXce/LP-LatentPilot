@@ -28,6 +28,17 @@ try {
 - 改协议时，同步两端 `tests/contract-v*.json`。新增不兼容协议须规定旧工作流的读取和错误提示，并覆盖离线编辑与重新连接。
 - 影响服务或界面时按[浏览器联调步骤](LP-Canvas/docs/联调与复查.md)建立独立 CPU 测试目录。日常选择受影响的场景，复查时覆盖队列、重启、同名任务、停止、采样与恢复等完整流程。实机验证另用空闲设备和单独的数据目录。
 
+### Agent 编辑与 MCP
+
+编辑器使用[本机 JSON 接口](LP-Trainer/docs/19-Agent接入.md)，更新时覆盖库版本冲突、原位修改和备份恢复。先在 LP-Trainer 目录执行以下测试。MCP 客户端需要已按接入指南安装独立环境。测试使用临时资源库。完整回归时同时运行这两组测试。
+
+```powershell
+.\.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_agent tests.test_library
+.\local\mcp-env\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_agent_mcp
+```
+
+在画布目录按[联调说明](LP-Canvas/docs/联调与复查.md)生成微型管线后执行 `npm run test:e2e -- check-agent`。检查代理命令、剪贴板失败回退、返回窗口刷新、草稿隔离及实际预检参数。此场景也会随默认浏览器套件运行。
+
 <a id="launcher"></a>
 
 ## 验证 Windows 启动器

@@ -3,6 +3,7 @@
 @import './styles/modal.css';
 @import './styles/graph.css';
 @import './styles/inspector.css';
+@import './styles/choices.css';
 
 * {
   box-sizing: border-box;

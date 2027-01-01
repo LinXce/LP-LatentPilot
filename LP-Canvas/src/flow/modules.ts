@@ -91,6 +91,17 @@ export function makePart(source: Block, kind: string, fields: string[], x: numbe
   return child
 }
 
+// Find a free spot on the input side without rearranging existing nodes.
+export function freeInputY(nodes: Block[], child: Block) {
+  const column = nodes.filter((n) => child.x < n.x + width(n) + 34 && child.x + width(child) + 34 > n.x)
+  let y = child.y
+  for (const n of column.sort((a, b) => a.y - b.y)) {
+    if (y + height(child) + 30 <= n.y) break
+    y = Math.max(y, n.y + height(n) + 30)
+  }
+  return y
+}
+
 export function expandParts(w: Workflow, host: Block, specs: Specs, only?: string) {
   const slots = parts(w, host, specs).filter((p) => !p.source && !p.invalid && (!only || p.kind === only))
   if (!slots.length) throw Error('没有可拆分的组件')
@@ -99,12 +110,7 @@ export function expandParts(w: Workflow, host: Block, specs: Specs, only?: strin
   let y = host.y - Math.max(0, slots.length - 1) * 112
   for (const { kind, fields } of slots) {
     const child = makePart(host, kind, fields, host.x - 306, y)
-    // Leave the user's layout alone. Find the next free space on the input side.
-    const column = nodes.filter((n) => child.x < n.x + width(n) + 34 && child.x + width(child) + 34 > n.x)
-    for (const n of column.sort((a, b) => a.y - b.y)) {
-      if (child.y + height(child) + 30 <= n.y) break
-      child.y = Math.max(child.y, n.y + height(n) + 30)
-    }
+    child.y = freeInputY(nodes, child)
     y = child.y + height(child) + 30
     nodes.push(child)
     const shared = providers(w, host)

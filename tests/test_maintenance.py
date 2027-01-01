@@ -93,6 +93,20 @@ class SourceTests(TempCase):
         with self.assertRaises(ValueError):
             collect(self.base)
 
+    def test_only_reviewed_inspector_artwork_can_be_archived(self):
+        name = "LP-Canvas/public/inspector-idle.png"
+        image = (ROOT / name).read_bytes()
+        validate_path(name)
+        validate_bytes(name, image)
+        with self.assertRaises(ValueError):
+            validate_path("LP-Canvas/public/sample.png")
+        with self.assertRaises(ValueError):
+            validate_bytes(name, b"unrelated data")
+        for kind in (b"tEXt", b"zTXt", b"iTXt", b"eXIf"):
+            chunk = b"\0\0\0\0" + kind + b"\0\0\0\0"
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                validate_bytes(name, image[:-12] + chunk + image[-12:])
+
     def test_reject_unexpected_binary_or_credentials(self):
         for value in (b"\xff", b"x\0", b"hf_" + b"z" * 32, b"ghp_" + b"Z" * 32):
             with self.assertRaises(ValueError):

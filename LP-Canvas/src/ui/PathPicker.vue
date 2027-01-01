@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onBeforeUnmount, watch, nextTick } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { File, Folder, FolderOpen, FolderPlus, ArrowUp, ArrowDown, Search, Plus, X } from '@lucide/vue'
 import Modal from './Modal.vue'
 import AuthorizedRoots from './AuthorizedRoots.vue'
@@ -14,10 +14,11 @@ const props = defineProps<{
   disabled?: boolean
   role?: string
   pastePath?: boolean
+  direct?: boolean
   controlId?: string
   controlLabel?: string
 }>()
-const emit = defineEmits<{ change: [value: Value | undefined] }>()
+const emit = defineEmits<{ change: [value: Value | undefined]; close: [] }>()
 const multi = computed(() => props.field === 'model.search_dirs')
 const values = computed<string[]>(() =>
   multi.value ? (props.value as string[]) || [] : props.value ? [String(props.value)] : [],
@@ -52,13 +53,18 @@ const existingDirectory = computed(() => {
 })
 let revision = 0
 function dismiss() {
+  const wasOpen = open.value
   revision++
   open.value = false
   reset()
   busy.value = false
+  if (wasOpen && props.direct) emit('close')
 }
 watch(() => props.field, dismiss)
 onBeforeUnmount(dismiss)
+onMounted(() => {
+  if (props.direct && !props.disabled) void begin(values.value.length ? 0 : -1)
+})
 const open = ref(false),
   busy = ref(false),
   err = ref('')
@@ -167,30 +173,32 @@ function drop(v: string) {
 </script>
 <template>
   <div class="pick-path" ref="root">
-    <div v-for="(v, i) in values" :key="v + i" class="chosen-path">
+    <template v-if="!direct">
+      <div v-for="(v, i) in values" :key="v + i" class="chosen-path">
+        <button
+          :id="i ? undefined : controlId || 'in-' + field"
+          :disabled="disabled"
+          :title="resolved(v)"
+          :aria-label="controlLabel ? '更换' + controlLabel + ' · ' + resolved(v) : undefined"
+          @click="begin(i)"
+        >
+          <Folder :size="14" />
+          <span dir="rtl">{{ resolved(v) }}</span>
+        </button>
+        <button :disabled="disabled" title="解除本字段绑定" @click="drop(v)"><X :size="13" /></button>
+      </div>
       <button
-        :id="i ? undefined : controlId || 'in-' + field"
+        v-if="multi || !values.length"
+        :id="values.length ? undefined : controlId || 'in-' + field"
+        class="choose-path"
+        :aria-label="controlLabel ? '选择' + controlLabel : undefined"
         :disabled="disabled"
-        :title="resolved(v)"
-        :aria-label="controlLabel ? '更换' + controlLabel + ' · ' + resolved(v) : undefined"
-        @click="begin(i)"
+        @click="begin()"
       >
-        <Folder :size="14" />
-        <span dir="rtl">{{ resolved(v) }}</span>
+        <component :is="multi ? Plus : FolderOpen" :size="15" />
+        {{ multi ? '添加目录' : suffix(field) ? '选择本地资源' : '选择本地目录' }}
       </button>
-      <button :disabled="disabled" title="解除本字段绑定" @click="drop(v)"><X :size="13" /></button>
-    </div>
-    <button
-      v-if="multi || !values.length"
-      :id="values.length ? undefined : controlId || 'in-' + field"
-      class="choose-path"
-      :aria-label="controlLabel ? '选择' + controlLabel : undefined"
-      :disabled="disabled"
-      @click="begin()"
-    >
-      <component :is="multi ? Plus : FolderOpen" :size="15" />
-      {{ multi ? '添加目录' : suffix(field) ? '选择本地资源' : '选择本地目录' }}
-    </button>
+    </template>
     <Modal v-if="open" :title="'选择' + roles[role] + '资源'" class="paths" @close="dismiss">
       <div v-if="current" class="path-crumb">
         <button title="返回上级" :disabled="busy" @click="go(current.split('/').slice(0, -1).join('/'))">
