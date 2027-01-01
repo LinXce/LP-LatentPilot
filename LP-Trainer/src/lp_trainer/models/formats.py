@@ -4,12 +4,12 @@ import json
 import math
 import re
 
-from safetensors import SafetensorError, safe_open
-
 from ..files import UserError
 
 
 def open_header(path):
+    from safetensors import SafetensorError, safe_open
+
     try:
         return safe_open(path, framework="numpy")
     except SafetensorError as exc:

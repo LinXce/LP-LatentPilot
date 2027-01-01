@@ -1,4 +1,4 @@
-"""MOSS V2 Euler previews. Scheduling follows the OpenMOSS Apache-2.0 pipeline."""
+"""Euler previews. The default schedule follows the OpenMOSS Apache-2.0 pipeline."""
 
 import gc
 import json
@@ -41,7 +41,7 @@ def isolated(model, device):
             module.training = training
 
 
-def denoise(run, model, reader, device, step, index):
+def denoise(run, model, reader, device, step, index, *, schedule=None):
     sample = run.cfg["sample"]
     seed = sample["seed"] + index
     conds = run.inputs["conditions"]
@@ -52,7 +52,7 @@ def denoise(run, model, reader, device, step, index):
     shape = (1, channels, sample["height"] // stride, sample["width"] // stride)
     noise = torch.Generator(device="cpu").manual_seed(seed)
     latent = torch.randn(shape, generator=noise, dtype=torch.float32).to(device)
-    times = sigmas(sample["steps"], sample["shift"]).to(device)
+    times = (schedule or sigmas)(sample["steps"], sample["shift"]).to(device)
     # Keep at most two projected conditions. All tensors go out of scope
     # before the VAE is loaded, even on cancellation or sampling failure.
     conditions = {}
@@ -64,7 +64,7 @@ def denoise(run, model, reader, device, step, index):
         if negative is not None:
             if run.stopping():
                 return None
-            uncond = model(latent, t, negative, skip_layer=sample["skip_layer"],
+            uncond = model(latent, t, negative, skip_layer=sample.get("skip_layer", -1),
                            preview_cache=conditions).float()
             pred = uncond + sample["guidance"] * (pred - uncond)
         latent.add_((times[i + 1] - times[i]) * pred)
@@ -75,28 +75,47 @@ def denoise(run, model, reader, device, step, index):
     return latent
 
 
-def decode(run, latent, device):
+def decode(run, latent, device, *, image_factory=None, cache=None):
+    factory = image_factory or Images
     policy = run.cfg["sample"]["decode_device"]
     if policy == "cpu":
         device = torch.device("cpu")
-    if policy == "auto" and device.type == "cuda":
+    if policy == "auto" and device.type == "cuda" and torch.cuda.mem_get_info(device)[0] < 2 * 2**30:
         torch.cuda.empty_cache()
-        free, _ = torch.cuda.mem_get_info(device)
-        if free < 2 * 2**30:
+        if torch.cuda.mem_get_info(device)[0] < 2 * 2**30:
             device = torch.device("cpu")
+
+    def apply(target):
+        decoder = cache.get(target) if cache is not None else None
+        if decoder is None:
+            if cache is not None:
+                cache.clear()
+            decoder = factory(run.parts, run.cfg, target, run.emit)
+        pixels = decoder.decode(latent)
+        if cache is not None:
+            # Never keep a decoder across training updates. Leave headroom
+            # for subsequent denoising even when prompt lengths differ.
+            if target.type == "cpu" or torch.cuda.mem_get_info(target)[0] >= 3 * 2**30:
+                cache[target] = decoder
+            else:
+                cache.clear()
+        return pixels, str(target)
+
     try:
-        return Images(run.parts, run.cfg, device, run.emit).decode(latent), str(device)
+        return apply(device)
     except torch.cuda.OutOfMemoryError:
         if policy != "auto" or device.type != "cuda":
             raise
     # Release the failed allocation's stack before retrying.
+    if cache is not None:
+        cache.clear()
     gc.collect()
     torch.cuda.empty_cache()
     run.emit("warning", message="采样解码显存不足，本次改用 CPU")
-    return Images(run.parts, run.cfg, torch.device("cpu"), run.emit).decode(latent), "cpu"
+    return apply(torch.device("cpu"))
 
 
-def _write(run, pixels, step, epoch, index, device):
+def _write(run, pixels, step, epoch, index, device, *, schedule=None):
     cfg = run.cfg["sample"]
     seed = cfg["seed"] + index
     file = run.directory / "samples" / f"step_{step:08d}-{index+1:02d}-seed_{seed}.png"
@@ -104,11 +123,11 @@ def _write(run, pixels, step, epoch, index, device):
     if image.size != (cfg["width"], cfg["height"]):
         raise UserError(f"解码尺寸不符 {image.size}")
     info = PngImagePlugin.PngInfo()
-    meta = {k: cfg[k] for k in ("steps", "shift", "guidance", "skip_layer", "negative_prompt")}
+    meta = {k: cfg[k] for k in ("steps", "shift", "guidance", "skip_layer", "negative_prompt") if k in cfg}
     meta.update(seed=seed, prompt=cfg["prompts"][index], step=step, epoch=epoch,
                 **run.selection.ids, architecture=run.component.architecture,
                 variant=run.component.variant, run_id=run.run_id, engine_version=__version__,
-                sampler="euler", iterations=len(sigmas(cfg["steps"], cfg["shift"])) - 1,
+                sampler="euler", iterations=len((schedule or sigmas)(cfg["steps"], cfg["shift"])) - 1,
                 width=image.width, height=image.height, decode_device=device,
                 ema=bool(cfg["use_ema"] and step), precision=run.cfg["training"]["precision"],
                 base_storage=run.cfg["runtime"]["base_storage"])
@@ -120,24 +139,51 @@ def _write(run, pixels, step, epoch, index, device):
              path=file.relative_to(run.directory).as_posix())
 
 
-def preview(run, model, reader, device, step, epoch):
+def _denoise_one(run, model, reader, device, step, index, schedule, cache):
+    args = (run, model, reader, device, step, index)
+    options = {"schedule": schedule} if schedule else {}
+    try:
+        return denoise(*args, **options)
+    except torch.cuda.OutOfMemoryError:
+        if not cache or device not in cache or device.type != "cuda":
+            raise
+    # Longer prompts may still need the decoder's space. Retry with the
+    # same local seed only after the exception and cached decoder are gone.
+    cache.clear()
+    torch.cuda.empty_cache()
+    if run.stopping():
+        return None
+    run.emit("warning", message="已释放上一张样图的解码器，使用相同种子重试当前提示词")
+    return denoise(*args, **options)
+
+
+def preview(run, model, reader, device, step, epoch, *, image_factory=None, schedule=None):
     """Sample the current adapter. Optional previews must never cost a checkpoint."""
     failed = 0
+    count = len(run.cfg["sample"]["prompts"])
+    cache = {} if count > 1 else None
     with isolated(model, device):
-        for index in range(len(run.cfg["sample"]["prompts"])):
+        for index in range(count):
             if run.stopping():
                 break
             run.emit("sampling", step=step, epoch=epoch, index=index)
             try:
-                latent = denoise(run, model, reader, device, step, index)
+                latent = _denoise_one(run, model, reader, device, step, index, schedule, cache)
                 if latent is None or run.stopping():
                     break
-                pixels, where = decode(run, latent, device)
-                _write(run, pixels, step, epoch, index, where)
+                pixels, where = decode(run, latent, device, image_factory=image_factory, cache=cache)
+                del latent
+                _write(run, pixels, step, epoch, index, where, schedule=schedule)
             except (RuntimeError, OSError, ValueError, MemoryError) as exc:
+                if cache is not None:
+                    cache.clear()
                 failed += 1
                 run.emit("sample_error", step=step, index=index,
                          error_type=type(exc).__name__, message=str(exc))
-            if device.type == "cuda":
-                torch.cuda.empty_cache()
+                if device.type == "cuda":
+                    torch.cuda.empty_cache()
+    if cache is not None:
+        cache.clear()
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
     return failed

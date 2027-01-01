@@ -11,7 +11,13 @@ interface Entry {
   ref: string
   folder: boolean
 }
-const props = defineProps<{ field: string; value?: Value; disabled?: boolean; role?: string }>()
+const props = defineProps<{
+  field: string
+  value?: Value
+  disabled?: boolean
+  role?: string
+  pastePath?: boolean
+}>()
 const emit = defineEmits<{ change: [value: Value | undefined] }>()
 const multi = computed(() => props.field === 'model.search_dirs')
 const values = computed<string[]>(() =>
@@ -21,6 +27,7 @@ const role = computed(() => props.role || roleFor(props.field))
 const list = computed(() =>
   roots.value.filter((r) => r.role === role.value || (role.value === 'restore' && r.role === 'output')),
 )
+const absolute = ref('')
 const open = ref(false),
   busy = ref(false),
   current = ref(''),
@@ -38,6 +45,7 @@ const shown = computed(() =>
 )
 async function begin() {
   open.value = true
+  absolute.value = ''
   err.value = ''
   current.value = ''
   filter.value = ''
@@ -88,6 +96,20 @@ async function pick() {
     busy.value = false
   }
 }
+async function bindPath() {
+  if (!absolute.value.trim() || busy.value || !online.value) return
+  busy.value = true
+  err.value = ''
+  try {
+    const path = absolute.value.trim().replace(/^"(.+)"$/, '$1')
+    const result = await api<{ ref: string }>('/library/reference', { field: props.field, path })
+    use(result.ref)
+  } catch (error) {
+    err.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    busy.value = false
+  }
+}
 function use(value: string) {
   if (multi.value && values.value.includes(value)) {
     err.value = '已添加这个目录'
@@ -128,7 +150,18 @@ function drop(v: string) {
         <span>{{ resolved(current) }}</span>
       </div>
       <p v-else>只能从已授权的本机目录中选择。</p>
-      <p v-if="err" class="error">{{ err }}</p>
+      <div v-if="pastePath && !current" class="flex-row paste-path">
+        <input
+          aria-label="已授权的绝对路径"
+          v-model="absolute"
+          placeholder="粘贴已授权目录内的完整路径"
+          @keydown.enter.prevent="bindPath"
+        />
+        <button class="outline" :disabled="!absolute.trim() || busy || !online" @click="bindPath">
+          使用路径
+        </button>
+      </div>
+      <p v-if="err" role="alert" class="error">{{ err }}</p>
       <div v-if="current">
         <input v-if="entries.length > 8" v-model="filter" aria-label="筛选本页" placeholder="筛选本页" />
         <div class="path-list">

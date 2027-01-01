@@ -1,8 +1,9 @@
 import { updateMode } from './conditional'
 export { enabled } from './conditional'
 import type { Block, Field, Value } from './types'
-import { adapterKey, modelKey, selection } from './graph'
-import { doc, patch } from './editor'
+import { changeMethod, changeModel } from './modelSwitch'
+import { adapterKey, modelKey, offline, selection } from './graph'
+import { doc, edit, patch } from './editor'
 import { snapshot, notify } from '../client'
 export function catalogFor(n: Block) {
   const [model, method] = selection(doc.value, n)
@@ -13,7 +14,8 @@ export function catalogFor(n: Block) {
         ? 'lora'
         : method
   const catalogs = snapshot.value.catalogs
-  return catalogs[model + '/' + adapter] ?? Object.values(catalogs)[0]
+  const pair = model + '/' + adapter
+  return catalogs[pair] ?? offline.catalogs[pair] ?? Object.values(catalogs)[0]
 }
 export function fieldsFor(n: Block) {
   return catalogFor(n).fields
@@ -37,9 +39,8 @@ export function setField(n: Block, key: string, value?: Value) {
     const prev = String(params[key] ?? base),
       next = String(value ?? base)
     if (prev === next) return
-    const drafts = { ...n.drafts, [prev]: params }
-    const options = { ...drafts[next], [key]: next }
-    patch(n.id, { params: options, drafts })
+    if (key === modelKey) edit({ nodes: changeModel(doc.value, n, next) })
+    else patch(n.id, changeMethod(n, next))
     return
   }
   const next = updateMode(params, n.inactive, key, value)

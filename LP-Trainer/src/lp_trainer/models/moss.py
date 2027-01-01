@@ -10,10 +10,13 @@ from contextlib import nullcontext
 import torch
 from torch import nn
 from torch.nn import functional as F
-from torch.utils.checkpoint import checkpoint, create_selective_checkpoint_contexts
+from torch.utils.checkpoint import checkpoint
 
 from ..files import UserError
 from . import cuda_ops
+from .attention import retain_attention as _retain_attention
+from .attention import rotate as rotate
+from .norm_rope import normalized_rotary
 from .weights import assign
 
 
@@ -53,12 +56,6 @@ class Coordinates(nn.Module):
         return phase.cos().to(dtype), phase.sin().to(dtype)
 
 
-def rotate(x, angles):
-    cos, sin = angles
-    a, b = x.chunk(2, -1)
-    return torch.cat((a * cos - b * sin, b * cos + a * sin), dim=-1)
-
-
 def gated(hidden, gate):
     gain = 4 * torch.tanh(gate * 0.25) * gate.sigmoid()
     return gain * (25 * torch.tanh(hidden / 25))
@@ -77,14 +74,9 @@ class AttentionBlock(nn.Module):
     def attend(self, q, k, v, angles, mask=None):
         # Q/K are normalized separately for each head before rotary embedding.
         shape = (self.heads, -1)
-        q = self.q_norm(q.unflatten(-1, shape))
-        k = self.k_norm(k.unflatten(-1, shape))
-        if (self.kernels and self.training and torch.is_grad_enabled()
-                and cuda_ops.can_rotate(q, angles) and cuda_ops.can_rotate(k, angles)):
-            q = cuda_ops.Rotate.apply(q, *angles, self.kernels["rotate"])
-            k = cuda_ops.Rotate.apply(k, *angles, self.kernels["rotate"])
-        else:
-            q, k = rotate(q, angles), rotate(k, angles)
+        kernels = self.kernels if self.training else None
+        q = normalized_rotary(q.unflatten(-1, shape), self.q_norm, angles, kernels)
+        k = normalized_rotary(k.unflatten(-1, shape), self.k_norm, angles, kernels)
         v = v.unflatten(-1, shape)
         out = F.scaled_dot_product_attention(*(t.transpose(1, 2) for t in (q, k, v)),
                                              attn_mask=mask)
@@ -132,7 +124,8 @@ class JointBlock(AttentionBlock):
         fast = self.kernels is not None and self.training and torch.is_grad_enabled()
         add_product = torch.addcmul if fast else _add_product
         y = add_product(offset, self.norm1(x), 1 + scale)
-        q, k, v = (self.proj[key](y) for key in "qkv")
+        with cuda_ops.share_input(y) if fast else nullcontext():
+            q, k, v = (self.proj[key](y) for key in "qkv")
         x = add_product(x, self.proj["o"](self.attend(q, k, v, angles, mask)), gain)
         y = add_product(f_offset, self.norm2(x), 1 + f_scale)
         packed = self.proj["ffn_up_gate"](y)
@@ -145,15 +138,6 @@ class JointBlock(AttentionBlock):
 
 def _add_product(base, value, scale):
     return base + value * scale
-
-
-def _retain_attention():
-    # Save only SDPA outputs and their normalizers. All other intermediates
-    # are rematerialized by non-reentrant checkpointing as usual.
-    return create_selective_checkpoint_contexts([
-        torch.ops.aten._scaled_dot_product_cudnn_attention.default,
-        torch.ops.aten._scaled_dot_product_flash_attention.default,
-    ])
 
 
 class MossDiT(nn.Module):
@@ -241,7 +225,7 @@ class MossDiT(nn.Module):
         return self.final_linear_video(image).transpose(1, 2).reshape(batch, channels, h, w)
 
 
-def load_dit(part, device, dtype, offload_blocks, storage="native"):
+def load_dit(part, device, dtype, offload_blocks, storage="native", *, accelerate_compression=False):
     with torch.device("meta"):
         model = MossDiT(part["config"])
     if not 0 <= offload_blocks <= len(model.layers):
@@ -249,4 +233,4 @@ def load_dit(part, device, dtype, offload_blocks, storage="native"):
     # Avoid materializing any frozen CPU projection on the GPU at load time.
     on_cpu = tuple(f"layers.{i}.proj." for i in range(offload_blocks))
     return assign(model, part, "transformer", device=device, dtype=dtype, on_cpu=on_cpu,
-                  storage=storage)
+                  storage=storage, accelerate_compression=accelerate_compression)

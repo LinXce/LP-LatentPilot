@@ -335,20 +335,87 @@ export function experimentTemplate() {
   return { ...w, nodes: layout(w) }
 }
 
-export const templates: { title: string; create: () => Workflow; requires?: string }[] = [
+const animaTitle = 'Anima Base · 分层 LoRA'
+const kreaTitle = 'Krea 2 RAW · 16 GB'
+function familyTemplate(base: 'anima' | 'krea2') {
+  const w = example()
+  w.name = base === 'anima' ? animaTitle : kreaTitle
+  const options: Record<string, Params> = {
+    model: { 'components.base_model': base, 'model.offline': true },
+    dataset: { 'data.resolution': 1024 },
+    train: { 'training.max_steps': 20 },
+    output: { 'output.name': base + '-study', 'training.save_every': 10 },
+  }
+  for (const n of w.nodes) {
+    if (n.kind === 'adapter') {
+      n.kind = 'new_lora'
+      n.params = {}
+    } else if (options[n.kind]) n.params = options[n.kind]
+  }
+  const runtime: Params = {
+    'runtime.auto_offload': true,
+    'runtime.compute_mode': base === 'anima' ? 'fast_bf16' : 'fast_int8',
+    'runtime.prefetch_batches': 2,
+    'runtime.vae_tiling': true,
+  }
+  if (base === 'krea2') {
+    runtime['runtime.base_storage'] = 'int8'
+    runtime['runtime.train_reserve_gib'] = 6
+  }
+  w.nodes.push(
+    newBlock('layers', 0, 0, { 'lora.targets': 'attention' }, 'layers'),
+    newBlock('runtime', 0, 0, runtime, 'runtime'),
+    newBlock('optimizer', 0, 0, {}, 'optimizer'),
+    { ...newBlock('batch', 0, 0, {}, 'batch'), folded: true },
+  )
+  w.edges.push(
+    link('layers', 'adapter', 'layers'),
+    link('runtime', 'train', 'runtime'),
+    link('optimizer', 'train', 'optimizer'),
+    link('batch', 'train', 'batch'),
+  )
+  return { ...w, nodes: layout(w) }
+}
+
+export const templates: {
+  title: string
+  create: () => Workflow
+  requires?: string
+  profiles?: string[]
+}[] = [
   { title: 'MOSS 单任务', create: example },
+  {
+    title: animaTitle,
+    create: () => familyTemplate('anima'),
+    requires: 'model_projections',
+    profiles: ['anima/lora'],
+  },
+  {
+    title: kreaTitle,
+    create: () => familyTemplate('krea2'),
+    requires: 'model_projections',
+    profiles: ['krea2/lora'],
+  },
   { title: 'MOSS 16 GB · 1024', create: preset },
   { title: speedTitle, create: () => preset(true) },
-  { title: 'LoRA 与 LoKr 对照', create: compareTemplate },
+  {
+    title: 'LoRA 与 LoKr 对照',
+    create: compareTemplate,
+    profiles: ['moss_image_base/lora', 'moss_image_base/lokr'],
+  },
   { title: '从已有保存点继续', create: continueTemplate },
   { title: 'MOSS 分件训练', create: componentTemplate, requires: 'modules' },
-  { title: '数据处理与预览', create: previewTemplate, requires: 'preview' },
+  { title: '数据处理与预览', create: previewTemplate, requires: 'preview', profiles: [] },
   { title: 'MOSS 损失与时间步', create: strategyTemplate, requires: 'modules' },
   { title: '新建 LoRA · 分层训练', create: newLoRA, requires: 'lora_design' },
   { title: '分组 LoRA · ATTN 与 FFN', create: groupedLoRA, requires: 'layer_groups' },
   { title: '批次规划 · Token 预算', create: budgetTemplate, requires: 'batch_planning' },
   { title: '实验对比 · Rank 与验证集', create: experimentTemplate, requires: 'experiments' },
 ]
-export function availableTemplates(features: string[]) {
-  return templates.filter((t) => !t.requires || features.includes(t.requires))
+export function availableTemplates(features: string[], catalogs?: Record<string, unknown>) {
+  return templates.filter(
+    (t) =>
+      (!t.requires || features.includes(t.requires)) &&
+      (!catalogs || (t.profiles ?? ['moss_image_base/lora']).every((id) => Object.hasOwn(catalogs, id))),
+  )
 }

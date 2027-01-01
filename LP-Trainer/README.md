@@ -1,12 +1,14 @@
 # LP-Trainer
 
-**LP-Trainer 0.4.0.dev6** 支持单卡上的 MOSS-Image Base、SFT 和 LoRA、LoKr 四种组合。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
+**LP-Trainer 0.4.0.dev10** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
 
-[版本说明](CHANGELOG.md) · [训练指南](docs/05-MOSS训练指南.md) · [选择底模](docs/06-底模组件.md) · [微调算法与保存点](docs/07-微调算法与保存点.md) · [LoKr 训练](docs/08-LoKr训练.md) · [诊断与故障恢复](docs/09-诊断与故障恢复.md) · [训练加速验证](experiments/0.3.1-dev1训练加速验证.md) · [0.3.0 开发与复查](experiments/0.3.0独立画布联调与复查.md) · [MOSS 实测](experiments/MOSS训练与采样验证.md) · [配置字段](schema.json) · [支持范围](docs/01-项目范围.md)
+[版本说明](CHANGELOG.md) · [MOSS](docs/05-MOSS训练指南.md) · [Anima](docs/17-Anima.md) · [Krea 2](docs/18-Krea2.md) · [选择底模](docs/06-底模组件.md) · [微调算法与保存点](docs/07-微调算法与保存点.md) · [LoKr 训练](docs/08-LoKr训练.md) · [诊断与故障恢复](docs/09-诊断与故障恢复.md) · [融合算子实测](experiments/0.4.0-dev9融合算子实测.md) · [多底模与显存验证](experiments/0.4.0-dev8多底模与显存验证.md) · [MOSS 早期加速验证](experiments/0.3.1-dev1训练加速验证.md) · [0.3.0 开发与复查](experiments/0.3.0独立画布联调与复查.md) · [MOSS 实测](experiments/MOSS训练与采样验证.md) · [配置字段](schema.json) · [支持范围](docs/01-项目范围.md)
 
-在 CUDA 上使用 BF16 训练时，可通过 `runtime.compute_mode` 选择 `fast_bf16` 或实验性 `fast_int8`。默认 `deterministic` 保留旧配置的计算方式。加速会改变浮点计算顺序，INT8 还会量化冻结投影的输入与反向梯度。请按[训练计算模式](docs/05-MOSS训练指南.md#训练计算模式)设置底模和显存选项。
+在 CUDA 上使用 BF16 训练时，可通过 `runtime.compute_mode` 选择 `fast_bf16` 或实验性 `fast_int8`。默认 `deterministic` 保留旧配置的计算方式。加速会改变浮点计算顺序，INT8 还会量化冻结投影的输入与反向梯度。融合算子默认按本机能力自动选择，用 `runtime.kernel_mode = "legacy"` 保留上一版路径，`"experimental"` 可额外试用 ConvRot 蝶形变换。请按[训练计算模式](docs/05-MOSS训练指南.md#训练计算模式)设置底模和显存选项。
 
 ## 使用独立画布
+
+配套 LP-Canvas 0.2.0-dev.10 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。底模路径、数据子集和命名工作流保存在服务的 `--home` 下。直接使用 CLI 时仍按原生 TOML 读取。
 
 先按下文[安装与检查](#安装与检查)安装核心依赖和引擎。使用命令行时可跳过本段。以下示例从引擎根目录运行，假定旁边有 LP-Canvas 的构建目录。
 
@@ -22,7 +24,7 @@ uv pip check --python .venv/Scripts/python.exe
 
 ## 选择底模和微调算法
 
-在 `schema_version = 1` 下方、`[model]` 前面选择底模。Base 使用 `moss_image_base`，SFT 使用 `moss_image_sft`。两种底模均支持 LoRA 和 LoKr。
+在 `schema_version = 1` 下方、`[model]` 前面选择底模。Base 使用 `moss_image_base`，SFT 使用 `moss_image_sft`。Anima 选择 `anima`，Krea 2 选择 `krea2`。两个示例 [config.anima.toml](examples/config.anima.toml) 与 [config.krea2.toml](examples/config.krea2.toml) 默认只读本机模型。联网补件需显式关闭离线设置并具备上游要求的访问权限。
 
 ```toml
 [components]

@@ -13,12 +13,21 @@ class ProjectionExport:
     names: dict[str, str]
     shapes: dict[str, dict[str, tuple[int, int]]]
     alpha: float | dict[str, float]
+    prefixes: dict[str, str] | None = None
+
+    def external(self, prefix):
+        return self.prefixes[prefix] if self.prefixes else prefix
 
     def alpha_for(self, prefix):
         return self.alpha[prefix] if isinstance(self.alpha, dict) else self.alpha
 
     def check(self, path):
-        check_tensors(path, self.shapes, self.alpha)
+        if not self.prefixes:
+            check_tensors(path, self.shapes, self.alpha)
+            return
+        shapes = {self.external(k): v for k, v in self.shapes.items()}
+        alphas = {self.external(k): self.alpha_for(k) for k in self.shapes}
+        check_tensors(path, shapes, alphas)
 
 
 def check_source(path, model, adapter):

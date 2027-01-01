@@ -42,6 +42,8 @@ await withPage(async (page) => {
   const errors = []
   for (const [name, tag] of [
     ['MOSS 16 GB · 1024', '16gb'],
+    ['Anima Base · 分层 LoRA', 'anima'],
+    ['Krea 2 RAW · 16 GB', 'krea2'],
     ['MOSS 16 GB · INT8 测速', 'speed'],
     ['从已有保存点继续', 'resume'],
     ['LoRA 与 LoKr 对照', 'compare'],

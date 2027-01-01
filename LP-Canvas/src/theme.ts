@@ -1,22 +1,52 @@
-import { ref } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 
-type Mode = 'light' | 'dark'
-const storageKey = 'lp.canvas.theme'
-function initial(): Mode {
+type Mode = 'light' | 'dark' | 'system'
+export const temporaryPreferences = shallowRef(false)
+
+function preference<T extends string | boolean>(name: string, decode: (raw: string | null) => T) {
+  const key = 'lp.canvas.' + name
+  let raw: string | null = null
   try {
-    return localStorage.getItem(storageKey) === 'dark' ? 'dark' : 'light'
+    raw = localStorage.getItem(key)
   } catch {
-    return 'light'
+    // Offline and private contexts may disallow browser storage.
+    temporaryPreferences.value = true
   }
+  const value = shallowRef<T>(decode(raw))
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (e) => {
+      if (e.key === key || e.key === null) value.value = decode(e.newValue)
+    })
+  }
+  function set(next: T) {
+    value.value = next
+    try {
+      localStorage.setItem(key, String(next))
+    } catch {
+      temporaryPreferences.value = true
+    }
+  }
+  return [value, set] as const
 }
-export const theme = ref<Mode>(initial())
-if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme.value
-export function setTheme(mode: Mode) {
-  theme.value = mode
-  document.documentElement.dataset.theme = mode
-  try {
-    localStorage.setItem(storageKey, mode)
-  } catch {
-    // In private browser contexts the theme can still be changed for this tab.
-  }
+
+export const [appearance, setTheme] = preference<Mode>('theme', (raw) =>
+  raw === 'dark' || raw === 'system' ? raw : 'light',
+)
+export const [grid, setGrid] = preference('grid', (raw) => raw !== 'false')
+export const [minimap, setMinimap] = preference('minimap', (raw) => raw !== 'false')
+
+const system = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : undefined
+const dark = shallowRef(system?.matches ?? false)
+system?.addEventListener('change', (e) => (dark.value = e.matches))
+export const theme = computed(() =>
+  appearance.value === 'system' ? (dark.value ? 'dark' : 'light') : appearance.value,
+)
+if (typeof document !== 'undefined') {
+  watch(
+    theme,
+    (mode) => {
+      document.documentElement.dataset.theme = mode
+    },
+    { immediate: true, flush: 'sync' },
+  )
 }

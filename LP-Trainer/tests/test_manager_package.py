@@ -14,9 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ManagerPackageTests(unittest.TestCase):
-    def test_compact_schema_restores_all_four_profiles(self):
+    def test_compact_schema_restores_all_model_profiles(self):
         contract = profile(ROOT)
-        self.assertEqual(len(contract["variants"]), 4)
+        self.assertEqual(len(contract["variants"]), 8)
         self.assertTrue(contract["dependencies"]["torch"].endswith("+cu130"))
         for package in ("numpy", "safetensors", "pillow", "tokenizers", "transformers"):
             self.assertIn(package, contract["dependencies"])
@@ -25,6 +25,7 @@ class ManagerPackageTests(unittest.TestCase):
             effective = {k: {**contract["fields"][k]} for k in combination["fields"]}
             for name, default in combination["defaults"].items():
                 effective[name]["default"] = default
+            effective.update(combination["overrides"])
             self.assertEqual(effective, schema(model, adapter)["fields"])
 
     def test_staging_is_exclusive_and_can_load_schemas_from_any_directory(self):

@@ -2,19 +2,10 @@
 import { ref, computed } from 'vue'
 import PixelGlyph from './PixelGlyph.vue'
 import { current } from '../flow/editor'
-import { Search, ChevronDown, PanelLeftClose, Plus, History, Workflow } from '@lucide/vue'
+import { Search, ChevronDown, PanelLeftClose, Plus } from '@lucide/vue'
 import { groups, color, icons } from '../flow/visual'
-import { specs, notify, snapshot, matchesNode } from '../client'
-import { library, replace, readonly } from '../flow/editor'
-import { availableTemplates } from '../flow/templates'
-import { getRecent, recent } from '../flow/storage'
-function openRecent(k: string) {
-  try {
-    replace(getRecent(k))
-  } catch (e) {
-    notify(e)
-  }
-}
+import { specs, matchesNode } from '../client'
+import { library, readonly } from '../flow/editor'
 const emit = defineEmits<{ place: [kind: string] }>()
 const needle = ref(''),
   closed = ref(new Set<string>())
@@ -73,30 +64,6 @@ function drag(e: DragEvent, k: string) {
             <Plus :size="14" />
           </button>
         </template>
-      </section>
-      <section v-if="!needle && !readonly" class="workflows">
-        <details>
-          <summary>
-            <Workflow :size="14" />
-            工作流模板
-          </summary>
-          <button
-            v-for="t in availableTemplates(snapshot.capabilities.features)"
-            :key="t.title"
-            @click="replace(t.create())"
-          >
-            {{ t.title }}
-          </button>
-        </details>
-        <details v-if="recent.length">
-          <summary>
-            <History :size="14" />
-            最近工作流
-          </summary>
-          <button v-for="item in recent" :key="item.key" @click="openRecent(item.key)">
-            <span>{{ item.name }}</span>
-          </button>
-        </details>
       </section>
       <p v-if="!found.length" class="tip">没有符合条件的节点</p>
     </div>

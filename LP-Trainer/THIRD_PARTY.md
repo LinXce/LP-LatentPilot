@@ -8,9 +8,20 @@
 - `models/profiles/*.json` 是上述版本共用的三个架构配置文件，取自 Base 的 `transformer/config.json`、`text_encoder/config.json` 和 `vae/config.json`，按组件改名，保留原始内容。`models/catalog.json` 记录来自官方仓库的版本、文件名、字节数及内容摘要。引擎包不含模型权重和分词器词表。
 - 缺件补齐只获取清单中的运行资源。用户仍需遵守所选权重、分词器和数据的使用条款。
 
+## Anima 与 Krea 2
+
+- [Anima 模型卡](https://huggingface.co/circlestone-labs/Anima)和[模型许可](https://huggingface.co/circlestone-labs/Anima/blob/main/LICENSE.md)说明权重与衍生物的使用和分发条件。LoRA 也在衍生物范围内。请在参赛展示、提供权重或商业使用前核对原文。双分词器与图像编解码器来源见 [Anima 训练指南](docs/17-Anima.md)。
+- [Krea 2 官方实现](https://github.com/krea-ai/krea-2)与 [RAW 模型权重](https://huggingface.co/krea/Krea-2-Raw)的许可分开。LP 使用本机 Diffusers 的网络定义，训练前核对文件与目标层。语言模型、VAE 与量化布局来源见 [Krea 2 训练指南](docs/18-Krea2.md)。
+- 冻结层卸载对照 [Musubi Tuner 的块交换](https://github.com/kohya-ss/musubi-tuner/blob/main/docs/block_swap.md)和 [AI Toolkit 的分层卸载](https://github.com/ostris/ai-toolkit/blob/main/ui/src/docs.tsx)。LP 按可用显存和主存预算选择常驻、锁页或双缓冲传输。验证使用本地模型与 ComfyUI，源码与本地版本快照不含第三方权重。
+
 ## 初始化与更新策略
 
 对照 [Anima LoRA 固定版本的 MOSS 参数](https://github.com/sorryhyun/anima_lora/blob/e99db8903dcafa8b45dcb0c765b40b1cf66f2d62/library/moss/requests.py)和[初始化约定](https://github.com/sorryhyun/anima_lora/blob/e99db8903dcafa8b45dcb0c765b40b1cf66f2d62/library/lines/adapters.py)，使用 PyTorch 的矩阵运算实现 SVD 切片、输入均值投影和高激活列排除。自动校准在用户本机进行，使用 LP 自己的样本选择和固定噪声分层，不分发上游的校准数据。Muon 逐矩阵模式调用 PyTorch，按形状分组的实现采用相同的动量、正交化系数和更新缩放，限制单组矩阵总元素数，以控制临时内存。
+
+## 可选 CUDA 训练算子
+
+- [KohakuMossTrainer 的量化设计](https://github.com/KohakuBlueleaf/KohakuMossTrainer/blob/main/docs/internals/quant-kernels.md)和[开发说明](https://github.com/KohakuBlueleaf/KohakuMossTrainer/blob/main/docs/internals/kernel-dev.md)用于研究旋转与量化融合、按形状选择执行路径和性能对照。LP 自行实现 NVRTC 源码、分派、梯度与测试，未引入上游内核包。
+- BF16 矩阵乘加的寄存器布局依据 [NVIDIA PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#warp-level-matrix-instructions-mma)。Q/K 融合的归约顺序和舍入边界对照 [PyTorch 2.13 的 RMSNorm 实现](https://github.com/pytorch/pytorch/blob/v2.13.0/aten/src/ATen/native/cuda/layer_norm_kernel.cu)。本项目只分发自己的实现，并在本机对照 PyTorch 运算。
 
 ## 依赖与行为对照
 

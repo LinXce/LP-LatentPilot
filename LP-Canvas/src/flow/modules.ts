@@ -1,3 +1,4 @@
+import { enabled } from './conditional.ts'
 import { branchIndex } from './branches.ts'
 import { link, newBlock, offline } from './graph.ts'
 import { height, width } from './visual.ts'
@@ -58,7 +59,7 @@ export function effective(w: Workflow, host: Block, specs: Specs = bundled) {
   const result = { ...values }
   if (grouped(w, host)) for (const key of groupScope) delete result[key]
   for (const { source, fields } of linked) {
-    const child = withValues(w, source!)
+    const child = effective(w, source!, specs)
     for (const key of fields) {
       if (key in child) result[key] = child[key]
       else delete result[key]
@@ -75,7 +76,18 @@ const pick = (values: Params | undefined, keys: string[]) =>
 export function makePart(source: Block, kind: string, fields: string[], x: number, y: number) {
   const child = newBlock(kind, x, y, pick(source.params, fields))
   const inactive = pick(source.inactive, fields)
+  // A standalone policy is shareable across different modes. Expose the
+  // parked choice when splitting a deterministic precision node.
+  if (kind === 'kernels' && !('runtime.kernel_mode' in child.params) && 'runtime.kernel_mode' in inactive) {
+    child.params['runtime.kernel_mode'] = inactive['runtime.kernel_mode']
+    delete inactive['runtime.kernel_mode']
+  }
   if (Object.keys(inactive).length) child.inactive = inactive
+  // Preserve explicit resets (an empty profile) as well as edited values.
+  if (source.drafts)
+    child.drafts = Object.fromEntries(
+      Object.entries(source.drafts).map(([key, values]) => [key, pick(values, fields)]),
+    )
   return child
 }
 
@@ -107,16 +119,35 @@ export function expandParts(w: Workflow, host: Block, specs: Specs, only?: strin
   return { nodes, edges }
 }
 
+// A compact runtime can expose its compute and policy sockets in one undo step.
+export function exposeKernels(w: Workflow, runtime: Block, specs: Specs) {
+  if (runtime.kind !== 'runtime' || specs.kernels?.module?.host !== 'precision')
+    throw Error('当前引擎不支持独立融合算子')
+  let next = w
+  let precision = parts(w, runtime, specs).find((p) => p.kind === 'precision')?.source
+  if (!precision) {
+    next = { ...w, ...expandParts(w, runtime, specs, 'precision') }
+    precision = next.nodes.at(-1)!
+  }
+  const existing = parts(next, precision, specs).find((p) => p.kind === 'kernels')?.source
+  if (existing) return { nodes: w.nodes, edges: w.edges, selected: existing.id }
+  const change = expandParts(next, precision, specs, 'kernels')
+  return { ...change, selected: change.nodes.at(-1)!.id }
+}
+
 export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string) {
   const selected = parts(w, host, specs).filter((p) => p.source && (!only || p.kind === only))
   if (!selected.length) throw Error('没有可合并的组件')
   const params = { ...host.params },
-    inactive = { ...host.inactive }
+    inactive = { ...host.inactive },
+    drafts = { ...host.drafts }
   const remove = new Set<string>(),
     ports = new Set<string>()
   const { outgoing, incoming } = branchIndex(w)
   for (const { kind, fields, source } of selected) {
     const child = source!
+    if (incoming.get(child.id)?.some((e) => e.port !== 'value'))
+      throw Error('请先在「' + specs[kind].title + '」合并下一级组件')
     if (incoming.has(child.id)) throw Error('组件接有共享参数，请先断开共享参数连线再合并')
     if (Object.keys(child.params).some((k) => !fields.includes(k)))
       throw Error('组件含有无法合并的参数，请检查工作流')
@@ -126,10 +157,28 @@ export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string
     }
     Object.assign(params, child.params)
     Object.assign(inactive, pick(child.inactive, fields))
+    if (
+      kind === 'kernels' &&
+      'runtime.kernel_mode' in params &&
+      !enabled('runtime.kernel_mode', withValues(w, { ...host, params }))
+    ) {
+      inactive['runtime.kernel_mode'] = params['runtime.kernel_mode']
+      delete params['runtime.kernel_mode']
+    }
+    for (const [key, values] of Object.entries(child.drafts ?? {})) {
+      const profile = { ...drafts[key] }
+      for (const k of fields) delete profile[k]
+      drafts[key] = { ...profile, ...pick(values, fields) }
+    }
     if (outgoing.get(child.id)?.length === 1) remove.add(child.id)
     ports.add(kind)
   }
-  const next = { ...host, params, inactive: Object.keys(inactive).length ? inactive : undefined }
+  const next = {
+    ...host,
+    params,
+    inactive: Object.keys(inactive).length ? inactive : undefined,
+    drafts: Object.keys(drafts).length ? drafts : undefined,
+  }
   return {
     nodes: w.nodes.filter((n) => !remove.has(n.id)).map((n) => (n.id === host.id ? next : n)),
     edges: w.edges.filter((e) => !(e.target === host.id && ports.has(e.port)) && !remove.has(e.target)),

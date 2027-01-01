@@ -29,6 +29,8 @@ try {
   await page.locator('[data-node=train]').waitFor()
   assert.equal(await page.locator('.block').count(), 7)
   const file = page.waitForEvent('download')
+  await page.locator('.flowname').click()
+  assert.ok(await page.getByRole('button', { name: '导入原生配置', exact: true }).isDisabled())
   await page.locator('.save').click()
   assert.ok((await file).suggestedFilename().endsWith('.lpflow.json'))
   assert.deepEqual(requests, [])

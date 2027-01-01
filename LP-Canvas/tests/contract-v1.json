@@ -52,7 +52,9 @@
           {"id":"validation","kind":"validation","version":1,"x":675,"y":858,"params":{"data.validation_split":0.33,"data.validation_every":1}},
           {"id":"dataset","kind":"dataset","version":1,"x":1010,"y":570,"params":{"data.resolution":64}},
           {"id":"output","kind":"output","version":1,"x":1010,"y":0,"params":{"output.name":"tiny-group","output.parent":"@output_runs","training.save_every":2}},
-          {"id":"runtime","kind":"runtime","version":1,"x":1010,"y":830,"params":{"runtime.device":"cpu","training.precision":"fp32","runtime.prefetch_batches":1}},
+          {"id":"runtime","kind":"runtime","version":1,"x":1010,"y":830,"params":{"runtime.prefetch_batches":1}},
+          {"id":"precision","kind":"precision","version":1,"x":672,"y":830,"params":{"runtime.device":"cpu","training.precision":"fp32"}},
+          {"id":"kernels","kind":"kernels","version":1,"x":334,"y":830,"params":{"runtime.kernel_mode":"auto"}},
           {"id":"optimizer","kind":"optimizer","version":1,"x":1010,"y":1080,"params":{"training.optimizer":"muon"}},
           {"id":"batch","kind":"batch","version":1,"x":1010,"y":1350,"params":{"training.batch_size":2,"training.max_batch_tokens":200,"training.dynamic_batch_size":true}},
           {"id":"monitor","kind":"grad_monitor","version":1,"x":1010,"y":1630,"params":{"training.gradient_every":1}},
@@ -73,6 +75,8 @@
           {"source":"validation","target":"dataset","out":"validation","port":"validation"},
           {"source":"dataset","target":"train","out":"data","port":"data"},
           {"source":"output","target":"train","out":"output","port":"output"},
+          {"source":"kernels","target":"precision","out":"kernels","port":"kernels"},
+          {"source":"precision","target":"runtime","out":"precision","port":"precision"},
           {"source":"runtime","target":"train","out":"runtime","port":"runtime"},
           {"source":"optimizer","target":"train","out":"optimizer","port":"optimizer"},
           {"source":"batch","target":"train","out":"batch","port":"batch"},
@@ -121,6 +125,62 @@
         "nodes": [
           {"id":"model","kind":"model","version":1,"x":0,"y":0,"params":{"components.base_model":"moss_image_base","model.root":"@models_empty","model.offline":true}},
           {"id":"adapter","kind":"adapter","version":1,"x":305,"y":0,"params":{"components.adapter":"lora","lora.rank":4,"lora.alpha":4}},
+          {"id":"subset","kind":"subset","version":1,"x":0,"y":235,"params":{"data.directory":"@data_synthetic"}},
+          {"id":"dataset","kind":"dataset","version":1,"x":305,"y":235,"params":{"data.resolution":64}},
+          {"id":"output","kind":"output","version":1,"x":305,"y":452,"params":{"output.name":"small-test","output.parent":"@output_runs","training.save_every":2}},
+          {"id":"runtime","kind":"runtime","version":1,"x":610,"y":548,"params":{"runtime.device":"cpu","training.precision":"fp32"}},
+          {"id":"train","kind":"train","version":1,"x":975,"y":178,"params":{"training.max_steps":4,"training.gradient_accumulation_steps":2,"training.seed":42}}
+        ],
+        "edges": [
+          {"source":"model","target":"adapter","out":"base","port":"base"},
+          {"source":"adapter","target":"train","out":"adapted","port":"adapted"},
+          {"source":"subset","target":"dataset","out":"subset","port":"subset"},
+          {"source":"dataset","target":"train","out":"data","port":"data"},
+          {"source":"output","target":"train","out":"output","port":"output"},
+          {"source":"runtime","target":"train","out":"runtime","port":"runtime"}
+        ]
+      }
+    },
+    {
+      "id": "missing_anima",
+      "state": "blocked",
+      "flow": {
+        "format": 1,
+        "id": "flow_anima",
+        "revision": 1,
+        "name": "Anima 交叉注意力",
+        "target": "train",
+        "nodes": [
+          {"id":"model","kind":"model","version":1,"x":0,"y":0,"params":{"components.base_model":"anima","model.root":"@models_empty","model.offline":true}},
+          {"id":"adapter","kind":"adapter","version":1,"x":305,"y":0,"params":{"components.adapter":"lora","lora.targets":"custom","lora.projections":["cross_k"],"lora.blocks":[0,27]}},
+          {"id":"subset","kind":"subset","version":1,"x":0,"y":235,"params":{"data.directory":"@data_synthetic"}},
+          {"id":"dataset","kind":"dataset","version":1,"x":305,"y":235,"params":{"data.resolution":64}},
+          {"id":"output","kind":"output","version":1,"x":305,"y":452,"params":{"output.name":"small-test","output.parent":"@output_runs","training.save_every":2}},
+          {"id":"runtime","kind":"runtime","version":1,"x":610,"y":548,"params":{"runtime.device":"cpu","training.precision":"fp32"}},
+          {"id":"train","kind":"train","version":1,"x":975,"y":178,"params":{"training.max_steps":4,"training.gradient_accumulation_steps":2,"training.seed":42}}
+        ],
+        "edges": [
+          {"source":"model","target":"adapter","out":"base","port":"base"},
+          {"source":"adapter","target":"train","out":"adapted","port":"adapted"},
+          {"source":"subset","target":"dataset","out":"subset","port":"subset"},
+          {"source":"dataset","target":"train","out":"data","port":"data"},
+          {"source":"output","target":"train","out":"output","port":"output"},
+          {"source":"runtime","target":"train","out":"runtime","port":"runtime"}
+        ]
+      }
+    },
+    {
+      "id": "missing_krea2",
+      "state": "blocked",
+      "flow": {
+        "format": 1,
+        "id": "flow_krea2",
+        "revision": 1,
+        "name": "Krea 2 注意力门控",
+        "target": "train",
+        "nodes": [
+          {"id":"model","kind":"model","version":1,"x":0,"y":0,"params":{"components.base_model":"krea2","model.root":"@models_empty","model.offline":true}},
+          {"id":"adapter","kind":"adapter","version":1,"x":305,"y":0,"params":{"components.adapter":"lokr","lokr.targets":"custom","lokr.projections":["attn_gate"],"lokr.blocks":[0,27]}},
           {"id":"subset","kind":"subset","version":1,"x":0,"y":235,"params":{"data.directory":"@data_synthetic"}},
           {"id":"dataset","kind":"dataset","version":1,"x":305,"y":235,"params":{"data.resolution":64}},
           {"id":"output","kind":"output","version":1,"x":305,"y":452,"params":{"output.name":"small-test","output.parent":"@output_runs","training.save_every":2}},

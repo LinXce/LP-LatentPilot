@@ -31,6 +31,8 @@ for (const [mode, from, to, dep, value] of [
   ['training.loss', 'huber', 'mae', 'training.huber_delta', 0.15],
   ['data.caption_format', 'fixed', 'text', 'data.fixed_caption', 'keep me'],
   ['lokr.rank', 4, 0, 'lokr.alpha', 4],
+  ['runtime.compute_mode', 'fast_int8', 'deterministic', 'runtime.kernel_mode', 'experimental'],
+  ['runtime.compute_mode', 'fast_bf16', 'deterministic', 'runtime.kernel_mode', 'legacy'],
 ] as const) {
   test('restore explicit override for ' + mode, () => {
     const a = updateMode({ [mode]: from, [dep]: value }, {}, mode, to)

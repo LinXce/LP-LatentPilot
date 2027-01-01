@@ -61,15 +61,16 @@ def profile(root):
     fields, variants = {}, []
     for pair in base["components"]["compatibility"]:
         data = schema(pair["base_model"], pair["adapter"])
-        defaults = {}
+        defaults, overrides = {}, {}
         for key, spec in data["fields"].items():
             first = fields.setdefault(key, spec)
             if spec != first:
                 if {**first, "default": spec["default"]} != spec:
-                    raise ValueError(f"{key} requires a model-specific parameter contract")
-                defaults[key] = spec["default"]
+                    overrides[key] = spec
+                else:
+                    defaults[key] = spec["default"]
         variants.append({"base_model": data["base_model"], "adapter": data["adapter"],
-                         "fields": list(data["fields"]), "defaults": defaults})
+                         "fields": list(data["fields"]), "defaults": defaults, "overrides": overrides})
     return {**{k: base[k] for k in ("engine_id", "engine_version", "schema_version", "components",
                                     "exclusive", "requires", "one_of", "subset_fields", "legacy_selectors")},
             "source_sha256": signature(root), "dependencies": pinned_versions(root),

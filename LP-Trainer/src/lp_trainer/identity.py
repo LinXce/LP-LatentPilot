@@ -33,7 +33,8 @@ OPTIONAL_DEFAULTS = {
              "projections": [], "down_init": "kaiming", "svd_solver": "auto", "svd_slice": 0,
              "svd_slice_count": 0, "svd_drop_loud": 0, "channel_mean": "", "channel_stats": "",
              "calibration_samples": 8},
-    "runtime": {"vae_batch_size": 1, "text_encoder_batch_size": 1, "prefetch_batches": 0},
+    "runtime": {"vae_batch_size": 1, "text_encoder_batch_size": 1, "prefetch_batches": 0,
+                "activation_cache_mib": -1, "kernel_mode": "auto"},
     "training": {"dynamic_batch_size": False, "max_batch_tokens": 0, "token_bucketing": False,
                  "drop_last": False, "gradient_every": 0, "gradient_top_k": 3,
                  "beta1": 0.9, "beta2": -1., "eps": 0., "momentum": 0.95, "nesterov": True,
@@ -44,8 +45,15 @@ OPTIONAL_DEFAULTS = {
 
 def snapshot_defaults(cfg):
     """Fill only the known additive fields in memory, preserving explicit old values."""
-    return {name: {**deepcopy(OPTIONAL_DEFAULTS[name]), **value} if name in OPTIONAL_DEFAULTS else value
-            for name, value in cfg.items()}
+    from .config import fields_for
+
+    fields = fields_for(registry.REGISTRY.resolve(cfg))
+    result = dict(cfg)
+    for name, defaults in OPTIONAL_DEFAULTS.items():
+        if name in cfg:
+            additions = {key: deepcopy(v) for key, v in defaults.items() if f"{name}.{key}" in fields}
+            result[name] = {**additions, **cfg[name]}
+    return result
 
 
 def settings_digest(cfg):
@@ -62,10 +70,13 @@ def settings_digest(cfg):
     settings["data"] = {**cfg["data"], "max_tokens": token_limit_key(cfg["data"]["max_tokens"])}
     for key in ("validation_every", "validation_limit"):
         settings["data"].pop(key, None)
-    settings["runtime"] = {k: v for k, v in cfg["runtime"].items() if k not in ("cache_dir", "ram_cache_mib", "prefetch_batches")}
+    settings["runtime"] = {k: v for k, v in cfg["runtime"].items() if k not in (
+        "cache_dir", "ram_cache_mib", "prefetch_batches", "activation_cache_mib",
+    )}
     # v0.3.0 and earlier did not serialize the deterministic default.
-    if settings["runtime"].get("compute_mode") == "deterministic":
-        settings["runtime"].pop("compute_mode")
+    if settings["runtime"].get("compute_mode", "deterministic") == "deterministic":
+        settings["runtime"].pop("compute_mode", None)
+        settings["runtime"].pop("kernel_mode", None)
     settings["training"] = {k: v for k, v in cfg["training"].items()
                             if k not in ("save_every", "save_every_epochs", "gradient_every", "gradient_top_k")}
     # New opt-in fields do not invalidate checkpoints from older builds when at their defaults.
@@ -162,7 +173,7 @@ def inspect_components(identity):
             "contract": identity.get("contract"), "engine_version": identity.get("version")}
 
 
-def verify_identity(stored, expected, *, preflight=False):
+def verify_identity(stored, expected, *, preflight=False, cfg=None):
     """Compare all contract and input fields. The dry check lacks only asset and data digests."""
     _check_identity(stored)
     if _legacy(stored):
@@ -177,6 +188,16 @@ def verify_identity(stored, expected, *, preflight=False):
         ignore.update(("data", "components"))
     diff = sorted(k for k in keys - ignore
                   if k not in stored or k not in expected or stored[k] != expected[k])
+    if preflight and cfg and diff == ["settings"] and cfg["runtime"].get("compute_mode") in ("fast_int8", "fast_bf16"):
+        # Older checkpoints bind the full configuration by digest without
+        # storing the policy separately. Suggest a field only on an exact match.
+        from .config import fields_for
+
+        field = fields_for(registry.REGISTRY.resolve(cfg)).get("runtime.kernel_mode")
+        for policy in field.choices if field else ():
+            runtime = {**cfg["runtime"], "kernel_mode": policy}
+            if settings_digest({**cfg, "runtime": runtime}) == stored["settings"]:
+                raise UserError(f"完整恢复的融合算子策略不匹配，请将 runtime.kernel_mode 设为 {policy}")
     if diff:
         raise UserError("完整恢复的组件、环境、设置或输入不匹配 " + ", ".join(diff))
 

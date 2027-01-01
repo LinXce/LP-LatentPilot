@@ -25,13 +25,26 @@ class Images:
         args = {k: v for k, v in part["config"].items() if not k.startswith("_")}
         with torch.device("meta"):
             vae = AutoencoderKLFlux2(**args)
-        self.vae = assign(vae, part, "vae", device=device, dtype=torch.float32)
+        # Keep the unused half file-backed. A cache worker only encodes,
+        # while a preview in the training process only decodes.
+        self.vae = assign(vae, part, "vae")
+        self.vae.bn.to(device=device, dtype=torch.float32)
+        self._active = set()
         if self.tiling:
             self.vae.enable_tiling()
             self.vae.tile_sample_min_size = min(self.vae.tile_sample_min_size, 512)
             self.vae.tile_latent_min_size = self.vae.tile_sample_min_size // 8
         self.mean = self.vae.bn.running_mean.view(1, -1, 1, 1)
         self.std = (self.vae.bn.running_var + args.get("batch_norm_eps", 1e-4)).sqrt().view(1, -1, 1, 1)
+
+    def _activate(self, name, projection):
+        if name in self._active:
+            return
+        getattr(self.vae, name).to(device=self.device, dtype=torch.float32)
+        conv = getattr(self.vae, projection)
+        if conv is not None:
+            conv.to(device=self.device, dtype=torch.float32)
+        self._active.add(name)
 
     def __call__(self, sample):
         return self.batch([sample])[0]
@@ -42,6 +55,7 @@ class Images:
 
     @torch.inference_mode()
     def batch(self, samples):
+        self._activate("encoder", "quant_conv")
         pixels = {}
         for sample in samples:
             if id(sample) not in pixels:
@@ -56,6 +70,7 @@ class Images:
 
     @torch.inference_mode()
     def decode(self, latent):
+        self._activate("decoder", "post_quant_conv")
         z = latent.to(device=self.device, dtype=torch.float32) * self.std + self.mean
         pixels = self.vae.decode(F.pixel_shuffle(z, 2), return_dict=False)[0]
         if not torch.isfinite(pixels).all():

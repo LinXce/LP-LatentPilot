@@ -59,7 +59,11 @@ def _measure(run, reader, session, targets, samples, device, seed):
             noise = torch.randn(z.shape, generator=rng).to(device)
             # Fixed, stratified noise levels. Do not advance the training RNG.
             sigma = (i + 0.5) / len(samples)
-            model(z.lerp(noise, sigma), torch.tensor([sigma * 1000], device=device), text)
+            noisy = z.lerp(noise, sigma)
+            if forward := getattr(session, "calibration_forward", None):
+                forward(noisy, sigma, text)
+            else:
+                model(noisy, torch.tensor([sigma * 1000], device=device), text)
             run.emit("calibrating", completed=i+1, total=len(samples))
     finally:
         for h in handles:

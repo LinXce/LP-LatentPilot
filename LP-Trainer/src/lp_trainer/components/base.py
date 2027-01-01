@@ -106,12 +106,25 @@ class BaseModel(ABC):
     stride: int
     revision: ClassVar[int] = 1
     support: ClassVar[tuple[Support, ...]] = ()
+    shared_modulation: ClassVar[bool] = False
+    # Opt into exact cache shapes even for a batch of one. Implementations
+    # receive extra prompt rows via measure_tokens(..., conditions=...).
+    requires_token_lengths: ClassVar[bool] = False
+
+    def projection_schema(self) -> dict | None:
+        """Optional static layout used by the canvas to preview this model."""
+        return None
+
+    def export_prefix(self, path: str) -> str:
+        """Map an internal projection to its external LoRA or LoKr key."""
+        return path
 
     def describe(self) -> dict:
         return {"id": self.id, "label": self.label, "architecture": self.architecture,
                 "variant": self.variant, "stride": self.stride, "revision": self.revision,
                 "adapters": [item.adapter for item in self.support],
-                "default_adapter": self.support[0].adapter}
+                "default_adapter": self.support[0].adapter,
+                **({"projections": layout} if (layout := self.projection_schema()) else {})}
 
     def infer_variant(self, model: dict, base: Path) -> str | None:
         """Optional legacy inference from explicit local paths, without opening files."""
@@ -145,8 +158,8 @@ class BaseModel(ABC):
         """Optional torch-free resource estimates, refined after text encoding."""
         return {"trainable": trainable}
 
-    def measure_tokens(self, cfg, parts, samples, *, bind=False, check=None):
-        """Optional torch-free caption counts. Dynamic runs require exact lengths."""
+    def measure_tokens(self, cfg, parts, samples, *, bind=False, check=None, conditions=None):
+        """Optional torch-free counts. Never include previews in training statistics."""
         if bind:
             from ..files import UserError
             raise UserError("当前底模不支持基于 Token 的训练批次")

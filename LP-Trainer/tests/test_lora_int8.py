@@ -1,0 +1,184 @@
+"""Compare the fused INT8 base + LoRA output against the usual BF16 addmm."""
+
+import os
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import torch
+from torch.utils.checkpoint import checkpoint
+
+from lp_trainer.methods import lora_int8
+from lp_trainer.methods.lora import LoRABinding, LoRALinear
+from lp_trainer.models import cuda_ops, int8_kernels
+from lp_trainer.models.quant import FrozenProjection
+from lp_trainer.runtime import training_math
+
+
+class LoRASelectionTests(unittest.TestCase):
+    def test_report_counts_shared_plans_once_and_limits_fallback_examples(self):
+        events = []
+
+        def emit(name, **data):
+            events.append((name, data))
+
+        plan = lora_int8._Plan(123, emit)
+        shared = SimpleNamespace(int8_up=(16, plan))
+        binding = SimpleNamespace(run=SimpleNamespace(emit=emit),
+                                  targets={"q": shared, "k": shared, "v": SimpleNamespace(int8_up=None)})
+        with patch.object(lora_int8, "_matches_addmm", side_effect=[False, False, True]) as probe:
+            for rows in (100, 100, 101, 113, 113):
+                self.assertEqual(plan.accepts(None, torch.empty((rows, 64)), 16, 2.), rows == 113)
+            self.assertEqual(probe.call_count, 3)
+        LoRABinding.report_execution(binding)
+        self.assertEqual([key for key, _ in events], ["lora_up_fallback", "lora_up_summary"])
+        self.assertEqual(events[-1][1], dict(decisions=3, fused_calls=2, fallback_calls=3))
+
+    def test_rank_filter_compile_failure_and_cpu(self):
+        base = FrozenProjection(torch.ones(2048, 128, dtype=torch.int8), scale=torch.ones(1))
+        base.kernels = {"quantize": object()}
+        layers = [LoRALinear(base, r, r, "cpu", 0.) for r in (4, 16, 32, 16, 48)]
+        events = []
+
+        def emit(name, **kwargs):
+            events.append((name, kwargs))
+
+        device = torch.device("cuda")
+        with patch.object(lora_int8, "_compile", side_effect=[AttributeError("no JIT"), 99]) as compiler:
+            lora_int8.enable(layers, torch.device("cpu"), emit)
+            compiler.assert_not_called()
+            lora_int8.enable(layers, device, emit)
+            self.assertEqual(compiler.call_count, 2)
+        self.assertEqual(events[0][0], "warning")
+        self.assertEqual(events[1], ("lora_up", {"projections": 1, "ranks": [32]}))
+        self.assertEqual([p.int8_up and p.int8_up[0] for p in layers], [None, None, 32, None, None])
+        self.assertEqual(layers[2].int8_up[1].kernel, 99)
+
+
+@unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available(), "opt-in CUDA checks")
+class LoRAEpilogueTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if torch.version.hip or torch.cuda.get_device_capability()[0] < 8:
+            raise unittest.SkipTest("native CUDA SM80+ required")
+        cls.device = torch.device("cuda", torch.cuda.current_device())
+        cls.kernels = cuda_ops.build_kernels(cls.device, True, lambda *a, **k: None)
+        if not cls.kernels:
+            raise unittest.SkipTest("NVRTC unavailable")
+
+    def setUp(self):
+        torch.manual_seed(6703)
+        self.enterContext(training_math(True))
+
+    def layer(self, rank, width, rotation, channels, dropout=0.):
+        q = torch.randint(-125, 125, (width, 3072), device=self.device, dtype=torch.int8)
+        scales = torch.rand(width if channels else 1, device=self.device) * 0.0007
+        base = FrozenProjection(q, scale=scales, rotation=rotation)
+        base.kernels = self.kernels
+        layer = LoRALinear(base, rank, rank * 1.25, self.device, dropout)
+        layer.fused_add = True
+        layer.up.data.normal_(std=.17)
+        int8_kernels.enable(layer, self.device, lambda *a, **k: None)
+        lora_int8.enable([layer], self.device, lambda *a, **k: None)
+        self.assertIsNotNone(layer.int8_up)
+        return layer
+
+    def compare(self, layer, rows, recompute=False, input_grad=True):
+        x = torch.randn((1, rows, 3072), dtype=torch.bfloat16, device=self.device,
+                        requires_grad=input_grad)
+        dy = torch.randn((1, layer.base.out_features, rows), dtype=x.dtype, device=self.device).transpose(1, 2)
+
+        def run():
+            torch.manual_seed(97531)
+            y = checkpoint(layer, x, use_reentrant=False) if recompute else layer(x)
+            params = (layer.down, layer.up) + ((x,) if input_grad else ())
+            return (y.detach(), *torch.autograd.grad(y, params, dy))
+
+        original = x.detach().clone()
+        frozen = layer.base.weight.clone()
+        with patch.object(layer, "int8_up", None):
+            expected = run()
+        with patch.object(lora_int8.Up, "apply", wraps=lora_int8.Up.apply) as call:
+            results = run()
+            self.assertGreaterEqual(call.call_count, 1)
+        for actual, ref in zip(results, expected, strict=True):
+            self.assertEqual(actual.dtype, ref.dtype)
+            self.assertEqual(actual.shape, ref.shape)
+            diff = (actual.float() - ref.float()).norm() / ref.float().norm()
+            self.assertLess(diff.item(), .004)
+        self.assertTrue(torch.equal(x, original))
+        self.assertTrue(torch.equal(layer.base.weight, frozen))
+        self.assertIsNone(layer.base.weight.grad)
+
+    def test_uneven_rows_scalar_and_channel_scales_grouped_ranks(self):
+        for rank, width, rows, rotation, channels in (
+            (16, 2048, 1, 0, True), (32, 3072, 17, 256, False),
+            (64, 6144, 65, 256, True), (32, 16384, 127, 0, False)
+        ):
+            with self.subTest(rank=rank, width=width, rows=rows):
+                self.compare(self.layer(rank, width, rotation, channels), rows)
+
+    def test_checkpoint_replay_dropout_and_frozen_prefix(self):
+        layer = self.layer(32, 3072, 256, True, .15)
+        self.compare(layer, 129, recompute=True)
+        self.compare(layer, 35, recompute=True, input_grad=False)
+
+    def test_probe_cached_between_layers_and_native_fallback_moves_no_rng(self):
+        layers = [self.layer(32, 3072, 256, True) for _ in range(2)]
+        events = []
+        lora_int8.enable(layers, self.device, lambda name, **kw: events.append((name, kw)))
+        self.assertIs(layers[0].int8_up[1], layers[1].int8_up[1])
+        x = torch.randn((2, 35, 3072), device=self.device, dtype=torch.bfloat16, requires_grad=True)
+        dy = torch.randn_like(x)
+        before = torch.cuda.get_rng_state(self.device)
+        with patch.object(lora_int8, "_matches_addmm", return_value=False) as probe:
+            for layer in layers:
+                def run(current=layer):
+                    y = current(x)
+                    return (y, *torch.autograd.grad(y, (x, current.up, current.down), dy))
+                result = run()
+                with patch.object(layer, "int8_up", None):
+                    expected = run()
+                for got, ref in zip(result, expected, strict=True):
+                    torch.testing.assert_close(got, ref, atol=0, rtol=0)
+            self.assertEqual(probe.call_count, 1)
+        self.assertTrue(torch.equal(before, torch.cuda.get_rng_state(self.device)))
+        self.assertEqual([e[0] for e in events], ["lora_up", "lora_up_fallback"])
+        self.assertEqual(events[-1][1]["rows"], 70)
+
+    def test_shared_input_gradient_order_and_one_quantization(self):
+        layers = torch.nn.ModuleList([self.layer(32, 3072, 256, True) for _ in range(3)])
+        for layer in layers:
+            layer.base.kernels = layers[0].base.kernels
+        x = torch.randn((1, 127, 3072), dtype=torch.bfloat16, device=self.device, requires_grad=True)
+        dy = tuple(torch.randn_like(x) for _ in layers)
+
+        def run():
+            with cuda_ops.share_input(x):
+                out = tuple(layer(x) for layer in layers)
+            return torch.autograd.grad(out, x, dy)[0]
+
+        with patch.object(cuda_ops, "_encode", wraps=cuda_ops._encode) as encode:
+            actual = run()
+            self.assertEqual(sum(not c.args[2] for c in encode.call_args_list), 1)
+        for layer in layers:
+            layer.int8_up = None
+        expected = run()
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+    def test_forward_hook_on_frozen_projection_is_observed(self):
+        layer = self.layer(16, 2048, 0, False)
+        x = torch.randn((1, 35, 3072), dtype=torch.bfloat16, device=self.device)
+        calls = []
+        layer.base.register_forward_hook(lambda *args: calls.append(True))
+        with patch.object(lora_int8.Up, "apply", side_effect=AssertionError):
+            layer(x)
+        self.assertEqual(calls, [True])
+
+    def test_inference_does_not_use_fused_training_path(self):
+        layer = self.layer(16, 2048, 0, False)
+        x = torch.randn((2, 17, 3072), dtype=torch.bfloat16, device=self.device)
+        with patch.object(lora_int8.Up, "apply", side_effect=AssertionError):
+            with torch.no_grad():
+                expected = layer(x)
+            self.assertTrue(torch.equal(layer.eval()(x), expected))

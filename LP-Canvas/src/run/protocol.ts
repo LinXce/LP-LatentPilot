@@ -154,6 +154,14 @@ export function duration(n?: number) {
     s = seconds % 60
   return (h ? h + '时 ' : '') + (h || m ? m + '分 ' : '') + s + '秒'
 }
+export function updateRate(stats: Record<string, number>) {
+  const updates = stats.updated,
+    elapsed = stats.update_seconds
+  if (!Number.isSafeInteger(updates) || updates <= 0 || !Number.isFinite(elapsed) || elapsed <= 0) return
+  const rate = updates / elapsed
+  if (!Number.isFinite(rate)) return
+  return (rate < 0.01 ? '<0.01' : rate.toFixed(2)) + ' it/s'
+}
 export function speed(n?: number) {
   if (!n || n <= 0 || !Number.isFinite(n)) return '—'
   return n >= 1 ? n.toFixed(2) + ' it/s' : (1 / n).toFixed(2) + ' s/it'

@@ -5,6 +5,9 @@ import { resolve } from 'node:path'
 // Synthetic CPU fixtures only. Real model tests require their own explicit manifest.
 const checks = [
   'check-editor',
+  'check-menu',
+  'check-catalog',
+  'check-models',
   'check-manual',
   'check-wires',
   'check-checks',
@@ -19,6 +22,7 @@ const checks = [
   'check-branches',
   'check-workspace',
   'check-modules',
+  'check-library',
   'check-lora',
   'check-groups',
   'check-budget',
@@ -34,12 +38,13 @@ const pick = process.argv.slice(2)
 if (pick.some((name) => !checks.includes(name))) throw Error('Unknown check')
 const suite = pick.length ? pick : checks
 await mkdir('local', { recursive: true })
-if (suite.some((name) => name !== 'check-file') && !process.env.LP_PYTHON)
+if (suite.some((name) => !['check-file', 'check-catalog'].includes(name)) && !process.env.LP_PYTHON)
   throw Error('Set LP_PYTHON to a service interpreter')
 if (
   !pick.length ||
   suite.includes('check-logpages') ||
   suite.includes('check-modules') ||
+  suite.includes('check-library') ||
   suite.includes('check-budget') ||
   suite.includes('check-experiments') ||
   suite.includes('check-groups') ||

@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { withPage } from './with-engine.mjs'
+
+await withPage(async (page, server) => {
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const tab = (name) => page.getByRole('tab', { name, exact: true })
+  const files = page.locator('.flowname')
+  const settings = button('设置')
+  const grid = page.getByRole('checkbox', { name: '显示网格' })
+  const minimap = page.getByRole('checkbox', { name: '显示工作流缩略图' })
+  const name = page.getByLabel('工作流名称', { exact: true })
+  const focused = async (el) => assert.ok(await el.evaluate((node) => node === document.activeElement))
+  const selected = async (label) => assert.equal(await tab(label).getAttribute('aria-selected'), 'true')
+  const press = (key) => page.keyboard.press(key)
+  const checkBounds = async (selector) => {
+    const missed = await page.locator(selector).evaluateAll((elements) =>
+      elements
+        .filter((el) => {
+          const box = el.getBoundingClientRect()
+          return (
+            box.left < 0 ||
+            box.right > innerWidth ||
+            box.top < 0 ||
+            box.bottom > innerHeight ||
+            el.scrollWidth > el.clientWidth + 1
+          )
+        })
+        .map((el) => el.className),
+    )
+    assert.deepEqual(missed, [], 'Layout outside the viewport at width ' + page.viewportSize().width)
+  }
+  const baseline = await page.locator('.block').count()
+  let lookups = 0
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/v1/resources') lookups++
+  })
+  assert.equal(await page.locator('.topbar .connection, .topbar .themes, .topbar .save').count(), 0)
+  assert.equal(await page.locator('.bar .connection i.lit').count(), 1)
+  await page.screenshot({ path: 'local/menu-header.png' })
+  await settings.click()
+  await selected('外观')
+  assert.ok(await grid.isChecked())
+  assert.ok(await minimap.isChecked())
+  await button('跟随系统').click()
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.locator('html[data-theme="dark"]').waitFor()
+  await page.screenshot({ path: 'local/menu-appearance.png' })
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.locator('html[data-theme="light"]').waitFor()
+  await grid.uncheck()
+  await minimap.uncheck()
+  await tab('外观').focus()
+  await press('ArrowLeft')
+  await selected('快捷键')
+  await focused(tab('快捷键'))
+  await press('Delete')
+  await press('Escape')
+  await focused(settings)
+  assert.equal(lookups, 0, 'Display preferences should not query resources')
+  assert.equal(await page.locator('.block').count(), baseline)
+  await page.reload()
+  await page.locator('.bar .connection i.lit').waitFor()
+  assert.equal(await page.locator('.hud.mini').count(), 0)
+  assert.equal(await page.locator('.stage').evaluate((el) => getComputedStyle(el).backgroundImage), 'none')
+  const zoom = page.locator('[title="恢复 100%"]')
+  const initial = await zoom.innerText()
+  await button('放大').click()
+  assert.notEqual(await zoom.innerText(), initial)
+  await page.locator('.stage').click({ button: 'right', position: { x: 12, y: 12 } })
+  await page.getByPlaceholder('搜索兼容节点').waitFor()
+  await files.click()
+  assert.equal(await page.locator('.port-menu').count(), 0)
+  await press('Control+,')
+  assert.equal(await page.locator('.file-menu').count(), 0)
+  assert.equal(await button('跟随系统').getAttribute('aria-pressed'), 'true')
+  await grid.check()
+  await minimap.check()
+  await page.locator('.hud.mini').waitFor()
+  assert.match(
+    await page.locator('.stage').evaluate((el) => getComputedStyle(el).backgroundImage),
+    /gradient/,
+  )
+  await tab('资源与服务').click()
+  await button('导出诊断').waitFor()
+  await button('关闭').click()
+  await page.locator('.bar .connection').click()
+  await selected('资源与服务')
+  await button('退出服务').click()
+  await focused(button('取消'))
+  await button('取消').click()
+  await focused(page.locator('.connection'))
+
+  // A long queue stays within the dialog. Dismissing it does not send a shutdown.
+  const preview = /\/api\/v1\/runs\?active=true&limit=100$/
+  const jobs = Array.from({ length: 34 }, (_, i) => ({
+    id: 'test-' + i,
+    name: 'x'.repeat(135),
+    status: 'queued',
+  }))
+  await page.route(preview, (route) => route.fulfill({ json: { total: jobs.length, runs: jobs } }))
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.locator('.connection').click()
+  await button('退出服务').click()
+  await button('正常停止并退出服务').waitFor()
+  assert.equal(await page.locator('.service-jobs li').count(), jobs.length)
+  await checkBounds('.settings-dialog,.settings-panel,.service-jobs')
+  await focused(button('取消'))
+  await press('Escape')
+  await page.unroute(preview)
+  await page.setViewportSize({ width: 1440, height: 900 })
+
+  await files.click()
+  await page.screenshot({ path: 'local/menu-templates.png' })
+  await press('Escape')
+  await files.focus()
+  await press('Enter')
+  await press('ArrowDown')
+  await focused(name)
+  const original = await files.innerText()
+  await name.fill('撤销改名')
+  await press('Escape')
+  await focused(files)
+  assert.equal(await files.innerText(), original)
+  await files.click()
+  await name.fill('自定义项目')
+  const download = page.waitForEvent('download')
+  await press('Control+s')
+  const file = await download
+  assert.equal(file.suggestedFilename(), '自定义项目.lpflow.json')
+  const exported = JSON.parse(await readFile(await file.path(), 'utf8'))
+  assert.equal(exported.name, '自定义项目')
+  for (const key of ['theme', 'grid', 'minimap']) assert.ok(!(key in exported))
+  await files.click()
+  await name.fill('长工作流名'.repeat(7))
+  await name.press('Enter')
+  assert.equal(await page.locator('.file-menu').count(), 0)
+  await files.getByText('长工作流名'.repeat(7)).waitFor()
+  await files.click()
+  const filter = page.getByLabel('筛选模板', { exact: true })
+  await filter.fill('不存在的模板')
+  await filter.press('Enter')
+  assert.equal(await page.locator('.workflow-list button').count(), 0)
+  for (const text of ['ＫＲＥＡ２', 'krea-2', 'krea2', 'Krea 2']) {
+    await filter.fill(text)
+    assert.match(await page.locator('.workflow-list').innerText(), /Krea 2/)
+  }
+  await filter.fill('anima')
+  assert.match(await page.locator('.workflow-list').innerText(), /Anima/)
+  await filter.fill('lokr 对照')
+  await filter.press('Enter')
+  await page.locator('.choose-target').waitFor()
+  assert.equal(await page.locator('.file-menu').count(), 0)
+  await files.click()
+  await tab('最近工作流').click()
+  await page.getByLabel('筛选最近工作流').fill('长工作流名')
+  await page.locator('.workflow-list time').waitFor()
+  await press('Escape')
+
+  for (const [width, height] of [
+    [320, 568],
+    [360, 720],
+    [601, 410],
+    [900, 580],
+    [960, 600],
+    [1366, 768],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await files.click()
+    await checkBounds('.file-menu,.topbar,.bar,.menu-tabs')
+    if (width === 360) await page.screenshot({ path: 'local/menu-mobile.png' })
+    await press('Escape')
+    await settings.click()
+    await checkBounds('.settings-dialog,.settings-panel,.settings-dialog .menu-tabs')
+    await tab('资源与服务').click()
+    await checkBounds('.settings-dialog,.settings-panel')
+    await press('Escape')
+  }
+
+  const other = await page.context().newPage()
+  await other.goto(server.url)
+  await other.locator('.connection i.lit').waitFor()
+  await settings.click()
+  await button('深色主题').click()
+  await other.locator('html[data-theme="dark"]').waitFor()
+  await minimap.uncheck()
+  await other.locator('.hud.mini').waitFor({ state: 'detached' })
+  await other.addInitScript(() =>
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw Error('Storage denied for test')
+      },
+      configurable: true,
+    }),
+  )
+  await other.reload()
+  await other.locator('.settings-trigger').click()
+  await other.getByRole('button', { name: '深色主题' }).click()
+  await other.locator('html[data-theme="dark"]').waitFor()
+  await other.getByText(/偏好仅在当前页面生效/).waitFor()
+  await other.close()
+  console.log(
+    'PASS settings, keyboard, theme and grid persistence, multi-window, template search, mobile layout',
+  )
+})

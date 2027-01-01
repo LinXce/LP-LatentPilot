@@ -8,7 +8,7 @@ const primary = 'lp.canvas.workflow.v1',
   secondary = primary + '.recovery.'
 let key = primary,
   last: string | null = null
-type Recent = { key: string; name: string }
+type Recent = { key: string; name: string; updated: number }
 export const recent = shallowRef<Recent[]>([])
 export function refreshRecent() {
   try {
@@ -17,13 +17,16 @@ export function refreshRecent() {
       .map((k) => {
         try {
           const w = readWorkflow(localStorage.getItem(k)!)
-          return { key: k, name: w.name }
+          const prefix = k.startsWith(archive) ? archive : secondary
+          const stamp = Number(k.slice(prefix.length).split('.')[0])
+          const updated = Number.isFinite(new Date(stamp).getTime()) ? stamp : 0
+          return { key: k, name: w.name, updated }
         } catch {
           return null
         }
       })
       .filter((x): x is Recent => !!x)
-      .sort((a, b) => b.key.localeCompare(a.key))
+      .sort((a, b) => b.updated - a.updated || b.key.localeCompare(a.key))
   } catch {
     recent.value = []
   }

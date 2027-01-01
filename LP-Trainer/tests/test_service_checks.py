@@ -95,7 +95,16 @@ class ServiceChecks(unittest.TestCase):
                     report, _ = inspect_branch(self.roots, compiled)
                     self.assertEqual(report["state"], case["state"])
                     self.assertEqual(report["plan"]["total_steps"], 4)
+                    if case["id"] in ("missing_anima", "missing_krea2"):
+                        model = case["id"].removeprefix("missing_")
+                        method, projection = ("lora", "cross_k") if model == "anima" else ("lokr", "attn_gate")
+                        self.assertEqual(compiled.cfg["components"], {"base_model": model, "adapter": method})
+                        self.assertEqual(compiled.cfg[method]["projections"], [projection])
+                        self.assertEqual(compiled.cfg[method]["blocks"], [0, 27])
+                        self.assertEqual(compiled.cfg["training"]["timestep"], "logit_normal")
+                        self.assertNotIn("skip_layer", compiled.cfg["sample"])
                     if case["id"] == "fine_control":
+                        self.assertEqual(compiled.sources["runtime.kernel_mode"], "kernels")
                         self.assertEqual(report["plan"]["validation_files"], 1)
                         self.assertEqual(report["estimates"]["trainable"], 1856)
                         groups = report["estimates"]["groups"]
@@ -141,7 +150,7 @@ class ServiceChecks(unittest.TestCase):
                     loss="huber", huber_delta=0.3, weighting="none", timestep="uniform",
                     ema_window=0.1, schedule="cosine", warmup_steps=1, batch_size=1, gradient_every=2,
                 )
-                raw["runtime"].update(cache_dir="cache/enc", ram_cache_mib=120)
+                raw["runtime"].update(cache_dir="cache/enc", ram_cache_mib=120, kernel_mode="auto")
                 raw["sample"] = dict(prompts=["sky"], negative_prompt="text", at_end=True)
                 w = import_native(self.roots, tomli_w.dumps(raw), self.base)
                 before = self.compile(w)
@@ -158,6 +167,27 @@ class ServiceChecks(unittest.TestCase):
                 model = compile_branch(self.roots, w, "model", "model")
                 self.assertEqual(model.sources["model.transformer"], "dit")
                 self.assertEqual(model.cfg["model"], after.cfg["model"])
+
+    def test_policy_has_one_owner_and_accepts_a_legacy_inline_precision(self):
+        precision = self.expand(self.flow, "runtime", "precision")
+        precision["runtime.kernel_mode"] = "experimental"
+        inline = self.compile()
+        self.assertEqual(inline.sources["runtime.kernel_mode"], "precision")
+        policy = self.expand(self.flow, "precision", "kernels")
+        split = self.compile()
+        self.assertEqual((split.cfg, split.native, split.key), (inline.cfg, inline.native, inline.key))
+        self.assertEqual(split.sources["runtime.kernel_mode"], "kernels")
+        for target in ("runtime", "precision"):
+            params = blocks(self.flow)[target]["params"]
+            params["runtime.kernel_mode"] = "legacy"
+            with self.assertRaisesRegex(Problem, "重复设置") as exc:
+                self.compile()
+            self.assertEqual(exc.exception.info["node"], target)
+            del params["runtime.kernel_mode"]
+        policy["runtime.kernel_mode"] = "invalid"
+        with self.assertRaises(Problem) as exc:
+            self.compile()
+        self.assertEqual(exc.exception.info["node"], "kernels")
 
     def test_statistics_and_plan_preview_are_read_only_and_match_submission(self):
         w = self.flow
@@ -333,7 +363,7 @@ class ServiceChecks(unittest.TestCase):
             compile_branch(self.roots, w, "see", "preview")
         self.assertEqual(error.exception.info["node"], "words1")
 
-    def test_eight_round_trips(self):
+    def test_catalog_round_trips_with_and_without_overrides(self):
         for model, method in REGISTRY.matrix:
             for configured in (False, True):
                 with self.subTest(pair=(model, method, configured)):

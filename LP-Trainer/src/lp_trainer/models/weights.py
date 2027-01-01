@@ -38,11 +38,24 @@ def tensors(part, kind):
                     yield name, value, rotation, extras
 
 
-def assign(model, part, kind, *, device="cpu", dtype=None, on_cpu=(), storage="native"):
+def assign(model, part, kind, *, device="cpu", dtype=None, on_cpu=(), storage="native",
+           items=None, quantize_if=None, fp32_if=None, accelerate_compression=False):
+    """Accept an architecture-specific, bounded tensor iterator without an extra state copy."""
     expected = {key: v.shape for key, v in model.state_dict().items()}
     state, replacements = {}, {}
     model.requires_grad_(False)
-    for key, value, rotation, extras in tensors(part, kind):
+    iterator = items if items is not None else tensors(part, kind)
+    cuda_compress = accelerate_compression and torch.device(device).type == "cuda"
+    for key, value, rotation, extras in iterator:
+        if isinstance(value, FrozenProjection):
+            dims = (value.out_features, value.in_features)
+            if (key not in expected or key in state or key in replacements or expected[key] != dims
+                    or extras or rotation or not key.endswith(".weight")
+                    or not isinstance(leaf := model.get_submodule(key.removesuffix(".weight")), nn.Linear)
+                    or leaf.bias is not None or value.embedding):
+                raise UserError(f"{kind} 中的压缩投影未匹配 {key} {dims}")
+            replacements[key] = value.requires_grad_(False)
+            continue
         shape = value.shape
         if "relative" in extras:
             shape = (shape[0], shape[1] * 2)
@@ -50,11 +63,12 @@ def assign(model, part, kind, *, device="cpu", dtype=None, on_cpu=(), storage="n
             raise UserError(f"{kind} 中的张量未匹配 {key} {tuple(shape)}")
         paged = key.startswith(on_cpu)
         where = "cpu" if paged else device
-        target = torch.float32 if key == "rope.bands" else dtype or value.dtype
+        keep_float = fp32_if(key) if fp32_if is not None else key == "rope.bands"
+        target = torch.float32 if keep_float else dtype or value.dtype
         if not extras and not value.is_floating_point():
             target = value.dtype
-        quantize = (kind == "transformer" and storage != "native"
-                    and key.startswith("layers.") and ".proj." in key)
+        quantize = storage != "native" and (quantize_if(key) if quantize_if is not None else
+                                             kind == "transformer" and key.startswith("layers.") and ".proj." in key)
         if extras or paged or quantize:
             leaf = model.get_submodule(key.removesuffix(".weight"))
             embed = isinstance(leaf, nn.Embedding)
@@ -66,7 +80,15 @@ def assign(model, part, kind, *, device="cpu", dtype=None, on_cpu=(), storage="n
                 value = value.to(where)
                 extras = {k: v.to(where) for k, v in extras.items()}
             elif quantize:
-                value, extras["scale"] = compress(value.to(where), storage)
+                if paged and cuda_compress:
+                    try:
+                        value, extras["scale"] = compress(value, storage, scratch_device=device)
+                    except torch.cuda.OutOfMemoryError:
+                        # No mutation of the mapped weight has occurred. Fall back
+                        # after leaving the failed CUDA allocation's traceback.
+                        cuda_compress = False
+                if not (paged and cuda_compress):
+                    value, extras["scale"] = compress(value.to(where), storage)
             else:
                 value = value.to(device=where, dtype=target)
             replacements[key] = FrozenProjection(value, rotation=rotation, embedding=embed,

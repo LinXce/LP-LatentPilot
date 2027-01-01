@@ -19,11 +19,9 @@ export function shareable(key: string, f: Field) {
 }
 export function acceptsField(kind: string, key: string, owner: string, spec?: Spec) {
   if (spec?.fields) return spec.fields.includes(key)
-  if (spec?.module)
-    return (
-      spec.module.fields.includes(key) &&
-      (spec.module.host === owner || (spec.module.host === 'new_lora' && key.startsWith('lora.')))
-    )
+  // A module can refine an existing module. The engine checks the complete
+  // ownership chain when publishing its catalog.
+  if (spec?.module) return spec.module.fields.includes(key)
   if (kind === 'new_lora') return owner === 'adapter' && key.startsWith('lora.')
   return kind === 'value' || owner === kind
 }

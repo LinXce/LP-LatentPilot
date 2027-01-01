@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from lp_trainer.files import UserError, plain_path
 
-from . import assets, checks, history, runs
+from . import assets, checks, history, library, runs
 from .catalog import capabilities, catalog
 from .errors import Problem
 from .resources import Roots
@@ -155,6 +155,7 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
     def choose(body: dict):
         return roots.pick(body.get("role"))
 
+    library.register(app, scheduler.store, roots)
     checks.register(app, inspector)
     assets.register(app, scheduler.store)
     history.register(app, scheduler.store, roots)

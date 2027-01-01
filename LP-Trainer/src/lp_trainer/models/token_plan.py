@@ -70,9 +70,10 @@ def counter(part):
     return lambda text: len(tok.encode(render(text)).ids)
 
 
-def measure(part, cfg, samples, *, bind=False, check=None, stride=16):
+def measure(part, cfg, samples, *, bind=False, check=None, stride=16, encode=None, conditions=None):
     """Count each distinct prompt once. Bind lengths only for token-aware runs."""
-    encode = counter(part)
+    if encode is None:
+        encode = counter(part)
     limit = cfg["data"]["max_tokens"]
     lengths, observed = {}, []
 
@@ -102,6 +103,8 @@ def measure(part, cfg, samples, *, bind=False, check=None, stride=16):
             row.update(text_tokens=size, budget_text=longest, image_tokens=w // stride * (h // stride))
     if not observed:
         raise UserError("没有可统计的字幕")
+    for condition in (conditions or {}).values():
+        length(condition["prompt"], condition["image"])
     observed.sort()
     n = len(observed)
     histogram = {}

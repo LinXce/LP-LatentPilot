@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.4.0.dev6",
+  "engine_version": "0.4.0.dev10",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -18,7 +18,64 @@
           "lora",
           "lokr"
         ],
-        "default_adapter": "lora"
+        "default_adapter": "lora",
+        "projections": {
+          "depth": 42,
+          "targets": {
+            "all": [
+              "q",
+              "k",
+              "v",
+              "o",
+              "ffn_up_gate",
+              "ffn_down"
+            ],
+            "attention": [
+              "q",
+              "k",
+              "v",
+              "o"
+            ],
+            "ffn": [
+              "ffn_up_gate",
+              "ffn_down"
+            ],
+            "qv": [
+              "q",
+              "v"
+            ]
+          },
+          "sizes": {
+            "q": [
+              3072,
+              3072
+            ],
+            "k": [
+              3072,
+              3072
+            ],
+            "v": [
+              3072,
+              3072
+            ],
+            "o": [
+              3072,
+              3072
+            ],
+            "ffn_up_gate": [
+              3072,
+              16384
+            ],
+            "ffn_down": [
+              8192,
+              3072
+            ]
+          },
+          "modulation": [
+            3072,
+            18432
+          ]
+        }
       },
       {
         "id": "moss_image_sft",
@@ -31,7 +88,240 @@
           "lora",
           "lokr"
         ],
-        "default_adapter": "lora"
+        "default_adapter": "lora",
+        "projections": {
+          "depth": 42,
+          "targets": {
+            "all": [
+              "q",
+              "k",
+              "v",
+              "o",
+              "ffn_up_gate",
+              "ffn_down"
+            ],
+            "attention": [
+              "q",
+              "k",
+              "v",
+              "o"
+            ],
+            "ffn": [
+              "ffn_up_gate",
+              "ffn_down"
+            ],
+            "qv": [
+              "q",
+              "v"
+            ]
+          },
+          "sizes": {
+            "q": [
+              3072,
+              3072
+            ],
+            "k": [
+              3072,
+              3072
+            ],
+            "v": [
+              3072,
+              3072
+            ],
+            "o": [
+              3072,
+              3072
+            ],
+            "ffn_up_gate": [
+              3072,
+              16384
+            ],
+            "ffn_down": [
+              8192,
+              3072
+            ]
+          },
+          "modulation": [
+            3072,
+            18432
+          ]
+        }
+      },
+      {
+        "id": "anima",
+        "label": "Anima Base",
+        "architecture": "anima",
+        "variant": "base",
+        "stride": 16,
+        "revision": 1,
+        "adapters": [
+          "lora",
+          "lokr"
+        ],
+        "default_adapter": "lora",
+        "projections": {
+          "depth": 28,
+          "targets": {
+            "all": [
+              "q",
+              "k",
+              "v",
+              "o",
+              "cross_q",
+              "cross_k",
+              "cross_v",
+              "cross_o",
+              "ffn_up",
+              "ffn_down"
+            ],
+            "attention": [
+              "q",
+              "k",
+              "v",
+              "o",
+              "cross_q",
+              "cross_k",
+              "cross_v",
+              "cross_o"
+            ],
+            "self_attention": [
+              "q",
+              "k",
+              "v",
+              "o"
+            ],
+            "cross_attention": [
+              "cross_q",
+              "cross_k",
+              "cross_v",
+              "cross_o"
+            ],
+            "ffn": [
+              "ffn_up",
+              "ffn_down"
+            ]
+          },
+          "sizes": {
+            "q": [
+              2048,
+              2048
+            ],
+            "k": [
+              2048,
+              2048
+            ],
+            "v": [
+              2048,
+              2048
+            ],
+            "o": [
+              2048,
+              2048
+            ],
+            "cross_q": [
+              2048,
+              2048
+            ],
+            "cross_o": [
+              2048,
+              2048
+            ],
+            "cross_k": [
+              1024,
+              2048
+            ],
+            "cross_v": [
+              1024,
+              2048
+            ],
+            "ffn_up": [
+              2048,
+              8192
+            ],
+            "ffn_down": [
+              8192,
+              2048
+            ]
+          }
+        }
+      },
+      {
+        "id": "krea2",
+        "label": "Krea 2",
+        "architecture": "krea2",
+        "variant": "k2",
+        "stride": 16,
+        "revision": 1,
+        "adapters": [
+          "lora",
+          "lokr"
+        ],
+        "default_adapter": "lora",
+        "projections": {
+          "depth": 28,
+          "targets": {
+            "all": [
+              "q",
+              "k",
+              "v",
+              "o",
+              "attn_gate",
+              "ffn_gate",
+              "ffn_up",
+              "ffn_down"
+            ],
+            "attention": [
+              "q",
+              "k",
+              "v",
+              "o",
+              "attn_gate"
+            ],
+            "ffn": [
+              "ffn_gate",
+              "ffn_up",
+              "ffn_down"
+            ],
+            "qv": [
+              "q",
+              "v"
+            ]
+          },
+          "sizes": {
+            "q": [
+              6144,
+              6144
+            ],
+            "k": [
+              6144,
+              1536
+            ],
+            "v": [
+              6144,
+              1536
+            ],
+            "o": [
+              6144,
+              6144
+            ],
+            "attn_gate": [
+              6144,
+              6144
+            ],
+            "ffn_gate": [
+              6144,
+              16384
+            ],
+            "ffn_up": [
+              6144,
+              16384
+            ],
+            "ffn_down": [
+              16384,
+              6144
+            ]
+          }
+        }
       }
     ],
     "adapters": [
@@ -81,6 +371,7 @@
           "training.gradient_checkpointing",
           "runtime.offload_blocks",
           "runtime.activation_offload",
+          "runtime.activation_cache_mib",
           "runtime.auto_offload",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
@@ -178,6 +469,7 @@
           "training.gradient_checkpointing",
           "runtime.offload_blocks",
           "runtime.activation_offload",
+          "runtime.activation_cache_mib",
           "runtime.auto_offload",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
@@ -275,6 +567,7 @@
           "training.gradient_checkpointing",
           "runtime.offload_blocks",
           "runtime.activation_offload",
+          "runtime.activation_cache_mib",
           "runtime.auto_offload",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
@@ -372,6 +665,417 @@
           "training.gradient_checkpointing",
           "runtime.offload_blocks",
           "runtime.activation_offload",
+          "runtime.activation_cache_mib",
+          "runtime.auto_offload",
+          "runtime.vae_tiling",
+          "runtime.text_reserve_gib",
+          "runtime.train_reserve_gib",
+          "runtime.ram_cache_mib"
+        ],
+        "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "sample.decode_device": "cuda"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "CPU 训练需要使用 CPU 或自动解码"
+          },
+          {
+            "when": {
+              "runtime.activation_offload": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "activation_offload 需要开启梯度重算"
+          }
+        ]
+      },
+      {
+        "base_model": "anima",
+        "adapter": "lora",
+        "choices": {
+          "training.precision": [
+            "bf16",
+            "fp32"
+          ],
+          "runtime.device": [
+            "cuda",
+            "cpu"
+          ],
+          "training.optimizer": [
+            "adamw",
+            "lion",
+            "muon"
+          ],
+          "training.schedule": [
+            "constant",
+            "linear",
+            "cosine"
+          ],
+          "runtime.base_storage": [
+            "native",
+            "int8",
+            "fp8"
+          ]
+        },
+        "objective": "flow_matching",
+        "sampler": "euler",
+        "memory_fields": [
+          "training.gradient_checkpointing",
+          "runtime.offload_blocks",
+          "runtime.activation_offload",
+          "runtime.activation_cache_mib",
+          "runtime.auto_offload",
+          "runtime.vae_tiling",
+          "runtime.text_reserve_gib",
+          "runtime.train_reserve_gib",
+          "runtime.ram_cache_mib"
+        ],
+        "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "sample.decode_device": "cuda"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "CPU 训练需要使用 CPU 或自动解码"
+          },
+          {
+            "when": {
+              "runtime.activation_offload": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.base_storage": "int8"
+            },
+            "detail": "Anima 的 INT8 加速需要将底模存储设为 INT8"
+          }
+        ]
+      },
+      {
+        "base_model": "anima",
+        "adapter": "lokr",
+        "choices": {
+          "training.precision": [
+            "bf16",
+            "fp32"
+          ],
+          "runtime.device": [
+            "cuda",
+            "cpu"
+          ],
+          "training.optimizer": [
+            "adamw",
+            "lion",
+            "muon"
+          ],
+          "training.schedule": [
+            "constant",
+            "linear",
+            "cosine"
+          ],
+          "runtime.base_storage": [
+            "native",
+            "int8",
+            "fp8"
+          ]
+        },
+        "objective": "flow_matching",
+        "sampler": "euler",
+        "memory_fields": [
+          "training.gradient_checkpointing",
+          "runtime.offload_blocks",
+          "runtime.activation_offload",
+          "runtime.activation_cache_mib",
+          "runtime.auto_offload",
+          "runtime.vae_tiling",
+          "runtime.text_reserve_gib",
+          "runtime.train_reserve_gib",
+          "runtime.ram_cache_mib"
+        ],
+        "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "sample.decode_device": "cuda"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "CPU 训练需要使用 CPU 或自动解码"
+          },
+          {
+            "when": {
+              "runtime.activation_offload": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.base_storage": "int8"
+            },
+            "detail": "Anima 的 INT8 加速需要将底模存储设为 INT8"
+          }
+        ]
+      },
+      {
+        "base_model": "krea2",
+        "adapter": "lora",
+        "choices": {
+          "training.precision": [
+            "bf16",
+            "fp32"
+          ],
+          "runtime.device": [
+            "cuda",
+            "cpu"
+          ],
+          "training.optimizer": [
+            "adamw",
+            "lion",
+            "muon"
+          ],
+          "training.schedule": [
+            "constant",
+            "linear",
+            "cosine"
+          ],
+          "runtime.base_storage": [
+            "native",
+            "int8",
+            "fp8"
+          ]
+        },
+        "objective": "flow_matching",
+        "sampler": "euler",
+        "memory_fields": [
+          "training.gradient_checkpointing",
+          "runtime.offload_blocks",
+          "runtime.activation_offload",
+          "runtime.activation_cache_mib",
+          "runtime.auto_offload",
+          "runtime.vae_tiling",
+          "runtime.text_reserve_gib",
+          "runtime.train_reserve_gib",
+          "runtime.ram_cache_mib"
+        ],
+        "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "sample.decode_device": "cuda"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "CPU 训练需要使用 CPU 或自动解码"
+          },
+          {
+            "when": {
+              "runtime.activation_offload": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "activation_offload 需要开启梯度重算"
+          }
+        ]
+      },
+      {
+        "base_model": "krea2",
+        "adapter": "lokr",
+        "choices": {
+          "training.precision": [
+            "bf16",
+            "fp32"
+          ],
+          "runtime.device": [
+            "cuda",
+            "cpu"
+          ],
+          "training.optimizer": [
+            "adamw",
+            "lion",
+            "muon"
+          ],
+          "training.schedule": [
+            "constant",
+            "linear",
+            "cosine"
+          ],
+          "runtime.base_storage": [
+            "native",
+            "int8",
+            "fp8"
+          ]
+        },
+        "objective": "flow_matching",
+        "sampler": "euler",
+        "memory_fields": [
+          "training.gradient_checkpointing",
+          "runtime.offload_blocks",
+          "runtime.activation_offload",
+          "runtime.activation_cache_mib",
           "runtime.auto_offload",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
@@ -471,6 +1175,7 @@
       "training.gradient_checkpointing",
       "runtime.offload_blocks",
       "runtime.activation_offload",
+      "runtime.activation_cache_mib",
       "runtime.auto_offload",
       "runtime.vae_tiling",
       "runtime.text_reserve_gib",
@@ -1673,50 +2378,6 @@
       "multiple_of": null,
       "type": "list"
     },
-    "model.transformer": {
-      "default": "",
-      "detail": "优先使用的 DiT 目录或 safetensors 文件",
-      "choices": [],
-      "minimum": null,
-      "maximum": null,
-      "path": true,
-      "required": false,
-      "multiple_of": null,
-      "type": "str"
-    },
-    "model.text_encoder": {
-      "default": "",
-      "detail": "本地 Qwen3.5 目录或分件权重",
-      "choices": [],
-      "minimum": null,
-      "maximum": null,
-      "path": true,
-      "required": false,
-      "multiple_of": null,
-      "type": "str"
-    },
-    "model.tokenizer": {
-      "default": "",
-      "detail": "本地 tokenizer 及聊天模板目录",
-      "choices": [],
-      "minimum": null,
-      "maximum": null,
-      "path": true,
-      "required": false,
-      "multiple_of": null,
-      "type": "str"
-    },
-    "model.vae": {
-      "default": "",
-      "detail": "本地 Flux2 VAE 目录或分件权重",
-      "choices": [],
-      "minimum": null,
-      "maximum": null,
-      "path": true,
-      "required": false,
-      "multiple_of": null,
-      "type": "str"
-    },
     "training.timestep": {
       "default": "moss",
       "detail": "流匹配时间采样方式",
@@ -1749,28 +2410,6 @@
       "choices": [],
       "minimum": 0.01,
       "maximum": 10,
-      "path": false,
-      "required": false,
-      "multiple_of": null,
-      "type": "float"
-    },
-    "training.sigma_cutoff": {
-      "default": 0.95,
-      "detail": "MOSS 时间分布截断上界，1 不截断",
-      "choices": [],
-      "minimum": 0.01,
-      "maximum": 1,
-      "path": false,
-      "required": false,
-      "multiple_of": null,
-      "type": "float"
-    },
-    "training.uniform_mix": {
-      "default": 0.01,
-      "detail": "MOSS 采样时混入均匀分布的概率",
-      "choices": [],
-      "minimum": 0,
-      "maximum": 1,
       "path": false,
       "required": false,
       "multiple_of": null,
@@ -1865,6 +2504,21 @@
       "multiple_of": null,
       "type": "str"
     },
+    "runtime.kernel_mode": {
+      "default": "auto",
+      "detail": "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，可能影响训练轨迹。完整续训沿用原策略。",
+      "choices": [
+        "auto",
+        "legacy",
+        "experimental"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
     "runtime.offload_blocks": {
       "default": 0,
       "detail": "保留在 CPU、按需传入显卡的冻结 DiT 块数",
@@ -1890,6 +2544,17 @@
       "required": false,
       "multiple_of": null,
       "type": "str"
+    },
+    "runtime.activation_cache_mib": {
+      "default": -1,
+      "detail": "加速训练的额外激活缓存预算，单位 MiB。-1 按可用显存自动选择，0 关闭，正数限制计划用量。仅在开启梯度重算且未卸载激活时生效，不包含必需的块输入、优化器和临时工作区。",
+      "choices": [],
+      "minimum": -1,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
     },
     "runtime.activation_offload": {
       "default": false,
@@ -1968,17 +2633,6 @@
       "multiple_of": null,
       "type": "float"
     },
-    "sample.skip_layer": {
-      "default": 22,
-      "detail": "负向分支跳过的层号，-1 关闭",
-      "choices": [],
-      "minimum": -1,
-      "maximum": 41,
-      "path": false,
-      "required": false,
-      "multiple_of": null,
-      "type": "int"
-    },
     "sample.decode_device": {
       "default": "auto",
       "detail": "解码设备，auto 在显存不足时回退 CPU",
@@ -1994,12 +2648,91 @@
       "multiple_of": null,
       "type": "str"
     },
+    "model.transformer": {
+      "default": "",
+      "detail": "优先使用的 DiT 目录或 safetensors 文件",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": true,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "model.text_encoder": {
+      "default": "",
+      "detail": "本地 Qwen3.5 目录或分件权重",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": true,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "model.tokenizer": {
+      "default": "",
+      "detail": "本地 tokenizer 及聊天模板目录",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": true,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "model.vae": {
+      "default": "",
+      "detail": "本地 Flux2 VAE 目录或分件权重",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": true,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "training.sigma_cutoff": {
+      "default": 0.95,
+      "detail": "MOSS 时间分布截断上界，1 不截断",
+      "choices": [],
+      "minimum": 0.01,
+      "maximum": 1,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "training.uniform_mix": {
+      "default": 0.01,
+      "detail": "MOSS 采样时混入均匀分布的概率",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 1,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "sample.skip_layer": {
+      "default": 22,
+      "detail": "负向分支跳过的层号，-1 关闭",
+      "choices": [],
+      "minimum": -1,
+      "maximum": 41,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
     "components.base_model": {
       "default": "moss_image_base",
       "detail": "训练使用的底模组件",
       "choices": [
         "moss_image_base",
-        "moss_image_sft"
+        "moss_image_sft",
+        "anima",
+        "krea2"
       ],
       "minimum": null,
       "maximum": null,
@@ -2026,7 +2759,9 @@
       "default": "moss_image",
       "detail": "旧版架构选择，已由底模组件确定",
       "choices": [
-        "moss_image"
+        "moss_image",
+        "anima",
+        "krea2"
       ],
       "minimum": null,
       "maximum": null,

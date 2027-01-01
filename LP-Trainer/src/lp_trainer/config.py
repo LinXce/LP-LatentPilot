@@ -130,6 +130,17 @@ class SubsetError(UserError):
         self.field = "data." + field
 
 
+def validate_caption(subset, index=0):
+    if any("\0" in subset[key] for key in ("fixed_caption", "prefix", "suffix")):
+        raise UserError("字幕输入含非法字符")
+    if (subset["caption_format"] == "fixed") != bool(subset["fixed_caption"].strip()):
+        raise SubsetError(index, "fixed_caption", "fixed 模式须指定非空 fixed_caption，其他模式请移除此项")
+    if subset["caption_format"] == "layout_json":
+        if subset["prefix"] or subset["suffix"] or subset["flip"]:
+            field = next(k for k in ("prefix", "suffix", "flip") if subset[k])
+            raise SubsetError(index, field, "布局字幕含空间信息，不支持前后缀和水平翻转")
+
+
 def _validate_data(data, base, fields):
     if data["validation_split"] >= 1:
         raise UserError("data.validation_split 必须小于 1，需保留训练样本")
@@ -152,16 +163,8 @@ def _validate_data(data, base, fields):
         if not folder.is_dir() or str(folder) in dirs:
             raise UserError(f"数据集目录不存在或重复 {folder}")
         dirs.append(str(folder))
-        if any("\0" in subset[key] for key in ("fixed_caption", "prefix", "suffix")):
-            raise UserError("字幕输入含非法字符")
-        if (subset["caption_format"] == "fixed") != bool(subset["fixed_caption"].strip()):
-            raise SubsetError(index, "fixed_caption", "fixed 模式须指定非空 fixed_caption，其他模式请移除此项")
-        if subset["caption_format"] in ("tags", "layout_json"):
-            uses_tags = True
-        if subset["caption_format"] == "layout_json":
-            if subset["prefix"] or subset["suffix"] or subset["flip"]:
-                field = next(k for k in ("prefix", "suffix", "flip") if subset[k])
-                raise SubsetError(index, field, "布局字幕含空间信息，不支持前后缀和水平翻转")
+        validate_caption(subset, index)
+        uses_tags |= subset["caption_format"] in ("tags", "layout_json")
     held = [s.get("validation_only", data["validation_only"]) for s in (data["subsets"] or [data])]
     if all(held):
         raise UserError("data.validation_only 至少保留一个训练子集")

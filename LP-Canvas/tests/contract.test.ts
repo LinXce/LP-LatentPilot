@@ -30,6 +30,7 @@ test('engine v1 examples retain valid or locally missing resources, flag wrong p
           w,
           w.nodes.find((node) => node.id === id)!,
         )
+      assert.equal(active('runtime')['runtime.kernel_mode'], 'auto')
       assert.equal(active('attn')['lora.rank'], 4)
       assert.equal(active('ffn')['lora.rank'], 4)
       assert.deepEqual(active('attn')['lora.projections'], ['q', 'v'])
@@ -38,6 +39,12 @@ test('engine v1 examples retain valid or locally missing resources, flag wrong p
       assert.equal(active('dataset')['data.validation_every'], 1)
       assert.equal(active('train')['training.gradient_every'], 1)
       assert.equal(active('train')['training.dynamic_batch_size'], true)
+      assert.deepEqual(exchange(w, offline.capabilities.engine_version).nodes, w.nodes)
+    }
+    if (item.id.startsWith('missing_')) {
+      const base = item.id.slice('missing_'.length)
+      const method = base === 'anima' ? 'lora' : 'lokr'
+      assert.deepEqual(selection(w), [base, method])
       assert.deepEqual(exchange(w, offline.capabilities.engine_version).nodes, w.nodes)
     }
     const fields = offline.catalogs[selection(w).join('/')].fields

@@ -1,0 +1,126 @@
+"""Validate reusable settings without importing a model, scanning a tree or granting new roots."""
+
+import math
+
+from lp_trainer import config
+from lp_trainer.components.registry import REGISTRY
+from lp_trainer.data.samples import count_pairs
+from lp_trainer.models.scope import limited_to
+
+from .catalog import SUBSET
+from .compiler import compile_branch
+from .errors import Problem, require
+from .graph import identifier
+from .inspection import authorized
+from .resources import path_role
+
+MODEL_PATHS = ("model.root", "model.transformer", "model.text_encoder", "model.tokenizer",
+               "model.vae", "model.search_dirs")
+DATA_PATH = "data.directory"
+BASE = "components.base_model"
+DATA_FIELDS = {"data." + name for name in SUBSET}
+
+
+def resolve_path(roots, key, ref):
+    require(key in (*MODEL_PATHS, DATA_PATH), "不支持此路径用途")
+    try:
+        path = roots.resolve(ref, path_role(key))
+        if key in (DATA_PATH, "model.root", "model.tokenizer", "model.search_dirs"):
+            require(path.is_dir(), "此项需要目录")
+        else:
+            require(path.is_dir() or (path.is_file() and path.suffix.lower() == ".safetensors"),
+                    "请指定目录或 safetensors 权重")
+        return path
+    except (OSError, ValueError) as exc:
+        raise Problem(str(exc), field=key, code="resource") from exc
+
+
+def reference(roots, key, path):
+    require(key in (*MODEL_PATHS, DATA_PATH) and isinstance(path, str), "请指定模型或数据集的路径")
+    ref = roots.reference(path.strip(), path_role(key))
+    resolve_path(roots, key, ref)
+    return ref
+
+
+def _model(roots, payload):
+    base = payload.get(BASE)
+    require(isinstance(base, str) and any(pair[0] == base for pair in REGISTRY.matrix), "请选择底模类型")
+    require(payload.keys() <= {BASE, *MODEL_PATHS}, "模型库只保存底模类型和本机模型路径")
+    count = 0
+    for key, value in payload.items():
+        if key == BASE:
+            continue
+        if key == "model.search_dirs":
+            require(isinstance(value, list) and len(value) <= 256, "搜索目录需要列表，最多 256 项", field=key)
+            paths = [resolve_path(roots, key, ref) for ref in value]
+            require(len(set(paths)) == len(paths), "附加搜索目录重复", field=key)
+            count += len(paths)
+        else:
+            resolve_path(roots, key, value)
+            count += 1
+    require(count, "请至少绑定一个本机模型目录或分件")
+    return {"base_model": base, "paths": count}
+
+
+def _subset(roots, payload):
+    require(payload.keys() <= DATA_FIELDS, "数据集库只接受数据子集参数")
+    folder = resolve_path(roots, DATA_PATH, payload.get(DATA_PATH))
+    subset = {}
+    for key in DATA_FIELDS:
+        field = config.COMMON_FIELDS[key]
+        subset[key[5:]] = config.parse_value(key, field, payload.get(key, field.default))
+    config.validate_caption(subset)
+    subset["directory"] = str(folder)
+    return subset
+
+
+def _workflow(w):
+    # Drafts may have missing inputs, unbound refs and future node types. They
+    # are inert until the normal preview/submission path validates a branch.
+    nodes, edges = w.get("nodes"), w.get("edges")
+    require(type(w.get("format")) is int and w["format"] == 1 and identifier(w.get("id"))
+            and type(w.get("revision")) is int and abs(w["revision"]) < 2**53
+            and isinstance(w.get("name"), str) and isinstance(w.get("target"), str)
+            and isinstance(nodes, list) and len(nodes) <= 1000
+            and isinstance(edges, list) and len(edges) <= 4000, "工作流格式或大小不正确")
+    ids, links = set(), set()
+    for node in nodes:
+        require(isinstance(node, dict) and identifier(node.get("id")) and node["id"] not in ids
+                and identifier(node.get("kind")) and type(node.get("version")) is int
+                and isinstance(node.get("params"), dict)
+                and all(type(node.get(k)) in (int, float) and abs(node[k]) < 1e7 and math.isfinite(node[k])
+                        for k in ("x", "y")), "工作流节点格式不正确")
+        ids.add(node["id"])
+    for edge in edges:
+        require(isinstance(edge, dict), "工作流连线格式不正确")
+        link = tuple(edge.get(k) for k in ("source", "target", "port", "out"))
+        require(all(map(identifier, link)) and link[0] in ids and link[1] in ids and link not in links,
+                "工作流连线引用已丢失或重复")
+        links.add(link)
+    return {"nodes": len(nodes), "edges": len(edges), "targets": sum(n["kind"] == "train" for n in nodes)}
+
+
+def validate(roots, kind, payload):
+    require(isinstance(payload, dict), "条目内容无效")
+    if kind == "workflow":
+        return _workflow(payload)
+    if kind == "model":
+        return _model(roots, payload)
+    require(kind == "dataset", "不支持的资源类型")
+    subset = _subset(roots, payload)
+    return {k: subset[k] for k in ("caption_format", "recursive", "repeats", "validation_only")}
+
+
+def inspect(roots, kind, payload):
+    """User-triggered local inventory. No HTTP, image decoding or weight hashing."""
+    require(isinstance(payload, dict), "条目内容无效")
+    if kind == "dataset":
+        subset = _subset(roots, payload)
+        return {"images": count_pairs(subset), "caption_format": subset["caption_format"]}
+    require(kind == "model", "仅支持检查模型和数据目录")
+    _model(roots, payload)
+    node = dict(id="model", kind="model", version=1, params={**payload, "model.offline": True})
+    cfg = compile_branch(roots, {"format": 1, "nodes": [node], "edges": []}, "model", "model").cfg
+    with limited_to(authorized(roots)):
+        plan = REGISTRY.resolve(cfg).model.plan(cfg["model"])
+    return {"parts": {k: len(v) for k, v in plan.sources.items()}, "missing": sorted(plan.missing)}

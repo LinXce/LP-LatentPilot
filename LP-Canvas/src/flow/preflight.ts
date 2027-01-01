@@ -19,6 +19,9 @@ export interface Plan {
   validation_files?: number
 }
 export interface TokenStats {
+  source_maximum?: number
+  context_floor?: number
+  template_suffix?: number
   minimum: number
   median: number
   p95: number
@@ -85,7 +88,12 @@ export interface Check {
   dataset?: Dataset
   estimates?: {
     trainable: number
-    estimated_device_bytes: number
+    estimated_device_bytes?: number
+    resident_model_bytes?: number
+    reserve_bytes?: number
+    training_device_bytes?: number
+    activation_device_bytes?: number
+    checkpoint_host_bytes?: number
     groups?: {
       index: number
       targets: number

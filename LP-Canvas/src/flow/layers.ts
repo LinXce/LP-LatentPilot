@@ -1,21 +1,30 @@
-export const projections = ['q', 'k', 'v', 'o', 'ffn_up_gate', 'ffn_down']
-export const presets: Record<string, string[]> = {
-  all: projections,
-  attention: projections.slice(0, 4),
-  ffn: projections.slice(4),
-  qv: ['q', 'v'],
+import { offline, selection } from './graph.ts'
+import type { Block, Snapshot, Workflow, ProjectionSchema } from './types.ts'
+
+// Legacy catalogs know MOSS but predate the static projection schema.
+const bundled = offline.capabilities.components.base_models!
+const standard = bundled[0].projections!
+export const presets = standard.targets
+
+export function modelProfile(w: Workflow, n: Block, snapshot: Snapshot = offline) {
+  const [id] = selection(w, n)
+  const active = snapshot.capabilities.components.base_models?.find((m) => m.id === id)
+  const baked = bundled.find((m) => m.id === id)
+  const spec = active?.projections ?? baked?.projections
+  if (!spec) return
+  return { ...spec, id, title: active?.label ?? baked?.label ?? id }
 }
-export const layerIds = Array.from({ length: 42 }, (_, i) => i)
-export function parseLayers(value: string) {
+
+export function parseLayers(value: string, depth = standard.depth) {
   const input = value.trim()
   if (!input) return []
   const result = new Set<number>()
   for (const token of input.split(/[,，\s]+/)) {
-    const matched = /^(\d{1,2})(?:[-–](\d{1,2}))?$/.exec(token)
-    if (!matched) throw Error('请用层号或区间，例如 0-5,12,20-41')
+    const matched = /^(\d+)(?:[-–](\d+))?$/.exec(token)
+    if (!matched) throw Error('请用层号或区间，例如 0-5,12')
     const first = Number(matched[1]),
       last = Number(matched[2] ?? first)
-    if (last >= layerIds.length || first > last) throw Error('层号为 0 到 41，区间需从小到大')
+    if (last >= depth || first > last) throw Error('层号为 0 到 ' + (depth - 1) + '，区间需从小到大')
     for (let i = first; i <= last; i++) {
       if (result.has(i)) throw Error('层号重复 ' + i)
       result.add(i)
@@ -33,15 +42,18 @@ export function ranges(ids: number[]) {
   }
   return parts.join(',')
 }
-export function estimateLoRA(count: number, names: string[], rank: number) {
-  // MOSS Base and SFT, width 3072, FFN width 8192. Preflight uses actual model shapes.
-  const size: Record<string, number> = {
-    q: 6144,
-    k: 6144,
-    v: 6144,
-    o: 6144,
-    ffn_up_gate: 19456,
-    ffn_down: 11264,
-  }
-  return count * rank * names.reduce((n, key) => n + (Object.hasOwn(size, key) ? size[key] : 0), 0)
+export function estimateLoRA(
+  count: number,
+  names: string[],
+  rank: number,
+  layout: ProjectionSchema = standard,
+) {
+  return (
+    count *
+    rank *
+    names.reduce((n, key) => {
+      const size = layout.sizes[key]
+      return n + (Array.isArray(size) ? size[0] + size[1] : 0)
+    }, 0)
+  )
 }

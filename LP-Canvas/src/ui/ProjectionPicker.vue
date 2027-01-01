@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { projections } from '../flow/layers'
-const props = defineProps<{ values: string[]; disabled: boolean }>()
+const props = defineProps<{ projections: string[]; values: string[]; disabled: boolean }>()
 const emit = defineEmits<{ change: [values: string[]] }>()
 function toggle(id: string) {
   const chosen = new Set(props.values)
@@ -8,7 +7,7 @@ function toggle(id: string) {
   else chosen.add(id)
   emit(
     'change',
-    projections.filter((k) => chosen.has(k)),
+    props.projections.filter((k) => chosen.has(k)),
   )
 }
 </script>
@@ -33,7 +32,7 @@ function toggle(id: string) {
 }
 button {
   flex: 1;
-  min-width: 20%;
+  min-width: max(20%, max-content);
   padding: 5px;
   border: 1px solid var(--border);
 }

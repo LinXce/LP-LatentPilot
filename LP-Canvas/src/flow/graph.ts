@@ -71,10 +71,30 @@ export function upstream(w: Workflow, target = w.target): Set<string> {
   }
   return result
 }
+// Layer controls still have a model before a branch gets a training target.
+function detached(w: Workflow, focus: Block) {
+  const { outgoing, byId } = branchIndex(w)
+  const seen = new Set<string>()
+  const todo = [focus.id]
+  while (todo.length) {
+    const id = todo.pop()!
+    if (seen.has(id)) continue
+    seen.add(id)
+    const n = byId.get(id)
+    if (!n) continue
+    if (n.kind === 'model') return { model: n }
+    if (['new_lora', 'adapter', 'statistics'].includes(n.kind))
+      return { adapter: n, model: before(w, id, 'base') }
+    for (const e of outgoing.get(id) ?? []) todo.push(e.target)
+  }
+}
 export function selection(w: Workflow, focus?: Block) {
-  let adapter = before(w, targetFor(w, focus), 'adapted')
+  const active = before(w, targetFor(w, focus), 'adapted')
+  let adapter = active
   if (focus?.kind === 'adapter' || focus?.kind === 'new_lora') adapter = focus
-  const model = focus?.kind === 'model' ? focus : before(w, adapter?.id ?? '', 'base')
+  const local = focus && !branchIndex(w).targets.has(focus.id) ? detached(w, focus) : undefined
+  if (local?.adapter) adapter = local.adapter
+  const model = focus?.kind === 'model' ? focus : (local?.model ?? before(w, active?.id ?? '', 'base'))
   const base = model?.params[modelKey],
     method = ['layers', 'new_lora', 'lora_init', 'layer_group', 'calibration'].includes(focus?.kind ?? '')
       ? 'lora'

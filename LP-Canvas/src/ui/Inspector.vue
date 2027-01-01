@@ -6,6 +6,9 @@ import ProjectionPicker from './ProjectionPicker.vue'
 import { fallback, inheritedKeys, selectionValues } from '../flow/groupValues'
 import { grouped, groupScope, providers } from '../flow/valueLinks'
 import { promote, promotable } from '../flow/promote'
+import { showLibrary } from '../library/state'
+import { LibraryBig } from '@lucide/vue'
+import KernelRecipients from './KernelRecipients.vue'
 import { Cable } from '@lucide/vue'
 import Modal from './Modal.vue'
 import ModuleInputs from './ModuleInputs.vue'
@@ -39,7 +42,8 @@ import {
 } from '../flow/editor'
 import { catalogFor, enabled, fieldsFor, setField, commitField } from '../flow/fields'
 import { computeConflicts } from '../flow/conditional'
-import { specs, notify, online } from '../client'
+import { modelProfile } from '../flow/layers'
+import { specs, notify, online, snapshot } from '../client'
 import { label, display, quick } from '../flow/labels'
 import { icons, color } from '../flow/visual'
 import { observation, recentFor } from '../run/observers'
@@ -153,7 +157,9 @@ const fields = computed(() => {
       modified: k in n.params,
       value: n.params[k] ?? (n.kind === 'layer_group' && inheritedKeys.includes(k) ? '' : f.default),
       placeholder:
-        n.kind === 'layer_group' && inheritedKeys.includes(k) ? fallback(doc.value, n, k) : undefined,
+        n.kind === 'layer_group' && inheritedKeys.includes(k)
+          ? fallback(doc.value, n, k, snapshot.value)
+          : undefined,
       allowed:
         (n.kind === 'value' || enabled(k, values, n.kind)) &&
         (k !== 'sample.use_ema' ||
@@ -164,7 +170,10 @@ const fields = computed(() => {
     .filter((o) => (o.key + label(o.key) + o.f.detail).toLowerCase().includes(needle.value.toLowerCase()))
     .sort((a, b) => a.order - b.order)
 })
-const layerParams = computed(() => (current.value ? selectionValues(doc.value, current.value) : {}))
+const layerSpec = computed(() => current.value && modelProfile(doc.value, current.value, snapshot.value))
+const layerParams = computed(() =>
+  current.value ? selectionValues(doc.value, current.value, snapshot.value) : {},
+)
 const microbatch = computed(() => {
   const n = current.value
   if (!n || !['train', 'batch'].includes(n.kind)) return
@@ -236,6 +245,25 @@ function duplicateSelection() {
         <input v-model="needle" placeholder="搜索参数 / 原生字段" />
       </label>
       <div class="scroll" :key="current.id">
+        <button
+          v-if="
+            !readonly &&
+            current.version === specs[current.kind]?.version &&
+            ['model', 'subset', 'dataset'].includes(current.kind)
+          "
+          class="outline shelf-action"
+          aria-haspopup="dialog"
+          @click="showLibrary(current.kind === 'model' ? 'model' : 'dataset', current.id)"
+        >
+          <LibraryBig :size="15" />
+          {{
+            current.kind === 'model'
+              ? '从模型库选用'
+              : current.kind === 'dataset'
+                ? '从数据集库添加子集'
+                : '从数据集库选用'
+          }}
+        </button>
         <SharedInputs :host="current" />
         <LayerSummary
           v-if="['adapter', 'new_lora', 'layers', 'layer_group'].includes(current.kind)"
@@ -262,6 +290,7 @@ function duplicateSelection() {
           仅训练各分组选择的范围。断开所有分组后恢复本节点的训练范围。
         </p>
         <ModuleInputs :host="current" />
+        <KernelRecipients v-if="current.kind === 'kernels' && specs.kernels" :node="current" />
         <p v-if="moduleHost" class="module-note">
           <template v-if="connectedHosts">
             已接入 {{ connectedHosts }} 个「{{ moduleHost }}」{{
@@ -395,6 +424,12 @@ function duplicateSelection() {
               </template>
               加速训练可能产生数值差异，完整续训需保留此模式。
             </p>
+            <p
+              v-if="o.key === 'runtime.kernel_mode' && o.value === 'experimental' && help !== o.key"
+              class="detail"
+            >
+              额外融合可能改变浮点求和顺序和训练结果。完整续训请保留此策略，实际启用情况见训练日志。
+            </p>
             <p v-if="o.key === 'sample.use_ema' && !o.allowed" class="detail">
               先在训练任务中启用 EMA 窗口。
             </p>
@@ -434,7 +469,8 @@ function duplicateSelection() {
                 @change="setField(current!, o.key, $event)"
               />
               <LayerPicker
-                v-else-if="o.key.endsWith('.blocks')"
+                v-else-if="o.key.endsWith('.blocks') && layerSpec"
+                :layout="layerSpec"
                 :params="layerParams"
                 :ids="o.value as number[]"
                 :field="o.key"
@@ -442,7 +478,8 @@ function duplicateSelection() {
                 @change="(v) => setField(current!, o.key, v)"
               />
               <ProjectionPicker
-                v-else-if="o.key.endsWith('.projections')"
+                v-else-if="o.key.endsWith('.projections') && layerSpec"
+                :projections="layerSpec.targets.all"
                 :values="o.value as string[]"
                 :disabled="readonly || !o.allowed"
                 @change="(v) => setField(current!, o.key, v)"

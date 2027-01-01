@@ -9,6 +9,12 @@ const calibration = [
   'lora.channel_stats',
 ]
 export function enabled(key: string, p: Params, kind?: string) {
+  if (key === 'runtime.kernel_mode')
+    return (
+      kind === 'kernels' ||
+      p['runtime.compute_mode'] === 'fast_bf16' ||
+      p['runtime.compute_mode'] === 'fast_int8'
+    )
   if (key === 'lora.mod_alpha') return Number(p['lora.mod_rank']) > 0
   const muon = p['training.optimizer'] === 'muon'
   if (['training.beta1', 'training.beta2'].includes(key)) return !muon
@@ -41,6 +47,7 @@ export function enabled(key: string, p: Params, kind?: string) {
   return true
 }
 const dependents: Record<string, string> = {
+  'runtime.compute_mode': 'runtime.kernel_mode',
   'lora.targets': 'lora.projections',
   'lokr.targets': 'lokr.projections',
   'training.loss': 'training.huber_delta',

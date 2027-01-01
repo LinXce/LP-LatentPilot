@@ -16,6 +16,7 @@ def summarize(folder: Path, warmup=1):
     start = result["step"] - count
     times, epochs = [], {}
     training = {}
+    kernels = {}
     examples = 0
     with (folder / "events.jsonl").open(encoding="utf-8") as stream:
         for line in stream:
@@ -24,6 +25,12 @@ def summarize(folder: Path, warmup=1):
                 raise ValueError("混有其他任务的事件")
             if event["event"] == "training":
                 training = event
+            if event["event"] in ("lora_up", "int8_kernels", "norm_rope"):
+                kernels[event["event"]] = {k: event[k] for k in (
+                    "projections", "ranks", "vector_decode", "convrot_projections", "convrot_impl", "head_width"
+                ) if k in event}
+            if event["event"] == "lora_up_summary":
+                kernels["lora_up_summary"] = {k: event[k] for k in ("decisions", "fused_calls", "fallback_calls")}
             if event["event"] != "progress":
                 continue
             if event["step"] != start + len(times) + 1:
@@ -62,6 +69,7 @@ def summarize(folder: Path, warmup=1):
     return {
         "run": folder.name, "status": result["status"],
         "mode": training.get("compute_mode", "deterministic"),
+        "kernel_mode": training.get("kernel_mode"), "kernels": kernels,
         "offloaded": training.get("offloaded"), "trainable": training.get("trainable"),
         "start_step": start, "updates": count, "examples": examples,
         "update_seconds": elapsed, "update_it_s": rate(count, elapsed),

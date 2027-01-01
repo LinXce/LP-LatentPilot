@@ -4,6 +4,7 @@ import { metrics, type Metric } from './curves'
 import GradientDetails from './GradientDetails.vue'
 import { points, traces } from './state'
 import { speed, duration, type Run } from './protocol'
+import Performance from './Performance.vue'
 import SparkChart from './SparkChart.vue'
 defineProps<{ run: Run }>()
 const metric = ref<Metric>('loss')
@@ -63,7 +64,8 @@ const chart = computed(() => (metric.value === 'validation_loss' ? traces.value.
       </small>
     </div>
     <SparkChart :points="chart" :metric="metric" />
-    <GradientDetails :traces="traces" :run="run.id" :key="run.id" />
+    <Performance v-if="run.result?.metrics" :stats="run.result.metrics" :key="run.id" />
+    <GradientDetails :traces="traces" :run="run.id" :key="'grad-' + run.id" />
   </div>
 </template>
 <style scoped>

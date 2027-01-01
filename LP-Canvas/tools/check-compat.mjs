@@ -34,7 +34,12 @@ await withPage(async (page, server) => {
         'layer_groups',
         'batch_planning',
         'experiments',
+        'model_projections',
       ].includes(f),
+  )
+  delete legacy.components.base_models
+  legacy.components.compatibility = legacy.components.compatibility.filter((pair) =>
+    pair.base_model.startsWith('moss_'),
   )
   for (const [kind, spec] of Object.entries(legacy.nodes)) {
     if (
@@ -52,7 +57,16 @@ await withPage(async (page, server) => {
   await page.locator('.connection i.lit').waitFor()
   assert.equal(await page.locator('.library .entry').count(), 14)
   assert.equal(await page.locator('.block button.split').count(), 0)
+  const filter = page.locator('.library input')
+  for (const text of ['anima', 'krea2']) {
+    await filter.fill(text)
+    assert.equal(await page.locator('.library .entry').count(), 0, text)
+  }
+  await filter.fill('MOSS SFT')
+  assert.equal(await page.locator('.library .entry[data-kind="model"]').count(), 1)
+  await filter.fill('')
   await page.locator('.flowname').click()
+  assert.doesNotMatch(await page.locator('.workflow-list').innerText(), /Anima|Krea/i)
   assert.equal(await page.locator('.file-menu').getByText('数据处理与预览').count(), 0)
   assert.equal(await page.locator('.file-menu').getByText('MOSS 分件训练').count(), 0)
   await page.locator('.flowname').click()

@@ -1,0 +1,141 @@
+"""CircleStone Anima Base. Only the training and cache hooks import torch."""
+
+import math
+from dataclasses import replace
+from importlib.metadata import version
+
+from ...data.tokens import valid_token_count
+from ...files import UserError
+from ...models.qwen_vae_spec import cache_key
+from ..base import BaseModel, CacheKeys, Field, Requirement
+from ..flow import flow_fields, flow_support
+from ..memory import estimate_flow
+from ..projection_policy import ProjectionPolicy
+from . import assets
+from .spec import BASE, TARGETS, dit_shapes, path, projections
+from .tokens import CONTEXT_FLOOR, lengths
+
+_POLICY = ProjectionPolicy(BASE.depth, TARGETS, projections(), path)
+_LORA = (
+    ("rank", Field(32, "Anima 的 LoRA 秩，建议从 32 开始", (), 1, 256)),
+    ("alpha", Field(32., "LoRA 缩放分子，实际比例为 alpha / rank", (), 1e-6, 4096)),
+)
+_INT8 = Requirement("runtime.compute_mode", "fast_int8", "runtime.base_storage", "int8",
+                    "Anima 的 INT8 加速需要将底模存储设为 INT8")
+
+
+class Anima(BaseModel):
+    requires_token_lengths = True
+    support = tuple(replace(s, option_overrides=_LORA if s.adapter == "lora" else (),
+                            requirements=s.requirements + (_INT8,)) for s in flow_support())
+
+    def fields(self):
+        return flow_fields(BASE.depth) | {
+            "model.transformer": Field("", "Anima Base 单文件，含冻结的 LLM adapter", path=True),
+            "model.text_encoder": Field("", "Qwen3-0.6B Base 文本编码器权重", path=True),
+            "model.tokenizer": Field("", "含 Qwen3 与 T5 两套分词器的父目录", path=True),
+            "model.vae": Field("", "Qwen-Image VAE，16 通道，非 2.1 版", path=True),
+            "data.max_tokens": Field(0, "Qwen3 和 T5 分别检查上限，T5 含结束符。0 不限，超限报错。"
+                                      "批次预算的 512 行下限不参与上限检查。", minimum=0),
+            "training.learning_rate": Field(2e-5, "Anima 每次更新的学习率", (), 1e-12, 1.0),
+            "sample.steps": Field(35, "Euler 去噪步数", (), 1, 200),
+            "sample.guidance": Field(4., "CFG 引导，1 关闭负向分支", (), 1, 30),
+            "sample.shift": Field(3., "Anima 采样时间偏移", (), 0.1, 50),
+        }
+
+    def validate_config(self, cfg, explicit):
+        _POLICY.validate(cfg)
+        if cfg["training"]["loss"] != "huber" and "training.huber_delta" in explicit:
+            raise UserError("huber_delta 仅在 Huber 损失下生效")
+
+    def projection_fields(self):
+        return _POLICY.fields()
+
+    def projection_schema(self):
+        return _POLICY.describe()
+
+    def targets(self, cfg, parts, options):
+        return _POLICY.layout(options, cfg["training"]["learning_rate"])
+
+    def export_prefix(self, path):
+        return "lora_unet_" + path.replace(".", "_")
+
+    def plan(self, model):
+        from ...models.asset_sets import plan_assets
+
+        return plan_assets(model, assets.REPO, weights=assets.WEIGHTS, tokenizers=assets.TOKENIZERS)
+
+    def resolve(self, model, *, full, acquire=False, emit=None, plan=None):
+        from ...models.asset_sets import resolve_assets
+
+        if plan is not None and plan.repo != assets.REPO:
+            raise UserError("模型安装计划不属于 Anima")
+        return resolve_assets(plan or self.plan(model), full=full, acquire=acquire, emit=emit,
+                              inspect=assets.inspect)
+
+    def estimate(self, cfg, parts, samples, trainable, tokens):
+        # Only the ten targetable projections per block are packed or paged.
+        # Both text networks live exclusively in the caption worker.
+        size = 2 if cfg["training"]["precision"] == "bf16" else 4
+        projected = sum(src * dst for src, dst in projections().values())
+        fixed = (sum(math.prod(s) for s in dit_shapes().values()) - BASE.depth * projected) * size
+        layer = projected * size
+        if cfg["runtime"]["base_storage"] != "native":
+            layer = projected + sum(dst for _, dst in projections().values()) * 4
+        return estimate_flow(cfg, samples, trainable, max(tokens or 0, CONTEXT_FLOOR), self.stride,
+                             BASE.width, BASE.depth, [layer] * BASE.depth, fixed,
+                             scratch=BASE.width**2 * 4 * (4 + size))
+
+    def measure_tokens(self, cfg, parts, samples, *, bind=False, check=None, conditions=None):
+        return lengths(parts["tokenizer"], cfg, samples, bind=bind, check=check, stride=self.stride,
+                       conditions=conditions)
+
+    def preview_prompts(self, sample):
+        prompts = super().preview_prompts(sample)
+        if prompts and sample["guidance"] > 1:
+            prompts["negative"] = sample["negative_prompt"]
+        return prompts
+
+    def cache_keys(self, cfg, parts):
+        rt = cfg["runtime"]
+        return CacheKeys(
+            latents=cache_key(cfg, parts),
+            text=("anima-conditioned-v1", rt["device"], version("torch"), version("transformers"),
+                  version("diffusers"), version("tokenizers"), parts["text_encoder"]["digest"],
+                  parts["tokenizer"]["digest"], parts["transformer"]["digest"],
+                  cfg["data"]["max_tokens"], rt.get("text_encoder_batch_size", 1)),
+            mask=("alpha-v1", version("pillow")),
+        )
+
+    def cache_dtype(self, kind):
+        return "BF16" if kind == "text" else "F32"
+
+    def valid_shape(self, cfg, parts, sample, kind, shape):
+        if kind in ("latents", "mask"):
+            w, h = sample["bucket"]
+            channels = BASE.channels if kind == "latents" else 1
+            return tuple(shape) == (channels, h // self.stride, w // self.stride)
+        limit = cfg["data"]["max_tokens"]
+        source = sample.get("source_tokens", 0)
+        return (kind == "text" and len(shape) == 2 and shape[1] == BASE.text
+                and type(source) is int and source >= 0 and valid_token_count(max(1, source), limit)
+                and valid_token_count(shape[0], limit)
+                and shape[0] == sample.get("text_tokens", shape[0]))
+
+    def encoder(self, kind, run, device, pending):
+        from ...models.qwen_vae import Images
+        from .captions import Captions
+
+        if kind == "latents":
+            return Images(run.parts, run.cfg, device, run.emit)
+        encoder = Captions(run.parts, run.cfg, device, run.emit)
+        encoder.preflight(pending, run.stopping)
+        return encoder
+
+    def build(self, run, device):
+        from .training import AnimaSession
+
+        return AnimaSession(run, device)
+
+
+MODELS = (Anima("anima", "Anima Base", "anima", "base", 16),)

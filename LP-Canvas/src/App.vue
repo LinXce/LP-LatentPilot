@@ -7,33 +7,30 @@ import {
   Redo2,
   PanelLeft,
   PanelRight,
-  Download,
-  FolderOpen,
-  ChevronDown,
-  FilePlus2,
   CircleCheck,
-  Workflow,
-  FileInput,
-  Save,
+  Settings,
+  CopyPlus,
   Layers,
   Check,
+  ListVideo,
+  RotateCw,
 } from '@lucide/vue'
-import { ListVideo, RotateCw } from '@lucide/vue'
 import RunPanel from './run/RunPanel.vue'
 import { panel, activeCount, paused, refresh, pending, busy, enqueue } from './run/state'
-import ServiceSettings from './ui/ServiceSettings.vue'
+import ResourceLibrary from './library/ResourceLibrary.vue'
+import { opened, showLibrary } from './library/state'
+import { LibraryBig } from '@lucide/vue'
+import WorkflowMenu from './ui/WorkflowMenu.vue'
+import SettingsDialog from './ui/SettingsDialog.vue'
 import NativeImport from './ui/NativeImport.vue'
 import CheckDialog from './ui/CheckDialog.vue'
 import { showCheck, preflight, importDialog, canPreview } from './flow/preflight'
 import Canvas from './ui/Canvas.vue'
 import Library from './ui/Library.vue'
 import Inspector from './ui/Inspector.vue'
-import PixelGlyph from './ui/PixelGlyph.vue'
-import { theme, setTheme } from './theme'
 import {
   doc,
   edit,
-  replace,
   selected,
   canUndo,
   canRedo,
@@ -52,14 +49,9 @@ import {
   leaveSnapshot,
 } from './flow/editor'
 import { derive, creating } from './run/history'
-import { availableTemplates } from './flow/templates'
-import { blank, readWorkflow } from './flow/graph'
-import { notify, toast, online, connecting, reason, reconnect, snapshot } from './client'
-const version = __CANVAS_VERSION__
-const settings = ref(false)
-const files = ref(false),
-  board = ref<InstanceType<typeof Canvas>>(),
-  picker = ref<HTMLInputElement>()
+import { toast, online, connecting, reason, reconnect, snapshot } from './client'
+const settings = ref<'appearance' | 'service'>()
+const board = ref<InstanceType<typeof Canvas>>()
 const targets = computed(() => doc.value.nodes.filter((n) => n.kind === 'train'))
 const chosen = computed(() => targets.value.find((n) => n.id === doc.value.target))
 const previewTarget = computed(() => {
@@ -72,33 +64,15 @@ const previewTarget = computed(() => {
 const mismatched = computed(
   () => doc.value.engine && doc.value.engine !== snapshot.value.capabilities.engine_version,
 )
-function ifSmall() {
-  if (innerWidth < 900) inspector.value = false
-}
 function hideLibrary() {
   if (innerWidth < 900) library.value = false
 }
 function place(k: string) {
   board.value?.place(k)
-  if (innerWidth < 900) library.value = false
-}
-async function loadFile(e: Event) {
-  const input = e.target as HTMLInputElement
-  try {
-    if (input.files?.length) {
-      if (input.files[0].size > 2 * 1024 * 1024) throw Error('工作流超过 2 MiB')
-      replace(readWorkflow(await input.files[0].text()))
-    }
-  } catch (err) {
-    notify(err)
-  } finally {
-    input.value = ''
-    files.value = false
-  }
+  hideLibrary()
 }
 function keydown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
-    files.value = false
     board.value?.cancel()
     toast.value = ''
     return
@@ -108,7 +82,8 @@ function keydown(e: KeyboardEvent) {
   const k = e.key.toLowerCase()
   // A native selection (for example a log line) must keep the browser's copy action.
   if (mod && k === 'c' && window.getSelection()?.isCollapsed === false) return
-  if (mod && k === 's') save()
+  if (mod && k === ',') settings.value = 'appearance'
+  else if (mod && k === 's') save()
   else if (mod && k === 'z') undo(!e.shiftKey)
   else if (mod && k === 'y') undo(false)
   else if (mod && k === 'c') copy()
@@ -129,7 +104,7 @@ function keydown(e: KeyboardEvent) {
 let previousWidth = innerWidth
 function adapt() {
   if (innerWidth < 1160 && previousWidth >= 1160) library.value = false
-  if (innerWidth <= 900 && previousWidth > 900) inspector.value = false
+  if (innerWidth < 900 && previousWidth >= 900) inspector.value = false
   previousWidth = innerWidth
 }
 onMounted(() => {
@@ -147,7 +122,7 @@ function closeSides() {
 }
 function openLibrary() {
   library.value = true
-  ifSmall()
+  if (innerWidth < 900) inspector.value = false
 }
 function openInspector() {
   inspector.value = true
@@ -159,66 +134,27 @@ function togglePanel() {
 }
 </script>
 <template>
-  <div class="app" @pointerdown="!($event.target as Element).closest('.file') && (files = false)">
-    <header class="topbar">
+  <div class="app">
+    <header class="topbar" :class="{ readonly }">
       <div class="brand">
         <img src="/mark.svg" width="34" alt="" />
         <strong>LP Canvas</strong>
       </div>
-      <div v-if="!readonly" class="file">
-        <button class="flowname" @click="files = !files">
-          <span>{{ doc.name }}</span>
-          <ChevronDown :size="15" />
-        </button>
-        <div
-          v-if="files"
-          class="pop file-menu"
-          @click="($event.target as Element).closest('button') && (files = false)"
-        >
-          <input
-            :value="doc.name"
-            aria-label="工作流名称"
-            @change="edit({ name: ($event.target as HTMLInputElement).value.trim() || '未命名' })"
-          />
-          <button @click="replace(blank())">
-            <FilePlus2 />
-            空白工作流
-          </button>
-          <button
-            v-for="t in availableTemplates(snapshot.capabilities.features)"
-            :key="t.title"
-            @click="replace(t.create())"
-          >
-            <Workflow />
-            {{ t.title }}
-          </button>
-          <button @click="picker?.click()">
-            <FolderOpen />
-            打开工作流
-          </button>
-          <button
-            :disabled="!online || !snapshot.capabilities.features.includes('native')"
-            @click="importDialog = true"
-          >
-            <FileInput />
-            导入原生配置
-          </button>
-          <button @click="save()">
-            <Download />
-            另存工作流
-          </button>
-        </div>
-        <input ref="picker" type="file" hidden accept=".json" @change="loadFile" />
-      </div>
+      <WorkflowMenu v-if="!readonly" />
       <template v-if="readonly">
         <span class="wide snapshot-label">只读快照 · {{ inspecting.slice(0, 7) }}</span>
         <button class="outline" @click="leaveSnapshot">回到草稿</button>
-        <button class="wide" :disabled="creating || !online" @click="derive(inspecting)">
-          复制为新工作流
+        <button
+          aria-label="复制为新工作流"
+          title="复制为新工作流"
+          :disabled="creating || !online"
+          @click="derive(inspecting)"
+        >
+          <CopyPlus />
+          <span class="wide">复制为新工作流</span>
         </button>
       </template>
       <template v-else>
-        <button class="save wide" title="另存工作流 (Ctrl S)" @click="save"><Save :size="16" /></button>
         <i class="separator wide" />
         <button class="wide" title="撤销 (Ctrl Z)" :disabled="!canUndo" @click="undo()"><Undo2 /></button>
         <button class="wide" title="重做 (Ctrl Y)" :disabled="!canRedo" @click="undo(false)">
@@ -226,35 +162,33 @@ function togglePanel() {
         </button>
       </template>
       <div class="grow" />
-      <button class="connection" :title="reason || '本机资源与服务'" @click="settings = true">
-        <i :class="{ lit: online }" />
-        {{ connecting ? '连接中' : online ? '引擎已连接' : '离线编辑' }}
+      <button
+        v-if="!readonly"
+        class="shelf-trigger"
+        title="管理本机模型、数据集和工作流"
+        aria-label="资源库"
+        aria-haspopup="dialog"
+        @click="showLibrary('model')"
+      >
+        <LibraryBig />
+        <span class="wide">资源库</span>
       </button>
-      <div role="group" aria-label="显示主题" class="theme-switch">
-        <button
-          aria-label="浅色主题"
-          title="浅色主题"
-          :aria-pressed="theme === 'light'"
-          @click="setTheme('light')"
-        >
-          <PixelGlyph name="sun" />
-          <span>LIGHT</span>
-        </button>
-        <button
-          aria-label="深色主题"
-          title="深色主题"
-          :aria-pressed="theme === 'dark'"
-          @click="setTheme('dark')"
-        >
-          <PixelGlyph name="moon" />
-          <span>DARK</span>
-        </button>
-      </div>
+      <button
+        class="settings-trigger"
+        aria-label="设置"
+        title="设置 (Ctrl + ,)"
+        aria-haspopup="dialog"
+        @click="settings = 'appearance'"
+      >
+        <Settings />
+        <span class="wide">设置</span>
+      </button>
       <select
         :disabled="readonly"
         aria-label="训练目标"
         v-if="targets.length > 1"
         class="choose-target"
+        :title="chosen?.label || '训练目标'"
         :value="doc.target"
         @change="edit({ target: ($event.target as HTMLSelectElement).value })"
       >
@@ -278,9 +212,6 @@ function togglePanel() {
       >
         <CircleCheck />
         {{ previewTarget ? '预览数据' : '预检' }}
-        <span v-if="targets.length > 1 && chosen" class="wide branch-label">
-          {{ chosen.label || '训练 ' + (targets.indexOf(chosen) + 1) }}
-        </span>
       </button>
     </header>
     <div v-if="mismatched" class="compat-message">
@@ -307,15 +238,20 @@ function togglePanel() {
         <ListVideo :size="16" />
         {{ paused ? '队列暂停' : '任务队列' }}{{ activeCount ? ' · ' + activeCount : '' }}
       </button>
-      <button v-if="pending && !busy" @click="enqueue(false, true)" title="沿用原请求编号，避免重复提交">
+      <button
+        class="retry"
+        v-if="pending && !busy"
+        @click="enqueue(false, true)"
+        title="沿用原请求编号，避免重复提交"
+      >
         <RotateCw :size="14" />
         重试提交
       </button>
-      <span>
+      <span class="node-count">
         <Layers :size="14" />
         {{ doc.nodes.length }} 个节点
       </span>
-      <span>{{ doc.edges.length }} 条连接</span>
+      <span class="edge-count">{{ doc.edges.length }} 条连接</span>
       <span class="wide">
         {{
           selectionEdge
@@ -330,10 +266,18 @@ function togglePanel() {
         <Check :size="13" />
         已保存到本机
       </span>
-      <span>LP Canvas {{ version }}</span>
-      <span v-if="online">引擎 {{ snapshot.capabilities.engine_version }}</span>
+      <button
+        class="connection"
+        aria-haspopup="dialog"
+        :title="reason || '本机资源与服务'"
+        @click="settings = 'service'"
+      >
+        <i :class="{ lit: online }" />
+        {{ connecting ? '连接中' : online ? '引擎已连接' : '离线编辑' }}
+      </button>
     </footer>
-    <ServiceSettings v-if="settings" @close="settings = false" />
+    <ResourceLibrary v-if="opened && !readonly" />
+    <SettingsDialog v-if="settings" :initial="settings" @close="settings = undefined" />
     <NativeImport v-if="importDialog" />
     <CheckDialog v-if="showCheck" />
     <ComparisonDialog v-if="comparisonNode" />

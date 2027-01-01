@@ -4,34 +4,20 @@ from importlib.metadata import version
 
 from ...data.tokens import token_limit_key, valid_token_count
 from ...files import UserError
-from ..base import BaseModel, CacheKeys, Requirement, Support
+from ..base import BaseModel, CacheKeys
+from ..flow import flow_support
 from . import settings
 from .policy import resolve_layout
 
-_FAST_REQUIREMENTS = tuple(
-    Requirement("runtime.compute_mode", mode, key, value, message)
-    for mode in settings.FAST_MODES
-    for key, value, message in (
-        ("runtime.device", "cuda", "训练加速需要 CUDA 设备"),
-        ("training.precision", "bf16", "训练加速需要 BF16 训练精度"),
-    )
-)
-
 
 class MossImage(BaseModel):
-    support = tuple(Support(
-        method, optimizers=("adamw", "lion", "muon"), storage=("native", "int8", "fp8"), objective="flow_matching", sampler="euler",
-        requirements=(
-            *_FAST_REQUIREMENTS,
-            Requirement("sample.decode_device", "cuda", "runtime.device", "cuda",
-                        "CPU 训练需要使用 CPU 或自动解码"),
-            Requirement("runtime.activation_offload", True, "training.gradient_checkpointing", True,
-                        "activation_offload 需要开启梯度重算"),
-        ),
-        memory_fields=("training.gradient_checkpointing", "runtime.offload_blocks",
-                       "runtime.activation_offload", "runtime.auto_offload", "runtime.vae_tiling",
-                       "runtime.text_reserve_gib", "runtime.train_reserve_gib", "runtime.ram_cache_mib"),
-    ) for method in ("lora", "lokr"))
+    support = flow_support()
+    shared_modulation = True
+
+    def projection_schema(self):
+        result = settings.POLICY.describe()
+        dim = settings.POLICY.sizes["q"][0]
+        return {**result, "modulation": [dim, dim * 6]}
 
     def infer_variant(self, model, base):
         from ...models.discovery import infer_variant
@@ -77,11 +63,12 @@ class MossImage(BaseModel):
 
         return estimate(cfg, parts["transformer"], samples, trainable, tokens, self.stride)
 
-    def measure_tokens(self, cfg, parts, samples, *, bind=False, check=None):
+    def measure_tokens(self, cfg, parts, samples, *, bind=False, check=None, conditions=None):
         from ...models.token_plan import Unsupported, measure
 
         try:
-            return measure(parts["tokenizer"], cfg, samples, bind=bind, check=check, stride=self.stride)
+            return measure(parts["tokenizer"], cfg, samples, bind=bind, check=check, stride=self.stride,
+                           conditions=conditions)
         except Unsupported as exc:
             if bind:
                 raise

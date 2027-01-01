@@ -7,7 +7,9 @@ from ..files import UserError
 from .adapters.base import Adapter
 from .adapters.lokr import LOKR
 from .adapters.lora import LORA
+from .anima import MODELS as ANIMA
 from .base import BaseModel, Support
+from .krea2 import MODELS as KREA2
 from .moss_image import MODELS as MOSS_IMAGE
 from .selection import Selection
 
@@ -119,7 +121,7 @@ class Registry:
         return self.matrix[model.id, key]
 
 
-REGISTRY = Registry(MOSS_IMAGE, default="moss_image_base")
+REGISTRY = Registry((*MOSS_IMAGE, *ANIMA, *KREA2), default="moss_image_base")
 
 
 def for_config(cfg: dict) -> BaseModel:

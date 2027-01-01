@@ -125,10 +125,13 @@ class DiagnosticsTests(unittest.TestCase):
                 report = summarize_run(task.directory)
                 self.assertEqual(report["status"], "inconsistent")
                 self.assertEqual(report["integrity"], "failed")
+        metrics = {k: result[k] for k in ("offloaded", "updated")}
         result.pop("exports")
         result.pop("updated")
         write_json(file, result)
-        self.assertEqual(summarize_run(task.directory)["status"], "completed")
+        summary = summarize_run(task.directory)
+        self.assertEqual(summary["status"], "completed")
+        self.assertEqual({k: summary["metrics"][k] for k in metrics}, metrics)
 
     def test_partial_missing_or_damaged_final_never_replaces_last_usable_checkpoint(self):
         task = self.task(sample=True)

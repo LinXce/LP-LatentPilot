@@ -54,6 +54,23 @@ class MeasurementTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "验证耗时"):
             self.measure()
 
+    def test_kernel_policy_and_registered_operators_are_reported_separately(self):
+        old = self.measure()
+        self.assertIsNone(old["kernel_mode"])
+        self.assertEqual(old["kernels"], {})
+        self.events[0]["kernel_mode"] = "experimental"
+        self.events.insert(0, dict(run_id="one", event="int8_kernels", vector_decode=True, convrot_projections=8))
+        self.events.insert(0, dict(run_id="one", event="lora_up", projections=4, ranks=[16, 32]))
+        self.events.insert(0, dict(run_id="one", event="norm_rope", head_width=128))
+        self.events.append(dict(run_id="one", event="lora_up_fallback", rank=16, rows=4269, columns=6144))
+        self.events.append(dict(run_id="one", event="lora_up_summary", decisions=5, fused_calls=6, fallback_calls=2))
+        result = self.measure()
+        self.assertEqual(result["kernel_mode"], "experimental")
+        self.assertEqual(result["kernels"]["lora_up_summary"], dict(decisions=5, fused_calls=6, fallback_calls=2))
+        self.assertEqual(result["kernels"]["int8_kernels"], dict(vector_decode=True, convrot_projections=8))
+        self.assertEqual(result["kernels"]["lora_up"], dict(projections=4, ranks=[16, 32]))
+        self.assertEqual(result["kernels"]["norm_rope"], dict(head_width=128))
+
     def test_damaged_history_is_not_a_benchmark(self):
         for changes in ({"run_id": "other"}, {"step": 9}, {"update_seconds": 4}, {"examples": 99}):
             old = self.events[-1]

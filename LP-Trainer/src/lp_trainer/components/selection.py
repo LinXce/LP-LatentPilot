@@ -19,6 +19,9 @@ class Selection:
 
     def fields(self, common: dict[str, Field]) -> dict[str, Field]:
         options = self.adapter.fields().copy()
+        if self.adapter.id == "lora" and not self.model.shared_modulation:
+            options.pop("mod_rank", None)
+            options.pop("mod_alpha", None)
         for key, field in self.support.option_overrides:
             if key not in options or type(options[key].default) is not type(field.default):
                 raise ValueError(f"无效的微调参数覆盖 {self.ids} {key}")
@@ -58,6 +61,11 @@ class Selection:
         layout = self.model.targets(cfg, parts, options)
         if not layout:
             raise UserError("未找到可训练的目标投影")
+        aliases = {name: self.model.export_prefix(name) for name in layout}
+        if any(name != alias for name, alias in aliases.items()):
+            if len(set(aliases.values())) != len(layout) or not hasattr(layout, "export_names"):
+                raise UserError("底模导出名称冲突或缺少映射清单")
+            layout.export_names = aliases
         self.adapter.check_layout(options, layout, weights)
         return layout
 

@@ -86,12 +86,24 @@ export interface Catalog {
   fields: Record<string, Field>
   compatibility: { requirements: { when: Params; requires: Params; detail: string }[] }
 }
+export interface ProjectionSchema {
+  depth: number
+  targets: Record<string, string[]>
+  sizes: Record<string, [number, number]>
+  modulation?: [number, number]
+}
+export interface ModelInfo {
+  id: string
+  label: string
+  architecture: string
+  projections?: ProjectionSchema
+}
 export interface Capabilities {
   api: number
   workflow: number
   engine_version: string
   nodes: Record<string, Spec>
-  components: { compatibility: { base_model: string; adapter: string }[] }
+  components: { base_models?: ModelInfo[]; compatibility: { base_model: string; adapter: string }[] }
   features: string[]
   picker?: boolean
   closing?: boolean

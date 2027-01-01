@@ -115,7 +115,9 @@ export const labels: Record<string, string> = {
   offload_blocks: '卸载块数',
   base_storage: '底模存储精度',
   compute_mode: '训练计算模式',
+  kernel_mode: '融合算子策略',
   activation_offload: '激活卸载',
+  activation_cache_mib: '激活缓存预算 (MiB)',
   auto_offload: '自动卸载',
   train_reserve_gib: '训练预留 (GiB)',
   vae_tiling: 'VAE 分块',
@@ -131,6 +133,10 @@ export function label(k: string) {
 export const values: Record<string, string> = {
   moss_image_base: 'MOSS-Image Base',
   moss_image_sft: 'MOSS-Image SFT',
+  anima: 'Anima Base',
+  krea2: 'Krea 2',
+  self_attention: '自注意力',
+  cross_attention: '交叉注意力',
   lora: 'LoRA',
   lokr: 'LoKr',
   adamw: 'AdamW',
@@ -160,6 +166,8 @@ export const values: Record<string, string> = {
   deterministic: '确定性',
   fast_bf16: 'BF16 加速',
   fast_int8: 'INT8 加速（实验）',
+  legacy: '原有算子',
+  experimental: '实验融合',
 }
 export const quick: Record<string, string[]> = {
   layer_group: [
@@ -195,6 +203,7 @@ export const quick: Record<string, string[]> = {
     'runtime.cache_dir',
     'runtime.ram_cache_mib',
   ],
+  kernels: ['runtime.kernel_mode'],
   precision: ['runtime.device', 'runtime.compute_mode', 'training.precision', 'runtime.base_storage'],
   schedule: ['training.schedule', 'training.warmup_steps', 'training.min_lr_ratio'],
   noise: ['training.timestep', 'training.time_shift', 'training.sigma_mu'],

@@ -42,8 +42,9 @@ MODULES = {
         "runtime.text_encoder_batch_size", "runtime.prefetch_batches",
     )),
     "precision": Module("runtime", "计算与精度", "计算", (
-        "runtime.device", "runtime.compute_mode", "training.precision", "runtime.base_storage",
+        "runtime.device", "runtime.compute_mode", "runtime.kernel_mode", "training.precision", "runtime.base_storage",
     )),
+    "kernels": Module("precision", "融合算子", "算子", ("runtime.kernel_mode",)),
     "schedule": Module("optimizer", "学习率调度", "调度", (
         "training.schedule", "training.warmup_steps", "training.min_lr_ratio",
     )),

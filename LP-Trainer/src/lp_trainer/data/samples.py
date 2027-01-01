@@ -72,6 +72,11 @@ def _pairs(subset):
         yield path, captions.get(key)
 
 
+def count_pairs(subset):
+    """Reuse the training file rules without loading captions or decoding images."""
+    return sum(1 for _ in _pairs(subset))
+
+
 def _bad_constant(value):
     raise ValueError(f"非法 JSON 数值 {value}")
 
@@ -190,17 +195,35 @@ def manifest_digest(manifest):
     return fingerprint([manifest["samples"], manifest["conditions"], manifest["tag_csv"]])
 
 
-def build_manifest(config, parts, samples=None, *, scanned_tags=None):
+def measure_captions(component, config, parts, samples, *, report=False, check=None):
+    """Plan all text inputs once, keeping previews outside the training budget."""
+    from ..plan import uses_tokens
+
+    prompts = {"empty": ""} if config["data"]["caption_dropout"] else {}
+    prompts.update(component.preview_prompts(config["sample"]))
+    conditions = {label: {"image": f"sample/{label}", "caption": f"sample/{label}", "prompt": text}
+                  for label, text in prompts.items()}
+    bind = (component.requires_token_lengths or uses_tokens(config.get("training", {}))
+            or config["runtime"].get("text_encoder_batch_size", 1) > 1)
+    stats = None
+    # Check an explicit ceiling before GPU work, including independent preview
+    # prompts. Keep legacy single-tokenizer manifests and cache keys unchanged.
+    limited = bool(config["data"].get("max_tokens", 0))
+    if report or limited or component.requires_token_lengths or (bind and any("text_tokens" not in s for s in samples)):
+        options = {"conditions": conditions} if component.requires_token_lengths or limited else {}
+        stats = component.measure_tokens(config, parts, samples, bind=bind, check=check, **options)
+    return stats, conditions
+
+
+def build_manifest(config, parts, samples=None, *, scanned_tags=None, conditions=None):
     component = registry.for_config(config)
     data = config["data"]
     if scanned_tags is None:
         scanned_tags = tag_digest(data)
     samples = ([dict(row) for row in samples] if samples is not None
                else scan(data, stride=component.stride))
-    from ..plan import uses_tokens
-    bind = uses_tokens(config.get("training", {})) or config["runtime"].get("text_encoder_batch_size", 1) > 1
-    if bind and any("text_tokens" not in s for s in samples):
-        component.measure_tokens(config, parts, samples, bind=True)
+    if conditions is None:
+        _, conditions = measure_captions(component, config, parts, samples)
     keys = component.cache_keys(config, parts)
     csv_hash = tag_digest(data)
     if csv_hash != scanned_tags:
@@ -215,13 +238,7 @@ def build_manifest(config, parts, samples=None, *, scanned_tags=None):
         s["text"] = key(s["prompt"])
         if s["alpha_mask"]:
             s["mask"] = fingerprint([*keys.mask, *geometry])
-    conds = {}
-    sample = config["sample"]
-    if data["caption_dropout"]:
-        conds["empty"] = ""
-    conds.update(component.preview_prompts(sample))
-    conditions = {label: {"image": f"sample/{label}", "caption": f"sample/{label}",
-                          "prompt": prompt, "text": key(prompt)} for label, prompt in conds.items()}
+    conditions = {label: {**row, "text": key(row["prompt"])} for label, row in conditions.items()}
     from .encoding_plan import bind_batches
     bind_batches(config, samples, conditions)
     manifest = {"samples": samples, "conditions": conditions, "tag_csv": csv_hash}

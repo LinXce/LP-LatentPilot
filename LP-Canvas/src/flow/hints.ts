@@ -1,5 +1,6 @@
 import type { Block, Field, Spec, Workflow } from './types.ts'
 import { providers, shareable, grouped, groupScope } from './valueLinks.ts'
+import { modelProfile } from './layers.ts'
 import { layerPlan } from './layerPlan.ts'
 import { branchIndex, users } from './branches.ts'
 import { acceptsField, effective, parts } from './modules.ts'
@@ -29,6 +30,26 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
     items.push({ message: '此参数不能共享' })
   if (['adapter', 'layers', 'new_lora', 'layer_group'].includes(n.kind)) {
     const a = String(p['components.adapter'] ?? 'lora')
+    const profile = modelProfile(w, n)
+    const blocks = p[a + '.blocks']
+    const chosen = p[a + '.projections']
+    if (
+      profile &&
+      Array.isArray(blocks) &&
+      (blocks.some((b) => !Number.isInteger(b) || Number(b) < 0 || Number(b) >= profile.depth) ||
+        new Set(blocks.map(Number)).size !== blocks.length)
+    )
+      items.push({
+        field: a + '.blocks',
+        message: profile.title + ' 的层号应在 0–' + (profile.depth - 1) + ' 内且不重复',
+      })
+    if (
+      profile &&
+      Array.isArray(chosen) &&
+      (chosen.some((c) => !profile.targets.all.includes(String(c))) ||
+        new Set(chosen.map(String)).size !== chosen.length)
+    )
+      items.push({ field: a + '.projections', message: '请按 ' + profile.title + ' 的投影范围重新选择' })
     if (p[a + '.targets'] === 'custom' && !p[a + '.projections']?.toString())
       items.push({ field: a + '.projections', message: '自定义目标至少选择一个投影' })
   }

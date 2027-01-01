@@ -45,6 +45,85 @@ class ModeTests(unittest.TestCase):
             ids.add(settings_digest(cfg))
         self.assertEqual(len(ids), 3)
 
+    def test_kernel_policy_validation_defaults_and_resume_identity(self):
+        from lp_trainer.identity import snapshot_defaults
+
+        for bad in ("force", 1, False, ""):
+            with self.subTest(bad=bad), self.assertRaisesRegex(UserError, "kernel_mode"):
+                self.cfg(kernel_mode=bad)
+        for mode in ("deterministic", "fast_bf16", "fast_int8"):
+            current = self.cfg(compute_mode=mode)
+            old = copy.deepcopy(current)
+            self.assertEqual(old["runtime"].pop("kernel_mode"), "auto")
+            self.assertEqual(snapshot_defaults(old), current)
+            self.assertEqual(settings_digest(current), settings_digest(old))
+            hashes = {settings_digest(self.cfg(compute_mode=mode, kernel_mode=p))
+                      for p in ("auto", "legacy", "experimental")}
+            self.assertEqual(len(hashes), 1 if mode == "deterministic" else 3)
+            self.assertNotIn("kernel_mode", old["runtime"])
+
+    def test_resume_policy_hint_is_only_given_for_a_single_confirmed_mismatch(self):
+        from lp_trainer.identity import training_identity, verify_identity
+
+        cfg = self.cfg(compute_mode="fast_int8", kernel_mode="auto")
+        changed = self.cfg(compute_mode="fast_int8", kernel_mode="experimental")
+        stored = {**training_identity(cfg), "data": "0" * 64, "components": {"a": "b"}}
+        with self.assertRaisesRegex(UserError, "runtime.kernel_mode.*auto"):
+            verify_identity(stored, training_identity(changed), preflight=True, cfg=changed)
+        self.assertEqual(changed["runtime"]["kernel_mode"], "experimental")
+        changed["training"]["seed"] += 1
+        with self.assertRaisesRegex(UserError, "settings"):
+            verify_identity(stored, training_identity(changed), preflight=True, cfg=changed)
+
+    def test_activation_budget_is_a_portable_execution_hint(self):
+        from lp_trainer.components.memory import activation_budget
+        from lp_trainer.identity import snapshot_defaults
+
+        for name in ("moss_image_base", "moss_image_sft", "anima", "krea2"):
+            for adapter in ("lora", "lokr"):
+                def parse(cap, name=name, adapter=adapter):
+                    return config.parse({
+                        "schema_version": 1, "components": {"base_model": name, "adapter": adapter},
+                        "data": {"directory": "data"}, "runtime": {"activation_cache_mib": cap},
+                    }, self.base)
+
+                with self.subTest(model=name, adapter=adapter):
+                    old = parse(-1)
+                    old["runtime"].pop("activation_cache_mib")
+                    self.assertEqual(snapshot_defaults(old), parse(-1))
+                    for bad in (-2, 1.2, True):
+                        with self.assertRaisesRegex(UserError, "activation_cache_mib"):
+                            parse(bad)
+                    for cap, expected in ((-1, 544), (0, 0), (256, 256), (4096, 544)):
+                        cfg = parse(cap)
+                        self.assertEqual(settings_digest(cfg), settings_digest(old))
+                        self.assertEqual(activation_budget(cfg["runtime"], 800 * MIB), expected * MIB)
+                        self.assertEqual(activation_budget(cfg["runtime"], 100 * MIB), 0)
+
+    def test_attention_retention_obeys_activation_cap_and_offload(self):
+        from lp_trainer.components.anima.training import _modulation_bytes, _retain
+        from lp_trainer.components.krea2.memory import retention as krea_retention
+        from lp_trainer.components.krea2.spec import DEPTH
+
+        plan = {"microbatch_token_rows": 4096}
+        cfg = self.cfg(compute_mode="fast_bf16")
+        spare = 8192 * MIB
+        for cap in (0, 3, 48, 256, 1024, 4096):
+            cfg["runtime"]["activation_cache_mib"] = cap
+            blocks, cost = krea_retention(plan, cfg, 0, spare)
+            self.assertLessEqual(cost, cap * MIB)
+            self.assertEqual(bool(blocks), cap >= 256)
+            self.assertLessEqual(krea_retention(plan, cfg, DEPTH - 1, spare)[0], 1)
+            _, keep, extra = _retain(plan, cfg, 12, spare)
+            self.assertLessEqual(extra, cap * MIB)
+            self.assertLessEqual(keep, 12)
+            if not cap:
+                self.assertEqual(_modulation_bytes(cfg, 12, spare), 0)
+        cfg["runtime"]["activation_offload"] = True
+        self.assertEqual(krea_retention(plan, cfg, 0, spare), (0, 0))
+        self.assertEqual(_retain(plan, cfg, 12, spare), (False, 0, 0))
+        self.assertEqual(_modulation_bytes(cfg, 12, spare), 0)
+
     def test_reject_unknown_cpu_and_fp32_modes(self):
         with self.assertRaisesRegex(UserError, "compute_mode"):
             self.cfg(compute_mode="fast")
@@ -109,13 +188,15 @@ class ModeTests(unittest.TestCase):
         def budget(free=8000, host=5000, count=3):
             return prefetch_budget(plan, DIT, free * MIB, need, count, host * MIB)
 
-        device, host = budget()
+        device, host, staged = budget()
+        self.assertFalse(staged)
         self.assertEqual(host, 300 * MIB)
         self.assertGreaterEqual(device, 200 * MIB)
         self.assertLess(device, 201 * MIB)
-        self.assertEqual(budget(count=1), (0, 0))
-        self.assertEqual(budget(free=6455), (0, 0))
-        self.assertEqual(budget(host=3600), (0, 0))
+        self.assertEqual(budget(count=1), (0, 0, False))
+        self.assertEqual(budget(free=6455), (0, 0, False))
+        self.assertEqual(budget(host=3600), (device, 200 * MIB, True))
+        self.assertEqual(budget(host=3247), (0, 0, False))
 
     def test_math_flags_restored_after_failure(self):
         prev = torch.are_deterministic_algorithms_enabled()

@@ -60,7 +60,7 @@ class LoKr(Adapter):
     def projection_export(self, options, layout):
         shapes = {name: factor_shapes(*dims, options) for name, dims in layout.items()}
         names = {key: key for key in next(iter(shapes.values()), {})}
-        return ProjectionExport(names, shapes, effective_alpha(options))
+        return ProjectionExport(names, shapes, effective_alpha(options), getattr(layout, "export_names", None))
 
     def parameter_count(self, options, layout):
         return sum(rows * cols for dims in layout.values()

@@ -1,11 +1,13 @@
 import { branchIndex, users } from './branches.ts'
 import { effective } from './modules.ts'
-import { estimateLoRA, layerIds, presets, projections } from './layers.ts'
-import type { Block, Params, Workflow } from './types.ts'
+import { estimateLoRA, modelProfile } from './layers.ts'
+import { offline } from './graph.ts'
+import type { Block, Params, Workflow, Snapshot } from './types.ts'
 
 type Plan = { count: number; parameters: number; conflict?: string }
 
-function projectionSet(p: Params) {
+function projectionSet(p: Params, presets: Record<string, string[]>) {
+  const projections = presets.all
   const mode = String(p['lora.targets'] ?? 'all')
   const names = mode === 'custom' ? p['lora.projections'] : Object.hasOwn(presets, mode) && presets[mode]
   if (!Array.isArray(names) || !names.length || names.length > projections.length) return
@@ -17,28 +19,38 @@ function rankOf(v: unknown, minimum = 1) {
   return typeof v === 'number' && Number.isInteger(v) && v >= minimum && v <= 256
 }
 
-// The editor can count standard 42-block MOSS projections without model files.
 // Actual model dimensions, allocator reserves and activations belong to preflight.
-export function layerPlan(w: Workflow, host: Block): Plan | undefined {
+export function layerPlan(w: Workflow, host: Block, snapshot: Snapshot = offline): Plan | undefined {
   if (host.kind !== 'new_lora' && host.kind !== 'adapter') return
+  const layout = modelProfile(w, host, snapshot)
+  if (!layout) return
+  const base = layout.id + '/lora'
+  const defaultRank =
+    snapshot.catalogs[base]?.fields['lora.rank']?.default ??
+    offline.catalogs[base]?.fields['lora.rank']?.default
   const p = effective(w, host)
   if ((p['components.adapter'] ?? 'lora') !== 'lora') return
   const { incoming, byId } = branchIndex(w)
   const groups = (incoming.get(host.id) ?? []).filter((edge) => edge.port === 'group')
   const mod = p['lora.mod_rank'] ?? 0
-  if (!rankOf(mod, 0)) return
-  const plan: Plan = { count: mod ? 1 : 0, parameters: Number(mod) * 3072 * 7 }
+  if (!rankOf(mod, 0) || (mod && !layout.modulation)) return
+  const [input, output] = layout.modulation ?? [0, 0]
+  const plan: Plan = { count: mod ? 1 : 0, parameters: Number(mod) * (input + output) }
+  const layerIds = Array.from({ length: layout.depth }, (_, i) => i)
   const owner = new Map<string, number>()
   for (let i = 0; i < Math.max(1, groups.length); i++) {
     const group = groups.length ? byId.get(groups[i].source) : host
     if (!group || (groups.length && group.kind !== 'layer_group')) return
     const item = group === host ? p : effective(w, group)
-    const rank = item['lora.rank'] ?? p['lora.rank'] ?? 16
-    const names = projectionSet(item)
+    const rank = item['lora.rank'] ?? p['lora.rank'] ?? defaultRank
+    const names = projectionSet(item, layout.targets)
     const blocks = item['lora.blocks'] ?? []
     if (!rankOf(rank) || !names || !Array.isArray(blocks) || blocks.length > layerIds.length) return
     const ids = blocks.length ? blocks.map(Number) : layerIds
-    if (!ids.every((id) => Number.isInteger(id) && id >= 0 && id < 42) || new Set(ids).size !== ids.length)
+    if (
+      !ids.every((id) => Number.isInteger(id) && id >= 0 && id < layout.depth) ||
+      new Set(ids).size !== ids.length
+    )
       return
     if (groups.length > 1) {
       for (const layer of ids) {
@@ -56,7 +68,7 @@ export function layerPlan(w: Workflow, host: Block): Plan | undefined {
       }
     }
     plan.count += names.length * ids.length
-    plan.parameters += estimateLoRA(ids.length, names, Number(rank))
+    plan.parameters += estimateLoRA(ids.length, names, Number(rank), layout)
   }
   return plan
 }

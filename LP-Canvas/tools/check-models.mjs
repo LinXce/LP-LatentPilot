@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { withPage } from './with-engine.mjs'
+import { templates } from '../src/flow/templates.ts'
+
+await withPage(async (page) => {
+  const w = templates.find((t) => t.title.startsWith('Anima')).create()
+  await page.evaluate((w) => localStorage.setItem('lp.canvas.workflow.v1', JSON.stringify(w)), w)
+  await page.reload()
+  await page.locator('.connection i.lit').waitFor()
+  const field = (k) => page.locator('[id="in-' + k + '"]')
+  const select = async (k) => {
+    await page.locator('button[title="适应视图 (F)"]').click()
+    await page
+      .locator('.block.' + k + ' header strong')
+      .first()
+      .click()
+  }
+  const change = async (model) => {
+    await select('model')
+    await field('components.base_model').selectOption(model)
+  }
+  await select('runtime')
+  const budget = field('runtime.activation_cache_mib')
+  assert.equal(await budget.inputValue(), '-1')
+  await page.getByRole('button', { name: '激活缓存预算 (MiB) 参数详情' }).click()
+  assert.match(
+    await page.locator('.detail').filter({ hasText: 'runtime.activation_cache_mib' }).innerText(),
+    /0 关闭/,
+  )
+  await budget.fill('0')
+  await budget.blur()
+  await select('new_lora')
+  assert.equal(await field('lora.mod_rank').count(), 0)
+  assert.equal(await field('lora.rank').inputValue(), '32')
+  await select('optimizer')
+  assert.equal(Number(await field('training.learning_rate').inputValue()), 0.00002)
+  await select('layers')
+  assert.equal(await page.locator('.layer-grid button').count(), 28)
+  await field('lora.targets').selectOption('cross_attention')
+  assert.match(await page.locator('.layer-result').innerText(), /112 个投影/)
+  await field('lora.blocks').fill('0,12,27')
+  await field('lora.blocks').blur()
+  assert.match(await page.locator('.layer-result').innerText(), /12 个投影/)
+  await change('krea2')
+  await select('layers')
+  assert.equal(await field('lora.targets').inputValue(), 'custom')
+  assert.equal(await page.locator('.pick-projections button').count(), 8)
+  await field('lora.targets').selectOption('attention')
+  assert.match(await page.locator('.layer-result').innerText(), /140 个投影/)
+  await select('new_lora')
+  assert.equal(await field('lora.rank').inputValue(), '16')
+  await change('moss_image_base')
+  await select('new_lora')
+  await field('lora.mod_rank').fill('4')
+  await field('lora.mod_rank').blur()
+  await select('layers')
+  assert.equal(await page.locator('.layer-grid button').count(), 42)
+  await change('anima')
+  await select('layers')
+  assert.equal(await field('lora.targets').inputValue(), 'cross_attention')
+  assert.equal(await field('lora.blocks').inputValue(), '0,12,27')
+  await page.screenshot({ path: 'local/model-layers.png' })
+  await page.keyboard.press('Control+z')
+  await select('new_lora')
+  assert.equal(await field('lora.mod_rank').inputValue(), '4')
+  await page.keyboard.press('Control+y')
+  await select('model')
+  assert.equal(await field('components.base_model').inputValue(), 'anima')
+  const save = page.waitForEvent('download')
+  await page.keyboard.press('Control+s')
+  const raw = await readFile(await (await save).path(), 'utf8')
+  const graph = JSON.parse(raw)
+  assert.doesNotMatch(raw, /drafts|inactive|lora\.mod_rank/)
+  assert.equal(graph.nodes.find((n) => n.kind === 'model').params['components.base_model'], 'anima')
+  assert.deepEqual(graph.nodes.find((n) => n.kind === 'layers').params['lora.blocks'], [0, 12, 27])
+  assert.equal(graph.nodes.find((n) => n.kind === 'runtime').params['runtime.activation_cache_mib'], 0)
+})

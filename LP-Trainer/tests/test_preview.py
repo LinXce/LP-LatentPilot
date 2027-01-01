@@ -4,18 +4,20 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import torch
 from PIL import Image
 from safetensors.torch import load_file
 
+from lp_trainer import sampling
 from lp_trainer.cache import Reader, encode
 from lp_trainer.config import load
 from lp_trainer.core import train
 from lp_trainer.files import UserError, read_json
 from lp_trainer.models.encoders import Captions
 from lp_trainer.models.moss import MossDiT
+from lp_trainer.models.token_plan import Unsupported
 from lp_trainer.run import prepare, request_stop
 from lp_trainer.sampling import due, sigmas
 from tests.fixtures import DIT, tiny_pipeline
@@ -47,7 +49,12 @@ class PreviewTests(unittest.TestCase):
         (self.root / "data/2.txt").write_text("a" * 90, encoding="utf8")
         cfg = load(self.path)
         cfg["data"]["max_tokens"] = 16
-        run = prepare(cfg)
+        with self.assertRaisesRegex(UserError, r"2\.txt.+token"):
+            prepare(cfg)
+        # Older MOSS templates unsupported by a read-only check must retain
+        # the encoder-side guard, including when loading a prepared task.
+        with patch("lp_trainer.models.token_plan.counter", side_effect=Unsupported("template")):
+            run = prepare(cfg)
         with (run.stage("cache-text"),
               patch("lp_trainer.models.encoders.Captions._load", side_effect=AssertionError("loaded")),
               self.assertRaisesRegex(UserError, r"2\.txt.+token")):
@@ -72,7 +79,11 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(encode(again, "text"), 0)
 
         # With a shared cache, a lower explicit cap must still be enforced.
-        limited = prepare({**cfg, "data": {**cfg["data"], "max_tokens": 4096}})
+        limited_cfg = {**cfg, "data": {**cfg["data"], "max_tokens": 4096}}
+        with self.assertRaisesRegex(UserError, r"sample/0.+4097.+data.max_tokens=4096"):
+            prepare(limited_cfg)
+        with patch("lp_trainer.models.token_plan.counter", side_effect=Unsupported("template")):
+            limited = prepare(limited_cfg)
         with (limited.stage("cache-text"),
               patch.object(Captions, "_load", side_effect=AssertionError("loaded")),
               self.assertRaisesRegex(UserError, r"sample/0.+4097.+data.max_tokens=4096")):
@@ -147,6 +158,54 @@ class PreviewTests(unittest.TestCase):
                 self.assertEqual(project.call_count, 3)
             with self.assertRaisesRegex(UserError, "推理"):
                 model(x, t1, positive, context_mask=torch.ones(1, 7).bool(), preview_cache=cache)
+
+    def test_decoder_reused_within_preview_only_and_errors_drop_cached_state(self):
+        run = self.setup_run()
+        run.cfg["sample"]["prompts"] = ["first", "second", "third"]
+        model = torch.nn.Identity().train()
+        device = torch.device("cpu")
+        factory = Mock()
+        latent = torch.zeros(1, 1, 1, 1)
+        with patch.object(sampling, "denoise", return_value=latent), patch.object(sampling, "_write"):
+            for step in (1, 2):
+                self.assertEqual(sampling.preview(run, model, None, device, step, 1, image_factory=factory), 0)
+                self.assertTrue(model.training)
+                self.assertEqual(factory.call_count, step)
+            factory.return_value.decode.side_effect = [latent, RuntimeError("decoder"), latent]
+            self.assertEqual(sampling.preview(run, model, None, device, 3, 1, image_factory=factory), 1)
+            self.assertEqual(factory.call_count, 4)
+
+    def test_auto_decode_releases_failed_cuda_decoder_before_cpu_retry(self):
+        run = Mock(cfg={"sample": {"decode_device": "auto"}})
+        gpu, cpu = torch.device("cuda"), torch.device("cpu")
+        factory = Mock()
+        cached = Mock()
+        cached.decode.side_effect = torch.cuda.OutOfMemoryError
+        with (patch.object(torch.cuda, "mem_get_info", return_value=(4 * 2**30, 8 * 2**30)),
+              patch.object(torch.cuda, "empty_cache")):
+            cache = {gpu: cached}
+            result, where = sampling.decode(run, "latent", gpu, image_factory=factory, cache=cache)
+            self.assertEqual(where, "cpu")
+            self.assertIs(result, factory.return_value.decode.return_value)
+            factory.assert_called_once_with(run.parts, run.cfg, cpu, run.emit)
+            self.assertEqual(cache, {cpu: factory.return_value})
+            run.cfg["sample"]["decode_device"] = "cuda"
+            with self.assertRaises(torch.cuda.OutOfMemoryError):
+                sampling.decode(run, "latent", gpu, image_factory=factory, cache={gpu: cached})
+
+    def test_denoise_retries_once_only_after_discarding_cached_decoder(self):
+        run = Mock()
+        run.stopping.return_value = False
+        gpu = torch.device("cuda")
+        cache = {gpu: object()}
+        with (patch.object(sampling, "denoise", side_effect=[torch.cuda.OutOfMemoryError, "ok",
+                                                            torch.cuda.OutOfMemoryError]) as denoise,
+              patch.object(torch.cuda, "empty_cache")):
+            self.assertEqual(sampling._denoise_one(run, None, None, gpu, 1, 3, None, cache), "ok")
+            self.assertFalse(cache)
+            self.assertEqual(denoise.call_args_list[0], denoise.call_args_list[1])
+            with self.assertRaises(torch.cuda.OutOfMemoryError):
+                sampling._denoise_one(run, None, None, gpu, 1, 3, None, cache)
 
     def test_sampling_error_and_stop(self):
         run = self.setup_run()

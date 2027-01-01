@@ -129,6 +129,9 @@
 .path-list > button svg {
   color: var(--a);
 }
+.paste-path input {
+  flex: 1;
+}
 .paths .flex-row {
   justify-content: center;
 }

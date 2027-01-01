@@ -261,9 +261,36 @@ function saveNative() {
             {{ display(info.effective?.runtime?.device) }}
           </h4>
           <p>
-            {{ info.targets }} 个目标投影 · {{ info.estimates.trainable.toLocaleString() }} 个可训练参数 ·
-            预估设备内存 {{ bytes(info.estimates.estimated_device_bytes) }}（含预留）
+            {{ info.targets }} 个目标投影 · {{ info.estimates.trainable.toLocaleString() }} 个可训练参数
           </p>
+          <details v-if="info.estimates.estimated_device_bytes != null" class="memory-estimate">
+            <summary>
+              预估设备内存 {{ bytes(info.estimates.estimated_device_bytes) }}
+              {{ info.effective?.runtime?.auto_offload ? '（自动卸载前，含预留）' : '（含预留）' }}
+            </summary>
+            <p v-if="info.estimates.resident_model_bytes != null && info.estimates.reserve_bytes != null">
+              常驻底模 {{ bytes(info.estimates.resident_model_bytes) }} · 训练预留
+              {{ bytes(info.estimates.reserve_bytes) }}
+              <template v-if="info.estimates.checkpoint_host_bytes">
+                · 另外占用主存约 {{ bytes(info.estimates.checkpoint_host_bytes) }}
+              </template>
+            </p>
+            <p
+              v-if="
+                info.estimates.training_device_bytes != null &&
+                info.estimates.activation_device_bytes != null
+              "
+            >
+              预留内含训练状态 {{ bytes(info.estimates.training_device_bytes) }}、激活
+              {{ bytes(info.estimates.activation_device_bytes) }} 和临时工作区。
+            </p>
+            <p>
+              <template v-if="info.effective?.runtime?.auto_offload">
+                启动时会按可用显存调整卸载层数。
+              </template>
+              可选缓存和预取另按剩余空间安排。编码和采样的峰值可能不同。
+            </p>
+          </details>
           <p
             v-if="String(info.effective?.runtime?.compute_mode ?? 'deterministic') !== 'deterministic'"
             class="caution"

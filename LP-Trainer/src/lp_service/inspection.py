@@ -36,7 +36,7 @@ def model_identity(plan):
 def input_identity(samples, tags):
     # Token lengths are derived from the separately pinned tokenizer after scanning.
     if samples and "text_tokens" in samples[0]:
-        samples = [{k:v for k,v in row.items() if k not in ("text_tokens","budget_text","image_tokens")}
+        samples = [{k:v for k,v in row.items() if k not in ("text_tokens", "source_tokens", "budget_text", "image_tokens")}
                    for row in samples]
     return fingerprint([tags, samples])
 

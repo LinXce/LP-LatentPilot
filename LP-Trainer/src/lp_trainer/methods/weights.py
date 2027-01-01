@@ -17,13 +17,14 @@ def export_weights(directory, name, targets, step, run_id, *, component, method,
                    ema=None, adapter_revision=1):
     state = {}
     for key, layer in targets.items():
+        prefix = component.export_prefix(key)
         for side, suffix_name in layer.export_names.items():
             value = getattr(layer, side) if ema is None else ema[f"{key}.{side}"]
             data = value.detach().to(device="cpu", dtype=torch.bfloat16)
             if not torch.isfinite(data).all():
                 raise UserError(f"导出张量含非有限值 {key}.{side}")
-            state[f"{key}.{suffix_name}"] = data.contiguous()
-        state[f"{key}.alpha"] = torch.tensor(layer.alpha, dtype=torch.float32)
+            state[f"{prefix}.{suffix_name}"] = data.contiguous()
+        state[f"{prefix}.alpha"] = torch.tensor(layer.alpha, dtype=torch.float32)
     return write_export(directory, name, state, step, run_id, component=component, method=method,
                         final=final, is_ema=ema is not None, adapter_revision=adapter_revision,
                         layers=len(targets))
@@ -57,19 +58,20 @@ def write_export(directory, name, state, step, run_id, *, component, method, fin
     return path
 
 
-def initialize_weights(path: Path, targets):
+def initialize_weights(path: Path, targets, *, component=None):
     """Only accept an exact match for all projection keys. Never import pickle data."""
     if path.suffix.lower() != ".safetensors" or not path.is_file():
         raise UserError("resume.weights 需要 safetensors 文件")
     state = load_file(path, device="cpu")
     incoming = {}
     for key, layer in targets.items():
-        alpha = state.pop(f"{key}.alpha", None)
+        prefix = component.export_prefix(key) if component else key
+        alpha = state.pop(f"{prefix}.alpha", None)
         if (alpha is None or alpha.numel() != 1
                 or not math.isclose(alpha.item(), layer.alpha, rel_tol=1e-7)):
             raise UserError(f"微调权重缺少匹配的 alpha {key}")
         for side, suffix_name in layer.export_names.items():
-            name = f"{key}.{suffix_name}"
+            name = f"{prefix}.{suffix_name}"
             if name not in state:
                 raise UserError(f"微调权重缺少 {name}")
             incoming[f"{key}.{side}"] = state.pop(name)

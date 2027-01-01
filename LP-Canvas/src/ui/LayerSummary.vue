@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { snapshot } from '../client'
+import { modelProfile } from '../flow/layers'
 import { layerPlan, parentAdapters, stateSize } from '../flow/layerPlan'
 import type { Block, Workflow } from '../flow/types'
 
@@ -8,11 +10,12 @@ const summary = computed(() => {
   const { flow, node } = props
   const parents = parentAdapters(flow, node)
   const host = parents.length === 1 ? parents[0] : node
-  const plan = layerPlan(flow, host)
-  if (!plan) return
+  const layout = modelProfile(flow, host, snapshot.value)
+  const plan = layerPlan(flow, host, snapshot.value)
+  if (!plan || !layout) return
   const counts = plan.conflict ? undefined : stateSize(flow, host, plan.parameters)
   const sizes = counts && [counts[0], counts[counts.length - 1]].map((n) => n.toFixed(1))
-  return { ...plan, fromParent: host !== node, size: sizes && [...new Set(sizes)].join('–') }
+  return { ...plan, layout, fromParent: host !== node, size: sizes && [...new Set(sizes)].join('–') }
 })
 </script>
 <template>
@@ -24,7 +27,10 @@ const summary = computed(() => {
         <strong>{{ summary.parameters.toLocaleString() }} 个参数</strong>
         <span v-if="summary.size">设备训练状态约 {{ summary.size }} MiB</span>
       </summary>
-      <p>按标准 42 层 MOSS 估算，含各训练分组和共享调制层。以预检读取底模后的结果为准。</p>
+      <p>
+        按 {{ summary.layout.title }} 的
+        {{ summary.layout.depth }} 层结构和当前训练范围估算。以预检读取底模后的结果为准。
+      </p>
       <p v-if="summary.size">
         按各任务的权重、梯度、优化器状态和设备上的 EMA 计算。另需为底模、激活和临时张量留出空间。
       </p>

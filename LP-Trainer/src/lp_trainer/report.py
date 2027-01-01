@@ -13,7 +13,7 @@ from .control import live_record
 from .files import UserError, plain_path, read_json, sha256
 
 _INVALID = (OSError, ValueError, KeyError, TypeError, SafetensorError, Image.DecompressionBombError)
-_STATISTICS = ("trained_examples", "seconds", "setup_seconds", "update_seconds", "save_seconds",
+_STATISTICS = ("offloaded", "trained_examples", "seconds", "setup_seconds", "update_seconds", "save_seconds",
                "validation_loss", "validation_step", "validation_examples", "best_validation_loss",
                "best_validation_step", "validation_seconds", "preview_seconds", "sample_errors", "cache_reads", "ram_cache_hits",
                "ram_cache_peak_bytes", "peak_allocated_mib", "peak_reserved_mib", "peak_process_mib")
@@ -169,9 +169,9 @@ def _outcome(run, report, last, checkpoints):
             if (not isinstance(outputs, list) or not all(isinstance(p, str) for p in outputs)
                     or len(outputs) != len(expected) or set(outputs) != expected):
                 raise UserError("结果中的导出清单与已验证的权重不符")
-        report.update(status=status, step=step, metrics={
-            k: result[k] for k in _STATISTICS if type(result.get(k)) in (int, float) and math.isfinite(result[k])
-        })
+        measured = {k: result[k] for k in _STATISTICS
+                    if type(result.get(k)) in (int, float) and math.isfinite(result[k])}
+        report.update(status=status, step=step, metrics={**measured, "updated": step - initial})
     elif last.get("event") in ("error", "stopped"):
         report["status"] = "failed" if last["event"] == "error" else "stopped"
     elif started.exists() or checkpoints:

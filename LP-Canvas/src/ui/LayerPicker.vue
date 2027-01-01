@@ -1,13 +1,24 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { estimateLoRA, layerIds, parseLayers, presets, ranges } from '../flow/layers'
+import { estimateLoRA, parseLayers, ranges } from '../flow/layers'
 import { notify } from '../client'
-import type { Params } from '../flow/types'
-const props = defineProps<{ field: string; ids: number[]; params: Params; disabled: boolean }>()
+import type { Params, ProjectionSchema } from '../flow/types'
+const props = defineProps<{
+  layout: ProjectionSchema
+  field: string
+  ids: number[]
+  params: Params
+  disabled: boolean
+}>()
 const emit = defineEmits<{ change: [ids: number[]] }>()
-const active = computed(() => (props.ids.length ? props.ids : layerIds))
+const layerIds = computed(() => Array.from({ length: props.layout.depth }, (_, i) => i))
+const active = computed(() =>
+  props.ids.length ? props.ids.filter((i) => layerIds.value.includes(i)) : layerIds.value,
+)
+const invalid = computed(() => props.ids.length && active.value.length !== props.ids.length)
 const method = computed(() => props.field.split('.')[0])
 const names = computed(() => {
+  const presets = props.layout.targets
   const methodKey = method.value
   const preset = String(props.params[methodKey + '.targets'] ?? 'all')
   if (Object.hasOwn(presets, preset)) return presets[preset]
@@ -27,7 +38,7 @@ function choose(ids: number[]) {
 function apply(e: Event) {
   const input = e.target as HTMLInputElement
   try {
-    const ids = parseLayers(input.value)
+    const ids = parseLayers(input.value, props.layout.depth)
     emit('change', ids)
     input.value = ranges(ids)
   } catch (error) {
@@ -41,21 +52,24 @@ function apply(e: Event) {
     <input
       :id="'in-' + field"
       :value="ranges(ids)"
-      placeholder="全部层，例 0-5,12,20-41"
+      :placeholder="'全部层，例 0-5,12,20-' + (layout.depth - 1)"
       :disabled="disabled"
       @change="apply"
     />
     <div class="layer-actions">
       <button :disabled="disabled" @click="emit('change', [])">全选</button>
       <button
-        :disabled="disabled || active.length === 42"
+        :disabled="disabled || active.length === layout.depth"
         @click="choose(layerIds.filter((i) => !active.includes(i)))"
       >
         反选
       </button>
-      <button :disabled="disabled" @click="choose(layerIds.slice(10))">10–41</button>
-      <span>{{ active.length }} / 42 层</span>
+      <button v-if="layout.depth > 10" :disabled="disabled" @click="choose(layerIds.slice(10))">
+        10–{{ layout.depth - 1 }}
+      </button>
+      <span>{{ active.length }} / {{ layout.depth }} 层</span>
     </div>
+    <p v-if="invalid" class="warning">当前底模只支持 0–{{ layout.depth - 1 }} 层，请重新选择。</p>
     <div class="layer-grid" role="group" aria-label="训练层">
       <button
         v-for="i in layerIds"
@@ -68,13 +82,18 @@ function apply(e: Event) {
         {{ i }}
       </button>
     </div>
-    <div class="layer-result" aria-live="polite">
+    <div
+      v-if="!invalid && names.every((n) => layout.targets.all.includes(n))"
+      class="layer-result"
+      aria-live="polite"
+    >
       {{ active.length * names.length }} 个投影
       <template
         v-if="method === 'lora' && Object.hasOwn(params, 'lora.rank') && !params['lora.groups']?.toString()"
       >
         · 约
-        {{ estimateLoRA(active.length, names, Number(params['lora.rank'] ?? 16)).toLocaleString() }} 个参数
+        {{ estimateLoRA(active.length, names, Number(params['lora.rank']), layout).toLocaleString() }}
+        个参数
       </template>
     </div>
   </div>

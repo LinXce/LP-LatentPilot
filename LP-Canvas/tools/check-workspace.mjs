@@ -11,7 +11,27 @@ await withPage(async (page, server) => {
   assert.deepEqual(await kinds(), ['adapter', 'layer_group', 'new_lora'])
   await page.locator('.library input').fill('lora.svd_drop_loud')
   assert.deepEqual(await kinds(), ['adapter', 'calibration', 'new_lora'])
+  for (const term of [
+    'Anima Base',
+    'anima',
+    'Krea 2',
+    'krea2',
+    'ＫＲＥＡ-２',
+    'MOSS SFT',
+    'moss_image_base',
+  ]) {
+    await page.locator('.library input').fill(term)
+    assert.deepEqual(await kinds(), ['model'], term)
+  }
   await page.locator('.library input').fill('')
+  await page.locator('.stage').focus()
+  await page.keyboard.press('Space')
+  const quick = page.getByPlaceholder('搜索兼容节点')
+  for (const term of ['anima', 'KREA 2']) {
+    await quick.fill(term)
+    assert.deepEqual(await page.locator('.port-menu button').allInnerTexts(), ['底模组件'], term)
+  }
+  await quick.press('Escape')
   const header = page.locator('[data-node=model] header strong')
   await header.click()
   await page.keyboard.down('Control')
@@ -58,11 +78,13 @@ await withPage(async (page, server) => {
   await rename(other, '另一窗口改动')
   assert.equal((await read()).name, '主窗口草稿')
   await other.close()
-  await page.locator('.workflows summary').filter({ hasText: '最近工作流' }).click()
-  await page.locator('.workflows button').filter({ hasText: '另一窗口改动' }).click()
+  await page.locator('.flowname').click()
+  await page.getByRole('tab', { name: '最近工作流' }).click()
+  await page.locator('.workflow-list button').filter({ hasText: '另一窗口改动' }).click()
   await page.waitForTimeout(470)
   assert.equal((await read()).name, '另一窗口改动')
   const file = page.waitForEvent('download')
+  await page.locator('.flowname').click()
   await page.locator('.save').click()
   const exported = JSON.parse(await readFile(await (await file).path(), 'utf8'))
   assert.ok(exported.engine && !JSON.stringify(exported).includes('drafts'))

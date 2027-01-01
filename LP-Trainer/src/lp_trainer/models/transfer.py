@@ -69,7 +69,10 @@ def _stream(url, tmp, size, report):
 
 def download(repo: dict, name: str, path: Path, emit):
     spec = repo["files"][name]
-    url = f"https://huggingface.co/{repo['id']}/resolve/{repo['revision']}/{name}"
+    remote = spec.get("repo_id", repo["id"])
+    revision = spec.get("revision", repo["revision"])
+    filename = spec.get("filename", name)
+    url = f"https://huggingface.co/{remote}/resolve/{revision}/{filename}"
     path = plain_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = plain_path(path.with_suffix(path.suffix + ".part"))
@@ -101,6 +104,9 @@ def download(repo: dict, name: str, path: Path, emit):
                 report(spec["size"])
                 return
             except (OSError, http.client.HTTPException) as exc:
+                if isinstance(exc, HTTPError) and exc.code in (401, 403):
+                    raise UserError(f"{name} 需要访问权限。请在 https://huggingface.co/{remote} 核对授权，"
+                                    "将文件放到本机并指定模型路径") from None
                 retry = not isinstance(exc, HTTPError) or exc.code in (408, 429, 500, 502, 503, 504)
                 if attempt == 2 or not retry:
                     cause = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__

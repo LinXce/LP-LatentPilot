@@ -1,17 +1,22 @@
-import { doc, edit, focus, readonly, select } from './editor'
+import { doc, edit, focus, readonly, select, jump } from './editor'
 import { notify, specs } from '../client'
 import type { Block } from './types'
-import { expandParts, mergeParts } from './modules'
+import { expandParts, mergeParts, exposeKernels } from './modules'
 import { layout } from './visual'
 import { example } from './graph'
 
 export function toggleParts(host: Block, merge: boolean, only?: string) {
   if (readonly.value) return
   try {
-    const change = (merge ? mergeParts : expandParts)(doc.value, host, specs.value, only)
+    const w = doc.value
+    const direct =
+      host.kind === 'runtime' && only === 'kernels' && !merge
+        ? exposeKernels(w, host, specs.value)
+        : undefined
+    if (direct?.nodes === w.nodes) return jump(direct.selected)
+    const change = direct ?? (merge ? mergeParts : expandParts)(w, host, specs.value, only)
     // Reflow only a stock or explicitly auto-arranged single task. Freehand
     // layouts, multi-branch graphs and user-created groups stay in place.
-    const w = doc.value
     if (w.nodes.filter((n) => n.kind === 'train').length === 1 && !w.nodes.some((n) => n.group)) {
       const samePositions = (nodes: Block[]) =>
         nodes.length === w.nodes.length &&
@@ -19,8 +24,8 @@ export function toggleParts(host: Block, merge: boolean, only?: string) {
       if (samePositions(layout(w)) || (w.nodes.length === 6 && samePositions(example().nodes)))
         change.nodes = layout({ ...w, ...change })
     }
-    if (!edit(change)) return
-    select(host.id)
+    if (!edit({ nodes: change.nodes, edges: change.edges })) return
+    select(direct?.selected ?? host.id)
     focus.value = { fit: true }
   } catch (error) {
     notify(error)

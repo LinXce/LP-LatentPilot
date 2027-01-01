@@ -1,0 +1,157 @@
+"""Optional LoRA up projection fused with the frozen INT8 output conversion."""
+
+from functools import lru_cache
+
+import torch
+from torch.autograd.function import once_differentiable
+
+from ..models import cuda_ops
+from ..models.nvrtc import compile_kernel
+from ..models.quant import FrozenProjection
+from .lora_source import UP
+
+_RANKS = (16, 32, 64)
+
+
+@lru_cache(maxsize=12)
+def _compile(device, rank):
+    with torch.cuda.device(device):
+        return compile_kernel(f"#define RANK {rank}\n" + UP, "lp_lora_up")
+
+
+def _launch(kernel, accum, steps, scale, low, up, out, alpha):
+    rows, cols = out.shape
+    kernel(grid=(cols // 16, (rows + 63) // 64, 1), block=(32, 4, 1),
+           args=[accum, steps, scale, int(scale.numel() > 1), low, up, out, rows, cols, float(alpha)])
+
+
+def _matches_addmm(kernel, accum, out, rank, alpha):
+    """Probe the installed GEMM at its real shape. Reuse the pending output as scratch."""
+    rows, cols = out.shape
+    if rows == 1:
+        return False  # A one-row GEMV can use a different reduction order.
+    rng = torch.Generator(device=out.device).manual_seed(219)
+    low = torch.randn((rows, rank), device=out.device, dtype=out.dtype, generator=rng)
+    up = torch.randn((cols, rank), device=out.device, dtype=out.dtype, generator=rng)
+    out.zero_().addmm_(low, up.T, alpha=alpha)
+    # No second full projection. Limit the BF16 comparison to 8 MiB.
+    # Zero row steps isolate the up projection even when the real LoRA is
+    # initialized to zero. Never change the actual activations or weights.
+    sample = out[:max(1, 2**22 // cols)]
+    check = torch.empty_like(sample)
+    steps = out.new_zeros(sample.size(0), dtype=torch.float32)
+    scale = out.new_ones(1, dtype=torch.float32)
+    _launch(kernel, accum, steps, scale, low, up, check, alpha)
+    return torch.equal(check, sample)
+
+
+class _Plan:
+    """Share one per-rank cache across layers of this run, never across trainings."""
+
+    def __init__(self, kernel, emit):
+        self.kernel = kernel
+        self.emit = emit
+        self.decisions = {}
+        self.reported = set()
+        self.fused_calls = self.fallback_calls = 0
+
+    def accepts(self, accum, out, rank, alpha):
+        rows, cols = out.shape
+        key = (rows, cols, alpha, torch.are_deterministic_algorithms_enabled())
+        if key not in self.decisions:
+            ok = _matches_addmm(self.kernel, accum, out, rank, alpha)
+            self.decisions[key] = ok
+            if not ok and cols not in self.reported:
+                # Caption lengths vary by batch. Report one example per width
+                # and keep the full call counts for the run summary.
+                self.reported.add(cols)
+                self.emit("lora_up_fallback", rank=rank, rows=rows, columns=cols, scale=alpha)
+        if self.decisions[key]:
+            self.fused_calls += 1
+            return True
+        self.fallback_calls += 1
+        return False
+
+
+def enable(layers, device, emit):
+    if device.type != "cuda":
+        return
+    kernels = {}
+    count = 0
+    for layer in layers:
+        base, rank = layer.base, layer.up.shape[1]
+        if (type(base) is not FrozenProjection or not base.kernels or base.weight.dtype != torch.int8
+                or base.embedding or base.relative is not None or base.bias is not None or base.out_features < 2048
+                or base.out_features % 16 or rank not in _RANKS):
+            continue
+        if rank not in kernels:
+            try:
+                kernels[rank] = _Plan(_compile(device, rank), emit)
+            except torch.cuda.OutOfMemoryError:
+                raise
+            except (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+                emit("warning", message=f"LoRA Rank {rank} 融合算子编译失败（{type(exc).__name__}），使用 addmm")
+                kernels[rank] = None
+        if kernels[rank] is not None:
+            layer.int8_up = (rank, kernels[rank])
+            count += 1
+    if count:
+        emit("lora_up", projections=count, ranks=sorted(k for k, v in kernels.items() if v is not None))
+
+
+def supported(x, low, up, base, rank):
+    if (not x.is_cuda or not base.training or not base.kernels or x.ndim < 2 or x.numel() == 0
+            or base._forward_hooks or base._forward_pre_hooks or base._backward_hooks or base._backward_pre_hooks
+            or x.dtype != torch.bfloat16 or low.dtype != x.dtype or up.dtype != x.dtype
+            or low.device != x.device or up.device != x.device or not low.is_contiguous()
+            or not up.is_contiguous() or low.data_ptr() % 4 or up.data_ptr() % 4
+            or up.shape != (base.out_features, rank) or low.shape != (*x.shape[:-1], rank)
+            or base.out_features % 16 or base.weight.shape != (base.out_features, base.in_features)):
+        return False
+    rows = low.numel() // rank
+    return rows <= 65535 and rows * base.out_features < 2**31
+
+
+def fused(x, frozen_input, low, up, base, alpha, plan):
+    # Keep the original tensor identity for share_input. The view is only the
+    # autograd edge for dX. No copy or separate quantization for each sibling.
+    with torch.no_grad():
+        parts = cuda_ops.int8_accumulate(x, base, False)
+    return Up.apply(frozen_input, low, up, base, alpha, plan, parts)
+
+
+class Up(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, low, up, base, alpha, plan, parts):
+        ctx.base, ctx.alpha = base, alpha
+        ctx.save_for_backward(low, up)
+        accum, steps, scale = parts
+        cols = accum.size(1)
+        out = torch.empty_like(accum, dtype=torch.bfloat16)
+        if plan.accepts(accum, out, up.size(1), alpha):
+            if scale.numel() > 1 and scale.data_ptr() % 8:
+                scale = scale.clone()
+            _launch(plan.kernel, accum, steps, scale, low, up, out, alpha)
+        else:
+            # Reuse the private decoded base in-place. Neither the INT32
+            # product nor any shared input activation is modified.
+            del out
+            out = cuda_ops._decode(accum, steps, scale, False, base.kernels)
+            out.addmm_(low.flatten(0, -2), up.T, alpha=alpha)
+        return out.view(*x.shape[:-1], cols)
+
+    @staticmethod
+    @once_differentiable
+    def backward(ctx, grad):
+        low, up = ctx.saved_tensors
+        grad2 = grad.flatten(0, -2)
+        dx = dlow = dup = None
+        # The low projection remains a regular linear op, including its dropout.
+        # The two dX contributions meet at the original input in autograd.
+        if ctx.needs_input_grad[1]:
+            dlow = (grad2 @ up).mul_(ctx.alpha).view_as(low)
+        if ctx.needs_input_grad[2]:
+            dup = (grad2.T @ low.flatten(0, -2)).mul_(ctx.alpha)
+        if ctx.needs_input_grad[0]:
+            dx = cuda_ops.int8_product(grad, ctx.base, True)
+        return dx, dlow, dup, None, None, None, None

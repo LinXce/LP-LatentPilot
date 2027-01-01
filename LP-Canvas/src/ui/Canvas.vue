@@ -2,6 +2,8 @@
 import { computed, ref, watch, nextTick } from 'vue'
 import { Minus, Plus, Maximize, LayoutDashboard, MousePointer2, Hand, Group, Ungroup } from '@lucide/vue'
 import { useStage } from '../flow/useStage'
+import { grid, minimap } from '../theme'
+import { dismissOutside } from './menuDismiss'
 import { active, selected, selectionEdge, view, doc, groupSelection, readonly, jump } from '../flow/editor'
 import OverviewMap from './OverviewMap.vue'
 import DenseCards from './DenseCards.vue'
@@ -37,9 +39,11 @@ const {
   local,
 } = useStage()
 const needle = ref(''),
-  query = ref<HTMLInputElement>()
-watch(popup, async (p) => {
+  query = ref<HTMLInputElement>(),
+  popover = ref<HTMLElement>()
+watch(popup, async (p, _, cleanup) => {
   if (p) {
+    cleanup(dismissOutside(popover, cancel))
     needle.value = ''
     await nextTick()
     query.value?.focus()
@@ -100,9 +104,15 @@ function doubleClick(e: MouseEvent) {
     jump(n)
   } else if (hit === e.currentTarget) menu(local(e))
 }
-const spacing = computed(
-  () => 24 * view.value.zoom * (view.value.zoom < 0.24 ? 4 : view.value.zoom < 0.55 ? 2 : 1),
-)
+const background = computed(() => {
+  if (!grid.value) return { backgroundImage: 'none' }
+  const { x, y, zoom } = view.value
+  const spacing = 24 * zoom * (zoom < 0.24 ? 4 : zoom < 0.55 ? 2 : 1)
+  return {
+    backgroundPosition: x + 'px ' + y + 'px',
+    backgroundSize: spacing + 'px ' + spacing + 'px',
+  }
+})
 defineExpose({ place, menu, cancel, fitAll, arrange })
 </script>
 <template>
@@ -112,10 +122,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
     tabindex="0"
     :class="{ linking: !!pin }"
     aria-label="工作流画布"
-    :style="{
-      backgroundPosition: view.x + 'px ' + view.y + 'px',
-      backgroundSize: spacing + 'px ' + spacing + 'px',
-    }"
+    :style="background"
     @wheel="wheel"
     @pointerdown="start"
     @pointermove="move"
@@ -205,9 +212,10 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
       </button>
       <button :disabled="readonly" title="自动排布" @click="arrange"><LayoutDashboard /></button>
     </div>
-    <OverviewMap v-if="items.length" :items="items" :picked="selectedIds" :size="size" />
+    <OverviewMap v-if="minimap && items.length" :items="items" :picked="selectedIds" :size="size" />
     <div
       v-if="popup"
+      ref="popover"
       class="port-menu pop"
       :style="{ left: popup.client.x + 'px', top: popup.client.y + 'px' }"
       @keydown.esc="cancel"

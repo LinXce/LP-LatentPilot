@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lp-trainer"
 dynamic = ["version"]
-description = "Single-GPU LoRA and LoKr training for MOSS-Image Base and SFT"
+description = "Single-GPU LoRA and LoKr training for MOSS-Image, Anima and Krea 2"
 readme = "README.md"
 license-files = ["licenses/*.txt", "THIRD_PARTY.md"]
 requires-python = ">=3.12,<3.14"

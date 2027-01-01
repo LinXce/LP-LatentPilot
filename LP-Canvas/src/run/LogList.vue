@@ -3,7 +3,7 @@ import { computed, watch, ref, shallowRef, nextTick } from 'vue'
 import { api, notify } from '../client'
 import { logs, target } from './state'
 import type { EventRow, EventPage } from './protocol'
-import { eventText } from './logs'
+import { eventText, memorySummary } from './logs'
 const previous = shallowRef<EventRow[]>(),
   area = ref<HTMLElement>(),
   loading = ref(false)
@@ -51,7 +51,11 @@ watch(
     <div v-for="e in rows" :key="e.seq" class="log-line" :class="e.event">
       <small>{{ e.seq }}</small>
       <time>{{ new Date(e.time * 1000).toLocaleTimeString('zh-CN', { hour12: false }) }}</time>
-      <span>{{ eventText(e) }}</span>
+      <details v-if="memorySummary(e)">
+        <summary>{{ memorySummary(e) }}</summary>
+        <span>{{ eventText(e) }}</span>
+      </details>
+      <span v-else>{{ eventText(e) }}</span>
     </div>
   </div>
 </template>
@@ -84,6 +88,15 @@ watch(
   font:
     12px/1.7 Consolas,
     monospace;
+}
+.log-line summary {
+  color: var(--a);
+  cursor: pointer;
+}
+.log-line details span {
+  display: block;
+  margin: 4px 0;
+  white-space: pre-wrap;
 }
 .log-line small,
 .log-line time {

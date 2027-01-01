@@ -1,18 +1,10 @@
 """Validate resolved model files without loading PyTorch or user model code."""
 
-from pathlib import Path
-
-from ..files import UserError, file_stamp, fingerprint, read_json, sha256
+from ..files import UserError, read_json
 from .discovery import index_files, plan_models
 from .formats import open_header, quantized_headers, vae_key
+from .inventory import inventory
 from .tokenizer import validate as validate_tokenizer
-from .transfer import matches
-
-
-def _require(path: Path) -> Path:
-    if not path.is_file():
-        raise UserError(f"缺失本地文件 {path}")
-    return path
 
 
 def _local_preflight(plan):
@@ -137,45 +129,22 @@ def describe(model: dict, *, full: bool, variant="base", acquire=False, emit=Non
         if acquire and not plan.strict:
             _local_preflight(plan)
     plan.ensure(acquire, emit)
-    parts, configs = {}, {}
-    total = sum(p.stat().st_size for paths in plan.sources.values() for p in paths)
-    verified = 0
-    for name, paths in plan.sources.items():
-        files = []
-        for file in paths:
-            st = _require(file).stat()
-            spec = plan.pinned.get(file)
-            if spec and st.st_size != spec["size"]:
-                raise UserError(f"文件与固定版本的大小不符 {file}")
-            entry = {"path": str(file), **file_stamp(st)}
-            if full:
-                entry["sha256"] = sha256(file)
-                if file_stamp(file.stat()) != file_stamp(st):
-                    raise UserError(f"校验期间模型文件发生变化 {file}")
-                if spec and not matches(file, spec, entry["sha256"]):
-                    raise UserError(f"文件与固定版本校验不符，请检查本地分片或缓存 {file}")
-                verified += st.st_size
-                if st.st_size > 2**26 or verified == total:
-                    emit("model_verified", component=name, file=file.name, bytes=verified, total=total)
-            files.append(entry)
-        if name == "tokenizer":
-            part = {"directory": str(paths[0].parent) if len({p.parent for p in paths}) == 1 else ""}
-        else:
-            cfg = configs[name] = read_json(paths[0])
-            shards = [p for p in paths if p.suffix == ".safetensors"]
-            index = next(((index_files(p), p) for p in paths if p.name.endswith(".index.json")), None)
-            headers, layouts, auxiliary = _headers(shards, index)
-            _check_headers(name, cfg, headers)
-            part = {"config": cfg, "shards": [str(path) for path in shards],
-                    "quantization": layouts, "auxiliary": auxiliary}
-        part["files"] = files
-        if full:
-            part["digest"] = fingerprint([f["sha256"] for f in files])
-        parts[name] = part
 
-    dit, enc = configs["transformer"], configs["text_encoder"]
+    def inspect(name, paths):
+        if name == "tokenizer":
+            return {"directory": str(paths[0].parent) if len({p.parent for p in paths}) == 1 else ""}
+        cfg = read_json(paths[0])
+        shards = [p for p in paths if p.suffix == ".safetensors"]
+        index = next(((index_files(p), p) for p in paths if p.name.endswith(".index.json")), None)
+        headers, layouts, auxiliary = _headers(shards, index)
+        _check_headers(name, cfg, headers)
+        return {"config": cfg, "shards": [str(path) for path in shards],
+                "quantization": layouts, "auxiliary": auxiliary}
+
+    parts = inventory(plan, full, emit, inspect)
+    dit, enc = parts["transformer"]["config"], parts["text_encoder"]["config"]
     validate_tokenizer(plan.sources["tokenizer"], vocab_size=enc.get("text_config", enc)["vocab_size"])
     if (dit["text_dim"] != enc.get("text_config", enc)["hidden_size"]
-            or dit["latent_channels"] != configs["vae"]["latent_channels"] * 4):
+            or dit["latent_channels"] != parts["vae"]["config"]["latent_channels"] * 4):
         raise UserError("DiT、VAE 与文本编码器的特征维度不一致")
     return parts

@@ -105,8 +105,10 @@ def import_native(roots, content, base_ref=None):
     groups = raw.get("lora", {}).get("groups", [])
     require(isinstance(groups, list), "lora.groups 必须是列表")
     if groups:
-        from lp_trainer.components.moss_image.policy import validate_groups
-        validate_groups(raw["lora"])
+        from lp_trainer.components.projection_policy import validate_groups
+        layout = selected.model.projection_schema()
+        require(layout, "该底模不支持训练分组")
+        validate_groups(raw["lora"], layout["depth"], layout["targets"])
     require(not ("state" in grouped and "weights" in grouped), "两种恢复来源不能同时使用")
     grouped.setdefault("model", {})["components.base_model"] = selected.model.id
     grouped.setdefault("adapter", {})["components.adapter"] = selected.adapter.id

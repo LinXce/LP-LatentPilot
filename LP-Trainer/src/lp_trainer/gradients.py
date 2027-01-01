@@ -9,7 +9,7 @@ from .files import UserError
 
 def _layer(name):
     parts = name.split(".")
-    return int(parts[1]) if len(parts) >= 2 and parts[0] == "layers" and parts[1].isdigit() else -1
+    return int(parts[1]) if len(parts) >= 2 and parts[0] in {"layers", "blocks", "transformer_blocks"} and parts[1].isdigit() else -1
 
 
 class Gradients:

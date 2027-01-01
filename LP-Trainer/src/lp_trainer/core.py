@@ -99,6 +99,8 @@ def _train(run, reader, ahead, started):
             "validation_files": plan.validation_files, "validation_examples": len(validation.indices),
             "batches": plan.batches, "steps_per_epoch": plan.steps_per_epoch,
             "total_steps": target, "total_epochs": plan.total_epochs}
+    if accelerated:
+        info["kernel_mode"] = cfg["runtime"].get("kernel_mode", "auto")
     setup_seconds = time.monotonic() - started
     run.emit("training", **info, setup_seconds=round(setup_seconds, 4))
     if run.stopping():
@@ -189,9 +191,13 @@ def _train(run, reader, ahead, started):
     save()
     # An interrupted final preview is still a stopped task with a valid final export.
     complete = step == target and saved == target and not run.stopping()
+    report_execution = getattr(adapter, "report_execution", None)
+    if report_execution:
+        report_execution()
     report = {**run.selection.ids, "step": step, "updated": step - start_step,
               "microbatch_counts": [{"size": size, "batches": n} for size, n in sorted(microbatches.items())],
               "trained_examples": meter.examples, "setup_seconds": round(setup_seconds, 4),
+              "offloaded": session.offloaded,
               "update_seconds": round(meter.elapsed, 4), "save_seconds": round(save_seconds, 4),
               "preview_seconds": round(preview_seconds, 4), "seconds": round(time.monotonic() - started, 4),
               "saved": saved == step, "exports": exports, "sample_errors": sample_errors,

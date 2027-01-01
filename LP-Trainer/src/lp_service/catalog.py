@@ -187,6 +187,9 @@ def capabilities():
             "batch_planning",
             "experiments",
             "metric_windows",
+            "model_projections",
+            "kernel_node",
+            "library",
         ],
         limits={"nodes": 1000, "edges": 4000},
     )
@@ -218,11 +221,12 @@ def _catalog(base_model, adapter):
     assigned = set()
     for part in MODULES.values():
         for key in part.fields:
-            if part.host == "new_lora" and adapter != "lora":
+            if key not in meta["fields"] or (part.host == "new_lora" and adapter != "lora"):
                 continue
-            if key in assigned or not accepts(part.host, key, meta["fields"][key]):
+            # Nested components refine their parent. Siblings must remain disjoint.
+            if (part.host, key) in assigned or not accepts(part.host, key, meta["fields"][key]):
                 raise ValueError(f"组件参数归属错误 {key}")
-            assigned.add(key)
+            assigned.add((part.host, key))
     return meta
 
 

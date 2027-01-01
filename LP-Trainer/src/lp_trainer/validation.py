@@ -6,7 +6,7 @@ from pathlib import Path
 from .checkpoint import STATE_VERSION, inspect_state
 from .components import registry
 from .components.selection import Selection
-from .data.samples import build_manifest, scan, tag_digest
+from .data.samples import build_manifest, measure_captions, scan, tag_digest
 from .files import UserError, plain_path, sha256
 from .identity import execution_identity, training_identity, verify_identity
 from .plan import TrainingPlan, cursor, training_plan, uses_tokens
@@ -95,10 +95,7 @@ def preflight(cfg, *, acquire=False, emit=None, check=None, resume_sha256=None,
     options = {"plan": model_plan} if model_plan is not None else {}
     parts = selection.model.resolve(cfg["model"], full=full, acquire=acquire, emit=emit, **options)
     selection.model.validate_prompts(cfg["sample"], parts)
-    token_stats = None
-    measure_batches = bind_tokens or cfg["runtime"].get("text_encoder_batch_size", 1) > 1
-    if measure_batches or token_report:
-        token_stats = selection.model.measure_tokens(cfg, parts, samples, bind=measure_batches, check=check)
+    token_stats, conditions = measure_captions(selection.model, cfg, parts, samples, report=token_report, check=check)
     if bind_tokens:
         plan = training_plan(cfg["training"], samples)
         if state:
@@ -107,7 +104,7 @@ def preflight(cfg, *, acquire=False, emit=None, check=None, resume_sha256=None,
     if adapter_sources:
         selection.adapter.check_initialization(cfg[selection.adapter.id], targets)
     estimates = selection.estimate(cfg, parts, samples, targets, tokens=(token_stats or {}).get("longest"))
-    manifest = build_manifest(cfg, parts, samples, scanned_tags=tags) if full else None
+    manifest = build_manifest(cfg, parts, samples, scanned_tags=tags, conditions=conditions) if full else None
     if state is not None:
         verify_identity(state["identity"], execution_identity(cfg, parts, manifest))
     check_resume_source(cfg, pinned)
@@ -128,7 +125,7 @@ def _validate_resume(cfg, plan):
         state = inspect_state(Path(source["state"]))
         if state["state_version"] != STATE_VERSION or state["identity"].get("execution") == "deterministic-v1":
             raise UserError("旧保存点请使用原引擎恢复，或用 resume.weights 从导出的权重新建任务")
-        verify_identity(state["identity"], training_identity(cfg), preflight=True)
+        verify_identity(state["identity"], training_identity(cfg), preflight=True, cfg=cfg)
         if plan is not None:
             _validate_position(cfg["training"], state, plan)
         return state

@@ -118,7 +118,11 @@ test('runtime modes honor the selected catalog and keep explicit choices on devi
     assert.equal(mode.owner, 'runtime')
     assert.equal(mode.default, 'deterministic')
     assert.deepEqual(mode.choices, ['deterministic', 'fast_bf16', 'fast_int8'])
-    assert.equal(computeConflicts(catalog, {}).size, 0)
+    const defaults = computeConflicts(catalog, {})
+    if (catalog.base_model === 'anima') {
+      assert.match(defaults.get('fast_int8')!.join(' '), /INT8/)
+      assert.equal(computeConflicts(catalog, { 'runtime.base_storage': 'int8' }).size, 0)
+    } else assert.equal(defaults.size, 0)
     const selected = { 'runtime.compute_mode': 'fast_int8', 'runtime.device': 'cpu' }
     const blocked = computeConflicts(catalog, selected)
     assert.equal(blocked.has('deterministic'), false)

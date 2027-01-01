@@ -19,6 +19,23 @@ def record(**items):
 
 
 class QuantTests(unittest.TestCase):
+    def test_scaled_fp8_chunk_tail_matches_dense_without_changing_source(self):
+        from lp_trainer.models import fp8_decode
+
+        # Exercise both sides of the 2**22-element chunk boundary.
+        raw = torch.randint(0, 256, (1025, 4096), dtype=torch.uint8)
+        original = raw.clone()
+        weight = raw.view(torch.float8_e4m3fn)
+        for rows in (1, len(raw)):
+            scale = torch.linspace(.01, 1., rows).view(-1, 1)
+            layer = FrozenProjection(weight, scale=scale)
+            self.assertEqual(fp8_decode.enable(layer, raw.device, self.fail), 0)
+            for dtype in (torch.float32, torch.bfloat16):
+                expected = (weight.float() * scale).to(dtype)
+                actual = layer.matrix(raw.device, dtype)
+                torch.testing.assert_close(actual, expected, atol=0, rtol=0, equal_nan=True)
+            self.assertTrue(torch.equal(raw, original))
+
     def test_group_orientation_and_projection_gradient(self):
         x = torch.tensor([[1., 2., 3., 4.]])
         torch.testing.assert_close(rotate_groups(x, 4), torch.tensor([[1., 2., 3., 4.]]))

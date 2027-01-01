@@ -56,7 +56,8 @@ class LoRA(Adapter):
             rank = own["rank"]
             shapes[name] = {names["down"]: (rank, cols), names["up"]: (rows, rank)}
             alphas[name] = float(own["alpha"])
-        return ProjectionExport(names, shapes, alphas if policies else float(options["alpha"]))
+        return ProjectionExport(names, shapes, alphas if policies else float(options["alpha"]),
+                                getattr(layout, "export_names", None))
 
     def parameter_count(self, options, layout):
         policies = getattr(layout, "overrides", {})

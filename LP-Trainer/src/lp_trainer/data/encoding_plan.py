@@ -24,6 +24,8 @@ def bind_batches(cfg, samples, conditions):
             shape = tuple(row["bucket"]) if kind == "latents" else row.get("text_tokens")
             if not shape:
                 raise UserError("文本编码批次需要已核验的 Token 长度")
+            if kind == "text" and "source_tokens" in row:
+                shape = (shape, row["source_tokens"])
             shapes.setdefault((shape, row.get("validation", False)), []).append(key)
 
         layouts = {}

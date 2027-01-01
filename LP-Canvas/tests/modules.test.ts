@@ -14,7 +14,7 @@ const fields = offline.catalogs['moss_image_base/lora'].fields
 const split = (w: Workflow, host: Block, only?: string) => ({ ...w, ...expandParts(w, host, specs, only) })
 const merge = (w: Workflow, host: Block, only?: string) => ({ ...w, ...mergeParts(w, host, specs, only) })
 
-test('every optional module is exposed and has disjoint fields under the correct host', () => {
+test('every module is exposed, siblings are disjoint, and child fields belong to their host', () => {
   assert.deepEqual(groups.flatMap((g) => g.kinds).sort(), Object.keys(specs).sort())
   const seen = new Set<string>()
   for (const [kind, s] of Object.entries(specs)) {
@@ -22,14 +22,28 @@ test('every optional module is exposed and has disjoint fields under the correct
     if (!s.module) continue
     assert.ok(specs[s.module.host].inputs.some((p) => p.id === kind && p.module && !p.required))
     for (const key of s.module.fields) {
-      assert.equal(fields[key].owner, s.module.host === 'new_lora' ? 'adapter' : s.module.host)
-      assert.ok(!seen.has(key))
-      seen.add(key)
+      const parent = specs[s.module.host].module
+      if (parent) assert.ok(parent.fields.includes(key))
+      else assert.equal(fields[key].owner, s.module.host === 'new_lora' ? 'adapter' : s.module.host)
+      const pair = s.module.host + ' / ' + key
+      assert.ok(!seen.has(pair))
+      seen.add(pair)
     }
   }
-  assert.equal(Object.values(specs).filter((s) => s.module).length, 20)
+  assert.equal(Object.values(specs).filter((s) => s.module).length, 21)
   assert.equal(availableTemplates([]).length, 5)
-  assert.equal(availableTemplates(offline.capabilities.features).length, 12)
+  assert.equal(availableTemplates(offline.capabilities.features).length, 14)
+})
+
+test('only offer model templates that the connected service can execute', () => {
+  const features = offline.capabilities.features
+  const names = availableTemplates(features, { 'krea2/lora': {}, 'anima/lokr': {} }).map((t) => t.title)
+  assert.equal(names.length, 2)
+  assert.ok(names.some((name) => name.startsWith('Krea 2')))
+  assert.ok(names.includes('数据处理与预览'))
+  assert.ok(
+    !availableTemplates(features, { 'moss_image_base/lora': {} }).some((t) => t.create === compareTemplate),
+  )
 })
 
 test('all compact inputs split into editable nodes and restore without discarded values or exports of drafts', () => {
@@ -51,6 +65,11 @@ test('all compact inputs split into editable nodes and restore without discarded
   for (const n of sent.nodes) {
     assert.ok(!n.inactive && !n.drafts)
     for (const p of parts(sent, n)) {
+      if (n.kind === 'precision') {
+        assert.equal(p.kind, 'kernels')
+        assert.ok(!p.source)
+        continue
+      }
       assert.ok(p.source)
       for (const k of p.fields) assert.ok(!(k in n.params))
     }

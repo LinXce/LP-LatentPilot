@@ -1,0 +1,123 @@
+"""Common flow-matching fields and session methods. Static catalogs never import torch."""
+
+from .base import Field, Requirement, Support
+
+FAST_MODES = ("fast_bf16", "fast_int8")
+
+
+def flow_fields(depth):
+    return {
+        "training.timestep": Field("logit_normal", "流匹配时间采样方式", ("logit_normal", "uniform")),
+        "training.sigma_mu": Field(0., "logit-normal 采样的正态均值", (), -10, 10),
+        "training.sigma_std": Field(1., "正态标准差", (), 0.01, 10),
+        "training.full_noise_prob": Field(0.0, "直接训练纯噪声端点的概率", (), 0, 1),
+        "training.time_shift": Field(1.0, "训练 sigma 偏移，1 保持原始分布", (), 0.01, 100),
+        "training.loss": Field("mse", "速度预测损失", ("mse", "mae", "huber")),
+        "training.huber_delta": Field(1.0, "Huber 损失转折点", (), 1e-6, 1000),
+        "training.weighting": Field("none", "按速度、干净样本或噪声空间加权", ("none", "x0", "eps")),
+        "runtime.text_reserve_gib": Field(3.0, "文本编码为激活与换入层保留的显存", (), 1, 128),
+        "runtime.compute_mode": Field(
+            "deterministic",
+            "默认沿用确定性训练。BF16 加速优先使用融合算子和高效注意力。实验性 INT8 加速还会"
+            "逐行量化冻结投影的输入和反向梯度，需要 INT8 底模或 INT8 存储。加速模式仅用于 CUDA "
+            "和 BF16，结果可能有数值差异。完整续训须使用原模式。",
+            ("deterministic", *FAST_MODES),
+        ),
+        "runtime.kernel_mode": Field(
+            "auto",
+            "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。"
+            "256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。"
+            "实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，"
+            "可能影响训练轨迹。完整续训沿用原策略。",
+            ("auto", "legacy", "experimental"),
+        ),
+        "runtime.offload_blocks": Field(0, "保留在 CPU、按需传入显卡的冻结 DiT 块数", (), 0, depth),
+        "runtime.base_storage": Field("native", "浮点 DiT 投影的存储精度，已量化文件保持原格式",
+                                      ("native", "int8", "fp8")),
+        "runtime.activation_cache_mib": Field(
+            -1, "加速训练的额外激活缓存预算，单位 MiB。-1 按可用显存自动选择，0 关闭，正数限制计划用量。"
+                "仅在开启梯度重算且未卸载激活时生效，不包含必需的块输入、优化器和临时工作区。", minimum=-1),
+        "runtime.activation_offload": Field(False, "将梯度重算需要的块输入保留在 CPU"),
+        "runtime.auto_offload": Field(False, "按可用显存和预留量增加 CPU 卸载层数"),
+        "runtime.train_reserve_gib": Field(4.5, "自动卸载时为激活、优化器和临时权重预留显存", (), 1, 128),
+        "runtime.vae_tiling": Field(False, "大图分块编码与解码，降低 VAE 峰值显存"),
+        "sample.steps": Field(50, "Euler 去噪步数", (), 1, 200),
+        "sample.guidance": Field(3.0, "CFG 引导系数，1 关闭负向分支", (), 1, 30),
+        "sample.shift": Field(5.0, "采样时间偏移", (), 0.1, 50),
+        "sample.decode_device": Field("auto", "解码设备，auto 在显存不足时回退 CPU",
+                                      ("auto", "cpu", "cuda")),
+    }
+
+
+_FAST_REQUIREMENTS = tuple(
+    Requirement("runtime.compute_mode", mode, key, value, message)
+    for mode in FAST_MODES
+    for key, value, message in (
+        ("runtime.device", "cuda", "训练加速需要 CUDA 设备"),
+        ("training.precision", "bf16", "训练加速需要 BF16 训练精度"),
+    )
+)
+
+
+def flow_support():
+    return tuple(Support(
+        method, optimizers=("adamw", "lion", "muon"), storage=("native", "int8", "fp8"), objective="flow_matching", sampler="euler",
+        requirements=(
+            *_FAST_REQUIREMENTS,
+            Requirement("sample.decode_device", "cuda", "runtime.device", "cuda",
+                        "CPU 训练需要使用 CPU 或自动解码"),
+            Requirement("runtime.activation_offload", True, "training.gradient_checkpointing", True,
+                        "activation_offload 需要开启梯度重算"),
+        ),
+        memory_fields=("training.gradient_checkpointing", "runtime.offload_blocks",
+                       "runtime.activation_offload", "runtime.activation_cache_mib",
+                       "runtime.auto_offload", "runtime.vae_tiling",
+                       "runtime.text_reserve_gib", "runtime.train_reserve_gib", "runtime.ram_cache_mib"),
+    ) for method in ("lora", "lokr"))
+
+class FlowSession:
+    """The architecture supplies its backbone, placement, encoders and preview schedule."""
+
+    def enable_training(self, *, preserve_rng):
+        runtime = self.run.cfg["runtime"]
+        if self.device.type == "cuda" and runtime.get("compute_mode", "deterministic") != "deterministic":
+            from ..models import fp8_decode, int8_kernels
+
+            fp8_decode.enable(self.model, self.device, self.run.emit)
+            policy = runtime.get("kernel_mode", "auto")
+            if runtime["compute_mode"] == "fast_int8" and policy != "legacy":
+                int8_kernels.enable(self.model, self.device, self.run.emit, experimental=policy == "experimental")
+        self.model.preserve_rng = preserve_rng
+        self.model.train()
+
+    def loss(self, reader, indices, generator):
+        from .. import objectives
+        from ..data.batches import batch
+
+        values = batch(reader, self.run.inputs, indices, self.device, generator,
+                       self.run.cfg["data"]["caption_dropout"])
+        return objectives.flow_loss(self.model, **values, generator=generator,
+                                    settings=self.run.cfg["training"])
+
+    def validation_settings(self):
+        cfg = self.run.cfg
+        fields = ("timestep", "sigma_mu", "sigma_std", "sigma_cutoff", "uniform_mix", "full_noise_prob",
+                  "time_shift", "loss", "huber_delta", "weighting", "precision")
+        return {**{k: cfg["training"][k] for k in fields if k in cfg["training"]}, "base_storage": cfg["runtime"]["base_storage"],
+                "compute_mode": cfg["runtime"].get("compute_mode", "deterministic"),
+                "device": self.device.type, "fused": getattr(self, "fused", False)}
+
+    def validation_loss(self, reader, index, generator):
+        from .. import objectives
+        from ..data.batches import batch
+
+        values = batch(reader, self.run.inputs, [index], self.device, generator, 0.)
+        # Equal weight per unique image, preserving spatial masks and the configured objective.
+        values["weights"] = None
+        return objectives.flow_loss(self.model, **values, generator=generator,
+                                    settings=self.run.cfg["training"])
+
+    def calibration_forward(self, noisy_z, sigma, text):
+        import torch
+
+        return self.model(noisy_z, torch.tensor([sigma * 1000], device=noisy_z.device), text)

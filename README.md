@@ -1,13 +1,15 @@
 # LP-Training-Suite
 
-在本机用节点画布配置 MOSS-Image 训练，或者直接从命令行运行同一套引擎。支持 Base、SFT 与 LoRA、LoKr 的四种组合。可以先核对模型来源和有效参数，排队后查看训练进度、样图、权重和保存点。
+在本机用节点画布或命令行训练 LoRA 和 LoKr。可选 MOSS-Image Base、MOSS-Image SFT、[Anima Base](LP-Trainer/docs/17-Anima.md) 和 [Krea 2](LP-Trainer/docs/18-Krea2.md)，共八种组合。可以先核对模型来源和有效参数，排队后查看训练进度、样图、权重和保存点。
 
 从[用户节点手册](LP-Canvas/docs/用户节点手册.md)查找节点接线、参数默认值和范围。第一次使用可从[六节点训练工作流](LP-Canvas/docs/用户节点手册.md#start)开始。需要分别控制注意力层和 FFN 时，可试用「分组 LoRA · ATTN 与 FFN」模板，或查看[六步示例和验证方法](LP-Trainer/docs/15-精细化训练与验证.md)。
 
 | 子项目 | 当前版本 | 可独立使用的功能 |
 | --- | --- | --- |
-| [LP-Canvas](LP-Canvas/README.md) | 0.2.0-dev.6 | 41 类节点、12 个模板、明暗主题和离线编辑。接入引擎后可预览数据、预检、排队、对照和恢复 |
-| [LP-Trainer](LP-Trainer/README.md) | 0.4.0.dev6 | 原生 TOML、CLI、按目标组装组件、模型与数据检查、训练、采样、保存和恢复。按需启用本地 API |
+| [LP-Canvas](LP-Canvas/README.md) | 0.2.0-dev.10 | 42 类节点、14 个模板、离线编辑。接入引擎后可管理模型、数据集和工作流，预览、预检、排队、对照和恢复 |
+| [LP-Trainer](LP-Trainer/README.md) | 0.4.0.dev10 | 原生 TOML、CLI、按目标组装组件、模型与数据检查、训练、采样、保存和恢复。按需启用本地 API |
+
+常用路径可以在[本机资源库](LP-Canvas/docs/用户节点手册.md#resources)保存，选中节点即可填入。要在多条分支共享加速策略，在「运行资源」点「拆出融合算子」，详见[融合算子节点](LP-Canvas/docs/用户节点手册.md#node-kernels)。
 
 两个子项目共用一个源码目录，各自构建、测试和编号。当前配套使用 API v1、工作流格式 1 和原生配置格式 1。引擎负责参数校验和任务执行，画布通过本地服务访问引擎。
 
@@ -30,7 +32,7 @@ npm --prefix .\LP-Canvas run build
 .\LP-Canvas\Start-Canvas.ps1
 ```
 
-打开「引擎已连接」，登记本地模型、数据集和输出目录。选择模板，核对底模和训练目标后点「预检」。预检不会下载模型。仅需离线编辑时，构建后打开 `LP-Canvas/dist/index.html` 即可。只使用命令行的用户可跳过画布和服务安装。
+在右上角「设置 → 资源与服务」登记本地模型、数据集和输出目录。选择模板，核对底模和训练目标后点「预检」。预检不会下载模型。仅需离线编辑时，构建后打开 `LP-Canvas/dist/index.html` 即可。只使用命令行的用户可跳过画布和服务安装。
 
 关闭浏览器后服务仍可继续训练。结束任务请用「正常停止」，等保存完成后再退出服务。
 
@@ -40,6 +42,7 @@ npm --prefix .\LP-Canvas run build
 
 ## 进一步阅读
 
+- [训练融合算子与测速](LP-Trainer/experiments/0.4.0-dev9融合算子实测.md) · [新模板、显存和速度实测](LP-Trainer/experiments/0.4.0-dev8多底模与显存验证.md) · [画布联调与复查](LP-Canvas/docs/联调与复查.md)
 - [画布操作与启动选项](LP-Canvas/README.md) · [MOSS 训练指南](LP-Trainer/docs/05-MOSS训练指南.md) · [诊断与恢复](LP-Trainer/docs/09-诊断与故障恢复.md)
 - [前后端职责](LP-Trainer/docs/10-双项目架构.md) · [节点设计](LP-Trainer/docs/11-训练画布与节点.md) · [本地服务协议](LP-Trainer/docs/12-本地服务与任务协议.md)
 - [开发、版本维护与回归检查](CONTRIBUTING.md) · [画布变更](LP-Canvas/CHANGELOG.md) · [引擎变更](LP-Trainer/CHANGELOG.md)

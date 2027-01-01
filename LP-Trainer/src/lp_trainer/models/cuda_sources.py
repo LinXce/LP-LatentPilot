@@ -1,4 +1,4 @@
-"""Optional, header-free NVRTC kernels used only for opted-in MOSS training.
+"""Optional, header-free NVRTC kernels used only for opted-in accelerated training.
 
 The wrappers in cuda_ops.py validate shapes, dtypes and layouts before dispatch.
 The native PyTorch path remains usable without a CUDA compiler.
@@ -15,8 +15,19 @@ __device__ __forceinline__ unsigned short write_bf(float x) {
 }
 """
 
+_MMA = r"""
+__device__ __forceinline__ void mma(float *d, unsigned a0, unsigned a1, unsigned a2, unsigned a3,
+                                    unsigned b0, unsigned b1) {
+    asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
+                 "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+                 : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
+                 : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+}
+"""
+
 # Each CTA owns one token. In dX = (dY * scale_w) @ W_int8, apply weight
 # scales BEFORE finding the gradient range. In the forward pass, do so after MM.
+ROW_WIDTHS = (1024, 1536, 2048, 2560, 3072, 6144, 6912, 8192, 16384)
 QUANTIZE = _CONVERT + r"""
 template<int width>
 __device__ __forceinline__ void encode(const unsigned short *x, const float *weights,
@@ -55,11 +66,9 @@ __device__ __forceinline__ void encode(const unsigned short *x, const float *wei
 }
 extern "C" __global__ void quantize(const unsigned short *x, const float *weights,
                                     int count, signed char *q, float *scale, int width) {
-    if (width == 3072) encode<3072>(x, weights, count, q, scale);
-    if (width == 8192) encode<8192>(x, weights, count, q, scale);
-    if (width == 16384) encode<16384>(x, weights, count, q, scale);
-}
-"""
+""" + "".join(
+    f"    if (width == {w}) encode<{w}>(x, weights, count, q, scale);\n" for w in ROW_WIDTHS
+) + "}\n"
 
 DEQUANTIZE = _CONVERT + r"""
 extern "C" __global__ void dequantize(const int *accum, const float *scale, const float *weights,
@@ -110,11 +119,14 @@ extern "C" __global__ void gate_grad(const unsigned short *x, const unsigned sho
 # a pair of channels in a 128-channel head, with angles shared across heads.
 ROTATE = _CONVERT + r"""
 extern "C" __global__ void rotate(const unsigned short *x, const unsigned short *c,
-                                  const unsigned short *s, unsigned short *y, int pairs, int reverse) {
+                                  const unsigned short *s, unsigned short *y, int pairs, int reverse,
+                                  int heads, int repeat_tokens) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= pairs) return;
     int head = i / 64, lane = i % 64;
-    int j = (head / 24) * 64 + lane, k = head * 128 + lane;
+    int pos = head / heads;
+    if (repeat_tokens) pos %= repeat_tokens;
+    int j = pos * 64 + lane, k = head * 128 + lane;
     float a = read_bf(x[k]), b = read_bf(x[k + 64]);
     float cs = read_bf(c[j]), sn = read_bf(s[j]);
     if (reverse) sn = -sn;

@@ -114,6 +114,19 @@ class ContractTests(unittest.TestCase):
         raw["resume"] = {"state": str(saved)}
         self.assert_equal_trajectory(first, fit())
 
+    def test_upgraded_drafts_add_only_fields_supported_by_the_current_family(self):
+        from lp_trainer.identity import snapshot_defaults
+
+        for model in ("moss_image_base", "moss_image_sft", "anima", "krea2"):
+            original = {"components": {"base_model": model, "adapter": "lora"},
+                        "lora": {"rank": 4}, "runtime": {}}
+            migrated = snapshot_defaults(original)
+            self.assertEqual(migrated["lora"]["rank"], 4)
+            self.assertIn("down_init", migrated["lora"])
+            self.assertEqual("mod_rank" in migrated["lora"], model.startswith("moss"))
+            self.assertEqual("mod_alpha" in migrated["lora"], model.startswith("moss"))
+            self.assertEqual(original["lora"], {"rank": 4})
+
     def test_reopen_031_with_explicit_opt_in_defaults_preserves_snapshot(self):
         from lp_trainer.identity import OPTIONAL_DEFAULTS
 
@@ -148,6 +161,7 @@ class ContractTests(unittest.TestCase):
         snapshot = read_json(source)
         snapshot["engine_version"] = snapshot["identity"]["version"] = "0.3.0"
         snapshot["config"]["runtime"].pop("compute_mode")
+        snapshot["config"]["runtime"].pop("kernel_mode")
         write_json(source, snapshot)
         before = sha256(source)
         for cfg in (snapshot["config"], config.load(self.path)):

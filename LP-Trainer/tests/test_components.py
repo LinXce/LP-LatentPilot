@@ -103,7 +103,7 @@ assert not {'torch', 'transformers', 'diffusers', 'lp_trainer.models.moss'} & sy
             info = json.loads(output)
             if command[0] == "components":
                 self.assertEqual(info["default"], BASE)
-                self.assertEqual([m["id"] for m in info["base_models"]], [BASE, SFT])
+                self.assertEqual([m["id"] for m in info["base_models"]], [BASE, SFT, "anima", "krea2"])
             else:
                 self.assertEqual(info["components"], registry.REGISTRY.catalog())
                 self.assertEqual(info["base_model"], SFT)

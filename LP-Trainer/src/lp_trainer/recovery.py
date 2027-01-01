@@ -22,8 +22,8 @@ def _weights(source, spec):
             value = value.to(dtype=torch.bfloat16)
             if not torch.isfinite(value).all():
                 raise UserError(f"导出张量含非有限值 {key}")
-            values[f"{prefix}.{external}"] = value.contiguous()
-        values[f"{prefix}.alpha"] = torch.tensor(spec.alpha_for(prefix), dtype=torch.float32)
+            values[f"{spec.external(prefix)}.{external}"] = value.contiguous()
+        values[f"{spec.external(prefix)}.alpha"] = torch.tensor(spec.alpha_for(prefix), dtype=torch.float32)
     if params:
         raise UserError(f"保存点包含未绑定参数 {min(params)}")
     return values

@@ -1,31 +1,50 @@
 import { branchIndex } from './branches.ts'
 import { effective } from './modules.ts'
-import type { Block, Workflow } from './types.ts'
+import { offline, selection } from './graph.ts'
+import type { Block, Workflow, Snapshot } from './types.ts'
 
 export const inheritedKeys = ['lora.rank', 'lora.alpha', 'training.learning_rate']
 
+function inheritedDefault(w: Workflow, node: Block, key: string, snapshot: Snapshot) {
+  const pair = selection(w, node).join('/')
+  return (snapshot.catalogs[pair] ?? offline.catalogs[pair])?.fields[key]?.default
+}
+
 // One shared strategy can feed several adapters and training targets.
-export function inherited(w: Workflow, n: Block, key: string) {
+export function inherited(w: Workflow, n: Block, key: string, snapshot: Snapshot = offline) {
   if (n.kind !== 'layer_group' || !inheritedKeys.includes(key)) return []
   const { outgoing, incoming, byId, targets } = branchIndex(w)
   const rates = key === 'training.learning_rate'
   const parents = rates
-    ? (targets.get(n.id) ?? []).map((t) =>
-        byId.get(incoming.get(t.id)?.find((e) => e.port === 'optimizer')?.source ?? ''),
-      )
-    : (outgoing.get(n.id) ?? []).filter((e) => e.port === 'group').map((e) => byId.get(e.target))
-  return [
-    ...new Set(parents.map((host) => Number((host && effective(w, host)[key]) ?? (rates ? 0.0001 : 16)))),
-  ]
+    ? (targets.get(n.id) ?? []).map((task) => {
+        const optimizer = byId.get(incoming.get(task.id)?.find((e) => e.port === 'optimizer')?.source ?? '')
+        return (optimizer && effective(w, optimizer)[key]) ?? inheritedDefault(w, task, key, snapshot)
+      })
+    : (outgoing.get(n.id) ?? [])
+        .filter((e) => e.port === 'group')
+        .map((e) => {
+          const host = byId.get(e.target)
+          if (!host) return
+          return effective(w, host)[key] ?? inheritedDefault(w, host, key, snapshot)
+        })
+  return [...new Set(parents.map(Number).filter(Number.isFinite))]
 }
-export function fallback(w: Workflow, n: Block, key: string) {
-  const vals = inherited(w, n, key)
+export function fallback(w: Workflow, n: Block, key: string, snapshot: Snapshot = offline) {
+  const vals = inherited(w, n, key, snapshot)
   return vals.length === 1 ? '继承 ' + vals[0] : vals.length ? '随训练分支' : '连接后继承'
 }
 
-export function selectionValues(w: Workflow, n: Block) {
+export function selectionValues(w: Workflow, n: Block, snapshot: Snapshot = offline) {
   const values = effective(w, n)
-  if (!['layer_group', 'layers'].includes(n.kind) || 'lora.rank' in values) return values
+  if ('lora.rank' in values) return values
+  if (
+    n.kind === 'new_lora' ||
+    (n.kind === 'adapter' && (values['components.adapter'] ?? 'lora') === 'lora')
+  ) {
+    const rank = inheritedDefault(w, n, 'lora.rank', snapshot)
+    return rank === undefined ? values : { ...values, 'lora.rank': rank }
+  }
+  if (!['layer_group', 'layers'].includes(n.kind)) return values
   const { outgoing, byId } = branchIndex(w)
   const parents = n.kind === 'layer_group' ? [n] : (outgoing.get(n.id) ?? []).map((e) => byId.get(e.target))
   const ranks = new Set(
@@ -33,8 +52,11 @@ export function selectionValues(w: Workflow, n: Block) {
       if (!parent) return []
       const rank = effective(w, parent)['lora.rank']
       if (rank !== undefined) return [Number(rank)]
-      return parent.kind === 'new_lora' ? [16] : inherited(w, parent, 'lora.rank')
+      return parent.kind === 'new_lora'
+        ? [Number(inheritedDefault(w, parent, 'lora.rank', snapshot))]
+        : inherited(w, parent, 'lora.rank', snapshot)
     }),
   )
+  ranks.delete(NaN)
   return ranks.size === 1 ? { ...values, 'lora.rank': [...ranks][0] } : values
 }

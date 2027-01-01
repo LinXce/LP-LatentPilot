@@ -10,6 +10,7 @@ import {
   Ratio,
   HardDrive,
   Microchip,
+  Zap,
   Spline,
   Waves,
   Scale,
@@ -44,7 +45,7 @@ export const groups = [
   { name: '数据处理', kinds: ['caption', 'augment', 'buckets', 'validation', 'preview', 'statistics'] },
   {
     name: '训练策略',
-    kinds: ['precision', 'cache', 'schedule', 'noise', 'loss', 'ema', 'grad_monitor', 'prompts'],
+    kinds: ['precision', 'kernels', 'cache', 'schedule', 'noise', 'loss', 'ema', 'grad_monitor', 'prompts'],
   },
   { name: '恢复训练', kinds: ['state', 'weights'] },
   { name: '运行结果', kinds: ['plan_preview', 'chart', 'comparison', 'gallery', 'artifacts'] },
@@ -62,6 +63,7 @@ export const icons: Record<string, Component> = {
   plan_preview: Workflow,
   cache: HardDrive,
   precision: Microchip,
+  kernels: Zap,
   schedule: Spline,
   noise: Waves,
   loss: Scale,
@@ -97,7 +99,7 @@ const palette = [
   ['model base dit text_encoder tokenizer vae', '#5140af', '#b5a8ff'],
   ['adapter adapted new_lora group layer_group layers lora_init calibration', '#6932a7', '#d3a6ff'],
   ['subset dataset data caption augment buckets validation preview statistics', '#006497', '#82d3ff'],
-  ['optimizer runtime cache precision schedule batch value', '#985316', '#f6bc80'],
+  ['optimizer runtime cache precision kernels schedule batch value', '#985316', '#f6bc80'],
   ['output artifacts', '#926000', '#ffd16b'],
   ['sample prompts gallery previews', '#ae3562', '#ffabba'],
   ['noise loss ema grad_monitor metrics chart comparison plan_preview', '#006862', '#71d9ce'],
@@ -125,7 +127,7 @@ export const height = (n: Block) =>
               ? 282
               : ['preview', 'plan_preview', 'batch', 'cache'].includes(n.kind)
                 ? 210
-                : ['dit', 'text_encoder', 'tokenizer', 'vae'].includes(n.kind)
+                : ['dit', 'text_encoder', 'tokenizer', 'vae', 'kernels'].includes(n.kind)
                   ? 136
                   : [
                         'model',
@@ -230,6 +232,37 @@ function singleRun(w: Graph): Block[] | undefined {
     if (byKind.has(n.kind)) return
     byKind.set(n.kind, n)
   }
+  // The layer picker and model both feed the same LoRA. Keep the downstream
+  // training controls in socket order, below the three long incoming curves.
+  const layered = [
+    'model',
+    'layers',
+    'new_lora',
+    'dataset',
+    'output',
+    'optimizer',
+    'runtime',
+    'batch',
+    'train',
+  ]
+  if (sets.length === 1 && byKind.size === layered.length && layered.every((k) => byKind.has(k))) {
+    const columns = [
+      [0, ['model', 'layers', 'subset']],
+      [0, ['new_lora', 'dataset', 'output']],
+      [580, ['optimizer', 'runtime', 'batch']],
+      [190, ['train']],
+    ] as const
+    const slots = new Map<string, Point>()
+    columns.forEach(([start, kinds], i) => {
+      let y: number = start
+      for (const kind of kinds) {
+        const card = kind === 'subset' ? sets[0] : byKind.get(kind)!
+        slots.set(card.id, { x: 305 * i, y })
+        y += height({ ...card, folded: false }) + 32
+      }
+    })
+    return w.nodes.map((n) => ({ ...n, ...slots.get(n.id) }))
+  }
   if (!sets.length || !['train', 'model', 'adapter', 'dataset', 'output'].every((k) => byKind.has(k)))
     return
   const lower = [
@@ -284,7 +317,7 @@ export function layout(w: Graph): Block[] {
   const withGroups = w.nodes.some((n) => n.kind === 'layer_group')
   const order = [
     'value',
-    'dit text_encoder tokenizer vae caption augment' + (withGroups ? ' layers' : ''),
+    'dit text_encoder tokenizer vae caption augment kernels' + (withGroups ? ' layers' : ''),
     'model lora_init calibration ' +
       (withGroups ? 'layer_group' : 'layers') +
       ' subset buckets validation schedule precision cache prompts',

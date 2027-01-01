@@ -1,7 +1,7 @@
 import { branchIndex } from './branches'
 import { resizedView } from './visual'
 import { computed, ref, shallowRef, watch } from 'vue'
-import { connect, edgeKey, id, newBlock, node, selection, upstream } from './graph'
+import { connect, edgeKey, id, newBlock, node, offline, selection, upstream } from './graph'
 import type { Block, Link, Params, Pin, Point, View, Workflow } from './types'
 import { notify, snapshot, specs } from '../client'
 import { archiveDraft, persistDraft, restore } from './storage'
@@ -17,7 +17,10 @@ export const selected = shallowRef<string[]>(firstSelection(doc.value))
 export const current = computed(() => node(doc.value, selected.value.at(-1) ?? ''))
 export const choice = computed(() => selection(doc.value, current.value))
 export const catalog = computed(
-  () => snapshot.value.catalogs[choice.value.join('/')] ?? Object.values(snapshot.value.catalogs)[0],
+  () =>
+    snapshot.value.catalogs[choice.value.join('/')] ??
+    offline.catalogs[choice.value.join('/')] ??
+    Object.values(snapshot.value.catalogs)[0],
 )
 export const active = computed(() => upstream(doc.value))
 export const viewport = shallowRef({ w: innerWidth, h: innerHeight })
@@ -35,7 +38,7 @@ const undoStack: Workflow[] = [],
   redoStack: Workflow[] = []
 let timer = 0,
   edited = false
-const draft = () => ({ ...doc.value, view: view.value, viewport: viewport.value })
+export const draft = () => ({ ...doc.value, view: view.value, viewport: viewport.value })
 function persist() {
   if (readonly.value || saved.value) return
   try {

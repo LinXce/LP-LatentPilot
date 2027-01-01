@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ChevronDown, Plus, FoldHorizontal, ArrowUpRight } from '@lucide/vue'
+import { ChevronDown, Plus, FoldHorizontal, ArrowUpRight, Zap } from '@lucide/vue'
 import { doc, readonly, jump } from '../flow/editor'
 import { toggleParts } from '../flow/moduleActions'
 import { parts } from '../flow/modules'
@@ -11,6 +11,11 @@ const props = defineProps<{ host: Block }>()
 const items = computed(() => parts(doc.value, props.host, specs.value))
 const active = computed(() => items.value.filter((p) => p.source).length)
 const open = ref(false)
+const policy = computed(() => {
+  if (props.host.kind !== 'runtime' || !specs.value.kernels) return
+  const precision = items.value.find((p) => p.kind === 'precision')?.source
+  return precision && parts(doc.value, precision, specs.value).find((p) => p.kind === 'kernels')?.source
+})
 </script>
 <template>
   <section v-if="items.length" class="module-box" :class="{ expanded: open }">
@@ -22,6 +27,12 @@ const open = ref(false)
       </button>
       <button v-if="!readonly && active < items.length" @click="toggleParts(host, false)">全部拆分</button>
       <button v-if="active && !readonly" @click="toggleParts(host, true)">全部合并</button>
+    </div>
+    <div v-if="host.kind === 'runtime' && specs.kernels && !readonly" class="module-entry">
+      <button @click="toggleParts(host, false, 'kernels')">
+        <Zap :size="14" />
+        {{ policy ? '查看融合算子' : '拆出融合算子' }}
+      </button>
     </div>
     <template v-if="open || active">
       <div v-for="item in items.filter((p) => open || p.source)" :key="item.kind" class="module-entry">

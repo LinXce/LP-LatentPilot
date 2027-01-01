@@ -54,6 +54,34 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
         reply = await self.client.post("/api/v1/resources/pick", json={"role": "output"}, headers=auth)
         self.assertEqual(reply.status_code, 403)
 
+    async def test_library_operations_use_session_and_existing_grants_only(self):
+        base = "/api/v1/library"
+        self.assertEqual((await self.client.get(base + "?kind=model")).status_code, 403)
+        headers = await self.session()
+        folder = self.app.state.roots.home / "images"
+        folder.mkdir()
+        request = {"field": "data.directory", "path": str(folder)}
+        self.assertEqual((await self.client.post(base + "/reference", json=request)).status_code, 403)
+
+        async def post(path, body):
+            return await self.client.post(base + path, json=body, headers=headers)
+
+        self.assertEqual((await post("/reference", request)).status_code, 422)
+        expected = self.app.state.roots.add("data", folder)
+        self.assertEqual((await post("/reference", request)).json(), {"ref": expected})
+        body = {"kind": "dataset", "name": "训练图", "payload": {"data.directory": expected}}
+        result = await post("/save", body)
+        self.assertEqual(result.status_code, 200, result.text)
+        row = result.json()
+        self.assertEqual((await post("/save", body)).status_code, 409)
+        self.assertEqual((await self.client.get(base + "?kind=dataset")).json()["items"], [row])
+        page = base + "/" + row["id"]
+        self.assertEqual((await self.client.get(page)).json()["payload"], body["payload"])
+        self.assertEqual((await post("/remove", {**row, "revision": 2})).status_code, 409)
+        self.assertEqual((await post("/remove", row)).status_code, 200)
+        self.assertEqual((await self.client.get(page)).status_code, 404)
+        self.assertTrue(folder.is_dir())
+
     async def test_untrusted_path_and_malformed_toml(self):
         auth = await self.session()
         for doc in [

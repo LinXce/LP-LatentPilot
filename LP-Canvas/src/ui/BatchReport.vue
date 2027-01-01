@@ -35,12 +35,24 @@ const estimate = computed(() => {
     </details>
     <details v-if="stats" :open="detail" class="token-stats">
       <summary>
-        字幕 Token · 中位数 {{ stats.median }}　P95 {{ stats.p95 }}　最长 {{ stats.maximum }}
+        字幕 Token ·
+        <template v-if="stats.source_maximum != null">T5</template>
+        中位数 {{ stats.median }}　P95 {{ stats.p95 }}　最长 {{ stats.maximum }}
+        <template v-if="stats.source_maximum != null">· Qwen3 最长 {{ stats.source_maximum }}</template>
       </summary>
       <p>
-        含聊天模板 · 最短 {{ stats.minimum }} · 平均 {{ stats.average }} · 上限
+        <template v-if="stats.source_maximum != null">T5 含结束符</template>
+        <template v-else-if="stats.template_suffix">
+          含 {{ stats.template_suffix }} 个模板后缀 Token，已排除系统前缀
+        </template>
+        <template v-else>含聊天模板</template>
+        · 最短 {{ stats.minimum }} · 平均 {{ stats.average }} · 上限
         {{ stats.limit || '不限制' }}
         <template v-if="stats.empty">· 空提示 {{ stats.empty }}</template>
+      </p>
+      <p v-if="stats.context_floor">
+        两套分词结果分别检查上限。下图统计 T5 的实际长度，每张图的批次预算至少计入
+        {{ stats.context_floor }} 个文本 Token。
       </p>
       <div class="bar-row" v-for="b in stats.bins" :key="b.to">
         <span>{{ b.from }}–{{ b.to }}</span>
@@ -51,7 +63,7 @@ const estimate = computed(() => {
     <p v-else-if="info.token_stats && 'unavailable' in info.token_stats" class="note">
       {{ info.token_stats.unavailable }}
     </p>
-    <p v-else-if="info.scope === 'statistics'">连接底模的本地分词器后可查看含聊天模板的 Token 长度。</p>
+    <p v-else-if="info.scope === 'statistics'">连接底模的本地分词器后可查看实际 Token 长度。</p>
     <template v-if="plan?.batch_counts?.length">
       <details class="batch-stats" :open="detail || !!plan.dropped || !!plan.peak_tokens">
         <summary>

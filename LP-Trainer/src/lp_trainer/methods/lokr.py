@@ -52,7 +52,7 @@ class LoKrBinding:
 
     def initialize(self, path):
         self.run.adapter.check_source(path, self.run.component)
-        initialize_weights(path, self.targets)
+        initialize_weights(path, self.targets, component=self.run.component)
 
     def export(self, step, final, ema):
         return export_weights(self.run.directory, self.run.cfg["output"]["name"], self.targets,

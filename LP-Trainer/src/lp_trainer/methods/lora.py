@@ -25,12 +25,27 @@ class LoRALinear(nn.Module):
         self.scale = self.alpha / rank
         self.dropout = dropout
         self.fused_add = False
+        self.int8_up = None
 
     def forward(self, x):
-        frozen = self.base(x)
+        fast = self.fused_add and self.training and torch.is_grad_enabled()
+        fused_up = self.int8_up if fast else None
+        if fused_up is None:
+            frozen = self.base(x)
+        else:
+            # Schedule the frozen dX edge before building the adapter branch, as in
+            # base(x) + addmm. This preserves BF16 accumulation order across Q/K/V.
+            frozen_input = x.view_as(x) if x.requires_grad else x
         low = F.linear(F.dropout(x, self.dropout, self.training), self.down.to(x.dtype))
         up = self.up.to(x.dtype)
-        if self.fused_add and self.training and torch.is_grad_enabled():
+        if fused_up is not None:
+            from .lora_int8 import fused, supported
+
+            rank, plan = fused_up
+            if supported(x, low, up, self.base, rank):
+                return fused(x, frozen_input, low, up, self.base, self.scale, plan)
+            frozen = self.base(x)
+        if fast:
             result = torch.addmm(frozen.flatten(0, -2), low.flatten(0, -2), up.T, alpha=self.scale)
             return result.view_as(frozen)
         return frozen + F.linear(low, up) * self.scale
@@ -57,12 +72,17 @@ class LoRABinding:
         def build(name, base):
             policy = self.overrides.get(name, args)
             return LoRALinear(base, policy["rank"], policy["alpha"], device, args["dropout"],
-                              allow_bias=policy.get("modulation", False))
+                              allow_bias=getattr(layout, "include_bias", False) or policy.get("modulation", False))
 
         self.targets = attach_projections(backbone, layout, build, named=True)
         if run.cfg["runtime"].get("compute_mode", "deterministic") != "deterministic":
             for projection in self.targets.values():
                 projection.fused_add = True
+        runtime = run.cfg["runtime"]
+        if runtime.get("compute_mode") == "fast_int8" and runtime.get("kernel_mode", "auto") != "legacy":
+            from .lora_int8 import enable
+
+            enable(self.targets.values(), device, run.emit)
         self.params = parameters(self.targets)
         self.optimizer_groups = None
         ratio = args.get("up_lr_ratio", 1.)
@@ -80,6 +100,13 @@ class LoRABinding:
         self.layer_count = len(self.targets)
         self.preserve_rng = bool(args["dropout"])
 
+    def report_execution(self):
+        plans = {layer.int8_up[1] for layer in self.targets.values() if layer.int8_up}
+        if plans:
+            self.run.emit("lora_up_summary", decisions=sum(len(p.decisions) for p in plans),
+                          fused_calls=sum(p.fused_calls for p in plans),
+                          fallback_calls=sum(p.fallback_calls for p in plans))
+
     def prepare(self, reader, session, device):
         if self.run.cfg["lora"].get("down_init", "kaiming") != "kaiming":
             from .svd import initialize_svd
@@ -92,7 +119,7 @@ class LoRABinding:
         from .lora_weights import initialize_weights
 
         self.run.adapter.check_source(path, self.run.component)
-        initialize_weights(path, self.targets)
+        initialize_weights(path, self.targets, component=self.run.component)
 
     def export(self, step, final, ema):
         from .lora_weights import export_lora

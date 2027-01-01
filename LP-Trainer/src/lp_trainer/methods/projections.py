@@ -15,7 +15,8 @@ def attach_projections(model, layout, build, *, named=False):
             base = model.get_submodule(path)
         except AttributeError as exc:
             raise UserError(f"目标投影不存在 {path}") from exc
-        allow_bias = getattr(layout, "overrides", {}).get(path, {}).get("modulation", False)
+        allow_bias = (getattr(layout, "include_bias", False) or
+                      getattr(layout, "overrides", {}).get(path, {}).get("modulation", False))
         if (not isinstance(base, (nn.Linear, FrozenProjection))
                 or (base.bias is not None and not allow_bias) or (base.in_features, base.out_features) != dimensions):
             raise UserError(f"重复注入或投影类型与维度不匹配 {path}")

@@ -107,7 +107,7 @@ function constraint(key: string, f: Field) {
   if (f.choices.length) return f.choices.map(option).join('、')
   const parts: string[] = [f.path ? '路径' : typeNames[f.type]]
   if (key.endsWith('.projections')) return '投影名列表，不重复'
-  if (key.endsWith('.blocks')) return '整数列表，0–41，不重复'
+  if (key.endsWith('.blocks')) return '整数列表，按底模层号范围选择，不重复'
   if (key === 'model.search_dirs') return '目录列表'
   if (key === 'output.name') return '文件名，1–120 字符'
   if (key === 'sample.prompts') return '文本列表，每行一条'
@@ -120,13 +120,50 @@ function constraint(key: string, f: Field) {
   return parts.join('，')
 }
 
+const modelLabel = (ids: string[]) => {
+  const names = ids.map(display)
+  const moss = ['moss_image_base', 'moss_image_sft']
+  if (moss.every((id) => ids.includes(id))) {
+    return ['MOSS', ...ids.filter((id) => !moss.includes(id)).map(display)].join('、')
+  }
+  return names.join('、')
+}
+
+// One row per native parameter, with each distinct constraint and description
+// keyed to the models that actually supply it. Never pick the last profile.
+function perModel(key: string, format: (f: Field) => string) {
+  const byValue = new Map<string, Set<string>>()
+  const available = combinations.filter((c) => c.fields[key])
+  for (const c of available) {
+    const text = format(c.fields[key])
+    const ids = byValue.get(text) ?? new Set<string>()
+    ids.add(c.base_model)
+    byValue.set(text, ids)
+  }
+  if (byValue.size === 1) return [...byValue.keys()][0]
+  return [...byValue].map(([s, ids]) => '**' + modelLabel([...ids]) + '**　' + s).join('<br>')
+}
+function applicability(key: string) {
+  const models = registry.base_models.filter((m) =>
+    combinations.some((c) => c.base_model === m.id && c.fields[key]),
+  )
+  return models.length === registry.base_models.length
+    ? ''
+    : '仅适用于 ' + modelLabel(models.map((m) => m.id)) + '。'
+}
+
 function parameterTable(keys: string[]) {
   return table(
     [visible(keys[0]) ? '界面名称' : '字段含义', '原生字段', '引擎默认值', '类型与可选值', '作用'],
     keys.map((k) => {
-      const f = fields[k]
       const name = internal[k] ?? label(k)
-      return [name, code(k), defaults(k), constraint(k, f), f.detail]
+      return [
+        name,
+        code(k),
+        defaults(k),
+        perModel(k, (f) => constraint(k, f)),
+        applicability(k) + perModel(k, (f) => f.detail),
+      ]
     }),
   )
 }
@@ -168,7 +205,8 @@ function nodeInfo(kind: string) {
     spec.fields ??
     spec.module?.fields ??
     editable.filter((k) => (kind === 'new_lora' ? k.startsWith('lora.') : fields[k].owner === kind))
-  const direct = all.filter((k) => !providers.has(k) || providers.get(k) === kind)
+  const delegated = new Set(spec.inputs.filter((p) => p.module).flatMap((p) => nodes[p.id].module!.fields))
+  const direct = all.filter((k) => !delegated.has(k) && (!providers.has(k) || !!spec.module))
   const common = quick[kind] ?? []
   const rank = (key: string) => {
     const i = common.indexOf(key.replace(/^(lora|lokr)\./, ''))
@@ -176,22 +214,35 @@ function nodeInfo(kind: string) {
   }
   direct.sort((a, b) => rank(a) - rank(b))
   const groups = spec.inputs.filter((p) => p.module)
+  function totalFor(keys: string[], method?: string) {
+    const counts = combinations
+      .filter((c) => !method || method === c.adapter)
+      .map((c) => keys.filter((k) => c.fields[k]).length)
+    const low = Math.min(...counts),
+      high = Math.max(...counts)
+    return low === high ? String(low) : low + '–' + high
+  }
   const count = !all.length
     ? '无独立训练参数'
     : kind === 'adapter'
-      ? [
-          ...new Set(
-            combinations.map(
-              (c) =>
-                display(c.adapter) + ' ' + all.filter((k) => Object.hasOwn(c.fields, k)).length + ' 项',
-            ),
-          ),
-        ].join('，') + '（含算法选择）'
+      ? [...new Set(combinations.map((c) => c.adapter))]
+          .map((id) => display(id) + ' ' + totalFor(all, id) + ' 项')
+          .join('，') + '（含算法选择）'
       : '共 ' +
-        all.length +
+        totalFor(
+          all,
+          ['layer_group', 'new_lora', 'lora_init', 'calibration', 'layers'].includes(kind)
+            ? 'lora'
+            : undefined,
+        ) +
         ' 项参数' +
         (groups.length
-          ? '，其中 ' + (all.length - direct.length) + ' 项可拆分'
+          ? '，其中 ' +
+            totalFor(
+              all.filter((k) => !direct.includes(k)),
+              kind === 'new_lora' ? 'lora' : undefined,
+            ) +
+            ' 项可拆分'
           : spec.module
             ? '，与原节点共用'
             : '')
@@ -269,17 +320,22 @@ function validateCatalog() {
     kinds.some((k) => !nodes[k])
   )
     throw Error('节点库分组与引擎目录不符')
-  if (providers.size !== modules.reduce((n, [, s]) => n + s.module!.fields.length, 0))
-    throw Error('多个组件接管相同的字段')
-  for (const [key, kind] of providers) {
-    const host = nodes[kind].module!.host
-    if (
-      !visible(key) ||
-      fields[key]?.owner !== (host === 'new_lora' ? 'adapter' : host) ||
-      !nodes[host]?.inputs.some((p) => p.module && p.id === kind)
-    )
-      throw Error('组件字段或端口不匹配 ' + key)
-  }
+  const claims = new Set<string>()
+  for (const [kind, spec] of modules)
+    for (const key of spec.module!.fields) {
+      const host = spec.module!.host
+      const parent = nodes[host]?.module
+      if (claims.has(host + '|' + key)) throw Error('同一节点的多个组件接管相同字段 ' + key)
+      claims.add(host + '|' + key)
+      if (
+        !visible(key) ||
+        (parent
+          ? !parent.fields.includes(key)
+          : fields[key]?.owner !== (host === 'new_lora' ? 'adapter' : host)) ||
+        !nodes[host]?.inputs.some((p) => p.module && p.id === kind)
+      )
+        throw Error('组件字段或端口不匹配 ' + key)
+    }
   // A new per-model constraint or hidden field needs a human review.
   for (const k of Object.keys(internal)) if (!fields[k]) throw Error('请核对自动字段 ' + k)
   for (const k of editable) {
@@ -287,14 +343,21 @@ function validateCatalog() {
   }
   for (const k of Object.keys(fields)) {
     const set = combinations.filter((c) => c.fields[k])
-    if (new Set(set.map((c) => JSON.stringify({ ...c.fields[k], default: null }))).size > 1)
-      throw Error('请按底模或算法分别说明字段限制 ' + k)
+    const first = set[0].fields[k]
     if (
-      set.length !== combinations.length &&
-      ((fields[k].owner !== 'adapter' && k !== 'lora.groups') ||
-        !combinations.every((c) => !!c.fields[k] === set.some((s) => s.adapter === c.adapter)))
+      set.some(
+        (c) =>
+          c.fields[k].type !== first.type ||
+          c.fields[k].owner !== first.owner ||
+          c.fields[k].path !== first.path,
+      )
     )
-      throw Error('请说明此参数适用的模型组合 ' + k)
+      throw Error('字段类型、路径或归属在不同组合中冲突 ' + k)
+    for (const model of registry.base_models) {
+      const descriptions = set.filter((c) => c.base_model === model.id)
+      if (new Set(descriptions.map((c) => JSON.stringify({ ...c.fields[k], default: null }))).size > 1)
+        throw Error('同一底模的参数限制还需区分算法 ' + k)
+    }
   }
 }
 

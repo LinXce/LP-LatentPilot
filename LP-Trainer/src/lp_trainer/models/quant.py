@@ -28,18 +28,36 @@ def rotate_groups(x, size):
     return (x.reshape(-1, size) @ _rotation(size, x.device, x.dtype)).reshape_as(x)
 
 
-def compress(weight, precision):
-    """Row-wise storage quantization. Limit scratch memory to one projection."""
+def compress(weight, precision, *, scratch_device=None):
+    """Quantize rows on the requested scratch device, keeping output at the source."""
     if precision not in ("int8", "fp8"):
         raise UserError(f"未知底模存储精度 {precision}")
     dtype = torch.int8 if precision == "int8" else torch.float8_e4m3fn
     bound = 127 if precision == "int8" else 448
-    data = weight.float()
-    scale = data.abs().amax(1, keepdim=True).clamp_min_(1e-12) / bound
-    values = (data / scale).clamp_(-bound, bound)
-    if precision == "int8":
-        values.round_()
-    return values.to(dtype), scale
+    # A single Krea FFN matrix is more than 100M elements. Bound FP32
+    # scratch independently of its height. Preserve mmap-backed float sources.
+    chunk_rows = max(1, 2**22 // weight.size(1))
+    scale = torch.empty((weight.size(0), 1), dtype=torch.float32, device=weight.device)
+    codes = torch.empty_like(weight, dtype=dtype, memory_format=torch.contiguous_format)
+    # A synchronous fused device/dtype conversion may expand on the CPU.
+    # Transfer half-width rows first, then use the same FP32 math on CUDA.
+    move_half = (scratch_device is not None and weight.device.type == "cpu"
+                 and torch.device(scratch_device).type == "cuda"
+                 and weight.dtype in (torch.bfloat16, torch.float16))
+    for start in range(0, weight.size(0), chunk_rows):
+        section = slice(start, start + chunk_rows)
+        if move_half:
+            values = weight[section].to(device=scratch_device).float()
+        else:
+            values = weight[section].to(device=scratch_device or weight.device, dtype=torch.float32, copy=True)
+        steps = values.abs().amax(1, keepdim=True).clamp_min_(1e-12).div_(bound)
+        values.div_(steps).clamp_(-bound, bound)
+        if precision == "int8":
+            values.round_()
+        codes[section].copy_(values.to(dtype))
+        scale[section].copy_(steps)
+        del values, steps
+    return codes, scale
 
 
 def unpack_w4(packed, relative, levels):
@@ -71,6 +89,7 @@ class FrozenProjection(nn.Module):
         super().__init__()
         self.embedding = embedding
         self.kernels = None
+        self.fp8_decoder = None
         self.page = None
         self.compute_dtype = dtype
         self.rotation = rotation
@@ -106,9 +125,27 @@ class FrozenProjection(nn.Module):
             # The FP32 scale promotes INT8 multiplication to FP32. Cast once on
             # store, without allocating an entire FP32 projection on every call.
             return torch.mul(weight, self.scale.to(device), out=torch.empty_like(weight, dtype=dtype))
-        # FP8 cannot use mixed-dtype multiplication. Keep the FP32 scratch private.
-        expanded = weight.to(dtype=torch.float32, copy=True)
-        return expanded.mul_(self.scale.to(device)).to(dtype)
+        scale = self.scale.to(device)
+        if (self.fp8_decoder is not None and weight.is_cuda and dtype == torch.bfloat16
+                and weight.dtype == torch.float8_e4m3fn and weight.device == self.fp8_decoder[1].device
+                and weight.is_contiguous() and 0 < weight.numel() < 2**31 and not weight.data_ptr() % 4
+                and weight.shape[1] % 4 == 0 and scale.is_contiguous()
+                and scale.shape in ((1, 1), (weight.shape[0], 1)) and scale.dtype == torch.float32):
+            from .fp8_decode import decode
+
+            return decode(weight, scale, self.fp8_decoder)
+        # FP8 cannot use mixed-dtype multiplication. Limit scratch to 16 MiB
+        # even for the largest FFN projections. Never mutate backing weights.
+        if dtype == torch.float32:
+            return weight.to(dtype=torch.float32, copy=True).mul_(scale)
+        result = torch.empty_like(weight, dtype=dtype)
+        rows = max(1, 2**22 // weight.size(1))
+        for start in range(0, weight.size(0), rows):
+            section = slice(start, start + rows)
+            values = weight[section].to(dtype=torch.float32, copy=True)
+            result[section].copy_(values.mul_(scale if scale.numel() == 1 else scale[section]))
+            del values
+        return result
 
     def forward(self, x):
         if self.embedding:
@@ -116,9 +153,8 @@ class FrozenProjection(nn.Module):
             rows = F.embedding(x, self.weight).float()
             scale = self.scale if self.scale.numel() == 1 else F.embedding(x, self.scale)
             return rotate_groups(rows * scale, self.rotation).to(self.compute_dtype)
-        rotated = rotate_groups(x, self.rotation)
         if self.kernels is not None and self.training and torch.is_grad_enabled():
             from .cuda_ops import Int8Product
 
-            return Int8Product.apply(rotated, self)
-        return _Matmul.apply(rotated, self)
+            return Int8Product.apply(x, self)
+        return _Matmul.apply(rotate_groups(x, self.rotation), self)

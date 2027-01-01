@@ -183,7 +183,7 @@ def _field_node(branch, host, key):
     for edge in branch.incoming[host["id"]]:
         part = MODULES.get(edge["port"])
         if part and key in part.fields:
-            return edge["source"]
+            return _field_node(branch, branch.index[edge["source"]], key)
     return host["id"]
 
 

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { applyEvents, speed, type EventRow, type Run } from '../src/run/protocol.ts'
+import { memorySummary } from '../src/run/logs.ts'
+import { applyEvents, speed, updateRate, type EventRow, type Run } from '../src/run/protocol.ts'
 test('sample iterations, gaps, duplicates and old events do not change optimizer counters', () => {
   const row = { seq: 7, progress: { step: 3 } } as Run
   const events = [
@@ -15,6 +16,53 @@ test('sample iterations, gaps, duplicates and old events do not change optimizer
   assert.equal(a.run.progress!.epoch, 1)
   assert.equal(a.run.activity!.iteration, 99)
   assert.equal(applyEvents(row, [events.at(-1)!], []), undefined)
+})
+test('memory log separates optional activation estimates from actual prefetch', () => {
+  const row = { seq: 1, time: 0 }
+  assert.equal(memorySummary({ ...row, event: 'other' }), undefined)
+  assert.equal(
+    memorySummary({ ...row, event: 'lora_up_summary', fused_calls: 0, fallback_calls: 12 }),
+    'LoRA 上投影 · 融合 0 次 · addmm 12 次（含重算）',
+  )
+  assert.equal(
+    memorySummary({
+      ...row,
+      event: 'int8_kernels',
+      vector_decode: true,
+      convrot_projections: 252,
+      convrot_impl: 'mma',
+    }),
+    'INT8 算子 · 向量反量化 · ConvRot Tensor Core 融合 252 个投影',
+  )
+  assert.equal(
+    memorySummary({ ...row, event: 'lora_up', ranks: [16, 32], projections: 192 }),
+    'LoRA 上投影融合 · 192 个候选投影 · Rank 16、32',
+  )
+  assert.equal(
+    memorySummary({ ...row, event: 'lora_up_fallback', rank: 16, rows: 4269, columns: 6144 }),
+    'LoRA 上投影沿用 addmm · 4269 × 6144 · Rank 16',
+  )
+  assert.equal(
+    memorySummary({ ...row, event: 'norm_rope', head_width: 128 }),
+    'Q/K 归一化与旋转融合 · 每头 128 维',
+  )
+  assert.equal(
+    memorySummary({ ...row, event: 'memory_plan', selected_offload_blocks: 0, retention_bytes: 0 }),
+    '显存计划 · 卸载 0 层 · 额外激活缓存 0.0 MiB',
+  )
+  assert.match(
+    memorySummary({ ...row, event: 'acceleration', prefetched_blocks: 7, staging: true })!,
+    /预取 7 层 · 双缓冲暂存/,
+  )
+})
+test('mean speed uses only updates committed by this invocation, never the resumed step', () => {
+  assert.equal(updateRate({ step: 249, updated: 9, seconds: 123, update_seconds: 20 }), '0.45 it/s')
+  assert.equal(updateRate({ updated: 1, update_seconds: 750 }), '<0.01 it/s')
+  assert.equal(updateRate({ step: 249, update_seconds: 20 }), undefined)
+  for (const v of [NaN, 0, Infinity, -1]) {
+    assert.equal(updateRate({ updated: 4, update_seconds: v }), undefined)
+    assert.equal(updateRate({ updated: v, update_seconds: 4 }), undefined)
+  }
 })
 test('high rate replay keeps bounded chart, missing speed stays unknown', () => {
   const n = 100000

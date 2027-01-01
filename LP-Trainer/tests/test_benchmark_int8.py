@@ -1,0 +1,44 @@
+"""The opt-in synthetic benchmark must work without user files or a training run."""
+
+import contextlib
+import io
+import os
+import unittest
+from unittest.mock import patch
+
+import torch
+
+from tools import benchmark_int8
+
+
+class BenchmarkTests(unittest.TestCase):
+    def test_defaults_and_index_limits(self):
+        opts = benchmark_int8.options([])
+        self.assertEqual((opts.rows, opts.width, opts.out, opts.rank), (4251, 3072, 3072, 32))
+        for args in (["--rank", "0"], ["--rank", "4096"], ["--runs", "-1"],
+                     ["--rows", "99999999"], ["--rotation", "128"]):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                benchmark_int8.options(args)
+
+    def test_missing_cuda_rejected_before_allocation(self):
+        with patch.object(torch.cuda, "is_available", return_value=False), self.assertRaisesRegex(RuntimeError, "CUDA"):
+            benchmark_int8.measure(benchmark_int8.options([]))
+
+    @unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available(), "opt-in CUDA checks")
+    def test_same_tensors_and_no_rng_changes(self):
+        if torch.version.hip or torch.cuda.get_device_capability()[0] < 8:
+            self.skipTest("native CUDA SM80+ required")
+        device = torch.device("cuda", torch.cuda.current_device())
+        if not benchmark_int8.cuda_ops.build_kernels(device, True, lambda *a, **k: None):
+            self.skipTest("NVRTC unavailable")
+        old = torch.get_rng_state(), torch.cuda.get_rng_state(device)
+        result = benchmark_int8.measure(benchmark_int8.options(["--rows", "65", "--warmup", "1", "--runs", "3"]))
+        self.assertTrue(torch.equal(old[0], torch.get_rng_state()))
+        self.assertTrue(torch.equal(old[1], torch.cuda.get_rng_state(device)))
+        base, auto, exp = result["results"]
+        self.assertEqual([item["kernel_mode"] for item in result["results"]], ["legacy", "auto", "experimental"])
+        self.assertEqual(base["events"], [])
+        self.assertEqual(max(base["relative_l2"].values()), 0.)
+        self.assertLess(max(auto["relative_l2"].values()), 0.004)
+        for item in (base, auto, exp):
+            self.assertGreater(item["median_us"], 0.)

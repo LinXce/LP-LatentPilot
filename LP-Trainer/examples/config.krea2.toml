@@ -1,0 +1,65 @@
+# Krea 2 RAW 短程联调。替换本机路径，准备带同名 txt 字幕的图像。
+# 这里用 INT8 存储冻结投影，节省 16 GB 显卡的传输和存储，原底模不变。
+schema_version = 1
+
+[components]
+base_model = "krea2"
+adapter = "lora"
+
+[model]
+root = "D:/ComfyUI/models"
+transformer = "D:/ComfyUI/models/diffusion_models/krea2_raw.safetensors"
+text_encoder = "D:/Models/Qwen3-VL-4B-Instruct"
+vae = "D:/ComfyUI/models/vae/qwen_image_vae.safetensors"
+offline = true
+
+[data]
+directory = "D:/LP-Demo/datasets/study"
+caption_format = "text"
+resolution = 512
+buckets = true
+max_tokens = 0
+
+[lora]
+rank = 8
+alpha = 8
+targets = "attention"
+blocks = [18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
+
+[training]
+precision = "bf16"
+timestep = "logit_normal"
+time_shift = 2.5
+optimizer = "adamw"
+learning_rate = 0.00005
+batch_size = 1
+gradient_accumulation_steps = 1
+gradient_checkpointing = true
+max_steps = 4
+save_every = 2
+gradient_every = 2
+seed = 42
+
+[runtime]
+device = "cuda"
+base_storage = "int8"
+compute_mode = "deterministic"
+auto_offload = true
+train_reserve_gib = 5.5
+vae_tiling = true
+cache_dir = "D:/LP-Demo/cache/krea2"
+ram_cache_mib = 256
+prefetch_batches = 2
+
+[sample]
+prompts = ["a blue ceramic cup with a white handle, studio lighting"]
+width = 512
+height = 512
+steps = 28
+guidance = 5.5
+shift = 0
+at_end = true
+
+[output]
+parent = "D:/LP-Demo/runs"
+name = "krea2-study"

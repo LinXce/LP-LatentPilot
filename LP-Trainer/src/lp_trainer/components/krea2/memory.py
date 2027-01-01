@@ -1,0 +1,69 @@
+"""Byte estimates for the train-time partition, excluding cached text projection weights."""
+
+import math
+
+from ..memory import activation_budget, estimate_flow, place, prefetch_window
+from .spec import DEPTH, FFN, WIDTH, dimensions, dit_key, dit_shapes, projection
+
+
+def estimate(cfg, part, samples, trainable, tokens, stride):
+    element = 2 if cfg["training"]["precision"] == "bf16" else 4
+    storage = cfg["runtime"]["base_storage"]
+    quantized = {dit_key(name): item["format"] for name, item in part.get("quantization", {}).items()}
+    packed = 0
+    shapes = dit_shapes()
+    layers = []
+    for layer in range(DEPTH):
+        total = 0
+        for name, (cols, rows) in dimensions().items():
+            key = projection(layer, name) + ".weight"
+            del shapes[key]
+            # Count one FP32 scale per channel, conservative for per-tensor FP8.
+            if quantized.get(key) == "nvfp4":
+                total += (cols * rows) // 2 + (cols * rows) // 16 + 4
+                packed += 1
+            elif key in quantized or storage != "native":
+                total += cols * rows + 4 * rows
+            else:
+                total += cols * rows * element
+        layers.append(total)
+    fixed = sum(math.prod(size) * (4 if ".norm" in name else element)
+                for name, size in shapes.items() if not name.startswith(("text_fusion.", "txt_in.")))
+    if packed and cfg["runtime"]["compute_mode"] == "fast_bf16":
+        fixed += packed * 128 * 16 * 2
+    plan = estimate_flow(cfg, samples, trainable, tokens, stride, WIDTH, DEPTH, layers, fixed,
+                         WIDTH * FFN * (4 + element))
+    if packed:
+        plan["nvfp4_projections"] = packed
+    return plan
+
+
+def retention(plan, cfg, first, spare):
+    """Retain SDPA outputs for a prefix, never unfreeze or page extra weights."""
+    runtime = cfg["runtime"]
+    if (runtime["compute_mode"] == "deterministic" or runtime["activation_offload"]
+            or not cfg["training"]["gradient_checkpointing"]):
+        return 0, 0
+    # BF16 output plus one FP32 log-normalizer for each 128-channel head.
+    per_block = plan["microbatch_token_rows"] * (2 * WIDTH + 4 * (WIDTH // 128))
+    blocks = min(DEPTH - first, activation_budget(runtime, spare) // per_block)
+    return blocks, per_block * blocks
+
+
+def placement(plan, runtime, free, host):
+    """Honor explicit offload. Optional double buffering must fit on both sides of PCIe."""
+    base, need = place(plan, runtime, free)
+    fallback = base, need, 0, 0, False
+    # Packed NVFP4 uses an independent group scale tensor. A weight-only
+    # staging window would not supply its complete projection.
+    if base < 2 or free is None or plan.get("nvfp4_projections"):
+        return fallback
+    layers = plan["layer_bytes"]
+    scale_bytes = 4 * sum(rows for _, rows in dimensions().values())
+    maximum = len(layers) if runtime["auto_offload"] else base
+    for count in range(base, maximum + 1):
+        required = need - sum(layers[base:count])
+        budget, pinned, staging = prefetch_window(plan, count, free, required, host, scale_bytes)
+        if budget:
+            return count, required, budget, pinned, staging
+    return fallback

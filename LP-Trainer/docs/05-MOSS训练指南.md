@@ -64,7 +64,7 @@
 ## 显存和速度
 
 1. 在 16 GB 单卡先从 `batch_size = 1`、BF16 计算、梯度重算、`auto_offload = true`、`vae_tiling = true` 开始。需要更大有效批量时可先增加梯度累积。各阶段在独立进程中运行，峰值取最大值。
-2. **图像编码或解码**可启用 VAE 分块。分块可能引入小的数值差异，所以图像缓存按分块开关区分。`sample.decode_device = "auto"` 在显存紧张时改用 CPU 解码，`cpu` 可强制在 CPU 解码。
+2. **图像编码或解码**按阶段将所需的那部分 VAE 载入设备。同一轮多张样图可复用解码器。大图可启用 VAE 分块。分块可能引入小的数值差异，所以图像缓存按分块开关区分。`sample.decode_device = "auto"` 在显存紧张时改用 CPU 解码，`cpu` 可强制在 CPU 解码。
 3. **文本编码**使用 CPU 词嵌入，按 `text_reserve_gib` 为激活和流式传入的层留空间。增大预留量可让更多层留在 CPU。已验证的 W4A8 码本格式可以按块展开，减少常驻显存。
 4. **训练**的 `offload_blocks` 是手工指定的冻结块卸载数量。启用 `auto_offload` 时，按加载时可用显存、模型尺寸和 `train_reserve_gib` 估算额外卸载量，结果写入 `training.offloaded`。`activation_offload` 需要梯度重算，会增加主存和主机传输开销。估算无法保证随后的其他进程不会占用显存。
 5. **存储精度**默认 `base_storage = "native"`。`int8` 或 `fp8` 在加载时逐行量化浮点 DiT 联合块投影。磁盘权重不变，现成量化层保留原格式。在确定性或 BF16 加速模式下，只展开当次投影，反向传播重新展开。量化会改变数值，单独切换存储精度不能保证加速。训练精度由 `training.precision` 单独控制。
@@ -80,6 +80,7 @@ precision = "bf16"
 [runtime]
 device = "cuda"
 compute_mode = "fast_int8"
+kernel_mode = "auto"
 base_storage = "native"
 auto_offload = true
 ```
@@ -92,9 +93,21 @@ auto_offload = true
 
 - 原生 INT8 底模保留 `base_storage = "native"`。浮点底模用 `base_storage = "int8"` 在载入时转换，磁盘文件不变。联合块已有 FP8 或 W4 投影时改用 `fast_bf16`。文本编码器的量化格式不决定 DiT 的计算模式。
 - 加速模式只在训练更新期间放宽确定性限制。采样使用原推理路径。设备或 PyTorch 不支持可选 NVRTC 算子时发出警告并使用 PyTorch 等价实现。INT8 矩阵乘法不可用时会明确报错。训练过程不会为这些算子联网安装依赖。
-- 保留 `gradient_checkpointing = true` 时，加速模式会根据可用显存、预留量和微批的最大序列长度决定能保留多少注意力结果和块激活。`activation_offload = true` 会关闭这部分额外保留。显存紧张时可增加 `train_reserve_gib`，或启用激活卸载。
-- 手工卸载的冻结块仍保留在 CPU。INT8 加速在满足内存条件时用两块显存缓冲预取相邻层，减少等待传输的时间。会使用锁页主存，36 个标准块约需 3.8 GiB。主存或显存不足时继续逐次换入。不同 CPU、PCIe 和显卡之间的收益可能不同。
-- 同一随机种子下，加速模式也可能产生不同的梯度和权重。完整续训必须沿用原计算模式。切换模式请用 `resume.weights` 初始化新任务，重新开始优化器、步数和学习率计划。
+- 保留 `gradient_checkpointing = true` 时，加速模式会根据可用显存、预留量和微批的最大序列长度决定能保留多少注意力结果和块激活。`activation_offload = true` 会关闭这部分额外保留。`runtime.activation_cache_mib` 默认为 `-1`，会用预留之外的剩余空间。`0` 关闭额外保留，正数设置 MiB 预算。预算只约束可选缓存，显存仍紧张时可增加 `train_reserve_gib` 或启用激活卸载。
+- 手工卸载的冻结块仍保留在 CPU。BF16 与 INT8 加速在满足内存条件时用两块显存缓冲预取相邻层，减少等待传输的时间。完整锁定 36 个标准 INT8 块约需 3.8 GiB 主存。主存较紧时只锁定两块作为暂存，再不足时继续按需换入。不同 CPU、PCIe 和显卡之间的收益可能不同。
+- 同一随机种子下，加速模式也可能产生不同的梯度和权重。完整续训必须沿用原计算模式和算子策略。切换模式请用 `resume.weights` 初始化新任务，重新开始优化器、步数和学习率计划。
+
+#### 融合算子策略
+
+在「计算与精度」或「运行资源」里选择。旧任务缺少 `runtime.kernel_mode` 时按 `auto` 读取。确定性模式不启用新算子，保持默认即可。
+
+| 策略 | 适合的用法 | 路径 |
+| --- | --- | --- |
+| `auto` 自动 | 日常加速 | Q/K 的 RMSNorm 与旋转位置编码合并。INT8 加速还会尝试向量反量化、Tensor Core ConvRot 和 LoRA 上投影融合。Q/K 和 ConvRot 启动时先对照本机既有计算，未通过就保留原路径。 |
+| `legacy` 原有算子 | 回测同一配置 | 保留旧版加速，包括高效注意力、已有门控、量化以及预取，关闭这一版增加的融合。 |
+| `experimental` 实验融合 | 显式试验旋转底模 | 用蝶形变换实现 256 通道 ConvRot。减少运算量，会改变求和顺序与取整结果，先小步对照损失和样图。没有 ConvRot 时与自动用同一套计算。 |
+
+LoRA 上投影融合适用于 Rank 16、32、64，输出宽度至少 2048 且可被 16 整除，输入必须符合 CUDA BF16 布局要求。首次遇到对应形状时会用局部样本与本机 addmm 核对，结果在同一任务的各层间共享。单行输入、核对不一致的形状和其他秩沿用 addmm。LoKr 可以使用冻结投影和注意力优化。看日志中的 `norm_rope`、`lora_up`、`int8_kernels` 核对可用路径。`lora_up_summary` 汇总本次训练中候选投影的融合与回退次数，包含梯度重算，不包含训练前的自检、采样和常规投影。详情见[融合算子实测](../experiments/0.4.0-dev9融合算子实测.md)。
 
 详见[训练加速实测和复测步骤](../experiments/0.3.1-dev1训练加速验证.md)。
 
@@ -108,7 +121,7 @@ auto_offload = true
 - `progress.it_per_sec` 是每秒优化器更新数，`images_per_sec` 是每秒实际处理样本数，使用最近最多 20 次更新。`eta_seconds` 不计保存和预览开销。
 - `result.json` 记录本次更新数、实际样本数、准备、更新、保存、采样及训练进程内的总耗时。缓存阶段另有 `seconds`。恢复任务的 `step` 计入已完成的步数，`updated` 只计本次执行的更新。
 
-源码环境可用 `python tools/measure_speed.py "运行目录"` 读取已结束任务的结果和事件。`update_it_s` 包含第一步，`steady_it_s` 默认跳过首步，`train_stage_it_s` 额外计入装载、保存和预览，三者都不含单独的编码缓存阶段。可提供多个目录逐项对照。
+源码环境可用 `python tools/measure_speed.py "运行目录"` 读取已结束任务的结果和事件。`update_it_s` 包含第一步，`steady_it_s` 默认跳过首步，`train_stage_it_s` 额外计入装载、保存和预览，三者都不含单独的编码缓存阶段。可提供多个目录逐项对照。`kernel_mode` 标明所选策略，`kernels` 列出当次注册的算子，包含 `mma`（Tensor Core）或 `butterfly`（蝶形）等信息。旧日志中没有记录时保持为空。
 
 ## 训练中采样
 

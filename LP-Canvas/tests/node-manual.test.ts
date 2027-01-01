@@ -41,7 +41,12 @@ test('handbook is current and covers every editable and managed key exactly once
       continue
     }
     const field = catalogs.find((c) => Object.hasOwn(c.fields, key))!.fields[key]
-    const kind = Object.keys(specs).find((k) => specs[k].module?.fields.includes(key)) ?? field.owner
+    const kind =
+      Object.keys(specs).find(
+        (k) =>
+          specs[k].module?.fields.includes(key) &&
+          !specs[k].inputs.some((p) => p.module && specs[p.id].module?.fields.includes(key)),
+      ) ?? field.owner
     assert.ok(acceptsField(kind, key, field.owner, specs[kind]))
     assert.ok(sections.get(kind)!.includes('| ' + label(key) + ' ' + record(key)), key)
     for (const choice of field.choices) assert.ok(hits[0].includes('`' + choice + '`'), key)

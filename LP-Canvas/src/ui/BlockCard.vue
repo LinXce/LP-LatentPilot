@@ -17,7 +17,7 @@ import {
   FoldHorizontal,
   ScanEye,
 } from '@lucide/vue'
-import { specs, roots, online } from '../client'
+import { specs, roots, online, snapshot } from '../client'
 import { ranges } from '../flow/layers'
 import { providers } from '../flow/valueLinks'
 import { parts } from '../flow/modules'
@@ -68,7 +68,7 @@ const rows = computed(() => {
         v =
           ownerFor(key).params[key] ??
           (n.value.kind === 'layer_group' && inheritedKeys.includes(key)
-            ? fallback(doc.value, n.value, key)
+            ? fallback(doc.value, n.value, key, snapshot.value)
             : field?.default)
       const path = !!field?.path
       const text =
@@ -83,7 +83,9 @@ const rows = computed(() => {
     })
     .filter(
       (row) =>
-        row.field && (ownerFor(row.key).kind === 'value' || enabled(row.key, ownerFor(row.key).params)),
+        row.field &&
+        (ownerFor(row.key).kind === 'value' ||
+          enabled(row.key, ownerFor(row.key).params, ownerFor(row.key).kind)),
     )
 })
 function openField(key: string) {

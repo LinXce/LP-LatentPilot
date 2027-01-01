@@ -1,14 +1,17 @@
 """Opt-in GPU kernels for frozen INT8 projections, rotary positions and MOSS gates."""
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 
 import torch
 from torch.autograd.function import once_differentiable
 
 from ..files import UserError
-from . import cuda_sources
+from . import cuda_sources, int8_kernels
+from .nvrtc import compile_kernel
 
-_ROW_WIDTHS = (3072, 8192, 16384)
+_ROW_WIDTHS = cuda_sources.ROW_WIDTHS
 _MAX_ELEMENTS = 2**31 - 1
 
 
@@ -18,7 +21,7 @@ def _compile(device, int8):
     if int8:
         names.extend(("quantize", "dequantize", "transpose"))
     with torch.cuda.device(device):
-        return {name: torch.cuda._compile_kernel(getattr(cuda_sources, name.upper()), name)
+        return {name: compile_kernel(getattr(cuda_sources, name.upper()), name)
                 for name in names}
 
 
@@ -47,8 +50,9 @@ def _bf16_cuda(x):
 
 def can_rotate(x, angles):
     cos, sin = angles
-    return (_bf16_cuda(x) and x.ndim == 4 and x.shape[0] == 1 and x.shape[2:] == (24, 128)
-            and cos.shape == sin.shape == (1, x.size(1), 1, 64)
+    return (_bf16_cuda(x) and x.ndim == 4 and x.size(3) == 128
+            and cos.shape == sin.shape and cos.ndim == 4 and cos.size(0) in (1, x.size(0))
+            and cos.shape[1:] == (x.size(1), 1, 64)
             and cos.device == sin.device == x.device and cos.dtype == sin.dtype == x.dtype
             and not cos.requires_grad and not sin.requires_grad)
 
@@ -56,7 +60,8 @@ def can_rotate(x, angles):
 def _rotate(x, cos, sin, reverse, kernel):
     out = torch.empty_like(x, memory_format=torch.contiguous_format)
     kernel(grid=((x.numel() // 2 + 255) // 256, 1, 1), block=(256, 1, 1),
-           args=[x.contiguous(), cos.contiguous(), sin.contiguous(), out, x.numel() // 2, reverse])
+           args=[x.contiguous(), cos.contiguous(), sin.contiguous(), out, x.numel() // 2, reverse,
+                 x.size(2), x.size(1) if cos.size(0) == 1 and x.size(0) > 1 else 0])
     return out
 
 
@@ -99,7 +104,15 @@ class PackedGate(torch.autograd.Function):
         return result, None
 
 
-def _encode(x, scale, backward, kernels):
+def _encode(x, scale, backward, kernels, rotation=0):
+    if rotation:
+        from .quant import rotate_groups
+
+        if rotation == 256:
+            pair = int8_kernels.encode(x, kernels)
+            if pair is not None:
+                return pair
+        x = rotate_groups(x, rotation)
     rows = x.reshape(-1, x.size(-1)).contiguous()
     n, width = rows.shape
     if kernels and _bf16_cuda(rows) and width in _ROW_WIDTHS:
@@ -116,6 +129,9 @@ def _encode(x, scale, backward, kernels):
 
 
 def _decode(accum, steps, scale, backward, kernels):
+    result = int8_kernels.decode(accum, steps, scale, backward, kernels, 0)
+    if result is not None:
+        return result
     rows, width = accum.shape
     if kernels and accum.is_cuda and rows <= 65535 and accum.numel() <= _MAX_ELEMENTS:
         out = torch.empty_like(accum, dtype=torch.bfloat16)
@@ -140,7 +156,44 @@ def _backward_weight(weight, kernels):
     return weight.T.contiguous().T
 
 
-def int8_product(x, module, backward):
+class _EncodedInput:
+    """Only the current projection group owns these two scratch tensors."""
+
+    def __init__(self, tensor):
+        self.input = tensor
+        self.key = self.pair = None
+
+
+_active = ContextVar("lp_projection_input", default=None)
+
+
+@contextmanager
+def share_input(x):
+    """Reuse only the frozen forward activation. Adapters still see the original x."""
+    if not torch.is_grad_enabled() or x.is_inference():
+        yield
+        return
+    token = _active.set(_EncodedInput(x))
+    try:
+        yield
+    finally:
+        _active.reset(token)
+
+
+def _activation(x, module, scale):
+    # Forward quantization is per input row and does not depend on output
+    # width or weight scales. Never share dY, which depends on both.
+    current = _active.get()
+    if current is None or current.input is not x:
+        return _encode(x, scale, False, module.kernels, module.rotation)
+    key = (x._version, module.rotation, id(module.kernels))
+    if current.key != key:
+        current.pair = _encode(x, scale, False, module.kernels, module.rotation)
+        current.key = key
+    return current.pair
+
+
+def int8_accumulate(x, module, backward):
     """Forward uses X @ W.T. Backward uses (dY * weight_scale) @ W_codes."""
     if (module.scale is None or module.weight.ndim != 2 or not x.ndim or not x.numel()
             or any(n % 8 or not 0 < n <= 65536 for n in module.weight.shape)):
@@ -151,17 +204,37 @@ def int8_product(x, module, backward):
     if (x.dtype != torch.bfloat16 or x.size(-1) != expected or weight.dtype != torch.int8
             or scale.dtype != torch.float32 or scale.shape not in ((1, 1), (weight.size(0), 1))):
         raise UserError("INT8 加速的输入、权重或缩放形状不匹配")
-    codes, steps = _encode(x, scale, backward, module.kernels)
+    codes, steps = (_encode(x, scale, True, module.kernels) if backward else _activation(x, module, scale))
     # Column-major RHS is much faster on CUDA. Transpose just this projection,
     # never retain a full second copy of the backbone, including when offloaded.
     rhs = _backward_weight(weight, module.kernels) if backward else weight.contiguous().T
     try:
-        accum = torch._int_mm(codes, rhs)
+        # Some CUDA builds require M > 16. Extra rows never affect the real tokens.
+        rows = codes.size(0)
+        if rows <= 16:
+            padded = torch.nn.functional.pad(codes, (0, 0, 0, 32 - rows))
+            accum = torch._int_mm(padded, rhs)[:rows]
+        else:
+            accum = torch._int_mm(codes, rhs)
     except torch.cuda.OutOfMemoryError:
         raise
     except (NotImplementedError, RuntimeError) as exc:
         raise UserError("当前设备或 PyTorch 无法执行 INT8 矩阵乘法，请改用 BF16 加速") from exc
-    result = _decode(accum, steps, scale, backward, module.kernels)
+    return accum, steps, scale
+
+
+def int8_product(x, module, backward):
+    accum, steps, scale = int8_accumulate(x, module, backward)
+    rotation = module.rotation if backward else 0
+    result = (int8_kernels.decode(accum, steps, scale, True, module.kernels, rotation)
+              if rotation else None)
+    if result is None:
+        result = _decode(accum, steps, scale, backward, module.kernels)
+        if rotation:
+            from .quant import _rotation
+
+            matrix = _rotation(rotation, x.device, x.dtype)
+            result = (result.reshape(-1, rotation) @ matrix.T).reshape_as(result)
     return result.view(*x.shape[:-1], -1)
 
 
@@ -174,4 +247,5 @@ class Int8Product(torch.autograd.Function):
     @staticmethod
     @once_differentiable
     def backward(ctx, grad):
+        # Each projection applies its own inverse before dX is accumulated.
         return int8_product(grad, ctx.module, True), None
