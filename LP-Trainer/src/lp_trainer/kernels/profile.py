@@ -66,6 +66,7 @@ class StepProfile:
         self.limit = 2048
         self.truncated = False
         self.skipped = 0
+        self.next_preview = 1
 
     @classmethod
     def optional(cls, runtime, device):
@@ -125,8 +126,23 @@ class StepProfile:
                 self.totals[name] += max(0., elapsed)
         self.intervals.clear()
 
+    def preview(self):
+        """At most four partial reports. Never synchronize the training stream."""
+        if self.recording or self.truncated or self.samples < self.next_preview:
+            return None
+        if self.gpu and self.intervals and not self.intervals[-1][2].query():
+            return None
+        self._collect(block=False)
+        if self.intervals:
+            return None
+        self.next_preview = next((n for n in (4, 16, 32) if n > self.samples), float("inf"))
+        return self._summary()
+
     def report(self):
         self._collect(block=True)
+        return self._summary()
+
+    def _summary(self):
         return {"clock": "cuda" if self.gpu else "cpu", "updates": self.samples,
                 "skipped": self.skipped, "truncated": self.truncated,
                 "mean_ms": {name: round(ms / self.samples, 4) for name, ms in self.totals.items()}

@@ -95,6 +95,57 @@ def devices(lib):
         yield item
 
 
+class _PciInfo(ct.Structure):
+    """nvmlPciInfo_t for nvmlDeviceGetPciInfo_v3 on Windows and Linux."""
+    _fields_ = [("legacy", ct.c_char * 16), ("domain", ct.c_uint), ("bus", ct.c_uint),
+                ("device", ct.c_uint), ("identifier", ct.c_uint), ("subsystem", ct.c_uint),
+                ("address", ct.c_char * 32)]
+
+
+def _partitioned(lib, handle):
+    current, pending = ct.c_uint(), ct.c_uint()
+    return _read(lib, "nvmlDeviceGetMigMode", handle, ct.byref(current), ct.byref(pending)) and current.value
+
+
+def _visible_handle(lib, first, count):
+    """Resolve only unambiguous masks. CUDA's default performance order is not NVML order."""
+    if not 0 < count <= 64:
+        return None
+    uuid = first.startswith("GPU-") and len(first) > 4
+    if uuid:
+        selected = ct.c_void_p()
+        if _read(lib, "nvmlDeviceGetHandleByUUID", first.encode(), ct.byref(selected)):
+            return selected
+    elif (not first.isascii() or not first.isdecimal() or len(first) > 2 or int(first) >= count
+          or (count > 1 and os.getenv("CUDA_DEVICE_ORDER") != "PCI_BUS_ID")):
+        return None
+    cards = {}
+    matches = []
+    for index in range(count):
+        handle = ct.c_void_p()
+        if not _read(lib, "nvmlDeviceGetHandleByIndex_v2", index, ct.byref(handle)):
+            return None
+        if uuid:
+            value = ct.create_string_buffer(96)
+            if not _read(lib, "nvmlDeviceGetUUID", handle, value, len(value)):
+                return None
+            if value.value.startswith(first.encode()):
+                matches.append(handle)
+        elif count == 1:
+            return handle
+        else:
+            pci = _PciInfo()
+            if _partitioned(lib, handle) or not _read(lib, "nvmlDeviceGetPciInfo_v3", handle, ct.byref(pci)):
+                return None
+            address = pci.domain, pci.bus, pci.device
+            if address in cards:
+                return None
+            cards[address] = handle
+    if uuid:
+        return matches[0] if len(matches) == 1 else None
+    return cards[sorted(cards)[int(first)]]
+
+
 def accelerator():
     """Identify CUDA:0 without creating a context. Never guess among different adapters."""
     mask = os.environ.get("CUDA_VISIBLE_DEVICES")
@@ -108,14 +159,8 @@ def accelerator():
         count = ct.c_uint()
         if not _read(lib, "nvmlDeviceGetCount_v2", ct.byref(count)):
             return None
-        handle = ct.c_void_p()
-        if first.startswith("GPU-"):
-            if not _read(lib, "nvmlDeviceGetHandleByUUID", first.encode(), ct.byref(handle)):
-                return None
-        elif first != "0" or count.value != 1 or not _read(
-                lib, "nvmlDeviceGetHandleByIndex_v2", 0, ct.byref(handle)):
-            # CUDA ordinals and NVML indices can differ. A conservative plan
-            # is preferable to replaying another card's measurements.
+        handle = _visible_handle(lib, first, count.value)
+        if not handle or _partitioned(lib, handle):
             return None
         name = ct.create_string_buffer(256)
         major, minor, driver = ct.c_int(), ct.c_int(), ct.c_int()
@@ -123,7 +168,8 @@ def accelerator():
         if not (_read(lib, "nvmlDeviceGetName", handle, name, len(name))
                 and _read(lib, "nvmlDeviceGetCudaComputeCapability", handle, ct.byref(major), ct.byref(minor))
                 and _read(lib, "nvmlDeviceGetMemoryInfo", handle, ct.byref(mem))
-                and 0 < mem[0] < 2**63 and mem[1] <= mem[0]):
+                and name.value and 0 < major.value < 100 and 0 <= minor.value < 10
+                and 2**20 <= mem[0] < 2**63 and mem[1] <= mem[0]):
             return None
         _read(lib, "nvmlSystemGetCudaDriverVersion_v2", ct.byref(driver))
         return dict(device="cuda", name=name.value.decode("utf-8", "replace"),

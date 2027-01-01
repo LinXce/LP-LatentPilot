@@ -14,6 +14,11 @@ interface Sample {
   report?: Report
 }
 const memory = shallowReactive(new Map<string, Sample>())
+export function forgetObservations(ids: Set<string>) {
+  for (const [pair, sample] of memory) {
+    if (ids.has(sample.row.id)) memory.delete(pair)
+  }
+}
 const refFor = (workflow: string, task: string) => workflow + '/' + task
 
 // Only the selected run has a stream. Switching targets retains a bounded
@@ -25,7 +30,7 @@ export function keepObservations() {
       if (!row) return
       const k = refFor(row.workflow, row.target)
       if (!memory.has(k) && memory.size >= 12) memory.delete(memory.keys().next().value!)
-      memory.set(k, { row, points: curve, report: row.result || report })
+      memory.set(k, { row, points: curve, report: report ?? row.result ?? undefined })
     },
     { flush: 'post' },
   )

@@ -17,6 +17,13 @@ PROJECTION_FIELDS = {
     "blocks": Field([], "参与适配的联合块编号，从 0 开始，空列表表示全部"),
 }
 
+BASE_LORA_RUNTIME = {
+    "runtime.moss_int8_split": Field(
+        False, "实验性高值通道分离。仅用于未旋转的 MOSS-Image Base LoRA，需 CUDA、INT8 加速及自动或实验融合。"
+        "第 35–39 层前馈输入的 42、1356 通道保留 BF16，其他通道独立计算 INT8 缩放，投影时加回。"
+        "不改底模权重或 LoRA 分支，可能改变训练轨迹。完整续训须保持原开关。"),
+}
+
 LORA_RUNTIME = {
     "runtime.lora_down": Field(
         "legacy", "MOSS LoRA 下投影。合并 QKV 使用一次 BF16 矩阵乘法，可能改变梯度累加顺序。共享 INT8 额外复用底模的"

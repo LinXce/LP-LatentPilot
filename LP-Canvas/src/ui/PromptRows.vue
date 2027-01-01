@@ -1,47 +1,34 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { nextTick } from 'vue'
 import { ArrowDown, ArrowUp, ArrowLeftRight, Plus, Trash2 } from '@lucide/vue'
-import { doc } from '../flow/editor'
+import { useNodePrompts } from '../prompts/useNodePrompts'
+import PromptTools from '../prompts/PromptTools.vue'
 import { trackDraftInput } from '../flow/draftInput'
-import { snapshot } from '../client'
 import {
   clearRejection,
   fieldInput,
   fieldKeydown,
-  fieldsFor,
   rejectField,
   rejection,
   setPromptList,
 } from '../flow/fields'
-import { branchIndex } from '../flow/branches'
-import { effective } from '../flow/modules'
-import { promptKey, promptError, promptList } from '../flow/promptRows'
+import { promptKey, promptError } from '../flow/promptRows'
 import type { Block, PromptRow, PromptList, Value } from '../flow/types'
 
 const props = defineProps<{ node: Block; value: Value; disabled: boolean; controlId: string }>()
-const structured = computed(() => snapshot.value.capabilities.features.includes('prompt_sizes'))
-const fields = computed(() => fieldsFor(props.node))
-const rows = computed(() => promptList(props.value))
-const upgrade = computed(() => !structured.value && rows.value.some((r) => typeof r !== 'string'))
-const locked = computed(() => props.disabled || upgrade.value)
-const parent = computed(() => {
-  const index = branchIndex(doc.value)
-  const target = index.outgoing.get(props.node.id)?.find((e) => e.port === 'prompts')?.target
-  return (target && index.byId.get(target)) || props.node
-})
-const defaults = computed(() => {
-  const config = effective(doc.value, parent.value)
-  return {
-    width: Number(config['sample.width'] ?? fields.value['sample.width']?.default ?? 1024),
-    height: Number(config['sample.height'] ?? fields.value['sample.height']?.default ?? 1024),
-  }
-})
-const images = computed(() =>
-  (rows.value.length ? rows.value : ['']).map((row) =>
-    typeof row === 'string' ? { prompt: row, ...defaults.value } : row,
-  ),
-)
-const issue = ref('')
+const {
+  structured,
+  fields,
+  rows,
+  upgrade,
+  locked,
+  defaults,
+  images,
+  issue,
+  negativeLocked,
+  negative,
+  applyPrompts,
+} = useNodePrompts(props)
 const axes = ['width', 'height'] as const
 const id = (i: number) => props.controlId + (i ? '-' + i : '')
 
@@ -98,6 +85,15 @@ function remove(i: number) {
 </script>
 <template>
   <div class="prompt-list">
+    <PromptTools
+      v-if="structured && ['prompts', 'sample'].includes(node.kind)"
+      :rows="images"
+      :negative="negative"
+      :negative-locked="negativeLocked"
+      :size="defaults"
+      :disabled="locked"
+      :apply="applyPrompts"
+    />
     <small v-if="upgrade" role="status">当前引擎不支持逐张设置尺寸。请更新引擎后编辑此列表。</small>
     <div v-for="(row, i) in images" :key="i" class="prompt-row inset-panel">
       <div class="prompt-heading">

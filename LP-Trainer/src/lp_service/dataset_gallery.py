@@ -74,7 +74,7 @@ class Index:
         return path
 
 
-def scan(roots, payload):
+def scan(roots, payload, *, first_only=False):
     require(isinstance(payload, dict), "请提供数据集设置")
     ref = payload.get(DATA_PATH)
     folder = resolve_path(roots, DATA_PATH, ref)
@@ -84,15 +84,21 @@ def scan(roots, payload):
         return config.parse_value(key, field, payload.get(key, field.default))
 
     recursive = setting("data.recursive")
-    mode = setting("data.caption_format")
+    mode = "fixed" if first_only else setting("data.caption_format")
     extension = None if mode == "fixed" else setting("data.caption_extension")
     # Same relative, case-insensitive stem as training. Keep conflicts visible
     # instead of aborting the entire gallery at the first unpaired image.
     images, captions = {}, {}
     pending = [folder]
+    first = None
     skipped = seen = 0
     while pending:
         directory = pending.pop()
+        # Match the gallery's (casefolded relative stem, original filename) order.
+        # Once a first image is known, later directory prefixes cannot improve it.
+        if first and directory.relative_to(folder).as_posix().casefold() + "/" > first[0]:
+            continue
+        children = []
         try:
             with os.scandir(plain_path(directory)) as files:
                 for child in files:
@@ -103,7 +109,7 @@ def scan(roots, payload):
                             continue
                         if child.is_dir(follow_symlinks=False):
                             if recursive:
-                                pending.append(Path(child.path))
+                                children.append(Path(child.path))
                             continue
                         path = Path(child.path)
                         suffix = path.suffix.lower()
@@ -111,6 +117,11 @@ def scan(roots, payload):
                             continue
                         relative = path.relative_to(folder)
                         stem = relative.with_suffix("").as_posix().casefold()
+                        if first_only:
+                            candidate = (stem, relative.as_posix())
+                            if first is None or candidate < first:
+                                first = candidate
+                            continue
                         group = images if suffix in IMAGES else captions
                         group.setdefault(stem, []).append(relative.as_posix())
                     except OSError:
@@ -119,6 +130,11 @@ def scan(roots, payload):
             if directory == folder:
                 raise Problem("无法读取数据集目录，请检查访问权限", code="disk") from None
             skipped += 1
+        if first_only:
+            children.sort(key=lambda path: path.name.casefold() + "/", reverse=True)
+        pending.extend(children)
+    if first:
+        images[first[0]] = [first[1]]
     entries = []
     for stem, names in sorted(images.items()):
         matches = captions.get(stem, ())
@@ -177,6 +193,21 @@ def register(app, roots):
             indexes.move_to_end(positive)
             sides = indexes[negative], indexes[positive]
         return match.page(*sides, [negative, positive], offset, q, issues)
+
+    @app.post("/api/v1/library/gallery/cover")
+    def cover(body: dict):
+        # Hover previews never allocate or evict a gallery session. Drop incidental
+        # requests instead of building a queue behind an explicit gallery scan.
+        require(scanning.acquire(False), "正在读取其他数据集", status=409)
+        try:
+            index = scan(roots, body.get("payload"), first_only=True)
+        finally:
+            scanning.release()
+        if not index.entries:
+            return None
+        with decoding:
+            path = index.file(roots, 0)
+            return {"name": path.name, **render(path, large=False)}
 
     @app.post("/api/v1/library/gallery")
     def open_gallery(body: dict):

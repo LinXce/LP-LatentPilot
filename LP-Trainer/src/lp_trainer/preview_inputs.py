@@ -60,7 +60,8 @@ def manual(run, session, reader, prompt):
     run.resources["manual_next"] = offset + len(sample["prompts"])
     run.resources["manual_offset"] = offset
     try:
-        if prompt:
+        # Disabled schedules keep their prompts but do not populate the training cache.
+        if prompt or not sample.get("enabled", True):
             run.cfg = {**original, "sample": sample}
             # Constructing encoders can consume RNG state even when every weight is loaded.
             with isolated(session.model, session.device):

@@ -32,7 +32,7 @@ const summary = computed(() =>
         {{ display(plan.adapter) }}
       </p>
       <p v-if="plan.budget_mib">
-        本次规划可用 {{ gib(plan.budget_mib) }}
+        加速策略参考上限 {{ gib(plan.budget_mib) }}
         <template v-if="card">，显卡总容量 {{ gib(card.total_mib) }}</template>
         。实际峰值受训练负载影响。
       </p>

@@ -1,6 +1,6 @@
 """Small scalar summaries of existing dispatch events. No GPU or tensor imports."""
 
-_OPERATORS = ("int8_gemm", "convrot", "int8_decode", "fp8_decode", "norm_rope", "lora_down",
+_OPERATORS = ("int8_gemm", "moss_int8_split", "convrot", "int8_decode", "fp8_decode", "norm_rope", "lora_down",
               "moss_input", "moss_gate", "lora_backward", "lora_forward", "lokr_mix", "lokr_projection",
               "muon_update", "adamw_update", "nvfp4_backward", "weight_prefetch", "ffn_chunks", "ffn_gate")
 _SUBSETS = {
@@ -70,6 +70,11 @@ def dispatch_metrics(operators):
             _record(result, label, op.get(key), limit=used)
         if name == "lokr_projection" and used:
             result["op_lokr_projections"] = used
+        if name == "moss_int8_split":
+            fused, tiled = op.get("fused"), op.get("tiled")
+            if _count(fused) and _count(tiled) and fused + tiled == used:
+                result["op_moss_int8_split_fused"] = fused
+                result["op_moss_int8_split_tiled"] = tiled
         if name == "lokr_mix" and "lokr_projection" not in operators:
             # A separate count of fused residuals, independent of the W1 mix.
             fused = op.get("fused_projections")

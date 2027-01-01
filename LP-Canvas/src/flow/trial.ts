@@ -139,7 +139,9 @@ export function trialCopy(source: Workflow, target: string, options: TrialSettin
       if (key in params) prompts[key] = params[key]
       delete params[key]
     }
-    for (const key of ['sample.prompts', 'sample.width', 'sample.height']) delete params[key]
+    // The user explicitly opted into a single image for this trial, independently of the source run.
+    for (const key of ['sample.enabled', 'sample.prompts', 'sample.width', 'sample.height'])
+      delete params[key]
     const sample = addOutput(w, 'sample', {
       ...params,
       'sample.at_start': false,

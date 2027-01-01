@@ -25,6 +25,7 @@ export function layerPlan(
   host: Block,
   snapshot: Snapshot = offline,
   visit?: (count: number, rank: number, dimensions: [number, number]) => void,
+  visitBlock?: (id: number, names: string[], rank: number, fixed: boolean) => void,
 ): Plan | undefined {
   if (host.kind !== 'new_lora' && host.kind !== 'adapter') return
   const layout = modelProfile(w, host, snapshot)
@@ -35,6 +36,8 @@ export function layerPlan(
     offline.catalogs[base]?.fields['lora.rank']?.default
   const p = effective(w, host)
   if ((p['components.adapter'] ?? 'lora') !== 'lora') return
+  const ranks = p['lora.block_ranks'] ?? []
+  if (!Array.isArray(ranks) || ranks.length > layout.depth || ranks.some((n) => !rankOf(n, 0))) return
   const { incoming, byId } = branchIndex(w)
   const groups = (incoming.get(host.id) ?? []).filter((edge) => edge.port === 'group')
   const mod = p['lora.mod_rank'] ?? 0
@@ -74,11 +77,20 @@ export function layerPlan(
         }
       }
     }
+    const fixed = group !== host && item['lora.rank'] != null
+    const counts = new Map<number, number>()
+    for (const id of ids) {
+      const actual = Number(fixed ? rank : ranks[id] || rank)
+      counts.set(actual, (counts.get(actual) ?? 0) + 1)
+      visitBlock?.(id, names, actual, fixed)
+    }
     plan.count += names.length * ids.length
-    plan.parameters += estimateLoRA(ids.length, names, Number(rank), layout)
+    for (const [actual, count] of counts) {
+      plan.parameters += estimateLoRA(count, names, actual, layout)
+      if (visit) for (const name of names) visit(count, actual, layout.sizes[name])
+    }
     if (p['lora.dora'])
       plan.parameters += ids.length * names.reduce((n, name) => n + layout.sizes[name][1], 0)
-    if (visit) for (const name of names) visit(ids.length, Number(rank), layout.sizes[name])
   }
   return plan
 }

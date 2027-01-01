@@ -2,9 +2,17 @@
 
 在总目录统一跟踪源码，保留两边现有的构建命令和版本号。涉及 API、节点、字段、默认值或工作流的改动应同时包含两端实现、兼容性测试和迁移说明。
 
+## 许可与贡献
+
+LP-LatentPilot 的原创代码和文档采用 [MIT 许可](LICENSE)。提交前请确认有权贡献相应内容。引用或引入第三方材料时，记录来源、版本、用途和适用许可，保留原声明，分别更新 [LP-Canvas](LP-Canvas/THIRD_PARTY.md) 或 [LP-Trainer](LP-Trainer/THIRD_PARTY.md) 的清单。模型、数据、个人工作流、训练日志、访问令牌和未确认可公开的素材请留在本机。
+
+根目录的 `LICENSE` 是项目许可原文。[引擎随附副本](LP-Trainer/licenses/LP-LatentPilot-MIT.txt) 用于 Python 发行物和桌面程序。维护检查负责核对两个文件、画布和引擎的许可声明。公开源码前另行检查插图、依赖和各平台运行时的来源及分发范围。
+
+改动说明请列明用户能观察到的变化、复现条件、已验证范围和限制。修复问题尽量附上能复现原问题的最小用例。测试使用隔离目录，声明使用模拟设备还是实机，避免将用户数据和本机绝对路径带入示例。
+
 ## 按改动范围选择检查
 
-日常按影响范围选用下面的命令。文档与样式做局部核对，普通功能运行模块和关联测试，核心逻辑与架构变更做受影响流程的专项联调。从[最近一次正式复查](LP-Canvas/docs/联调与复查.md)之后的首个新版本开始计数。同批交付的前端、后端和启动器计为一个版本。每版按范围验证，每完成四个版本，统一复查累计改动，修复问题后做全量回归。
+日常按影响范围选用下面的命令。文档与样式做局部核对，普通功能运行模块和关联测试，核心逻辑与架构变更做受影响流程的专项联调。从[最近一次正式复查](LP-Canvas/docs/联调与复查.md)之后的首个新版本开始计数。同批交付的前端、后端和启动器计为一个版本。每四版轻量复查累计改动，修复后复测相关场景。只有用户明确要求时才做全量回归。
 
 以下命令在总目录用 PowerShell 7 执行。维护工具只需要 Python 3.12 或 3.13 标准库。需要运行代码时先按[安装说明](README.md#从源码启动)准备对应环境。全量回归包括下列检查、[完整浏览器联调](LP-Canvas/docs/联调与复查.md)和 [Windows 启动器验收](#launcher)。
 
@@ -23,12 +31,31 @@ try {
 }
 ```
 
-- `check` 核对画布包与锁文件、引擎版本、组件矩阵、默认组合字段及协议样例。`--live` 另用相邻的引擎环境生成全部组合目录，逐项与画布内置目录比较。检查不会启动服务、训练或下载模型。
+- `check` 核对 MIT 许可、画布包与锁文件、引擎版本、组件矩阵、默认组合字段及协议样例。`--live` 另用相邻的引擎环境生成全部组合目录，逐项与画布内置目录比较。检查不会启动服务、训练或下载模型。
 - 改参数定义时，先在引擎侧维护原生配置和 `schema.json`，核对变更后重新导出画布目录。不要单独修改画布副本来消除报错。
 - 改协议时，同步两端 `tests/contract-v*.json`。新增不兼容协议须规定旧工作流的读取和错误提示，并覆盖离线编辑与重新连接。
 - 影响服务或界面时按[浏览器联调步骤](LP-Canvas/docs/联调与复查.md)建立独立 CPU 测试目录。日常选择受影响的场景，复查时覆盖队列、重启、同名任务、停止、采样与恢复等完整流程。实机验证另用空闲设备和单独的数据目录。
 - 在空闲 CUDA 设备上复查算子时，可在独立的 PowerShell 会话里设置 `$env:LP_TEST_CUDA = '1'` 再执行引擎测试。与测速、队列、启动器和浏览器训练用例顺序运行。
 - `check-storage` 只操作临时服务目录中的合成缓存。清理前会检查整机 CPU 和 CUDA 训练锁，即使另一个任务使用不同的测试目录，也会返回 409。遇到设备忙时，保留原任务，等两种设备都空闲后再单独复测。`check-tuning` 需要所选训练设备空闲，用独立微型管线确认测速不入队、应用后的配置正确且可撤销。
+
+### 离线检查简洁配置与显存调度
+
+在总目录运行。界面检查使用上面构建好的 `LP-Canvas/dist` 和独立浏览器上下文，不连接本机服务。显存与设备检查使用模拟数据，不载入训练权重。两项都不运行训练，结果也不能用来判断显存峰值、速度或真实硬件支持。
+
+```powershell
+Push-Location -LiteralPath .\LP-Canvas
+try {
+    node tools/check-simple-config.mjs
+} finally {
+    Pop-Location
+}
+Push-Location -LiteralPath .\LP-Trainer
+try {
+    .\.venv\Scripts\python.exe -B -m unittest tests.test_hardware_policy tests.test_memory_scheduling
+} finally {
+    Pop-Location
+}
+```
 
 ### Agent 编辑与 MCP
 
@@ -58,6 +85,7 @@ try {
 python -B tools\launcher\build.py
 python -B tools\launcher\check.py
 python -B tools\launcher\check_desktop.py
+python -B tools\launcher\check_close_idle.py
 python -B tools\launcher\check_close.py
 python -B tools\launcher\check_exit_queue.py
 python -B tools\launcher\check_tray.py --measure
@@ -66,6 +94,7 @@ python -B tools\launcher\measure.py --gpu-ui
 ```
 
 - `check.py` 使用 `--no-open --no-picker` 核对启动、复用、冲突、失效记录和脚本兼容性。`check_desktop.py` 在单独的 Windows 桌面上检查原生窗口、唤回、任务栏最小化、编辑器切换和关闭。两者使用临时端口和测试目录，退出请求只发往已确认归属的空闲测试服务。
+- `check_close_idle.py` 在独立 Windows 桌面验证标题栏 ×、Alt+F4、未保存输入、暂停队列和托盘。只创建暂停的排队任务，不执行训练。可用 `--cycles 6` 重复取消退出，用 `--minimized-seconds 60` 检查 WebView 挂起恢复。
 - `check_close.py` 在独立 Windows 桌面通过 Windows PowerShell 与 UI Automation 操作生产窗口，覆盖画布、原生监视、托盘的关闭提醒和渲染异常回退。用隔离的 CPU 任务核对最小化后的进度、关闭前的任务清单、服务端口释放、保存点核验与重启后的队列状态，无需操作用户桌面或打开浏览器调试端口。构建还会用 Windows SDK 的 `mt.exe` 核对通用控件清单，校验通过才替换 EXE。详见[桌面退出联调](LP-Canvas/docs/联调与复查.md#close21)。
 - `check_exit_queue.py` 在暂停出队的独立目录中提交 103 个小型 CPU 任务，核对跨页确认、退出期间替换服务、同实例复用和重开后的编号清单。该用例不启动训练。
 - `check_tray.py` 使用训练器的测试环境构造小型 CPU 模型，在独立 Windows 桌面与临时服务目录验证暂停队列、自动轻量监视、恢复画布和 512 步完整产物。加 `--measure` 时采集与下列脚本相同的界面计数。常规启动不会执行测试。

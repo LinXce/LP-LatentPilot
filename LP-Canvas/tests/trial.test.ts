@@ -87,6 +87,7 @@ test('sampling is opt-in, limited to one final prompt and never inherits interva
   const w = example()
   const first = { prompt: 'test', width: 512, height: 768 }
   const s = newBlock('sample', 0, 0, {
+    'sample.enabled': false,
     'sample.steps': 16,
     'sample.at_start': true,
     'sample.every_steps': 1,
@@ -124,6 +125,7 @@ test('sampling is opt-in, limited to one final prompt and never inherits interva
     },
   )
   assert.equal(c.nodes.length, 9)
+  assert.equal(s.params['sample.enabled'], false)
 })
 
 test('short training accepts all starter templates and does not drop slider conditions', () => {

@@ -56,6 +56,19 @@ class Presets(unittest.TestCase):
                 self.lib.save(bad)
         self.assertEqual(self.lib.listing("preset")["total"], 0)
 
+    def test_prompt_search_includes_text_only_for_scoped_queries(self):
+        params = {"sample.prompts": ["暖光", {"prompt": "Soft light", "width": 768, "height": 1024}],
+                  "sample.negative_prompt": "ＷＡＴＥＲＭＡＲＫ", "sample.seed": 12345}
+        node = {"kind": "prompts", "id": "p", "version": 1, "x": 0, "y": 0, "params": params}
+        payload = {**self.preset["payload"], "nodes": [node], "edges": []}
+        saved = self.lib.save({"kind": "preset", "name": "夜景", "payload": payload})
+        result = self.lib.listing("preset", "夜景 暖光 SOFT watermark", node_kind="prompts")
+        self.assertEqual([item["id"] for item in result["items"]], [saved["id"]])
+        self.assertNotIn("payload", result["items"][0])
+        self.assertEqual(self.lib.listing("preset", "watermark")["total"], 0)
+        for term in ("12345", "width", "soft rainy"):
+            self.assertEqual(self.lib.listing("preset", term, node_kind="prompts")["total"], 0)
+
     def test_single_node_excludes_paths_and_keeps_prompt_rows(self):
         payload = self.preset["payload"]
         node = {"kind": "prompts", "id": "p", "version": 1, "x": 0, "y": 0,

@@ -2,9 +2,12 @@
 import SliderMode from './SliderMode.vue'
 import { textFields, sliderTarget, sliderMode, isTextSlider } from '../flow/slider'
 import ParamSelect from './ParamSelect.vue'
+import AdaptiveMode from './AdaptiveMode.vue'
+import { checkpointKey, hasCheckpointMode } from '../flow/checkpointMode'
 import { canFollowPolicy, followsPolicy } from '../flow/acceleration'
 import { computed, nextTick, watch } from 'vue'
-import { Cable, CircleHelp, RotateCcw } from '@lucide/vue'
+import { Cable, CircleHelp, RotateCcw, Star } from '@lucide/vue'
+import { isFavorite, toggleFavorite } from '../flow/favoriteFields'
 import { snapshot } from '../client'
 import { doc, readonly } from '../flow/editor'
 import { catalogFor, commitField, fieldInput, fieldKeydown, rejection, setField } from '../flow/fields'
@@ -19,6 +22,7 @@ import type { ParameterRow } from '../flow/parameterRows'
 import PathPicker from './PathPicker.vue'
 import LayerPicker from './LayerPicker.vue'
 import BlockRates from './BlockRates.vue'
+import RankControl from './RankControl.vue'
 import { isRateTable } from '../flow/blockRates'
 import ProjectionPicker from './ProjectionPicker.vue'
 import ParameterMode from './ParameterMode.vue'
@@ -66,6 +70,12 @@ watch(
   },
 )
 const layerSpec = computed(() => modelProfile(doc.value, props.current, snapshot.value))
+function autoSelect(key: string) {
+  return (
+    (key === 'runtime.adaptive_cache' && canFollowPolicy(props.current, key, doc.value)) ||
+    (key === checkpointKey && hasCheckpointMode(props.current, key, catalogFor(props.current).fields))
+  )
+}
 const isProjection = (key: string) =>
   key.endsWith('.projections') || key === 'runtime.lora_int8_projections'
 const layerParams = computed(() => selectionValues(doc.value, props.current, snapshot.value))
@@ -98,7 +108,13 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
     <div
       :id="prefix + 'field-' + o.key"
       :data-parameter="o.key"
-      :class="['field', { blocked: !o.allowed, boolean: o.f.type === 'bool' && o.key !== roleKey }]"
+      :class="[
+        'field',
+        {
+          blocked: !o.allowed,
+          boolean: o.f.type === 'bool' && o.key !== roleKey && !autoSelect(o.key),
+        },
+      ]"
     >
       <div
         class="field-head"
@@ -139,6 +155,15 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           @click="toggleHelp(o, $event)"
         >
           <CircleHelp :size="14" />
+        </button>
+        <button
+          class="favorite-field"
+          :aria-pressed="isFavorite(o.key)"
+          :title="isFavorite(o.key) ? '取消收藏' : '添加到常用参数'"
+          :aria-label="(o.f.editorLabel ?? label(o.key)) + ' 收藏参数'"
+          @click="toggleFavorite(o.key)"
+        >
+          <Star :size="14" :fill="isFavorite(o.key) ? 'currentColor' : 'none'" />
         </button>
         <button
           v-if="sections && promotable(current, o.key, o.f)"
@@ -223,6 +248,14 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           :disabled="!o.allowed"
           @change="commitField(current, o.key, $event)"
         />
+        <AdaptiveMode
+          v-else-if="autoSelect(o.key)"
+          :node="current"
+          :field="o.key"
+          :id="prefix + 'in-' + o.key"
+          :disabled="readonly || !o.allowed"
+          :aria-label="label(o.key)"
+        />
         <button
           v-else-if="o.f.type === 'bool'"
           :id="prefix + 'in-' + o.key"
@@ -265,6 +298,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         />
         <LayerPicker
           v-else-if="o.key.endsWith('.blocks') && layerSpec"
+          :key="current.id + o.key"
           :layout="layerSpec"
           :params="layerParams"
           :ids="o.value as number[]"
@@ -284,6 +318,13 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           :values="o.value as string[]"
           :disabled="readonly || !o.allowed"
           @change="(v) => setField(current, o.key, v)"
+        />
+        <RankControl
+          v-else-if="o.key === 'lora.block_ranks'"
+          :key="current.id"
+          :node="current"
+          :disabled="readonly || !o.allowed"
+          :control-id="prefix + 'in-' + o.key"
         />
         <BlockRates
           v-else-if="isRateTable(o.key)"
@@ -357,6 +398,25 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
       </p>
       <p v-if="o.key === budgetKey && help !== o.key" class="detail">
         0 跟随可用显存。实际峰值可能超过预算。
+      </p>
+      <p v-if="o.key === checkpointKey && autoSelect(o.key) && help !== o.key" class="detail">
+        自动先看能否放下最大微批，放不下再按需重算。预检可查看原因。
+      </p>
+      <p v-if="o.key === 'runtime.adaptive_cache' && help !== o.key" class="detail">
+        CUDA 加速训练时按下一批需求调节重算范围。请将梯度重算设为自动或开启，并关闭激活卸载。
+      </p>
+      <p v-if="o.key === 'runtime.adaptive_cache_policy' && help !== o.key" class="detail">
+        <template v-if="followsPolicy(current, 'runtime.adaptive_cache', doc)">
+          预检启用调度后生效。
+        </template>
+        <template v-if="o.value === 'speed'">缩减缓存后每秒图片数至少增加 3% 才保留缩减档。</template>
+        <template v-else-if="o.value === 'memory'">
+          每秒图片数下降不超过 10% 就保留缩减档，单图微批也会尝试。
+        </template>
+        <template v-else>每秒图片数下降不超过 2% 就保留缩减档。</template>
+      </p>
+      <p v-if="o.key === 'runtime.kernel_profile' && help !== o.key" class="detail">
+        在「训练队列 → 性能」查看前向、反向等耗时。最多计时 32 步，有少量开销。
       </p>
       <p
         v-if="(o.secondInterval || (o.interval && o.interval.mode !== 'both')) && help !== slotFor(o)"

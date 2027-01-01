@@ -25,7 +25,16 @@ class CacheTrialTests(unittest.TestCase):
         self.assertIsInstance(controller(self.run, session, cuda).trial, CacheTrial)
         self.run.resources["microbatch_items"] = 1
         self.assertIsNone(controller(self.run, session, cuda).trial)
+        self.run.cfg["runtime"]["adaptive_cache_policy"] = "memory"
+        trial = controller(self.run, session, cuda).trial
+        self.assertTrue(trial.memory_first)
+        for _ in range(24):
+            trial.record([[0]], 1.)
+        self.assertTrue(trial.ready(27))
+        self.assertFalse(trial.ready(26))
         self.run.resources["microbatch_items"] = 2
+        self.plan.reduced = self.plan.ceiling
+        self.assertIsNone(controller(self.run, session, cuda).trial)
         self.plan.reduced = None
         self.assertIsNone(controller(self.run, session, cuda).trial)
         self.run.cfg["runtime"]["adaptive_cache"] = False
@@ -58,9 +67,49 @@ class CacheTrialTests(unittest.TestCase):
             self.assertEqual(trial.compare(), ())
             self.assertFalse(trial.prefer_reduced)
 
-    def test_one_bounded_trial_and_restore_with_no_statistically_useful_gain(self):
+    def test_exact_images_per_second_boundaries_not_latency_or_rounded_rates(self):
+        for mode, minimum in (("speed", 1.03), ("balanced", .98), ("memory", .90)):
+            for rate, prefer in ((minimum - .00001, False), (minimum, True), (minimum + .00001, True)):
+                with self.subTest(mode=mode, rate=rate):
+                    trial = CacheTrial(self.samples, mode)
+                    for _ in range(24):
+                        trial.record([[0, 0]], 2.)
+                    trial.start()
+                    for _ in range(18):
+                        trial.record([[0, 0]], 2. / rate)
+                    trial.compare()
+                    self.assertEqual(trial.prefer_reduced, prefer)
+                    self.assertEqual(trial.metrics["adaptive_matched_pairs"], 16)
+                    self.assertAlmostEqual(trial.metrics["adaptive_reduced_images_per_sec"], rate)
+                    self.assertEqual(trial.metrics["adaptive_prefer_reduced"], int(prefer))
+
+    def test_default_keeps_previous_moss_measurement_and_respects_pressure(self):
+        session = NS(activation_controls=lambda: self.plan)
+        cache = controller(self.run, session, NS(type="cuda"))
+        self.assertEqual(cache.trial.policy.min_throughput, .98)
+        with (patch("torch.cuda.mem_get_info", return_value=(5000 * MIB, 0)),
+              patch("torch.cuda.memory_reserved", return_value=9000 * MIB),
+              patch("torch.cuda.memory_allocated", return_value=4000 * MIB),
+              patch("torch.cuda.device"), patch("torch.cuda.empty_cache") as trim):
+            for step in range(75):
+                cache.upcoming(step, [[0, 0]])
+                cache.poll(self.run, "cuda", step, step)
+                speed = 1.207 if self.target.gates == 12 else 1.200
+                cache.observe(step + 1, [[0, 0]], 2. / speed, 74 - step)
+            trim.assert_called_once()
+        self.assertEqual(self.target.gates, 6)
+        self.assertEqual(cache.stats()["activation_final_level"], 1)
+        self.assertEqual(cache.stats()["adaptive_min_throughput_pct"], 98)
+        self.assertEqual(cache.stats()["adaptive_prefer_reduced"], 1)
+        self.assertEqual(cache.stats()["activation_restores"], 0)
+        self.assertEqual(cache.decide(Reading(90 * MIB, 14000 * MIB)), 0)
+        for _ in range(8):
+            cache.decide(Reading(10000 * MIB, 2000 * MIB))
+        self.assertEqual(cache.levels[cache.index], 1)
+
+    def test_speed_policy_restores_without_three_percent_gain(self):
         for reduced_time, winner in ((2.2, 12), (1.98, 12), (1.8, 6)):
-            cache = AdaptiveCache(self.plan, 0, CacheTrial(self.samples))
+            cache = AdaptiveCache(self.plan, 0, CacheTrial(self.samples, "speed"))
             self.plan.apply(2)
             self.run.emit.reset_mock()
             with (patch("torch.cuda.mem_get_info", return_value=(5000 * MIB, 0)),

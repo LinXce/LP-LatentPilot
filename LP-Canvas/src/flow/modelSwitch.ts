@@ -9,7 +9,8 @@ import type { Block, Catalog, Params, Workflow } from './types.ts'
 // Resolve ownership only on a model change. Shared components must stay intact,
 // including a layer picker connected to an adapter without a training target.
 function owners(w: Workflow) {
-  const { incoming } = branchIndex(w)
+  // A sampler is drawn downstream of its task, but its schedule belongs to that task's model.
+  const { parents } = branchIndex(w)
   const result = new Map<string, Set<string>>()
   for (const n of w.nodes) {
     if (!['model', 'new_lora', 'adapter', 'train', 'train_stage', 'statistics'].includes(n.kind)) continue
@@ -23,7 +24,7 @@ function owners(w: Workflow) {
       if (set.has(model.id)) continue
       set.add(model.id)
       result.set(id, set)
-      for (const e of incoming.get(id) ?? []) todo.push(e.source)
+      for (const e of parents.get(id) ?? []) todo.push(e.source)
     }
   }
   return result
@@ -65,6 +66,7 @@ const specific = new Set([
   'lora.mod_alpha',
   'lora.blocks',
   'lora.block_lr',
+  'lora.block_ranks',
   'lokr.block_lr',
   'lora.targets',
   'lora.projections',
@@ -73,7 +75,7 @@ const specific = new Set([
   'lokr.projections',
 ])
 
-function migrate(params: Params, base: string) {
+function migrate(params: Params, base: string, from: string) {
   const layout = offline.capabilities.components.base_models?.find((m) => m.id === base)?.projections
   if (!layout) return {}
   const fields = {
@@ -82,6 +84,16 @@ function migrate(params: Params, base: string) {
   }
   const next: Params = {}
   for (const [k, v] of Object.entries(params)) {
+    if (k === 'lora.block_ranks') {
+      // Rank plans are costed against the owning model's actual projection
+      // dimensions. Preserve the old draft even if the depths happen to match.
+      const previous = offline.capabilities.components.base_models?.find((m) => m.id === from)?.projections
+      if (
+        previous?.depth !== layout.depth ||
+        JSON.stringify(previous.sizes) !== JSON.stringify(layout.sizes)
+      )
+        continue
+    }
     const field = fields[k]
     if (
       paths.has(k) ||
@@ -120,7 +132,7 @@ function profile(n: Block, from: string, to: string): Block {
     const scoped = Object.fromEntries(Object.entries(params).filter(([k]) => specific.has(k)))
     if (n.kind !== 'model' && !Object.keys(scoped).length && !(prefix + to in drafts)) return params
     drafts[prefix + from] = scoped
-    const restored = drafts[prefix + to] ?? migrate(scoped, to)
+    const restored = drafts[prefix + to] ?? migrate(scoped, to, from)
     const result = Object.fromEntries(Object.entries(params).filter(([k]) => !specific.has(k)))
     for (const [k, v] of Object.entries(restored)) if (specific.has(k)) result[k] = v
     return result
@@ -221,7 +233,8 @@ export function changeAdapter(w: Workflow, adapter: Block, next: string) {
         Object.fromEntries(Object.entries(n.drafts).map(([key, params]) => [key, remap(params)]))
       return { ...n, params: remap(n.params), inactive: n.inactive && remap(n.inactive), drafts }
     }
-    if (!['runtime', 'precision', 'kernels', 'lora_kernel', 'ffn_kernel'].includes(n.kind)) return n
+    if (!['runtime', 'precision', 'kernels', 'lora_kernel', 'int8_kernel', 'ffn_kernel'].includes(n.kind))
+      return n
     const receivers = users(w, n.id)
     if (!receivers.length || !receivers.every((t) => tasks.has(t))) return n
     const drafts = { ...n.drafts }

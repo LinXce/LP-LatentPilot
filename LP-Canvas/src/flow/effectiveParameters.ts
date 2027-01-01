@@ -1,8 +1,9 @@
 import { placementKeys } from './conditional.ts'
+import { autoCheckpointKey, checkpointKey } from './checkpointMode.ts'
 import { dataSearchTerm } from './dataNames.ts'
 import { epochs, steps } from './duration.ts'
 import { label } from './labels.ts'
-import type { Check } from './checkReport.ts'
+import { placementEstimate, type Check } from './checkReport.ts'
 import type { Capabilities, Workflow } from './types.ts'
 
 const controlledReserves = new Set([
@@ -26,12 +27,37 @@ export function effectiveParameters(
   const cfg = report?.effective
   if (!cfg) return []
   const sources = report.sources ?? {}
+  const placement = placementEstimate(report.estimates)
   const hidden = Number(cfg.training?.max_epochs) > 0 ? steps : epochs
   const kinds = new Map(flow?.nodes.map((node) => [node.id, node.kind]))
   const rows = []
   for (const [key, source] of Object.entries(sources)) {
     const parts = key.split('.')
     if (parts.length !== 2 || key === hidden) continue
+    if (key === autoCheckpointKey) continue
+    if (key === checkpointKey && cfg.runtime?.auto_checkpoint && cfg.training?.gradient_checkpointing) {
+      const plan = report.estimates?.schedule
+      const title = label(key)
+      const text = plan?.checkpoint_eager
+        ? '自动 · 预计免重算'
+        : plan?.checkpoint_reason
+          ? '自动 · ' + plan.checkpoint_reason
+          : '自动'
+      const src = sources[autoCheckpointKey] ?? source
+      const name = report.acceleration?.changes.auto_checkpoint ? '训练加速 · 策略' : '训练加速'
+      rows.push({
+        key,
+        src,
+        name,
+        field: key,
+        title,
+        text,
+        search: (title + key + autoCheckpointKey + name).toLowerCase(),
+        searchValue: text.toLowerCase(),
+      })
+      continue
+    }
+    if (key === 'runtime.adaptive_cache_policy' && !cfg.runtime?.adaptive_cache) continue
     const value = cfg[parts[0]]?.[parts[1]]
     const controlled = cfg.runtime?.low_vram && placementKeys.includes(key)
     const field = controlled ? 'runtime.low_vram' : key
@@ -52,7 +78,7 @@ export function effectiveParameters(
             ? '本机服务'
             : (specs[kinds.get(source) ?? '']?.title ?? source)
     const text = controlled
-      ? placementValue(key, value, report.estimates?.offloaded_blocks)
+      ? placementValue(key, value, placement.blocks)
       : Array.isArray(value)
         ? JSON.stringify(value)
         : String(value ?? '')

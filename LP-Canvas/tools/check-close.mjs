@@ -147,10 +147,10 @@ async function smallTouchWindow(browser, url) {
       )
     await model.locator('.choice-name').tap()
     await model.locator('.node-note').waitFor()
-    assert.equal(await page.locator('.block').count(), 6)
+    assert.equal(await page.locator('.block').count(), 8)
     assert.ok(await largeEnough(plus))
     await plus.tap()
-    await page.waitForFunction(() => document.querySelectorAll('.block').length === 7)
+    await page.waitForFunction(() => document.querySelectorAll('.block').length === 9)
     await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
     let serial = 0
     for (const [width, height] of [
@@ -185,13 +185,108 @@ async function smallTouchWindow(browser, url) {
         await response('close-cancel:' + id)
       }
     }
-    assert.equal(await page.locator('.block').count(), 7)
+    assert.equal(await page.locator('.block').count(), 9)
     assert.deepEqual(errors, [])
   } finally {
     await page.close()
   }
   console.log('PASS touch preview, single add, 44px controls and 15 close cycles on small screens')
 }
+
+// A backdrop used to eat the first title-bar click, silently discarding
+// a pending edit. Click real coordinates rather than invoking a handler.
+await withPage(async (page, server) => {
+  const { send, response, prompt, button } = await desktop(page, server.url)
+  const frame = page.locator('.topbar .window-exit')
+  const messages = () => page.evaluate(() => window.closeTests.messages.slice())
+  await page.getByRole('button', { name: '新建工作流', exact: true }).click()
+  const title = page.getByRole('textbox', { name: '新工作流名称' })
+  await title.fill('保留这个名字')
+  let id = 150
+  for (const [width, height] of [
+    [1440, 900],
+    [1050, 720],
+    [640, 440],
+    [1536, 864],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await send(width === 1536 ? 'maximized' : 'restored')
+    await page.waitForFunction(() => {
+      const b = document.querySelector('.topbar .window-exit').getBoundingClientRect()
+      const d = document.querySelector('dialog[open]').getBoundingClientRect()
+      const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
+      return d.y >= b.bottom && !!top?.closest('.dialog-frame .window-exit')
+    })
+    const b = await frame.boundingBox()
+    const before = (await messages()).filter((x) => x === 'window-close').length
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+    assert.equal((await messages()).filter((x) => x === 'window-close').length, before + 1)
+    await send('check-exit:' + ++id)
+    await response('close-check:' + id)
+    await send('save-exit:' + id)
+    await response('close-unsaved:' + id)
+    await send('dismiss-close:' + id)
+    assert.equal(await title.inputValue(), '保留这个名字')
+  }
+  await send('check-exit:155')
+  await send('confirm-exit:155:1:1:paused:一项排队任务')
+  await response('close-shown:155')
+  await button('取消').click()
+  await response('close-cancel:155')
+  assert.equal(await title.inputValue(), '保留这个名字')
+  await send('dismiss-close:155')
+  await page.keyboard.press('Escape')
+  await title.waitFor({ state: 'detached' })
+  await page.locator('.panel-toggle').click()
+  let release
+  const pause = new Promise((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/v1/queue', async (route) => {
+    await pause
+    await route.continue()
+  })
+  try {
+    const request = page.waitForRequest('**/api/v1/queue')
+    await page.getByTitle('暂停出队，不影响当前训练').click()
+    await request
+    await frame.click()
+    await send('check-exit:156')
+    await response('close-wait:156')
+    const waiting = page.locator('dialog.exit-wait[open]')
+    await waiting.getByText('取消退出').click()
+    await response('close-cancel:156')
+    await send('dismiss-close:156')
+    await frame.click()
+    await send('check-exit:157')
+    await response('close-wait:157')
+    await waiting.waitFor()
+    await send('dismiss-close:156')
+    await waiting.waitFor()
+    release()
+    await response('close-check:157')
+    await waiting.waitFor({ state: 'detached' })
+    assert(!(await messages()).includes('close-check:156'))
+    // A fresh queue confirmation is required even if it used to be idle.
+    await send('confirm-exit:157:2:2:paused:队列已变更')
+    await response('close-shown:157')
+    assert.equal(await prompt.count(), 1)
+    assert(!(await messages()).includes('close-ready:157'))
+    await button('取消').click()
+    await response('close-cancel:157')
+    await send('dismiss-close:157')
+    await send('check-exit:158')
+    await response('close-check:158')
+    await send('save-exit:158')
+    await response('close-ready:158')
+    assert(!(await messages()).some((m) => m.startsWith('close-shutdown:')))
+  } finally {
+    release()
+  }
+  console.log(
+    'PASS single-click title bar over modal, unsaved edit, pending action cancel, automatic queue recheck',
+  )
+})
 
 await withPage(async (page, server, browser) => {
   const posts = []

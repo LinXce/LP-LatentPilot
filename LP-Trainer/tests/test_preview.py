@@ -32,12 +32,12 @@ class PreviewTests(unittest.TestCase):
         self.path = tiny_pipeline(self.root)
         self.enterContext(redirect_stdout(io.StringIO()))
 
-    def setup_run(self, preview=True):
+    def setup_run(self, preview=True, *, enabled=True):
         cfg = load(self.path)
         cfg["training"].update(max_steps=2, save_every=0)
         cfg["runtime"]["cache_dir"] = str(self.root / "shared")
         if preview:
-            cfg["sample"].update(prompts=["a lake"], negative_prompt="noise", skip_layer=0,
+            cfg["sample"].update(enabled=enabled, prompts=["a lake"], negative_prompt="noise", skip_layer=0,
                                  steps=3, width=64, height=80, every_steps=1, at_start=True)
         r = prepare(cfg)
         for kind in ("latents", "text"):
@@ -111,6 +111,26 @@ class PreviewTests(unittest.TestCase):
         self.assertTrue(due(group, 5, 3, True, 10))
         self.assertFalse(due(group, 5, 3, False, 10))
         self.assertTrue(due(group, 10, 4, False, 10))
+
+    def test_disabled_sampling_never_caches_or_draws_and_manual_sampling_remains_available(self):
+        from lp_trainer.preview_inputs import manual
+
+        run = self.setup_run(enabled=False)
+        self.assertNotIn("0", run.inputs["conditions"])
+        self.assertNotIn("negative", run.inputs["conditions"])
+        original = run.inputs
+        # A manual request can still read the prefilled prompts without populating the cache.
+        session = Mock(model=torch.nn.Linear(1, 1), device=torch.device("cpu"))
+        with manual(run, session, None, "") as reader:
+            self.assertEqual(reader.conditions["0"]["prompt"], "a lake")
+            self.assertEqual(reader.conditions["negative"]["prompt"], "noise")
+        self.assertIs(run.inputs, original)
+        with run.stage("train"):
+            self.assertEqual(train(run), 0)
+        self.assertFalse((run.directory / "samples").exists())
+        result = read_json(run.directory / "result.json")
+        self.assertEqual(result["sample_errors"], 0)
+        self.assertEqual(result["preview_seconds"], 0)
 
     def test_samples_and_training_rng_are_independent(self):
         a, b = self.setup_run(False), self.setup_run()

@@ -7,6 +7,21 @@ from lp_trainer.plan import preview_due, save_due
 
 
 class ForecastTests(unittest.TestCase):
+    def test_disabled_sampler_keeps_the_schedule_without_counting_images(self):
+        plan = dict(total_steps=4, steps_per_epoch=2)
+        args = dict(save_every=0, save_every_epochs=0, checkpoint_every=-1,
+                    checkpoint_every_epochs=-1, checkpoint_at_end=True, ema_window=0)
+        sample = dict(prompts=["one", "two"], at_start=True, at_end=True, every_steps=1, every_epochs=1)
+        cfg = dict(training=args, sample=sample, output={})
+        legacy = workload(cfg, plan, 0)
+        self.assertEqual(legacy["images"], 10)
+        sample["enabled"] = False
+        self.assertEqual(workload(cfg, plan, 0), {**legacy, "images": 0})
+        for step in range(1, 5):
+            self.assertFalse(preview_due(sample, step, step // 2, step % 2 == 0, 4))
+        sample["enabled"] = True
+        self.assertEqual(workload(cfg, plan, 0), legacy)
+
     def test_deduplication_and_exact_terminal_behavior(self):
         for start, target, per, every, epochs, state, end in itertools.product(
                 (0, 2, 5), (6, 7, 12), (1, 3, 4), (0, 2, 3), (0, 1, 2), (-1, 0, 4), (True, False)):
@@ -136,6 +151,44 @@ class ForecastTests(unittest.TestCase):
         data = compare(row, before, after, {}, {})
         self.assertEqual(data["changes"], [{"key": "lora.block_lr", "before": "格式异常", "after": "0–2 × 0.5"}])
         self.assertNotIn("private", repr(data))
+
+    def test_inactive_cache_preferences_do_not_show_as_changed_training_parameters(self):
+        from lp_service.previous import compare
+
+        row = dict(id="id", name="n", status="succeeded", updated=9, dataset=None)
+        for enabled in (True, False):
+            old = {"runtime": dict(adaptive_cache=enabled, adaptive_cache_policy="memory")}
+            new = {"runtime": dict(adaptive_cache=enabled, adaptive_cache_policy="balanced")}
+            delta = compare(row, old, new, {}, {})["changes"]
+            self.assertEqual(delta, [dict(key="runtime.adaptive_cache_policy", before="memory",
+                                          after="balanced")] if enabled else [])
+
+    def test_cache_policy_preserves_only_equivalent_history_and_resume_differences(self):
+        from types import SimpleNamespace as NS
+        from lp_service.forecasts import measured_key, profile
+        from lp_service.previous import compare
+        from lp_service.recovery import resume_changes
+
+        row = dict(id="id", name="n", status="succeeded", updated=9, dataset=None)
+        branch = NS(groups={"state": [{"origin": {"run_id": "id"}}]})
+        for active in (False, True):
+            old = dict(components={"adapter": "lora"}, lora={}, model={}, data={}, training={},
+                       runtime={"adaptive_cache": active})
+            store = NS(snapshot=lambda key: {"config": old})
+            modes = set()
+            for mode in ("speed", "balanced", "memory"):
+                new = dict(old, runtime=dict(old["runtime"], adaptive_cache_policy=mode))
+                changed = active and mode != "speed"
+                modes.add(profile(new))
+                self.assertEqual(profile(old) != profile(new), changed)
+                self.assertEqual(measured_key(old) != measured_key(new), changed)
+                changes = compare(row, old, new, {}, {})["changes"]
+                key = "runtime.adaptive_cache_policy"
+                self.assertEqual(changes, [dict(key=key, before="speed", after=mode)] if changed else [])
+                resume = resume_changes(store, NS(cfg=new, branch=branch))
+                self.assertEqual(resume, [dict(key=key)] if changed else [])
+            self.assertEqual(len(modes), 3 if active else 1)
+            self.assertEqual(old["runtime"], {"adaptive_cache": active})
 
     def test_muon_forecasts_keep_default_history_but_separate_changed_precision(self):
         from lp_service.forecasts import profile

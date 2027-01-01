@@ -1,5 +1,5 @@
 import { computed, nextTick, ref, watch } from 'vue'
-import { activePage, parameterMode } from '../flow/editor'
+import { activePage, returnToEditor } from '../flow/editor'
 import { opened, pageBusy, resourcePage, titles, manage, type Item } from '../library/state'
 import { editorVisible, panel } from '../run/state'
 import { samplingSession, selectRun, chooseModel } from '../run/samplingSession'
@@ -7,22 +7,24 @@ import type { Run } from '../run/protocol'
 
 export function useWorkspace() {
   const settings = ref<'appearance' | 'service'>()
-  const sampling = ref(false)
+  const section = ref<'sampling' | 'prompts'>()
   const session = samplingSession()
-  const tool = computed(() => (settings.value ? 'settings' : sampling.value ? 'sampling' : undefined))
+  const tool = computed(() => (settings.value ? 'settings' : section.value))
   const pageTitle = computed(() => {
     if (settings.value) return '设置'
-    if (sampling.value) return '生图采样'
+    if (section.value === 'sampling') return '生图采样'
+    if (section.value === 'prompts') return '提示词管理'
     return resourcePage.value ? titles[resourcePage.value] + '管理' : ''
   })
   const backLabel = computed(() => {
-    if (settings.value && sampling.value) return '返回生图采样'
+    if (settings.value && section.value === 'sampling') return '返回生图采样'
+    if (settings.value && section.value === 'prompts') return '返回提示词管理'
     if (settings.value && resourcePage.value) return '返回' + titles[resourcePage.value] + '管理'
     if (panel.value) return '返回训练队列'
-    return parameterMode.value ? '返回训练面板' : '返回画布'
+    return returnToEditor.value
   })
   let settingsOpener: HTMLElement | undefined
-  let samplingOpener: HTMLElement | undefined
+  let sectionOpener: HTMLElement | undefined
   function opener() {
     return document.activeElement instanceof HTMLElement ? document.activeElement : undefined
   }
@@ -31,17 +33,21 @@ export function useWorkspace() {
     settingsOpener = opener()
     settings.value = initial
   }
-  function showSampling(run?: Run) {
+  function showSection(next: 'sampling' | 'prompts') {
     if (pageBusy.value) return
-    if (!sampling.value) samplingOpener = opener()
+    if (!section.value) sectionOpener = opener()
     settings.value = undefined
     opened.value = undefined
+    section.value = next
+  }
+  function showSampling(run?: Run) {
+    if (pageBusy.value) return
+    showSection('sampling')
     if (run) {
       selectRun(session, run)
       session.mode = 'compare'
       session.result = 'latest'
     }
-    sampling.value = true
   }
   function useModel(item: Item, group: number) {
     if (pageBusy.value) return
@@ -56,18 +62,18 @@ export function useWorkspace() {
   }
   function leaveTools() {
     settings.value = undefined
-    sampling.value = false
-    settingsOpener = samplingOpener = undefined
+    section.value = undefined
+    settingsOpener = sectionOpener = undefined
   }
   async function back() {
     if (pageBusy.value) return
-    const previous = settings.value ? settingsOpener : samplingOpener
+    const previous = settings.value ? settingsOpener : sectionOpener
     if (settings.value) {
       settings.value = undefined
       settingsOpener = undefined
-    } else if (sampling.value) {
-      sampling.value = false
-      samplingOpener = undefined
+    } else if (section.value) {
+      section.value = undefined
+      sectionOpener = undefined
     } else {
       opened.value = undefined
       return
@@ -91,7 +97,7 @@ export function useWorkspace() {
   watch(activePage, leaveTools)
   return {
     settings,
-    sampling,
+    showPrompts: () => showSection('prompts'),
     session,
     tool,
     pageTitle,

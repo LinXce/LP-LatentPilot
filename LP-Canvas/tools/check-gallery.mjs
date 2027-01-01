@@ -351,6 +351,64 @@ await withPage(
     await click('应用目录与标签', shelf)
     await shelf.waitFor({ state: 'hidden' })
     const subset = page.locator('.block.subset').first()
+    const cover = page.locator('.dataset-hover')
+    const hover = () => subset.locator('header strong').hover()
+    const leave = () => page.mouse.move(8, 8)
+    const requestsBefore = [thumbs.length, labels.length, large.length]
+    const covers = []
+    page.on('request', (request) => {
+      if (request.url().endsWith('/library/gallery/cover')) covers.push(request.postDataJSON().payload)
+    })
+    await hover()
+    await leave()
+    await page.waitForTimeout(400)
+    assert.equal(covers.length, 0)
+    // A response issued for a node we have left must never flash over the next node.
+    const coverURL = '**/api/v1/library/gallery/cover'
+    await page.route(
+      coverURL,
+      async (route) => {
+        await leave()
+        await route.fulfill({ json: { name: 'late.png', url: '', width: 1, height: 1 } }).catch(() => {})
+      },
+      { times: 1 },
+    )
+    const pendingCover = page.waitForRequest(coverURL)
+    await hover()
+    await pendingCover
+    await page.waitForTimeout(120)
+    assert.equal(await cover.count(), 0)
+    covers.length = 0
+    await hover()
+    await cover.locator('img[alt="sample-00.png"]').waitFor()
+    assert.match(await cover.innerText(), /640 × 400/)
+    assert.deepEqual(covers, [{ 'data.directory': ref, 'data.recursive': true }])
+    assert.deepEqual([thumbs.length, labels.length, large.length], requestsBefore)
+    assert.equal(await cover.evaluate((el) => getComputedStyle(el).pointerEvents), 'none')
+    const frame = await page.locator('.stage').boundingBox()
+    const bounds = await cover.boundingBox()
+    assert.ok(
+      bounds.x >= frame.x &&
+        bounds.y >= frame.y &&
+        bounds.x + bounds.width <= frame.x + frame.width &&
+        bounds.y + bounds.height <= frame.y + frame.height,
+    )
+    await shot('dataset-hover')
+    await leave()
+    await cover.waitFor({ state: 'detached' })
+    await hover()
+    await cover.waitFor()
+    assert.equal(covers.length, 1)
+    await page.mouse.down()
+    await cover.waitFor({ state: 'detached' })
+    const headerBox = await subset.locator('header strong').boundingBox()
+    await page.mouse.move(headerBox.x + 20, headerBox.y + 24, { steps: 3 })
+    await page.waitForTimeout(400)
+    assert.equal(await cover.count(), 0)
+    await page.mouse.up()
+    console.log(
+      'PASS dataset hover first image, fast pass, canceled response, bounded position, cache and drag dismissal',
+    )
     // Keep three reads pending. A new filter must take priority over the old
     // viewport without opening more connections or showing stale results.
     const thumbnails = '**/api/v1/library/gallery/*/*/thumb'

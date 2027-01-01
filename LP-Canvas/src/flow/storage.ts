@@ -1,6 +1,7 @@
 import { shallowRef } from 'vue'
 import { notify } from '../notifications'
-import { example, readWorkflow, id } from './graph'
+import { readWorkflow, id } from './graph'
+import { defaultWorkflow } from './trainingTemplates'
 import type { Workflow } from './types'
 import { decodePages, modified } from './pages'
 import { encodeWorkflow } from './workflowSize'
@@ -64,11 +65,11 @@ export function restore() {
     last = localStorage.getItem(key)
     if (last) w = readWorkflow(last)
     lastPages = localStorage.getItem(pageKey())
-    return decodePages(w ?? example(), w ? lastPages : null)
+    return decodePages(w ?? defaultWorkflow(), w ? lastPages : null)
   } catch {
     recovery()
     notify('本地草稿或页签无法解析，已保留原件。编辑后将另存副本。')
-    return decodePages(w ?? example(), null)
+    return decodePages(w ?? defaultWorkflow(), null)
   }
 }
 export function getRecent(k: string) {

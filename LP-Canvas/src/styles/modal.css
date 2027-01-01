@@ -1,10 +1,13 @@
 .modal {
+  --modal-cap: 88dvh;
+  --frame-space: 0px;
+  --modal-limit: min(var(--modal-cap), 100dvh - var(--frame-space) - 6px);
   color: var(--fg);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-dialog);
   width: min(92vw, 720px);
-  max-height: 88dvh;
+  max-height: var(--modal-limit);
   padding: 0;
   box-shadow: var(--shadow-dialog);
   font-size: 14px;
@@ -16,9 +19,14 @@
 .modal[open] {
   display: flex;
   flex-direction: column;
+  /* Leave the native window buttons free on short WebView displays. */
+  inset-block-start: max(0px, var(--frame-space) * 2 + var(--modal-limit) - 100dvh);
 }
 .modal::backdrop {
   background: #0006;
+}
+.modal.exit-wait {
+  width: min(92vw, 410px);
 }
 .modal > header,
 .modal > footer,

@@ -166,7 +166,47 @@ auto_offload = true
 
 开启 `runtime.adaptive_cache` 后，首次出现更大的微批会提前检查显存。低余量优先释放缓存，连续三次检查通过才恢复。常规缩减档保留注意力和约一半的门控或完整块，释放投影缓存。实验融合下，连续训练末段全部投影时，改用本批行数、查询对齐和门控容量计算缓存组合。缩减后允许保留部分 Q/K/V/O 以减少重算。恢复按两档之间的新增字节数加安全余量判断。
 
-多图训练有可用缩减档时，在显存和剩余步数充足的情况下做一次吞吐量对照。跳过开头 8 步和切档后的 2 步，每档取 16 步。仅比较微批大小组合和面积分组匹配的更新。至少匹配 8 对，且缩减档快 3% 以上，才会优先保留缩减档。没有新增的训练步、存档或采样。显存压力随时可以中止对照。判断收益请使用真实张数与整轮用时，短尾批会让每步处理的图片数不同。
+在已有的 `[runtime]` 段设置调度开关和偏好。只设置偏好不会强制开启调度。旧配置省略偏好时采用均衡模式，开关仍按原配置处理。
+
+```toml
+adaptive_cache = true
+adaptive_cache_policy = "balanced"
+```
+
+| 取值 | 比较缩减档与初始档的图片吞吐 | 微批 |
+| --- | --- | --- |
+| `balanced`（默认） | 缩减后至少保留 98%，正好慢 2% 也保持缩减档 | 支持多图的计划 |
+| `speed` | 缩减后至少提高 3%。自动免重算启动时跳过主动对照，仅在显存压力下恢复检查点 | 支持多图的计划 |
+| `memory` | 缩减后至少保留 90%，可接受最多 10% 的损失 | 也尝试单图，剩余步数较少时仍可试验 |
+
+有明确的缩减档估算、显存和剩余步数充足时，按每次训练进程做一次对照。跳过开头 8 步和切档后的 2 步，每档取 16 步。微批组成和图片面积分组相同才配对，使用分组内单图耗时中位数及两边相同的图片数权重。至少匹配 8 对。选择依据是未取整的吞吐比，样本不足时不保留测速偏好。通过门槛后即使显存充足也保持缩减档。压力保护优先，可中断对照、进一步减小缓存或搬移冻结投影。显存不足时不会为追求速度强行恢复。
+
+日志的 `activation_policy` 和任务结果中的 `adaptive_matched_pairs`、`adaptive_initial_images_per_sec`、`adaptive_reduced_images_per_sec`、`adaptive_min_throughput_pct`、`adaptive_prefer_reduced` 记录有效对照。最后的实际档位见 `activation_final_level`（0 关闭、1 缩减、2 初始）。判断收益请使用真实图片数与更新总用时，并区分调档后的占用和全程峰值。该偏好不参与续训签名，不会重跑样本或增加存档。
+
+### 卸载块数与梯度检查点
+
+梯度检查点（界面中的「梯度重算」）通过在反向传播时重新计算部分中间结果减少显存占用。它和保存到磁盘的续训检查点相互独立。0.6.1 起，画布的「训练加速」节点可以选「自动 / 开启 / 关闭」。旧工作流里明确指定的开关、共享输入和原生配置保持原意。
+
+原生 TOML 在已有的 `[runtime]` 段设置 `auto_checkpoint = true` 即可允许自动判断。`training.gradient_checkpointing` 保持默认的 `true`。自动模式与手动关闭互斥。两个字段都省略时，直接调用引擎仍使用原先的开启模式。要在 CUDA 加速模式下继续根据余量调整，可同时打开 `runtime.adaptive_cache`，并关闭激活卸载和极低显存模式。
+
+自动模式按第一个需要梯度的块到末层估算，包含中途冻结的块。共享调制从第 0 层计。按最大微批的图像和文本行数计算，不乘梯度累积次数。满足条件的 LoRA（有效 Rank 至多 64、无 DoRA、无 Dropout、适配器未强制 FP32）在预算足够时可以免重算。其他组合沿用兼容的重算方案。MOSS 的标准融合 INT8 形状使用实测校准，启动未命中对应算子时回到检查点路径。
+
+| 组合 | 预检与执行 |
+| --- | --- |
+| 自动重算，均衡或速度优先 | 先扣除驻留权重、训练预留、预取和安全余量，再检查额外激活缓存上限。能容纳完整激活时以免重算启动，否则使用选择性重算。自适应调度生效时，空间紧张可恢复部分或全部检查点。 |
+| 自动重算，显存优先 | 保留检查点。使用自适应缓存时限制整块缓存，优先减少额外驻留。 |
+| 手动开启梯度重算 | 沿用原检查点和缓存规则。可选缓存覆盖全部活动层时，实际重算块数仍可为 0。需要固定重算时将 `runtime.activation_cache_mib` 设为 0。 |
+| 关闭梯度重算 | 保留关闭状态。无法启用要求重算的激活卸载、极低显存模式或显式 FFN 分块。 |
+| 关闭自动卸载 | 普通模式按手动块数放置，运行中不增加冻结投影卸载。仍可独立调整可选激活缓存。 |
+| 开启自动卸载 | 手动值是下限。按最大微批和预留量选择起始块数。显存或预取条件变化时，启动方案可能多卸载几块。 |
+| 开启激活卸载或极低显存模式 | 保留重算输入的卸载路径，不启用动态激活缓存。极低显存模式固定全部块按需换入。 |
+| 加速模式、开启重算和自适应调度 | 在缓存上限内保留能放下的注意力结果。MOSS 与 Anima 支持部分层，Krea 2 沿用分层注意力缓存。触发 FFN 分块时保留分块重算。 |
+
+自适应调度和自动卸载同时生效时，规划器将最大微批的训练状态、激活和工作区与 `train_reserve_gib` 比较。预留已足够时不再增加，反之补足至工作集以上 384 MiB。多图微批另计激活估算的八分之一，最多 256 MiB。以上是规划余量，实际峰值受驱动、模型和其他程序影响。
+
+启动时先确定卸载块数和预取空间，剩余空间才用于可选缓存。每次完整更新之间预测下一批。若只有注意力缓存，缩减档保留原层数的一半，奇数向下取整。一层也放不下时完全重算。整块缓存或融合门控已启用时，按各自的缩减规则处理。预测缺口明确时，可以一次移出多块独立的 INT8 或 FP8 冻结投影。单纯的实时压力每次只移出一块。连续三次有充裕空间时逐块恢复。显存不足时仍可能 OOM。
+
+预检查看 `estimates.schedule`。自动判断的依据见 `checkpoint_reason`，预计免重算时 `checkpoint_eager` 为真，`eager_planned_bytes` 包括可选激活和预计预取空间。没有可靠设备信息和显存预算时，自动卸载块数和重算决策留到启动时计算。日志 `memory_plan.schedule` 记录复核结果，`memory_plan.selected_offload_blocks` 是启动放置，`residency` 记录额外的冻结投影搬移。调度结束报告中的 `checkpoint_blocks` 是检查点覆盖的块数，`checkpoint_attention_blocks` 表示其中允许保留注意力结果的块数。实际算子命中取决于具体后端和张量形状。
 
 ## 融合算子策略
 
@@ -216,6 +256,8 @@ lora_backward = "auto"
 lora_down = "legacy"
 lora_int8_projections = []
 moss_input_fusion = false
+# 仅 MOSS-Image Base LoRA 可设置。SFT 和 LoKr 请省略此行。
+# moss_int8_split = true
 int8_gemm = "auto"
 int8_decode = "auto"
 convrot = "auto"
@@ -234,6 +276,7 @@ weight_prefetch = "auto"
 - `lora_forward` 和 `lora_backward` 都可设为 `legacy` 做对照。上投影融合停用时，依赖它的输入梯度和门控复用一起停用。参数梯度仍由原生计算。LoKr 使用独立微调路径。
 - 使用 MOSS LoKr 时可分别设 `runtime.lokr_mix` 和 `runtime.lokr_projection`。前者控制因子混合，后者控制 INT8 投影输出的残差融合。两项默认 `auto`，可按需改为 `legacy`。详见 [LoKr 加速](08-LoKr训练.md)。
 - `lora_down` 默认为 `legacy`。在 MOSS 的 INT8 加速下，LoRA 可先试 `packed_qkv`，合并同秩 Q、K、V 的 BF16 下投影。选 `shared_int8` 时，`lora_int8_projections` 指定哪些投影复用底模输入，如 `["q", "v"]`，空列表代表全部符合条件的投影。前向量化，反向近似求导，适配器仍按原格式导出。
+- `moss_int8_split` 默认为 `false`。未旋转的 MOSS-Image Base 标准结构训练 LoRA 时可选，要求关闭 DoRA，使用 CUDA、BF16、`fast_int8` 和自动或实验融合。只对第 35～39 层 `ffn_up_gate` 的输入列 42 与 1356 单独保留 BF16 值，其余列按行量化。冻结权重仍为 INT8，LoRA 的矩阵、学习率与导出格式不变。完整续训保持开关一致。
 - `moss_input_fusion` 将 RMSNorm、调制、可选 ConvRot 与量化合并，并对支持的 SiTU 前馈层合并门控和逐行编码。仅在 `fast_int8` 和 `experimental` 下启用，不支持同时训练共享调制层。完整续训保留上述设置。普通动态 INT8 无需旋转，看到 `convrot_projections = 0` 属正常情况。原生 ConvRot 实际执行情况查看 `kernel_dispatch`。
 - `int8_gemm` 可选 `auto`、`legacy`、`fused`。自动按设备和形状选择，优先融合仍要通过布局和本机数值检查。单次校验只覆盖特定输入和实现，无法保证整轮训练逐位一致。
 - `nvfp4_backward` 默认为 `false`。使用 MOSS Base 或 SFT、CUDA、BF16、`fast_int8` 与非 `legacy` 的融合算子策略时，可以设为 `true` 测速。需要原生 NVFP4 的 NVIDIA Blackwell 显卡和支持分块缩放矩阵乘法的 PyTorch、CUDA。无需转换模型文件。冻结层前向仍走 INT8，反向计算输入梯度时才临时将梯度与权重打包为四位。LoRA、LoKr 的参数和导出精度保持原设置，训练轨迹会改变。完整恢复时保持原开关。硬件或数值探测不通过时，关闭该项后重试。训练结束看 `kernel_dispatch` 的 `nvfp4_backward.used` 和 `fallbacks`，仅启动时列出的可用投影数无法说明实际加速次数。
@@ -278,6 +321,8 @@ checkpoint_at_end = true
 export_ema = false
 
 [sample]
+enabled = true
+negative_prompt = "blurry, low quality, text, watermark"
 prompts = [
     { prompt = "foggy pine forest", width = 768, height = 1024 },
     { prompt = "sunset over a lake", width = 1024, height = 768 },
@@ -294,7 +339,9 @@ at_end = true
 
 提示词按列表顺序出图。带尺寸的每项各自指定宽高，按所选底模的尺寸倍数校验。旧的纯文本项共用 `sample.width` 和 `sample.height`。负向提示词和采样参数由同一组图片共用。
 
-`sample.prompts` 非空时默认在结束时出图。`at_start`、`every_steps` 和 `every_epochs` 可增加触发点。多个条件同时命中只生成一组。第一个提示词使用 `seed`，后续依次加一。每次预览重复使用同一组种子，便于纵向比较。
+`sample.enabled = false` 会保留提示词、尺寸和触发时机。预检按 0 张自动样图计算，训练跳过采样文本预编码和所有自动出图。手动临时采样按需编码。LP-Canvas 的初始工作流与三种常用训练模板显式写入关闭。
+
+设为 `true` 或沿用旧配置省略该字段时，`sample.prompts` 非空会默认在正常结束时出图。`at_start`、`every_steps` 和 `every_epochs` 可增加触发点。多个条件同时命中只生成一组。第一个提示词使用 `seed`，后续依次加一。每次预览重复使用同一组种子，便于纵向比较。
 
 采样采用 FP32 初始噪声、离散时间网格、Euler 更新和 FP32 CFG 合成。默认 `guidance = 3.0`、`shift = 5.0`。`guidance = 1` 跳过负向分支，`skip_layer = -1` 关闭负向跳层。默认负向跳过索引 22。开启 `use_ema` 后，采样临时切换适配器，结束或出错都会还原。
 

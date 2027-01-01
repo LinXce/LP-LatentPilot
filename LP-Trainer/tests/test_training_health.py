@@ -18,10 +18,26 @@ class TestPhaseMemory(unittest.TestCase):
             for kind, probe in (("cpu", False), ("cuda", True)):
                 monitor = DevicePeaks(SimpleNamespace(type=kind), probe=probe)
                 monitor.training()
+                self.assertEqual(monitor.reading(), {})
                 with monitor.during("save"):
                     monitor.training()
                 self.assertFalse(monitor.values)
             reset.assert_not_called()
+
+    def test_curve_reads_current_allocator_once_without_touching_peaks(self):
+        monitor = DevicePeaks(SimpleNamespace(type="cuda"))
+        cuda = monitor.cuda = Mock()
+        read = cuda.memory.memory_stats_as_nested_dict
+        read.return_value = {k + "_bytes": {"all": {"current": n * 2**20, "peak": 42 * 2**20}}
+                             for k, n in [("allocated", 10.5), ("reserved", 24)]}
+        self.assertEqual(monitor.reading(), {"allocated_mib": 10.5, "reserved_mib": 24.0})
+        read.assert_called_once_with(monitor.device)
+        read.return_value = {}
+        self.assertEqual(monitor.reading(), {})
+        read.side_effect = RuntimeError("unsupported allocator")
+        self.assertEqual(monitor.reading(), {})
+        cuda.synchronize.assert_not_called()
+        cuda.reset_peak_memory_stats.assert_not_called()
 
     def test_phase_max_and_lifetime_max_are_different(self):
         monitor = DevicePeaks(SimpleNamespace(type="cuda"))

@@ -50,7 +50,7 @@ const summary = computed<{
   if (unavailable.value) return { phase: '状态待确认', detail: '检查连接' }
   if (reachedEnd.value)
     return {
-      phase: tracked.value ? resultLine(result.value) : '队列已空 · 最近提交',
+      phase: tracked.value ? resultLine(result.value) : '队列已空 · 最近结束',
       name: tracked.value?.name,
     }
   const row = chosen.value

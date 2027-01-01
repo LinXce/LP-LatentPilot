@@ -44,8 +44,12 @@ await withPage(async (page) => {
     ['MOSS-Image Base · 快速试训', 'trial'],
     ['MOSS-Image Base · Slider LoRA', 'slider'],
     ['MOSS-Image SFT · 快速试训', 'trial-sft'],
+    ['MOSS-Image SFT · Slider LoRA', 'slider-sft'],
+    ['Anima Base · Slider LoRA', 'slider-anima'],
+    ['Krea 2 RAW · Slider LoRA', 'slider-krea2'],
     ['Anima Base · 常规训练', 'anima-epochs'],
     ['Krea 2 RAW · 常规训练', 'krea2-epochs'],
+    ['MOSS 单任务', 'single'],
     ['MOSS · 训练中采样', '16gb'],
     ['Anima Base · 快速试训', 'anima'],
     ['Krea 2 RAW · 快速试训', 'krea2'],
@@ -77,7 +81,11 @@ await withPage(async (page) => {
       await select.selectOption('restore')
     }
     const value = await check(tag)
-    assert.ok(value.count >= (tag === 'preview' || tag.startsWith('trial') ? 6 : 7))
+    if (tag.startsWith('trial') || tag.startsWith('slider') || ['muon', 'sft'].includes(tag))
+      assert.equal(value.count, 10)
+    else if (['anima', 'krea2', 'anima-epochs', 'krea2-epochs'].includes(tag)) assert.equal(value.count, 12)
+    else if (tag === 'single') assert.equal(value.count, 8)
+    else assert.ok(value.count >= (tag === 'preview' ? 6 : 7))
     errors.push(...value.hits)
     if (tag === '16gb') {
       await page.locator('[title=自动排布]').click()

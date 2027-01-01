@@ -83,7 +83,7 @@ await withPage(async (page, server) => {
   assert.equal(await field('adapter', 'lora.rank_dropout').inputValue(), '0.2')
   await page.waitForTimeout(450)
   const local = await page.evaluate(() => JSON.parse(localStorage.getItem('lp.canvas.workflow.v1')))
-  assert.equal(local.nodes.find((n) => n.id === 'dataset').y, 230)
+  assert.equal(local.nodes.find((n) => n.id === 'dataset').y, 235)
   assert.ok(local.nodes.every((n) => !('expanded' in n)))
   console.log('PASS inline settings, keyboard controls, anchors, folded state, drafts and LoKr full mode')
 

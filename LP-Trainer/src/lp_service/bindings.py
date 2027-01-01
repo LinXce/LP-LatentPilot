@@ -35,7 +35,8 @@ def bind_block(n, fields, roots, sources):
             if key == "sample.prompts":
                 config.validate_prompt_rows(value, field_object(fields["sample.width"]),
                                             field_object(fields["sample.height"]))
-            elif field["type"] == "list" and key != "data.edits" and not key.endswith((".blocks", ".block_lr")):
+            elif (field["type"] == "list" and key not in ("data.edits", "lora.block_ranks")
+                  and not key.endswith((".blocks", ".block_lr"))):
                 require(all(isinstance(v, str) for v in value), f"{key} 仅支持字符串列表")
             values[key] = _bind(roots, key, value, field)
         except (ValueError, OSError) as exc:

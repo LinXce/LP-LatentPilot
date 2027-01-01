@@ -11,38 +11,15 @@ from statistics import median
 
 from lp_trainer.files import fingerprint
 from lp_trainer.phase_memory import KINDS
-from lp_trainer.plan import exports_comfy, exports_ema, preview_due
+from lp_trainer.plan import exports_comfy, exports_ema
 
-
-def _ticks(start, end, steps, period):
-    """Count the union of both period schedules in (start, end]."""
-    def count(every):
-        return end // every - start // every if every > 0 and start < end else 0
-
-    return count(steps) + count(period) - (count(math.lcm(steps, period)) if steps and period else 0)
+from .timeline import events, ticks as _ticks
 
 
 def workload(cfg, plan, start):
-    last = plan["total_steps"]
-    per = plan["steps_per_epoch"]
-    args = cfg["training"]
-    sample = cfg["sample"]
-    steps, epochs = args["save_every"], args["save_every_epochs"]
-    ss, se = args["checkpoint_every"], args["checkpoint_every_epochs"]
-    # A terminal save overrides cadence, even when terminal checkpoints are disabled.
-    weight = _ticks(start, last - 1, steps, epochs * per) + 1
-    state = _ticks(start, last - 1, steps if ss < 0 else ss, (epochs if se < 0 else se) * per)
-    state += int(args["checkpoint_at_end"])
-    prompts = sample["prompts"]
-    previews = 0
-    if prompts:
-        previews = int(sample["at_start"]) + _ticks(start, last - 1, sample["every_steps"], sample["every_epochs"] * per)
-        previews += int(preview_due(sample, last, last // per, last % per == 0, last))
-    checks = 0
-    if plan.get("validation_files"):
-        checks = _ticks(start, last - 1, cfg["data"]["validation_every"], 0) + 1
-    return {"remaining": last - start, "weights": weight * (2 if exports_ema(cfg) else 1),
-            "states": state, "images": previews * len(prompts), "validation": checks}
+    lanes = events(cfg, plan, start)
+    counts = {key: row["count"] * row["copies"] for key, row in lanes.items()}
+    return {"remaining": plan["total_steps"] - start, "images": 0, "validation": 0, **counts}
 
 
 def _prompt_pixels(sample):
@@ -119,7 +96,15 @@ def output_space(cfg, estimate, counts):
 
 def profile(cfg):
     """Ignore output names, target length, sampling and optimizer scalar hyperparameters."""
+    from .previous import LEGACY_CACHE_POLICY
+
     runtime = {k: v for k, v in cfg["runtime"].items() if k not in ("cache_dir", "kernel_profile", "reuse_base")}
+    # Keep existing measurement keys when the previous scheduler would make
+    # the same decision. Separate new active policies from the old timing pool.
+    if not runtime.get("auto_checkpoint"):
+        runtime.pop("auto_checkpoint", None)
+    if not runtime.get("adaptive_cache") or runtime.get("adaptive_cache_policy") == LEGACY_CACHE_POLICY:
+        runtime.pop("adaptive_cache_policy", None)
     for key in ("lokr_mix", "lokr_projection", "norm_rope", "int8_decode", "fp8_decode", "convrot"):
         if runtime.get(key) == "auto":
             del runtime[key]
@@ -149,7 +134,7 @@ def profile(cfg):
         if data["slider_mode"] == "text":
             sizes["slider_steps"] = data["slider_steps"]
     adapter = dict(cfg[method])
-    for key, default in (("block_lr", []), ("dora", False), ("dora_lr_ratio", 1.)):
+    for key, default in (("block_lr", []), ("block_ranks", []), ("dora", False), ("dora_lr_ratio", 1.)):
         if adapter.get(key) == default:
             adapter.pop(key)
     return fingerprint([cfg["components"], adapter, runtime, batch, sizes])

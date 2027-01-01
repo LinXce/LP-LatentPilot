@@ -7,6 +7,8 @@ export const metrics = {
   lr: '学习率',
   it_per_sec: '训练速度（it/s）',
   images_per_sec: '图片吞吐（张/s）',
+  allocated_mib: '已分配显存（MiB）',
+  reserved_mib: '已保留显存（MiB）',
 }
 export type Metric = keyof typeof metrics
 export function metricLabels(mode?: Progress['slider_mode']) {
@@ -140,6 +142,10 @@ export function trendPath(points: Pick<Point, 'x' | 'y'>[]) {
   return line
 }
 
+export function stepX(step: number, { start, end }: Interval) {
+  return margin + (width - 2 * margin) * (start === end ? 0.5 : (step - start) / (end - start))
+}
+
 export function project(source: Reading[][], view = extent(source)) {
   if (!view) return
   const { start, end } = view
@@ -155,7 +161,7 @@ export function project(source: Reading[][], view = extent(source)) {
   function xy(p: Reading): Point {
     return {
       ...p,
-      x: margin + (width - 2 * margin) * (start === end ? 0.5 : (p.step - start) / (end - start)),
+      x: stepX(p.step, { start, end }),
       y: margin + (height - 2 * margin) * (max === min ? 0.5 : (max - p.value) / (max - min)),
     }
   }

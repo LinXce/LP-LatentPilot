@@ -17,6 +17,7 @@ from .errors import Problem, require
 from .graph import identifier
 from .processes import job
 from .resources import Roots
+from .run_management import estimate_seconds
 
 
 def submit(store, checks, body):
@@ -28,8 +29,9 @@ def submit(store, checks, body):
         raise Problem("提交数据格式错误") from exc
     if key := store.submitted(request, digest):
         return key
-    record = _record(checks, checks.get(body.get("check_id")), body)
-    return store.enqueue(request, digest, record)
+    check = checks.get(body.get("check_id"))
+    record = _record(checks, check, body)
+    return store.enqueue(request, digest, record, estimate=estimate_seconds(check["view"].get("forecast")))
 
 
 def submit_batch(store, checks, body):
@@ -43,6 +45,7 @@ def submit_batch(store, checks, body):
     if keys := store.submitted_batch(request, digest, len(ids)):
         return keys
     records = []
+    estimates = []
     outputs = set()
     for index, key in enumerate(ids, 1):
         try:
@@ -54,10 +57,11 @@ def submit_batch(store, checks, body):
             require(name not in outputs, "批量任务的输出名称必须各不相同")
             outputs.add(name)
             records.append(record)
+            estimates.append(estimate_seconds(rec["view"].get("forecast")))
         except Problem as exc:
             raise Problem(f"第 {index} 项未通过，整批未入队。{exc}",
                           code=exc.info["code"], status=exc.status) from exc
-    return store.enqueue_many(request, digest, records)
+    return store.enqueue_many(request, digest, records, estimates=estimates)
 
 
 def _record(checks, rec, body):

@@ -3,6 +3,7 @@
 from ..kernels.settings import RUNTIME_FIELDS
 from ..optimizer_spec import OPTIMIZERS
 from .base import Field, Requirement, Support
+from .cache_speed import DEFAULT_POLICY, POLICIES
 
 FAST_MODES = ("fast_bf16", "fast_int8")
 
@@ -47,12 +48,22 @@ def flow_fields(depth):
                                       ("native", "int8", "fp8")),
         "runtime.activation_cache_mib": Field(
             -1, "加速训练的额外激活缓存预算，单位 MiB。-1 按可用显存自动选择，0 关闭，正数限制计划用量。"
-                "仅在开启梯度重算且未卸载激活时生效，不包含必需的块输入、优化器和临时工作区。", minimum=-1),
+                "梯度重算选自动或开启且未卸载激活时生效，不包含必需的块输入、优化器和临时工作区。", minimum=-1),
+        "runtime.auto_checkpoint": Field(False,
+            "自动选择梯度重算。加速训练按最大微批、训练层范围、显存预算和可用量评估能否免重算。"
+            "放不下时保留检查点，优先复用部分中间结果。显存优先、激活卸载和 FFN 分块保留重算。"
+            "画布中与梯度重算合为一个选项。"),
         "runtime.adaptive_cache": Field(False,
-            "CUDA 加速训练按显存余量逐级调整额外激活缓存。MOSS 多图批次在余量充足时可比较两档吞吐量。"
-            "配合自动卸载时，显存紧张可再将部分量化冻结投影移回内存。需要梯度重算，不改批量和精度，无法保证不超显存。"),
+            "CUDA 加速训练按下一批图文长度和显存余量调整梯度检查点的重算范围，优先保留放得下的注意力结果。"
+            "配合自动卸载按最大微批规划块数，必要时再移出独立的量化冻结投影。梯度重算需选自动或开启，并关闭激活卸载。"
+            "连续三次余量充足才逐级恢复。不改变批量和精度，无法保证不超显存。"),
+        "runtime.adaptive_cache_policy": Field(DEFAULT_POLICY,
+            "自适应显存调度开启且存在可估算的缩减档时，按同类微批的图片吞吐量选择缓存档位。"
+            "均衡允许慢 2%，速度优先要求至少快 3%，显存优先允许慢 10% 并可尝试单图微批。"
+            "速度优先已自动免重算时跳过缩减档测速。"
+            "样本不足不作测速决定，显存压力保护始终优先。", tuple(POLICIES)),
         "runtime.activation_offload": Field(False, "将梯度重算需要的块输入保留在 CPU"),
-        "runtime.auto_offload": Field(False, "按可用显存和预留量增加 CPU 卸载层数，配合动态激活缓存可在更新后调节冻结投影驻留"),
+        "runtime.auto_offload": Field(False, "以手动卸载块数为下限，按启动时可用显存和预留量增加 CPU 卸载块数。配合自适应显存调度可在更新之间调整部分量化冻结投影的驻留位置。"),
         "runtime.reuse_base": Field(True, "队列相邻任务底模和精度一致时，在内存暂存冻结权重，减少重复读取和量化。"
                                         "每次训练独立初始化。极低显存模式、完整续训或可用内存不足时跳过。"),
         "runtime.vram_budget_gib": Field(
@@ -91,9 +102,12 @@ def flow_support():
                         "CPU 训练需要使用 CPU 或自动解码"),
             Requirement("runtime.activation_offload", True, "training.gradient_checkpointing", True,
                         "activation_offload 需要开启梯度重算"),
+            Requirement("runtime.auto_checkpoint", True, "training.gradient_checkpointing", True,
+                        "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"),
         ),
-        memory_fields=("training.gradient_checkpointing", "runtime.low_vram", "runtime.offload_blocks",
+        memory_fields=("training.gradient_checkpointing", "runtime.auto_checkpoint", "runtime.low_vram", "runtime.offload_blocks",
                        "runtime.activation_offload", "runtime.activation_cache_mib", "runtime.adaptive_cache",
+                       "runtime.adaptive_cache_policy",
                        "runtime.auto_offload", "runtime.reuse_base", "runtime.vram_budget_gib", "runtime.vae_tiling",
                        "runtime.text_reserve_gib", "runtime.train_reserve_gib", "runtime.ram_cache_mib"),
     ) for method in ("lora", "lokr"))

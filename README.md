@@ -1,8 +1,8 @@
 # ![LP-LatentPilot · 本地扩散模型微调工作台](docs/assets/readme-header.svg)
 
-**v0.5.0**　[Windows 安装](docs/Windows安装.md)　·　[Linux 安装](docs/Linux安装.md)　·　[快速试训](LP-Canvas/docs/用户节点手册.md#第一次训练)　·　[节点手册](LP-Canvas/docs/用户节点手册.md)　　 [源码启动](#从源码启动)　·　[联调记录](LP-Canvas/docs/联调与复查.md)
+**v0.6.9**　[Windows 安装](docs/Windows安装.md)　·　[Linux 安装](docs/Linux安装.md)　·　[快速试训](LP-Canvas/docs/用户节点手册.md#第一次训练)　·　[节点手册](LP-Canvas/docs/用户节点手册.md)　　 [源码启动](#从源码启动)　·　[联调记录](LP-Canvas/docs/联调与复查.md)
 
-用 **LP-LatentPilot** 在本机训练 **LoRA 和 LoKr**。在节点画布上连接底模、数据集和训练任务，或切到[训练面板](LP-Canvas/docs/用户节点手册.md#在节点上编辑或展开训练面板)集中填写参数。训练完成后，工作流、参数和导出的权重保存在同一个任务目录。
+用 **LP-LatentPilot** 在本机训练 **LoRA 和 LoKr**。第一次使用可以打开[简洁配置](LP-Canvas/docs/用户节点手册.md#简洁配置)，按底模、数据、训练和保存顺序填写常用项。需要精细控制时，切换到[训练面板](LP-Canvas/docs/用户节点手册.md#在节点上编辑或展开训练面板)或节点画布。三种视图编辑同一份工作流。训练完成后，工作流、参数和导出的权重保存在同一个任务目录。
 
 > **第一次使用**　点「新建工作流」，按底模选择「快速试训」。在「训练准备」填好模型、数据集和输出位置，先[试跑几步](LP-Canvas/docs/用户节点手册.md#先试跑几步)，确认能完成参数更新。
 
@@ -17,8 +17,8 @@
 
 | 子项目 | 版本 | 用途 |
 | --- | --- | --- |
-| [LP-Canvas](LP-Canvas/README.md) | 0.3.0 | 支持离线编辑的节点画布，提供 **55 类节点、207 个参数**。3 组底模均有快速试训、常规训练和 Slider LoRA 模板。连接引擎后可管理资源、预检、排队和查看设备状态。 |
-| [LP-Trainer](LP-Trainer/README.md) | 0.5.0 | 可通过命令行和原生 TOML 独立训练，也可开启本地 API。按训练目标组装组件，检查模型与数据，按提示词设置采样尺寸，分别保存权重与续训状态，可选导出 EMA 权重。 |
+| [LP-Canvas](LP-Canvas/README.md) | 0.4.12 | 支持离线编辑的节点画布，提供 **55 类节点、212 个参数**。3 组底模均有快速试训、常规训练和 Slider LoRA 模板。可视化选层，支持[按参数预算分配 Rank](LP-Canvas/docs/用户节点手册.md#按参数预算分配-rank)。接入引擎后可管理资源、预检、排队并[分析训练性能](LP-Canvas/docs/用户节点手册.md#训练性能分析)。 |
+| [LP-Trainer](LP-Trainer/README.md) | 0.6.9 | 可通过命令行和原生 TOML 独立训练，也可开启本地 API。按训练目标组装组件，检查模型与数据，按提示词设置采样尺寸，分别保存权重与续训状态，可选导出 EMA 权重。支持分层 Rank、[自适应显存调度](LP-Trainer/docs/05-MOSS训练指南.md#多图微批与动态激活缓存)和按显存决定梯度重算。 |
 
 ## 训练工作流
 
@@ -29,6 +29,8 @@
 在图库中[检查图片与文本标签](LP-Canvas/docs/用户节点手册.md#训练前检查图片和标签)，将配好的图文对作为「数据集」。把一个或多个数据集接入「数据集处理」，按[分辨率或 MP](LP-Canvas/docs/用户节点手册.md#按分辨率或-mp-设置尺寸)设置像素上限，再选择是否分桶并设置 Token 上限。需要腾出空间时，可在[设置 → 存储空间](LP-Canvas/docs/用户节点手册.md#查看占用与清理共享缓存)查看占用并清理共享编码缓存。
 
 ### 训练加速
+
+开启「自适应显存调度」后，在预检的「显存调度」核对卸载块数和梯度检查点。显存紧张时可以多重算一些中间结果，余量充足时优先保留能放下的注意力结果。详见[显存调度与限制](LP-Trainer/docs/05-MOSS训练指南.md#卸载块数与梯度检查点)。
 
 在[训练加速](LP-Canvas/docs/用户节点手册.md#训练加速)中先选「智能自动」，用[本机测速](LP-Canvas/docs/用户节点手册.md#用本机测速选择运行设置)比较更新速度和显存开销。正式预检会核对硬件、模型、数据与本机测速结果。
 
@@ -137,3 +139,7 @@ npm --prefix .\LP-Canvas run build
 - [前后端职责](LP-Trainer/docs/10-双项目架构.md) · [节点设计](LP-Trainer/docs/11-训练画布与节点.md) · [本地服务协议](LP-Trainer/docs/12-本地服务与任务协议.md)
 - [开发、版本维护与回归检查](CONTRIBUTING.md) · [画布变更](LP-Canvas/CHANGELOG.md) · [引擎变更](LP-Trainer/CHANGELOG.md)
 - [画布第三方说明](LP-Canvas/THIRD_PARTY.md) · [引擎和模型来源](LP-Trainer/THIRD_PARTY.md)
+
+## 许可与贡献
+
+LP-LatentPilot 的原创代码和文档采用 [MIT 许可](LICENSE)。开发、接口兼容和验证约定见[贡献指南](CONTRIBUTING.md)。模型权重、用户数据、第三方代码和素材按各自授权使用。界面插图的再分发许可仍待确认，范围详见[画布第三方说明](LP-Canvas/THIRD_PARTY.md#界面插图)。

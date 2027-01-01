@@ -215,6 +215,16 @@ test('memory log separates optional activation estimates from actual prefetch', 
     '显存计划 · 卸载 32 层 · 可用预算 5.75 GiB · 预计占用 5.50 GiB',
   )
   assert.match(
+    memorySummary({
+      ...row,
+      event: 'memory_plan',
+      selected_offload_blocks: 10,
+      retention_bytes: 100 * 2 ** 20,
+      schedule: { auto_checkpoint: true, checkpoint_eager: true, checkpoint_reason: '启动时免重算' },
+    })!,
+    /梯度重算（自动） · 启动时免重算 · 免重算激活预算 100.0 MiB/,
+  )
+  assert.match(
     memorySummary({ ...row, event: 'acceleration', prefetched_blocks: 7, staging: true })!,
     /预取 7 层 · 双缓冲暂存/,
   )

@@ -1,6 +1,26 @@
 {
   "api": 1,
   "workflow": 1,
+  "run_tools": {
+    "features": ["training_timeline","queue_management","run_annotations","run_notifications","cancel_check","submission_receipt","artifact_file_check","history_delete"],
+    "deletion": {"preview":"/runs/history/preview-delete","delete":"/runs/history/delete","all":{"all":true,"search":"","starred":false,"exclude":[]}},
+    "cancel": {"path":"/checks/{id}/cancel","request":{},"inactive":{"canceled":false},"pending":{"canceled":true}},
+    "receipt": {"single":["request_id","id","workflow","target"],"batch":["request_id","ids"]},
+    "folders": {"path":"/runs/{id}/open-folder","directory":{},"file":{"artifact":"sealed"}},
+    "file_check": {"directory":"ok","exports":["exports/step2.safetensors"],"checkpoints":[],"samples":1,"documents":["workflow.lpflow.json"]},
+    "annotation": {"revision":0,"starred":true,"note":"预热测试"},
+    "reorder": {"expected":["a","b","c"],"order":["c","b","a"]},
+    "notices": {"cursor":2,"items":[{"cursor":2,"id":"b","name":"第二次","status":"succeeded"}]},
+    "timeline": {
+      "start":2,"end":12,"per":4,"minutes":0,
+      "sections":[{"start":1,"end":12,"warm":4,"schedule":"cosine"}],
+      "rates":[[3,0.000225],[4,0.0003],[12,0.00003]],
+      "lanes":{
+        "weights":{"steps":3,"epochs":1,"initial":false,"final":true,"count":6,"copies":1},
+        "states":{"steps":3,"epochs":1,"initial":false,"final":false,"count":5,"copies":1}
+      }
+    }
+  },
   "model_manager": {
     "path": "/models",
     "scan": {"refs":["@models_0123456789abcdef"]},
@@ -39,6 +59,7 @@
     "prompts": [{"prompt": "sunny hills", "width": 96, "height": 64}, {"prompt": "river", "width": 64, "height": 80}],
     "checkpoint": {"training.checkpoint_every": 3, "training.checkpoint_every_epochs": 0, "training.checkpoint_at_end": false, "training.checkpoint_minutes": 15, "training.checkpoint_keep": 3, "training.checkpoint_reserve_gib": 2.5}
   },
+  "curve_events": {"query":{"markers":true,"after":0,"before":53,"limit":1000},"events":[{"event":"export","seq":51,"step":10,"ema":false},{"event":"sample","seq":52,"step":10,"index":0}],"optional_metrics":["allocated_mib","reserved_mib"]},
   "curve": {"metrics": true, "compact": true, "curve": true, "limit": 1000},
   "workflow_storage": {"status": "/workflow-storage", "pick": "/workflow-storage/pick", "change": "/workflow-storage/change", "default": {"token": "default", "generation": 1}},
   "workflow_folder": {"path": "/library/open-folder", "request": {"id": "0123456789abcdef0123456789abcdef"}, "response": {"opened": true}},

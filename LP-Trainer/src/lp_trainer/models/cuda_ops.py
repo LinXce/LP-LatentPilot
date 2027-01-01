@@ -8,6 +8,7 @@ import torch
 from torch.autograd.function import once_differentiable
 
 from ..files import UserError
+from ..kernels.hardware import native_bf16
 from . import cuda_sources, int8_ops, int8_sources
 from .nvrtc import compile_kernel
 
@@ -30,7 +31,7 @@ def build_kernels(device, int8, emit):
     if int8 and not callable(getattr(torch, "_int_mm", None)):
         raise UserError("当前 PyTorch 缺少 INT8 矩阵乘法，请选 BF16 加速或确定性模式")
     try:
-        if torch.version.hip or torch.cuda.get_device_capability(device)[0] < 8:
+        if torch.version.hip or not native_bf16(torch.cuda.get_device_capability(device)):
             raise RuntimeError("unsupported CUDA capability")
         return _compile(device, int8)
     except torch.cuda.OutOfMemoryError:
@@ -336,6 +337,8 @@ class Int8Product(torch.autograd.Function):
     @staticmethod
     def forward(ctx, x, module):
         ctx.module = module
+        if (split := getattr(module, "channel_split", None)) is not None:
+            return split.project(x, module)
         return int8_product(x, module, False)
 
     @staticmethod

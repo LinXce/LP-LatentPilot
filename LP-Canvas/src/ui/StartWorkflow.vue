@@ -2,9 +2,12 @@
 import { computed, ref, watch, nextTick } from 'vue'
 import { FilePlus2, Search, ArrowRight, Workflow, FolderOpen, FileInput, Save } from '@lucide/vue'
 import { blank } from '../flow/graph'
+import { snapshot } from '../client'
+import { starterPlan, type StarterOptions } from '../flow/starterPlan'
 import type { MossVariant } from '../flow/trainingTemplates'
 import { useTemplateFilter } from './templateFilter'
 import TemplateChoices from './TemplateChoices.vue'
+import StarterSettings from './StarterSettings.vue'
 import { activePage, doc, readonly, openPage } from '../flow/editor'
 import { available, opened, pageBusy } from '../library/state'
 import { startOpen, prepareOpen, type WorkflowSource } from './setup'
@@ -46,8 +49,25 @@ const choice = computed(
     filtered.value.find((t) => t !== empty) ??
     filtered.value[0],
 )
-// Generate a private preview only for the selected template, never for the whole list.
-const graph = computed(() => choice.value?.create())
+// Keep the preview local to this dialog. A trial and a regular run on the
+// same model share choices, but other models and Slider runs stay independent.
+const baseGraph = computed(() => choice.value?.create())
+const setup = ref<Record<string, StarterOptions>>({})
+const setupKey = computed(() => {
+  const item = choice.value
+  if (!item?.start || !item.profiles?.length) return ''
+  return item.profiles[0] + (item.start.purpose === 'Slider LoRA' ? '/slider' : '')
+})
+const plan = computed(() =>
+  setupKey.value && baseGraph.value
+    ? starterPlan(baseGraph.value, snapshot.value, setup.value[setupKey.value])
+    : undefined,
+)
+function updateSetup(patch: StarterOptions) {
+  const key = setupKey.value
+  setup.value[key] = { ...setup.value[key], ...patch }
+}
+const graph = computed(() => plan.value?.graph ?? baseGraph.value)
 function switchVersion(version: MossVariant) {
   const purpose = choice.value?.start?.purpose
   variant.value = version
@@ -64,6 +84,7 @@ watch(
 )
 async function move(e: KeyboardEvent) {
   if (e.isComposing || !choice.value || !['ArrowUp', 'ArrowDown'].includes(e.key)) return
+  if (e.target instanceof HTMLInputElement && e.target.type === 'radio') return
   e.preventDefault()
   const options = filtered.value
   const next = options.indexOf(choice.value) + (e.key === 'ArrowUp' ? -1 : 1)
@@ -88,7 +109,7 @@ function create() {
     title="选择工作流"
     :data-unsaved="name.trim() ? true : undefined"
     class="new-workflow"
-    :class="{ 'browsing-local': source === 'local' }"
+    :class="{ 'browsing-local': source === 'local', 'choosing-template': source === 'templates' }"
     @close="close"
   >
     <MenuTabs id="start" v-model="source" label="选择工作流来源" :items="sources" />
@@ -124,15 +145,20 @@ function create() {
             </p>
           </div>
         </div>
-        <div class="example" v-if="choice && graph">
+        <div class="example" v-if="choice && graph" :class="{ starter: plan }">
           <div class="intro" aria-live="polite">
             <h3>{{ choice.title }}</h3>
-            <p>{{ choice.summary }}</p>
+            <p v-if="plan">
+              分辨率 {{ plan.size }} · 训练 {{ plan.duration }} · {{ plan.save }} LoRA
+              <span v-if="plan.localOnly">· 仅使用本地模型</span>
+            </p>
+            <p v-else>{{ choice.summary }}</p>
           </div>
           <WorkflowPreview
             v-if="graph.nodes.length"
             :graph="graph"
             :key="choice.title"
+            :compact="!!plan"
             show-parts
             label="所选模板的节点与连线"
           />
@@ -140,11 +166,17 @@ function create() {
             <FilePlus2 :size="38" />
             自主编排节点
           </div>
+          <StarterSettings v-if="plan" :plan="plan" @change="updateSetup" />
           <label class="name">
             工作流名称
-            <input v-model="name" :placeholder="graph.name" aria-label="新工作流名称" />
+            <input
+              v-model="name"
+              :placeholder="graph.name"
+              aria-label="新工作流名称"
+              title="工作流名称用于区分草稿。权重名称在「权重输出」中设置。"
+            />
           </label>
-          <small>工作流名称用于区分草稿。权重名称在「权重输出」中设置。</small>
+          <small v-if="!plan">工作流名称用于区分草稿。权重名称在「权重输出」中设置。</small>
         </div>
       </div>
     </div>
@@ -180,6 +212,10 @@ function create() {
 <style scoped>
 .modal.new-workflow {
   width: min(94vw, 830px);
+}
+.modal.new-workflow.choosing-template {
+  width: min(94vw, 906px);
+  --modal-cap: min(94dvh, 816px);
 }
 /* Keep the list under the pointer while the first click replaces the preview. */
 .modal.new-workflow.browsing-local {
@@ -225,7 +261,7 @@ function create() {
 }
 .start-grid {
   display: grid;
-  grid-template-columns: minmax(218px, 0.87fr) minmax(0, 1.5fr);
+  grid-template-columns: minmax(218px, 0.9fr) minmax(0, 1.55fr);
   gap: 24px;
   min-height: min(430px, 50dvh);
 }
@@ -235,7 +271,7 @@ function create() {
   flex-direction: column;
 }
 .choices {
-  max-height: clamp(210px, 88dvh - 214px, 448px);
+  max-height: clamp(210px, 94dvh - 244px, 478px);
   scrollbar-width: thin;
   margin-top: 8px;
   padding: 2px;
@@ -253,6 +289,19 @@ h3 {
 .intro p {
   margin: 0;
   min-height: 3.4em;
+}
+.starter .intro p {
+  min-height: 0;
+}
+.starter .name {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  align-items: center;
+  gap: 0;
+  padding-top: 2px;
+}
+.starter .name input {
+  min-width: 0;
 }
 .empty {
   display: grid;
@@ -300,13 +349,27 @@ small,
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+@media (max-height: 800px) and (min-width: 681px) {
+  .choosing-template :deep(footer) {
+    padding-block: 10px;
+  }
+  .choosing-template :deep(.menu-tabs) {
+    margin-bottom: 10px;
+  }
+  .choosing-template :deep(.modal-content) {
+    padding-bottom: 14px;
+  }
+  .example.starter {
+    gap: 6px;
+  }
+}
 @media (max-width: 680px) {
   .start-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
   .choices {
-    max-height: clamp(164px, 32dvh, 210px);
+    max-height: clamp(140px, 25dvh, 202px);
     border-bottom: 1px solid var(--line);
   }
   .intro p {
@@ -315,6 +378,9 @@ small,
   .example :deep(.flow-preview) {
     max-height: 122px;
     object-fit: contain;
+  }
+  .starter :deep(.flow-preview) {
+    display: none;
   }
   .previous {
     display: none;

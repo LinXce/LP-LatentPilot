@@ -284,8 +284,13 @@ def learning_rate(args, step, target, *, stages=None):
     return base * (floor + (1 - floor) * factor)
 
 
+def scheduled_previews(sample):
+    """Scheduled training previews only. Older configs used the prompt list as the switch."""
+    return sample.get("enabled", True) and bool(sample.get("prompts"))
+
+
 def preview_due(cfg, step, epoch, boundary, target):
-    if not cfg["prompts"]:
+    if not scheduled_previews(cfg):
         return False
     return bool((cfg["at_end"] and step == target)
                 or (cfg["every_steps"] and step % cfg["every_steps"] == 0)

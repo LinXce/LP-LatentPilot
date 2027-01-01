@@ -5,7 +5,12 @@ import type { Block, Catalog, Workflow } from './types.ts'
 
 export function operatorAdapter(key: string) {
   if (key.startsWith('runtime.lokr_')) return 'lokr'
-  if (key.startsWith('runtime.lora_') || key === 'runtime.ffn_chunk_rows') return 'lora'
+  if (
+    key.startsWith('runtime.lora_') ||
+    key === 'runtime.ffn_chunk_rows' ||
+    key === 'runtime.moss_int8_split'
+  )
+    return 'lora'
 }
 
 // A shared component follows the branch currently being inspected. A detached

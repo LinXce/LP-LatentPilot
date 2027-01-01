@@ -4,9 +4,9 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { ArrowRight, ShieldCheck, TriangleAlert } from '@lucide/vue'
 import Modal from '../ui/Modal.vue'
 import { api, online } from '../client'
-import { data, loading } from './assets'
+import { data, error as fileError, loading, loadAssets } from './assets'
 import { creating, derive } from './history'
-import { resultFiles } from './resultInfo'
+import { folderProblem, resultFiles } from './resultInfo'
 import { tab } from './state'
 import { currentStep, stages, type Run } from './protocol'
 import ParamSelect from '../ui/ParamSelect.vue'
@@ -58,7 +58,12 @@ watch(option, () => {
 })
 onMounted(async () => {
   try {
-    info.value = await api<Advice>('/runs/' + props.run.id + '/recovery', undefined, true, ctrl.signal)
+    const [advice] = await Promise.all([
+      api<Advice>('/runs/' + props.run.id + '/recovery', undefined, true, ctrl.signal),
+      props.run.directory ? loadAssets() : undefined,
+    ])
+    if (ctrl.signal.aborted) return
+    info.value = advice
     if (files.value.resume && props.run.status !== 'succeeded') mode.value = 'state'
     else if (files.value.weight && props.run.status !== 'succeeded') mode.value = 'weights'
   } catch (e) {
@@ -107,7 +112,10 @@ function show(where: '产物' | '日志') {
       <template v-if="run.status !== 'succeeded'">
         <fieldset :disabled="creating">
           <legend>选择新草稿的起点</legend>
-          <small v-if="info.resume_check?.skipped.length" class="unavailable">
+          <small v-if="fileError || folderProblem(data)" class="unavailable">
+            {{ fileError || folderProblem(data) }} 仍可复制原工作流。
+          </small>
+          <small v-else-if="info.resume_check?.skipped.length" class="unavailable">
             第 {{ info.resume_check.skipped.slice(0, 5).join('、') }} 步{{
               info.resume_check.skipped.length > 5 ? '等' : ''
             }}检查点缺失或校验失败，已跳过。
@@ -125,7 +133,7 @@ function show(where: '产物' | '日志') {
               <small>保留优化器、随机状态与原目标。预检会核对数据、底模和训练设置。</small>
             </span>
           </label>
-          <small v-else>没有可继续原计划的完整检查点。</small>
+          <small v-else-if="!fileError && !folderProblem(data)">没有可继续原计划的完整检查点。</small>
           <label v-if="files.weight">
             <input type="radio" v-model="mode" value="weights" />
             <span>

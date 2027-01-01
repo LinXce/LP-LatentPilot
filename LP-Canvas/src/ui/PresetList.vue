@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { errorMessage } from '../format'
-import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Plus, Search, Blocks, Box, Trash2, Check, ChevronLeft, ChevronRight } from '@lucide/vue'
 import { api, notify, snapshot, specs } from '../client'
 import { boundKeys } from '../flow/parameterRows'
@@ -10,7 +10,6 @@ import { applyPreset } from '../flow/presets'
 import { freeColumnY, detailHeight, height } from '../flow/dimensions'
 import { bounds } from '../flow/visual'
 import { projectBundles } from '../flow/subflows'
-import { readWorkflow } from '../flow/graph'
 import { label, display } from '../flow/labels'
 import type { PresetRequest } from '../flow/presetActions'
 import type { Block, Workflow } from '../flow/types'
@@ -18,120 +17,36 @@ import Modal from './Modal.vue'
 import ParamSelect from './ParamSelect.vue'
 import { attachedTitle } from './presetTitles'
 
-interface Item {
-  id: string
-  revision: number
-  name: string
-  info: { titles: string[]; node_kind: string; nodes: number; parameters: number }
-}
-interface Results {
-  total: number
-  offset: number
-  limit: number
-  items: Item[]
-}
+import { usePresetList } from './usePresetList'
+
 const props = defineProps<{ request: PresetRequest; target?: Block }>()
 const emit = defineEmits<{ close: [] }>()
-const search = ref(''),
-  sort = ref('accessed'),
-  kind = ref(props.target?.kind ?? '')
-const result = shallowRef<Results>(),
-  chosen = shallowRef<Item>(),
-  flow = shallowRef<Workflow>()
-const error = ref(''),
-  loading = ref(false),
-  busy = ref(false),
-  confirming = ref(false)
+
+const {
+  search,
+  sort,
+  kind,
+  result,
+  chosen,
+  flow,
+  error,
+  loading,
+  busy,
+  confirming,
+  page,
+  choose,
+  remove,
+  binding,
+} = usePresetList(props.target?.kind)
 const wanted = ref(new Set<string>())
 const bound = computed(() => (props.target ? boundKeys(props.target) : new Set<string>()))
 const stale = computed(
   () =>
     readonly.value || doc.value.id !== props.request.page || doc.value.revision !== props.request.revision,
 )
-let listToken = 0,
-  entryToken = 0,
-  timer = 0
-function reset() {
-  ++entryToken
-  error.value = ''
-  chosen.value = undefined
-  flow.value = undefined
-  confirming.value = false
-}
-async function page(offset = 0) {
-  const token = ++listToken
-  reset()
-  loading.value = true
-  try {
-    const query = new URLSearchParams({
-      kind: 'preset',
-      node_kind: kind.value,
-      q: search.value.trim(),
-      sort: sort.value,
-      offset: String(offset),
-    })
-    const data = await api<Results>('/library?' + query)
-    if (token !== listToken) return
-    if (!data.items.length && offset && data.total) return void page(Math.max(0, offset - data.limit))
-    result.value = data
-    if (data.items.length) void choose(data.items[0])
-  } catch (e) {
-    if (token === listToken) {
-      result.value = undefined
-      error.value = errorMessage(e)
-    }
-  } finally {
-    if (token === listToken) loading.value = false
-  }
-}
-watch([search, sort, kind], () => {
-  window.clearTimeout(timer)
-  ++listToken
-  reset()
-  loading.value = true
-  timer = window.setTimeout(() => void page(), 160)
+watch(flow, (w) => {
+  if (w) wanted.value = new Set(Object.keys(w.nodes[0].params).filter((k) => !bound.value.has(k)))
 })
-onBeforeUnmount(() => {
-  window.clearTimeout(timer)
-  ++listToken
-  ++entryToken
-})
-async function choose(item: Item) {
-  reset()
-  const token = ++entryToken
-  chosen.value = item
-  try {
-    const entry = await api<Item & { kind: string; payload: Workflow }>('/library/' + item.id)
-    if (token !== entryToken) return
-    if (entry.kind !== 'preset' || entry.revision !== item.revision) throw Error('预设已更改，请刷新后再试')
-    const w = readWorkflow(JSON.stringify(entry.payload))
-    if (!w.nodes.length || w.nodes.some((n) => specs.value[n.kind]?.version !== n.version))
-      throw Error('请更新不兼容的节点版本')
-    if (props.target && (w.nodes.length !== 1 || w.nodes[0].kind !== props.target.kind))
-      throw Error('节点类型不匹配')
-    wanted.value = new Set(Object.keys(w.nodes[0].params).filter((k) => !bound.value.has(k)))
-    flow.value = w
-  } catch (e) {
-    if (token === entryToken) error.value = errorMessage(e)
-  }
-}
-const binding = (item: Item) => ({ id: item.id, revision: item.revision })
-async function remove() {
-  if (!chosen.value || busy.value) return
-  if (!confirming.value) {
-    confirming.value = true
-    return
-  }
-  busy.value = true
-  try {
-    await api('/library/remove', binding(chosen.value))
-    await page(result.value?.offset ?? 0)
-  } catch (e) {
-    error.value = errorMessage(e)
-  } finally {
-    busy.value = false
-  }
-}
 function placement(w: Workflow) {
   const b = bounds(w.nodes)
   const first = w.nodes[0]
@@ -185,7 +100,6 @@ function use() {
     error.value = errorMessage(e)
   }
 }
-void page()
 </script>
 <template>
   <Modal

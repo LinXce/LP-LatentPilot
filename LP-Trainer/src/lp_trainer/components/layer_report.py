@@ -36,6 +36,9 @@ def describe_layers(selection, cfg, layout, plan, start_step):
         extra = {}
         if options.get("block_lr"):
             extra.update(block_ratio=factor, group_index=index)
+        elif options.get("groups") and options.get("block_ranks"):
+            extra["group_index"] = index
+        if options.get("block_lr") or options.get("block_ranks"):
             index = len(ranges)+1 if index else 0
         ranges.append(dict(index=index, blocks=blocks, projections=detail,
                            trainable=(len(blocks) or 1) * sum(p["trainable"] for p in detail),

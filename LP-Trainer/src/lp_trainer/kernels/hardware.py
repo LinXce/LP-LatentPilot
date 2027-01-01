@@ -1,0 +1,45 @@
+"""Capability checks shared by CUDA workers and the context-free Canvas planner."""
+
+
+def _valid(capability):
+    return (isinstance(capability, (tuple, list)) and len(capability) == 2
+            and all(type(value) is int and value >= 0 for value in capability) and capability[0] > 0)
+
+
+def native_bf16(capability):
+    return _valid(capability) and capability[0] >= 8
+
+
+def tuned_moss(capability):
+    """Optimizations calibrated for the SM 120 memory and compute balance."""
+    return _valid(capability) and tuple(capability) == (12, 0)
+
+
+def nvfp4_backward(capability):
+    return _valid(capability) and capability[0] in (10, 12)
+
+
+def int8_gemm(capability, auto):
+    # The auto tile heuristic is calibrated only for SM 120. Other supported
+    # cards can opt in to the existing guarded implementation explicitly.
+    return tuned_moss(capability) if auto else native_bf16(capability)
+
+
+def filter_candidates(states, runtime, capability):
+    """Filter only implementations known to reject this hardware at runtime."""
+    if not _valid(capability):
+        return states
+    gemm = int8_gemm(capability, runtime.get("int8_gemm", "auto") == "auto")
+    supported = {
+        "nvfp4_backward": nvfp4_backward(capability),
+        "int8_gemm": gemm,
+        "lokr_projection": gemm,
+    }
+    # Only LoKr's FFN gate needs residual fusion. LoRA can keep its gate
+    # when an ordinary INT8 GEMM is selected.
+    if states.get("lokr_projection") == "candidate":
+        supported["ffn_gate"] = gemm
+    for key in ("fp8_decode", "muon_update", "lokr_mix"):
+        supported[key] = native_bf16(capability)
+    return {name: "device" if state == "candidate" and not supported.get(name, True) else state
+            for name, state in states.items()}

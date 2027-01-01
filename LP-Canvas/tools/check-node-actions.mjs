@@ -15,7 +15,7 @@ await withPage(async (page) => {
   const selected = page.locator('.block.chosen')
   await page.waitForTimeout(500)
   const before = await graph()
-  assert.equal(initial, 6)
+  assert.equal(initial, 8)
   assert.equal(await selected.getAttribute('data-node'), 'train')
   assert.equal(await library.locator('.choice-add').count(), Object.keys(catalog.capabilities.nodes).length)
   assert.equal(await library.locator('[data-kind=norm_kernel] .choice-add').count(), 1)
@@ -74,7 +74,7 @@ await withPage(async (page) => {
   assert.equal(await count(), initial)
   assert.equal(await page.getByText('找不到该节点').count(), 0)
   await name.dragTo(page.locator('.stage'), { targetPosition: { x: 180, y: 90 } })
-  assert.match(await bar(), /7 个节点/)
+  assert.ok((await bar()).includes(initial + 1 + ' 个节点'))
   await page.keyboard.press('Control+z')
   assert.equal(await count(), initial)
   await page.locator('.stage').focus()
@@ -166,7 +166,8 @@ await withPage(async (page) => {
   await plus.click()
   assert.equal(await library.count(), 0)
   await page.waitForFunction(
-    () => JSON.parse(localStorage.getItem('lp.canvas.workflow.v1') || '{}').nodes?.length === 7,
+    (count) => JSON.parse(localStorage.getItem('lp.canvas.workflow.v1') || '{}').nodes?.length === count,
+    initial + 1,
   )
   console.log(
     'PASS name preview, IME, focus, independent plus, double-click prevention, drag, quick menu, undo, narrow layout',

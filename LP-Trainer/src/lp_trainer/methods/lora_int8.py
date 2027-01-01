@@ -179,7 +179,8 @@ def fused(x, frozen_input, low, up, base, alpha, plan, cache_rows=0, down=None, 
     # Keep the original tensor identity for share_input. The view is only the
     # autograd edge for dX. No copy or separate quantization for each sibling.
     with torch.no_grad():
-        parts = cuda_ops.int8_operands(x, base, False, activation=activation)
+        parts = (None if getattr(base, "channel_split", None) is not None else
+                 cuda_ops.int8_operands(x, base, False, activation=activation))
     return Up.apply(frozen_input, low, up, base, alpha, plan, parts, cache_rows, down)
 
 
@@ -188,6 +189,8 @@ class Up(torch.autograd.Function):
     def forward(ctx, x, low, up, base, alpha, plan, parts, cache_rows, down):
         ctx.base, ctx.alpha = base, alpha
         ctx.save_for_backward(low, up, down)
+        if parts is None:
+            return base.channel_split.project(x, base, (low, up, alpha, plan), cache_rows)
         cols = up.size(0)
         rows = parts[0].size(0)
         if (gemm := getattr(base, "gemm_plan", None)) is not None:

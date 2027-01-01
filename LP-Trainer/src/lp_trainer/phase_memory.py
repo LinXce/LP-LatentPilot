@@ -56,6 +56,21 @@ class DevicePeaks:
         if self.cuda is not None and self.current != "train":
             self._begin("train")
 
+    def reading(self):
+        """One allocator snapshot on the host, before validation, saves and sampling."""
+        if self.cuda is None:
+            return {}
+        # Unlike two memory_stats() calls this avoids flattening the whole table
+        # twice. Optional telemetry must not affect an update or the peak counters.
+        try:
+            stats = self.cuda.memory.memory_stats_as_nested_dict(self.device)
+            return {
+                f"{q}_mib": round(stats[q + "_bytes"]["all"]["current"] / 2**20, 2)
+                for q in QUANTITIES
+            }
+        except (AttributeError, KeyError, TypeError, RuntimeError, NotImplementedError):
+            return {}
+
     @contextmanager
     def during(self, kind):
         if self.cuda is None or self.current == kind:

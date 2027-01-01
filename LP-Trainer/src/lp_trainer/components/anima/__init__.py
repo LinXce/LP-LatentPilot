@@ -97,7 +97,8 @@ class Anima(BaseModel):
             layer = projected + sum(dst for _, dst in projections().values()) * 4
         plan = estimate_flow(cfg, samples, trainable, max(tokens or 0, CONTEXT_FLOOR), self.stride,
                              BASE.width, BASE.depth, [layer] * BASE.depth, fixed - parked,
-                             scratch=BASE.width**2 * 4 * (4 + size), optimizer_bytes=optimizer_bytes)
+                             scratch=BASE.width**2 * 4 * (4 + size), optimizer_bytes=optimizer_bytes,
+                             eager_per_row=36 * BASE.width * size)
         if parked:
             plan["conditioning_host_bytes"] = parked
         return plan

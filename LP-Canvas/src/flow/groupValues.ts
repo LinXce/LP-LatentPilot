@@ -1,6 +1,7 @@
 import { branchIndex } from './branches.ts'
 import { effective } from './modules.ts'
 import { branchCatalog, offline } from './graph.ts'
+import { modelProfile } from './layers.ts'
 import type { Block, Workflow, Snapshot } from './types.ts'
 
 export const inheritedKeys = ['lora.rank', 'lora.alpha', 'training.learning_rate']
@@ -37,16 +38,26 @@ export function inherited(w: Workflow, n: Block, key: string, snapshot: Snapshot
       })
     : (outgoing.get(n.id) ?? [])
         .filter((e) => e.port === 'group')
-        .map((e) => {
+        .flatMap((e) => {
           const host = byId.get(e.target)
-          if (!host) return
-          return effective(w, host)[key] ?? inheritedDefault(w, host, key, snapshot)
+          if (!host) return []
+          const source = effective(w, host)
+          const base = Number(source[key] ?? inheritedDefault(w, host, key, snapshot))
+          const ranks = source['lora.block_ranks']
+          if (key !== 'lora.rank' || !Array.isArray(ranks) || !ranks.length) return [base]
+          const selected = effective(w, n)['lora.blocks']
+          const blocks =
+            Array.isArray(selected) && selected.length
+              ? selected.map(Number)
+              : Array.from({ length: modelProfile(w, host, snapshot)?.depth ?? ranks.length }, (_, i) => i)
+          return blocks.map((id) => Number(ranks[id] || base))
         })
   return [...new Set(parents.map(Number).filter(Number.isFinite))]
 }
 export function fallback(w: Workflow, n: Block, key: string, snapshot: Snapshot = offline) {
   if (n.kind === 'train_stage' && key !== 'training.learning_rate') return '随优化器'
   const vals = inherited(w, n, key, snapshot)
+  if (key === 'lora.rank' && vals.length > 1) return '继承 ' + Math.min(...vals) + '–' + Math.max(...vals)
   return vals.length === 1 ? '继承 ' + vals[0] : vals.length ? '随训练分支' : '连接后继承'
 }
 
@@ -63,6 +74,24 @@ export function selectionValues(w: Workflow, n: Block, snapshot: Snapshot = offl
   if (!['layer_group', 'layers'].includes(n.kind)) return values
   const { outgoing, byId } = branchIndex(w)
   const parents = n.kind === 'layer_group' ? [n] : (outgoing.get(n.id) ?? []).map((e) => byId.get(e.target))
+  // Preview the full table while dragging, including layers outside the old
+  // selection. A shared selector may only show one unambiguous estimate.
+  for (const parent of parents) {
+    if (!parent || (effective(w, parent)['lora.rank'] != null && parent.kind === 'layer_group')) continue
+    const hosts =
+      parent.kind === 'layer_group'
+        ? (outgoing.get(parent.id) ?? []).map((e) => byId.get(e.target))
+        : [parent]
+    for (const host of hosts) {
+      if (!host) continue
+      const source = effective(w, host)
+      const table = source['lora.block_ranks']
+      if (!Array.isArray(table) || !table.length) continue
+      if (parents.length > 1 || hosts.length > 1) return values
+      const base = source['lora.rank'] ?? inheritedDefault(w, host, 'lora.rank', snapshot)
+      return { ...values, 'lora.rank': base, 'lora.block_ranks': table, 'lora.dora': !!source['lora.dora'] }
+    }
+  }
   const ranks = new Set(
     parents.flatMap((parent) => {
       if (!parent) return []

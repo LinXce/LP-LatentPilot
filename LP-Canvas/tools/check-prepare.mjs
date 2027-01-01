@@ -2,10 +2,14 @@ import { withPage } from './with-engine.mjs'
 import { fixture, http, waitUntil } from './flows.mjs'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 
 const opts = await fixture()
 opts.args.push('--output', resolve(opts.home, 'output'))
+const depth = JSON.parse(
+  await readFile(resolve(process.env.LP_FIXTURE, 'model/transformer/config.json'), 'utf8'),
+).num_layers
+assert.ok(depth === 2 || depth === 42)
 await withPage(async (page, server) => {
   const { api } = await http(server)
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
@@ -25,12 +29,19 @@ await withPage(async (page, server) => {
     await button('创建并配置', start).click()
     await form.waitFor()
   }
+  const sampler = page.locator('.block.sample [data-param="sample.enabled"] [role="switch"]')
+  await sampler.waitFor()
+  assert.equal(await sampler.getAttribute('aria-checked'), 'false')
+  await sampler.click()
+  assert.equal(await sampler.getAttribute('aria-checked'), 'true')
+  await sampler.click()
+  assert.equal(await sampler.getAttribute('aria-checked'), 'false')
   await page.locator('.topbar .primary').click()
   await check.locator('.check-tag.failed').waitFor()
   assert.equal(await check.locator('.other-issues button').count(), 2)
   await button('打开训练准备', check).click()
   await form.getByText('3 项待核对').waitFor()
-  // Existing six-node workflows can still add acceleration from preparation.
+  // The first-launch workflow can still add acceleration from preparation.
   const focused = (locator) => locator.evaluate((el) => el === document.activeElement)
   assert.ok(await input('运行设备').isDisabled())
   await button('添加并连接训练加速').click()
@@ -84,12 +95,34 @@ await withPage(async (page, server) => {
   for (let i = 0; i < count; i++) {
     await list.nth(i).click()
     assert.equal(await start.locator('.intro h3').innerText(), original[i])
+    assert.equal(await start.getByRole('group', { name: '模板训练批次' }).count(), 0)
     assert.equal(
       await start.locator('.choices [aria-pressed=true]').getAttribute('aria-label'),
       original[i],
     )
     assert.equal(await page.locator('.page-tab[aria-selected=true]').innerText(), before)
   }
+  const pressed = async (name) =>
+    assert.equal(await button(name, start).getAttribute('aria-pressed'), 'true', name)
+  await button('MOSS-Image Base · 快速试训', start).click()
+  await pressed('智能自动')
+  await button('速度优先', start).click()
+  await button('MOSS-Image Base · 常规训练', start).click()
+  await pressed('速度优先')
+  assert.match(await start.locator('.intro').innerText(), /50 轮.*4 轮保存/)
+  await sft.check()
+  await pressed('智能自动')
+  await sft.press('ArrowLeft')
+  await pressed('速度优先')
+  await button('MOSS-Image Base · Slider LoRA', start).click()
+  await pressed('配对图片')
+  await button('文本方向', start).click()
+  await pressed('文本方向')
+  await button('Krea 2 RAW · Slider LoRA', start).click()
+  await pressed('配对图片')
+  await button('MOSS-Image Base · Slider LoRA', start).click()
+  await pressed('文本方向')
+  assert.equal(await page.locator('.page-tab[aria-selected=true]').innerText(), before)
   await button('空白画布', start).click()
   await button('创建空白画布', start).waitFor()
   await start.getByLabel('搜索工作流模板').fill('Krea')
@@ -97,6 +130,7 @@ await withPage(async (page, server) => {
   await button('取消', start).click()
   assert.equal(await page.locator('.page-tab[aria-selected=true]').innerText(), before)
   await button('新建工作流').click()
+  await pressed('智能自动')
   await start.locator('.preview-parts summary').click()
   assert.match(await start.locator('.preview-parts p').innerText(), /底模组件.*训练任务/)
   await button('空白画布', start).click()
@@ -140,6 +174,11 @@ await withPage(async (page, server) => {
   assert.equal(await start.locator('.intro h3').innerText(), 'MOSS-Image Base · 快速试训')
   assert.deepEqual(await names(), original)
   assert.equal(await start.getByLabel('新工作流名称').inputValue(), '我的第一个训练')
+  await button('速度优先', start).click()
+  assert.equal(
+    await start.locator('.starter-settings').evaluate((el) => el.scrollWidth > el.clientWidth + 2),
+    false,
+  )
   await button('创建并配置', start).click()
   await form.waitFor()
   assert.ok(
@@ -197,6 +236,71 @@ await withPage(async (page, server) => {
   assert.equal(await paths.getByLabel('已授权的绝对路径').count(), 0)
   await paths.locator('.path-list button').first().click()
   await button('选用当前目录', paths).click()
+  assert.equal(await input('Batch Size').inputValue(), '1')
+  assert.equal(await input('梯度累积').inputValue(), '1')
+  const draft = await waitUntil(async () => {
+    const w = await page.evaluate(() => JSON.parse(localStorage.getItem('lp.canvas.workflow.v1')))
+    return (
+      w?.name === '我的第一个训练' && w.nodes.find((n) => n.kind === 'output')?.params['output.parent'] && w
+    )
+  })
+  const block = (kind) => draft.nodes.find((n) => n.kind === kind)
+  assert.equal(block('runtime').acceleration, 'speed')
+  assert.equal(block('runtime').params['runtime.compute_mode'], 'fast_int8')
+  assert.equal(block('train').params['training.batch_size'], 1)
+  assert.equal(block('train').params['training.gradient_accumulation_steps'], 1)
+  assert.equal(block('optimizer').params['training.warmup_steps'], 1)
+  assert.equal(block('sample').params['sample.enabled'], false)
+  const prompts = block('prompts').params
+  assert.ok(prompts['sample.negative_prompt'].trim())
+  assert.ok(prompts['sample.prompts'][0].prompt.trim())
+  if (depth === 42) {
+    // Check the unmodified starter, with no CUDA submission.
+    const { id } = await api('/checks', { flow: draft, target: draft.target })
+    const report = await waitUntil(async () => {
+      const r = await api('/checks/' + id)
+      return r.state !== 'checking' && r
+    })
+    assert.equal(report.state, 'ready', JSON.stringify(report.error))
+    const { training, runtime, lora } = report.effective
+    assert.equal(report.effective.sample.enabled, false)
+    assert.ok(report.effective.sample.prompts[0].prompt.trim())
+    assert.ok(report.effective.sample.negative_prompt.trim())
+    assert.deepEqual(
+      [training.optimizer, training.max_steps, training.save_every, training.warmup_steps],
+      ['muon', 20, 10, 1],
+    )
+    assert.deepEqual([training.batch_size, training.gradient_accumulation_steps], [1, 1])
+    assert.equal(runtime.base_storage, 'int8')
+    assert.equal(report.acceleration.strategy, 'speed')
+    // Offline CPU test hosts have no card and no budget for automatic planning.
+    assert.equal(runtime.auto_checkpoint, !!report.acceleration.machine)
+    if (runtime.auto_checkpoint && runtime.adaptive_cache)
+      assert.equal(runtime.adaptive_cache_policy, 'speed')
+    assert.deepEqual([lora.rank, lora.alpha, lora.blocks[0], lora.blocks.at(-1)], [32, 128, 10, 41])
+    console.log('PASS original 42-layer trial, default batch and accumulation', {
+      auto: runtime.auto_checkpoint,
+      cache: runtime.adaptive_cache_policy,
+    })
+  }
+  // Adapt only the isolated fixture to the reduced CPU job below.
+  Object.assign(block('runtime').params, {
+    'runtime.compute_mode': 'deterministic',
+    'runtime.base_storage': 'native',
+    'runtime.offload_blocks': 0,
+  })
+  if (depth === 2) block('adapter').params['lora.blocks'] = [0, 1]
+  Object.assign(block('sample').params, { 'sample.steps': 2, 'sample.skip_layer': 0 })
+  Object.assign(prompts['sample.prompts'][0], { width: 64, height: 64 })
+  await close(form)
+  await page.evaluate((w) => localStorage.setItem('lp.canvas.workflow.v1', JSON.stringify(w)), draft)
+  await page.reload()
+  await page.locator('.connection i.lit').waitFor()
+  // Only the switch on the card turns on end-of-training sampling.
+  assert.equal(await sampler.getAttribute('aria-checked'), 'false')
+  await sampler.click()
+  assert.equal(await sampler.getAttribute('aria-checked'), 'true')
+  await button('训练准备').click()
   await input('输出名称').fill('第一个训练')
   await input('输出名称').press('Enter')
   assert.ok(await focused(input('输出名称')))
@@ -317,6 +421,20 @@ await withPage(async (page, server) => {
   assert.equal(row.status, 'succeeded', row.error)
   assert.equal((await api('/runs/' + row.id)).result?.integrity, 'verified')
   const cfg = JSON.parse(await readFile(resolve(row.directory, 'resolved.json'), 'utf8')).config
+  assert.equal(cfg.sample.enabled, true)
+  assert.deepEqual(cfg.sample.prompts, prompts['sample.prompts'])
+  assert.equal(cfg.sample.negative_prompt, prompts['sample.negative_prompt'])
+  assert.deepEqual(
+    [cfg.sample.at_start, cfg.sample.every_steps, cfg.sample.every_epochs, cfg.sample.at_end],
+    [false, 0, 0, true],
+  )
+  const images = (await readdir(resolve(row.directory, 'samples'))).filter((name) => name.endsWith('.png'))
+  assert.equal(images.length, 1)
+  assert.match(images[0], /00000004/)
+  assert.deepEqual(
+    [cfg.training.optimizer, cfg.training.warmup_steps, cfg.lora.rank, cfg.lora.alpha],
+    ['muon', 1, 32, 128],
+  )
   assert.deepEqual(
     [
       cfg.data.resolution,

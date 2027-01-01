@@ -10,8 +10,10 @@ from ...models.cuda_ops import build_kernels
 from ...models.paging import available_host_bytes, enable_prefetch
 from ...models.quant import FrozenProjection
 from ...models.qwen_vae import Images
+from .. import checkpointing
 from ..flow import FlowSession
 from ..memory import device_space
+from ..projection_policy import first_adapted
 from .backbone import load_dit
 from .memory import placement, retention
 from .spec import PATHS, projection
@@ -42,9 +44,9 @@ class KreaSession(FlowSession):
         physical, free = device_space(device, runtime)
         count, need, prefetch, pinned, staging = placement(run.resources, runtime, free, available_host_bytes())
         self.offloaded = count
-        options = cfg[run.adapter.id]
-        first = min(min(g.get("blocks", []), default=0) for g in options.get("groups") or [options])
-        retained, extra = retention(run.resources, cfg, first, (free or 0) - need - prefetch)
+        first = first_adapted(cfg[run.adapter.id])
+        eager = checkpointing.resolve(run.resources, runtime, free, need, prefetch)
+        retained, extra = (0, eager) if eager else retention(run.resources, cfg, first, (free or 0) - need - prefetch)
         run.emit("memory_plan", **run.selection.ids, **run.resources, free_device_bytes=physical,
                  planning_device_bytes=free, selected_offload_blocks=count, estimated_after_offload_bytes=need + prefetch + extra,
                  retained_attention_blocks=retained, retention_bytes=extra,
@@ -53,7 +55,7 @@ class KreaSession(FlowSession):
         self.warn_memory(free, need)
         model = load_dit(run.parts["transformer"], device, dtype, count, runtime["base_storage"],
                          accelerate_compression=mode != "deterministic", low_vram=runtime.get("low_vram", False))
-        model.gradient_checkpointing = train["gradient_checkpointing"]
+        model.gradient_checkpointing = train["gradient_checkpointing"] and not eager
         model.activation_offload = runtime["activation_offload"]
         model.split_checkpoint = runtime.get("low_vram", False)
         model.first_adapted = first
@@ -86,8 +88,10 @@ class KreaSession(FlowSession):
     def activation_controls(self):
         from ..adaptive import Retention
 
-        plan = Retention(self.activation_bytes)
-        plan.track(self.model, "retained_attention_blocks", 0, self.model.retained_attention_blocks // 2)
+        blocks = self.model.retained_attention_blocks
+        reduced = blocks // 2
+        plan = Retention(self.activation_bytes, reduced_bytes=self.activation_bytes // blocks * reduced if blocks else 0)
+        plan.track(self.model, "retained_attention_blocks", 0, reduced)
         return plan
 
     def preview(self, reader, step, epoch):

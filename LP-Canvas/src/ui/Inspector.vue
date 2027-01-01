@@ -5,6 +5,8 @@ import { selectedBundle } from '../flow/presetActions'
 import PixelGlyph from './PixelGlyph.vue'
 import { classic, folds, rememberDetails } from '../theme'
 import ParameterFields from './ParameterFields.vue'
+import FavoriteFields from './FavoriteFields.vue'
+import { Star } from '@lucide/vue'
 import { captionHint } from '../flow/captions'
 import {
   boundKeys,
@@ -61,6 +63,7 @@ import { select, focus } from '../flow/editor'
 import { trackDraftInput } from '../flow/draftInput'
 defineEmits<{ expand: [] }>()
 const needle = ref('')
+const showFavorites = ref(false)
 const keyForDetails = computed(() => JSON.stringify([doc.value.id, current.value?.id]))
 // Jumping to a field may temporarily reveal it without changing the user's preference.
 const reveal = ref(false)
@@ -71,6 +74,7 @@ function toggleDetails() {
 }
 const fieldHelp = ref('')
 watch(keyForDetails, () => {
+  showFavorites.value = false
   needle.value = ''
   reveal.value = false
   fieldHelp.value = ''
@@ -79,6 +83,7 @@ watch(
   focus,
   async ({ id, field: key }) => {
     if (!id || !key || id !== current.value?.id) return
+    showFavorites.value = false
     needle.value = ''
     await nextTick()
     if (!advanced.value && extra.value.some((row) => row.key === key)) {
@@ -234,6 +239,15 @@ function duplicateSelection() {
       <SlidersHorizontal v-else class="pane-icon" :size="17" aria-hidden="true" />
       <strong>节点参数</strong>
       <button
+        class="favorite-open"
+        title="常用参数"
+        aria-label="常用参数"
+        :aria-pressed="showFavorites"
+        @click="showFavorites = !showFavorites"
+      >
+        <Star :size="16" :fill="showFavorites ? 'currentColor' : 'none'" />
+      </button>
+      <button
         class="expand-parameters"
         title="展开训练面板，集中编辑参数"
         aria-label="展开训练面板"
@@ -244,7 +258,8 @@ function duplicateSelection() {
       </button>
       <button title="收起参数" @click="inspector = false"><PanelRightClose :size="17" /></button>
     </div>
-    <BundleInspector v-if="selectedBundle" />
+    <FavoriteFields v-if="showFavorites" prefix="fav-side-" />
+    <BundleInspector v-else-if="selectedBundle" />
     <template v-else-if="current">
       <div class="identity">
         <i :style="{ '--tint': color(current.kind) }">

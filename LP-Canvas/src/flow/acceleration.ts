@@ -14,7 +14,7 @@ export const policies = {
 export type Policy = keyof typeof policies
 export const policyHints: Record<Policy, string> = {
   auto: '预检时按显卡、底模和显存预算选择算子，优先参考匹配的本机测速。',
-  speed: '预算允许时优先重叠搬运、复用激活，结合本机实测吞吐量选择。',
+  speed: '梯度重算设为自动时先尝试免重算，预算不足时复用部分激活。保留手动选择。',
   memory: '减少预取和缓存，按底模尝试卸载激活与前馈分块。保留批次和分辨率。',
   precision: '优先用 BF16 计算，避开额外的激活量化。保留底模存储和适配器精度。',
   compatible: '优先沿用原有算子，适合排查加速兼容性问题。',
@@ -62,7 +62,8 @@ function hasPolicy(n: Block, w?: Workflow, bf16 = false): boolean {
   })
 }
 export const canFollowPolicy = (n: Block, key: string, w?: Workflow) =>
-  (key === 'runtime.compute_mode' || key === 'runtime.kernel_mode') && hasPolicy(n, w)
+  (key === 'runtime.compute_mode' || key === 'runtime.kernel_mode' || key === 'runtime.adaptive_cache') &&
+  hasPolicy(n, w)
 export const followsPolicy = (n: Block, key: string, w?: Workflow) =>
   canFollowPolicy(n, key, w) && !Object.hasOwn(n.params, key)
 

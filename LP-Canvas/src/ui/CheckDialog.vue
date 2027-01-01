@@ -1,5 +1,4 @@
 <script setup lang="ts">
-defineProps<{ parameterMode?: boolean }>()
 import { computed, ref, useId, watch } from 'vue'
 import { effectiveParameters, filterParameters } from '../flow/effectiveParameters'
 import { lost, paused } from '../run/state'
@@ -20,7 +19,7 @@ import {
 import CheckProgress from './CheckProgress.vue'
 import Modal from './Modal.vue'
 import { check as info, checkIntent, dismiss, checkedFlow, engineReview } from '../flow/preflight'
-import { saveText } from '../flow/editor'
+import { returnToEditor, saveText } from '../flow/editor'
 import { bytes } from '../format'
 import { label, display } from '../flow/labels'
 import { specs } from '../client'
@@ -76,6 +75,14 @@ const stateText = {
 }
 const tab = ref('概览'),
   filter = ref('')
+watch(
+  () => info.value?.state,
+  (state) => {
+    if (state !== 'checking') return
+    tab.value = '概览'
+    filter.value = ''
+  },
+)
 function showParameters(defaultsOnly: boolean) {
   tab.value = '生效参数'
   filter.value = defaultsOnly ? '引擎默认' : ''
@@ -235,7 +242,7 @@ function saveNative() {
       </button>
       <div class="grow" />
       <button class="outline" :disabled="busy" @click="dismiss">
-        {{ checkingToRun ? '取消运行' : parameterMode ? '返回训练面板' : '返回画布' }}
+        {{ checkingToRun ? '取消运行' : info.state === 'checking' ? '取消检查' : returnToEditor }}
       </button>
       <p v-if="!canSubmit && info.scope === 'train'" class="warning">服务缺少训练控制能力，请检查版本。</p>
       <button v-if="expired && canSubmit" class="primary" :disabled="busy || !!pending" @click="repeat">

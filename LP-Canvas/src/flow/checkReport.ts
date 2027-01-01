@@ -1,6 +1,43 @@
 import type { LayerReport, ResolutionUse, SourceUse } from './trainingReport.ts'
 import type { Issue, Params, Origin } from './types.ts'
 
+export interface MemorySchedule {
+  checkpoint: 'off' | 'fixed' | 'host' | 'compact' | 'selective' | 'adaptive'
+  auto_checkpoint?: boolean
+  checkpoint_reason?: string
+  checkpoint_span?: number
+  checkpoint_eager?: boolean
+  eager_bytes?: number
+  eager_planned_bytes?: number
+  policy: 'balanced' | 'speed' | 'memory'
+  depth: number
+  automatic: boolean
+  dynamic_offload: boolean
+  manual_blocks: number
+  planned_blocks?: number
+  planned_bytes?: number
+  device?: string
+  available_bytes?: number
+  shortfall_bytes?: number
+  margin_bytes: number
+}
+
+// The optional live projection supersedes the budget-only estimate. Use the
+// matching resident size, block count and reserve in every preflight summary.
+export function placementEstimate(estimate: Check['estimates']) {
+  const plan = estimate?.schedule
+  const reserve = estimate?.reserve_bytes
+  return {
+    need: plan?.eager_planned_bytes ?? plan?.planned_bytes ?? estimate?.estimated_device_bytes,
+    live: plan?.available_bytes != null && plan.planned_bytes != null,
+    blocks: plan?.planned_blocks ?? estimate?.offloaded_blocks,
+    resident:
+      plan?.planned_bytes != null && reserve != null
+        ? Math.max(0, plan.planned_bytes - reserve)
+        : estimate?.resident_model_bytes,
+  }
+}
+
 // Reports are also read by history and previews without an active preflight.
 export interface Plan {
   stages?: {
@@ -108,6 +145,7 @@ export interface Check {
   error?: Issue
   guidance?: { kind: string; title: string; help: string }
   forecast?: import('./forecast').Forecast
+  timeline?: import('./timeline').Timeline
   start_step?: number
   resume_changes?: { key: string; before?: boolean | number; after?: boolean | number }[]
   initial?: { mode: 'state' | 'weights'; origin?: Origin }
@@ -119,6 +157,7 @@ export interface Check {
   estimates?: {
     trainable: number
     layer_map?: LayerReport
+    schedule?: MemorySchedule
     estimated_device_bytes?: number
     budget_device_bytes?: number
     resident_model_bytes?: number

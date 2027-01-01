@@ -3,6 +3,8 @@ import ComparisonStrengths from './ComparisonStrengths.vue'
 import { computed, ref } from 'vue'
 import { Plus, Trash2, Shuffle, SlidersHorizontal, TextCursorInput } from '@lucide/vue'
 import ParamSelect from '../ui/ParamSelect.vue'
+import PromptTools from '../prompts/PromptTools.vue'
+import type { ApplyPrompts } from '../prompts/templates'
 import type { Artifact } from './protocol'
 import type { PromptRow } from '../flow/types'
 import type { LocalDraft, SamplingDraft } from './samplingSession'
@@ -29,6 +31,21 @@ function randomSeed() {
 }
 const sample = computed(() => props.draft.sample)
 const prompts = computed(() => (props.single ? sample.value.prompts.slice(0, 1) : sample.value.prompts))
+const applyPrompts: ApplyPrompts = (set, append) => {
+  const s = sample.value
+  if (set.rows.length) {
+    if (props.single) {
+      s.prompts.splice(0, 1, set.rows[0])
+    } else {
+      const previous = append ? s.prompts.filter((row) => row.prompt.trim()) : []
+      if (previous.length + set.rows.length > 64) return false
+      s.prompts = [...previous, ...set.rows]
+      activePrompt.value = previous.length
+    }
+  }
+  if (!append && set.negative !== undefined) s.negative_prompt = set.negative
+  return true
+}
 function add() {
   sample.value.prompts.push({ ...sample.value.prompts.at(-1)!, prompt: '' })
   activePrompt.value = sample.value.prompts.length - 1
@@ -90,6 +107,13 @@ function add() {
           <TextCursorInput :size="16" />
           提示词与尺寸
         </h3>
+        <PromptTools
+          :rows="prompts"
+          :negative="sample.negative_prompt"
+          :single="single"
+          :max-rows="64"
+          :apply="applyPrompts"
+        />
         <template v-if="!single">
           <button
             class="outline"
@@ -245,6 +269,7 @@ h3 {
 }
 .weight-panel h3,
 .prompt-actions {
+  flex-wrap: wrap;
   min-height: 24px;
   display: flex;
   align-items: center;

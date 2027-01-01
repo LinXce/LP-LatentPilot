@@ -88,9 +88,12 @@ class ExposureTests(unittest.TestCase):
 class LayerTests(unittest.TestCase):
     def details(self, base, method, **options):
         with tempfile.TemporaryDirectory() as d:
+            # Keep the default runs/ outside the inputs, also for long TEMP paths.
+            data = Path(d) / "images"
+            data.mkdir()
             cfg = parse({"schema_version": 1, "components": {"base_model": base, "adapter": method},
                          "training": {"warmup_steps": 5, "learning_rate": 1e-4},
-                         "data": {"directory": d}, method: options}, Path(d))
+                         "data": {"directory": str(data)}, method: options}, Path(d))
         selection = REGISTRY.resolve(cfg)
         layout = selection.layout(cfg, {"transformer": {"config": DIT}})
         count = selection.adapter.parameter_count(cfg[method], layout)

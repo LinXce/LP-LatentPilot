@@ -7,6 +7,8 @@ const opts = await fixture()
 opts.args.push('--output', resolve(opts.home, 'output'))
 await withPage(async (page, server) => {
   const { api } = await http(server)
+  const pausedOnly = process.env.LP_CHECK_PAUSED_ONLY === '1'
+  if (pausedOnly) await api('/queue', { paused: true })
   const current = (await api('/capabilities')).engine_version
   const base = (await api('/resources')).roots.find((r) => r.role === 'imports').ref
   const source = '0.4.0.dev18'
@@ -170,15 +172,18 @@ await withPage(async (page, server) => {
   assert.equal((await read()).revision, stored.revision)
   assert.equal((await api('/runs')).total, 0)
   await button('排队运行').click()
-  await page.locator('[data-status=succeeded],[data-status=failed]').waitFor({ timeout: 120000 })
+  await page
+    .locator(pausedOnly ? '[data-status=queued]' : '[data-status=succeeded],[data-status=failed]')
+    .waitFor({ timeout: 120000 })
   const id = await page.locator('.run-body').getAttribute('data-current')
   const run = await api('/runs/' + id)
-  assert.equal(run.status, 'succeeded', run.error)
+  assert.equal(run.status, pausedOnly ? 'queued' : 'succeeded', run.error)
   const snap = await api('/runs/' + id + '/snapshot')
   assert.equal(snap.flow.engine, current)
   assert.equal(snap.flow.name, '核对后的副本')
   assert.equal(snap.native.trim(), toml.trim())
   console.log(
-    'PASS engine review, filtered defaults, invalid and expired checks, draft undo/redo, save, reopen, named import and unchanged CPU run',
+    'PASS engine review, filtered defaults, invalid and expired checks, draft undo/redo, save, reopen, named import and unchanged ' +
+      (pausedOnly ? 'queued snapshot' : 'CPU run'),
   )
 }, opts)

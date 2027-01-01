@@ -7,6 +7,7 @@ export const operatorNames: Record<string, string> = {
   convrot: 'ConvRot',
   lora_down: 'LoRA 下投影',
   moss_input: 'MOSS 输入融合',
+  moss_int8_split: 'MOSS 高值通道分离',
   moss_gate: 'SiTU 门控编码',
   moss_cache: 'MOSS 激活缓存',
   nvfp4_backward: 'NVFP4 冻结层反向',
@@ -117,6 +118,9 @@ interface Operator {
   used?: number
   calls?: number
   fused_projections?: number
+  fused?: number
+  tiled?: number
+  native_encode?: boolean
   fallbacks?: Record<string, number>
   mismatch_shapes?: { rows: number; columns: number; rank: number }[]
   preference?: string
@@ -153,6 +157,7 @@ export type OperatorEvent = EventRow & {
   reason?: string
   mean_ms?: Record<string, number>
   updates?: number
+  partial?: boolean
   skipped?: number
   overlapped_ema_steps?: number
   truncated?: boolean
@@ -276,6 +281,16 @@ function detail(key: string, op: Operator) {
       .filter(Boolean)
       .join(' · ')
   }
+  if (key === 'moss_int8_split') {
+    return [
+      '分离 ' + (op.used ?? 0) + ' 次',
+      '矩阵融合 ' + (op.fused ?? 0) + ' 次',
+      op.tiled && '分步计算 ' + op.tiled + ' 次',
+      op.native_encode === false && '分步编码',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
   if (key === 'lora_down' || key === 'moss_input' || key === 'moss_gate') {
     return [
       (key === 'lora_down' ? '投影 ' : key === 'moss_gate' ? '融合 ' : '输入 ') +
@@ -352,7 +367,7 @@ export function operatorReport(e: OperatorEvent): Report | undefined {
       : !stats.length
         ? '预热后无完整更新'
         : (e.clock === 'cuda' ? 'CUDA' : 'CPU') + ' · ' + e.updates + ' 次更新均值'
-    return { title: '训练阶段计时 · ' + frame, lines }
+    return { title: (e.partial ? '训练阶段计时预览 · ' : '训练阶段计时汇总 · ') + frame, lines }
   }
   if (e.event === 'kernel_fallback' && e.operator && e.reason)
     return {

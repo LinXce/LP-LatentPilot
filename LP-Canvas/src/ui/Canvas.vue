@@ -30,6 +30,8 @@ import { newBlock, valueInputIssue } from '../flow/graph'
 import { specs } from '../client'
 import BlockCard from './BlockCard.vue'
 import CardEditor from './CardEditor.vue'
+import DatasetCover from '../library/DatasetCover.vue'
+import { useDatasetHover } from '../library/datasetHover'
 const props = defineProps<{ resume?: boolean }>()
 const editing = ref<{ id: string; field?: string }>()
 const editedNode = computed(() => editing.value && branchIndex(doc.value).byId.get(editing.value.id))
@@ -133,6 +135,24 @@ const clusters = computed(() => {
 })
 const grouped = computed(() => doc.value.nodes.some((n) => n.group && selectedIds.value.has(n.id)))
 const nodeMenu = ref<{ x: number; y: number }>()
+const {
+  preview: cover,
+  enter: hoverDataset,
+  leave: leaveDataset,
+  hide: hideCover,
+} = useDatasetHover(
+  () =>
+    !!(
+      moving.value.size ||
+      pin.value ||
+      box.value ||
+      popup.value ||
+      nodeMenu.value ||
+      editing.value ||
+      zooming.value
+    ),
+)
+watch(size, hideCover)
 function contextMenu(e: MouseEvent) {
   const el = e.target as Element
   if (readonly.value || el.closest('input,textarea,select,.port-menu,.hud')) return
@@ -206,6 +226,11 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
     :class="{ linking: !!pin, 'animate-cards': animateCards }"
     aria-label="工作流画布"
     :style="background"
+    @pointerover="hoverDataset"
+    @pointerout="leaveDataset"
+    @pointerdown.capture="hideCover"
+    @pointercancel.capture="hideCover"
+    @wheel.capture.passive="hideCover"
     @wheel="wheel"
     @pointerdown="start"
     @pointermove="move"
@@ -300,6 +325,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
       :style="{ left: box.x + 'px', top: box.y + 'px', width: box.w + 'px', height: box.h + 'px' }"
     ></div>
     <BlankGraph v-if="!items.length" @add="menu()" />
+    <DatasetCover v-if="cover" v-bind="cover" />
     <div class="hud tools">
       <button aria-label="平移" title="平移" :class="{ picked: tool === 'pan' }" @click="tool = 'pan'">
         <Hand />

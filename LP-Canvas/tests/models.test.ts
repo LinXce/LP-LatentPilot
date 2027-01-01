@@ -72,9 +72,7 @@ test('dormant model paths and sibling fields follow a split, edit, merge and mod
 
 test('model changes do not import a zero automatic shift into a strictly positive schedule', () => {
   const k = family('Krea')
-  const sample = newBlock('sample', 0, 0, { 'sample.shift': 0 }, 'sample')
-  k.nodes.push(sample)
-  k.edges.push(link('sample', 'train', 'sample'))
+  node(k, 'sample')!.params['sample.shift'] = 0
   node(k, 'runtime')!.params['runtime.activation_cache_mib'] = 0
   const a = swap(k, 'anima')
   assert.equal(node(a, 'sample')!.params['sample.shift'], undefined)
@@ -82,6 +80,8 @@ test('model changes do not import a zero automatic shift into a strictly positiv
   const back = swap(a, 'krea2')
   assert.equal(node(back, 'runtime')!.params['runtime.activation_cache_mib'], 0)
   assert.equal(node(back, 'sample')!.params['sample.shift'], 0)
+  assert.equal(node(back, 'sample')!.params['sample.enabled'], false)
+  assert.deepEqual(node(back, 'prompts')!.params, node(k, 'prompts')!.params)
 })
 
 test('family templates use real projection widths, defaults and layer counts', () => {

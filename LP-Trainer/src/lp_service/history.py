@@ -49,15 +49,21 @@ def verify_origin(roots, node):
     origin = node["origin"]
     require(isinstance(origin, dict) and isinstance(origin.get("run_id"), str),
             "来源标记无效", node=key)
+    def rebuild(records):
+        return make_start(records, roots, origin["run_id"], kind, origin.get("asset"),
+                          extra=params.get("training.extra_steps") if kind == "state" else None)
+
+    store = Store(roots.home, initialize=False)
     try:
-        pinned = make_start(
-            Store(roots.home, initialize=False),
-            roots,
-            origin["run_id"],
-            kind,
-            origin.get("asset"),
-            extra=params.get("training.extra_steps") if kind == "state" else None,
-        )
+        try:
+            pinned = rebuild(store)
+        except Problem as exc:
+            if exc.status != 404:
+                raise
+            # Only an existing, pinned node may consult a removed source. The
+            # task, its snapshot and derived actions stay out of public history.
+            from .retained_source import RetainedSource
+            pinned = rebuild(RetainedSource(store, origin["run_id"]))
     except ValueError as exc:
         raise Problem(str(exc), node=key, field=field) from exc
     # Older graphs may carry an explicit zero for an unextended checkpoint.
@@ -198,6 +204,10 @@ def derive(store, roots, key, kind="copy", asset=None, *, additional=None):
 
 
 def register(app, store, roots):
+    from .history_delete import register as register_delete
+
+    register_delete(app, store)
+
     @app.get("/api/v1/runs/{key}/recovery")
     def recovery(key: str):
         from .recovery import advise

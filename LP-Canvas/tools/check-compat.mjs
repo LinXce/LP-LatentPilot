@@ -9,6 +9,33 @@ const opts = await fixture()
 await withPage(async (page, server) => {
   const { api } = await http(server)
   const button = (name) => page.getByRole('button', { name, exact: true })
+  // Old engines interpret a non-empty prompt list as automatic end sampling.
+  // Do not send them a disabled branch with an unrecognised switch.
+  const catalogPath = '**/api/v1/catalog?*'
+  await page.route(catalogPath, async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    delete json.fields['sample.enabled']
+    await route.fulfill({ response, json })
+  })
+  await page.reload()
+  await page.locator('.connection i.lit').waitFor()
+  const checks = []
+  const observe = (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/checks')) checks.push(request.url())
+  }
+  page.on('request', observe)
+  await page.locator('.topbar .primary').click()
+  await page
+    .locator('dialog.check')
+    .getByText(/当前引擎不支持采样开关/)
+    .first()
+    .waitFor()
+  assert.deepEqual(checks, [])
+  page.off('request', observe)
+  await page.unroute(catalogPath)
+  await page.reload()
+  await page.locator('.connection i.lit').waitFor()
   await loadNative(page, opts.native.replace('name = "same"', 'name = "private-name-qa"'))
   await page.locator('.connection').click()
   await button('环境检查').click()

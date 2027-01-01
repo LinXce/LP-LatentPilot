@@ -68,7 +68,7 @@ namespace summary {
 namespace windowClose {
     bool pending();
     bool stopping();
-    void begin(HWND window, const Launch& launch, bool updating = false);
+    void begin(HWND window, const Launch& launch, bool updating = false, bool askEditor = false);
     void checked(HWND window, bool editorReady);
     void timeout(HWND window, bool editorReady);
     void handleReply(HWND window, std::wstring_view message);

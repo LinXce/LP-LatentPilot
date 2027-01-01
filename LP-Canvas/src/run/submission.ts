@@ -1,6 +1,7 @@
 import { computed, ref, shallowRef } from 'vue'
-import { api, ApiError, notify, snapshot } from '../client'
-import { checkedFlow, check, dismiss } from '../flow/preflight'
+import { api, notify, snapshot } from '../client'
+import { definitiveRejection } from '../http'
+import { checkedFlow, check, checkExpired, dismiss, showCheck } from '../flow/preflight'
 import { engineFlow } from '../flow/outputLinks'
 import { id, readWorkflow } from '../flow/graph'
 import type { Workflow } from '../flow/types'
@@ -73,12 +74,22 @@ function remember(req: RunRequest | null) {
 // A lost or incomplete response must keep the exact body for an idempotent retry.
 async function requestRun(body: RunRequest, retry: boolean) {
   try {
-    const row = await api<Run>('/runs', body, true, AbortSignal.timeout(20000))
-    if (typeof row?.id !== 'string' || !row.id.trim()) throw Error('缺少任务编号')
+    const receipt = snapshot.value.capabilities.features.includes('submission_receipt')
+    const row = await api<Run & { request_id?: string }>('/runs', body, true, AbortSignal.timeout(20000))
+    if (
+      typeof row?.id !== 'string' ||
+      !/^[a-f0-9]{32}$/.test(row.id) ||
+      row.workflow !== body.flow.id ||
+      row.target !== body.target ||
+      ((receipt || row.request_id !== undefined) && row.request_id !== body.request_id)
+    )
+      throw Error('任务回执与当前提交不匹配')
     return row
   } catch (e) {
-    if (e instanceof ApiError && e.status < 500) remember(null)
-    issue.value = e instanceof ApiError ? e.message : '提交结果未知。可用原编号重试，避免重复训练。'
+    if (definitiveRejection(e)) {
+      remember(null)
+      issue.value = e.message
+    } else issue.value = '提交结果未知。可用原编号重试，避免重复训练。'
     if (retry) notify(issue.value)
   }
 }
@@ -89,6 +100,19 @@ export async function enqueue(approved = false, retry = false) {
     return
   }
   const flow = checkedFlow.value
+  if (
+    !retry &&
+    (pending.value ||
+      !showCheck.value ||
+      !flow ||
+      !check.value?.id ||
+      check.value.scope !== 'train' ||
+      check.value.target !== flow.target ||
+      check.value.state !== (approved ? 'download' : 'ready') ||
+      check.value.error ||
+      checkExpired())
+  )
+    return
   const body = retry
     ? pending.value
     : check.value && flow

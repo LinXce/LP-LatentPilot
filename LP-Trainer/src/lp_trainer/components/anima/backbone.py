@@ -182,6 +182,7 @@ class AnimaDiT(nn.Module):
         self.final_layer.adaln_modulation = _modulation(spec, 2)
         self.final_layer.linear = nn.Linear(spec.width, spec.channels, bias=False)
         self.activation_offload = self.preserve_rng = self.retain_attention = False
+        self.retained_attention_blocks = 0
         self.gradient_checkpointing = True
         self.pin_checkpoints = True
         self.uncheckpointed_prefix = 0
@@ -238,7 +239,8 @@ class AnimaDiT(nn.Module):
                 continue
             if use_checkpoint and i >= self.uncheckpointed_prefix:
                 offload = self.activation_offload and x.is_cuda
-                options = {"context_fn": _retain_both} if self.retain_attention else {}
+                retained = self.retain_attention or i < self.uncheckpointed_prefix + self.retained_attention_blocks
+                options = {"context_fn": _retain_both} if retained else {}
                 # The three frozen shifts, scales and gates depend only on sigma.
                 # Holding them outside checkpoint avoids six repeated projections.
                 prepared = block.modulations(embedded, modulation) if self.precompute_modulation else None

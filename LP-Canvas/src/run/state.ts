@@ -21,6 +21,8 @@ export function syncQueue(active: number, running: boolean, sample?: Sample) {
   compactRun.value = active ? sample : undefined
 }
 export const runs = shallowRef<Run[]>([])
+export const historyRevision = ref<number>()
+export const queueHead = ref('')
 export const target = shallowRef<Run>()
 export const points = shallowRef<Progress[]>([])
 export const traces = shallowRef(emptyTraces())

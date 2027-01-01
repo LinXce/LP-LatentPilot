@@ -347,7 +347,8 @@
     padding: 4px;
   }
   .jump-section {
-    display: block;
+    display: inline-flex;
+    align-items: center;
   }
   .parameter-grid .field.boolean {
     margin-top: 4px;
@@ -373,8 +374,12 @@
     padding-inline: 7px;
   }
 }
+.workspace:has(> .training-panel, > .simple-config) {
+  overflow: clip;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .training-panel {
+  .training-panel,
+  .simple-config {
     animation: reveal-form 0.17s var(--ease);
   }
 }

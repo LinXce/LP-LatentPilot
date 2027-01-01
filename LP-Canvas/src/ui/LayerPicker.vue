@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { estimateLoRA, parseLayers, ranges } from '../flow/layers'
 import { notify } from '../notifications'
 import type { Params, ProjectionSchema } from '../flow/types'
@@ -13,10 +13,24 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ change: [ids: number[]] }>()
 const layerIds = computed(() => Array.from({ length: props.layout.depth }, (_, i) => i))
-const active = computed(() =>
+const selected = computed(() =>
   props.ids.length ? props.ids.filter((i) => layerIds.value.includes(i)) : layerIds.value,
 )
-const invalid = computed(() => props.ids.length && active.value.length !== props.ids.length)
+const gesture = ref<{ pointer: number; from: number; to: number; add: boolean }>()
+let anchor: number | undefined
+watch([() => props.field, () => props.layout.depth, () => props.disabled], () => {
+  anchor = undefined
+  gesture.value = undefined
+})
+const active = computed(() => {
+  const drag = gesture.value
+  if (!drag) return selected.value
+  const { from, to, add } = drag
+  return layerIds.value.filter((id) =>
+    id >= Math.min(from, to) && id <= Math.max(from, to) ? add : selected.value.includes(id),
+  )
+})
+const invalid = computed(() => props.ids.length && selected.value.length !== props.ids.length)
 const method = computed(() => props.field.split('.')[0])
 const names = computed(() => {
   const presets = props.layout.targets
@@ -26,7 +40,51 @@ const names = computed(() => {
   const ids = props.params[methodKey + '.projections']
   return preset === 'custom' && Array.isArray(ids) ? ids.map(String) : []
 })
-function choose(ids: number[]) {
+const count = computed(() => {
+  const p = props.params
+  if (method.value !== 'lora' || !Object.hasOwn(p, 'lora.rank') || p['lora.groups']?.toString()) return
+  const ranks = p['lora.block_ranks'] as number[] | undefined
+  const units = active.value.reduce((n, i) => n + (ranks?.[i] || Number(p['lora.rank'])), 0)
+  const magnitude = p['lora.dora']
+    ? names.value.reduce((n, k) => n + (props.layout.sizes[k]?.[1] ?? 0), 0)
+    : 0
+  return estimateLoRA(1, names.value, units, props.layout) + magnitude * active.value.length
+})
+function begin(i: number, shift: boolean, pointer: number) {
+  const from = shift && anchor != null ? anchor : i
+  const add =
+    shift && anchor != null && from !== i ? selected.value.includes(from) : !selected.value.includes(i)
+  gesture.value = { pointer, from, to: i, add }
+}
+function start(e: PointerEvent, i: number) {
+  if (props.disabled || !e.isPrimary || e.button || e.pointerType === 'touch') return
+  const button = e.currentTarget as HTMLButtonElement
+  button.setPointerCapture(e.pointerId)
+  begin(i, e.shiftKey, e.pointerId)
+}
+function move(e: PointerEvent) {
+  if (gesture.value?.pointer !== e.pointerId) return
+  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-layer]')
+  if (target && (e.currentTarget as HTMLElement).contains(target))
+    gesture.value.to = Number(target.dataset.layer)
+}
+function finish(e?: PointerEvent) {
+  if (!gesture.value || (e && gesture.value.pointer !== e.pointerId)) return
+  const ids = active.value
+  anchor = gesture.value.to
+  gesture.value = undefined
+  choose(ids, true)
+}
+function click(e: MouseEvent, id: number) {
+  // Mouse and pen already committed on pointerup. Keep keyboard clicks and
+  // touch taps accessible without capturing touch scroll gestures.
+  if (e.detail && (e as PointerEvent).pointerType !== 'touch') return
+  begin(id, e.shiftKey, -1)
+  finish()
+}
+function choose(ids: number[], keepAnchor = false) {
+  if (props.disabled) return
+  if (!keepAnchor) anchor = undefined
   if (!ids.length) {
     notify('请保留至少一层。空列表在引擎中代表全部层。')
     return
@@ -36,7 +94,12 @@ function choose(ids: number[]) {
     [...ids].sort((a, b) => a - b),
   )
 }
+function selectAll() {
+  anchor = undefined
+  emit('change', [])
+}
 function apply(e: Event) {
+  anchor = undefined
   const input = e.target as HTMLInputElement
   try {
     const ids = parseLayers(input.value, props.layout.depth)
@@ -58,7 +121,7 @@ function apply(e: Event) {
       @change="apply"
     />
     <div class="layer-actions">
-      <button :disabled="disabled" @click="emit('change', [])">全选</button>
+      <button :disabled="disabled" @click="selectAll">全选</button>
       <button
         :disabled="disabled || active.length === layout.depth"
         @click="choose(layerIds.filter((i) => !active.includes(i)))"
@@ -71,31 +134,36 @@ function apply(e: Event) {
       <span>{{ active.length }} / {{ layout.depth }} 层</span>
     </div>
     <p v-if="invalid" class="warning">当前底模只支持 0–{{ layout.depth - 1 }} 层，请重新选择。</p>
-    <div class="layer-grid" role="group" aria-label="训练层">
+    <div
+      class="layer-grid"
+      role="group"
+      aria-label="训练层"
+      @pointermove="move"
+      @pointerup="finish"
+      @pointercancel="gesture = undefined"
+      @lostpointercapture="gesture = undefined"
+    >
       <button
         v-for="i in layerIds"
         :key="i"
+        :data-layer="i"
         :aria-label="'第 ' + i + ' 层'"
         :aria-pressed="active.includes(i)"
         :disabled="disabled"
-        @click="choose(active.includes(i) ? active.filter((x) => x !== i) : [...active, i])"
+        @pointerdown="start($event, i)"
+        @click="click($event, i)"
       >
         {{ i }}
       </button>
     </div>
+    <span class="layer-tip" v-if="!disabled">拖动或按住 Shift 连选，单击可增减一层。</span>
     <div
       v-if="!invalid && names.every((n) => layout.targets.all.includes(n))"
       class="layer-result"
       aria-live="polite"
     >
       {{ active.length * names.length }} 个投影
-      <template
-        v-if="method === 'lora' && Object.hasOwn(params, 'lora.rank') && !params['lora.groups']?.toString()"
-      >
-        · 约
-        {{ estimateLoRA(active.length, names, Number(params['lora.rank']), layout).toLocaleString() }}
-        个参数
-      </template>
+      <template v-if="count != null">· 这些投影约 {{ count.toLocaleString() }} 个参数</template>
     </div>
   </div>
 </template>
@@ -107,9 +175,14 @@ function apply(e: Event) {
   font-variant-numeric: tabular-nums;
 }
 .layer-grid {
+  user-select: none;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
+}
+.layer-tip {
+  color: var(--muted);
+  font-size: 12px;
 }
 .layer-choice button {
   border: 1px solid var(--border);

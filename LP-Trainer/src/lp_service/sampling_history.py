@@ -44,7 +44,7 @@ def available(row):
     try:
         directory = row.get("directory")
         return bool(isinstance(directory, str) and Path(directory).is_absolute()
-                    and plain_path(Path(directory) / "resolved.json").is_file())
+                    and row.get("id") and matches_run(Path(directory), row["id"]))
     except (ValueError, OSError):
         return False
 
@@ -63,8 +63,8 @@ def outputs(store, row, key):
     files = {item["id"]: item for item in (row.get("result") or {}).get("exports", [])
              if item.get("id") and item.get("sha256") and not item.get("inspect_only")}
     try:
-        folder = assets.root(store, row)
-        usable = matches_run(folder, key)
+        folder = assets.root(store, row, confirm=True)
+        usable = row["id"] == key
     except (OSError, KeyError, ValueError, AttributeError, TypeError):
         usable = False
     ready = {k: v for k, v in files.items() if _present(folder, v)} if usable else {}

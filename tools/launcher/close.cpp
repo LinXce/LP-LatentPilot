@@ -7,8 +7,8 @@
 
 namespace windowClose {
 namespace {
-enum class Phase { Idle, Reading, Sent, Visible, Native, Saving, Unsaved, Stopping, Warning };
-enum Action { Shown = 1, Cancel, Hide, Shutdown, Detach, Saved, Unsaved, Blocked };
+enum class Phase { Idle, Checking, Waiting, Reading, Sent, Visible, Native, Saving, Unsaved, Stopping, Warning };
+enum Action { Shown = 1, Cancel, Hide, Shutdown, Detach, Saved, Unsaved, Blocked, Check, WaitForEditor };
 constexpr int HideButton = 1401, AcceptButton = 1402;
 Phase phase = Phase::Idle;
 unsigned serial = 0;
@@ -17,6 +17,7 @@ Launch target;
 bool updating = false;
 
 void reset(HWND window) {
+    editor::post((L"dismiss-close:" + std::to_wstring(serial)).c_str());
     if (updating) updates::cancel();
     updating = false;
     KillTimer(window, CloseTimeout);
@@ -161,20 +162,34 @@ void dismiss(HWND window) {
     KillTimer(window, CloseTimeout);
     editor::post((L"dismiss-close:" + std::to_wstring(serial)).c_str());
 }
+
+void readQueue(HWND window) {
+    // Re-read after every deferred edit. An in-flight submission may have
+    // admitted a new job. Never carry consent over to a different queue.
+    queue = {};
+    phase = Phase::Reading;
+    SetTimer(window, CloseTimeout, 6500, nullptr);
+    if (!summary::request(window, target, true))
+        warn(window, L"暂时无法核对任务，请稍后再试。");
+}
 }
 
 bool pending() { return phase != Phase::Idle; }
 bool stopping() { return phase == Phase::Stopping; }
 
-void begin(HWND window, const Launch& launch, bool forUpdate) {
+void begin(HWND window, const Launch& launch, bool forUpdate, bool askEditor) {
     if (pending()) return;
     updating = forUpdate;
-    ++serial;
+    if (++serial == 0) ++serial;
     target = launch;
-    queue = {};
-    phase = Phase::Reading;
-    SetTimer(window, CloseTimeout, 6500, nullptr);
-    summary::request(window, launch, true);
+    if (askEditor && !updating && editor::post((L"check-exit:" + std::to_wstring(serial)).c_str())) {
+        phase = Phase::Checking;
+        // Older canvases do not understand this early handshake. They
+        // still receive the normal save-exit request before shutdown.
+        SetTimer(window, CloseTimeout, 900, nullptr);
+        return;
+    }
+    readQueue(window);
 }
 
 void checked(HWND window, bool editorReady) {
@@ -205,14 +220,16 @@ void handleReply(HWND window, std::wstring_view message) {
     auto choice = verb == L"close-shown" ? Shown : verb == L"close-cancel" ? Cancel :
                   verb == L"close-tray" ? Hide : verb == L"close-shutdown" ? Shutdown :
                   verb == L"close-detach" ? Detach : verb == L"close-ready" ? Saved :
-                  verb == L"close-unsaved" ? Unsaved : verb == L"close-blocked" ? Blocked : 0;
-    if (choice) PostMessageW(window, CloseChoice, wcstoul(key.data(), nullptr, 10), choice);
+                  verb == L"close-unsaved" ? Unsaved : verb == L"close-blocked" ? Blocked :
+                  verb == L"close-check" ? Check : verb == L"close-wait" ? WaitForEditor : 0;
+    const auto id = _wcstoui64(key.data(), nullptr, 10);
+    if (choice && id && id <= UINT_MAX && key.front() != L'0')
+        PostMessageW(window, CloseChoice, static_cast<WPARAM>(id), choice);
 }
 
 void cancelPrompt(HWND window) {
-    if (phase == Phase::Reading) reset(window);
-    else if (phase == Phase::Sent || phase == Phase::Visible) {
-        dismiss(window);
+    if (phase == Phase::Checking || phase == Phase::Waiting || phase == Phase::Reading ||
+        phase == Phase::Sent || phase == Phase::Visible) {
         reset(window);
     }
 }
@@ -243,7 +260,16 @@ void saved(HWND window, bool success) {
 
 void answer(HWND window, WPARAM id, LPARAM choice, bool editorReady) {
     if (id != serial) return;
-    if (phase == Phase::Saving) {
+    if (choice == WaitForEditor && !updating &&
+        (phase == Phase::Checking || phase == Phase::Reading || phase == Phase::Saving)) {
+        summary::discard(true);
+        phase = Phase::Waiting;
+        SetTimer(window, CloseTimeout, 90000, nullptr);
+    } else if (choice == Check && (phase == Phase::Checking || phase == Phase::Waiting)) {
+        readQueue(window);
+    } else if (choice == Cancel && (phase == Phase::Waiting || phase == Phase::Checking)) {
+        reset(window);
+    } else if (phase == Phase::Saving) {
         if (choice == Blocked) {
             reset(window);
             if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
@@ -260,7 +286,11 @@ void answer(HWND window, WPARAM id, LPARAM choice, bool editorReady) {
 }
 
 void timeout(HWND window, bool editorReady) {
-    if (phase == Phase::Reading) {
+    if (phase == Phase::Checking) {
+        readQueue(window);
+    } else if (phase == Phase::Waiting) {
+        warn(window, L"当前操作未能及时完成，已取消退出。请核对保存或提交结果。");
+    } else if (phase == Phase::Reading) {
         summary::discard(true);
         prompt(window, editorReady);
     } else if (phase == Phase::Sent) {

@@ -25,8 +25,25 @@ class Residency:
         self.candidates = candidates
         self.count = self.stable = self.peak = self.moves = 0
 
+    def rebalance(self, reading, budget, device, *, forecast):
+        """Cover a predicted deficit in a single update boundary, restore one at a time."""
+        changes = []
+        remaining = reading.shortfall(budget)
+        while True:
+            change = self.adjust(reading, budget, device)
+            if not change:
+                break
+            changes.append(change)
+            _, size, released = change
+            remaining -= size
+            # Live pressure may come from inactive allocator blocks. Re-read
+            # the driver after one release instead of moving the entire model.
+            if not forecast or not released or remaining <= 0 or size <= 0:
+                break
+        return changes
+
     def adjust(self, reading, budget, device):
-        """Release one block at a time. Restore only after three generous readings."""
+        """Commit one independent block. Restore only after three generous readings."""
         from ..models.paging import available_host_bytes
 
         pressure = reading.pressured(budget)

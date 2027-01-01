@@ -1,6 +1,8 @@
-import { computed, shallowRef, ref, watch } from 'vue'
+import { computed, shallowRef, ref, watch, onScopeDispose } from 'vue'
 import { api } from '../http'
-import { target, logs } from './state'
+import { online, snapshot } from '../client'
+import { errorMessage } from '../format'
+import { target, logs, tab, panel, editorVisible } from './state'
 import { finished, type Report, type Artifact } from './protocol'
 export const data = shallowRef<Report>()
 export const error = ref(''),
@@ -9,47 +11,82 @@ export const images = computed(() => data.value?.samples ?? [])
 export function fileUrl(run: string, item: Artifact) {
   return '/api/v1/runs/' + encodeURIComponent(run) + '/artifacts/' + encodeURIComponent(item.id)
 }
-export const lookup = (key: string, signal?: AbortSignal) =>
-  api<Report>('/runs/' + encodeURIComponent(key) + '/artifacts', undefined, true, signal)
-let attempt = 0
+export const lookup = (key: string, signal?: AbortSignal, checkFiles = true) =>
+  api<Report>(
+    '/runs/' +
+      encodeURIComponent(key) +
+      '/artifacts' +
+      (checkFiles && snapshot.value.capabilities.features.includes('artifact_file_check')
+        ? '?check_files=true'
+        : ''),
+    undefined,
+    true,
+    signal,
+  )
+let reading: AbortController | undefined
+function cancelRead() {
+  reading?.abort()
+  reading = undefined
+  loading.value = false
+}
 export async function loadAssets() {
-  const run = target.value,
-    id = ++attempt
-  if (!run) {
-    loading.value = false
-    return
-  }
+  const run = target.value
+  cancelRead()
+  if (!run) return
+  const request = (reading = new AbortController())
+  const done = finished(run.status)
+  // Never leave stale file actions visible after an unsuccessful check.
+  if (done) data.value = undefined
   error.value = ''
   loading.value = true
   try {
-    const value = await lookup(run.id)
-    if (id === attempt && target.value?.id === run.id) data.value = value
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15000)])
+    const value = await lookup(run.id, signal, done && !!run.directory)
+    if (reading === request && target.value?.id === run.id) data.value = value
   } catch (e) {
-    if (id === attempt) error.value = String(e)
+    if (reading === request) error.value = '无法读取产物，请刷新重试。' + errorMessage(e)
   } finally {
-    if (id === attempt) loading.value = false
+    if (reading === request) {
+      loading.value = false
+      reading = undefined
+    }
   }
 }
 export function followAssets() {
+  onScopeDispose(cancelRead)
+  const fileView = computed(
+    () => online.value && panel.value && editorVisible.value && ['产物', '样图'].includes(tab.value),
+  )
   return watch(
     [
       () => target.value?.id,
       () => target.value?.status,
       () => logs.value.findLast((e) => e.event === 'sample')?.seq,
       () => target.value?.result,
+      () => target.value?.directory,
+      fileView,
     ],
-    ([key, status, seq, result], [old, , prev]) => {
+    (
+      [key, status, seq, result, directory, visible],
+      [old, oldStatus, prev, prior, oldDirectory, wasVisible],
+    ) => {
       if (old !== key) {
+        cancelRead()
         data.value = undefined
         error.value = ''
-        attempt++
-        loading.value = false
       }
       if (!key || !status) return
       if (finished(status)) {
+        const changed =
+          key !== old || status !== oldStatus || result !== prior || directory !== oldDirectory
+        if (visible && directory && (changed || !wasVisible)) {
+          void loadAssets()
+          return
+        }
+        // Keep the last checked subset when going back to metrics or the canvas.
+        if (!changed) return
+        cancelRead()
         if (result) {
-          attempt++
-          loading.value = false
           error.value = ''
           data.value = result
         } else if (status !== 'canceled') void loadAssets()

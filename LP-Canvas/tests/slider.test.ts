@@ -59,7 +59,9 @@ test('slider templates need explicit service support, use a single data source a
     assert.equal(selection(w)[1], 'lora')
     assert.equal(upstream(w).size, w.nodes.length)
     assert.equal(w.nodes.filter((n) => n.kind === 'slider').length, 1)
-    assert.ok(!w.nodes.some((n) => ['subset', 'sample', 'prompts'].includes(n.kind)))
+    assert.ok(!w.nodes.some((n) => n.kind === 'subset'))
+    assert.equal(node(w, 'sample')!.params['sample.enabled'], false)
+    assert.ok(node(w, 'prompts')!.params['sample.negative_prompt'])
     assert.equal(node(w, 'adapter')!.params['lora.rank'], 8)
     assert.equal(node(w, 'adapter')!.params['lora.alpha'], 8)
     assert.ok(

@@ -1,5 +1,10 @@
 <script setup lang="ts">
 import ParamSelect from './ParamSelect.vue'
+import PromptShortcut from '../prompts/PromptShortcut.vue'
+import AdaptiveMode from './AdaptiveMode.vue'
+import { checkpointKey, hasCheckpointMode } from '../flow/checkpointMode'
+import { showRanks } from './rankEditor'
+import { rankKey } from '../flow/rankBudget'
 import { canFollowPolicy, followsPolicy } from '../flow/acceleration'
 import { computed, useId } from 'vue'
 import { ChevronRight, Folder, Cable } from '@lucide/vue'
@@ -68,7 +73,8 @@ function focus() {
 }
 function open() {
   focus()
-  emit('open')
+  if (props.name === rankKey) showRanks(props.node, readonly.value)
+  else emit('open')
 }
 function toggle() {
   focus()
@@ -78,7 +84,7 @@ function toggle() {
 <template>
   <div
     class="card-setting nodrag"
-    :class="{ provided: source }"
+    :class="{ provided: source, 'prompt-line': name === 'sample.prompts' }"
     :data-param="name"
     :title="tooltip"
     @dblclick.stop
@@ -94,7 +100,8 @@ function toggle() {
     <button
       v-else-if="field.path || field.type === 'list'"
       class="prop"
-      :disabled="readonly"
+      :disabled="readonly && name !== rankKey"
+      :aria-haspopup="name === rankKey ? 'dialog' : undefined"
       :aria-label="accessibleName"
       @click="open"
     >
@@ -113,6 +120,23 @@ function toggle() {
         compact
         @focus="focus"
         @change="commitField(node, name, $event)"
+      />
+    </div>
+    <div
+      v-else-if="
+        (name === 'runtime.adaptive_cache' && canFollowPolicy(node, name, doc)) ||
+        (name === checkpointKey && hasCheckpointMode(node, name, catalogFor(node).fields))
+      "
+      class="prop inline-setting"
+    >
+      <label :for="id">{{ shortCaption }}</label>
+      <AdaptiveMode
+        :node="node"
+        :field="name"
+        :id="id"
+        :disabled="readonly"
+        :aria-label="accessibleName"
+        @focus="focus"
       />
     </div>
     <button
@@ -195,12 +219,26 @@ function toggle() {
         {{ intervalSuffix(name, value) }}
       </label>
     </div>
+    <PromptShortcut
+      v-if="name === 'sample.prompts' && node.kind === 'prompts'"
+      :node="node"
+      :value="value"
+      :disabled="readonly"
+      @select="focus"
+    />
   </div>
 </template>
 <style scoped>
 .card-setting {
   min-width: 0;
   cursor: default;
+}
+.prompt-line {
+  display: flex;
+  gap: 4px;
+}
+.prompt-line .prop {
+  flex: 1;
 }
 .card-setting .prop {
   display: flex;

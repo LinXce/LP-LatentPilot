@@ -18,7 +18,7 @@ const groupName = (g: LayerRange) =>
     : g.block_ratio != null
       ? '分组 ' + g.group_index + ' · 层倍率 × ' + g.block_ratio
       : props.plan.ranges.length > 1
-        ? '分组 ' + g.index
+        ? '分组 ' + (g.group_index ?? g.index)
         : '训练层'
 function active(layer: number, name: string) {
   const stage = props.plan.stage
@@ -114,9 +114,7 @@ function move(event: KeyboardEvent, cell: Cell) {
       <p class="caption" aria-live="polite">
         <template v-if="selected">{{ describe(selected) }}</template>
         <template v-else-if="highlighted === 0">共享调制层独立于各层投影，参与全部时间步的调制。</template>
-        <template v-else-if="highlighted != null">
-          已突出分组 {{ highlighted }}，再点一次显示全部。
-        </template>
+        <template v-else-if="highlighted != null">已突出所选训练范围，再点一次显示全部。</template>
         <template v-else>
           彩色方格参与训练。点格子查看参数，方向键移动。
           <template v-if="plan.ranges.length > 1">点分组可单独突出对应范围。</template>

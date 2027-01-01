@@ -210,6 +210,40 @@ class CompatibilityTests(TempCase):
         self.assertEqual(versions["pairs"], len(caps["components"]["compatibility"]))
         self.assertGreater(versions["pairs"], 0)
 
+    def test_current_version_is_visible_in_project_and_component_docs(self):
+        versions = suite_checks.check(self.files)
+        home = self.files["README.md"].decode("utf-8-sig")
+        self.assertIn(f"**v{versions['trainer']}**", home)
+        for project, key in (("LP-Canvas", "canvas"), ("LP-Trainer", "trainer")):
+            version = versions[key]
+            with self.subTest(project=project):
+                readme = self.files[f"{project}/README.md"].decode("utf-8-sig")
+                changes = self.files[f"{project}/CHANGELOG.md"].decode("utf-8-sig")
+                self.assertIn(f"{project} {version}", readme)
+                self.assertIn(f"[{project}]({project}/README.md) | {version} |", home)
+                heading = next(line for line in changes.splitlines() if line.startswith("## "))
+                self.assertEqual(heading.split()[1], version)
+
+    def test_license_matches_both_components_and_legacy_snapshots_still_open(self):
+        pkg = json.loads(self.files["LP-Canvas/package.json"])
+        locked = json.loads(self.files["LP-Canvas/package-lock.json"])["packages"][""]
+        path = "LP-Trainer/pyproject.toml"
+        bundled = "LP-Trainer/licenses/LP-LatentPilot-MIT.txt"
+        for name, change in (
+            ("root", {"LICENSE": b""}),
+            ("copy", {bundled: b""}),
+            ("short", {bundled: b"MIT License\n", "LICENSE": b"MIT License\n"}),
+            ("packaging", {path: self.files[path].replace(b"licenses/*.txt", b"licenses/*.md")}),
+            ("trainer", {path: self.files[path].replace(b'license = "MIT"', b'license = "other"')}),
+        ):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "MIT"):
+                suite_checks.check_license({**self.files, **change}, pkg, locked)
+        with self.assertRaisesRegex(ValueError, "MIT"):
+            suite_checks.check_license(self.files, pkg, dict(locked, license=None))
+        with self.assertRaisesRegex(ValueError, "MIT"):
+            suite_checks.check_license(self.files, dict(pkg, license=None), locked)
+        suite_checks.check_license({}, {"version": "0.3.2"}, {})
+
     def test_drift_in_version_catalog_or_contract_is_detected(self):
         versions = suite_checks.check(self.files)
         contract = f"LP-Canvas/tests/contract-v{versions['api']}.json"

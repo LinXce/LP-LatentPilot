@@ -5,7 +5,7 @@ import logging
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 
 from lp_trainer.files import fingerprint
 from lp_trainer.models.inventory import LiveVerification
@@ -13,6 +13,7 @@ from lp_trainer.models.inventory import LiveVerification
 from .compiler import compile_branch
 from .errors import Problem, require
 from .forecasts import forecast
+from .timeline import timeline
 from .inspection import inspect_branch
 
 TTL = 1800
@@ -25,9 +26,26 @@ class Checks:
         self.pool = ThreadPoolExecutor(2, thread_name_prefix="preflight")
         self.lock = threading.RLock()
         self.records = {}
+        self._pending = {}
 
     def close(self):
+        with self.lock:
+            for key in tuple(self._pending):
+                self.cancel(key)
         self.pool.shutdown(wait=True, cancel_futures=True)
+
+    def cancel(self, key):
+        # Publication and cancellation share a single boundary. A ready check
+        # may already back a queue request and must remain valid for replay.
+        with self.lock:
+            task = self._pending.pop(key, None)
+            if not task:
+                return False
+            stopped, future = task
+            stopped.set()
+            future.cancel()
+            self.records.pop(key, None)
+            return True
 
     def begin(self, body):
         target = body.get("target")
@@ -44,31 +62,40 @@ class Checks:
             for key, rec in list(self.records.items()):
                 if rec.get("expires", float("inf")) < time.time():
                     del self.records[key]
-            pending = [rec for rec in self.records.values() if not rec.get("expires")]
-            require(len(pending) < 6, "已有多项检查，请稍后再试", status=429)
+            require(len(self._pending) < 6, "已有多项检查，请稍后再试", status=429)
             if len(self.records) >= 32:
                 del self.records[next(k for k, r in self.records.items() if r.get("expires"))]
             key = uuid.uuid4().hex
             self.records[key] = {"view": {"id": key, "state": "checking", "scope": scope}}
-            self.pool.submit(self._run, key, flow, target, scope, batch)
+            stopped = threading.Event()
+            self._pending[key] = stopped, self.pool.submit(self._run, key, stopped, flow, target, scope, batch)
         return {"id": key}
 
-    def _run(self, key, flow, target, scope, batch=False):
+    def _run(self, key, stopped, flow, target, scope, batch):
+        def check():
+            if stopped.is_set():
+                raise CancelledError
+
         def emit(kind, **kw):
             with self.lock:
+                check()
                 self.records[key]["view"]["progress"] = {"type": kind, **kw}
 
         extra = {}
         comp = None
         try:
+            check()
             comp = compile_branch(self.roots, flow, target, scope)
-            result, identity = inspect_branch(self.roots, comp, scope, LiveVerification(emit))
+            check()
+            result, identity = inspect_branch(self.roots, comp, scope, LiveVerification(emit, check), check)
             if scope == "train" and result["state"] in {"ready", "download"}:
                 extra.update(identity=identity)
                 if batch and result["state"] == "ready":
                     # Keep the exact private input of a successful local preflight.
                     # A single batch POST then needs only the list of check IDs.
                     extra["batch_flow"] = json.dumps(flow, ensure_ascii=False, separators=(",", ":")).encode()
+        except CancelledError:
+            return
         except Problem as exc:
             result = {"state": "failed", "error": exc.info}
         except (KeyError, OSError, TypeError, ValueError, IndexError, OverflowError, RecursionError) as exc:
@@ -76,6 +103,13 @@ class Checks:
         except Exception:
             logging.exception("preflight %s", key)
             result = {"state": "failed", "error": {"message": "检查出错，请查看本地服务日志"}}
+        if stopped.is_set():
+            return
+        if comp and scope in ("train", "plan_preview") and result.get("state") == "ready" and result.get("plan"):
+            try:
+                result["timeline"] = timeline(comp.cfg, result["plan"], result.get("start_step", 0))
+            except (KeyError, ValueError, TypeError, ArithmeticError):
+                logging.warning("无法生成训练计划图", exc_info=True)
         if self.store and scope == "train" and result.get("state") == "ready" and result.get("estimates"):
             try:
                 result["forecast"] = forecast(self.store, self.tuner, comp.cfg, result, identity)
@@ -97,6 +131,9 @@ class Checks:
             if tip := diagnose(result["error"]["message"], device):
                 result["guidance"] = tip
         with self.lock:
+            if stopped.is_set():
+                return
+            self._pending.pop(key)
             expires = int(time.time()) + TTL
             self.records[key] = dict(
                 view={"id": key, "scope": scope, "expires": expires, **result}, expires=expires, **extra
@@ -124,6 +161,10 @@ def register(app, checks):
     @app.get("/api/v1/checks/{key}")
     def view(key: str):
         return checks.get(key)["view"]
+
+    @app.post("/api/v1/checks/{key}/cancel")
+    def cancel(key: str):
+        return {"canceled": checks.cancel(key)}
 
     @app.post("/api/v1/workflows/import")
     def translate(body: dict):

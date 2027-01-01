@@ -13,6 +13,7 @@ class LoRA(Adapter):
         return {
             **INIT,
             "groups": Field([], "有序训练分组，只训练所列投影，每个投影只能出现一次"),
+            "block_ranks": Field([], "按层号从 0 开始排列的 Rank。1 至 256 为指定值，0 或省略沿用全局 Rank。分组手填的 Rank 优先，未选层不参与训练。"),
             "block_lr": BLOCK_LR,
             "dora": Field(False, "DoRA 按输出通道独立学习幅度，低秩分支学习方向。额外计算方向范数，不使用普通 LoRA 专用加法融合。"),
             "dora_lr_ratio": Field(1., "幅度相对下投影的学习率倍率，仅在启用 DoRA 时生效", (), 1e-6, 1000),

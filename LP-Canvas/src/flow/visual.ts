@@ -296,12 +296,17 @@ function singleRun(w: Graph): Block[] | undefined {
     'batch',
     'train',
   ]
-  if (sets.length === 1 && byKind.size === layered.length && layered.every((k) => byKind.has(k))) {
+  const sampling = byKind.has('sample') && byKind.has('prompts')
+  if (
+    sets.length === 1 &&
+    byKind.size === layered.length + (sampling ? 2 : 0) &&
+    layered.every((k) => byKind.has(k))
+  ) {
     const columns = [
       [0, ['model', 'layers', 'subset']],
       [0, ['new_lora', 'dataset', 'optimizer', 'runtime', 'batch']],
-      [290, ['train']],
-      [290, ['output']],
+      [290, sampling ? ['train', 'prompts'] : ['train']],
+      [290, sampling ? ['output', 'sample'] : ['output']],
     ] as const
     const slots = new Map<string, Point>()
     columns.forEach(([start, kinds], i) => {

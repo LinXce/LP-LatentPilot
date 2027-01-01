@@ -145,6 +145,9 @@ await withPage(async (page, server) => {
   await page.waitForTimeout(560)
   const flow = await page.evaluate(() => JSON.parse(localStorage.getItem('lp.canvas.workflow.v1')))
   const params = (kind) => flow.nodes.find((n) => n.kind === kind).params
+  assert.equal(params('sample')['sample.enabled'], false)
+  assert.ok(params('prompts')['sample.prompts'][0].prompt.trim())
+  assert.ok(params('prompts')['sample.negative_prompt'].trim())
   assert.ok(
     params('model')['model.root'] &&
       params('subset')['data.directory'] &&
@@ -218,8 +221,15 @@ await withPage(async (page, server) => {
   const snapshot = await api('/runs/' + id + '/snapshot')
   assert.equal(snapshot.native.trim(), toml.trim())
   const actual = JSON.parse(await readFile(resolve(row.directory, 'resolved.json'), 'utf8')).config
-  for (const section of ['lora', 'training', 'runtime'])
+  for (const section of ['lora', 'training', 'runtime', 'sample'])
     assert.deepEqual(actual[section], snapshot.config[section])
+  assert.equal(actual.sample.enabled, false)
+  assert.deepEqual(actual.sample.prompts, params('prompts')['sample.prompts'])
+  assert.equal(actual.sample.negative_prompt, params('prompts')['sample.negative_prompt'])
+  const result = JSON.parse(await readFile(resolve(row.directory, 'result.json'), 'utf8'))
+  assert.equal(result.preview_seconds, 0)
+  assert.equal(result.sample_errors, 0)
+  assert.ok(!(await readdir(row.directory)).includes('samples'))
   assert.equal(actual.training.optimizer, 'muon')
   assert.equal(actual.training.warmup_ratio, 0.05)
   assert.equal(actual.training.warmup_steps, 0)

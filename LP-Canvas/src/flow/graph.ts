@@ -242,6 +242,12 @@ export function readWorkflow(raw: string): Workflow {
         if (!/^[\w.-]{1,128}$/.test(key) || Object.hasOwn(Object.prototype, key)) return false
         const type = inputTypes.get(key)
         if (key === 'data.edits') return validEdits(value)
+        if (key === 'lora.block_ranks')
+          return (
+            Array.isArray(value) &&
+            value.length <= 4096 &&
+            value.every((v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 256)
+          )
         if (isRateTable(key)) return !rateIssue(value)
         if (type === 'list')
           return (

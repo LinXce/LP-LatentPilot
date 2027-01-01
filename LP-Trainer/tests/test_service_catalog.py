@@ -44,7 +44,7 @@ class ServiceCatalog(unittest.TestCase):
             self.assertEqual(inputs[kind]["required"], kind == "prompts")
             self.assertFalse(inputs[kind]["many"])
             self.assertEqual(NODES[kind]["module"]["fields"], module.fields)
-        for key in ("runtime.lora_forward", "runtime.lora_backward", "runtime.int8_gemm",
+        for key in ("runtime.lora_forward", "runtime.lora_backward", "runtime.int8_gemm", "runtime.moss_int8_split",
                     "runtime.lokr_mix", "runtime.lokr_projection", "runtime.norm_rope",
                     "runtime.int8_decode", "runtime.convrot", "runtime.fp8_decode",
                     "runtime.ffn_chunk_rows", "runtime.ffn_gate_cache", "runtime.attention_backend"):

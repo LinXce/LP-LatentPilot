@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from ..components.adapters.base import uses_dropout
+from .hardware import filter_candidates
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,8 @@ OPERATORS = MappingProxyType({
     "weight_prefetch": Operator("权重预取", switch="weight_prefetch"),
     "norm_rope": Operator("Q/K 归一化与旋转", models=(*MOSS, "anima"), switch="norm_rope"),
     "int8_gemm": Operator("INT8 矩阵乘法与反量化", modes=INT8, switch="int8_gemm"),
+    "moss_int8_split": Operator("MOSS 高值通道分离", modes=INT8, models=("moss_image_base",),
+                                adapters=("lora",), switch="moss_int8_split"),
     "nvfp4_backward": Operator("NVFP4 冻结层反向", modes=INT8, models=MOSS, switch="nvfp4_backward"),
     "int8_decode": Operator("INT8 向量反量化", modes=INT8, switch="int8_decode"),
     "convrot": Operator("ConvRot 旋转融合", modes=INT8, switch="convrot"),
@@ -75,9 +78,10 @@ def allows(cfg, key):
 def reason(cfg, key):
     if why := OPERATORS[key].reason(cfg):
         return why
-    if key in ("lora_forward", "lora_backward", "lora_down", "ffn_gate") and cfg.get("lora", {}).get("dora"):
+    if (key in ("lora_forward", "lora_backward", "lora_down", "ffn_gate", "moss_int8_split")
+            and cfg.get("lora", {}).get("dora")):
         return "dora"
-    if key == "nvfp4_backward" and not cfg["runtime"].get("nvfp4_backward"):
+    if key in ("nvfp4_backward", "moss_int8_split") and not cfg["runtime"].get(key):
         return "disabled"
     if key == "lora_down":
         if cfg["runtime"].get("lora_down", "legacy") == "legacy":
@@ -140,7 +144,7 @@ def _weight_candidates(states, runtime, transformer):
             states["fp8_decode"] = "no_fp8"
 
 
-def candidates(cfg, transformer=None, resources=None):
+def candidates(cfg, transformer=None, resources=None, *, capability=None):
     """Apply whole-run dependencies after basic eligibility. No I/O or CUDA probes."""
     from .ffn import chunk_limit
 
@@ -180,4 +184,4 @@ def candidates(cfg, transformer=None, resources=None):
             states["ffn_gate"] = "cache"
     if states["lokr_projection"] == "disabled" and runtime.get("lokr_projection", "auto") == "auto":
         states["lokr_projection"] = "gemm_disabled"
-    return states
+    return filter_candidates(states, runtime, capability)

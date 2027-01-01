@@ -16,6 +16,15 @@ const select = (w: Workflow, choice: string) => ({ ...w, nodes: applyVram(w, rt(
 const reload = (w: Workflow) => readWorkflow(JSON.stringify(w))
 const emaKey = 'training.ema_device'
 
+test('memory tiers preserve checkpoint overrides and reject host activation with forced off', () => {
+  const w = create()
+  rt(w).params['training.gradient_checkpointing'] = false
+  assert.equal(info(w).compactBlocked, true)
+  assert.equal(select(w, 'g4').nodes, w.nodes)
+  for (const tier of ['g8', 'g16', 'g24'])
+    assert.equal(rt(select(w, tier)).params['training.gradient_checkpointing'], false)
+})
+
 test('switches are atomic, reversible after reload and use the latest edited values', () => {
   const start = create()
   const original = structuredClone(start)

@@ -4,6 +4,7 @@ import torch
 
 from ... import sampling
 from ...kernels.ffn import chunk_limit, partition
+from ...kernels.hardware import tuned_moss
 from ...kernels.profile import requested
 from ...kernels.registry import allows
 from ...models import norm_rope
@@ -11,8 +12,10 @@ from ...models.cuda_ops import build_kernels
 from ...models.moss import Norm, load_dit
 from ...models.paging import available_host_bytes, enable_prefetch
 from ...models.quant import FrozenProjection
+from .. import checkpointing
 from ..flow import FlowSession
-from ..memory import device_space
+from ..memory import activation_budget, device_space
+from ..scheduling import partial_attention
 from .memory import (
     attention_bytes,
     balance,
@@ -24,7 +27,7 @@ from .memory import (
     projection_retention,
     retention,
 )
-from .policy import first_adapted
+from .policy import first_adapted, max_rank
 
 
 class MossSession(FlowSession):
@@ -63,37 +66,53 @@ class MossSession(FlowSession):
         self.initial_offload = self.offloaded
         host = available_host_bytes() if free is not None and transfer != "off" else 0
         if (kernels and int8 and transfer != "off" and device.type == "cuda"
-                and (transfer == "overlap" or torch.cuda.get_device_capability(device) == (12, 0))):
+                and (transfer == "overlap" or tuned_moss(torch.cuda.get_device_capability(device)))):
             self.offloaded, need = balance(self.retention_plan, cfg, part["config"], free, host, self.offloaded, need)
         if mode != "deterministic" and self.offloaded >= 2 and transfer != "off":
             prefetch, pinned, staging = prefetch_budget(run.resources, part["config"], free, need,
                                                        self.offloaded, host)
-        retain, keep, extra = retention(self.retention_plan, cfg, part["config"], free,
-                                        need + prefetch, fused=bool(kernels))
+        eager = checkpointing.resolve(run.resources, runtime, free, need, prefetch, fused=bool(kernels))
+        if eager:
+            retain, keep, extra = False, 0, eager
+        else:
+            retain, keep, extra = retention(self.retention_plan, cfg, part["config"], free,
+                                            need + prefetch, fused=bool(kernels))
         # Splitting the FFN precludes retaining whole blocks. The attention
         # result is still useful and has its own independent, smaller budget.
         limit = chunk_limit(cfg)
         if keep and limit and run.resources["microbatch_token_rows"] > limit:
             retain, keep, extra = retention(self.retention_plan, cfg, part["config"], free,
                                             need + prefetch, fused=False)
+        first = first_adapted(cfg[run.adapter.id])
+        headroom = batch_headroom(self.retention_plan, cfg, part["config"])
+        partial = 0
+        if kernels is None and not eager:
+            # The fallback model does not enable checkpoint caches. Do not
+            # report a nominal allocation or feed its cost into the controller.
+            retain, keep, extra = False, 0, 0
+        elif not retain and not eager and free is not None:
+            unit = attention_bytes(self.retention_plan, part["config"])
+            spare = activation_budget(runtime, free - need - prefetch - headroom)
+            partial = partial_attention(cfg, part["config"]["num_layers"] - first, unit, spare)
+            extra = partial * unit
         run.emit("memory_plan", **run.selection.ids, **run.resources, free_device_bytes=physical,
                  planning_device_bytes=free, selected_offload_blocks=self.offloaded, estimated_after_offload_bytes=need + extra + prefetch,
                  prefetch_device_bytes=prefetch, prefetch_host_bytes=pinned, staging=staging,
-                 activation_headroom_bytes=batch_headroom(self.retention_plan, cfg, part["config"]),
+                 activation_headroom_bytes=headroom, retained_attention_blocks=partial,
                  compute_mode=mode, retained_attention=retain, retained_blocks=keep,
                  retention_bytes=extra)
         self.warn_memory(free, need)
         model = load_dit(part, device, dtype, self.offloaded, runtime["base_storage"],
                          accelerate_compression=mode != "deterministic", low_vram=runtime.get("low_vram", False))
-        model.gradient_checkpointing = args["gradient_checkpointing"]
+        model.gradient_checkpointing = args["gradient_checkpointing"] and not eager
         model.activation_offload = runtime["activation_offload"]
         model.split_checkpoint = runtime.get("low_vram", False)
         self.model = model
         self.fused = kernels is not None
-        first = first_adapted(cfg[run.adapter.id])
         if kernels is not None:
             model.uncheckpointed_prefix = first + keep
             model.retain_attention = retain
+            model.retained_attention_blocks = partial
             for layer in model.layers:
                 layer.kernels = kernels
                 layer.attention_plan = getattr(self, "attention_plan", None)
@@ -116,6 +135,7 @@ class MossSession(FlowSession):
                 compute_mode=mode, fused_kernels=bool(kernels), initial_offload=self.initial_offload,
                 prefetched_blocks=self.offloaded if staged else 0, staging=staging and bool(staged),
                 retained_attention=retain, retained_blocks=keep, retention_bytes=extra,
+                retained_attention_blocks=partial,
             )
 
     def enable_training(self, *, preserve_rng):
@@ -127,6 +147,10 @@ class MossSession(FlowSession):
         # the adapter and optional kernels are attached. Partial, sparse and
         # unsupported layouts keep the original whole-block checkpoints.
         run, model = self.run, self.model
+        if allows(run.cfg, "moss_int8_split"):
+            from ...kernels import moss_split
+
+            self.split_plan = moss_split.enable(model, self.device, run.emit)
         if allows(run.cfg, "moss_input"):
             from ...kernels import moss_gate, moss_input
 
@@ -197,8 +221,8 @@ class MossSession(FlowSession):
             return None
         compact = (factor == 1 and self.retention_plan["microbatch_token_rows"] <= 65535
                    and all(map(compact_qkv, layers)))
-        return ReplayBudget(self.retention_plan, dit, len(layers), cfg[self.run.adapter.id]["rank"],
-                            factor, limit, compact=compact)
+        rank = max_rank(cfg[self.run.adapter.id], dit["num_layers"])
+        return ReplayBudget(self.retention_plan, dit, len(layers), rank, factor, limit, compact=compact)
 
     def activation_controls(self):
         from ..adaptive import Retention
@@ -213,11 +237,14 @@ class MossSession(FlowSession):
             dit = self.run.parts["transformer"]["config"]
             attention = attention_bytes(self.retention_plan, dit) * (dit["num_layers"] - first)
             reduced = attention + max(0, total - attention) * (keep // 2) // keep
+        partial = info.get("retained_attention_blocks", 0)
+        if partial:
+            reduced = total // partial * (partial // 2)
         plan = Retention(total, reduced_bytes=reduced)
         plan.track(model, "uncheckpointed_prefix", first, first + keep // 2)
-        plan.track(model, "retain_attention", False, model.retain_attention)
         gates = model.cached_gates
         budget = getattr(self, "replay_budget", None)
+        plan.track_attention(model, full_blocks=0 if gates or keep or budget else len(model.layers) - first)
         if budget:
             plan.track(budget, "level", 0, 1)
         reduced_gates = budget.reduced.gates if budget else gates // 2

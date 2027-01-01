@@ -3,7 +3,7 @@ import { branchIndex, users } from '../flow/branches'
 import { computed, ref, nextTick, onMounted, defineAsyncComponent } from 'vue'
 import { AlertCircle, ArrowUpRight, CircleCheck, LibraryBig, Settings2, Plus } from '@lucide/vue'
 import { notify, online, snapshot, specs } from '../client'
-import { doc, edit, readonly } from '../flow/editor'
+import { doc, edit, readonly, returnToEditor } from '../flow/editor'
 import { linkCount } from '../flow/workflowLinks'
 import { canLink, matchLocal } from '../flow/workflowTransfer'
 import { fieldsFor, setField } from '../flow/fields'
@@ -32,7 +32,6 @@ import { trackDraftInput } from '../flow/draftInput'
 import PathPicker from './PathPicker.vue'
 import Modal from './Modal.vue'
 
-defineProps<{ parameterMode?: boolean }>()
 const emit = defineEmits<{ service: [] }>()
 const invalid = ref(false)
 const BatchTraining = defineAsyncComponent(() => import('./BatchTraining.vue'))
@@ -282,7 +281,7 @@ async function confirm() {
       </button>
       <span class="grow" />
       <button class="outline" @click="prepareOpen = false">
-        {{ parameterMode ? '返回训练面板' : '返回画布' }}
+        {{ returnToEditor }}
       </button>
       <button class="primary" v-if="runTarget" :disabled="!canCheck || invalid" @click="confirm">
         <CircleCheck :size="16" />

@@ -4,6 +4,7 @@ import ast
 import json
 import os
 import subprocess
+import tomllib
 from pathlib import Path
 
 from suite_files import ROOT, digest, is_link
@@ -21,6 +22,26 @@ def check_manual(files: dict[str, bytes], version: str) -> None:
         raise ValueError("用户节点手册缺失或过期，请在 LP-Canvas 运行 npm run docs:nodes 后复查")
 
 
+def check_license(files: dict[str, bytes], pkg: dict, locked: dict) -> None:
+    """Check both distributions, without invalidating pre-MIT source snapshots."""
+    bundled = "LP-Trainer/licenses/LP-LatentPilot-MIT.txt"
+    if tuple(map(int, pkg["version"].split(".")[:2])) < (0, 4) and "LICENSE" not in files:
+        return
+    trainer = tomllib.loads(files["LP-Trainer/pyproject.toml"].decode("utf-8-sig"))["project"]
+    if not pkg.get("license") == locked.get("license") == trainer.get("license") == "MIT":
+        raise ValueError("画布、锁文件和引擎的 MIT 许可声明不一致")
+    paths = trainer.get("license-files", [])
+    if not all(any(Path(file).match(pattern) for pattern in paths)
+               for file in ("licenses/LP-LatentPilot-MIT.txt", "THIRD_PARTY.md")):
+        raise ValueError("引擎发行文件缺少 MIT 许可或第三方说明")
+    content = files.get("LICENSE", b"").replace(b"\r\n", b"\n")
+    if (not content.startswith(b"MIT License\n")
+            or b"Permission is hereby granted" not in content
+            or b'THE SOFTWARE IS PROVIDED "AS IS"' not in content
+            or files.get(bundled, b"").replace(b"\r\n", b"\n") != content):
+        raise ValueError("项目 MIT 许可和随附文本缺失、不完整或不一致")
+
+
 def check(files: dict[str, bytes]) -> dict:
     def read(key):
         return json.loads(files[key])
@@ -29,6 +50,7 @@ def check(files: dict[str, bytes]) -> dict:
     lock = read("LP-Canvas/package-lock.json")
     if not pkg["version"] == lock["version"] == lock["packages"][""]["version"]:
         raise ValueError("画布 package.json 与 package-lock.json 的版本号不一致")
+    check_license(files, pkg, lock["packages"][""])
     api = read("LP-Canvas/src/catalog.json")
     caps = api["capabilities"]
     schema = read("LP-Trainer/schema.json")

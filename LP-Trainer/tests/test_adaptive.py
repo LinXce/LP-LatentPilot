@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
-from lp_trainer.components.adaptive import AdaptiveCache, Reading, Retention, controller
+from lp_trainer.components.adaptive import AdaptiveCache, BatchDemand, Reading, Retention, controller
 
 MIB = 2**20
 
@@ -75,6 +75,50 @@ class TestAdaptive(unittest.TestCase):
         self.policy.observe(3, [[3, 4], [5]])
         self.assertEqual(self.policy.next_check, 3)
 
+    def test_upcoming_token_peak_and_return_to_large_bucket(self):
+        samples = [dict(image_tokens=100, budget_text=n) for n in (12, 28, 60)]
+        demand = BatchDemand(samples, dict(microbatch_token_rows=320, activation_device_bytes=640), 16)
+        self.assertTrue(demand.upcoming([[0, 1], [2]]))
+        self.assertEqual(demand.required(self.plan, 0), 512)
+        self.assertFalse(demand.upcoming([[0]]))
+        self.assertEqual(demand.required(self.plan, 0), 224)
+        self.assertTrue(demand.upcoming([[2]]))
+        self.assertEqual(demand.required(self.plan, 0), 320)
+        self.assertTrue(demand.upcoming([[2, 0]]))
+        self.assertEqual(demand.required(self.plan, 2), 640 + self.plan.ceiling)
+
+    def test_forecast_before_first_step_uses_reusable_memory(self):
+        policy = AdaptiveCache(self.plan, 4096 * MIB, samples=[{"bucket": (256, 256)}], stride=16,
+                               resources=dict(microbatch_token_rows=256, activation_device_bytes=512 * MIB))
+        with (patch("torch.cuda.mem_get_info", return_value=(4096 * MIB, 0)),
+              patch("torch.cuda.memory_reserved", return_value=3800 * MIB),
+              patch("torch.cuda.memory_allocated", side_effect=[2800 * MIB, 3700 * MIB]),
+              patch("torch.cuda.device"), patch("torch.cuda.empty_cache") as trim):
+            policy.upcoming(0, [[0]])
+            policy.poll(self.run, "cuda", 0, 40)
+            trim.assert_not_called()
+            self.run.emit.assert_not_called()
+            policy.poll(self.run, "cuda", 8, 48)
+            trim.assert_called_once()
+            details = self.run.emit.call_args.kwargs
+            self.assertEqual(details["trigger"], "forecast")
+            self.assertEqual(details["projected_growth_bytes"], 668 * MIB)
+            self.assertEqual(details["free_bytes"], 4096 * MIB)
+            self.assertEqual(policy.stats()["adaptive_predicted_checks"], 1)
+            self.assertEqual(policy.stats()["adaptive_checks"], 2)
+            self.assertEqual(policy.next_check, 9)
+
+    def test_residency_runs_without_optional_cache_but_honors_offload_switch(self):
+        self.run.cfg["runtime"].update(activation_cache_mib=0, auto_offload=True)
+        self.session.model = NS()
+        with patch("lp_trainer.components.residency.groups", return_value=[(1, (), 1024)]):
+            policy = controller(self.run, self.session, NS(type="cuda"))
+            self.assertTrue(policy.residency)
+            self.assertEqual(policy.levels, (0,))
+            self.session.activation_controls.assert_not_called()
+            self.run.cfg["runtime"]["auto_offload"] = False
+            self.assertIsNone(controller(self.run, self.session, NS(type="cuda")))
+
     def test_moss_partial_cache_excludes_projections_and_half_the_gates(self):
         from lp_trainer.components.moss_image.training import MossSession
 
@@ -127,7 +171,8 @@ class TestAdaptive(unittest.TestCase):
         self.assertEqual(rows(), [32] * 4)
         self.assertEqual(sum(x.retain_projections for x in model.layers), 2)
         model = NS(uncheckpointed_prefix=10, retain_attention=True, precompute_modulation=True)
-        plan = AnimaSession.activation_controls(NS(model=model, activation_bytes=256, first_adapted=4))
+        plan = AnimaSession.activation_controls(NS(model=model, activation_bytes=256, reduced_bytes=144, first_adapted=4))
+        self.assertEqual(plan.increment(1, 2), 112)
         for level, expected in ((1, 7), (0, 4), (2, 10)):
             plan.apply(level)
             self.assertEqual(model.uncheckpointed_prefix, expected)
@@ -139,3 +184,7 @@ class TestAdaptive(unittest.TestCase):
         self.assertEqual(model.retained_attention_blocks, 0)
         plan.apply(2)
         self.assertEqual(model.retained_attention_blocks, 1)
+        model.retained_attention_blocks = 5
+        plan = KreaSession.activation_controls(NS(model=model, activation_bytes=5 * 512))
+        self.assertEqual(plan.increment(0, 1), 2 * 512)
+        self.assertEqual(plan.increment(1, 2), 3 * 512)

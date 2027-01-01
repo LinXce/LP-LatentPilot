@@ -1,4 +1,5 @@
 import {
+  defaultWorkflow,
   preset,
   sampleTitle,
   speedTitle,
@@ -290,8 +291,8 @@ const sections: { group: string; items: Recipe[] }[] = [
     items: [
       {
         title: 'MOSS 单任务',
-        summary: '从六个已连好的节点开始，适合首次训练 MOSS LoRA。',
-        create: example,
+        summary: '从八个已连好的节点开始，适合首次训练 MOSS LoRA。已预填正负提示词，采样默认关闭。',
+        create: defaultWorkflow,
       },
       smallExample,
       {

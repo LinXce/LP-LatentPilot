@@ -4,6 +4,9 @@ from collections import Counter
 from math import prod
 
 from ..optimizer_spec import buffer_bytes, muon_blocks
+from . import checkpointing
+from .projection_policy import first_adapted
+from .scheduling import checkpoint_mode, schedule
 
 UPDATE_BATCH_BYTES = 8 * 2**20
 
@@ -22,14 +25,40 @@ def device_space(device, runtime):
     import torch
 
     free = torch.cuda.mem_get_info(device)[0]
+    reserved = torch.cuda.memory_reserved(device) if device_budget(runtime) else 0
+    return free, planning_space(runtime, free, reserved)
+
+
+def planning_space(runtime, free, reserved=0):
+    """Use the same physical limit for a driver-only preview and a live worker."""
     budget = device_budget(runtime)
     if not budget:
-        return free, free
+        return free
     # A larger preset may be opened on a smaller or busy GPU. Leave the
     # desktop some headroom even if the driver reports more than it can keep
     # resident. Existing allocations (e.g. text fusion) also count once.
     headroom = min(free // 10, 1536 * 2**20)
-    return free, min(free - headroom, max(0, budget - torch.cuda.memory_reserved(device)))
+    return min(free - headroom, max(0, budget - reserved))
+
+
+def preview_schedule(cfg, plan, card):
+    """Describe the minimum placement. Never bind volatile free memory into run identity."""
+    runtime = cfg["runtime"]
+    result = dict(plan["schedule"], checkpoint=checkpoint_mode(cfg))
+    available = device_budget(runtime) or None
+    if card and runtime.get("device") == "cuda":
+        available = planning_space(runtime, card["free_mib"] * 2**20)
+        result.update(device=card["name"], available_bytes=available)
+    need = ring = 0
+    if available is not None or not result["automatic"]:
+        count, need = place(plan, runtime, available)
+        result.update(planned_blocks=count, planned_bytes=need)
+        if count >= 2 and runtime.get("weight_prefetch") != "off" and not plan.get("nvfp4_projections"):
+            ring = 2 * max(plan["layer_bytes"][:count])
+        if available is not None:
+            result["shortfall_bytes"] = max(0, need - available)
+    result.update(checkpointing.decision(plan, runtime, available, need, ring))
+    return result
 
 
 def muon_batch_limit(elements):
@@ -67,7 +96,7 @@ def budget_updates(plan, largest, kind, *, shapes=(), options=None):
 
 
 def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed, scratch,
-                  *, extra_checkpoint_after=None, optimizer_bytes=None):
+                  *, extra_checkpoint_after=None, optimizer_bytes=None, eager_per_row=0):
     """Budget per-bucket activations, caches, trainable tensors, gradients and optimizer."""
 
     args, runtime = cfg["training"], cfg["runtime"]
@@ -107,7 +136,15 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
     host_activations = saved if paged else 0
     # Non-checkpointed blocks retain multiple activations for backward. Attention
     # backends and temporary allocator workspaces can change the true peak.
-    activations = saved - host_activations if args["gradient_checkpointing"] else 12 * sequence * depth
+    activations = saved - host_activations
+    if not args["gradient_checkpointing"]:
+        activations = 12 * sequence * depth
+        if (eager_per_row and runtime.get("compute_mode") in ("fast_bf16", "fast_int8")
+                and cfg.get("components", {}).get("adapter") == "lora"):
+            # Forced off pays for every live block. The old 12x whole-model
+            # heuristic missed large dense suffixes and overcharged short ones.
+            span = depth - first_adapted(cfg.get("lora", {}))
+            activations = span * (sequence + rows * eager_per_row)
     weight = 4 * (trainable or 0)
     optimizer = (buffer_bytes(args["optimizer"], trainable or 0, options=args)
                  if optimizer_bytes is None else optimizer_bytes)
@@ -133,6 +170,11 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
         # Gradient accumulation never multiplies these simultaneous allocations.
         plan["microbatch_items"] = max(size for _, size in shapes)
         plan["additional_batch_rows"] = max(length * max(0, size - 1) for length, size in shapes)
+    plan["schedule"] = schedule(cfg, plan, scratch)
+    checkpointing.estimate(cfg, plan, rows * eager_per_row, max(0, reserve - train - activations - scratch))
+    if margin := plan["schedule"]["margin_bytes"]:
+        reserve += margin
+        plan.update(reserve_bytes=reserve, estimated_device_bytes=resident + reserve)
     if compact:
         plan.update(low_vram=True, offloaded_blocks=depth, projection_host_bytes=sum(layer_bytes),
                     gradient_host_bytes=weight, optimizer_host_bytes=optimizer,

@@ -48,6 +48,7 @@ type MemoryEvent = EventRow & {
   planning_device_bytes?: number | null
   budget_device_bytes?: number
   selected_offload_blocks?: number
+  schedule?: { auto_checkpoint?: boolean; checkpoint_eager?: boolean; checkpoint_reason?: string }
   estimated_after_offload_bytes?: number
   retention_bytes?: number
   pinned_bytes?: number
@@ -106,7 +107,12 @@ export function memorySummary(e: MemoryEvent) {
       items.push('可用预算 ' + (e.planning_device_bytes / 2 ** 30).toFixed(2) + ' GiB')
     if (e.estimated_after_offload_bytes != null)
       items.push('预计占用 ' + (e.estimated_after_offload_bytes / 2 ** 30).toFixed(2) + ' GiB')
-    if (e.retention_bytes != null) items.push('激活缓存预算 ' + mib(e.retention_bytes))
+    if (e.schedule?.auto_checkpoint && e.schedule.checkpoint_reason)
+      items.push('梯度重算（自动） · ' + e.schedule.checkpoint_reason)
+    if (e.retention_bytes != null)
+      items.push(
+        (e.schedule?.checkpoint_eager ? '免重算激活预算 ' : '激活缓存预算 ') + mib(e.retention_bytes),
+      )
     return items.join(' · ')
   }
   if (e.event === 'low_vram') {

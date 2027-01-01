@@ -16,8 +16,9 @@ _LARGE = 64 * 2**20
 class LiveVerification:
     """Opt-in byte updates for an interactive check, never for the training event log."""
 
-    def __init__(self, emit):
+    def __init__(self, emit, check=lambda: None):
         self.emit = emit
+        self.check = check
         self.lock = Lock()
         self.total = self.read = 0
         self.next_report = 0
@@ -30,6 +31,7 @@ class LiveVerification:
 
     def digest(self, path):
         def advance(size):
+            self.check()
             with self.lock:
                 self.read += size
                 now = monotonic()

@@ -1,5 +1,7 @@
 # 第三方组件与来源
 
+项目原创代码和文档采用 [MIT 许可](licenses/LP-LatentPilot-MIT.txt)。下列依赖、第三方实现、模型及权重各自的授权条件继续适用。
+
 ## 中文资源排序
 
 [拼音分组表](src/lp_service/pinyin.json)由[本地生成脚本](tools/export_pinyin.mjs)按 Node.js 24.19.0 的 Intl.Collator 拼音顺序生成，使用 ICU 78.3、Unicode 17.0。随包附带 [Unicode 许可声明](licenses/Unicode-3.0.txt)。服务运行时直接读取分组表，无需 Node.js 或联网。

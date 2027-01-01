@@ -2,6 +2,8 @@
 import { computed, ref, useId, watch } from 'vue'
 import { Minus, Plus, Maximize, SkipForward } from '@lucide/vue'
 import type { Progress } from './protocol'
+import type { StepEvents } from './curveEvents'
+import EventTrack from './EventTrack.vue'
 import {
   width,
   height,
@@ -11,6 +13,7 @@ import {
   trendPath,
   axisTicks,
   extent,
+  stepX,
   windowAt,
   zoomAt,
   type Metric,
@@ -26,9 +29,15 @@ const props = withDefaults(
     metricLabel?: string
     run?: string
     otherRun?: string
+    events?: StepEvents[]
+    eventStep?: number
   }>(),
   { metric: 'loss' },
 )
+const emit = defineEmits<{ pickEvent: [step: number] }>()
+const hoverEvent = ref<StepEvents>()
+const hasEvents = computed(() => !!props.events?.length)
+const byStep = computed(() => new Map(props.events?.map((group) => [group.step, group])))
 const x = ref<number>()
 const empty: Progress[] = []
 const primary = useCurveHistory(
@@ -52,7 +61,12 @@ const readings = computed(() => {
   if (props.overlay) list.push(secondary.readings.value)
   return list
 })
-const range = computed(() => extent(readings.value))
+const range = computed(() => {
+  const bounds = extent(readings.value)
+  const events = props.events
+  if (!bounds || !events?.length) return bounds
+  return { start: Math.min(bounds.start, events[0].step), end: Math.max(bounds.end, events.at(-1)!.step) }
+})
 const zoom = ref<Interval>()
 const pinned = ref(false)
 const view = computed(() => {
@@ -73,6 +87,8 @@ const lines = computed(() =>
       !props.overlay &&
       props.metric !== 'lr' &&
       props.metric !== 'validation_loss' &&
+      props.metric !== 'allocated_mib' &&
+      props.metric !== 'reserved_mib' &&
       points.length > 2 &&
       points.length <= width / 2
     const path = smooth ? trendPath(points) : ''
@@ -81,26 +97,55 @@ const lines = computed(() =>
     return { points, coordinates, path, area }
   }),
 )
-const selected = computed(() =>
-  x.value == null ? [] : (chart.value?.lines.map((l) => l.at(x.value!)) ?? []),
+const selected = computed(() => {
+  const step = hoverEvent.value?.step
+  const pos = step != null && view.value ? stepX(step, view.value) : x.value
+  if (pos == null) return []
+  return (
+    chart.value?.lines.map((l) => {
+      const point = l.at(pos)
+      return step == null || step === point?.step ? point : undefined
+    }) ?? []
+  )
+})
+const anchor = computed(
+  () =>
+    selected.value.find((point) => point != null) ??
+    (hoverEvent.value && view.value
+      ? { x: stepX(hoverEvent.value.step, view.value), y: height / 2, step: hoverEvent.value.step }
+      : undefined),
 )
-const anchor = computed(() => selected.value.find((point) => point != null))
+const matches = computed(() => anchor.value && byStep.value.get(anchor.value.step))
 const axis = computed(() =>
   chart.value && !props.small ? axisTicks(chart.value.min, chart.value.max) : undefined,
 )
 const gesture = ref<{ id: number; x: number; start: number; width: number }>()
 function fit() {
   x.value = undefined
+  hoverEvent.value = undefined
   pinned.value = false
   gesture.value = undefined
   zoom.value = undefined
 }
 watch(() => [props.run, props.otherRun, props.metric], fit)
+watch([byStep, view], ([lookup, window]) => {
+  const step = hoverEvent.value?.step
+  if (step != null)
+    hoverEvent.value = window && step >= window.start && step <= window.end ? lookup.get(step) : undefined
+})
+watch(
+  () => props.eventStep,
+  (step) => {
+    const current = view.value
+    if (step != null && current && (step < current.start || step > current.end)) pan(step - span.value / 2)
+  },
+)
 function apply(next: Interval) {
   const full = range.value!
   zoom.value = next.start === full.start && next.end === full.end ? undefined : next
   pinned.value = !!zoom.value && next.end === full.end
   x.value = undefined
+  hoverEvent.value = undefined
 }
 function scale(factor: number, anchor = 0.5) {
   if (range.value && view.value) apply(zoomAt(range.value, view.value, factor, anchor))
@@ -151,7 +196,7 @@ function cursor(e: PointerEvent) {
 <template>
   <div
     class="spark"
-    :class="{ small, zoomed: zoom, panning: gesture }"
+    :class="{ small, zoomed: zoom, panning: gesture, 'with-events': hasEvents }"
     :style="{ '--columns': axis?.columns }"
   >
     <template v-if="view">
@@ -244,6 +289,15 @@ function cursor(e: PointerEvent) {
           />
         </g>
       </svg>
+      <EventTrack
+        v-if="events?.length"
+        :groups="events"
+        :view="view"
+        :selected="eventStep"
+        @pick="emit('pickEvent', $event)"
+        @hover="hoverEvent = $event"
+        @zoom="apply"
+      />
       <span v-if="!small && !chart" class="empty-window">此区间没有记录该指标</span>
       <div v-if="axis" class="range">
         <span
@@ -272,6 +326,10 @@ function cursor(e: PointerEvent) {
               {{ p.value.toPrecision(axis?.digits ?? 6) }}
             </span>
           </template>
+          <span v-if="matches && !selected[0]">步 {{ matches.step }} · 该步没有此指标</span>
+          <small v-if="matches" class="near-events">
+            {{ matches.items.map((item) => item.label).join(' · ') }}
+          </small>
         </span>
       </div>
     </template>
@@ -279,9 +337,11 @@ function cursor(e: PointerEvent) {
       {{
         metric === 'validation_loss'
           ? '尚无验证记录'
-          : points.length
-            ? '此区间没有记录该指标'
-            : '等待训练更新'
+          : (metric === 'allocated_mib' || metric === 'reserved_mib') && points.length
+            ? '此任务没有逐步显存记录'
+            : points.length
+              ? '此区间没有记录该指标'
+              : '等待训练更新'
       }}
     </span>
     <div
@@ -335,14 +395,19 @@ function cursor(e: PointerEvent) {
   font-size: 12px;
   --gutter: min(44%, max(70px, calc(var(--columns, 0) * 1ch + 8px)));
   padding: 3px 12px 50px 74px;
+  --event-space: 0px;
+}
+.spark.with-events {
+  --event-space: 23px;
+  min-height: 191px;
 }
 .spark > svg,
 .readout {
   position: absolute;
-  top: 4px;
+  top: calc(4px + var(--event-space));
   left: var(--gutter);
   width: calc(100% - var(--gutter) - 6px);
-  height: calc(100% - 55px);
+  height: calc(100% - 55px - var(--event-space));
   color: var(--a);
 }
 .spark.small {
@@ -362,7 +427,7 @@ function cursor(e: PointerEvent) {
   justify-content: space-between;
 }
 .range {
-  inset: 4px auto 51px 0;
+  inset: calc(4px + var(--event-space)) auto 51px 0;
   width: calc(var(--gutter) - 2px);
   container-type: size;
   pointer-events: none;
@@ -459,6 +524,17 @@ function cursor(e: PointerEvent) {
 }
 .value.flip {
   --offset-x: calc(-100% - 12px);
+}
+.near-events {
+  max-width: 32em;
+  color: var(--sub);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .value > span {
   display: flex;

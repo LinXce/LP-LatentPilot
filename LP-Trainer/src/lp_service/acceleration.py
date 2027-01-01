@@ -1,6 +1,7 @@
 """Plan Canvas acceleration once, leaving native training and old graphs explicit."""
 
 from lp_trainer.files import UserError, fingerprint
+from lp_trainer.kernels.hardware import native_bf16, tuned_moss
 from lp_trainer.kernels.registry import MOSS, OPERATORS, allows, candidates
 from lp_trainer.kernels.settings import validate_requests
 from lp_trainer.tuning import NATIVE_ALTERNATIVES
@@ -29,6 +30,10 @@ def _protected(branch, node, flat):
         if owner["kind"] in ("precision", "kernels"):
             keys.discard(field)
     keys.update(flat)
+    # The editor exposes a single three-way choice. Keep an explicit boolean
+    # (including one supplied by an old template or a shared input) authoritative.
+    if "training.gradient_checkpointing" in keys:
+        keys.add("runtime.auto_checkpoint")
     return sorted(key[8:] for key in keys if key.startswith("runtime.") and key != "runtime.cache_dir")
 
 
@@ -52,7 +57,7 @@ def _rules(cfg, strategy, card, limit, locked, reasons):
     if r["device"] != "cuda":
         reasons.append("使用 CPU，保留原计算设置。")
         return changes
-    capable = bool(card and card["capability"][0] >= 8)
+    capable = bool(card and native_bf16(card.get("capability")))
     if not card:
         reasons.append("无法可靠识别当前显卡，跳过硬件特化和历史匹配。")
     elif not capable:
@@ -71,6 +76,8 @@ def _rules(cfg, strategy, card, limit, locked, reasons):
         return changes
     if not card and not limit and strategy != "memory":
         return changes
+    if strategy != "compatible" and t["gradient_checkpointing"]:
+        choose("auto_checkpoint", True)
     choose("auto_offload", True)
     # Estimate a pressure band, not a fit guarantee. The worker has the actual
     # tensor shapes, live free memory, adapter layout and memory planner.
@@ -86,14 +93,16 @@ def _rules(cfg, strategy, card, limit, locked, reasons):
             choose("activation_offload", True)
             if r["activation_offload"] and allows(trial, "ffn_chunks"):
                 choose("ffn_chunk_rows", 4096)
-    elif strategy != "compatible" and r["compute_mode"] != "deterministic" and r["kernel_mode"] != "legacy":
+    elif capable and strategy != "compatible" and r["compute_mode"] != "deterministic" and r["kernel_mode"] != "legacy":
         if (t["gradient_checkpointing"] and not r["activation_offload"]
-                and r["activation_cache_mib"] and base in MOSS):
+                and r["activation_cache_mib"] and base in (*MOSS, "anima", "krea2")):
             choose("adaptive_cache", True)
-        if (strategy == "speed" and capable and limit >= 12288 and base in MOSS
+        if (strategy == "speed" and tuned_moss(card.get("capability")) and limit >= 12288 and base in MOSS
                 and r["compute_mode"] == "fast_int8" and allows(trial, "weight_prefetch")):
             choose("weight_prefetch", "overlap")
         reasons.append("按底模和微调算法筛选融合路径，训练时再核对张量尺寸和可用显存。")
+    if r.get("auto_checkpoint") and r.get("adaptive_cache") and strategy in ("speed", "memory"):
+        choose("adaptive_cache_policy", strategy)
     return changes
 
 
@@ -137,7 +146,8 @@ def plan(branch, flat):
 
 
 def describe_operators(decision, cfg, transformer=None, resources=None):
-    decision["candidates"] = candidates(cfg, transformer, resources)
+    capability = (decision.get("machine") or {}).get("capability")
+    decision["candidates"] = candidates(cfg, transformer, resources, capability=capability)
     decision["operators"] = [OPERATORS[k].title for k, state in decision["candidates"].items()
                              if state == "candidate"]
 

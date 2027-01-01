@@ -9,6 +9,7 @@ from torch.nn.attention import SDPBackend, sdpa_kernel
 from torch.utils._python_dispatch import TorchDispatchMode
 
 from . import moss_varlen
+from .hardware import tuned_moss
 
 _ACTIVE = ContextVar("lp_sdpa_plan", default=None)
 _BACKENDS = {
@@ -51,7 +52,7 @@ class Attention:
         preference = r.get("attention_backend", "auto")
         optimize = (preference == "auto" and cfg["components"]["base_model"] in MOSS
                     and r.get("compute_mode") == "fast_int8" and device.type == "cuda"
-                    and not torch.version.hip and torch.cuda.get_device_capability(device) == (12, 0)
+                    and not torch.version.hip and tuned_moss(torch.cuda.get_device_capability(device))
                     and torch.backends.cudnn.is_available()
                     and not torch.backends.cuda.is_flash_attention_available())
         plan = cls(preference, optimize_moss=optimize, fuse_query=r.get("kernel_mode") == "experimental")

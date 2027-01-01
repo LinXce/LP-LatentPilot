@@ -3,6 +3,8 @@
 import math
 
 from ...models.moss_layout import TARGETS, moss_policy
+from ..projection_policy import active_ranks as active_ranks
+from ..projection_policy import first_adapted as first_adapted
 from ..projection_policy import validate_groups as check_groups
 
 
@@ -23,12 +25,5 @@ def resolve_layout(dit, options, default_lr):
     return result
 
 
-def first_adapted(options):
-    if options.get("mod_rank"):
-        return 0
-    return min(min(item.get("blocks", []),default=0) for item in options.get("groups") or [options])
-
-
-def max_rank(options):
-    return max(options.get("mod_rank",0),
-               *(item.get("rank",options["rank"]) for item in options.get("groups") or [options]))
+def max_rank(options, depth=42):
+    return max(options.get("mod_rank", 0), *active_ranks(options, depth))

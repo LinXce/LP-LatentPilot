@@ -1,0 +1,329 @@
+.simple-config {
+  container: setup / inline-size;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+.simple-top,
+.simple-top h2,
+.simple-group header,
+.simple-group h3,
+.simple-owner-head,
+.simple-warning {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.simple-top {
+  padding: 12px var(--gutter-page);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.simple-top h2,
+.simple-group h3,
+.simple-empty h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.simple-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  margin-left: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.simple-top button,
+.simple-group header button,
+.simple-owner-head button,
+.simple-warning button,
+.settings-toolbar .simple-link {
+  font-size: 13px;
+  padding: 6px 9px;
+  gap: 5px;
+}
+.simple-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.simple-index {
+  padding: 22px 12px;
+  width: clamp(154px, 16cqw, 198px);
+  flex-shrink: 0;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  overflow: auto;
+}
+.simple-index button {
+  display: flex;
+  width: 100%;
+  padding: 10px 12px;
+  gap: 8px;
+  justify-content: flex-start;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.simple-index button[aria-current='step'] {
+  color: var(--a);
+  font-weight: 650;
+  background: var(--active);
+  box-shadow: inset 3px 0 var(--a);
+}
+.simple-count {
+  margin-left: auto;
+  padding: 1px 5px;
+  color: var(--warn);
+  background: var(--warn-bg);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.simple-index .simple-review {
+  color: var(--a);
+  white-space: normal;
+  justify-content: space-between;
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+}
+.simple-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 8px;
+}
+.simple-sheet {
+  width: min(100%, 1050px);
+  margin: 0 auto;
+  padding-inline: clamp(20px, 3.5cqw, 54px);
+}
+.simple-group {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border);
+}
+.simple-group:focus {
+  outline: none;
+}
+.simple-group h3 {
+  margin-right: auto;
+}
+.simple-group header {
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.simple-top svg,
+.simple-group h3 svg,
+.simple-index svg,
+.simple-empty > svg,
+.simple-warning button,
+.simple-detail {
+  color: var(--a);
+}
+.simple-group:focus-within h3 {
+  color: var(--a);
+}
+.simple-owner + .simple-owner {
+  padding-top: 9px;
+  margin-top: 7px;
+  border-top: 1px dashed var(--control-line);
+}
+.simple-owner-head {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  font-size: 13px;
+}
+.simple-owner-head strong {
+  overflow-wrap: anywhere;
+  margin-right: auto;
+  font-weight: 550;
+  color: var(--muted);
+}
+.simple-owner-head button,
+.simple-group .form-library,
+.simple-group .form-verify,
+.simple-detail {
+  padding-inline: 6px;
+  border: 1px solid var(--accent-line);
+  color: var(--a);
+}
+.simple-owner-head:empty {
+  display: none;
+}
+.simple-placement {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px var(--gutter-page);
+  align-items: start;
+  padding-top: 9px;
+}
+.simple-placement .strategy-setting {
+  flex-wrap: wrap;
+}
+.simple-placement .vram-picker {
+  font-size: 13px;
+}
+.simple-placement .detail,
+.simple-placement .tip {
+  font-size: 12px;
+  margin: 3px 0;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.simple-warning {
+  padding: 2px 9px;
+  margin-block: 6px;
+  color: var(--warn);
+  font-size: 13px;
+  background: var(--warn-bg);
+  border-left: 2px solid currentColor;
+}
+.simple-warning span {
+  overflow-wrap: anywhere;
+  margin-right: auto;
+}
+.simple-warning button {
+  flex: none;
+  padding: 3px 6px;
+}
+.simple-foot {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 18px 0 30px;
+}
+.simple-empty {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  margin: auto;
+  text-align: center;
+  padding: 20px;
+  overflow: auto;
+}
+.simple-empty p {
+  margin: 0;
+  color: var(--muted);
+}
+.simple-config .parameter-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px 18px;
+}
+.simple-group[data-step='model'] .field.boolean {
+  margin-block-start: 0;
+}
+.simple-config .parameter-grid .field {
+  padding-block: 5px;
+}
+.simple-config .simple-group[data-step='model'] .setting-cell:has([data-parameter='model.offline']) {
+  align-content: center;
+}
+.simple-config .parameter-grid > .setting-cell:only-child {
+  grid-column: 1/-1;
+}
+@container setup (width > 1050px) {
+  .simple-group[data-step='model'] .parameter-grid:has([data-parameter='components.base_model']) {
+    grid-template-columns: 1fr 1.45fr 0.8fr;
+  }
+  .simple-group[data-step='model'] .setting-cell:has([data-parameter='model.root']) {
+    grid-column: auto;
+  }
+  .simple-config .simple-group[data-step='model'] .setting-cell:has([data-parameter='model.offline']) {
+    align-self: end;
+    padding-bottom: 6px;
+  }
+}
+@container setup (max-width:1050px) {
+  .simple-config .parameter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .simple-config .simple-group[data-step='model'] .setting-cell:has([data-parameter='model.offline']) {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+    margin-bottom: 7px;
+  }
+}
+@container setup (max-width:800px) {
+  .simple-top {
+    padding: 9px 14px;
+  }
+  .simple-layout {
+    flex-direction: column;
+  }
+  .simple-index {
+    display: flex;
+    gap: 5px;
+    width: 100%;
+    padding: 6px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .simple-index button {
+    flex: none;
+    width: auto;
+    font-size: 13px;
+    padding: 6px;
+    gap: 5px;
+  }
+  .simple-index button[aria-current='step'] {
+    box-shadow: inset 0 -2px var(--a);
+  }
+  .simple-index .simple-review {
+    margin: 0;
+    border: 0;
+    white-space: nowrap;
+  }
+  .simple-index button svg {
+    display: none;
+  }
+  .simple-sheet {
+    padding-inline: 16px;
+  }
+}
+@container setup (max-width:560px) {
+  .simple-placement,
+  .simple-config .parameter-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .simple-config .parameter-grid .long-setting {
+    grid-column: auto;
+  }
+  .simple-config .simple-group[data-step='model'] .setting-cell:has([data-parameter='model.offline']) {
+    grid-column: auto;
+    grid-row: auto;
+    margin-bottom: 0;
+  }
+  .simple-count {
+    display: none;
+  }
+  .simple-top h2 {
+    font-size: 14px;
+    margin-right: auto;
+  }
+  .simple-top button {
+    padding: 6px;
+    font-size: 12px;
+  }
+  .simple-top button svg,
+  .simple-title {
+    display: none;
+  }
+  .simple-group {
+    padding-block: 14px;
+  }
+}
+@container training (max-width:550px) {
+  .settings-toolbar .simple-link svg {
+    display: none;
+  }
+  .settings-toolbar .simple-link {
+    padding-inline: 5px;
+  }
+  .settings-toolbar .form-total {
+    display: none;
+  }
+}

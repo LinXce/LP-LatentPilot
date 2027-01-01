@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { example, offline } from '../src/flow/graph.ts'
 import { effectiveParameters, filterParameters } from '../src/flow/effectiveParameters.ts'
-import type { Check } from '../src/flow/checkReport.ts'
+import { placementEstimate, type Check } from '../src/flow/checkReport.ts'
 import { bytes, errorMessage } from '../src/format.ts'
 
 const specs = offline.capabilities.nodes
@@ -28,6 +28,30 @@ function sample(): Check {
   }
 }
 
+test('automatic checkpoints appear once with the planned choice and both native search keys', () => {
+  const report = sample()
+  report.effective = { training: { gradient_checkpointing: true }, runtime: { auto_checkpoint: true } }
+  report.sources = { 'training.gradient_checkpointing': 'default', 'runtime.auto_checkpoint': 'runtime' }
+  report.estimates = {
+    schedule: {
+      checkpoint: 'adaptive',
+      policy: 'speed',
+      automatic: true,
+      depth: 42,
+      manual_blocks: 36,
+      dynamic_offload: true,
+      margin_bytes: 0,
+      auto_checkpoint: true,
+      checkpoint_eager: true,
+    },
+  } as Check['estimates']
+  const rows = effectiveParameters(report, example(), specs)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].text, '自动 · 预计免重算')
+  for (const key of Object.keys(report.sources)) assert.equal(filterParameters(rows, key).length, 1)
+  assert.equal(rows[0].src, 'runtime')
+})
+
 test('effective fields keep source order, active duration, exact defaults and legacy search terms', () => {
   const report = sample()
   const rows = effectiveParameters(report, example(), specs)
@@ -48,6 +72,43 @@ test('effective fields keep source order, active duration, exact defaults and le
   assert.equal(updated[0].name, 'train')
   assert.equal(updated[1].key, 'training.max_epochs')
   assert.deepEqual(effectiveParameters(undefined, undefined, specs), [])
+})
+
+test('live placement replaces all related sizes together and old reports keep their budget estimate', () => {
+  const estimates = {
+    trainable: 32,
+    estimated_device_bytes: 900,
+    reserve_bytes: 300,
+    resident_model_bytes: 600,
+    offloaded_blocks: 2,
+  }
+  const schedule = {
+    checkpoint: 'adaptive',
+    policy: 'balanced',
+    depth: 12,
+    automatic: true,
+    manual_blocks: 1,
+    margin_bytes: 20,
+    dynamic_offload: true,
+    planned_bytes: 600,
+    planned_blocks: 7,
+  } as const
+  const old = { need: 900, blocks: 2, resident: 600, live: false }
+  const projected = { need: 600, blocks: 7, resident: 300, live: false }
+  assert.deepEqual(placementEstimate(estimates), old)
+  assert.deepEqual(placementEstimate({ ...estimates, schedule }), projected)
+  assert.deepEqual(
+    placementEstimate({
+      ...estimates,
+      schedule: { ...schedule, checkpoint_eager: true, eager_planned_bytes: 830 },
+    }),
+    { ...projected, need: 830 },
+  )
+  assert.deepEqual(placementEstimate({ ...estimates, schedule: { ...schedule, available_bytes: 0 } }), {
+    ...projected,
+    live: true,
+  })
+  assert.equal(placementEstimate(undefined).need, undefined)
 })
 
 test('low-memory placement reports its controlling field and effective count without editing the report', () => {

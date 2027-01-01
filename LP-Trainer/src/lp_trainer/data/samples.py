@@ -8,6 +8,7 @@ from PIL import Image, ImageOps
 
 from ..components import registry
 from ..files import UserError, fingerprint, sha256
+from ..plan import scheduled_previews
 from . import adjustments, masks, pixels
 from .layout import load_tags, tags_prompt, to_layout
 from .pixels import processed_image as processed_image
@@ -218,7 +219,8 @@ def measure_captions(component, config, parts, samples, *, report=False, check=N
     from ..plan import uses_tokens
 
     prompts = {"empty": ""} if config["data"]["caption_dropout"] else {}
-    prompts.update(component.preview_prompts(config["sample"]))
+    if scheduled_previews(config["sample"]):
+        prompts.update(component.preview_prompts(config["sample"]))
     conditions = {label: {"image": f"sample/{label}", "caption": f"sample/{label}", "prompt": text}
                   for label, text in prompts.items()}
     directions = direction_prompts(config["data"], samples[0]) if samples else {}

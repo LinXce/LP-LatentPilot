@@ -244,11 +244,13 @@ class AnimaRuntimeTests(unittest.TestCase):
                 del loaded
 
     def test_native_adapter_update_export_import_and_recomputation(self):
-        for method in ("lora", "lokr"):
-            with self.subTest(method=method), tempfile.TemporaryDirectory() as temp:
+        for method, ranks in (("lora", []), ("lora", [2, 5]), ("lokr", [])):
+            with self.subTest(method=method, ranks=ranks), tempfile.TemporaryDirectory() as temp:
                 selected = REGISTRY.resolve({}, base_model="anima", adapter=method)
                 opts = dict(rank=2, alpha=2., dropout=.1, targets="custom",
                             projections=["q", "cross_k", "ffn_down"], blocks=[0, 1])
+                if ranks:
+                    opts["block_ranks"] = ranks
                 if method == "lokr":
                     opts["factor"] = 2
                 layout = POLICY.layout(opts, 1e-4)
@@ -260,6 +262,10 @@ class AnimaRuntimeTests(unittest.TestCase):
                 bound = selected.adapter.bind(run, model, layout, torch.device("cpu"))
                 model.preserve_rng = bound.preserve_rng
                 self.assertEqual(len(bound.targets), 6)
+                if ranks:
+                    for layer, rank in enumerate(ranks):
+                        for name in opts["projections"]:
+                            self.assertEqual(bound.targets[path(layer, name)].down.shape[0], rank)
                 self.assertEqual(sum(t.numel() for t in bound.params.values()),
                                  selected.adapter.parameter_count(opts, layout))
                 opt = torch.optim.AdamW(bound.params.values(), lr=.01)

@@ -107,3 +107,34 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(result["skipped"], 1)
         self.assertEqual(result["updates"], 1)
         self.assertEqual(p.report(), result)
+
+    def test_partial_reports_are_bounded_and_keep_the_final_average(self):
+        p = StepProfile(SimpleNamespace(type="cpu"))
+        counts = []
+        with patch("time.perf_counter", side_effect=[i * .001 for i in range(96)]):
+            for _ in range(32):
+                p.begin()
+                p.mark("forward")
+                self.assertIsNone(p.preview())
+                p.end(ema=False)
+                if preview := p.preview():
+                    counts.append(preview["updates"])
+                self.assertIsNone(p.preview())
+        self.assertEqual(counts, [1, 4, 16, 32])
+        self.assertEqual(p.report()["mean_ms"], {"forward": 1., "finish": 1.})
+
+    def test_preview_does_not_wait_for_cuda_or_publish_incomplete_samples(self):
+        from unittest.mock import Mock
+
+        p = StepProfile(SimpleNamespace(type="cuda"))
+        start, end = Mock(), Mock()
+        start.elapsed_time.return_value = 3.5
+        end.query.side_effect = [False, True, True]
+        p.intervals = [("backward", start, end)]
+        p.samples = 1
+        self.assertIsNone(p.preview())
+        start.elapsed_time.assert_not_called()
+        self.assertEqual(p.preview()["mean_ms"], {"backward": 3.5})
+        end.synchronize.assert_not_called()
+        p.truncated = True
+        self.assertFalse(p.report()["mean_ms"])

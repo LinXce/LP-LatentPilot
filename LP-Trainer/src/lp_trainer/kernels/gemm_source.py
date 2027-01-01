@@ -4,8 +4,9 @@ The caller checks contiguous operands, 16-byte alignment, whole output tiles
 and K steps. Only the token dimension is ragged. No global INT32 output.
 """
 from ..models.cuda_sources import _CONVERT, _MMA
+from .moss_split_source import RESTORE
 
-SOURCE = _CONVERT + _MMA + r"""
+SOURCE = _CONVERT + _MMA + "\n#if LP_SPLIT\n" + RESTORE + "\n#endif\n" + r"""
 // One 128x128 tile, four warps. Each shared row contains four 16-byte
 // vectors. XOR the vector number so eight consecutive rows use all 32 banks.
 __device__ __forceinline__ int swizzle(int row, int vec) {
@@ -55,6 +56,9 @@ extern "C" __global__ void __launch_bounds__(128) lp_int8_gemm(
         , const unsigned *low, const unsigned *up, double alpha
 #elif LOKR
         , double alpha
+#endif
+#if LP_SPLIT
+        , const float2 *high, const char2 *columns
 #endif
         ) {
     int t = threadIdx.x, lane = t & 31;
@@ -122,6 +126,9 @@ extern "C" __global__ void __launch_bounds__(128) lp_int8_gemm(
         int pos = col/2 + pair;
         float2 w = count > 1 ? ((const float2 *)weights)[pos] : make_float2(1.f, 1.f);
         if (count == 1) w = make_float2(weights[0], weights[0]);
+#if LP_SPLIT
+        char2 wx = columns[pos*2], wy = columns[pos*2+1];
+#endif
         #pragma unroll
         for (int i = 0; i < 4; ++i) {
             int row = r + wm + group + 16*i;
@@ -141,8 +148,16 @@ extern "C" __global__ void __launch_bounds__(128) lp_int8_gemm(
                 int m = row + h * 8;
                 if (m < rows) {
                     float step = s[m];
+#if LP_SPLIT
+                    // The two BF16 inputs were excluded from the activation
+                    // scale. Restore them before scaling W and rounding to BF16.
+                    float2 v = high[m];
+                    float x = restore_channel(d[i][j][2*h], step, v, wx) * w.x;
+                    float y = restore_channel(d[i][j][2*h+1], step, v, wy) * w.y;
+#else
                     float x = (float)d[i][j][2*h] * step * w.x;
                     float y = (float)d[i][j][2*h+1] * step * w.y;
+#endif
 #if LOKR
                     // Each CTA owns its output tile. Read the native BF16
                     // projection before the block barrier and final store.

@@ -24,8 +24,13 @@ _STATISTICS = ("offloaded", "trained_examples", "seconds", "setup_seconds", "upd
                "prefetched", "prefetch_hits", "prefetch_joined", "prefetch_limited", "peak_allocated_mib", "peak_reserved_mib", "peak_process_mib",
                "profile_updates", "profile_cuda", "profile_prepare_ms", "profile_data_ms", "profile_forward_ms",
                "profile_backward_ms", "profile_clip_ms", "profile_optimizer_ms", "profile_paged_update_ms",
-               "profile_ema_ms", "profile_finish_ms", "disk_guard",
+               "profile_ema_ms", "profile_finish_ms", "profile_truncated", "disk_guard",
                "activation_reductions", "activation_restores", "activation_final_level",
+               "checkpoint_total_blocks", "checkpoint_blocks", "checkpoint_attention_blocks",
+               "adaptive_checks", "adaptive_pressure_checks", "adaptive_predicted_checks",
+               "adaptive_matched_pairs", "adaptive_initial_images_per_sec", "adaptive_reduced_images_per_sec",
+               "adaptive_min_throughput_pct", "adaptive_prefer_reduced",
+               "adaptive_min_free_mib", "adaptive_budget_mib", "residency_moves", "residency_peak_host_blocks",
                "zero_grad_streak", "unchanged_streak", "update_checks", "update_changes")
 
 

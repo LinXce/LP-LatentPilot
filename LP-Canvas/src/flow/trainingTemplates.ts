@@ -24,15 +24,47 @@ export const sampleTitle = 'MOSS · 训练中采样'
 export const speedTitle = 'MOSS · INT8 测速'
 
 const trialSteps = 20
-const mossPlan = { epochs: 50, interval: 4 }
+const mossPlan = { epochs: 50, interval: 4, warmup: 0.05 }
 const attentionPlan = { epochs: 10, interval: 2 }
 
-// Keep the short demo, fixed benchmark and full epoch-based recipe independent.
-// Only the benchmark preserves the two measured 672x1568 buckets at 1040.
-function mossRecipe(mode: 'standard' | 'speed' | 'regular') {
-  const regular = mode === 'regular'
+// Only template factories opt into this branch. Restoring a saved graph never adds nodes.
+function withSampler(
+  source: Workflow,
+  sample: Params = { 'sample.enabled': false },
+  prompts: Params = {
+    'sample.prompts': [
+      {
+        prompt: 'a red fox sitting in a pine forest, soft morning light, detailed fur, natural colors',
+        width: 768,
+        height: 768,
+      },
+    ],
+    'sample.negative_prompt':
+      'blurry, low quality, distorted anatomy, extra limbs, text, watermark, signature',
+  },
+) {
+  const w = {
+    ...source,
+    nodes: [
+      ...source.nodes,
+      newBlock('sample', 0, 0, sample, 'sample'),
+      newBlock('prompts', 0, 0, prompts, 'prompts'),
+    ],
+    edges: [...source.edges, link(source.target, 'sample', 'sample'), link('prompts', 'sample', 'prompts')],
+  }
+  return { ...w, nodes: layout(w) }
+}
+
+export function defaultWorkflow() {
+  return withSampler(example())
+}
+
+// Trial and epoch runs differ only in duration, save interval, and warmup unit.
+// The sampling demo and benchmark keep their own hardware settings.
+function mossRecipe(mode: 'standard' | 'speed' | 'regular' | 'trial') {
+  const starter = mode === 'regular' || mode === 'trial'
   const speed = mode === 'speed'
-  const accelerated = regular || speed
+  const accelerated = starter || speed
   const w = example()
   const options: Record<string, Params> = {
     model: { 'model.offline': true },
@@ -40,33 +72,37 @@ function mossRecipe(mode: 'standard' | 'speed' | 'regular') {
     dataset: {
       'data.resolution': speed ? 1040 : 1024,
       'data.buckets': true,
-      'data.max_tokens': regular ? 4096 : 0,
+      'data.max_tokens': starter ? 4096 : 0,
     },
     adapter: {
       'lora.targets': 'all',
       'lora.rank': accelerated ? 32 : 16,
       'lora.alpha': accelerated ? 128 : 16,
     },
-    output: regular
-      ? {
-          'output.name': 'moss-muon',
-          'training.save_every': 0,
-          'training.save_every_epochs': mossPlan.interval,
-        }
-      : { 'output.name': speed ? 'moss-int8-speed' : 'demo', 'training.save_every': speed ? 76 : 10 },
+    output:
+      mode === 'regular'
+        ? {
+            'output.name': 'moss-muon',
+            'training.save_every': 0,
+            'training.save_every_epochs': mossPlan.interval,
+          }
+        : { 'output.name': speed ? 'moss-int8-speed' : 'demo', 'training.save_every': speed ? 76 : 10 },
     train: {
-      ...(regular
+      ...(mode === 'regular'
         ? { 'training.max_epochs': mossPlan.epochs }
         : { 'training.max_steps': speed ? 152 : trialSteps }),
       'training.seed': accelerated ? 0 : 42,
       'training.gradient_accumulation_steps': accelerated ? 1 : 2,
       'training.batch_size': 1,
     },
-    optimizer: regular
+    optimizer: starter
       ? {
           'training.learning_rate': 0.00005,
           'training.schedule': 'constant',
-          'training.warmup_ratio': 0.05,
+          // Trial runs also work with older engines without warmup_ratio.
+          ...(mode === 'trial'
+            ? { 'training.warmup_steps': Math.round(trialSteps * mossPlan.warmup) }
+            : { 'training.warmup_ratio': mossPlan.warmup }),
           'training.weight_decay': 0.01,
           'training.max_grad_norm': 1,
         }
@@ -78,9 +114,9 @@ function mossRecipe(mode: 'standard' | 'speed' | 'regular') {
         },
     runtime: {
       'training.precision': 'bf16',
-      'runtime.activation_offload': !accelerated,
+      // Let the engine choose the reserve floor and activation offload for starters.
+      ...(!starter && { 'runtime.activation_offload': !accelerated, 'runtime.train_reserve_gib': 6 }),
       'runtime.auto_offload': true,
-      'runtime.train_reserve_gib': 6,
       'runtime.vae_tiling': true,
       'runtime.ram_cache_mib': 256,
     },
@@ -95,20 +131,8 @@ function mossRecipe(mode: 'standard' | 'speed' | 'regular') {
       'runtime.device': 'cuda',
       'runtime.compute_mode': 'fast_int8',
       'runtime.offload_blocks': 36,
-      'training.gradient_checkpointing': true,
     })
-    if (regular) options.runtime['runtime.base_storage'] = 'int8'
-  } else {
-    options.prompts = {
-      'sample.prompts': [{ prompt: 'an orange grid on a pale blue background', width: 768, height: 768 }],
-      'sample.negative_prompt': 'blurry, text, watermark, low quality',
-    }
-    options.sample = {
-      'sample.steps': 12,
-      'sample.guidance': 3,
-      'sample.every_steps': 10,
-      'sample.at_end': true,
-    }
+    if (starter) options.runtime['runtime.base_storage'] = 'int8'
   }
   for (const n of w.nodes) Object.assign(n.params, options[n.kind])
   for (const port of ['optimizer', 'runtime']) {
@@ -117,20 +141,26 @@ function mossRecipe(mode: 'standard' | 'speed' | 'regular') {
     w.nodes.push(node)
     w.edges.push(link(port, 'train', port))
   }
-  if (options.sample) {
-    w.nodes.push(
-      newBlock('sample', 0, 0, options.sample, 'sample'),
-      newBlock('prompts', 0, 0, options.prompts, 'prompts'),
-    )
-    w.edges.push(link('train', 'sample', 'sample'), link('prompts', 'sample', 'prompts'))
-  }
   return w
 }
 
 export function preset(mode: 'standard' | 'speed' = 'standard') {
   const w = mossRecipe(mode)
   w.name = mode === 'speed' ? speedTitle : sampleTitle
-  return { ...w, nodes: layout(w) }
+  if (mode === 'speed') return { ...w, nodes: layout(w) }
+  return withSampler(
+    w,
+    {
+      'sample.steps': 12,
+      'sample.guidance': 3,
+      'sample.every_steps': 10,
+      'sample.at_end': true,
+    },
+    {
+      'sample.prompts': [{ prompt: 'an orange grid on a pale blue background', width: 768, height: 768 }],
+      'sample.negative_prompt': 'blurry, text, watermark, low quality',
+    },
+  )
 }
 
 function familyTemplate(base: 'anima' | 'krea2', trial: boolean) {
@@ -179,8 +209,18 @@ function familyTemplate(base: 'anima' | 'krea2', trial: boolean) {
 }
 
 const families = {
-  moss_image_base: { name: 'MOSS-Image Base', variant: 'Base', output: 'moss-muon' },
-  moss_image_sft: { name: 'MOSS-Image SFT', variant: 'SFT', output: 'moss-sft-muon' },
+  moss_image_base: {
+    name: 'MOSS-Image Base',
+    variant: 'Base',
+    output: 'moss-muon',
+    trial: 'moss-base-trial',
+  },
+  moss_image_sft: {
+    name: 'MOSS-Image SFT',
+    variant: 'SFT',
+    output: 'moss-sft-muon',
+    trial: 'moss-sft-trial',
+  },
   anima: { name: 'Anima Base', rank: 32 },
   krea2: { name: 'Krea 2 RAW', rank: 16 },
 } as const
@@ -224,20 +264,9 @@ export function sliderTemplate(base: Base): Recipe {
         w.nodes.push(newBlock(part, 0, 0, {}, part))
         w.edges.push(link(part, 'train', part))
       }
-      return { ...w, nodes: layout(w) }
+      return withSampler(w)
     },
   }
-}
-
-function mossTrial(base: 'moss_image_base' | 'moss_image_sft') {
-  const w = example()
-  w.nodes.push(newBlock('runtime', 0, 0, {}, 'runtime'))
-  w.edges.push(link('runtime', 'train', 'runtime'))
-  node(w, 'model')!.params['model.offline'] = true
-  node(w, 'train')!.params['training.max_steps'] = trialSteps
-  node(w, 'output')!.params['output.name'] =
-    base === 'moss_image_base' ? 'moss-base-trial' : 'moss-sft-trial'
-  return w
 }
 
 // Keep historical recipes available by their exact names, including the
@@ -251,7 +280,7 @@ export function trainingTemplate(
   const trial = purpose === '快速试训'
   const title = family.name + ' · ' + purpose
   const { epochs, interval } = moss ? mossPlan : attentionPlan
-  const detail = trial ? `${trialSteps} 步，检查模型和数据` : `${epochs} 轮，每 ${interval} 轮保存 LoRA`
+  const detail = trial ? `${trialSteps} 步，检查训练与保存` : `${epochs} 轮，每 ${interval} 轮保存`
   const plan = `按完整数据集训练 ${epochs} 轮，每 ${interval} 轮保存。`
   const common = {
     title,
@@ -273,15 +302,15 @@ export function trainingTemplate(
       requires: trial ? undefined : 'warmup_ratio',
       summary: (optimizer) =>
         trial
-          ? `本地 ${family.name} 使用 ${optimizer} 试训 ${trialSteps} 步，确认能读取图片、文本标签并保存 LoRA。`
+          ? `沿用常规训练的 ${optimizer}、1024 分辨率、Rank 32 / Alpha 128 和第 10–41 层，INT8 加速试训 ${trialSteps} 步。`
           : plan +
             `${optimizer} · 1024 · Rank 32 / Alpha 128 · 第 10–41 层。CUDA + BF16 + INT8，5% 预热后保持 0.00005。`,
       create: () => {
-        const w = trial ? mossTrial(base) : mossRecipe('regular')
-        w.name = title
+        const w = mossRecipe(trial ? 'trial' : 'regular')
         node(w, 'model')!.params['components.base_model'] = base
-        if (!trial) node(w, 'output')!.params['output.name'] = families[base].output
-        return { ...w, nodes: layout(w) }
+        node(w, 'output')!.params['output.name'] = trial ? families[base].trial : families[base].output
+        w.name = title
+        return withSampler(w)
       },
     }
   }
@@ -301,7 +330,7 @@ export function trainingTemplate(
     create: () => {
       const w = familyTemplate(base, trial)
       w.name = title
-      return { ...w, nodes: layout(w) }
+      return withSampler(w)
     },
   }
 }
@@ -320,6 +349,8 @@ export const smallExample: Recipe = {
     node(w, 'output')!.params['output.name'] = 'moss-muon-ultra-vram'
     node(w, 'train')!.params['training.ema_device'] = 'cpu'
     const rt = node(w, 'runtime')!
+    // Preserve the 512 example's original settings when leaving low VRAM mode.
+    Object.assign(rt.params, { 'runtime.activation_offload': false, 'runtime.train_reserve_gib': 6 })
     Object.assign(rt, updateMode(rt.params, rt.inactive, 'runtime.low_vram', true))
     rt.params['runtime.vae_encode_cpu'] = true
     node(w, 'dataset')!.params['data.resolution'] = 512

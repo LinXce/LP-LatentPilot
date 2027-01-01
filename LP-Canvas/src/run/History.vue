@@ -1,18 +1,21 @@
 <script setup lang="ts">
-import { ref, computed, watch, shallowRef } from 'vue'
-import { Workflow, Copy, FileOutput } from '@lucide/vue'
+import { ref, computed, watch, shallowRef, defineAsyncComponent } from 'vue'
+import { Workflow, Copy, FileOutput, CopyCheck } from '@lucide/vue'
 import { target } from './state'
 import type { Snapshot } from './protocol'
 import { requestSnapshot, derive, viewGraph, creating } from './history'
 import { doc, saveText, parameterMode } from '../flow/editor'
 import { differences } from '../flow/documents'
 import { online, snapshot } from '../client'
+const reuse = ref(false)
+const ReusePanel = defineAsyncComponent(() => import('./ReusePanel.vue'))
 const record = shallowRef<Snapshot>(),
   error = ref('')
 watch(
   () => target.value?.id,
   async (id, _, onCleanup) => {
     record.value = undefined
+    reuse.value = false
     error.value = ''
     if (!id) return
     let active = true
@@ -36,6 +39,10 @@ const text = (v: unknown) => (v === undefined ? '未指定' : JSON.stringify(v))
 <template>
   <div class="scroll history" v-if="target && record">
     <div class="flex-row commands">
+      <button class="outline" :aria-expanded="reuse" @click="reuse = !reuse">
+        <CopyCheck :size="14" />
+        复用部分参数
+      </button>
       <button class="outline" @click="viewGraph(target.id, record)">
         <Workflow :size="14" />
         {{ parameterMode ? '查看只读参数' : '查看只读画布' }}
@@ -57,6 +64,13 @@ const text = (v: unknown) => (v === undefined ? '未指定' : JSON.stringify(v))
         导出训练参数
       </button>
     </div>
+    <ReusePanel
+      v-if="reuse"
+      :key="target.id"
+      :record="record"
+      :source="target.name + ' · ' + target.id.slice(0, 7)"
+      @close="reuse = false"
+    />
     <p>
       提交时的工作流　{{ record.flow.name }} · 第 {{ record.flow.revision }} 版　引擎 {{ record.engine }}
     </p>

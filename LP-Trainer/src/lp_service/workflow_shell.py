@@ -1,4 +1,4 @@
-"""Select a saved workflow with the local file manager, without a shell command."""
+"""Open a verified directory or select a saved item in the local file manager."""
 
 import ctypes
 import os
@@ -21,16 +21,27 @@ def _select(shell, item):
     select(item, 0, None, 0)
 
 
+def open_directory(path):
+    if sys.platform == "linux":
+        _show(path, "ShowFolders")
+    else:
+        os.startfile(str(path), "open")
+
+
+def _show(path, method):
+    try:
+        subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1",
+                        "--object-path", "/org/freedesktop/FileManager1",
+                        "--method", "org.freedesktop.FileManager1." + method,
+                        f"['{path.as_uri()}']", ""], stdin=subprocess.DEVNULL, capture_output=True,
+                       check=True, timeout=5)
+    except subprocess.SubprocessError as exc:
+        raise OSError("文件管理器未响应") from exc
+
+
 def reveal(path):
     if sys.platform == "linux":
-        try:
-            subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1",
-                            "--object-path", "/org/freedesktop/FileManager1",
-                            "--method", "org.freedesktop.FileManager1.ShowItems",
-                            f"['{path.as_uri()}']", ""], stdin=subprocess.DEVNULL, capture_output=True,
-                           check=True, timeout=5)
-        except subprocess.SubprocessError as exc:
-            raise OSError("文件管理器未响应") from exc
+        _show(path, "ShowItems")
         return
     shell = ctypes.OleDLL("shell32")
     ole = ctypes.OleDLL("ole32")

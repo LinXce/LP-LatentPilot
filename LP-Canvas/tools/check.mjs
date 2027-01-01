@@ -54,6 +54,9 @@ const checks = [
   'check-restart',
   'check-shutdown',
   'check-artifacts',
+  'check-output-files',
+  'check-history-delete',
+  'check-workflow-tools',
   'check-history',
   'check-live',
   'check-presets',
@@ -79,6 +82,7 @@ const checks = [
   'check-model-manager',
   'check-lora',
   'check-groups',
+  'check-rank-budget',
   'check-budget',
   'check-experiments',
   'check-dense',
@@ -86,6 +90,7 @@ const checks = [
   'check-file',
   'check-compat',
   'check-logpages',
+  'check-curves-reuse',
   'check-insights',
 ]
 if (process.platform === 'win32') checks.push('check-launcher')

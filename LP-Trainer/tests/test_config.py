@@ -38,6 +38,38 @@ name = "测试 LoRA"
         self.path.write_text(self.body + extra, encoding="utf8")
         return config.load(self.path)
 
+    def test_auto_checkpoint_respects_old_native_settings_and_resume(self):
+        from lp_trainer.identity import settings_digest, snapshot_defaults
+
+        cfg = self.cfg()
+        self.assertFalse(cfg["runtime"].pop("auto_checkpoint"))
+        self.assertFalse(snapshot_defaults(cfg)["runtime"]["auto_checkpoint"])
+        auto = self.cfg("[runtime]\nauto_checkpoint=true")
+        self.assertEqual(settings_digest(auto), settings_digest(cfg))
+        off = self.cfg("[training]\ngradient_checkpointing=false")
+        self.assertNotEqual(settings_digest(off), settings_digest(auto))
+        with self.assertRaisesRegex(UserError, "重算"):
+            self.cfg("[runtime]\nauto_checkpoint=true\n[training]\ngradient_checkpointing=false")
+        with self.assertRaisesRegex(UserError, "auto_checkpoint"):
+            self.cfg('[runtime]\nauto_checkpoint="true"')
+
+    def test_adaptive_policy_is_optional_validated_and_resume_neutral(self):
+        from lp_trainer.identity import settings_digest, snapshot_defaults
+
+        cfg = self.cfg("[runtime]\nadaptive_cache=true")
+        self.assertEqual(cfg["runtime"]["adaptive_cache_policy"], "balanced")
+        digest = settings_digest(cfg)
+        del cfg["runtime"]["adaptive_cache_policy"]
+        self.assertEqual(snapshot_defaults(cfg)["runtime"]["adaptive_cache_policy"], "balanced")
+        self.assertEqual(settings_digest(cfg), digest)
+        for key in ("speed", "balanced", "memory"):
+            current = self.cfg(f'[runtime]\nadaptive_cache=true\nadaptive_cache_policy="{key}"')
+            self.assertEqual(current["runtime"]["adaptive_cache_policy"], key)
+            self.assertEqual(settings_digest(current), digest)
+        with self.assertRaisesRegex(UserError, "adaptive_cache_policy"):
+            self.cfg('[runtime]\nadaptive_cache_policy="invalid"')
+        self.assertFalse(self.cfg('[runtime]\nadaptive_cache_policy="memory"')["runtime"]["adaptive_cache"])
+
     def sample(self, name="a", caption="one tree"):
         Image.new("RGB", (171, 123), color="orange").save(self.ds / (name + ".png"))
         (self.ds / (name + ".txt")).write_text(caption, encoding="utf8")

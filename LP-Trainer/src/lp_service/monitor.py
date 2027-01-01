@@ -3,6 +3,7 @@
 import json
 
 from .store import LIVE
+from .run_management import ORDER, completions, latest
 
 _FIELDS = "name,base_model,adapter,status,stage,updated,start_step,progress,activity,plan"
 _RUNNING = ",".join("?" for _ in LIVE)
@@ -18,8 +19,7 @@ def _some(raw, fields):
 
 
 def _current(db, running, queued):
-    # The dispatcher executes the oldest ready submission. Newer queued jobs
-    # must not hide a running task. Once idle, show the last submitted record.
+    # Follow the dispatcher's queue order without hiding the live job.
     if running:
         row = db.execute(
             f"SELECT {_FIELDS},(SELECT info FROM live_controls WHERE run=runs.id) AS live "
@@ -27,8 +27,10 @@ def _current(db, running, queued):
         ).fetchone()
     elif queued:
         row = db.execute(
-            f"SELECT {_FIELDS} FROM runs WHERE status='queued' ORDER BY rowid LIMIT 1"
+            f"SELECT {_FIELDS} FROM runs WHERE status='queued' ORDER BY {ORDER} LIMIT 1"
         ).fetchone()
+    elif key := latest(db):
+        row = db.execute(f"SELECT {_FIELDS} FROM runs WHERE id=?", (key,)).fetchone()
     else:
         row = db.execute(f"SELECT {_FIELDS} FROM runs ORDER BY rowid DESC LIMIT 1").fetchone()
     if not row:
@@ -50,7 +52,7 @@ def _current(db, running, queued):
     return item
 
 
-def summary(store, counts=False, workflow=None):
+def summary(store, counts=False, workflow=None, notices=None):
     with store.connection() as db:
         db.execute("BEGIN")
         running = db.execute(f"SELECT count(*) FROM runs WHERE status IN ({_RUNNING})", LIVE).fetchone()[0]
@@ -72,6 +74,8 @@ def summary(store, counts=False, workflow=None):
                     (workflow,),
                 )
             ]
+        if notices is not None:
+            state["notices"] = completions(db, notices)
         if not counts:
             state["run"] = _current(db, running, queued)
         return state

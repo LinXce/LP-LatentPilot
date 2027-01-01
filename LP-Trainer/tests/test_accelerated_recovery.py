@@ -29,6 +29,32 @@ from tests.fixtures import tiny_pipeline
 class ExecutionTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available()
                          and torch.cuda.is_bf16_supported() and not torch.version.hip, "opt-in CUDA BF16")
+    def test_cuda_rank_profile_and_adaptive_stats(self):
+        self.enterContext(redirect_stdout(io.StringIO()))
+        self.enterContext(patch("socket.socket.connect", side_effect=AssertionError("network")))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        cfg = config.load(tiny_pipeline(root))
+        cfg["lora"]["block_ranks"] = [2, 6]
+        cfg["runtime"].update(device="cuda", compute_mode="fast_bf16", base_storage="fp8",
+                              kernel_mode="legacy", adaptive_cache=True, auto_offload=True,
+                              kernel_profile=True)
+        cfg["training"].update(max_steps=4, precision="bf16", optimizer="muon", gradient_checkpointing=True)
+        run = prepare(cfg)
+        for kind in ("latents", "text"):
+            with run.stage("cache-" + kind):
+                self.assertEqual(encode(run, kind), 0)
+        with run.stage("train"):
+            self.assertEqual(train(run), 0)
+        measured = summarize_run(run.directory)["metrics"]
+        self.assertEqual(measured["profile_updates"], 3)
+        self.assertEqual(measured["profile_cuda"], 1)
+        self.assertGreater(measured["profile_forward_ms"], 0.)
+        self.assertGreaterEqual(measured["adaptive_checks"], 1)
+        self.assertGreaterEqual(measured["adaptive_min_free_mib"], 0.)
+        self.assertEqual(run.cfg["lora"]["block_ranks"], [2, 6])
+
+    @unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available()
+                         and torch.cuda.is_bf16_supported() and not torch.version.hip, "opt-in CUDA BF16")
     def test_fp8_decode_and_adamw_switches_reach_training_and_report(self):
         self.enterContext(redirect_stdout(io.StringIO()))
         self.enterContext(patch("socket.socket.connect", side_effect=AssertionError("network")))

@@ -15,7 +15,7 @@ const hint = computed(() => {
   if (!info) return ''
   if (info.blocked) return info.blocked
   const ema = info.ema.size ? ' 8、4 GB 用 CPU 更新 EMA，其余档用训练设备。' : ''
-  return '选档会调整预算、卸载和缓存，开启梯度重算与 VAE 分块。' + ema
+  return '选档会调整预算、卸载和缓存，开启 VAE 分块。保留手动设置的梯度重算。' + ema
 })
 function change(event: Event) {
   const select = event.target as HTMLSelectElement
@@ -48,6 +48,7 @@ function change(event: Event) {
         v-for="tier in tierIds"
         :key="tier"
         :value="tier"
+        :disabled="tier === 'g4' && state.compactBlocked"
         :title="'预算 ' + tiers[tier].budget + ' GiB'"
       >
         {{ tiers[tier].label }}{{ compact ? '' : ' · 预算 ' + tiers[tier].budget + ' GiB' }}
@@ -58,7 +59,11 @@ function change(event: Event) {
     <p v-if="!compact" class="detail">
       {{
         state.blocked ||
-        (state.ema.size ? '同步调整卸载、缓存、重算和 EMA 设备。' : '同步调整卸载、缓存、重算和 VAE 分块。')
+        (state.compactBlocked
+          ? '4 GB 档需要将梯度重算设为自动或开启。'
+          : state.ema.size
+            ? '同步调整卸载、缓存和 EMA 设备。'
+            : '同步调整卸载、缓存和 VAE 分块。')
       }}
     </p>
   </div>

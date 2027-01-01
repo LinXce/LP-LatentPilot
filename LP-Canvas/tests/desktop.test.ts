@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { ref, nextTick } from 'vue'
+import { createExitGate, cancelExitWait, exitStage } from '../src/exitGate.ts'
 import {
   connectDesktop,
   showLightMonitor,
@@ -14,6 +16,42 @@ import {
 import { parkHistory, resumeHistory, forgetParkedHistory, type Session } from '../src/flow/trayHistory.ts'
 import { example } from '../src/flow/graph.ts'
 import { makePage, modified, decodePages, encodePages } from '../src/flow/pages.ts'
+
+test('exit gate rechecks late writes, rejects stale messages and stops watching when canceled', async () => {
+  const log: string[] = []
+  const busy = ref(true)
+  const gate = createExitGate(
+    (m) => log.push(m),
+    () => busy.value,
+  )
+  for (const id of ['0', '0001', '-3', '4294967296', '3:x']) gate.receive('check-exit:' + id)
+  assert.equal(log.length, 0)
+  gate.receive('check-exit:1')
+  gate.receive('check-exit:1')
+  assert.equal(exitStage.value, 'waiting')
+  cancelExitWait()
+  busy.value = false
+  await nextTick()
+  assert.deepEqual(log, ['close-wait:1', 'close-cancel:1'])
+  gate.receive('check-exit:2')
+  busy.value = true
+  assert(!gate.defer('1'))
+  assert(gate.defer('2'))
+  gate.receive('dismiss-close:1')
+  busy.value = false
+  await nextTick()
+  assert.deepEqual(log.slice(-3), ['close-check:2', 'close-wait:2', 'close-check:2'])
+  assert.equal(exitStage.value, 'checking')
+  gate.acknowledged('2')
+  assert.equal(exitStage.value, undefined)
+  busy.value = true
+  gate.receive('check-exit:3')
+  gate.receive('dismiss-close:3')
+  busy.value = false
+  await nextTick()
+  assert.equal(log.at(-1), 'close-wait:3')
+  gate.reset()
+})
 
 test('native requests commit the focused field, reject unknown messages and preserve unsaved edits', async (t) => {
   const events: string[] = []

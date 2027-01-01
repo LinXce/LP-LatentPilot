@@ -216,14 +216,18 @@ def capabilities():
             "catalog",
             "resources",
             "checks",
+            "cancel_check",
             "native",
             "queue",
+            "submission_receipt",
             "stream",
             "downloads",
             "artifacts",
+            "artifact_file_check",
             "samples",
             "shutdown",
             "history",
+            "history_delete",
             "restore",
             "branches",
             "output_sink",
@@ -241,6 +245,11 @@ def capabilities():
             "weight_copy",
             "weight_inspection",
             "forecasts",
+            "training_timeline",
+            "curve_events",
+            "queue_management",
+            "run_annotations",
+            "run_notifications",
             "diagnostics",
             "modules",
             "preview",
@@ -264,6 +273,7 @@ def capabilities():
             "workflow_files",
             "workflow_storage",
             "dataset_gallery",
+            "dataset_cover",
             "dataset_edits",
             "dataset_versions",
             "workflow_links",
@@ -278,6 +288,7 @@ def capabilities():
             "adaptive_tuning",
             "acceleration_policy",
             "node_presets",
+            "prompt_search",
             "browse_filter",
             "monitor",
         ],
@@ -303,7 +314,7 @@ def accepts(kind, key, field):
 
 def shareable(key, field):
     return (not field["path"] and key not in {"data.subsets", "data.slider_mode", "lora.groups", "model.search_dirs",
-                                             "training.stages", "output.name"}
+                                             "training.stages", "output.name", "lora.block_ranks", "runtime.auto_checkpoint"}
             and not key.startswith(("components.", "model.", "resume.")))
 
 

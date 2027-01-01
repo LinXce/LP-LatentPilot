@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Minus, X } from '@lucide/vue'
 import { isDesktop, frame } from '../desktop'
+import { lockedDialogs } from '../exitGate'
+import WindowControls from './WindowControls.vue'
 const props = defineProps<{
   title: string
   inline?: boolean
@@ -11,6 +13,18 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ close: [] }>()
 const layer = ref<HTMLDialogElement>()
+if (isDesktop)
+  watch(
+    () => props.closeLocked && !props.inline && !props.hideMinimize,
+    (locked, _, cleanup) => {
+      if (!locked) return
+      lockedDialogs.value++
+      cleanup(() => {
+        lockedDialogs.value--
+      })
+    },
+    { immediate: true },
+  )
 onMounted(() => {
   if (!props.inline) layer.value?.showModal()
 })
@@ -55,5 +69,6 @@ onBeforeUnmount(() => {
     </header>
     <div class="modal-content"><slot /></div>
     <footer v-if="$slots.footer"><slot name="footer" /></footer>
+    <WindowControls v-if="isDesktop && !inline && !hideMinimize" floating />
   </component>
 </template>

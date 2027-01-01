@@ -375,7 +375,7 @@ class ServiceChecks(unittest.TestCase):
     def test_accelerated_subnodes_keep_one_source_and_route_conflicts(self):
         raw = copy.deepcopy(self.raw)
         raw["runtime"].update(device="cuda", compute_mode="fast_int8", int8_gemm="fused", attention_backend="cudnn",
-                              kernel_profile=True, weight_prefetch="overlap", ffn_chunk_rows=2112)
+                              kernel_profile=True, weight_prefetch="overlap", ffn_chunk_rows=2112, moss_int8_split=True)
         raw["training"].update(precision="bf16", optimizer="muon", muon_update="fused", gradient_checkpointing=True)
         flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
         before = self.compile(flow)
@@ -384,6 +384,8 @@ class ServiceChecks(unittest.TestCase):
         after = self.compile(flow)
         self.assertEqual((before.native, before.key, before.cfg), (after.native, after.key, after.cfg))
         self.assertEqual(tomllib.loads(after.native)["runtime"]["ffn_chunk_rows"], 2112)
+        self.assertTrue(blocks(flow)["int8_kernel"]["params"]["runtime.moss_int8_split"])
+        self.assertTrue(tomllib.loads(after.native)["runtime"]["moss_int8_split"])
         self.assertEqual(tomllib.loads(after.native)["training"]["muon_update"], "fused")
         for host in ("runtime", "precision", "kernels"):
             params = blocks(flow)[host]["params"]
@@ -940,6 +942,25 @@ class ServiceChecks(unittest.TestCase):
         blocks(flow)["sample"]["params"]["sample.guidance"] = 1.0
         result, _ = inspect_branch(self.roots, self.compile(flow))
         self.assertEqual(result["state"], "ready")
+
+    def test_disabled_sampling_roundtrips_with_both_prompts_and_skips_model_checks(self):
+        raw = copy.deepcopy(self.raw)
+        rows = [dict(prompt="a lake", width=64, height=80)]
+        raw["sample"] = dict(enabled=False, prompts=rows, negative_prompt="noise", guidance=3.,
+                             at_start=True, at_end=True, every_steps=1, every_epochs=1, skip_layer=-1)
+        flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        self.assertIs(blocks(flow)["sample"]["params"]["sample.enabled"], False)
+        compiled = self.compile(flow)
+        self.assertEqual(compiled.sources["sample.enabled"], "sample")
+        self.assertEqual(compiled.cfg["sample"]["prompts"], rows)
+        self.assertEqual(compiled.cfg["sample"]["negative_prompt"], "noise")
+        self.assertEqual(self.compile(import_native(self.roots, compiled.native)).cfg, compiled.cfg)
+        blocks(flow)["prompts"]["params"]["sample.negative_prompt"] = ""
+        result, _ = inspect_branch(self.roots, self.compile(flow))
+        self.assertEqual(result["state"], "ready")
+        blocks(flow)["sample"]["params"]["sample.enabled"] = True
+        with self.assertRaisesRegex(Problem, "negative_prompt"):
+            inspect_branch(self.roots, self.compile(flow))
 
     def test_connected_empty_start_is_always_blocked(self):
         for kind in ("state", "weights"):

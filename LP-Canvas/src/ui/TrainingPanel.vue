@@ -5,30 +5,28 @@ import {
   Minimize2,
   Plus,
   Search,
-  LibraryBig,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   ChevronDown,
   SlidersHorizontal,
-  ClipboardCheck,
   X,
   ArrowLeft,
   Share2,
   ListFilter,
 } from '@lucide/vue'
-import { readonly, doc } from '../flow/editor'
+import { doc } from '../flow/editor'
 import { icons, color } from '../flow/visual'
-import { showLibrary } from '../library/state'
-import { online, specs } from '../client'
-import { preflight } from '../flow/preflight'
+import ResourceActions from './ResourceActions.vue'
+import ParamSelect from './ParamSelect.vue'
+import { specs } from '../client'
 import { modes, useTrainingPanel } from './useTrainingPanel'
 import ParameterFields from './ParameterFields.vue'
 import AccelerationPanel from './AccelerationPanel.vue'
 import { focusSetting, runTarget } from './setup'
 import './trainingPanel.css'
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; simple: [] }>()
 const {
   search,
   mode,
@@ -116,6 +114,10 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
         </button>
       </div>
       <span class="form-total" role="status">{{ count }} 项</span>
+      <button class="outline simple-link" @click="emit('simple')">
+        <ListFilter :size="15" />
+        简洁配置
+      </button>
       <button
         class="back-to-canvas outline"
         aria-label="返回画布"
@@ -129,12 +131,17 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
     <div class="parameter-workspace">
       <nav class="parameter-nav" ref="directory" aria-label="参数分组">
         <div class="form-scope">
-          <select v-if="hasOthers" aria-label="参数范围" v-model="includeOthers">
-            <option :value="false">当前分支</option>
-            <option :value="true">全部节点</option>
-          </select>
+          <ParamSelect
+            v-if="hasOthers"
+            aria-label="参数范围"
+            :value="String(includeOthers)"
+            @change="includeOthers = ($event.target as HTMLSelectElement).value === 'true'"
+          >
+            <option value="false">当前分支</option>
+            <option value="true">全部节点</option>
+          </ParamSelect>
           <strong v-else :title="title">{{ title }}</strong>
-          <select
+          <ParamSelect
             v-if="filtered.length"
             class="jump-section"
             aria-label="跳转参数分组"
@@ -144,7 +151,7 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
             <option v-for="entry in filtered" :key="entry.node.id" :value="entry.node.id">
               {{ entry.name }}
             </option>
-          </select>
+          </ParamSelect>
         </div>
         <div class="section-links">
           <template v-for="(entry, i) in filtered" :key="entry.node.id">
@@ -220,29 +227,7 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
                   影响 {{ entry.shared }} 个目标
                 </span>
                 <div class="grow" />
-                <button
-                  v-if="!readonly && ['model', 'dataset', 'subset'].includes(entry.node.kind)"
-                  class="form-library"
-                  @click="showLibrary(entry.node.kind === 'model' ? 'model' : 'dataset', entry.node.id)"
-                >
-                  <LibraryBig :size="14" />
-                  {{
-                    entry.node.kind === 'model'
-                      ? '从模型库选用'
-                      : entry.node.kind === 'dataset'
-                        ? '从数据集库添加'
-                        : '从数据集库选用'
-                  }}
-                </button>
-                <button
-                  v-if="!readonly && ['model', 'dataset'].includes(entry.node.kind)"
-                  class="form-verify"
-                  :disabled="!online"
-                  @click="preflight(entry.node.kind as 'model' | 'dataset', entry.node.id)"
-                >
-                  <ClipboardCheck :size="14" />
-                  {{ entry.node.kind === 'model' ? '检查模型' : '检查数据集' }}
-                </button>
+                <ResourceActions :node="entry.node" />
                 <button
                   v-if="!search.trim() && mode === 'common' && entry.extra"
                   class="form-more"

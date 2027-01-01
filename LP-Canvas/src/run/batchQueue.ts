@@ -1,15 +1,15 @@
 import { shallowRef } from 'vue'
-import { api, ApiError, notify, snapshot } from '../client'
+import { api, notify, snapshot } from '../client'
+import { definitiveRejection } from '../http'
 import { id } from '../flow/graph'
 import { exchange } from '../flow/documents'
 import { engineFlow } from '../flow/outputLinks'
 import { dataIssue } from '../flow/dataNames'
 import { batchBranch, batchCopy, maxBatchJobs, type DatasetChoice } from '../flow/batch'
-import type { Check } from '../flow/checkReport'
+import { requestCheck } from '../flow/checkRequest'
 import type { Workflow } from '../flow/types'
 import { directoryId } from '../flow/resources'
 import { fetchItem } from '../library/state'
-import { waitForVisibility } from '../visibility'
 import { followSubmission } from './monitor'
 import type { Run } from './protocol'
 
@@ -58,47 +58,31 @@ export async function checkBatchItem(
   const caps = snapshot.value.capabilities
   const flow = engineFlow(exchange(copy, caps.engine_version), caps)
   const target = flow.target
-  const check = await api<{ id: string }>(
-    '/checks',
-    { flow, target, batch: true },
-    false,
-    AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-  )
-  if (!validId(check.id)) throw Error('未收到预检编号')
-  while (true) {
-    if (document.hidden) await waitForVisibility(signal)
-    const result = await api<Check>(
-      '/checks/' + check.id,
-      undefined,
-      false,
-      AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-    )
-    if (result.error) throw Error(dataIssue(result.error.message, result.error.port))
-    if (result.id !== check.id || result.scope !== 'train') throw Error('预检编号或类型不匹配')
-    if (result.state === 'checking') {
-      const p = result.progress
+  const result = await requestCheck(
+    { flow, target, scope: 'train', batch: true },
+    caps,
+    signal,
+    ({ progress: p }) => {
       if (p && p.total > 0) progress('校验文件 ' + Math.floor((p.bytes / p.total) * 100) + '%')
-      await new Promise((r) => setTimeout(r, 350))
-      continue
-    }
-    if (result.state === 'download') throw Error('本地缺少模型，请先在单任务预检中确认下载')
-    if (
-      result.target !== target ||
-      result.state !== 'ready' ||
-      !result.expires ||
-      !result.plan ||
-      !result.preview ||
-      !expected ||
-      result.effective?.output?.name !== expected
-    )
-      throw Error(result.reason || '预检结果不完整，请重新检查')
-    return {
-      id: result.id,
-      expires: result.expires,
-      steps: result.plan.total_steps,
-      examples: result.plan.examples,
-      path: result.preview,
-    }
+    },
+  )
+  if (result.error) throw Error(dataIssue(result.error.message, result.error.port))
+  if (result.state === 'download') throw Error('本地缺少模型，请先在单任务预检中确认下载')
+  if (
+    result.state !== 'ready' ||
+    !result.expires ||
+    !result.plan ||
+    !result.preview ||
+    !expected ||
+    result.effective?.output?.name !== expected
+  )
+    throw Error(result.reason || '预检结果不完整，请重新检查')
+  return {
+    id: result.id,
+    expires: result.expires,
+    steps: result.plan.total_steps,
+    examples: result.plan.examples,
+    path: result.preview,
   }
 }
 
@@ -108,8 +92,15 @@ export async function submitBatch(plans?: BatchPlan[]) {
   remember(body)
   let keys: string[]
   try {
-    const { ids } = await api<{ ids: string[] }>('/runs/batch', body, true, AbortSignal.timeout(30000))
+    const receipt = snapshot.value.capabilities.features.includes('submission_receipt')
+    const { ids, request_id } = await api<{ ids: string[]; request_id?: string }>(
+      '/runs/batch',
+      body,
+      true,
+      AbortSignal.timeout(30000),
+    )
     if (
+      ((receipt || request_id !== undefined) && request_id !== body.request_id) ||
       !Array.isArray(ids) ||
       ids.length !== body.checks.length ||
       new Set(ids).size !== ids.length ||
@@ -118,7 +109,7 @@ export async function submitBatch(plans?: BatchPlan[]) {
       throw Error('响应不完整')
     keys = ids
   } catch (e) {
-    if (e instanceof ApiError && e.status < 500 && e.status !== 403) remember()
+    if (definitiveRejection(e)) remember()
     throw e
   }
   remember()

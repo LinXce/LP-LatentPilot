@@ -9,6 +9,13 @@ from .base import Field
 from .rates import layer_rates, ranges
 
 
+def first_adapted(options):
+    """A shared modulation path needs gradients from block zero, including frozen gaps."""
+    if options.get("mod_rank"):
+        return 0
+    return min(min(item.get("blocks", []), default=0) for item in options.get("groups") or [options])
+
+
 class PolicyLayout(dict):
     """Projection keys stay native in checkpoints. External adapters may use aliases."""
 
@@ -42,6 +49,35 @@ def validate_blocks(blocks, depth, field):
             or any(type(b) is not int or not 0 <= b < depth for b in blocks)
             or len(set(blocks)) != len(blocks)):
         raise UserError(f"{field} 层号必须在 0 至 {depth-1} 内且不重复")
+
+
+def block_ranks(items, depth=4096):
+    """Dense zero-based overrides. An omitted suffix inherits the base rank."""
+    if not isinstance(items, list) or len(items) > depth:
+        raise UserError(f"lora.block_ranks 需要按层号排列的列表，最多 {depth} 层")
+    for i, rank in enumerate(items):
+        if type(rank) is not int or not 0 <= rank <= 256:
+            raise UserError(f"lora.block_ranks 第 {i} 层需要 0 至 256 的整数，0 沿用全局 Rank")
+    return items
+
+
+def projection_rank(default, ranks, index, manual=None):
+    if manual is not None:
+        return manual
+    return (ranks[index] if index < len(ranks) else 0) or default
+
+
+def active_ranks(options, depth):
+    """Ignore dormant draft ranks and fully overridden defaults in cache estimates."""
+    groups = options.get("groups")
+    ranks = options.get("block_ranks", [])
+    for group in groups or [options]:
+        manual = group.get("rank") if groups else None
+        if manual is not None or not ranks:
+            yield manual if manual is not None else options.get("rank")
+            continue
+        for index in group.get("blocks") or range(depth):
+            yield projection_rank(options.get("rank"), ranks, index)
 
 
 def _number(group, key, i, low, high):
@@ -118,6 +154,8 @@ class ProjectionPolicy:
         validate_blocks(options.get("blocks", []), self.depth, f"{method}.blocks")
         selected_projections(self.targets, options.get("targets", "all"), options.get("projections", ()))
         validate_groups(options, self.depth, self.targets)
+        if "block_ranks" in options:
+            block_ranks(options["block_ranks"], self.depth)
         if options.get("block_lr"):
             options["block_lr"] = ranges(options["block_lr"], self.depth, f"{method}.block_lr")
         if groups := options.get("groups"):
@@ -132,6 +170,7 @@ class ProjectionPolicy:
     def layout(self, options, default_lr):
         groups = options.get("groups", [])
         validate_groups(options, self.depth, self.targets)
+        ranks = block_ranks(options.get("block_ranks", []), self.depth)
         result = PolicyLayout(include_bias=self.include_bias)
         result.policy = self
         factors = layer_rates(options.get("block_lr", []), self.depth)
@@ -144,23 +183,28 @@ class ProjectionPolicy:
             if len(targets) != (len(blocks) or self.depth) * len(names) or targets.keys() & result.keys():
                 raise UserError("训练范围映射到重复的底模投影")
             result.update(targets)
-            if factors:
-                by_factor = {}
-                for i in indices:
-                    factor = factors.get(i, 1.)
-                    by_factor.setdefault(factor, []).append(i)
+            # Keep tensor/optimizer order independent of rank and LR grouping.
+            # A manual group's explicit rank takes priority over the block table.
+            spans, by_rank = {}, {}
+            manual = group.get("rank") if groups else None
+            for i in indices:
+                rank = projection_rank(options.get("rank"), ranks, i, manual)
+                factor = factors.get(i, 1.)
+                spans.setdefault((rank, factor), []).append(i)
+                if factors:
                     for n in names:
                         result.lr_factors[self._key(i, n)] = factor
-                for subset in by_factor.values():
-                    keys = tuple(self._key(subset[0], n) for n in names)
-                    result.spans.append((idx, subset, names, keys))
-            else:
-                result.spans.append((idx, indices, names, tuple(targets)[:len(names)]))
-            if groups or options.get("mod_rank"):
-                opts = {"rank": group.get("rank", options["rank"]), "alpha": group.get("alpha", options["alpha"]),
+                if groups or options.get("mod_rank") or ranks:
+                    by_rank.setdefault(rank, []).extend(self._key(i, n) for n in names)
+            for subset in spans.values():
+                keys = tuple(self._key(subset[0], n) for n in names)
+                result.spans.append((idx, subset, names, keys))
+            for rank, keys in by_rank.items():
+                opts = {"rank": rank, "alpha": group.get("alpha", options["alpha"]),
                         "learning_rate": group.get("learning_rate", default_lr)}
-                result.overrides.update(dict.fromkeys(targets, opts))
-                result.groups.append({"index": idx, "targets": len(targets), **opts,
-                                      "trainable": opts["rank"]*sum(a+b for a, b in targets.values())
-                                      + (sum(b for _, b in targets.values()) if options.get("dora") else 0)})
+                result.overrides.update(dict.fromkeys(keys, opts))
+                origin = {"group_index": idx} if groups and ranks else {}
+                result.groups.append({"index": len(result.groups) + 1, **origin, "targets": len(keys), **opts,
+                                      "trainable": rank * sum(sum(targets[key]) for key in keys)
+                                      + (sum(targets[key][1] for key in keys) if options.get("dora") else 0)})
         return result

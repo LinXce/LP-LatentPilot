@@ -108,6 +108,29 @@ class Acceleration(unittest.TestCase):
         with self.assertRaisesRegex(Problem, "加速策略"):
             self.compile()
 
+    def test_checkpoint_automatic_freeze_and_legacy_booleans(self):
+        self.host["acceleration"] = "speed"
+        original = copy.deepcopy(self.flow)
+        comp = self.compile()
+        self.assertTrue(comp.cfg["runtime"]["auto_checkpoint"])
+        self.assertEqual(comp.cfg["runtime"]["adaptive_cache_policy"], "speed")
+        self.assertNotIn("training.gradient_checkpointing", self.params)
+        saved = freeze(self.flow, comp.acceleration)
+        self.assertEqual(self.flow, original)
+        self.assertEqual(compile_branch(self.roots, saved, "train").native, comp.native)
+        self.params["runtime.adaptive_cache_policy"] = "memory"
+        self.assertEqual(self.compile().cfg["runtime"]["adaptive_cache_policy"], "memory")
+        for flag in (False, True):
+            self.params["training.gradient_checkpointing"] = flag
+            for strategy in ("speed", "auto", "memory", "compatible", "precision"):
+                self.host["acceleration"] = strategy
+                checked = self.compile()
+                self.assertIs(checked.cfg["training"]["gradient_checkpointing"], flag)
+                self.assertFalse(checked.cfg["runtime"]["auto_checkpoint"])
+                self.assertNotIn("auto_checkpoint", checked.acceleration["changes"])
+                if not flag:
+                    self.assertFalse(checked.cfg["runtime"]["activation_offload"])
+
     def test_all_model_adapter_strategy_combinations_round_trip(self):
         bases = ("moss_image_base", "moss_image_sft", "anima", "krea2")
         for case in itertools.product(bases, ("lora", "lokr"), ACCELERATION, (0., 6., 13.),

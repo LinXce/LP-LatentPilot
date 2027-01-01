@@ -177,6 +177,7 @@
   color: var(--error);
   font-weight: 600;
 }
+.field-head button.favorite-field[aria-pressed='true'],
 .field-head button[aria-expanded='true'] {
   color: var(--a);
 }

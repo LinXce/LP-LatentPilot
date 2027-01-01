@@ -120,6 +120,7 @@ export interface Capabilities {
   features: string[]
   picker?: boolean
   workflow_folder?: boolean
+  output_folder?: boolean
   model_manager?: boolean
   closing?: boolean
   limits: { nodes: number; edges: number }

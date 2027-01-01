@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-import { metricLabels, type Metric } from './curves'
+import TrainingTimeline from '../ui/TrainingTimeline.vue'
+import { snapshot } from '../client'
+import { computed } from 'vue'
 import GradientDetails from './GradientDetails.vue'
-import { points, traces } from './state'
+import { traces } from './state'
 import RunAdvice from './RunAdvice.vue'
 import { currentStep, speed, duration, updateRate, finished, type Run } from './protocol'
 import Performance from './Performance.vue'
-import SparkChart from './SparkChart.vue'
+import TrainingCurve from './TrainingCurve.vue'
 const props = defineProps<{ run: Run }>()
-const metrics = computed(() => metricLabels(props.run.progress?.slider_mode))
 const ended = computed(() => finished(props.run.status))
 const paused = computed(() => props.run.status === 'running' && props.run.live?.paused)
 const measured = computed(() =>
@@ -17,7 +17,6 @@ const measured = computed(() =>
 const average = computed(() =>
   ended.value && props.run.result?.metrics ? updateRate(props.run.result.metrics) : undefined,
 )
-const metric = ref<Metric>('loss')
 const validation = computed(() => traces.value.validation.at(-1))
 </script>
 <template>
@@ -68,6 +67,15 @@ const validation = computed(() => traces.value.validation.at(-1))
           <b>{{ measured?.lr?.toPrecision(4) ?? '—' }}</b>
         </span>
       </div>
+      <TrainingTimeline
+        v-if="
+          !run.plan.pending &&
+          run.plan.steps_per_epoch &&
+          snapshot.capabilities.features.includes('training_timeline')
+        "
+        :key="run.id"
+        :run="run"
+      />
       <div class="evaluation" v-if="validation?.validation_loss != null">
         <span>
           验证损失
@@ -89,23 +97,7 @@ const validation = computed(() => traces.value.validation.at(-1))
           累计验证 {{ validation.validation_seconds.toFixed(2) }} 秒
         </span>
       </div>
-      <div class="flex-row">
-        <select v-model="metric" aria-label="曲线指标">
-          <option v-for="(label, key) in metrics" :key="key" :value="key">{{ label }}</option>
-        </select>
-        <small v-if="run.plan.pending">模型补齐后计算批次和步数</small>
-        <small v-else-if="run.plan.steps_per_epoch != null">{{ run.plan.steps_per_epoch }} 步 / 轮</small>
-        <small v-if="run.result?.metrics?.peak_allocated_mib">
-          峰值显存 {{ (run.result.metrics.peak_allocated_mib / 1024).toFixed(2) }} GiB
-        </small>
-      </div>
-      <SparkChart
-        :key="run.id"
-        :run="run.id"
-        :points="points"
-        :metric="metric"
-        :metric-label="metrics[metric]"
-      />
+      <TrainingCurve :key="run.id" :run="run" />
       <Performance v-if="run.result?.metrics" :stats="run.result.metrics" :key="run.id" />
       <GradientDetails :traces="traces" :run="run.id" :key="'grad-' + run.id" />
     </template>
@@ -150,10 +142,6 @@ const validation = computed(() => traces.value.validation.at(-1))
 }
 .facts span:nth-child(2) b {
   color: var(--a);
-}
-.progress-metrics select {
-  padding: 4px 8px;
-  font-size: 12px;
 }
 .progress-metrics small {
   font-size: 12px;

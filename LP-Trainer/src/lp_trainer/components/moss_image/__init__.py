@@ -43,6 +43,8 @@ class MossImage(BaseModel):
         return settings.FIELDS.copy()
 
     def adapter_runtime_fields(self, adapter):
+        if adapter == "lora" and self.id == "moss_image_base":
+            return {**settings.LORA_RUNTIME, **settings.BASE_LORA_RUNTIME}
         return settings.LORA_RUNTIME if adapter == "lora" else {}
 
     def validate_config(self, cfg, explicit):
@@ -72,6 +74,13 @@ class MossImage(BaseModel):
             from .memory import validate_int8
 
             validate_int8(parts["transformer"], cfg["runtime"]["base_storage"])
+            if cfg["runtime"].get("moss_int8_split"):
+                from ...models.moss_layout import SPLIT_SHAPE
+
+                if (dit["num_layers"], dit["dim"], dit["ffn_dim"]) != SPLIT_SHAPE:
+                    raise UserError("高值通道分离仅支持 42 层、宽度 3072 的 MOSS-Image Base 标准结构")
+                if any(spec.get("rotation") for spec in parts["transformer"].get("quantization", {}).values()):
+                    raise UserError("ConvRot 旋转后的通道位置已改变，请关闭高值通道分离或使用未旋转的底模")
         return resolve_layout(dit, options, cfg.get("training", {}).get("learning_rate", 1e-4))
 
     def estimate(self, cfg, parts, samples, trainable, tokens, *, optimizer_bytes=None):

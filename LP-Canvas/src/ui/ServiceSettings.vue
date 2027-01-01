@@ -11,6 +11,7 @@ import { statuses } from '../run/protocol'
 import { reviewShutdown } from '../run/shutdown'
 import { panel } from '../run/state'
 import { refresh } from '../run/monitor'
+import CompletionSettings from './CompletionSettings.vue'
 const emit = defineEmits<{ close: []; confirm: [active: boolean] }>()
 const cancelButton = ref<HTMLButtonElement>()
 const exitButton = ref<HTMLButtonElement>()
@@ -133,6 +134,7 @@ onMounted(() => {
       </div>
       <p v-if="!online">{{ reason }}</p>
       <template v-else>
+        <CompletionSettings v-if="snapshot.capabilities.features.includes('run_notifications')" />
         <section v-if="environment" aria-label="本机运行环境" class="environment">
           <strong>
             Python {{ environment.python }} · PyTorch {{ environment.dependencies?.torch || '未安装' }}

@@ -65,6 +65,8 @@ def validate_requests(cfg):
         raise UserError("training.muon_update 优先融合需要加速模式、启用融合算子并开启 Muon 分组更新")
     if r.get("nvfp4_backward") and not allows(cfg, "nvfp4_backward"):
         raise UserError("runtime.nvfp4_backward 需要 MOSS、CUDA、INT8 加速并启用融合算子")
+    if r.get("moss_int8_split") and not allows(cfg, "moss_int8_split"):
+        raise UserError("runtime.moss_int8_split 需要 MOSS-Image Base、LoRA（关闭 DoRA）、CUDA、INT8 加速并启用融合算子")
     if cfg.get("lora", {}).get("dora") and (r.get("lora_down", "legacy") != "legacy" or
             any(r.get(key) == "fused" for key in ("lora_forward", "lora_backward"))):
         raise UserError("DoRA 需要独立的方向和幅度分支，请关闭专用 LoRA 下投影并将上下投影融合设为自动")

@@ -183,6 +183,27 @@ test('optimizer component follows the connected optimizer without overwriting th
   assert.deepEqual(update('adamw').params, { 'training.adamw_update': 'legacy' })
 })
 
+test('high-value channel splitting follows Base LoRA through inline and detached precision controls', () => {
+  const key = 'runtime.moss_int8_split'
+  const w = splitAll()
+  const node = get(w, 'int8_kernel')
+  assert.equal(offline.catalogs['moss_image_base/lora'].fields[key].default, false)
+  assert.equal(enabled(key, { 'runtime.compute_mode': 'fast_bf16' }, 'runtime'), false)
+  assert.equal(enabled(key, { 'runtime.compute_mode': 'fast_int8' }, 'runtime'), true)
+  node.params[key] = true
+  assert.deepEqual(operatorIssues(w, get(w, 'train'), specs), [])
+  assert.equal(effective(w, get(w, 'runtime'), specs)[key], true)
+  assert.equal(get(exchange(w, 'test'), 'int8_kernel').params[key], true)
+  const sft = model(w, 'moss_image_sft')
+  assert.equal(get(sft, 'int8_kernel').params[key], undefined)
+  assert.equal(get(model(sft, 'moss_image_base'), 'int8_kernel').params[key], true)
+  const lokr = method(w, 'lokr')
+  assert.equal(get(lokr, 'int8_kernel').params[key], undefined)
+  assert.equal(get(method(lokr, 'lora'), 'int8_kernel').params[key], true)
+  get(w, 'adapter').params['lora.dora'] = true
+  assert.ok(operatorIssues(w, get(w, 'train'), specs).some((i) => i.field === key))
+})
+
 test('MOSS input and LoRA down projection choices survive operator splits and mode changes', () => {
   const w = splitAll()
   const lo = get(w, 'lora_kernel')

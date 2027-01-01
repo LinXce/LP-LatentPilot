@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue'
-import { Camera, Pause, Play, Save, Flag, CirclePause } from '@lucide/vue'
+import { computed, onMounted, ref, shallowRef, defineAsyncComponent } from 'vue'
+import { BookMarked, Camera, Pause, Play, Save, Flag, CirclePause } from '@lucide/vue'
+import { canUsePresets } from '../flow/presetActions'
+import type { PromptSet } from '../prompts/templates'
 import Modal from '../ui/Modal.vue'
 import { api, online } from '../client'
 import { requestSnapshot } from './history'
@@ -39,6 +41,13 @@ const park = ref(false),
   prompt = ref(''),
   error = ref('')
 const record = shallowRef<Snapshot>()
+const shelf = ref(false)
+const PromptShelf = defineAsyncComponent(() => import('../prompts/PromptShelf.vue'))
+function choosePrompt(set: PromptSet) {
+  if (disabled.value || !set.rows[0]?.prompt.trim() || set.rows[0].prompt.length > 16384) return false
+  prompt.value = set.rows[0].prompt
+  return true
+}
 const settings = computed(() => record.value?.config.sample)
 const planned = computed(() => (Array.isArray(settings.value?.prompts) ? settings.value.prompts.length : 0))
 const firstSize = computed(() => {
@@ -115,6 +124,15 @@ function samples() {
           <strong>
             <Camera :size="15" />
             临时采样
+            <button
+              class="outline"
+              :disabled="disabled || !canUsePresets"
+              aria-haspopup="dialog"
+              @click="shelf = true"
+            >
+              <BookMarked :size="14" />
+              从提示词库选择
+            </button>
           </strong>
           <textarea
             v-model="prompt"
@@ -191,6 +209,9 @@ function samples() {
       <button v-else class="outline" @click="emit('close')" :disabled="actionPending">返回监视器</button>
     </template>
   </Modal>
+  <Teleport to="body" v-if="shelf">
+    <PromptShelf single negative-locked :apply="choosePrompt" live @close="shelf = false" />
+  </Teleport>
 </template>
 <style scoped>
 .live-dialog {
@@ -227,9 +248,15 @@ section {
   border-top: 1px solid var(--line);
   padding-top: 13px;
 }
-small {
+.live-dialog small {
   color: var(--muted);
   display: block;
+  white-space: normal;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.live-dialog section strong {
+  flex-wrap: wrap;
 }
 textarea {
   width: 100%;

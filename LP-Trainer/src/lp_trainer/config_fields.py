@@ -106,7 +106,7 @@ COMMON_FIELDS = {
     "training.gradient_accumulation_steps": Field(1, "每次更新的微批数，轮末可不足", (), 1, 65536),
     "training.gradient_every": Field(0, "每隔多少次更新记录分层梯度和权重范数，0 关闭", (), 0, 100000000),
     "training.gradient_top_k": Field(3, "记录梯度最集中的 LoRA Down 输入通道，每投影至多一项，0 关闭通道统计", (), 0, 16),
-    "training.gradient_checkpointing": Field(True, "反向时重算模型模块以节省显存"),
+    "training.gradient_checkpointing": Field(True, "梯度检查点在反向时重算部分中间结果以节省显存，可能降速。画布选择自动时，按最大微批和显存余量判断能否免重算。手动关闭会禁用依赖重算的缓存，不能同时开启激活卸载、极低显存模式或 FFN 分块。"),
     "training.max_steps": Field(100, "包含续训已完成步数的全程更新目标", (), 1, 100000000),
     "training.max_epochs": Field(0, "按完整轮次训练，正数时请省略 max_steps", (), 0, 1000000),
     "training.stages": Field([], "按训练模型连线顺序执行的阶段。各阶段共享权重、底模、批次和编码缓存，最多 32 段"),
@@ -132,6 +132,8 @@ COMMON_FIELDS = {
     "runtime.text_encoder_batch_size": Field(1, "每次编码时最多一起处理多少条 Token 长度相同的文本标签", (), 1, 64),
     "runtime.prefetch_batches": Field(0, "按训练顺序提前读入内存的微批数。按缓存容量缩短预取，准备阶段可并行复用编码。0 关闭，不预占 GPU", (), 0, 32),
     "runtime.ram_cache_mib": Field(256, "训练时复用最近读取的图文张量，按主存 MiB 计。0 关闭", minimum=0),
+    # Omission preserves existing native configs and workflows with scheduled previews.
+    "sample.enabled": Field(True, "启用训练期间的自动采样。关闭后保留提示词和时机，跳过采样提示词预编码和自动出图。仍可手动采样。"),
     "sample.prompts": Field([], "按顺序出图。每项包含 prompt、width、height，旧版字符串沿用默认采样尺寸"),
     "sample.negative_prompt": Field("", "CFG 的负向提示"),
     "sample.seed": Field(42, "各次采样沿用同一组独立种子", (), 0, 2**32 - 1),
@@ -198,6 +200,10 @@ def parse_value(key, field, value):
         raise UserError(f"{key} 必须是 {field.multiple_of} 的倍数")
     if key == "data.megapixels":
         mp_pixels(value)
+    if key == "lora.block_ranks":
+        from .components.projection_policy import block_ranks
+
+        return block_ranks(value)
     if key.endswith(".block_lr"):
         from .components.rates import ranges
 

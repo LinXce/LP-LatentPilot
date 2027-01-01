@@ -83,9 +83,11 @@ export function summary(exp: Experiment) {
   const toText = (v?: number) => (v == null ? '—' : Number(v.toPrecision(6)).toString())
   const best = val?.best_validation_loss ?? stats?.best_validation_loss
   const bestStep = val?.best_validation_step ?? stats?.best_validation_step
-  const speed =
-    stats?.update_seconds && stats.trained_examples && last
-      ? (last.step - row.start_step) / stats.update_seconds
+  const updated = stats?.updated ?? (last && last.step - row.start_step)
+  const speed = stats?.update_seconds && updated ? updated / stats.update_seconds : undefined
+  const throughput =
+    stats?.update_seconds && stats.trained_examples
+      ? stats.trained_examples / stats.update_seconds
       : undefined
   return [
     ['更新步数', (last?.step ?? row.start_step) + ' / ' + (row.plan.total_steps || '—')],
@@ -96,6 +98,11 @@ export function summary(exp: Experiment) {
     ['最近梯度范数', toText(last?.grad_norm)],
     ['最近速度（it/s）', toText(last?.it_per_sec)],
     ['平均速度（it/s）', toText(speed)],
-    ['峰值显存（GiB）', stats?.peak_allocated_mib ? (stats.peak_allocated_mib / 1024).toFixed(2) : '—'],
+    ['样本吞吐（样本/s）', toText(throughput)],
+    [
+      '峰值已分配显存（GiB）',
+      stats?.peak_allocated_mib ? (stats.peak_allocated_mib / 1024).toFixed(2) : '—',
+    ],
+    ['峰值已保留显存（GiB）', stats?.peak_reserved_mib ? (stats.peak_reserved_mib / 1024).toFixed(2) : '—'],
   ]
 }

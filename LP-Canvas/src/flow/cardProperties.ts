@@ -1,4 +1,5 @@
 import { doc } from './editor'
+import { checkpointDefault } from './checkpointMode'
 import { fieldsFor, enabled } from './fields'
 import { effective } from './modules'
 import { fieldOwner } from './preparation'
@@ -29,6 +30,10 @@ export function item(
       hint = resolved(value)
       summary = hint.split(/[/\\]/).filter(Boolean).at(-1)
     } else if (specs.value[owner.kind].module?.host === 'model') summary = '自动查找'
+  } else if (key === 'lora.block_ranks' && Array.isArray(value)) {
+    const count = value.filter(Boolean).length
+    summary = count ? count + ' 层已指定' : '按预算分配'
+    hint = field.detail
   } else if (isRateTable(key) && Array.isArray(value)) {
     summary = value.length ? value.length + ' 个区间' : '全部 × 1'
     hint = rateText(value) || field.detail
@@ -71,7 +76,7 @@ function commonRows(n: Block) {
       )
         return []
       const inherited = inherits(owner, key)
-      const value = owner.params[key] ?? (inherited ? '' : field.default)
+      const value = owner.params[key] ?? (inherited ? '' : checkpointDefault(owner, key, field.default))
       const placeholder = inherited ? fallback(w, owner, key, snapshot.value) : undefined
       return [item(owner, key, field, value, placeholder, interval?.primary === key ? interval : undefined)]
     })

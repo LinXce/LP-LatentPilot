@@ -70,6 +70,42 @@ class DatasetGalleryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.status_code, expected, reply.text[:200])
         return reply.json()
 
+    async def test_cover_matches_first_gallery_image_without_evicting_gallery_sessions(self):
+        path = self.path + "/cover"
+        params = {"data.directory": self.ref}
+
+        async def cover(recursive=False):
+            response = await self.api.post(path, headers=self.auth,
+                                           json={"payload": {**params, "data.recursive": recursive}})
+            self.assertEqual(response.status_code, 200)
+            return response.json()
+
+        self.assertIsNone(await cover())
+        for name, size in (("b.png", (600, 300)), ("A/a.jpg", (300, 700)), ("A/a.PNG", (90, 90)),
+                           ("zz/nested.png", (50, 50))):
+            file = self.data / name
+            file.parent.mkdir(exist_ok=True)
+            Image.new("RGB", size, "blue").save(file)
+        (self.data / "b.txt").write_text("private label")
+        page = await self.gallery({"data.recursive": True})
+        for _ in range(3):
+            await self.gallery()
+        with patch("PIL.Image.open", wraps=Image.open) as decode:
+            first = await cover()
+            self.assertEqual(decode.call_count, 1)
+        self.assertEqual(set(first), {"name", "url", "width", "height"})
+        self.assertEqual((first["name"], first["width"], first["height"]), ("b.png", 600, 300))
+        thumb = Image.open(BytesIO(base64.b64decode(first["url"].split(",", 1)[1])))
+        self.assertEqual(thumb.size, (320, 160))
+        recursive = await cover(True)
+        self.assertEqual(recursive["name"], Path(page["items"][0]["name"]).name)
+        original = await self.api.get(self.path + "/" + page["key"] + "/0/thumb", headers=self.auth)
+        self.assertEqual(original.status_code, 200)
+        self.assertEqual(recursive["url"], original.json()["url"])
+        for payload in ({"data.directory": self.ref + "/../"}, {**params, "data.recursive": "no"}):
+            result = await self.api.post(path, headers=self.auth, json={"payload": payload})
+            self.assertTrue(400 <= result.status_code < 500)
+
     async def test_shared_gallery_contract(self):
         contract = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())["dataset_gallery"]
         capabilities = (await self.api.get("/api/v1/capabilities")).json()

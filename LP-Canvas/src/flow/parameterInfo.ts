@@ -49,6 +49,7 @@ export function requiredParameter(kind: string, key: string, field: Field, value
     )
   if (key === 'model.root') return !hasModelAlternative(values)
   if (['data.directory', 'output.parent', 'resume.state', 'resume.weights'].includes(key)) return true
+  if (key === 'sample.prompts' && kind === 'sample' && values['sample.enabled'] === false) return false
   if (key === 'sample.prompts')
     return (
       kind === 'prompts' ||
@@ -104,6 +105,10 @@ export function parameterValue(key: string, field: Field, value: Value, empty: s
   return text
 }
 export function fieldExplanation(key: string, field: Field) {
+  if (key === 'lora.targets')
+    return '选择这组层训练的投影。不同层想分别练 FFN 和注意力时，可将两个「分层训练策略」连到同一个「新建 LoRA」。每个投影只能由一组负责。'
+  if (key === 'lora.block_ranks')
+    return '按可训练参数总数分配各层 Rank。分组手填的 Rank 优先，未指定的层继承全局 Rank。Alpha 保持原值，缩放为 Alpha / Rank。分配在开训前确定，续训须沿用原表。'
   if (key === 'data.validation_split')
     return '按比例从训练数据中划分验证图片，0 关闭，也可以指定只用于验证的目录。'
   if (key === 'data.directory') return '选择存放训练图片和文本标签的目录。使用固定提示词时可省略标签文件。'

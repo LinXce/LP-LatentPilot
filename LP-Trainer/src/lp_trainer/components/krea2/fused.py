@@ -7,6 +7,7 @@ from torch.autograd.function import once_differentiable
 from torch.utils.checkpoint import checkpoint
 
 from ...kernels.attention import sdpa
+from ...kernels.hardware import native_bf16
 from ...models.attention import joint_scope
 from ...models.cuda_ops import share_input
 from ...models.nvrtc import compile_kernel
@@ -28,7 +29,7 @@ def enable(model, device, emit):
     if device.type != "cuda" or torch.version.hip:
         return False
     try:
-        if torch.cuda.get_device_capability(device)[0] < 8:
+        if not native_bf16(torch.cuda.get_device_capability(device)):
             return False
         kernels = _compile(device)
     except torch.cuda.OutOfMemoryError:

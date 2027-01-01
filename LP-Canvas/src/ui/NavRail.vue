@@ -11,21 +11,30 @@ import {
   LibraryBig,
   ArrowUpRight,
   Workflow,
+  ListFilter,
   ListVideo,
   Image,
   Box,
   Images,
   Folders,
+  BookMarked,
   Settings,
 } from '@lucide/vue'
 import PixelGlyph from './PixelGlyph.vue'
 import { classic, navFolded, setNavFolded } from '../theme'
 import { manage, opened, pageBusy, resourcePage, showLibrary } from '../library/state'
-import { readonly } from '../flow/editor'
+import { editorView, readonly } from '../flow/editor'
 import { panel, activeCount } from '../run/state'
 
-const props = defineProps<{ tool?: 'settings' | 'sampling' }>()
-const emit = defineEmits<{ settings: []; canvas: []; sampling: []; navigate: [] }>()
+const props = defineProps<{ tool?: 'settings' | 'sampling' | 'prompts' }>()
+const emit = defineEmits<{
+  settings: []
+  canvas: []
+  simple: []
+  sampling: []
+  prompts: []
+  navigate: []
+}>()
 const screen = matchMedia('(max-width: 1100px)')
 const narrow = ref(screen.matches),
   overlay = ref(false)
@@ -56,23 +65,32 @@ function toggle() {
 
 const pages = [
   { id: 'canvas', name: '训练画布', icon: Workflow },
+  { id: 'simple', name: '简洁配置', icon: ListFilter },
   { id: 'queue', name: '训练队列', icon: ListVideo },
   { id: 'sampling', name: '生图采样', icon: Image },
   { id: 'model', name: '模型管理', icon: Box },
   { id: 'dataset', name: '数据集管理', icon: Images },
   { id: 'workflow', name: '工作流管理', icon: Folders },
+  { id: 'prompts', name: '提示词管理', icon: BookMarked },
 ] as const
-const active = computed(() => props.tool ?? resourcePage.value ?? (panel.value ? 'queue' : 'canvas'))
+const active = computed(
+  () =>
+    props.tool ??
+    resourcePage.value ??
+    (panel.value ? 'queue' : editorView.value === 'simple' ? 'simple' : 'canvas'),
+)
 const offset = computed(() => pages.findIndex((p) => p.id === active.value))
 const resourcesStart = pages.findIndex((p) => p.id === 'model')
 function go(id: (typeof pages)[number]['id']) {
   overlay.value = false
   if (id === 'sampling') return emit('sampling')
+  if (id === 'prompts') return emit('prompts')
   emit('navigate')
-  if (id === 'canvas' || id === 'queue') {
+  if (id === 'canvas' || id === 'simple' || id === 'queue') {
     opened.value = undefined
     panel.value = id === 'queue'
     if (id === 'canvas') emit('canvas')
+    if (id === 'simple') emit('simple')
   } else manage(id)
 }
 watch(opened, () => {
@@ -143,7 +161,9 @@ watch(opened, () => {
           </button>
           <button
             class="rail-link"
-            :disabled="pageBusy || (readonly && !['canvas', 'queue', 'sampling'].includes(page.id))"
+            :disabled="
+              pageBusy || (readonly && !['canvas', 'simple', 'queue', 'sampling'].includes(page.id))
+            "
             :title="page.id === 'sampling' ? '生图采样 · 单图采样与权重对比' : page.name"
             :aria-label="page.name"
             :aria-current="active === page.id ? 'page' : undefined"

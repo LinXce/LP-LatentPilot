@@ -2,6 +2,29 @@ import { finished, type Artifact, type Report, type Run } from './protocol.ts'
 
 export type Task = Pick<Run, 'status' | 'plan' | 'error'>
 type Files = Pick<Report, 'checkpoints' | 'exports' | 'samples'>
+export function folderProblem(report?: Report) {
+  switch (report?.file_check?.directory) {
+    case 'unavailable':
+      return '输出目录不可用，请检查原路径或磁盘连接。'
+    case 'unconfirmed':
+      return '无法确认这个目录属于本次训练，请核对原目录和 resolved.json。'
+    default:
+      return ''
+  }
+}
+export function fileProblem(report?: Report) {
+  const info = report?.file_check
+  if (!info) return ''
+  const folder = folderProblem(report)
+  if (folder) return folder
+  const counts = [
+    info.exports.length && info.exports.length + ' 份权重',
+    info.checkpoints.length && info.checkpoints.length + ' 个检查点',
+    info.samples && info.samples + ' 张样图',
+    info.documents.length && info.documents.length + ' 份配置文件',
+  ].filter(Boolean)
+  return counts.length ? counts.join('、') + ' 不可用，可能已移动或内容有变化。' : ''
+}
 export function resultFiles(files: Files | null | undefined, total: number) {
   let weight: Artifact | undefined
   let resume: Artifact | undefined
@@ -42,19 +65,24 @@ export function runNotice(run: Task, report: Report | undefined, paused: boolean
     )
   if (!report) return '正在读取本次训练结果…'
   if (report.issues?.length) return report.issues[0]
+  if (folderProblem(report)) return folderProblem(report)
   const { weight, resume } = resultFiles(report, run.plan.total_steps)
+  const resumeHint =
+    resume &&
+    (report.file_check
+      ? '可从第 ' + resume.step + ' 步的检查点续训。'
+      : '训练结束时记录了第 ' + resume.step + ' 步的检查点，请到「产物」核对后续训。')
   if (status === 'stopped' && report.metrics?.disk_guard)
     return (
       '输出盘接近预留值，训练已停止。' +
       (paused ? '队列已暂停，请先腾出空间。' : '') +
-      (resume ? '可从第 ' + resume.step + ' 步的完整检查点续训。' : '请先检查输出盘空间。')
+      (resumeHint || '请先检查输出盘空间。')
     )
   if (status === 'stopped')
-    return resume
-      ? '已停止。可从第 ' + resume.step + ' 步的完整保存点续训。'
-      : '已停止，没有可继续当前计划的完整保存点。'
+    return resumeHint ? '已停止。' + resumeHint : '已停止，没有可继续当前计划的完整保存点。'
   if (report.metrics?.sample_errors)
     return '训练已完成，采样失败 ' + report.metrics.sample_errors + ' 次。请查看日志。'
-  if (weight) return '第 ' + weight.step + ' 步的' + (weight.ema ? ' EMA ' : '') + '权重已通过校验'
+  if (fileProblem(report)) return fileProblem(report)
+  if (weight) return '训练结束时已校验第 ' + weight.step + ' 步的' + (weight.ema ? ' EMA ' : '') + '权重'
   return '训练已完成，未找到已校验的导出权重。'
 }

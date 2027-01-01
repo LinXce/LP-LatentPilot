@@ -15,6 +15,7 @@ import {
   type Progress,
 } from '../run/protocol'
 import { watchVisibility } from '../visibility'
+import { announce, noticeQuery, backgroundNotices, type Notices } from '../run/completion'
 
 type Sample = Pick<
   Run,
@@ -23,7 +24,14 @@ type Sample = Pick<
   plan: Pick<Run['plan'], 'total_steps' | 'total_epochs'>
   progress: Pick<Progress, 'step' | 'epoch' | 'it_per_sec' | 'loss' | 'eta_seconds'> | null
 }
-type Summary = { active: number; queued: number; paused: boolean; closing: boolean; run: Sample | null }
+type Summary = {
+  active: number
+  queued: number
+  paused: boolean
+  closing: boolean
+  run: Sample | null
+  notices?: Notices
+}
 const element = (id: string) => document.getElementById(id)!
 const refresh = element('refresh') as HTMLButtonElement
 const meter = document.querySelector('progress')!
@@ -108,7 +116,7 @@ async function poll() {
   let delay = 5000
   try {
     const data = await api<Summary>(
-      '/monitor',
+      '/monitor' + noticeQuery().replace(/^&/, '?'),
       undefined,
       true,
       AbortSignal.any([turn.signal, AbortSignal.timeout(7000)]),
@@ -118,6 +126,7 @@ async function poll() {
     received = true
     delay = data.active > data.queued || (data.queued && !data.paused) ? 5000 : 15000
     warning(data.closing ? '服务正在正常退出。' : '')
+    announce(data.notices, warning)
     text('updated', clock.format(new Date()))
     text('frequency', '每 ' + delay / 1000 + ' 秒刷新 · 最近读取')
   } catch {
@@ -144,7 +153,8 @@ if (location.protocol === 'file:') {
   text('name', '请使用启动器打开轻量监视')
   text('model', '运行 LP-LatentPilot.exe --monitor 可查看本机训练。')
   refresh.hidden = true
-} else
+} else {
+  backgroundNotices(warning)
   watchVisibility((active) => {
     visible = active
     if (active) void poll()
@@ -154,3 +164,4 @@ if (location.protocol === 'file:') {
       reading = undefined
     }
   })
+}

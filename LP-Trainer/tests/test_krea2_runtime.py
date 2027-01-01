@@ -88,6 +88,42 @@ class KreaRuntime(unittest.TestCase):
         with self.assertRaises(UserError):
             model(latent, times, embedding, skip_layer=0)
 
+    def test_grouped_lora_uses_distinct_ranks_across_ffn_and_attention(self):
+        from lp_trainer.components.krea2 import MODELS
+        from lp_trainer.components.krea2.spec import TARGETS, dimensions, projection
+        from lp_trainer.components.projection_policy import ProjectionPolicy
+        from lp_trainer.components.adapters.lora import LORA
+
+        _, part = self.weights()
+        model = backbone.load_dit(part, "cpu", torch.float32, 0, "native")
+        policy = ProjectionPolicy(2, TARGETS, dimensions(32, 64, 16), projection)
+        opts = dict(rank=4, alpha=4., dropout=0., block_ranks=[2, 6],
+                    groups=[dict(blocks=[0], targets="ffn"), dict(blocks=[1], targets="attention")])
+        layout = policy.layout(opts, .001)
+        cfg = dict(lora=opts, runtime={}, output={"name": "groups"}, training={"learning_rate": .001})
+        run = SimpleNamespace(cfg=cfg, directory=Path(self.enterContext(tempfile.TemporaryDirectory())),
+                              component=MODELS[0], adapter=LORA, run_id="krea2")
+        bound = LORA.bind(run, model, layout, torch.device("cpu"))
+        self.assertEqual(model.transformer_blocks[0].ff.down.down.shape[0], 2)
+        self.assertEqual(model.transformer_blocks[1].attn.to_q.down.shape[0], 6)
+        self.assertEqual(sum(t.numel() for t in bound.params.values()), LORA.parameter_count(opts, layout))
+        opt = torch.optim.AdamW(bound.params.values(), lr=.001)
+        model.train()
+        model.gradient_checkpointing = True
+        model.first_adapted = 0
+        model(torch.randn(2, 16, 3, 4), torch.tensor([900., 180.]), torch.randn(2, 7, 32)).square().mean().backward()
+        self.assertTrue(all(p.grad is not None and torch.isfinite(p.grad).all() for p in bound.params.values()))
+        opt.step()
+        file = bound.export(1, True, None)
+        LORA.projection_export(opts, layout).check(file)
+        original = {k: p.bfloat16().float() for k, p in bound.params.items()}
+        with torch.no_grad():
+            for param in bound.params.values():
+                param.zero_()
+        bound.initialize(file)
+        for name, value in bound.params.items():
+            self.assertTrue(torch.equal(value, original[name]))
+
     def test_training_after_preview_and_recomputation_preserves_adapter_gradients(self):
         _, part = self.weights()
         latent, times, text = torch.randn(2, 16, 3, 4), torch.tensor([900., 180.]), torch.randn(2, 7, 32)

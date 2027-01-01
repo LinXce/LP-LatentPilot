@@ -73,7 +73,7 @@ await withPage(async (page, server) => {
     const id = route.request().url().split('/').at(-1)
     const data = { id, scope: 'train', state: 'ready', target: flow.target }
     if (mode === 'cancel') {
-      received.resolve()
+      received.resolve(id)
       await hold.promise
     } else if (mode === 'download') {
       Object.assign(data, {
@@ -93,15 +93,19 @@ await withPage(async (page, server) => {
     } else if (mode === 'blocked') Object.assign(data, { state: 'blocked', reason: '不可运行' })
     else if (mode === 'expired') data.expires = 1
     else if (mode === 'wrong-target') data.target = 'unused'
+    else if (mode === 'wrong-id') data.id = 'wrong'
+    else if (mode === 'unexpected') data.state = 'unknown'
     await route.fulfill({ json: data })
   })
   try {
     // The second physical click lands on the newly opened modal's backdrop.
     await run.dblclick()
     await button('取消运行', dialog).waitFor()
-    await received.promise
+    const cancelId = await received.promise
+    const cancel = page.waitForResponse('**/api/v1/checks/' + cancelId + '/cancel')
     await button('取消运行', dialog).click()
     await dialog.waitFor({ state: 'detached' })
+    assert.ok((await cancel).ok())
     mode = 'ready'
     await check.click()
     await dialog.locator('.check-tag.ready').waitFor()
@@ -110,6 +114,12 @@ await withPage(async (page, server) => {
   }
   await button('排队运行 训练 1', dialog).waitFor()
   await close()
+  for (mode of ['wrong-target', 'wrong-id', 'unexpected']) {
+    await check.click()
+    await dialog.locator('.check-tag.failed').waitFor()
+    assert.equal(await button('排队运行 训练 1', dialog).count(), 0)
+    await close()
+  }
   for (mode of ['download', 'blocked', 'expired', 'wrong-target']) {
     await run.click()
     if (mode === 'expired') await button('重新预检', dialog).waitFor()
@@ -124,6 +134,24 @@ await withPage(async (page, server) => {
   await page.unroute(routePattern)
   assert.equal(submissions.length, 0)
   assert.equal((await api('/runs')).total, 0)
+  // The create response can arrive after the dialog was dismissed.
+  const receipt = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const create = '**/api/v1/checks'
+  await page.route(create, async (route) => {
+    const response = await route.fetch()
+    receipt.resolve((await response.json()).id)
+    await release.promise
+    await route.fulfill({ response })
+  })
+  await check.click()
+  const lateId = await receipt.promise
+  const canceled = page.waitForResponse('**/api/v1/checks/' + lateId + '/cancel')
+  await button('取消检查', dialog).click()
+  release.resolve()
+  assert.ok((await canceled).ok())
+  await page.unroute(create)
+  assert.equal(submissions.length, 0)
   console.log(
     'PASS failed, canceled, late, manual, download, blocked, expired and mismatched checks do not submit',
   )
@@ -156,6 +184,13 @@ await withPage(async (page, server) => {
   assert.equal(saved.config.training.max_steps, 3)
   assert.equal(saved.config.runtime.device, 'cpu')
   assert.equal((await api('/runs')).total, 1)
+  assert.deepEqual(await api('/checks/' + request.check_id + '/cancel', {}), { canceled: false })
+  assert.equal((await api('/checks/' + request.check_id)).state, 'ready')
+  if (process.env.LP_CHECK_PAUSED_ONLY === '1') {
+    assert.equal((await api('/runs/' + id)).status, 'queued')
+    console.log('PASS one checked snapshot, no duplicate submission, queue remains paused')
+    return
+  }
   await api('/queue', { paused: false })
   const row = await waitUntil(async () => {
     const r = await api('/runs/' + id)

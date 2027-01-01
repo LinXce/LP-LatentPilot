@@ -1,5 +1,6 @@
 import type { Design } from './design.ts'
 import { nextTick, ref, shallowRef } from 'vue'
+import { createExitGate, type ExitGateMessage } from './exitGate.ts'
 
 // The native shell has no general command interface. Only these transitions
 // cross the bridge. Normal tabs keep the existing lightweight HTML viewer.
@@ -7,6 +8,7 @@ type Edge = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw'
 type Frame = 'minimize' | 'maximize' | 'window-close' | 'drag-window' | `resize-${Edge}`
 type Reply =
   | Frame
+  | ExitGateMessage
   | UpdateRequest
   | `park-${'light' | 'dark'}:${string}`
   | 'ready'
@@ -105,23 +107,32 @@ export function connectDesktop(
   monitor: () => void,
   park?: () => boolean,
   cancelPark?: () => void,
-  blockClose?: () => boolean,
+  blockClose?: (legacy?: boolean) => boolean,
 ) {
   const host = desktop()
   if (!host) return
+  const gate = createExitGate(
+    (message) => host.postMessage(message),
+    () => blockClose?.() ?? false,
+  )
+  let connected = true
   const receive: Listener = async ({ data }) => {
     if (data === 'service-close-failed') {
+      gate.reset()
       serviceClosing.value = undefined
       return
     }
     if (data === 'service-closing:busy' || data === 'service-closing:idle') {
+      gate.reset()
       closePrompt.value = undefined
       serviceClosing.value = data === 'service-closing:busy' ? 'busy' : 'idle'
       return
     }
     if (serviceClosing.value) return
+    if (gate.receive(data)) return
     const prompt = readClosePrompt(data)
     if (prompt) {
+      gate.acknowledged(prompt.id)
       if (!closePrompt.value) closePrompt.value = prompt
       return
     }
@@ -146,13 +157,21 @@ export function connectDesktop(
     // Commit changes bound to blur before serializing even the last keystroke.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     await nextTick()
+    if (!connected || serviceClosing.value) return
     if (data === 'close' || saveId) {
-      // Untagged replies are only for the older window-only desktop host.
-      if (blockClose?.()) {
+      if (saveId && gate.defer(saveId)) return
+      gate.acknowledged(saveId)
+      // An older host cannot wait for a fresh queue read.
+      if (blockClose?.(true)) {
         host.postMessage(saveId ? `close-blocked:${saveId}` : 'close-blocked')
         return
       }
-      const saved = save() && !document.querySelector?.('dialog[open][data-unsaved]')
+      let saved = false
+      try {
+        saved = save() && !document.querySelector?.('dialog[open][data-unsaved]')
+      } catch {
+        // A storage failure must always go through the native discard prompt.
+      }
       if (saveId) host.postMessage(saved ? `close-ready:${saveId}` : `close-unsaved:${saveId}`)
       else host.postMessage(saved ? 'close-ready' : 'unsaved')
     } else if (request) {
@@ -164,6 +183,8 @@ export function connectDesktop(
   host.addEventListener('message', receive)
   host.postMessage('ready')
   return () => {
+    connected = false
+    gate.reset()
     closePrompt.value = undefined
     serviceClosing.value = undefined
     host.removeEventListener('message', receive)

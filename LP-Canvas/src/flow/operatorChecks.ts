@@ -32,12 +32,21 @@ export function operatorIssues(
       if (!base.startsWith('moss_image_') || !fast || mode !== 'fast_int8' || r['runtime.device'] === 'cpu')
         issue('nvfp4_backward', 'NVFP4 反向需要 MOSS、CUDA、INT8 加速和融合算子，可关闭该选项')
     }
-    if (r['runtime.moss_input_fusion'] || (r['runtime.lora_down'] && r['runtime.lora_down'] !== 'legacy')) {
+    if (
+      r['runtime.moss_input_fusion'] ||
+      r['runtime.moss_int8_split'] ||
+      (r['runtime.lora_down'] && r['runtime.lora_down'] !== 'legacy')
+    ) {
       const [base, method] = selection(w, task)
       const adapter = modelChain(w, task.id).adapter
       const a = adapter ? effective(w, adapter, specs) : {}
       const supported =
         base.startsWith('moss_image_') && fast && mode === 'fast_int8' && r['runtime.device'] !== 'cpu'
+      if (
+        r['runtime.moss_int8_split'] &&
+        (!supported || base !== 'moss_image_base' || method !== 'lora' || a['lora.dora'])
+      )
+        issue('moss_int8_split', '高值通道分离需要 MOSS-Image Base、LoRA、CUDA 和 INT8 融合，请关闭 DoRA')
       if (
         r['runtime.moss_input_fusion'] &&
         (!supported || r['runtime.kernel_mode'] !== 'experimental' || a['lora.mod_rank'])

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { fixture, http, loadNative } from './flows.mjs'
+import { fixture, http, loadNative, waitUntil } from './flows.mjs'
 import { withPage } from './with-engine.mjs'
 
 const opts = await fixture()
@@ -24,8 +24,14 @@ await withPage(async (page, server) => {
       accepted = await (await route.fetch()).json()
       return route.abort('connectionreset')
     }
-    if (submissions.length === 2 || submissions.length === 5) return route.continue()
+    if (submissions.length === 2 || submissions.length === 10) return route.continue()
     if (submissions.length === 4) return route.fulfill({ json: { status: 'queued' } })
+    if (submissions.length === 5 || submissions.length === 6)
+      return route.fulfill({ status: 403, json: { error: { message: '会话已过期' } } })
+    if (submissions.length === 7)
+      return route.fulfill({ status: 429, json: { error: { message: '稍后重试' } } })
+    if (submissions.length === 8) return route.fulfill({ json: { ...accepted, workflow: 'other' } })
+    if (submissions.length === 9) return route.fulfill({ json: { ...accepted, request_id: 'other' } })
     return route.fulfill({ status: 422, json: { error: { message: '测试拦截' } } })
   })
   await loadNative(page, opts.native)
@@ -107,11 +113,25 @@ await withPage(async (page, server) => {
   await page.getByText(/提交结果未知。可用原编号重试/).waitFor()
   assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem('lp.canvas.pending'))), body)
   assert.ok(await run.isDisabled())
+  // The 403 retries the session once. A foreign receipt or temporary failure
+  // still leaves the original request available for explicit confirmation.
+  for (const count of [6, 7, 8, 9]) {
+    await retry.click()
+    await waitUntil(() => submissions.length === count, 5000)
+    await retry.and(page.locator(':enabled')).waitFor()
+    assert.deepEqual(
+      await page.evaluate(() => JSON.parse(sessionStorage.getItem('lp.canvas.pending'))),
+      body,
+    )
+    assert.ok(await run.isDisabled())
+  }
   await retry.click()
   await retry.waitFor({ state: 'detached' })
   await page.waitForFunction(() => !sessionStorage.getItem('lp.canvas.pending'))
-  assert.deepEqual(submissions.slice(3), [body, body])
+  assert.deepEqual(submissions.slice(3), Array(7).fill(body))
   assert.equal((await api('/runs')).total, 1)
   assert.equal(await batch.inputValue(), '4')
-  console.log('PASS incomplete acknowledgement retains the original request until confirmed')
+  console.log(
+    'PASS lost, incomplete and unrelated receipts, expired session and throttling keep the original request',
+  )
 }, opts)

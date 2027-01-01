@@ -1,18 +1,11 @@
 import { computed, nextTick, ref, watch, useTemplateRef } from 'vue'
-import { add, current, doc, focus, readonly } from '../flow/editor'
+import { current, doc, focus } from '../flow/editor'
 import { focusField } from '../flow/fields'
-import {
-  parameterRows,
-  matchingRows,
-  modifiedRows,
-  optionalParameter,
-  changedParameter,
-} from '../flow/parameterRows'
-import { hasSettings, inputPosition, optionalSettings, parameterSections } from '../flow/parameterSections'
+import { matchingRows, modifiedRows, optionalParameter, changedParameter } from '../flow/parameterRows'
+import { hasSettings } from '../flow/parameterSections'
 import { specs } from '../client'
-import { runTarget, review } from './setup'
+import { useBranchSettings, visibleSectionIndex } from './useBranchSettings'
 import { motion } from '../theme'
-import { sinks } from '../flow/outputLinks'
 
 export const modes = [
   { id: 'common', name: '常用' },
@@ -23,46 +16,21 @@ type Mode = (typeof modes)[number]['id']
 const pageSize = 18
 export function useTrainingPanel() {
   const search = ref(''),
-    mode = ref<Mode>('common'),
-    includeOthers = ref(false)
+    mode = ref<Mode>('common')
   const panel = useTemplateRef<HTMLElement>('panel'),
     directory = useTemplateRef<HTMLElement>('directory'),
     active = ref(''),
     page = ref(0)
   const expanded = ref(new Set<string>())
-  const target = computed(() => runTarget.value?.id ?? '')
-  const available = computed(() =>
-    readonly.value ? [] : optionalSettings(doc.value, specs.value, runTarget.value),
-  )
+  const { target, sections, available, includeOthers, hasOthers, attachSetting } = useBranchSettings()
   async function attach(kind: string) {
-    const task = runTarget.value
-    if (!task || !available.value.includes(kind)) return
-    const n = add(kind, inputPosition(doc.value, task, kind), {
-      node: task.id,
-      id: kind,
-      side: sinks.includes(kind) ? 'out' : 'in',
-    })
+    const n = attachSetting(kind)
     if (!n) return
     search.value = ''
     if (mode.value === 'changed') mode.value = 'common'
     await nextTick()
     await locate(n.id, '', true)
   }
-  const warnings = computed(() => new Map(review.value.map((item) => [item.node.id, item.issues])))
-  const hasOthers = computed(
-    () =>
-      !!target.value &&
-      doc.value.nodes.some((n) => !warnings.value.has(n.id) && hasSettings(n, specs.value)),
-  )
-  const sections = computed(() =>
-    parameterSections(doc.value, specs.value, target.value, includeOthers.value)
-      .map((section) => ({
-        ...section,
-        rows: parameterRows(section.node),
-        warnings: warnings.value.get(section.node.id) ?? [],
-      }))
-      .filter((section) => section.rows.length),
-  )
   const filtered = computed(() => {
     const q = search.value.trim().toLowerCase()
     return sections.value.flatMap((section) => {
@@ -143,15 +111,7 @@ export function useTrainingPanel() {
     if (directed) return
     const root = panel.value
     if (!root || root.scrollHeight <= root.clientHeight) return
-    const boxes = root.querySelectorAll<HTMLElement>('.training-section')
-    let index = 0
-    const top = root.getBoundingClientRect().top + 30
-    if (root.scrollTop + root.clientHeight >= root.scrollHeight - 2) index = boxes.length - 1
-    else
-      for (let i = 1; i < boxes.length; i++) {
-        if (boxes[i].getBoundingClientRect().top > top) break
-        index = i
-      }
+    const index = visibleSectionIndex(root, '.training-section')
     const id = display.value[index]?.node.id
     if (id) active.value = id
   }
@@ -185,10 +145,11 @@ export function useTrainingPanel() {
   )
   // Parameter links from preparation, checks or resource insertion must not
   // vanish when there is no mounted graph to handle the focus request.
-  watch(focus, async ({ id, field: key }) => {
+  watch(focus, async ({ id, field: key, details }) => {
     if (!id) return
     search.value = ''
     if (!sections.value.some((row) => row.node.id === id)) includeOthers.value = true
+    if (details) expanded.value.add(id)
     if (key || mode.value === 'changed') mode.value = 'all'
     await nextTick()
     await locate(id, key, true)

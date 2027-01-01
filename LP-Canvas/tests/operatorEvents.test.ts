@@ -236,6 +236,15 @@ test('diagnostics distinguish planned, used, skipped and sampled operators', () 
   assert.equal(operatorReport({ ...row, event: 'progress' }), undefined)
   assert.equal(operatorReport({ ...row, event: 'kernel_dispatch' }), undefined)
 })
+test('the split counter does not label tiled calls as fused', () => {
+  const report = operatorReport({
+    ...row,
+    event: 'kernel_dispatch',
+    operators: { moss_int8_split: { calls: 40, used: 40, fused: 38, tiled: 2, native_encode: false } },
+  })!
+  assert.match(report.lines[0], /高值通道分离.*分离 40 次.*矩阵融合 38 次.*分步计算 2 次.*分步编码/)
+})
+
 test('MOSS distinguishes eligible projections, measured NVFP4 calls and CPU EMA overlap', () => {
   const report = operatorReport({
     ...row,
@@ -267,6 +276,8 @@ test('only complete profiles report measured means and unrecognized events stay 
     mean_ms: { forward: 30.456, backward: 62.042 },
   }
   assert.deepEqual(operatorReport(event)?.lines, ['前向　30.46 ms', '反向　62.04 ms'])
+  assert.match(operatorReport({ ...event, partial: true })!.title, /计时预览.*CUDA.*9 次/)
+  assert.match(operatorReport(event)!.title, /计时汇总.*CUDA.*9 次/)
   assert.match(operatorReport({ ...event, mean_ms: {}, truncated: true })!.title, /省略均值/)
   assert.deepEqual(operatorReport({ ...event, truncated: true })!.lines, [])
   assert.match(operatorReport({ ...event, mean_ms: {}, updates: 0 })!.title, /无完整更新/)

@@ -34,10 +34,15 @@ export const canUndo = ref(false),
   canRedo = ref(false),
   saved = ref(true),
   readonly = ref(false)
-export const focus = shallowRef<{ id?: string; fit?: boolean; field?: string }>({})
+export const focus = shallowRef<{ id?: string; fit?: boolean; field?: string; details?: boolean }>({})
+export type EditorView = 'canvas' | 'simple' | 'panel'
+export const editorView = ref<EditorView>('canvas')
+export const parameterMode = computed(() => editorView.value !== 'canvas')
+export const returnToEditor = computed(() =>
+  editorView.value === 'simple' ? '返回简洁配置' : parameterMode.value ? '返回训练面板' : '返回画布',
+)
 export const library = ref(innerWidth >= 1160),
   inspector = ref(innerWidth >= 900),
-  parameterMode = ref(false),
   drawer = ref(false)
 let pagesChanged = false,
   timer = 0,
@@ -130,6 +135,7 @@ export function saveToTray(panel: boolean, tab: string) {
         library: library.value,
         inspector: inspector.value,
         parameterMode: parameterMode.value,
+        editorView: editorView.value,
         panel,
         tab,
       },
@@ -201,7 +207,12 @@ if (restoredSession) {
   selectionEdge.value = restoreEdge(doc.value, restoredSession.edge)
   library.value = restoredSession.library && innerWidth >= 900
   inspector.value = restoredSession.inspector && innerWidth >= 900
-  parameterMode.value = restoredSession.parameterMode === true
+  editorView.value =
+    restoredSession.editorView === 'simple'
+      ? 'simple'
+      : restoredSession.parameterMode === true
+        ? 'panel'
+        : 'canvas'
   historyFlags()
 }
 export function edit(change: Partial<Workflow>) {
@@ -343,9 +354,9 @@ export function select(key: string, multi = false) {
         : [...ids, key]
       : [key]
 }
-export function jump(key: string, field = '') {
+export function jump(key: string, field = '', details = false) {
   select(key)
-  focus.value = { id: key, field }
+  focus.value = { id: key, field, details }
   inspector.value = true
   if (innerWidth < 900) library.value = false
 }

@@ -8,6 +8,8 @@ import { notify } from '../notifications'
 import { target, runs } from './state'
 import { type Artifact, type Snapshot } from './protocol'
 import { fileUrl, images, data, error, loading, loadAssets, lookup } from './assets'
+import FileAvailability from './FileAvailability.vue'
+import { folderProblem } from './resultInfo'
 import { display } from '../flow/labels'
 import { promptTextAt } from '../flow/promptRows'
 const left = ref(''),
@@ -16,10 +18,20 @@ const left = ref(''),
   open = ref(false),
   side = ref(false)
 const comparison = shallowRef<Artifact[]>([])
-const second = computed(() =>
-  other.value && target.value?.id !== other.value ? comparison.value : images.value,
+const unreadable = ref(new Set<string>())
+watch(images, () => unreadable.value.clear())
+const available = computed(() =>
+  unreadable.value.size ? images.value.filter((item) => !unreadable.value.has(item.id)) : images.value,
 )
-const selected = computed(() => images.value.find((i) => i.id === left.value))
+// A search can select a record outside the current unfiltered queue page.
+const choices = computed(() => {
+  const run = target.value
+  return run && !runs.value.some((r) => r.id === run.id) ? [run, ...runs.value] : runs.value
+})
+const second = computed(() =>
+  other.value && target.value?.id !== other.value ? comparison.value : available.value,
+)
+const selected = computed(() => available.value.find((i) => i.id === left.value))
 const alternate = computed(() => second.value.find((i) => i.id === right.value))
 const warning = ref('')
 function view(item: Artifact) {
@@ -36,13 +48,16 @@ watch(
     right.value = ''
   },
 )
-watch(other, async (k) => {
+watch(other, async (k, _, cleanup) => {
   comparison.value = []
   right.value = ''
   if (!k || k === target.value?.id) return
+  const request = new AbortController()
+  cleanup(() => request.abort())
   try {
-    const list = await lookup(k)
-    if (k === other.value) {
+    const list = await lookup(k, AbortSignal.any([request.signal, AbortSignal.timeout(15000)]))
+    if (!request.signal.aborted && k === other.value) {
+      if (folderProblem(list)) notify(folderProblem(list))
       comparison.value = list.samples
       right.value =
         (
@@ -52,7 +67,7 @@ watch(other, async (k) => {
         )?.id || ''
     }
   } catch (e) {
-    notify(e)
+    if (!request.signal.aborted) notify(e)
   }
 })
 watch([selected, alternate], async ([a, b], _, cleanup) => {
@@ -112,26 +127,32 @@ function describe(a: Artifact) {
 <template>
   <div v-if="target" class="scroll gallery">
     <div class="flex-row">
-      <span>已核验 {{ images.length }} 张</span>
+      <span>样图 {{ available.length }} 张</span>
       <span v-if="data?.metrics?.sample_errors" class="warning">
         采样失败 {{ data.metrics.sample_errors }} 次
       </span>
       <div class="grow" />
       <button :disabled="loading" title="刷新样图" @click="loadAssets"><RefreshCw :size="14" /></button>
     </div>
+    <FileAvailability gallery />
+    <p v-if="images.length !== available.length" class="warning" role="status">
+      {{ images.length - available.length }} 张样图读取或校验失败，已隐藏。请检查文件后刷新样图。
+    </p>
     <p v-if="error" class="error">{{ error }}</p>
-    <div v-else-if="!images.length" class="tip">
+    <p v-else-if="loading && !data" role="status">正在读取样图…</p>
+    <div v-else-if="!images.length && !folderProblem(data) && !data?.file_check?.samples" class="tip">
       <Images :size="17" />
       　尚无已提交的样图
     </div>
     <div class="thumbs">
-      <button v-for="i in images" :key="i.path" @click="view(i)" :title="describe(i)">
+      <button v-for="i in available" :key="i.id" @click="view(i)" :title="describe(i)">
         <img
           v-if="i.id"
           :src="fileUrl(target.id, i)"
           :alt="'第 ' + i.step + ' 步样图'"
           loading="lazy"
           decoding="async"
+          @error="unreadable.add(i.id)"
         />
         <span :title="i.prompt">
           步 {{ i.step }} · {{ i.manual ? '临时采样' : '提示 ' + ((i.index ?? 0) + 1) }}
@@ -142,11 +163,11 @@ function describe(a: Artifact) {
     <Modal v-if="open && selected" class="lightbox" title="采样对比" @close="open = false">
       <div class="flex-row compare-options">
         <select v-model="left" aria-label="左侧样图">
-          <option v-for="item in images" :key="item.id" :value="item.id">{{ describe(item) }}</option>
+          <option v-for="item in available" :key="item.id" :value="item.id">{{ describe(item) }}</option>
         </select>
         <ArrowLeftRight :size="15" />
         <select v-model="other" aria-label="对比任务">
-          <option v-for="r in runs" :key="r.id" :value="r.id">
+          <option v-for="r in choices" :key="r.id" :value="r.id">
             {{ r.name }} · {{ display(r.adapter) }} · {{ r.id.slice(0, 7) }}
           </option>
         </select>

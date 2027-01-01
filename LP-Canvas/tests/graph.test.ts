@@ -2,11 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { example, readWorkflow, upstream, connect, selection, offline, edgeKey } from '../src/flow/graph.ts'
 import { updateMode } from '../src/flow/conditional.ts'
+import { acceptsField } from '../src/flow/valueLinks.ts'
 import { templates } from '../src/flow/templates.ts'
 import type { Pin } from '../src/flow/types.ts'
 import { bounds, fit } from '../src/flow/visual.ts'
 const specs = offline.capabilities.nodes
-test('template has one executable six-node branch', () => {
+test('the six-node foundation remains usable without a sampling branch', () => {
   const w = example()
   assert.equal(upstream(w).size, 6)
   assert.equal(w.edges.length, 5)
@@ -33,9 +34,27 @@ test('catalog and native selection cover all eight supported pairs', () => {
   for (const pair of offline.capabilities.components.compatibility) {
     const catalog = offline.catalogs[pair.base_model + '/' + pair.adapter]
     const expected = pair.base_model.startsWith('moss_image_')
-      ? { lora: 204, lokr: 189 }
-      : { lora: 195, lokr: 184 }
+      ? { lora: pair.base_model === 'moss_image_base' ? 209 : 208, lokr: 192 }
+      : { lora: 199, lokr: 187 }
+    assert.equal(catalog.fields['sample.enabled'].owner, 'sample')
+    assert.equal(catalog.fields['sample.enabled'].default, true)
+    assert.equal(catalog.fields['runtime.auto_checkpoint'].owner, 'runtime')
+    assert.equal(catalog.fields['runtime.auto_checkpoint'].default, false)
+    assert.equal(catalog.fields['training.gradient_checkpointing'].default, true)
+    const policy = catalog.fields['runtime.adaptive_cache_policy']
+    assert.equal(policy.owner, 'runtime')
+    assert.equal(policy.default, 'balanced')
+    assert.deepEqual(policy.choices, ['balanced', 'speed', 'memory'])
+    assert.equal('lora.block_ranks' in catalog.fields, pair.adapter === 'lora')
+    if (pair.adapter === 'lora') {
+      assert.deepEqual(catalog.fields['lora.block_ranks'].default, [])
+      assert.equal(catalog.fields['lora.block_ranks'].owner, 'adapter')
+    }
     const moss = pair.base_model.startsWith('moss_image_')
+    assert.equal(
+      'runtime.moss_int8_split' in catalog.fields,
+      pair.base_model === 'moss_image_base' && pair.adapter === 'lora',
+    )
     assert.equal('runtime.moss_input_fusion' in catalog.fields, moss)
     for (const key of ['runtime.lora_down', 'runtime.lora_int8_projections'])
       assert.equal(key in catalog.fields, moss && pair.adapter === 'lora')
@@ -126,7 +145,7 @@ test('corrupted list drafts, duplicate links and invalid zoom never reach compon
   assert.throws(read)
 })
 
-test('MOSS Muon uses complete epochs, no benchmark target and no private or sample inputs', () => {
+test('MOSS Muon uses complete epochs, no benchmark target or private inputs and a disabled sampler', () => {
   const w = templates.find((t) => t.title === 'MOSS-Image Base · 常规训练')!.create()
   assert.deepEqual(readWorkflow(JSON.stringify(w)), w)
   assert.equal(upstream(w).size, w.nodes.length)
@@ -134,7 +153,7 @@ test('MOSS Muon uses complete epochs, no benchmark target and no private or samp
   const { fields } = offline.catalogs['moss_image_base/lora']
   for (const n of w.nodes)
     for (const key of Object.keys(n.params)) {
-      assert.equal(fields[key]?.owner, n.kind, key)
+      assert.ok(acceptsField(n.kind, key, fields[key].owner, specs[n.kind]), key)
       assert.equal(fields[key].path, false, key)
     }
   const p = Object.assign({}, ...w.nodes.map((n) => n.params))
@@ -156,14 +175,10 @@ test('MOSS Muon uses complete epochs, no benchmark target and no private or samp
     p['lora.blocks'],
     Array.from({ length: 32 }, (_, i) => i + 10),
   )
-  for (const key of [
-    'training.max_steps',
-    'training.warmup_steps',
-    'training.min_lr_ratio',
-    'sample.prompts',
-  ])
+  for (const key of ['training.max_steps', 'training.warmup_steps', 'training.min_lr_ratio'])
     assert.ok(!(key in p), key)
   assert.equal(fields['training.optimizer'].default, 'muon')
+  assert.equal(p['sample.enabled'], false)
   assert.equal(fields['training.warmup_ratio'].default, 0)
 })
 

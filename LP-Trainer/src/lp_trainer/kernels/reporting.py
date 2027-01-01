@@ -1,6 +1,7 @@
 """Aggregate existing per-run counters once, without retaining tensors or synchronizing the device."""
 
 _PLANS = {
+    "split_plan": "moss_int8_split",
     "gemm_plan": "int8_gemm", "rotation_plan": "convrot", "down_plan": "lora_down",
     "input_plan": "moss_input", "gate_plan": "moss_gate", "replay_budget": "moss_cache",
     "nvfp4_plan": "nvfp4_backward", "projection_stream": "weight_prefetch",

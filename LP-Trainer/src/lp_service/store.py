@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from lp_trainer.files import fingerprint, plain_path
 
 from .errors import require
+from . import run_management as management
 from .measurements import INDEXES
 from .measurements import compact as compact_event
 from .output_location import project_output, rebase_history
@@ -77,6 +78,8 @@ def status(db, key, state, **values):
     assert values.keys() <= {"stage", "directory", "error", "result", "actor", "activity"}
     if state in FINAL:
         db.execute("DELETE FROM live_controls WHERE run=?", (key,))
+        db.execute("DELETE FROM queue_order WHERE run=?", (key,))
+        db.execute("INSERT OR IGNORE INTO run_completions(run) VALUES(?)", (key,))
     if "result" in values:
         values["result"] = dump(values["result"])
     fields = {"status": state, **values}
@@ -102,7 +105,7 @@ class Store:
             with self.connection() as db:
                 require(db.execute("PRAGMA user_version").fetchone()[0] in (0, 1), "任务库来自更高版本")
                 db.execute("PRAGMA journal_mode=WAL")
-                db.executescript(_SCHEMA + INDEXES)
+                db.executescript(_SCHEMA + INDEXES + management.SCHEMA)
             binding = project_output(self.home)
             if binding:
                 with self.connection(True) as db:
@@ -132,6 +135,8 @@ class Store:
         if row:
             require(row["digest"] == digest, "同一提交编号不能更改内容", code="conflict", status=409)
             return row["id"]
+        require(not db.execute("SELECT 1 FROM retired_runs WHERE request=?", (request,)).fetchone(),
+                "本次提交已被处理，相关历史记录已删除。不会重新入队。", code="removed", status=410)
         return None
 
     def active_count(self, db=None):
@@ -158,8 +163,8 @@ class Store:
             if admitted:
                 self.operation = ""
 
-    def enqueue(self, request, digest, record):
-        return self.enqueue_many(request, digest, [record])[0]
+    def enqueue(self, request, digest, record, *, estimate=None):
+        return self.enqueue_many(request, digest, [record], estimates=[estimate])[0]
 
     def submitted_batch(self, request, digest, size, db=None):
         if db is None:
@@ -175,17 +180,18 @@ class Store:
         require(all(keys), "批量任务记录不完整，请核对本地队列", status=409)
         return keys
 
-    def enqueue_many(self, request, digest, records):
+    def enqueue_many(self, request, digest, records, *, estimates=None):
         with self.connection(True) as db:
             if existing := self.submitted_batch(request, digest, len(records), db):
                 return existing
             require(not self.closing, "本地服务正在停止，不再接收任务", status=409)
             require(not self.operation, f"正在{self.operation}，请结束后再提交训练", status=409)
-            return [self._insert(db, request if i == 0 else f"{request}:{i}", digest, record)
+            return [self._insert(db, request if i == 0 else f"{request}:{i}", digest, record,
+                                 estimates[i] if estimates else None)
                     for i, record in enumerate(records)]
 
     @staticmethod
-    def _insert(db, request, digest, record):
+    def _insert(db, request, digest, record, estimate):
         cfg = record["config"]
         identity = record["identity"]
         key = uuid.uuid4().hex
@@ -212,6 +218,8 @@ class Store:
             ),
         )
         db.execute("INSERT INTO submissions VALUES(?,?,?)", (key, dump(record), fingerprint(record)))
+        if estimate:
+            db.execute("INSERT INTO queue_order(run,estimate) VALUES(?,?)", (key, estimate))
         append(db, key, "status", {"status": "queued"})
         return key
 
@@ -227,20 +235,29 @@ class Store:
         with self.connection() as db:
             db.execute("BEGIN")
             row = decode(db.execute(f"SELECT {PUBLIC},result FROM runs WHERE id=?", (key,)).fetchone())
+            management.annotations(db, [row])
             if row["status"] == "running" and row["stage"] == "train":
                 info = db.execute("SELECT info FROM live_controls WHERE run=?", (key,)).fetchone()
                 if info:
                     row["live"] = json.loads(info[0])
             return row
 
-    def page(self, limit=30, offset=0, *, active=False, workflow=None, target=None, sampling=False):
+    def page(self, limit=30, offset=0, *, active=False, workflow=None, target=None, sampling=False,
+             starred=False, history=False, search="", notices=None, managed=False):
         fields = PUBLIC
         filters = [_BUSY] if active else []
+        params = []
+        if starred:
+            filters.append(management.MARKED)
+        if history:
+            filters.append("NOT (" + _BUSY + ")")
+        if search:
+            filters.append(management.SEARCH)
+            params.extend([search] * 4)
         if sampling:
             # The picker needs no training plans, detailed progress or artifact reports.
             fields = "id, name, base_model, adapter, created, directory, status"
             filters.append("status IN ('succeeded','stopped','interrupted','failed')")
-        params = []
         if workflow is not None:
             filters.append("workflow=?")
             params.append(workflow)
@@ -255,8 +272,20 @@ class Store:
                 f"SELECT {fields} FROM runs {where} ORDER BY rowid DESC LIMIT ? OFFSET ?",
                 (*params, limit, offset),
             ).fetchall()
+            items = [decode(r) for r in rows]
+            extra = {}
+            if not sampling and (managed or starred or history or search):
+                management.annotations(db, items)
+            if managed:
+                extra["history_revision"] = db.execute("SELECT coalesce(max(rowid),0) FROM retired_runs").fetchone()[0]
+                head = db.execute(f"SELECT id,status FROM runs WHERE {_BUSY} ORDER BY {management.CURRENT} LIMIT 1").fetchone()
+                extra["head"] = dict(head) if head else None
+                if not head:
+                    extra["last_finished"] = management.latest(db)
+            if notices is not None:
+                extra["notices"] = management.completions(db, notices)
             return {
-                "runs": [decode(r) for r in rows],
+                **extra, "runs": items,
                 "paused": self.paused(db),
                 "total": db.execute("SELECT count(*) FROM runs " + where, params).fetchone()[0],
                 "active": self.active_count(db),
@@ -342,18 +371,19 @@ class Store:
 
     def schedule(self):
         with self.connection() as db:
+            db.execute("BEGIN")
             row = db.execute("""SELECT id,device,updated,actor,status FROM runs WHERE status IN
              ('starting','running','stopping','verifying') ORDER BY rowid LIMIT 1""").fetchone()
             if not row and not self.paused(db):
                 row = db.execute(
-                    "SELECT id,device,status FROM runs WHERE status='queued' ORDER BY rowid LIMIT 1"
+                    f"SELECT id,device,status FROM runs WHERE status='queued' ORDER BY {management.ORDER} LIMIT 1"
                 ).fetchone()
             return dict(row) if row else None
 
     def claim(self, key):
         with self.connection(True) as db:
             row = db.execute(
-                f"SELECT id,status FROM runs WHERE {_BUSY} ORDER BY rowid LIMIT 1"
+                f"SELECT id,status FROM runs WHERE {_BUSY} ORDER BY {management.CURRENT} LIMIT 1"
             ).fetchone()
             if self.paused(db) or not row or row["id"] != key or row["status"] != "queued":
                 return None

@@ -79,7 +79,9 @@ await withPage(async (page, server) => {
       assert.equal(number('activation_cache_mib'), blocks === depth ? 0 : -1)
       assert.match(toml, new RegExp('^ema_device = "' + ema + '"', 'm'))
       assert.match(toml, /^auto_offload = true/m)
-      assert.match(toml, /^gradient_checkpointing = true/m)
+      // An automatic strategy must not pin either manual checkpoint choice.
+      assert.match(toml, /^auto_checkpoint = true/m)
+      assert.doesNotMatch(toml, /^gradient_checkpointing =/m)
       assert.match(toml, /^vae_tiling = true/m)
       assert.match(toml, /^optimizer = "muon"/m)
       assert.equal(number('max_epochs'), 50)
@@ -207,8 +209,13 @@ await withPage(async (page, server) => {
     assert.equal(await dialog.locator('.template-choices button').getAttribute('aria-label'), title)
     await button(title, dialog).click()
     const intro = await dialog.locator('.intro').innerText()
-    assert.ok(intro.includes(ultra ? '512 · Rank 16 / Alpha 64' : '1024 · Rank 32 / Alpha 128'))
-    if (ultra) assert.match(intro, /CPU 编码图像.*损失细节/)
+    if (ultra) {
+      assert.match(intro, /512 · Rank 16 \/ Alpha 64/)
+      assert.match(intro, /CPU 编码图像.*损失细节/)
+    } else {
+      assert.match(intro, /分辨率 1024.*仅使用本地模型/)
+      assert.match(await dialog.locator('.starter-settings').innerText(), /Rank 32 \/ Alpha 128/)
+    }
     await create()
     if (!ultra) {
       // The former 1024 low-memory workflow is the same recipe with CPU EMA and low_vram.
@@ -251,7 +258,7 @@ await withPage(async (page, server) => {
     const regular = param(await read(), 'runtime')
     assert.equal(regular.params['runtime.vae_encode_cpu'], ultra)
     assert.equal(regular.params['runtime.offload_blocks'], 36)
-    assert.equal(regular.params['runtime.activation_offload'], false)
+    assert.equal(regular.params['runtime.activation_offload'], ultra ? false : undefined)
     assert.equal(await page.locator('[id="in-runtime.auto_offload"]').getAttribute('aria-checked'), 'true')
     await side.click()
     await waitUntil(async () => param(await read(), 'runtime').params['runtime.low_vram'])

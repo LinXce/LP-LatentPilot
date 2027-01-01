@@ -4,6 +4,10 @@ from ..components.projection_policy import ProjectionPolicy
 from ..components.projection_policy import selected_projections as select
 
 PROJECTIONS = ("q", "k", "v", "o", "ffn_up_gate", "ffn_down")
+# Zero-based joint-block input coordinates, specific to the unrotated Base checkpoint.
+SPLIT_SHAPE = (42, 3072, 8192)
+SPLIT_CHANNELS = (42, 1356)
+SPLIT_LAYERS = range(35, 40)
 TARGETS = {"all": PROJECTIONS, "attention": PROJECTIONS[:4], "ffn": PROJECTIONS[4:],
            "qv": ("q", "v")}
 

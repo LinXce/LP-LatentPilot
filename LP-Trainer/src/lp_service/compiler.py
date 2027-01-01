@@ -141,7 +141,7 @@ def _bind_hosts(branch, roots, sources):
             # Dataset links determine order and whether to emit a list of subsets.
             continue
         params = assemble(branch, n, roots, sources)
-        if kind == "sample" and n["params"].get("sample.prompts") != []:
+        if kind == "sample" and params.get("sample.enabled", True) and n["params"].get("sample.prompts") != []:
             # A connected prompt node must produce a non-empty list. Old native
             # profiles with prompts=[] and no sampling triggers remain inert.
             require(params.get("sample.prompts"), "请连接「采样提示词」并填写至少一项提示词与尺寸",

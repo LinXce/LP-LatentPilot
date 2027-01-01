@@ -3,6 +3,7 @@ import { branchIndex } from './branches.ts'
 import { unitFor } from './parameterUnits.ts'
 import { isWarmup, warmupStart } from './warmup.ts'
 import { sliderEnabled } from './slider.ts'
+import { checkpointKey, autoCheckpointKey } from './checkpointMode.ts'
 
 export function grouped(w: Workflow, host: Block) {
   return (
@@ -20,9 +21,11 @@ export function shareable(key: string, f: Field) {
       'data.subsets',
       'data.slider_mode',
       'lora.groups',
+      'lora.block_ranks',
       'model.search_dirs',
       'output.name',
       'training.stages',
+      autoCheckpointKey,
     ].includes(key) &&
     !/^(components|model|resume)\./.test(key)
   )
@@ -50,6 +53,7 @@ export function providers(w: Workflow, host: Block) {
 // one-to-one so that moving a connection never duplicates an edge.
 export function providedKeys(sources: Map<string, Block>) {
   const provided = [...sources.keys()].flatMap((k) => unitFor(k)?.keys ?? [k])
+  if (sources.has(checkpointKey)) provided.push(autoCheckpointKey)
   // A shared zero disables warmup on every recipient. Leave each local
   // starting rate in its own draft for reconnecting or re-enabling.
   for (const [k, source] of sources) {

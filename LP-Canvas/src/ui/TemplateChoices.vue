@@ -191,15 +191,20 @@ async function toggleExamples(event: MouseEvent) {
 }
 .template-choices:not(.wide) {
   container-type: inline-size;
+  row-gap: 2px;
+}
+.template-choices:not(.wide) .section-title {
+  margin: 5px 6px 1px;
+}
+.template-choices:not(.wide) .template-choice {
+  min-height: 31px;
+  padding-block: 4px;
 }
 @container (min-width: 240px) {
-  .template-choice:has(.purpose) {
-    min-height: 37px;
-  }
   .purpose {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
 }
 .purpose small,
@@ -243,6 +248,10 @@ async function toggleExamples(event: MouseEvent) {
   font-size: 13px;
   background: var(--panel);
   color: var(--a);
+}
+.template-choices:not(.wide) + .more-examples {
+  margin: 5px 0 0;
+  padding-block: 6px;
 }
 .more-examples span {
   margin-left: auto;

@@ -51,21 +51,24 @@ def environment():
 
 
 OPTIONAL_DEFAULTS = {
+    "sample": {"enabled": True},
     "data": {**SLIDER_DEFAULTS, "validation_only": False, "validation_split": 0., "validation_seed": 42,
              "validation_every": 100, "validation_limit": 0, "sampling_share": 0, "edits": [],
              "mask_directory": "", "mask_invert": False, "mask_floor": 0., "regularization": "off"},
     "output": {"precision": "bf16", "export_ema": True, "dora_format": "comfy"},
     "lora": {"rank_dropout": 0., "module_dropout": 0., "groups": [], "up_lr_ratio": 1., "mod_rank": 0, "mod_alpha": 0.,
-             "block_lr": [], "dora": False, "dora_lr_ratio": 1.,
+             "block_lr": [], "block_ranks": [], "dora": False, "dora_lr_ratio": 1.,
              "projections": [], "down_init": "kaiming", "svd_solver": "auto", "svd_slice": 0,
              "svd_slice_count": 0, "svd_drop_loud": 0, "channel_mean": "", "channel_stats": "",
              "calibration_samples": 8},
     "runtime": {"low_vram": False, "vram_budget_gib": 0.0, "vae_encode_cpu": False, "vae_batch_size": 1,
                 "text_encoder_batch_size": 1, "prefetch_batches": 0,
-                "activation_cache_mib": -1, "adaptive_cache": False, "kernel_mode": "auto", "reuse_base": True,
+                "activation_cache_mib": -1, "adaptive_cache": False, "adaptive_cache_policy": "balanced",
+                "auto_checkpoint": False,
+                "kernel_mode": "auto", "reuse_base": True,
                 "kernel_profile": False, "nvfp4_backward": False, "int8_gemm": "auto", "lora_forward": "auto",
                 "lora_backward": "auto", "lora_down": "legacy", "lora_int8_projections": [],
-                "moss_input_fusion": False, "ffn_chunk_rows": -1, "ffn_gate_cache": True,
+                "moss_input_fusion": False, "moss_int8_split": False, "ffn_chunk_rows": -1, "ffn_gate_cache": True,
                 "weight_prefetch": "auto", "attention_backend": "auto", "norm_rope": "auto",
                 "lokr_mix": "auto", "lokr_projection": "auto", "int8_decode": "auto",
                 "convrot": "auto", "fp8_decode": "auto"},
@@ -112,7 +115,7 @@ def settings_digest(cfg):
         settings["data"].pop(key, None)
     settings["runtime"] = {k: v for k, v in cfg["runtime"].items() if k not in (
         "cache_dir", "ram_cache_mib", "prefetch_batches", "activation_cache_mib", "adaptive_cache", "kernel_profile",
-        "reuse_base",
+        "reuse_base", "adaptive_cache_policy", "auto_checkpoint",
     )}
     if settings["runtime"].get("device") == "cpu":
         settings["runtime"].pop("vae_encode_cpu", None)
@@ -264,11 +267,13 @@ def verify_identity(stored, expected, *, preflight=False, cfg=None):
         # Older checkpoints bind the full configuration by digest without
         # storing the policy separately. Suggest a field only on an exact match.
         fields = fields_for(registry.REGISTRY.resolve(cfg))
-        if "runtime.moss_input_fusion" in fields:
-            enabled = not cfg["runtime"].get("moss_input_fusion", False)
-            runtime = {**cfg["runtime"], "moss_input_fusion": enabled}
+        for key, title in (("moss_input_fusion", "MOSS 输入融合"), ("moss_int8_split", "MOSS 高值通道分离")):
+            if f"runtime.{key}" not in fields:
+                continue
+            enabled = not cfg["runtime"].get(key, False)
+            runtime = {**cfg["runtime"], key: enabled}
             if settings_digest({**cfg, "runtime": runtime}) == stored["settings"]:
-                raise UserError("完整恢复请" + ("开启" if enabled else "关闭") + " MOSS 输入融合（runtime.moss_input_fusion）")
+                raise UserError("完整恢复请" + ("开启" if enabled else "关闭") + f" {title}（runtime.{key}）")
         if down := fields.get("runtime.lora_down"):
             for mode in down.choices:
                 runtime = {**cfg["runtime"], "lora_down": mode, "lora_int8_projections": []}

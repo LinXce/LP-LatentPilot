@@ -10,7 +10,9 @@ import { bytes } from '../format'
 import { data, error, loading, loadAssets } from './assets'
 import { target, tab } from './state'
 import { finished } from './protocol'
-import { fullWeightPath, resultFiles } from './resultInfo'
+import { fullWeightPath, resultFiles, fileProblem, folderProblem } from './resultInfo'
+import FileAvailability from './FileAvailability.vue'
+import OutputFolder from './OutputFolder.vue'
 const purposes: Record<string, string> = {
   manual: '手动保存',
   timer: '定时保存',
@@ -48,15 +50,17 @@ async function copy(path: string, label: string) {
       <span>
         {{ target.directory || (finished(target.status) ? '未分配输出目录' : '等待分配输出目录') }}
       </span>
+      <OutputFolder :run="target" />
       <button v-if="target.directory" title="复制输出目录" @click="copy(target.directory, '输出目录')">
-        复制路径
+        {{ folderProblem(data) ? '复制原路径' : '复制路径' }}
       </button>
       <button :disabled="loading" title="刷新产物" @click="loadAssets"><RefreshCw :size="14" /></button>
     </div>
-    <div class="task-documents">
+    <div v-if="!folderProblem(data)" class="task-documents">
       <button @click="tab = '快照'" title="查看提交时的工作流和生效参数">工作流与参数</button>
       <span v-for="name in data?.documents" :key="name">{{ name }}</span>
     </div>
+    <FileAvailability />
     <p v-if="error" class="error">{{ error }}</p>
     <p v-else-if="loading && !data" role="status">正在读取产物…</p>
     <p v-else-if="target.status === 'canceled'">
@@ -86,13 +90,23 @@ async function copy(path: string, label: string) {
           </span>
         </div>
         <div class="result-links">
+          <OutputFolder :run="target" :item="weight" />
           <button v-if="weightPath" @click="copy(weightPath, '权重路径')" :title="weightPath">
             <Copy :size="14" />
             复制权重路径
           </button>
         </div>
       </div>
-      <p v-if="!weight && !resume && !loading && !data.checkpoints.length && !data.exports.length">
+      <p
+        v-if="
+          !fileProblem(data) &&
+          !weight &&
+          !resume &&
+          !loading &&
+          !data.checkpoints.length &&
+          !data.exports.length
+        "
+      >
         <template v-if="target.status === 'stopped' && !target.progress && !data.documents?.length">
           任务在首次更新前停止，输出目录可能为空。可点「工作流与参数」导出提交时的内容。
         </template>
@@ -106,7 +120,7 @@ async function copy(path: string, label: string) {
       <p v-if="data.metrics?.sample_errors" class="warning">
         采样失败 {{ data.metrics.sample_errors }} 次，请查看日志。
       </p>
-      <div v-for="group in sections" :key="group.title" class="artifact-group">
+      <div v-for="group in folderProblem(data) ? [] : sections" :key="group.title" class="artifact-group">
         <h4>
           <component :is="group.icon" :size="15" />
           {{ group.title }} · {{ group.items.length }}
@@ -176,6 +190,7 @@ async function copy(path: string, label: string) {
                 : '用此权重初始化'
             }}
           </button>
+          <OutputFolder :run="target" :item="item" :checkpoint="group.state" compact />
           <button
             v-if="!group.state && item.id && fullWeightPath(target.directory ?? '', item.path)"
             :title="'复制权重路径 · ' + item.path"
@@ -252,6 +267,7 @@ async function copy(path: string, label: string) {
 }
 .directory {
   min-width: 0;
+  flex-wrap: wrap;
   padding-bottom: 4px;
 }
 .directory span {
@@ -315,9 +331,11 @@ async function copy(path: string, label: string) {
   padding: 7px 4px;
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 .artifact-item .path {
+  min-width: min(110px, 30%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

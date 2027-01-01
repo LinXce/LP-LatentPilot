@@ -222,8 +222,7 @@ class Trials:
             require(0 <= index < len(report["images"]), "未找到样图", status=404)
             item = report["images"][index]
         path = assets.item_path(self.folder(key, job), "samples", item["path"])
-        _, data = assets.picture(job, path, item["slot"] + 1, item["prompt"])
-        require(hashlib.sha256(data).hexdigest() == item["sha256"], "图片已变化", status=409)
+        _, data = assets.picture(job, path, item["slot"] + 1, item["prompt"], expected=item["sha256"])
         return Response(data, media_type="image/png")
 
     def close(self):

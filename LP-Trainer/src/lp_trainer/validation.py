@@ -9,7 +9,7 @@ from .components.selection import Selection
 from .data.samples import build_manifest, measure_captions, scan, tag_digest
 from .files import UserError, plain_path, sha256
 from .identity import execution_identity, training_identity, verify_resume
-from .plan import TrainingPlan, cursor, training_plan, uses_tokens
+from .plan import TrainingPlan, cursor, scheduled_previews, training_plan, uses_tokens
 
 
 @dataclass(frozen=True)
@@ -94,7 +94,8 @@ def preflight(cfg, *, acquire=False, emit=None, check=None, resume_sha256=None,
         check()
     options = {"plan": model_plan} if model_plan is not None else {}
     parts = selection.model.resolve(cfg["model"], full=full, acquire=acquire, emit=emit, **options)
-    selection.model.validate_prompts(cfg["sample"], parts)
+    if scheduled_previews(cfg["sample"]):
+        selection.model.validate_prompts(cfg["sample"], parts)
     token_stats, conditions = measure_captions(selection.model, cfg, parts, samples, report=token_report, check=check)
     if bind_tokens:
         plan = training_plan(cfg["training"], samples)

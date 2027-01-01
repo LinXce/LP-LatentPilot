@@ -184,7 +184,7 @@ await withPage(
     assert.equal(adapter.card_scale, 1.05)
     assert.equal(adapter.card_width, 246)
     assert.equal(adapter.card_rows, 'all')
-    assert.equal(disk.nodes.find((n) => n.id === 'dataset').y, 230)
+    assert.equal(disk.nodes.find((n) => n.id === 'dataset').y, 235)
     assert.deepEqual(adapter.params, { 'components.adapter': 'lora' })
     await page.locator('.close-page').click()
     await page.keyboard.press('Control+o')

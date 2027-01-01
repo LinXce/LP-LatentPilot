@@ -245,6 +245,7 @@ class MossDiT(nn.Module):
         self.preserve_rng = False
         self.activation_offload = False
         self.retain_attention = False
+        self.retained_attention_blocks = 0
         self.uncheckpointed_prefix = 0
         self.cached_gates = 0
         self.replay_budget = None
@@ -303,7 +304,8 @@ class MossDiT(nn.Module):
         chunk = (partition(batch, sequence.size(1), self.ffn_chunk_rows)
                  if self.training and not self.preserve_rng else 0)
         cache = None
-        if (self.replay_budget is not None and self.gradient_checkpointing and not chunk
+        if (self.replay_budget is not None and self.uncheckpointed_prefix < len(self.layers)
+                and self.gradient_checkpointing and not chunk
                 and self.training and torch.is_grad_enabled() and not self.activation_offload):
             length = sequence.size(1)
             plan = self.layers[self.uncheckpointed_prefix].attention_plan
@@ -315,10 +317,11 @@ class MossDiT(nn.Module):
                 continue
             if (self.gradient_checkpointing and torch.is_grad_enabled()
                     and index >= self.uncheckpointed_prefix):
+                retained = self.retain_attention or index < self.uncheckpointed_prefix + self.retained_attention_blocks
                 if chunk:
                     offload = self.activation_offload and sequence.is_cuda
                     with torch.autograd.graph.save_on_cpu(pin_memory=self.pin_checkpoints) if offload else nullcontext():
-                        sequence = block(sequence, angles, mod, mask, ffn_width=chunk, retain=self.retain_attention)
+                        sequence = block(sequence, angles, mod, mask, ffn_width=chunk, retain=retained)
                     self.chunked_blocks += 1
                     continue
                 if gates and self.training and not self.activation_offload:
@@ -338,7 +341,7 @@ class MossDiT(nn.Module):
                     if offload and self.split_checkpoint:
                         sequence = block(sequence, angles, mod, mask, split_rng=self.preserve_rng)
                         continue
-                    options = {"context_fn": _retain_attention} if self.retain_attention and cache is None else {}
+                    options = {"context_fn": _retain_attention} if retained and cache is None else {}
                     fast = block.kernels is not None and block.training and not mod.requires_grad
                     down = block.proj["ffn_down"] if fast and not offload else None
                     sequence = checkpoint_residual(block, sequence, angles, mod, mask, down=down,

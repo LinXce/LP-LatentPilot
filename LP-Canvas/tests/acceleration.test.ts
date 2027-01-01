@@ -10,6 +10,7 @@ import {
   type AccelerationPlan,
 } from '../src/flow/acceleration.ts'
 import { exchange } from '../src/flow/documents.ts'
+import { checkpointChoice, checkpointChange, checkpointDefault } from '../src/flow/checkpointMode.ts'
 import { effectiveParameters } from '../src/flow/effectiveParameters.ts'
 import { link, newBlock, node, offline, readWorkflow } from '../src/flow/graph.ts'
 import { effective, expandParts, exposeKernels, mergeParts, parts } from '../src/flow/modules.ts'
@@ -37,6 +38,44 @@ function split(w: Workflow, kind?: string) {
   return { ...w, ...expandParts(w, host(w), specs, kind) }
 }
 
+test('auto recomputation is one setting and explicit old booleans survive strategy changes', () => {
+  const rt = host(create())
+  const pref = 'runtime.adaptive_cache_policy'
+  assert.equal(checkpointChoice(rt), 'auto')
+  const speed = { ...rt, acceleration: 'speed' as const }
+  assert.equal(checkpointDefault(speed, pref, 'balanced'), 'speed')
+  for (const flag of [true, false]) {
+    const manual = { ...rt, ...checkpointChange(rt, flag) }
+    assert.equal(checkpointChoice({ ...manual, acceleration: 'speed' }), String(flag))
+    const automatic = { ...manual, ...checkpointChange(manual, 'auto'), acceleration: 'custom' as const }
+    assert.equal(checkpointChoice(automatic), 'auto')
+    assert.equal(automatic.params['training.gradient_checkpointing'], undefined)
+    const reset = { ...automatic, ...checkpointChange(automatic) }
+    assert.equal(checkpointChoice(reset), 'true')
+    assert.equal(reset.params['runtime.auto_checkpoint'], undefined)
+    assert.equal(checkpointChoice({ ...automatic, ...checkpointChange(automatic, flag) }), String(flag))
+    assert.equal(
+      checkpointChoice({ ...automatic, ...checkpointChange(automatic), acceleration: 'auto' }),
+      'auto',
+    )
+  }
+})
+
+test('a shared checkpoint flag overrides auto on submission and keeps the local choice', () => {
+  const w = create()
+  const rt = host(w)
+  Object.assign(rt, checkpointChange(rt, 'auto'))
+  for (const value of [true, false]) {
+    const src = newBlock('value', 0, 0, { 'training.gradient_checkpointing': value })
+    const linked = { ...w, nodes: [...w.nodes, src], edges: [...w.edges, link(src.id, rt.id, 'value')] }
+    const actual = effective(linked, rt)
+    assert.equal(actual['training.gradient_checkpointing'], value)
+    assert.equal(actual['runtime.auto_checkpoint'], undefined)
+    assert.equal(host(exchange(linked, 'test')).params['runtime.auto_checkpoint'], undefined)
+    assert.equal(rt.params['runtime.auto_checkpoint'], true)
+  }
+})
+
 test('every starter recipe exposes the policy and old workflows keep manual defaults', () => {
   assert.deepEqual(specs.runtime.strategies, Object.keys(policies))
   assert.equal(specs.runtime.title, '训练加速')
@@ -44,6 +83,7 @@ test('every starter recipe exposes the policy and old workflows keep manual defa
     for (const use of ['快速试训', '常规训练'] as const) {
       const w = trainingTemplate(base, use).create()
       assert.equal(policyOf(host(w)), 'auto')
+      assert.equal(checkpointChoice(host(w)), 'auto')
       assert.equal(w.nodes.filter((n) => n.kind === 'runtime').length, 1)
       assert.ok(w.edges.some((e) => e.port === 'runtime' && e.target === w.target))
     }
@@ -135,8 +175,14 @@ test('six independent operator nodes feed one host and preserve settings through
   assert.deepEqual(host(w).params, original)
 })
 
+function followComputePolicy() {
+  const w = trainingTemplate('moss_image_base', '快速试训').create()
+  delete host(w).params[mode]
+  return w
+}
+
 test('splitting all modules preserves an implicit compute mode and hidden operator drafts', () => {
-  let w = trainingTemplate('moss_image_base', '快速试训').create()
+  let w = followComputePolicy()
   const key = fields.attention_kernel
   host(w).params[key] = 'efficient'
   w = split(w)
@@ -181,7 +227,7 @@ test('direct overrides work alongside an old precision group and conflicting wir
 })
 
 test('auto defers BF16 capability to preflight but never assumes INT8 or ignores explicit CPU', () => {
-  const w = split(trainingTemplate('moss_image_base', '快速试训').create(), 'attention_kernel')
+  const w = split(followComputePolicy(), 'attention_kernel')
   const task = node(w, w.target)!
   fieldOwner(w, host(w), fields.attention_kernel, specs).params[fields.attention_kernel] = 'flash'
   assert.deepEqual(operatorIssues(w, task, specs), [])

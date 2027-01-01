@@ -26,8 +26,60 @@ def compact(row):
 
 def curve(rows):
     """Project historical pages to plotted values, without per-layer data or side queries."""
-    keys = ("seq", "step", "loss", "validation_loss", "grad_norm", "lr", "it_per_sec", "images_per_sec")
+    keys = ("seq", "step", "loss", "validation_loss", "grad_norm", "lr", "it_per_sec", "images_per_sec",
+            "allocated_mib", "reserved_mib")
     return [{k: row[k] for k in keys if k in row} for row in rows]
+
+
+# Merge sparse index ranges in sequence order. Do not scan every update or
+# deserialize per-layer gradients to find a few events on a long run.
+_MARKER_KINDS = ("export", "checkpoint", "sample", "sample_error", "activation_policy", "residency", "live")
+_MARKER_SELECT = "SELECT seq,kind,data FROM events INDEXED BY {} WHERE run=:key AND seq>:low AND seq<:high AND {}"
+_MARKER_QUERY = " UNION ALL ".join([
+    *(_MARKER_SELECT.format("by_kind", f"kind='{kind}'") for kind in _MARKER_KINDS),
+    _MARKER_SELECT.format("measured_validation", _CONDITIONS["validation"]),
+])
+
+
+def markers(store, key, after, before, limit):
+    """The same sparse records as the live stream, without paths, prompts or gradients."""
+    query = _MARKER_QUERY + (" ORDER BY seq DESC" if before else " ORDER BY seq ASC") + " LIMIT :count"
+    args = dict(key=key, low=after, high=before or 2**53, count=limit)
+    rows = []
+    with store.connection() as db:
+        for seq, kind, raw in db.execute(query, args):
+            data = json.loads(raw)
+            row = {"seq": seq, "event": kind}
+            for k in ("step", "validation_loss", "ema", "purpose", "index"):
+                if k in data:
+                    row[k] = data[k]
+            if kind in ("activation_policy", "residency", "live"):
+                row["message"] = str(data.get("message", ""))[:240]
+            if kind == "live":
+                info = data.get("live") or {}
+                row["live"] = {k: info[k] for k in ("step", "pending") if k in info}
+            # Retain the cursor even for setup messages without a measured step.
+            rows.append(row)
+    if before:
+        rows.reverse()
+    return rows
+
+
+def performance(store, key, through):
+    """A bounded snapshot for reconnecting clients, independent of the log window."""
+    rows = []
+    with store.connection() as db:
+        for kind, limit in (("training", 1), ("kernel_profile", 1),
+                            ("activation_policy", 8), ("residency", 8)):
+            for seq, raw in db.execute(
+                "SELECT seq,data FROM events WHERE run=? AND kind=? AND seq<=? ORDER BY seq DESC LIMIT ?",
+                (key, kind, through, limit),
+            ):
+                data = json.loads(raw)
+                if kind == "training":
+                    data = {k: data[k] for k in ("setup_seconds", "kernel_profile") if k in data}
+                rows.append({"seq": seq, "event": kind, **data})
+    return sorted(rows, key=lambda row: row["seq"])
 
 
 def earlier(store, key, rows, limit):

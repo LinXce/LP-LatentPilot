@@ -4,6 +4,10 @@ import math
 
 from lp_trainer.identity import OPTIONAL_DEFAULTS
 
+# Resolved submissions made before 0.5.2 used the +3% gate. Opening their
+# workflow today fills the new field from the current engine instead.
+LEGACY_CACHE_POLICY = "speed"
+
 # Only display settings relevant to training. Keep paths, prompts and other free
 # text out of preflight, even when old configurations contain stale resources.
 _SECTIONS = {
@@ -18,16 +22,16 @@ _SECTIONS = {
                  "loss huber_delta gradient_every gradient_top_k "
                  "ema_window ema_device save_every save_every_epochs checkpoint_every checkpoint_every_epochs "
                  "checkpoint_at_end checkpoint_minutes checkpoint_keep checkpoint_reserve_gib"),
-    "lora": ("rank alpha targets blocks projections up_lr_ratio dora dora_lr_ratio mod_rank mod_alpha dropout rank_dropout "
+    "lora": ("rank block_ranks alpha targets blocks projections up_lr_ratio dora dora_lr_ratio mod_rank mod_alpha dropout rank_dropout "
              "module_dropout down_init svd_solver svd_drop_loud svd_slice svd_slice_count calibration_samples"),
     "lokr": "rank alpha factor targets blocks projections dropout rank_dropout module_dropout",
     "data": ("resolution megapixels buckets max_tokens caption_format caption_dropout flip repeats weight sampling_share "
              "alpha_mask mask_invert mask_floor regularization recursive validation_split validation_every "
              "validation_limit validation_only validation_seed"),
     "runtime": ("compute_mode base_storage kernel_mode weight_prefetch prefetch_batches low_vram auto_offload reuse_base "
-                "offload_blocks activation_offload activation_cache_mib adaptive_cache vram_budget_gib "
+                "offload_blocks activation_offload activation_cache_mib adaptive_cache adaptive_cache_policy auto_checkpoint vram_budget_gib "
                 "train_reserve_gib attention_backend int8_gemm nvfp4_backward lora_forward lora_backward "
-                "lora_down lora_int8_projections moss_input_fusion lokr_mix lokr_projection "
+                "lora_down lora_int8_projections moss_int8_split moss_input_fusion lokr_mix lokr_projection "
                 "norm_rope int8_decode convrot fp8_decode "
                 "ffn_chunk_rows ffn_gate_cache vae_tiling vae_batch_size text_encoder_batch_size "
                 "ram_cache_mib text_reserve_gib vae_encode_cpu kernel_profile"),
@@ -59,6 +63,17 @@ def _rates(raw):
     return "、".join(f"{r['start']}–{r['end']} × {r['ratio']:g}" for r in rows) or "全部 × 1"
 
 
+def previous_settings(section, recorded, current):
+    """Compare only the settings that applied when a prior run actually ran."""
+    values = {**OPTIONAL_DEFAULTS.get(section, {}), **recorded}
+    if section == "runtime":
+        if recorded.get("adaptive_cache") and current.get("adaptive_cache"):
+            values["adaptive_cache_policy"] = recorded.get("adaptive_cache_policy", LEGACY_CACHE_POLICY)
+        else:
+            values.pop("adaptive_cache_policy", None)
+    return values
+
+
 def compare(row, old, current, identity, hashes):
     changes = []
     for section, names in _SECTIONS.items():
@@ -66,7 +81,7 @@ def compare(row, old, current, identity, hashes):
         settings = old.get(section)
         if not isinstance(new, dict) or not isinstance(settings, dict):
             continue
-        defaults = OPTIONAL_DEFAULTS.get(section, {})
+        previous = previous_settings(section, settings, new)
         skip = set()
         if section in ("lora", "lokr"):
             before, after = settings.get("block_lr", []), new.get("block_lr", [])
@@ -90,7 +105,7 @@ def compare(row, old, current, identity, hashes):
         for key in names.split():
             if key in skip or key not in new:
                 continue
-            before = settings.get(key, defaults.get(key))
+            before = previous.get(key)
             after = new[key]
             if before == after or before is None:
                 continue

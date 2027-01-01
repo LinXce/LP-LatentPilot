@@ -1,6 +1,7 @@
 import { errorMessage } from '../format'
 import { inherits } from './groupValues'
 import { canFollowPolicy, followsPolicy, mayPlanBF16 } from './acceleration'
+import { checkpointChange, checkpointKey, hasCheckpointMode } from './checkpointMode'
 import { isSize, mpKey, sizeKey, sizeChange, validMP, type SizeKey } from './size'
 import {
   durationChange,
@@ -121,6 +122,10 @@ export function setField(source: Block, key: string, value?: Value) {
       patch(n.id, intervalEdit(n, state, key, value))
       return
     }
+  }
+  if (key === checkpointKey && hasCheckpointMode(n, key, fieldsFor(n))) {
+    patch(n.id, checkpointChange(n, value))
+    return
   }
   const params = { ...n.params }
   value ??= resetOverride(key)

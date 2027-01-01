@@ -6,6 +6,7 @@ from torch.autograd.function import once_differentiable
 from torch.nn import functional as F
 
 from ..models.nvrtc import compile_kernel
+from .hardware import native_bf16
 from .validation import Dispatch
 
 
@@ -180,7 +181,9 @@ class _Projection(torch.autograd.Function):
 
 
 def enable(layers, device, emit, *, mix=True, projection=True):
-    if not (mix or projection) or device.type != "cuda" or torch.version.hip or torch.cuda.get_device_capability(device)[0] < 8:
+    if not (mix or projection) or device.type != "cuda" or torch.version.hip:
+        return None
+    if not native_bf16(torch.cuda.get_device_capability(device)):
         return None
     layers = [p for p in layers if p.factor in (8, 16)
               and not (p.dropout or p.rank_dropout or p.module_dropout)

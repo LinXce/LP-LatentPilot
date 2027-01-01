@@ -32,7 +32,6 @@ function placement(base: string, depth: number, id: Tier): Params {
     'runtime.activation_offload': small,
     'runtime.activation_cache_mib': small ? 0 : -1,
     'runtime.vae_tiling': true,
-    'training.gradient_checkpointing': true,
   }
 }
 const emaDevice = (id: Tier) => (id === 'g4' || id === 'g8' ? 'cpu' : 'device')
@@ -105,6 +104,7 @@ export function vramState(w: Workflow, host: Block, snapshot: Snapshot) {
     depth,
     ema,
     blocked,
+    compactBlocked: values['training.gradient_checkpointing'] === false,
     draft,
     canRestore: !!runtime.drafts?.[draft],
     choice,
@@ -118,6 +118,7 @@ export function applyVram(w: Workflow, host: Block, snapshot: Snapshot, choice: 
   if (!state || state.blocked || choice === state.choice) return w.nodes
   const { runtime, draft, ema, base, depth, canRestore } = state
   const fixed = tierIds.find((id) => id === choice)
+  if (fixed === 'g4' && state.compactBlocked) return w.nodes
   if (!fixed && choice !== 'auto' && !(choice === 'restore' && canRestore)) return w.nodes
   return w.nodes.map((n) => {
     if (n !== runtime && !ema.has(n)) return n

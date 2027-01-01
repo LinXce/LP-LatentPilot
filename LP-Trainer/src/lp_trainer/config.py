@@ -119,6 +119,8 @@ def _validate_sample(sample, fields):
     validate_prompt_rows(sample["prompts"], fields["sample.width"], fields["sample.height"])
     if "\0" in sample["negative_prompt"]:
         raise UserError("sample.negative_prompt 含非法字符")
+    if not sample.get("enabled", True):
+        return
     triggers = sample["every_steps"] or sample["every_epochs"] or sample["at_start"]
     if triggers and not sample["prompts"]:
         raise UserError("设置了出图时间但未指定 sample.prompts")
@@ -169,7 +171,7 @@ def _validate_training(config, items, selected, fields):
     for field, curve in (("lr_cycles", "cosine_restarts"), ("lr_power", "polynomial")):
         if train["schedule"] != curve and train[field] != COMMON_FIELDS["training." + field].default:
             raise UserError(f"training.{field} 只用于 training.schedule = {curve}")
-    if config["sample"]["use_ema"] and not train["ema_window"]:
+    if config["sample"].get("enabled", True) and config["sample"]["use_ema"] and not train["ema_window"]:
         raise UserError("sample.use_ema 需要启用 training.ema_window")
 
 

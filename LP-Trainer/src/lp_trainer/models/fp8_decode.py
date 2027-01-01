@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 import torch
 
+from ..kernels.hardware import native_bf16
 from .cuda_sources import _CONVERT
 from .nvrtc import compile_kernel
 from .quant import FrozenProjection
@@ -72,7 +73,7 @@ def enable(model, device, emit, *, usage=None):
     if not projections or device.type != "cuda":
         return 0
     try:
-        if torch.version.hip or torch.cuda.get_device_capability(device)[0] < 8:
+        if torch.version.hip or not native_bf16(torch.cuda.get_device_capability(device)):
             return 0
         decoder = _kernel(device)
     except torch.cuda.OutOfMemoryError:

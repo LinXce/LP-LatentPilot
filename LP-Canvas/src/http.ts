@@ -15,6 +15,16 @@ export class ApiError extends Error {
     super(dataIssue(issue.message, issue.port))
   }
 }
+// A rejected session or a temporary response can follow a successful admission
+// whose first reply was lost. Retry the original request id in those cases.
+export function definitiveRejection(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    ![401, 403, 408, 425, 429].includes(error.status)
+  )
+}
 async function handshake() {
   if (!session)
     session = fetch(prefix + '/session', {

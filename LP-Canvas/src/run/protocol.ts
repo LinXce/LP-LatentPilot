@@ -42,6 +42,10 @@ export interface GradientReport {
   channels: { projection: string; channel: number; norm: number; ratio: number }[]
 }
 export interface Progress {
+  allocated_mib?: number
+  reserved_mib?: number
+  update_seconds?: number
+  examples?: number
   slider_mode?: 'paired' | 'text'
   stage_index?: number
   stage_count?: number
@@ -87,6 +91,14 @@ export interface Artifact {
   inspect_only?: boolean
 }
 export interface Report {
+  // Present only on an explicit file check. The persisted report is unchanged.
+  file_check?: {
+    directory: 'ok' | 'unavailable' | 'unconfirmed'
+    exports: string[]
+    checkpoints: string[]
+    samples: number
+    documents: string[]
+  }
   retired_count?: number
   integrity: string
   status: string
@@ -108,7 +120,13 @@ export interface LiveControls {
   message: string
   stop_step: number | null
 }
+export interface Annotation {
+  revision: number
+  starred: boolean
+  note: string
+}
 export interface Run {
+  annotation?: Annotation
   live?: LiveControls
   id: string
   created: number
@@ -126,6 +144,7 @@ export interface Run {
   error: string
   start_step: number
   progress: Progress | null
+  performance?: PerformanceEvent[]
   activity: Activity | null
   plan: Plan
   engine: string
@@ -150,6 +169,34 @@ export interface Activity {
   encoding_device?: 'cpu' | 'cuda' | null
 }
 export type EventRow = Activity & { seq: number; time: number; plan?: Plan; start_step?: number }
+export type PerformanceEvent = Activity & {
+  seq: number
+  clock?: string
+  mean_ms?: Record<string, number>
+  truncated?: boolean
+  updates?: number
+  kernel_profile?: boolean
+  setup_seconds?: number
+  projected_growth_bytes?: number
+  free_bytes?: number
+  budget_bytes?: number
+  trigger?: string
+}
+const diagnosticLimits: Record<string, number> = {
+  training: 1,
+  kernel_profile: 1,
+  activation_policy: 8,
+  residency: 8,
+}
+
+function trackPerformance(run: Run, row: EventRow) {
+  if (!Object.hasOwn(diagnosticLimits, row.event)) return
+  const list = run.performance ?? []
+  const limit = diagnosticLimits[row.event]
+  const matches = list.filter((e) => e.event === row.event)
+  const cutoff = matches.length >= limit ? matches[matches.length - limit].seq : -1
+  run.performance = [...list.filter((e) => e.event !== row.event || e.seq > cutoff), row]
+}
 // Keep extension events intact. Reject a broken frame before publishing any of it.
 export function readStreamBatch(data: string): EventRow[] | undefined {
   let rows: unknown
@@ -170,12 +217,17 @@ export interface EventPage {
   seq: number
 }
 export interface History {
+  history_revision?: number
+  last_finished?: string | null
+  head?: Pick<Run, 'id' | 'status'> | null
+  notices?: import('./completion').Notices
   active?: number
   total: number
   paused: boolean
   runs: Run[]
 }
 export interface Snapshot {
+  sources?: Record<string, string>
   engine: string
   signature: string
   input_digest: string
@@ -235,6 +287,7 @@ export function applyEvents(run: Run, rows: EventRow[], points: Progress[]) {
     if (e.seq <= next.seq) continue
     if (e.seq !== next.seq + 1) return undefined
     next.seq = e.seq
+    trackPerformance(next, e)
     if (e.event === 'live' && e.live) {
       next.live = e.live
       continue

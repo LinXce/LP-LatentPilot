@@ -48,14 +48,22 @@ const model = computed(() => {
   const type = String(c.components?.adapter ?? '')
   const rank = c[type]?.rank
   const alpha = c[type]?.alpha
+  const layerRanks =
+    type === 'lora' && Array.isArray(c.lora?.block_ranks) && c.lora.block_ranks.some(Boolean)
+      ? props.check.estimates?.layer_map?.ranges.filter((g) => g.index > 0).map((g) => g.rank)
+      : undefined
+  const min = layerRanks?.length ? Math.min(...layerRanks) : 0
+  const max = layerRanks?.length ? Math.max(...layerRanks) : 0
   return [
     display(c.components?.base_model),
     type === 'lora' && c.lora?.dora ? 'DoRA · ' + display(c.output?.dora_format ?? 'comfy') : display(type),
-    Number(rank) > 0 && !props.check.estimates?.groups?.length
-      ? 'Rank ' + rank
-      : type === 'lokr' && rank === 0
-        ? '完整第二矩阵'
-        : '',
+    min > 0
+      ? '分层 Rank ' + (min === max ? min : min + '–' + max)
+      : Number(rank) > 0 && !props.check.estimates?.groups?.length
+        ? 'Rank ' + rank
+        : type === 'lokr' && rank === 0
+          ? '完整第二矩阵'
+          : '',
     alpha != null && Number(rank) > 0 && !props.check.estimates?.groups?.length
       ? 'Alpha ' + (type === 'lokr' && alpha === 0 ? rank + '（自动）' : alpha)
       : '',

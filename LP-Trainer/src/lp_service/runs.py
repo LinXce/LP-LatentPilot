@@ -1,6 +1,7 @@
 """Local-v1 task routes. SSE cursors and paged history use the same sequence."""
 
 import asyncio
+import json
 import logging
 import sqlite3
 import threading
@@ -9,13 +10,14 @@ import time
 from fastapi import Query, Request
 from fastapi.responses import StreamingResponse
 
-from . import measurements, monitor
+from . import measurements, monitor, run_management
 from .assets import task_detail
-from .errors import require
+from .errors import Problem, require
 from .live import register as register_live
 from .sampling_history import available
 from .store import FINAL, dump
 from .submission import submit, submit_batch
+from .timeline import timeline
 
 
 def _wait_for_finish(scheduler, callback):
@@ -40,18 +42,21 @@ def register(app, checks, scheduler):
     root = "/api/v1/runs"
 
     @app.get("/api/v1/monitor")
-    def summary(counts: bool = False, workflow: str | None = Query(None, min_length=1, max_length=96)):
-        return monitor.summary(store, counts, workflow)
+    def summary(counts: bool = False, workflow: str | None = Query(None, min_length=1, max_length=96),
+                notices: int | None = Query(None, ge=-1, le=2**53 - 1)):
+        return monitor.summary(store, counts, workflow, notices)
 
     @app.get(root)
     def page(
         limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0, le=10000000), active: bool = False,
         workflow: str | None = Query(None, min_length=1, max_length=96),
         target: str | None = Query(None, min_length=1, max_length=96),
-        sampling: bool = False,
+        sampling: bool = False, managed: bool = False, starred: bool = False, history: bool = False,
+        search: str = Query("", max_length=120), notices: int | None = Query(None, ge=-1, le=2**53 - 1),
     ):
         require(target is None or workflow is not None, "指定训练分支时须同时选择工作流")
-        result = store.page(limit, offset, active=active, workflow=workflow, target=target, sampling=sampling)
+        result = store.page(limit, offset, active=active, workflow=workflow, target=target, sampling=sampling,
+                            starred=starred, history=history, search=search.strip(), notices=notices, managed=managed)
         if sampling:
             for row in result["runs"]:
                 row["output_available"] = available(row)
@@ -61,13 +66,29 @@ def register(app, checks, scheduler):
     def enqueue(body: dict):
         key = submit(store, checks, body)
         scheduler.wake.set()
-        return store.get(key)
+        return {**store.get(key), "request_id": body["request_id"]}
 
     @app.post(root + "/batch", status_code=202)
     def batch(body: dict):
         ids = submit_batch(store, checks, body)
         scheduler.wake.set()
-        return {"ids": ids}
+        return {"ids": ids, "request_id": body["request_id"]}
+
+    @app.get("/api/v1/queue/plan")
+    def queue_plan():
+        with store.connection() as db:
+            db.execute("BEGIN")
+            return run_management.queue(store, db)
+
+    @app.post("/api/v1/queue/order")
+    def queue_order(body: dict):
+        result = run_management.reorder(store, body)
+        scheduler.wake.set()
+        return result
+
+    @app.post(root + "/{key}/annotation")
+    def annotation(key: str, body: dict):
+        return run_management.annotate(store, key, body)
 
     @app.post("/api/v1/queue")
     def pause(body: dict):
@@ -91,7 +112,21 @@ def register(app, checks, scheduler):
 
     @app.get(root + "/{key}")
     def detail(key: str):
-        return task_detail(store, key)
+        row = task_detail(store, key)
+        if row["seq"] and (events := measurements.performance(store, key, row["seq"])):
+            row["performance"] = events
+        return row
+
+    @app.get(root + "/{key}/timeline")
+    def calendar(key: str):
+        cfg = store.snapshot(key)["config"]
+        with store.connection() as db:
+            row = db.execute("SELECT plan,start_step FROM runs WHERE id=?", (key,)).fetchone()
+        require(row, "找不到该任务", status=404)
+        try:
+            return timeline(cfg, json.loads(row["plan"]), row["start_step"])
+        except (ValueError, KeyError, TypeError, ArithmeticError):
+            require(False, "历史任务没有完整的训练计划", status=409)
 
     @app.get(root + "/{key}/snapshot")
     def original(key: str):
@@ -130,8 +165,12 @@ def register(app, checks, scheduler):
         metrics: bool = False,
         compact: bool = False,
         curve: bool = False,
+        markers: bool = False,
     ):
         seq, _ = store.cursor(key)
+        if markers:
+            require(not (metrics or curve), "曲线事件和指标需要分别查询")
+            return {"seq": seq, "events": measurements.markers(store, key, after, before, limit)}
         rows = store.events(key, after, limit, before=before, metrics=metrics, compact=compact)
         result = {"seq": seq, "events": rows}
         if curve and metrics:
@@ -150,7 +189,13 @@ def register(app, checks, scheduler):
             last = time.monotonic()
             seen = cursor
             while not scheduler.closed.is_set() and not await request.is_disconnected():
-                seq, current = await asyncio.to_thread(store.cursor, key)
+                try:
+                    seq, current = await asyncio.to_thread(store.cursor, key)
+                except Problem as exc:
+                    if exc.status != 404:
+                        raise
+                    yield "event: done\ndata: {}\n\n"
+                    return
                 items = await asyncio.to_thread(store.events, key, seen, 200) if seq > seen else []
                 if items:
                     seen = items[-1]["seq"]

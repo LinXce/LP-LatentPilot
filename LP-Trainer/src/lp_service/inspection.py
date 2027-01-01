@@ -5,6 +5,7 @@ from datetime import date
 from pathlib import Path
 
 from lp_trainer import __version__
+from lp_trainer.components.memory import preview_schedule
 from lp_trainer.components.registry import REGISTRY
 from lp_trainer.data.exposures import batch_detail
 from lp_trainer.data.report import summarize
@@ -12,12 +13,14 @@ from lp_trainer.data.samples import measure_captions, scan, tag_digest
 from lp_trainer.data.size import inactive_size
 from lp_trainer.files import UserError, sha256
 from lp_trainer.identity import actual_hashes, input_identity
+from lp_trainer.kernels.hardware import nvfp4_backward
+from lp_trainer.kernels.registry import allows, candidates
 from lp_trainer.models.inventory import verification_reader
 from lp_trainer.models.scope import limited_to
 from lp_trainer.plan import training_plan, uses_tokens
 from lp_trainer.validation import adapter_digests, preflight, resume_digest
 
-from . import acceleration, acceleration_history
+from . import acceleration, acceleration_history, devices
 from .compiler import apply_measurement, located
 from .resources import authorized
 
@@ -115,6 +118,20 @@ def _model_check(selection, cfg, plan, result, identity, emit, check):
     return checked.parts.get("transformer")
 
 
+def _training_card(cfg, decision):
+    """Re-use the planner's reading, or check manual and resumed runs without retuning."""
+    if cfg["runtime"]["device"] != "cuda":
+        return None
+    if decision and not cfg.get("resume", {}).get("state"):
+        card = decision.get("machine")
+    else:
+        card = devices.accelerator()
+    capability = (card or {}).get("capability")
+    if capability and allows(cfg, "nvfp4_backward") and not nvfp4_backward(capability):
+        raise UserError("runtime.nvfp4_backward 当前显卡不支持 NVFP4 反向，请关闭该选项后重新预检")
+    return card
+
+
 def _inspect(roots, comp, scope, emit, check):
     cfg = comp.cfg
     selection = REGISTRY.resolve(cfg)
@@ -147,6 +164,7 @@ def _inspect(roots, comp, scope, emit, check):
     )
     identity = dict(config=comp.key, engine=__version__)
     if scope == "train":
+        card = _training_card(cfg, comp.acceleration)
         output = cfg["output"]
         preview = f"{output['name']}-{date.today():%Y%m%d}-NNN"
         result.update(native=comp.native, preview=str(Path(output["parent"]) / preview))
@@ -202,22 +220,25 @@ def _inspect(roots, comp, scope, emit, check):
                 acceleration_history.select(roots.home, comp, identity)
                 apply_measurement(roots, comp)
                 cfg = comp.cfg
-                acceleration.describe_operators(comp.acceleration, cfg, transformer, result.get("estimates"))
-            result.update(acceleration=comp.acceleration, effective=cfg, native=comp.native, signature=comp.key)
+            decision = dict(comp.acceleration, machine=card)
+            acceleration.describe_operators(decision, cfg, transformer, result.get("estimates"))
+            result.update(acceleration=decision, effective=cfg, native=comp.native, signature=comp.key)
             result["sources"].update({k: v for k, v in comp.sources.items() if k not in inactive})
             identity["config"] = comp.key
         else:
             # Manual and legacy workflows still need an explanation. Do not
             # synthesize an automatic decision or change their frozen values.
-            from lp_trainer.kernels.registry import candidates
-
-            result["operator_candidates"] = candidates(cfg, transformer, result.get("estimates"))
+            result["operator_candidates"] = candidates(
+                cfg, transformer, result.get("estimates"), capability=(card or {}).get("capability"))
         for kind in ("state", "weights"):
             if comp.branch.groups.get(kind):
                 origin = comp.branch.groups[kind][0].get("origin")
                 if origin and origin["sha256"] != (identity.get("resume") or {}).get(kind):
                     raise UserError("所选保存点或权重已被替换，请重新选择")
                 result["initial"] = {"mode": kind, "origin": origin, "digest": identity.get("resume")}
+    estimates = result.get("estimates")
+    if scope in ("train", "plan_preview") and estimates and "schedule" in estimates:
+        estimates["schedule"] = preview_schedule(cfg, estimates, card if scope == "train" else None)
     return result, identity
 
 

@@ -79,6 +79,22 @@ class QueueTests(unittest.TestCase):
             ids.append(cid)
         return dict(request_id=self.body["request_id"], checks=ids)
 
+    def test_timeline_matches_train_and_read_only_preview(self):
+        view = self.inspector.get(self.body["check_id"])["view"]
+        flow = copy.deepcopy(self.body["flow"])
+        flow["nodes"].append(dict(id="preview_plan", kind="plan_preview", version=1, params={}))
+        flow["edges"].append(dict(source="train", target="preview_plan", out="metrics", port="metrics"))
+        key = self.inspector.begin(dict(flow=flow, scope="plan_preview", target="preview_plan"))["id"]
+        deadline = time.monotonic() + 15
+        while self.inspector.get(key)["view"]["state"] == "checking":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        result = self.inspector.get(key)["view"]
+        self.assertEqual(result["state"], "ready", result.get("error"))
+        self.assertEqual(result["timeline"], view["timeline"])
+        self.assertEqual(result["timeline"]["end"], view["plan"]["total_steps"])
+        self.assertEqual(self.store.page()["total"], 0)
+
     def test_batch_atomic_insert_retry_and_restart(self):
         body = self.make_batch("blue", "red")
         with self.store.connection(True) as db:
@@ -460,6 +476,40 @@ class QueueTests(unittest.TestCase):
         self.assertEqual([r["step"] for r in earlier_rows["gradients"]], [1, 602])
         self.assertNotIn("gradients", older[0])
 
+    def test_curve_events_use_recorded_steps_with_independent_cursors(self):
+        from lp_service.measurements import curve, markers
+        from lp_service.store import append, dump
+        key = self.add()
+        with self.store.connection(True) as db:
+            append(db, key, "activation_policy", {"message": "setup"})
+            append(db, key, "sample", dict(step=0, index=0, path="private"))
+            for step in range(1, 1100):
+                append(db, key, "progress", dict(step=step, loss=.2))
+            append(db, key, "progress", dict(step=1100, loss=.2, validation_loss=.3, gradients={"layers":[]},
+                                             allocated_mib=12.5, reserved_mib=22))
+            append(db, key, "saving", dict(step=1100))
+            append(db, key, "checkpoint", dict(step=1100, purpose="stop", path="private"))
+            append(db, key, "export", dict(step=1100, ema=True, path="private"))
+            append(db, key, "live", {"live": dict(step=1100, pending="", other="private"), "message":"pause"})
+            append(db, key, "residency", dict(step=1100, message="shift"))
+        through = self.store.get(key)["seq"] + 1
+        first = markers(self.store, key, 0, 0, 3)
+        last = markers(self.store, key, first[-1]["seq"], through, 10)
+        self.assertEqual([r["event"] for r in first + last],
+                         ["activation_policy", "sample", "progress", "checkpoint", "export", "live", "residency"])
+        self.assertEqual(last, markers(self.store, key, 0, through, 4))
+        self.assertEqual(first, markers(self.store, key, 0, last[0]["seq"], 10))
+        self.assertEqual(first[1]["step"], 0)
+        self.assertEqual(first[-1]["validation_loss"], .3)
+        self.assertEqual(last[0]["purpose"], "stop")
+        self.assertEqual(last[-1]["message"], "shift")
+        self.assertEqual(markers(self.store, "other", 0, through, 10), [])
+        self.assertNotIn("private", dump(first + last))
+        self.assertNotIn("gradients", dump(first + last))
+        point, = curve(self.store.events(key, metrics=True, before=through, limit=1))
+        self.assertEqual((point["allocated_mib"], point["reserved_mib"]), (12.5, 22))
+        self.assertNotIn("gradients", point)
+
     def test_comparison_history_scopes_before_paginating(self):
         key = self.add()
         row = self.store.get(key)
@@ -485,6 +535,35 @@ class QueueTests(unittest.TestCase):
                              {"id", "name", "adapter", "base_model", "created", "status", "directory"})
         self.assertFalse(self.store.page(sampling=True, offset=2)["runs"])
         self.assertEqual(self.store.page(), normal)
+
+    def test_performance_reconnect_is_bounded_to_the_task_and_snapshot_cursor(self):
+        from lp_service.measurements import performance
+        from lp_service.store import append
+
+        key = self.add()
+        store = self.store
+        self.assertEqual(performance(store, key, store.get(key)["seq"]), [])
+        with store.connection(write=True) as db:
+            append(db, key, "training", {"kernel_profile": True, "setup_seconds": 2, "extra": [1]})
+            for i in range(12):
+                append(db, key, "kernel_profile", {"updates": i + 1, "clock": "cpu"})
+                for kind in ("activation_policy", "residency"):
+                    append(db, key, kind, {"message": str(i)})
+                append(db, key, "progress", {"step": i + 1})
+        seq = store.get(key)["seq"]
+        with store.connection(write=True) as db:
+            append(db, key, "kernel_profile", {"updates": 32, "clock": "cpu"})
+        window = performance(store, key, seq)
+        self.assertEqual(len(window), 18)
+        self.assertEqual([e["seq"] for e in window], sorted(e["seq"] for e in window))
+        self.assertEqual(window[0]["setup_seconds"], 2)
+        self.assertTrue(window[0]["kernel_profile"])
+        self.assertNotIn("extra", window[0])
+        self.assertEqual([e["updates"] for e in window if e["event"] == "kernel_profile"], [12])
+        for kind in ("activation_policy", "residency"):
+            self.assertEqual([e["message"] for e in window if e["event"] == kind], list(map(str, range(4, 12))))
+        self.assertEqual(performance(store, "other", seq), [])
+        self.assertEqual(performance(store, key, seq + 1)[-1]["updates"], 32)
 
     def test_progress_cursor_is_durable_and_checked(self):
         key = self.add()
@@ -689,6 +768,9 @@ class QueueTests(unittest.TestCase):
                 checkpoints=[item, dict(item, id="end", step=4), dict(item, id="legacy", inspect_only=True)]
             ),
         )
+        with self.assertRaisesRegex(Problem, "原任务不匹配"):
+            derive(store, self.roots, key, "state", "abc")
+        (folder / "resolved.json").write_text(json.dumps({"run_id": key}))
         for name in ("end", "legacy", "unknown"):
             with self.assertRaises(Problem):
                 derive(store, self.roots, key, "state", name)

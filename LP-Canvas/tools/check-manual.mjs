@@ -5,6 +5,7 @@ import { example, newBlock, link } from '../src/flow/graph.ts'
 import { http } from './flows.mjs'
 import { label } from '../src/flow/labels.ts'
 import { intervals } from '../src/flow/intervals.ts'
+import { autoCheckpointKey, checkpointKey } from '../src/flow/checkpointMode.ts'
 import { minCardWidth } from '../src/flow/dimensions.ts'
 import { manualSections } from './node-manual.ts'
 const manual = await readFile('docs/用户节点手册.md', 'utf8')
@@ -291,6 +292,7 @@ await withPage(async (page, server) => {
         .filter(
           ([key, f]) =>
             !hidden.has(key) &&
+            !(kind === 'runtime' && key === autoCheckpointKey) &&
             (!key.startsWith('runtime.lokr_') || adapter === 'lokr') &&
             (!(key.startsWith('runtime.lora_') || key === 'runtime.ffn_chunk_rows') ||
               adapter === 'lora') &&
@@ -323,8 +325,26 @@ await withPage(async (page, server) => {
           assert.equal(f.default, true)
           assert.ok(await page.locator('[id="in-output.export_ema"]').isDisabled())
         }
+        // This single mode selector writes two native booleans. Check both catalog
+        // defaults and all choices instead of expecting a second, duplicate switch.
+        if (kind === 'runtime' && key === checkpointKey) {
+          assert.equal(value, 'auto')
+          assert.deepEqual(choices, ['auto', 'true', 'false'])
+          for (const [field, expected] of [
+            [checkpointKey, true],
+            [autoCheckpointKey, false],
+          ]) {
+            assert.equal(scoped.fields[field].default, expected)
+            assert.ok(rows.get(field).initial.includes(expected ? '开启' : '关闭'))
+            assert.equal(rows.get(field).name.split(' · ').at(-1), label(field))
+            edits.add(field)
+            visible.add(field)
+          }
+          continue
+        }
         const following =
-          (kind === 'runtime' && ['runtime.compute_mode', 'runtime.kernel_mode'].includes(key)) ||
+          (kind === 'runtime' &&
+            ['runtime.compute_mode', 'runtime.kernel_mode', 'runtime.adaptive_cache'].includes(key)) ||
           (kind === 'train_stage' && key === 'training.schedule')
         const shownValue =
           following ||
@@ -348,6 +368,7 @@ await withPage(async (page, server) => {
           choices,
           [
             ...(following ? [''] : []),
+            ...(following && key === 'runtime.adaptive_cache' ? ['true', 'false'] : []),
             ...f.choices.filter((v) => key !== 'data.slider_mode' || v !== 'off').map(String),
           ],
           key,

@@ -14,6 +14,7 @@ from . import library_content as content
 from .errors import Problem, require
 from .library_order import normalized, prepare, projection, selection
 from .library_sets import pack, path_issues
+from .presets import prompt_filter
 from .store import dump
 from .workflow_index import WorkflowIndex
 
@@ -82,7 +83,8 @@ class Library:
 
     def listing(self, kind, q="", offset=0, *, sort="updated", direction="", focus="", node_kind="", paired=False):
         require(kind in _TYPES, "不支持的资源类型")
-        where, args, order = selection(kind, q, sort, direction)
+        search_prompts = kind == "preset" and node_kind == "prompts" and q.strip()
+        where, args, order = selection(kind, "" if search_prompts else q, sort, direction)
         if paired:
             require(kind == "dataset", "配对筛选仅适用于数据集")
             where += " AND json_extract(info,'$.paired')=1"
@@ -93,6 +95,9 @@ class Library:
         if kind == "workflow":
             self.workflows.refresh_listing(q, offset)
         with self.store.connection() as db:
+            if search_prompts:
+                db.create_function("prompt_matches", 2, prompt_filter(q), deterministic=True)
+                where += " AND prompt_matches(search_terms,payload)"
             db.execute("BEGIN")
             count = db.execute(f"SELECT count(*) FROM library WHERE {where}", args).fetchone()[0]
             # A renamed or newly saved item can land anywhere in alphabetical order.

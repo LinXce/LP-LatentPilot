@@ -1,5 +1,6 @@
 import { computed, shallowRef, watch } from 'vue'
 import { watchVisibility } from '../visibility'
+import { announce, noticeQuery, backgroundNotices, type Notices } from './completion'
 import { api, ApiError, notify, online, reconnect, snapshot } from '../client'
 import {
   finished,
@@ -24,6 +25,8 @@ import {
   labels,
   live,
   runs,
+  historyRevision,
+  queueHead,
   page,
   total,
   actionPending,
@@ -68,9 +71,11 @@ let key = '',
   stream: EventSource | undefined,
   retryTimer = 0,
   suspended = false,
+  refreshPending = false,
   listing: AbortController | undefined,
   reading: AbortController | undefined
 function cancelList() {
+  refreshPending = false
   listing?.abort()
   listing = undefined
 }
@@ -113,7 +118,12 @@ function autoRetry() {
   }, 2200)
 }
 export async function refresh(force = false) {
-  if (suspended || listing || !connected.value) return
+  if (suspended || !connected.value) return
+  if (listing) {
+    // A manual refresh or a control acknowledgement may postdate this poll.
+    refreshPending ||= force
+    return
+  }
   const request = (listing = new AbortController())
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15000)])
   const offset = page.value
@@ -129,8 +139,10 @@ export async function refresh(force = false) {
         paused: boolean
         recent?: RunLabel[]
         run?: Sample
-      }>('/monitor?counts=' + !sample + labelQuery.value, undefined, true, signal)
+        notices?: Notices
+      }>('/monitor?counts=' + !sample + labelQuery.value + noticeQuery(), undefined, true, signal)
       if (request !== listing) return
+      announce(counts.notices, notify)
       labels.value = counts.recent
       syncQueue(counts.active, counts.active > counts.queued, counts.run)
       paused.value = counts.paused
@@ -138,27 +150,55 @@ export async function refresh(force = false) {
       return
     }
     const data = await api<History>(
-      '/runs?limit=' + queuePageSize + '&offset=' + offset,
+      '/runs?limit=' +
+        queuePageSize +
+        '&offset=' +
+        offset +
+        (snapshot.value.capabilities.features.includes('queue_management') ? '&managed=true' : '') +
+        noticeQuery(),
       undefined,
       true,
       signal,
     )
     if (request !== listing || page.value !== offset) return
+    const changed =
+      data.history_revision !== undefined &&
+      historyRevision.value !== undefined &&
+      historyRevision.value !== data.history_revision
+    historyRevision.value = data.history_revision
+    if (changed && target.value && finished(target.value.status)) force = true
+    if (offset && !data.runs.length && offset >= data.total) {
+      page.value = Math.max(0, Math.floor((data.total - 1) / queuePageSize) * queuePageSize)
+      refreshPending ||= force
+      return
+    }
+    announce(data.notices, notify)
     labels.value = undefined
+    queueHead.value = data.head?.id ?? ''
     runs.value = data.runs
     paused.value = data.paused
     total.value = data.total
     syncQueue(
       data.active ?? live.value.length,
-      live.value.some((r) => r.status !== 'queued'),
+      data.head ? data.head.status !== 'queued' : live.value.some((r) => r.status !== 'queued'),
     )
     lost.value = false
     if (!detail.value) return
     if (!key && data.runs.length) {
       const preferredId = preferred()
-      key = data.runs.find((r) => r.id === preferredId)?.id || live.value[0]?.id || data.runs[0].id
+      key =
+        data.runs.find((r) => r.id === preferredId)?.id ||
+        queueHead.value ||
+        live.value[0]?.id ||
+        data.runs[0].id
     }
     const own = data.runs.find((r) => r.id === key)
+    if (
+      own?.annotation &&
+      target.value?.id === own.id &&
+      own.annotation.revision > (target.value.annotation?.revision ?? 0)
+    )
+      target.value = { ...target.value, annotation: own.annotation }
     if (own?.directory && target.value?.id === own.id && !target.value.directory)
       target.value = { ...target.value, directory: own.directory }
     if (
@@ -177,7 +217,9 @@ export async function refresh(force = false) {
   } finally {
     if (request === listing) {
       listing = undefined
-      if (page.value !== offset) void refresh()
+      const repeat = refreshPending
+      refreshPending = false
+      if (repeat || page.value !== offset) void refresh(repeat)
     }
   }
 }
@@ -240,7 +282,7 @@ export async function observe(id: string, open = false) {
     if (turn !== generation) return
     if (e instanceof ApiError && e.status === 404) {
       key = ''
-      target.value = undefined
+      clearObservation()
       notify(e)
     } else {
       lost.value = true
@@ -249,6 +291,30 @@ export async function observe(id: string, open = false) {
   } finally {
     if (request === reading) reading = undefined
   }
+}
+
+// Discard stale responses captured before the delete transaction. A running
+// task always keeps its own stream and event cursor.
+export function forgetDeleted(ids: Set<string>, revision: number) {
+  cancelList()
+  if (ids.has(key)) {
+    closeStream()
+    key = ''
+    awaitingReport = false
+    clearObservation()
+  }
+  if (ids.has(preferred())) {
+    try {
+      localStorage.removeItem(storage)
+    } catch {
+      // Storage is optional.
+    }
+  }
+  runs.value = runs.value.filter((row) => !ids.has(row.id))
+  labels.value = labels.value?.filter((row) => !ids.has(row.id))
+  total.value = Math.max(0, total.value - ids.size)
+  historyRevision.value = revision
+  void refresh()
 }
 
 // Follow an accepted task even when the panel was hidden during submission.
@@ -299,6 +365,7 @@ export function setPage(offset: number) {
   void refresh()
 }
 export function monitor(workspace: MonitorContext) {
+  const stopNotices = backgroundNotices(notify)
   context.value = workspace
   let timer = 0
   // Refresh the queue while it is useful. Only visible detail views subscribe
@@ -339,6 +406,7 @@ export function monitor(workspace: MonitorContext) {
     }
   })
   return () => {
+    stopNotices()
     stop()
     restore()
     wake()

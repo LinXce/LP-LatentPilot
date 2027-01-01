@@ -12,6 +12,7 @@ export type Session = {
   library: boolean
   inspector: boolean
   parameterMode?: boolean
+  editorView?: 'canvas' | 'panel' | 'simple'
   panel: boolean
   tab: string
 }

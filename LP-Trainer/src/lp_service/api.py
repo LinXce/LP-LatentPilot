@@ -146,7 +146,7 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
     @app.get("/api/v1/capabilities")
     def info():
         return {**capabilities(), "picker": roots.allow_picker, "workflow_folder": library.can_open_folder(),
-                "model_manager": True, "closing": scheduler.store.closing}
+                "output_folder": library.can_open_folder(), "model_manager": True, "closing": scheduler.store.closing}
 
     @app.get("/api/v1/devices")
     def device_metrics():

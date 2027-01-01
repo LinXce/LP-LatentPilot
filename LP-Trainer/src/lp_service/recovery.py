@@ -131,14 +131,20 @@ def resume_changes(store, comp):
     origin = groups[0].get("origin") if groups else None
     if not origin:
         return []
-    from lp_trainer.identity import OPTIONAL_DEFAULTS
+    from .previous import previous_settings
 
-    prior = store.snapshot(origin["run_id"])["config"]
+    try:
+        prior = store.snapshot(origin["run_id"])["config"]
+    except Problem as exc:
+        if exc.status == 404:
+            # A retained file binding can survive removal of its old settings.
+            return []
+        raise
     changes = []
     for key, section in comp.cfg.items():
         if key in ("resume", "components") or not isinstance(section, dict):
             continue
-        previous = {**OPTIONAL_DEFAULTS.get(key, {}), **prior.get(key, {})}
+        previous = previous_settings(key, prior.get(key, {}), section)
         for field, current in section.items():
             if field not in previous or previous[field] == current:
                 continue

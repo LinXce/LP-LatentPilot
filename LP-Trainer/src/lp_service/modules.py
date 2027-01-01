@@ -18,7 +18,7 @@ KERNEL_PARTS = {
         "runtime.lokr_mix", "runtime.lokr_projection")),
     "int8_kernel": Module("kernels", "低精度计算", "低精度", (
         "runtime.int8_gemm", "runtime.int8_decode", "runtime.convrot", "runtime.fp8_decode",
-        "runtime.moss_input_fusion", "runtime.nvfp4_backward")),
+        "runtime.moss_int8_split", "runtime.moss_input_fusion", "runtime.nvfp4_backward")),
     "ffn_kernel": Module("kernels", "FFN 分块与缓存", "前馈", ("runtime.ffn_chunk_rows", "runtime.ffn_gate_cache")),
     "attention_kernel": Module("kernels", "注意力后端", "注意力", ("runtime.attention_backend",)),
     "norm_kernel": Module("kernels", "归一化与位置编码", "归一化与旋转", ("runtime.norm_rope",)),

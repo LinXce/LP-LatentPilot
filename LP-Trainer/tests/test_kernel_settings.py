@@ -86,6 +86,46 @@ class KernelSettingTests(unittest.TestCase):
             altered["runtime"][key] = value
             self.assertNotEqual(settings_digest(cfg), settings_digest(altered))
 
+    def test_int8_split_is_base_lora_only_and_bound_to_resume(self):
+        key = "moss_int8_split"
+        original = parse(self.raw, self.base)
+        old = copy.deepcopy(original)
+        self.assertIs(old["runtime"].pop(key), False)
+        self.assertEqual(snapshot_defaults(old), original)
+        self.assertEqual(settings_digest(old), settings_digest(original))
+        for model in ("moss_image_base", "moss_image_sft", "anima", "krea2"):
+            for method in ("lora", "lokr"):
+                self.assertEqual("runtime." + key in schema(model, method)["fields"],
+                                 (model, method) == ("moss_image_base", "lora"))
+        self.raw["runtime"][key] = True
+        split = parse(self.raw, self.base)
+        self.assertEqual(describe(split)[key], "candidate")
+        for src, dst in ((original, split), (split, original)):
+            saved = dict(training_identity(src), data="a" * 64, components={"model": "id"})
+            with self.assertRaisesRegex(UserError, "runtime.moss_int8_split"):
+                verify_identity(saved, training_identity(dst), preflight=True, cfg=dst)
+        for section, bad in (("runtime", dict(kernel_mode="legacy")), ("runtime", dict(compute_mode="fast_bf16")),
+                             ("lora", dict(dora=True))):
+            raw = copy.deepcopy(self.raw)
+            raw.setdefault(section, {}).update(bad)
+            with self.assertRaisesRegex(UserError, key):
+                parse(raw, self.base)
+
+    def test_int8_split_rejects_rotated_or_unverified_layout_before_loading(self):
+        from lp_trainer.components.moss_image import MODELS
+
+        self.raw["runtime"]["moss_int8_split"] = True
+        cfg = parse(self.raw, self.base)
+        dit = dict(dim=3072, ffn_dim=8192, num_layers=42)
+        spec = dict(format="int8_tensorwise", rotation=256)
+        part = dict(config=dit, quantization={"layers.35.proj.ffn_up_gate.weight": spec})
+        with self.assertRaisesRegex(UserError, "ConvRot"):
+            MODELS[0].targets(cfg, {"transformer": part}, cfg["lora"])
+        part["quantization"] = {}
+        dit["dim"] = 1024
+        with self.assertRaisesRegex(UserError, "高值通道分离"):
+            MODELS[0].targets(cfg, {"transformer": part}, cfg["lora"])
+
     def test_down_projection_ranks_follow_groups_on_the_same_block(self):
         self.raw["runtime"].update(lora_down="packed_qkv")
         groups = [dict(targets="qv", blocks=[10], rank=16),

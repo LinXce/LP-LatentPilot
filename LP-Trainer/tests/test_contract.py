@@ -67,6 +67,53 @@ class ContractTests(unittest.TestCase):
             for key, value in left.items():
                 self.assertTrue(torch.equal(value, right[key]), key)
 
+    def test_different_projections_per_block_are_preserved_in_weights(self):
+        source = self.path.read_text(encoding="utf8")
+        self.path = self.root / "layer-scopes.toml"
+        group_config = """
+block_ranks = [2, 6]
+[[lora.groups]]
+blocks = [0]
+targets = "ffn"
+[[lora.groups]]
+blocks = [1]
+targets = "attention"
+"""
+        self.path.write_text(source.replace("[training]", group_config + "[training]"), encoding="utf8")
+        run = self.fit()
+        export = load_file(run.directory / "exports/same.safetensors")
+        scopes = {0: ("ffn_down", "ffn_up_gate"), 1: ("q", "k", "v", "o")}
+        expected = {f"layers.{i}.proj.{name}" for i, names in scopes.items() for name in names}
+        suffix = ".lora_down.weight"
+        self.assertEqual({k.removesuffix(suffix) for k in export if k.endswith(suffix)}, expected)
+        for layer, names in scopes.items():
+            for name in names:
+                prefix = f"layers.{layer}.proj.{name}."
+                self.assertEqual(export[prefix + "lora_down.weight"].shape[0], (2, 6)[layer])
+                self.assertEqual(export[prefix + "lora_up.weight"].shape[1], (2, 6)[layer])
+                self.assertEqual(export[prefix + "alpha"].item(), 4.)
+
+    def test_block_ranks_survive_checkpoint_and_change_requires_a_new_run(self):
+        source = self.path.read_text(encoding="utf8")
+        self.path = self.root / "layer-ranks.toml"
+        self.path.write_text(source.replace("[lora]", "[lora]\nblock_ranks = [2, 6]"), encoding="utf8")
+        first = self.fit()
+        saved = first.directory / "checkpoints/step_00000002"
+        resumed = self.fit(saved)
+        self.assert_equal_trajectory(first, resumed)
+        for run in (first, resumed):
+            export = load_file(run.directory / "exports/same.safetensors")
+            for layer, rank in enumerate((2, 6)):
+                prefix = f"layers.{layer}.proj.q."
+                self.assertEqual(export[prefix + "lora_down.weight"].shape[0], rank)
+                self.assertEqual(export[prefix + "lora_up.weight"].shape[1], rank)
+                self.assertEqual(export[prefix + "alpha"].item(), 4.)
+        cfg = config.load(self.path)
+        cfg["resume"]["state"] = str(saved)
+        cfg["lora"]["block_ranks"] = [6, 2]
+        with self.assertRaisesRegex(UserError, "settings"):
+            preflight(cfg)
+
     def test_implicit_optimizer_keeps_adamw_state_across_default_change(self):
         import tomllib
 

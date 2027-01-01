@@ -288,7 +288,9 @@ LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
         if (w == CloseTimeout) windowClose::timeout(window, ready && !monitoring);
         if (w == Startup && !ready && !monitoring) PostMessageW(window, EditorFailed, 1, 0);
         return 0;
-    case WM_CLOSE: windowClose::begin(window, launch); return 0;
+    case WM_CLOSE:
+        windowClose::begin(window, launch, false, ready && !monitoring && !minimized && IsWindowVisible(window));
+        return 0;
     case UpdateResult: updates::deliver(window, launch, ready && !monitoring); return 0;
     case CloseCounts: windowClose::checked(window, ready && !monitoring); return 0;
     case CloseChoice: windowClose::answer(window, w, l, ready && !monitoring); return 0;

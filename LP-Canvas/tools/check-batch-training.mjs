@@ -10,6 +10,8 @@ await cp(resolve(process.env.LP_FIXTURE, 'data'), extra, { recursive: true })
 opts.args.push('--data', extra)
 await withPage(async (page, server) => {
   const { api } = await http(server)
+  const pausedOnly = process.env.LP_CHECK_PAUSED_ONLY === '1'
+  if (pausedOnly) await api('/queue', { paused: true })
   const data = (await api('/resources')).roots.filter((r) => r.role === 'data')
   const second = data.find((r) => r.path === extra)
   const first = data.find((r) => r.path === resolve(process.env.LP_FIXTURE, 'data'))
@@ -44,14 +46,35 @@ await withPage(async (page, server) => {
   await page.route('**/api/v1/runs/batch', async (route) => {
     requests.push(route.request().postDataJSON())
     const response = await route.fetch()
+    assert.equal((await response.json()).request_id, requests.at(-1).request_id)
     if (requests.length === 1) return route.abort('failed')
+    if (requests.length === 2)
+      return route.fulfill({ json: { ...(await response.json()), request_id: 'unrelated' } })
     await route.fulfill({ response })
   })
   await go.click()
   await button('用原编号重试').click()
+  await button('用原编号重试').click()
   await batch.waitFor({ state: 'detached' })
-  assert.equal(requests.length, 2)
+  assert.equal(requests.length, 3)
   assert.deepEqual(requests[0], requests[1])
+  assert.deepEqual(requests[0], requests[2])
+  if (pausedOnly) {
+    const { runs, total } = await api('/runs')
+    assert.equal(total, 2)
+    for (const [index, row] of runs.reverse().entries()) {
+      assert.equal(row.status, 'queued')
+      assert.equal(row.name, index ? 'same-02-素材 B' : 'same-01-素材 A')
+      const { flow, config } = await api('/runs/' + row.id + '/snapshot')
+      assert.equal(config.output.name, row.name)
+      assert.equal(
+        flow.nodes.find((n) => n.kind === 'subset').params['data.directory'],
+        index ? second.ref : first.ref,
+      )
+    }
+    console.log('PASS paused batch admission, lost and foreign receipts, two distinct snapshots')
+    return
+  }
   const done = await waitUntil(async () => {
     const runs = (await api('/runs')).runs
     assert.equal(runs.length, 2)

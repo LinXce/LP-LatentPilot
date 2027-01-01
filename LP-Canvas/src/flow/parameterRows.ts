@@ -1,4 +1,11 @@
-import { mayPlanBF16 } from './acceleration'
+import { canFollowPolicy, mayPlanBF16 } from './acceleration'
+import {
+  autoCheckpointKey,
+  checkpointKey,
+  automaticByDefault,
+  checkpointDefault,
+  hasCheckpointMode,
+} from './checkpointMode'
 import { operatorFilter } from './operatorContext'
 import { promptList } from './promptRows'
 import { resetOverride, staged, modelChain } from './graph'
@@ -137,70 +144,98 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
   const inheritedSize = prompts.length
     ? prompts.some((item) => typeof item === 'string')
     : !bound.has('sample.prompts')
-  return (
-    ownedEntries(n, spec)
-      .filter(
-        ([key]) =>
-          (n.kind !== 'value' || Object.hasOwn(n.params, key)) &&
-          !bound.has(key) &&
-          (relevant(key) || Object.hasOwn(n.params, key)) &&
-          intervalVisible(interval, key) &&
-          (inheritedSize || !['sample.width', 'sample.height'].includes(key)) &&
-          (n.kind === 'value' || activeUnit(key, values) === key) &&
-          !(n.kind === 'subset' && values['data.validation_only'] && key === 'data.repeats') &&
-          !(values['runtime.low_vram'] && placementKeys.includes(key)),
-      )
-      .map(([key, f]) => {
-        const inherited = inherits(n, key)
-        const position = common.indexOf(key)
-        const needsEma = key === 'sample.use_ema' || (key === 'output.export_ema' && n.kind === 'output')
-        const available =
-          (!needsEma || hasEmaSource(n)) &&
-          (key !== 'output.dora_format' || n.kind !== 'output' || hasDoRA(n))
-        const preset = resetOverride(key)
-        const value =
-          key === 'output.export_ema' && !available
-            ? false
-            : (n.params[key] ?? (inherited ? '' : f.default))
-        return {
-          key,
-          f,
-          interval: interval?.primary === key ? interval : undefined,
-          secondInterval: interval?.mode === 'both' && key === interval.epochs ? interval : undefined,
-          resetValue: preset ?? editorDefault(key, f),
-          required: requiredParameter(n.kind, key, f, values),
-          modified: preset === undefined ? Object.hasOwn(n.params, key) : value !== preset,
-          value,
-          placeholder: inherited ? fallback(w, n, key, snapshot.value) : undefined,
-          allowed: (n.kind === 'value' || enabled(key, values, n.kind, fields, planned)) && available,
-          order: n.kind === 'value' ? 0 : position < 0 ? 99 : position,
-        }
-      })
-      // Keep imported conflicts visible so they can be reset. Do not add
-      // disabled optimizer-specific settings to unrelated drafts.
-      .filter(
-        (row) =>
-          row.allowed ||
-          row.modified ||
-          !(
-            row.key.startsWith('data.slider_') ||
-            [
-              'data.mask_invert',
-              'data.mask_floor',
-              'data.regularization',
-              'data.alpha_mask',
-              'data.mask_directory',
-            ].includes(row.key) ||
-            row.key.startsWith('training.prodigy_') ||
-            row.key === 'training.adafactor_clip_threshold' ||
-            row.key === 'training.adamw_update' ||
-            muonPrecisionKeys.includes(row.key)
-          ),
-      )
-      .sort(
-        (a, b) => a.order - b.order || (n.kind === 'optimizer' ? Number(b.allowed) - Number(a.allowed) : 0),
-      )
-  )
+  const rows = ownedEntries(n, spec)
+    .filter(
+      ([key]) =>
+        (n.kind !== 'value' || Object.hasOwn(n.params, key)) &&
+        (n.kind !== 'runtime' || key !== autoCheckpointKey) &&
+        (key !== 'runtime.adaptive_cache_policy' ||
+          n.kind !== 'runtime' ||
+          (values['runtime.adaptive_cache'] ?? canFollowPolicy(n, 'runtime.adaptive_cache', w))) &&
+        !bound.has(key) &&
+        (relevant(key) || Object.hasOwn(n.params, key)) &&
+        intervalVisible(interval, key) &&
+        (inheritedSize || !['sample.width', 'sample.height'].includes(key)) &&
+        (n.kind === 'value' || activeUnit(key, values) === key) &&
+        !(n.kind === 'subset' && values['data.validation_only'] && key === 'data.repeats') &&
+        !(values['runtime.low_vram'] && placementKeys.includes(key)),
+    )
+    .map(([key, f]) => {
+      const inherited = inherits(n, key)
+      const position = common.indexOf(key)
+      const needsEma = key === 'sample.use_ema' || (key === 'output.export_ema' && n.kind === 'output')
+      const available =
+        (!needsEma || hasEmaSource(n)) &&
+        (key !== 'output.dora_format' || n.kind !== 'output' || hasDoRA(n))
+      const preset = resetOverride(key)
+      const checkpoint = hasCheckpointMode(n, key, fields)
+      const value =
+        key === 'output.export_ema' && !available
+          ? false
+          : (n.params[key] ?? (inherited ? '' : checkpointDefault(n, key, f.default)))
+      return {
+        key,
+        f,
+        interval: interval?.primary === key ? interval : undefined,
+        secondInterval: interval?.mode === 'both' && key === interval.epochs ? interval : undefined,
+        resetValue:
+          checkpoint && automaticByDefault(n)
+            ? '自动'
+            : (preset ?? checkpointDefault(n, key, editorDefault(key, f))),
+        required: requiredParameter(n.kind, key, f, values),
+        followsTarget: false,
+        modified: checkpoint
+          ? Object.hasOwn(n.params, checkpointKey) || Object.hasOwn(n.params, autoCheckpointKey)
+          : preset === undefined
+            ? Object.hasOwn(n.params, key)
+            : value !== preset,
+        value,
+        placeholder: inherited ? fallback(w, n, key, snapshot.value) : undefined,
+        allowed: (n.kind === 'value' || enabled(key, values, n.kind, fields, planned)) && available,
+        order: n.kind === 'value' ? 0 : position < 0 ? 99 : position,
+      }
+    })
+    // Keep imported conflicts visible so they can be reset. Do not add
+    // disabled optimizer-specific settings to unrelated drafts.
+    .filter(
+      (row) =>
+        row.allowed ||
+        row.modified ||
+        !(
+          row.key.startsWith('data.slider_') ||
+          [
+            'data.mask_invert',
+            'data.mask_floor',
+            'data.regularization',
+            'data.alpha_mask',
+            'data.mask_directory',
+          ].includes(row.key) ||
+          row.key.startsWith('training.prodigy_') ||
+          row.key === 'training.adafactor_clip_threshold' ||
+          row.key === 'training.adamw_update' ||
+          muonPrecisionKeys.includes(row.key)
+        ),
+    )
+    .sort(
+      (a, b) => a.order - b.order || (n.kind === 'optimizer' ? Number(b.allowed) - Number(a.allowed) : 0),
+    )
+  // Requiredness changes with the selected target. Keep the selector and
+  // its dependent control together, even when the targets are in Details.
+  for (const [parentKey, childKey] of [
+    ['lora.targets', 'lora.projections'],
+    ['lokr.targets', 'lokr.projections'],
+    ['runtime.adaptive_cache', 'runtime.adaptive_cache_policy'],
+  ]) {
+    const child = rows.findIndex((r) => r.key === childKey)
+    if (child < 0) continue
+    const parent = rows.find((r) => r.key === parentKey)
+    if (!parent) continue
+    const [dependent] = rows.splice(child, 1)
+    dependent.order = parent.order
+    dependent.followsTarget = true
+    rows.splice(rows.indexOf(parent) + 1, 0, dependent)
+  }
+  return rows
 }
 export type ParameterRow = ReturnType<typeof parameterRows>[number]
 
@@ -215,16 +250,23 @@ export function changedParameter(row: ParameterRow) {
 }
 
 export function optionalParameter(row: ParameterRow) {
-  return row.order === 99 && !row.required
+  return row.order === 99 && (!row.required || row.followsTarget)
 }
 
-// A two-trigger schedule is one control. Its selector must remain reachable
-// when only the second value matches a filter.
+// Keep both halves of a compound control reachable when filtering. A custom
+// projection cannot be enabled without its target selector and vice versa.
 function filterRows(rows: ParameterRow[], test: (row: ParameterRow) => boolean) {
-  const matches = rows.filter(test)
-  if (!matches.some((row) => row.interval || row.secondInterval)) return matches
-  const found = new Set(matches)
-  return rows.filter((row) => row.interval || row.secondInterval || found.has(row))
+  const found = new Set(rows.filter(test))
+  const interval = rows.some((row) => (row.interval || row.secondInterval) && found.has(row))
+  for (const [i, row] of rows.entries()) {
+    if (!row.followsTarget) continue
+    const parent = rows[i - 1]
+    if (parent && (found.has(parent) || found.has(row))) {
+      found.add(parent)
+      found.add(row)
+    }
+  }
+  return rows.filter((row) => (interval && (row.interval || row.secondInterval)) || found.has(row))
 }
 export function modifiedRows(rows: ParameterRow[]) {
   return filterRows(rows, (row) => row.modified)

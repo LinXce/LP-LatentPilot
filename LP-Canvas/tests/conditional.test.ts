@@ -1,11 +1,27 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { enabled, updateMode } from '../src/flow/conditional.ts'
+test('adaptive preferences follow the switch and survive a low-memory round trip', () => {
+  const policy = 'runtime.adaptive_cache_policy'
+  const key = 'runtime.adaptive_cache'
+  const start = { [key]: true, [policy]: 'memory' }
+  const disabled = updateMode(start, undefined, key, false, 'runtime')
+  assert.deepEqual(disabled.params, { [key]: false })
+  assert.deepEqual(disabled.inactive, { [policy]: 'memory' })
+  const low = updateMode(disabled.params, disabled.inactive, 'runtime.low_vram', true, 'runtime')
+  const normal = updateMode(low.params, low.inactive, 'runtime.low_vram', undefined, 'runtime')
+  assert.deepEqual(normal, disabled)
+  const following = updateMode(normal.params, normal.inactive, key, undefined, 'runtime')
+  assert.deepEqual(following.params, { [policy]: 'memory' })
+  assert.deepEqual(updateMode(normal.params, normal.inactive, key, true, 'runtime').params, start)
+})
+
 test('low memory mode parks manual placement until disabled or reset, leaving other user choices active', () => {
   const knobs = {
     'runtime.offload_blocks': 8,
     'runtime.activation_cache_mib': -1,
     'runtime.adaptive_cache': true,
+    'runtime.adaptive_cache_policy': 'speed',
     'runtime.activation_offload': false,
     'runtime.auto_offload': true,
     'runtime.train_reserve_gib': 5.5,

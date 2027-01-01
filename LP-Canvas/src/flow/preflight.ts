@@ -1,6 +1,6 @@
 import { errorMessage } from '../format'
 import type { Check } from './checkReport'
-import { waitForVisibility } from '../visibility'
+import { requestCheck } from './checkRequest'
 import { dataIssue } from './dataNames'
 import { upstream } from './graph'
 import { finishDraftInput } from './draftInput'
@@ -13,7 +13,7 @@ import { branchIndex } from './branches'
 import { mpKey, mpUpgrade } from './size'
 import { computed, ref, shallowRef, watch } from 'vue'
 import type { Workflow, Capabilities } from './types'
-import { api, connecting, notify, online, snapshot } from '../client'
+import { connecting, notify, online, snapshot } from '../client'
 import { activePage, doc, draft, edit, jump, readonly } from './editor'
 import { differences, exchange } from './documents'
 
@@ -89,7 +89,7 @@ export const canPreview = computed(() => {
   const features = snapshot.value.capabilities.features
   return online.value && features.includes('checks') && features.includes('preview')
 })
-let job = 0
+let active: AbortController | undefined
 // One bounded in-memory preview. It is not part of the saved graph, run or
 // diagnostic data. Moving the graph does not invalidate a previously read crop.
 const preview = shallowRef<{ flow: Workflow; report: Check }>()
@@ -105,7 +105,7 @@ export function previewFor(id: string) {
 export function reopenPreview(id: string) {
   const previous = previewFor(id)
   if (previous && preview.value) {
-    job++
+    active?.abort()
     versionContext.value = undefined
     inspectedFlow.value = preview.value.flow
     check.value = previous
@@ -115,7 +115,7 @@ export function reopenPreview(id: string) {
 export function dismiss() {
   showCheck.value = false
   versionContext.value = undefined
-  job++
+  active?.abort()
 }
 type CheckIntent = 'inspect' | 'review' | 'run'
 export const checkIntent = ref<CheckIntent>('inspect')
@@ -159,7 +159,8 @@ export async function preflight(
     return
   }
   if (scope === 'train' && hasRejectedInput(target)) return
-  const current = ++job
+  active?.abort()
+  const request = (active = new AbortController())
   checkIntent.value = intent
   if (scope === 'preview') preview.value = undefined
   const service = snapshot.value.capabilities
@@ -178,6 +179,7 @@ export async function preflight(
           branch.has(n.id) &&
           ((n.kind === 'checkpoint' && !features.includes('training_sinks')) ||
             ('output.export_ema' in n.params && !fieldsFor(n)['output.export_ema']) ||
+            ('sample.enabled' in n.params && !fieldsFor(n)['sample.enabled']) ||
             (!features.includes('prompt_sizes') &&
               Array.isArray(n.params['sample.prompts']) &&
               n.params['sample.prompts'].some((row) => typeof row !== 'string'))),
@@ -195,7 +197,9 @@ export async function preflight(
                 ? '独立续训检查点'
                 : 'output.export_ema' in incompatible.params
                   ? '单独控制 EMA 导出'
-                  : '逐张设置采样尺寸') +
+                  : 'sample.enabled' in incompatible.params
+                    ? '采样开关'
+                    : '逐张设置采样尺寸') +
               '，请更新引擎后重新预检。',
           },
         }
@@ -214,46 +218,42 @@ export async function preflight(
         return
       }
     }
-    const { id } = await api<{ id: string }>('/checks', {
-      flow: engineFlow(flow, snapshot.value.capabilities),
-      target,
-      scope,
-    })
-    if (current !== job) return
+    const data = await requestCheck(
+      { flow: engineFlow(flow, service), target, scope },
+      service,
+      request.signal,
+      (report) => {
+        check.value = report
+      },
+    )
+    if (request.signal.aborted) return
     if (
       scope === 'train' &&
       flow.engine &&
       service.engine_version &&
       flow.engine !== service.engine_version
     )
-      versionContext.value = { id, page, service, source: flow.engine, reviewDefaults: intent === 'review' }
-    while (current === job) {
-      if (document.hidden) await waitForVisibility()
-      if (current !== job) return
-      const data = await api<Check>('/checks/' + id)
-      if (current !== job) return
-      if (
-        intent === 'run' &&
-        (data.state === 'ready' || data.state === 'download') &&
-        (!id || data.id !== id || data.scope !== 'train' || data.target !== target || data.error)
-      )
-        throw Error(data.error?.message || '预检结果与所选训练任务不一致，请重新预检。')
-      if (data.error) data.error.message = dataIssue(data.error.message, data.error.port)
-      check.value = data
-      if (scope === 'preview' && data.state === 'ready' && data.examples?.length)
-        preview.value = { flow, report: data }
-      // Only the initiating call may act on a completed check. Dismissed or
-      // superseded requests exit above without returning a report.
-      if (data.state !== 'checking') return data
-      await new Promise((done) => setTimeout(done, 450))
-    }
+      versionContext.value = {
+        id: data.id,
+        page,
+        service,
+        source: flow.engine,
+        reviewDefaults: intent === 'review',
+      }
+    if (data.error) data.error.message = dataIssue(data.error.message, data.error.port)
+    check.value = data
+    if (scope === 'preview' && data.state === 'ready' && data.examples?.length)
+      preview.value = { flow, report: data }
+    return data
   } catch (e) {
-    if (current === job)
+    if (!request.signal.aborted)
       check.value = {
         id: '',
         scope,
         state: 'failed',
         error: { message: errorMessage(e) },
       }
+  } finally {
+    if (active === request) active = undefined
   }
 }

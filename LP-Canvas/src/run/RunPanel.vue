@@ -3,8 +3,6 @@ import { onMounted, onBeforeUnmount, shallowRef, computed, defineAsyncComponent,
 import {
   Pause,
   Play,
-  ChevronLeft,
-  ChevronRight,
   Square,
   X,
   ChevronDown,
@@ -12,7 +10,6 @@ import {
   Gauge,
   Maximize2,
   Minimize2,
-  LocateFixed,
   ListChecks,
   SlidersHorizontal,
   Images,
@@ -23,7 +20,7 @@ import {
   doc,
   inspector,
   inspecting,
-  parameterMode,
+  leaveSnapshot,
   readonly,
   pages,
   saveBeforeNavigation,
@@ -33,12 +30,12 @@ import {
 } from '../flow/editor'
 import { motion } from '../theme'
 import { prepareOpen } from '../ui/setup'
-import { locateRun, locating } from './locate'
+import { locating } from './locate'
 import { pageBusy } from '../library/state'
 import { forgetParkedHistory } from '../flow/trayHistory'
 import { connectDesktop, showLightMonitor } from '../desktop'
+import { lockedDialogs } from '../exitGate'
 import { inspectRun, loadingGraph } from './history'
-import { display } from '../flow/labels'
 import Modal from '../ui/Modal.vue'
 import ControlDialog from './ControlDialog.vue'
 import LiveDialog from './LiveDialog.vue'
@@ -47,10 +44,8 @@ import {
   activeCount,
   editorVisible,
   expanded,
-  live,
   panel,
   paused,
-  page,
   total,
   runs,
   target,
@@ -58,14 +53,19 @@ import {
   lost,
   actionPending,
 } from './state'
-import { monitor, pause, refresh, observe, setPage } from './monitor'
+import { monitor, pause, refresh, forgetDeleted } from './monitor'
 import { pending, busy } from './submission'
-import { type Run, statuses, stageText, percent, finished, queuePageSize } from './protocol'
+import { type Run, stageText, percent, finished } from './protocol'
 import History from './History.vue'
 import Gallery from './Gallery.vue'
 import Artifacts from './Artifacts.vue'
-import { isObserver, keepObservations } from './observers'
+import RunMeta, { forgetNotes } from './RunMeta.vue'
+import { isObserver, keepObservations, forgetObservations } from './observers'
+import { oneRecord, type HistoryRemoval } from './historyDeletion'
+import DeleteHistoryDialog from './DeleteHistoryDialog.vue'
 import { followAssets, data as results, error as artifactError } from './assets'
+import RunList from './RunList.vue'
+import type { Experiment } from './experiments'
 import Metrics from './Metrics.vue'
 import LogList from './LogList.vue'
 import ResizeGrip from '../ui/ResizeGrip.vue'
@@ -135,9 +135,16 @@ onMounted(() => {
       !document.querySelector('dialog[open]') &&
       saveToTray(panel.value, tab.value),
     forgetParkedHistory,
-    () => {
-      if (!busy.value && !actionPending.value && !pageBusy.value) return false
-      notify('操作正在提交，请稍后再关闭窗口')
+    (legacy) => {
+      if (
+        !busy.value &&
+        !actionPending.value &&
+        !pageBusy.value &&
+        !pages.value.some((page) => page.saving) &&
+        !lockedDialogs.value
+      )
+        return false
+      if (legacy) notify('操作正在提交，请稍后再关闭窗口')
       return true
     },
   )
@@ -147,8 +154,19 @@ onBeforeUnmount(() => {
   disconnect?.()
 })
 const confirming = shallowRef<Run>()
+const removal = shallowRef<HistoryRemoval>()
+function removed(keys: string[], revision: number) {
+  const ids = new Set(keys)
+  removal.value = undefined
+  if (ids.has(inspecting.value)) leaveSnapshot()
+  if (baseline.value && ids.has(baseline.value.row.id)) baseline.value = undefined
+  forgetObservations(ids)
+  forgetNotes(ids)
+  forgetDeleted(ids, revision)
+}
 const controlling = shallowRef<string>()
 const RecoveryDialog = defineAsyncComponent(() => import('./RecoveryDialog.vue'))
+const AnalysisPane = defineAsyncComponent(() => import('./AnalysisPane.vue'))
 const recovery = shallowRef('')
 // This component outlives its panel. Never reopen a dismissed task dialog when the panel returns.
 watch(
@@ -156,6 +174,7 @@ watch(
   (id) => {
     if (id !== recovery.value) recovery.value = ''
     if (!id) {
+      if (!panel.value) removal.value = undefined
       controlling.value = undefined
       confirming.value = undefined
       switching.value = false
@@ -192,15 +211,6 @@ const mismatch = computed(() => {
   if (inspecting.value && inspecting.value !== row.id) return '其他运行记录'
   return ''
 })
-const locateActive = computed(
-  () =>
-    activeCount.value > 0 &&
-    (!target.value ||
-      finished(target.value.status) ||
-      (target.value.status === 'queued' &&
-        activeCount.value > 1 &&
-        (live.value.length !== activeCount.value || live.value.at(-1)?.id !== target.value.id))),
-)
 function prepare() {
   panel.value = false
   prepareOpen.value = true
@@ -210,7 +220,12 @@ function inspect() {
   expanded.value = false
   void inspectRun(target.value.id)
 }
-const tabs = ['指标', '日志', '样图', '产物', '快照']
+const RunCompare = defineAsyncComponent(() => import('./RunCompare.vue'))
+const baseline = shallowRef<Experiment>()
+watch([panel, tab], ([shown, active]) => {
+  if (!shown || active !== '对比') baseline.value = undefined
+})
+const tabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对比']
 </script>
 <template>
   <Transition name="dismiss" :css="motion">
@@ -247,67 +262,14 @@ const tabs = ['指标', '日志', '样图', '产物', '快照']
         </button>
         <button title="刷新任务" @click="refresh(true)"><RefreshCw :size="14" /></button>
       </div>
-      <div class="queue-body">
-        <div class="scroll">
-          <button
-            class="jump-live"
-            v-if="locateActive"
-            :disabled="locating || lost || !online"
-            @click="locateRun('head')"
-          >
-            <LocateFixed :size="14" />
-            定位队首任务
-          </button>
-          <button
-            v-for="r in runs"
-            :key="r.id"
-            class="job"
-            :data-run="r.id"
-            :class="{ chosen: r.id === target?.id }"
-            @click="observe(r.id)"
-          >
-            <div>
-              <b>{{ r.name }}</b>
-              <small :class="r.status">{{ statuses[r.status] }}</small>
-            </div>
-            <div>
-              <small>{{ display(r.adapter) }} · {{ r.id.slice(0, 7) }}</small>
-              <small>
-                {{
-                  new Date(r.created * 1000).toLocaleString('zh-CN', {
-                    month: 'numeric',
-                    day: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: false,
-                  })
-                }}
-              </small>
-            </div>
-          </button>
-          <p v-if="!runs.length" class="tip">{{ lost || !online ? '等待服务连接' : '暂无任务' }}</p>
-        </div>
-        <div v-if="total > queuePageSize" class="flex-row pager">
-          <button title="上一页" :disabled="!page" @click="setPage(page - queuePageSize)">
-            <ChevronLeft :size="15" />
-          </button>
-          <small>{{ 1 + page / queuePageSize }} / {{ Math.ceil(total / queuePageSize) }}</small>
-          <button
-            title="下一页"
-            :disabled="page + queuePageSize >= total"
-            @click="setPage(page + queuePageSize)"
-          >
-            <ChevronRight :size="15" />
-          </button>
-        </div>
-      </div>
+      <RunList @remove="removal = $event" />
       <div class="run-head">
         <div class="tabs">
           <button
             v-for="t in tabs"
             :key="t"
             :class="{ selected: tab === t }"
-            :title="t === '快照' ? '查看与导出提交时的工作流和训练参数' : undefined"
+            :title="t === '快照' ? '复用部分参数、查看与导出训练工作流' : undefined"
             @click="tab = t"
           >
             {{ t }}
@@ -381,27 +343,13 @@ const tabs = ['指标', '日志', '样图', '产物', '快照']
         <button title="收起监视器" @click="panel = false"><ChevronDown :size="17" /></button>
       </div>
       <div class="run-body" v-if="target" :data-status="target.status" :data-current="target.id">
-        <div class="run-meta">
-          <b :title="target.name + ' · ' + target.id">{{ target.name }}</b>
-          <small>
-            {{ display(target.base_model) }} · {{ display(target.adapter) }} · {{ display(target.device) }}
-          </small>
-          <small v-if="mismatch" class="warning">{{ mismatch }}</small>
-          <button
-            v-if="snapshot.capabilities.features.includes('history') && inspecting !== target.id"
-            class="inspect-run"
-            :disabled="loadingGraph || !online"
-            title="查看提交时的只读画布，保留当前草稿和监视器"
-            @click="inspect"
-          >
-            {{ loadingGraph ? '正在读取…' : parameterMode ? '查看运行参数' : '查看运行画布' }}
-          </button>
-          <small v-else-if="inspecting === target.id">当前运行快照</small>
-          <div class="grow" />
-          <span :class="target.status" :title="stageText(target)" role="status">
-            {{ stageText(target) }}
-          </span>
-        </div>
+        <RunMeta
+          :key="target.id"
+          :run="target"
+          :mismatch="mismatch"
+          @inspect="inspect"
+          @remove="removal = oneRecord($event)"
+        />
         <div
           class="run-meter"
           role="progressbar"
@@ -412,9 +360,11 @@ const tabs = ['指标', '日志', '样图', '产物', '快照']
           <i :style="{ width: percent(target) + '%' }"></i>
         </div>
         <Metrics v-if="tab === '指标'" :run="target" />
+        <AnalysisPane v-else-if="tab === '性能'" :key="target.id" :run="target" />
         <LogList v-else-if="tab === '日志'" :key="target.id" />
         <Gallery v-else-if="tab === '样图'" />
         <Artifacts v-else-if="tab === '产物'" :key="target.id" />
+        <RunCompare v-else-if="tab === '对比'" :key="target.id" :run="target" v-model:baseline="baseline" />
         <History v-else />
       </div>
       <div v-else class="tip empty-queue">
@@ -428,6 +378,12 @@ const tabs = ['指标', '日志', '样图', '产物', '快照']
           </button>
         </template>
       </div>
+      <DeleteHistoryDialog
+        v-if="removal"
+        :request="removal"
+        @close="removal = undefined"
+        @removed="removed"
+      />
       <Modal v-if="switching" title="切换到轻量监视" @close="switching = false">
         <p>训练会继续，所有页签的草稿将缓存在本机。返回时可以接着编辑，各页签的撤销和重做记录会清空。</p>
         <template #footer>

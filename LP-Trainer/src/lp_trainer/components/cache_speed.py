@@ -3,18 +3,35 @@
 import math
 from collections import defaultdict, deque
 from statistics import median
+from typing import NamedTuple
 
 _WINDOW = 16
 _MIN_PAIRS = 8
 _WARMUP = 8
-_MIN_GAIN = 1.03
+_SETTLE = 2
+
+
+class CachePolicy(NamedTuple):
+    title: str
+    min_throughput: float   # reduced images/s divided by initial images/s
+
+
+DEFAULT_POLICY = "balanced"
+POLICIES = {
+    "balanced": CachePolicy("均衡", 0.98),
+    "speed": CachePolicy("速度优先", 1.03),
+    "memory": CachePolicy("显存优先", 0.90),
+}
 
 
 class CacheTrial:
     """Never re-run a sample or time an export. The memory controller owns safety."""
 
-    def __init__(self, samples):
+    def __init__(self, samples, policy=DEFAULT_POLICY):
         self.samples = samples
+        self.policy = POLICIES[policy]
+        self.memory_first = policy == "memory"
+        self.metrics = {}
         self.full = deque(maxlen=_WINDOW)
         self.reduced = []
         self.active = False
@@ -44,14 +61,17 @@ class CacheTrial:
         window = self.reduced if self.active else self.full
         window.append((tuple(sorted(layout)), count, elapsed))
 
-    def ready(self, remaining):
+    def ready(self, remaining, interval=8):
+        # Memory-first also admits shorter runs if the reduced window, settling
+        # updates and a subsequent poll all fit. Never redo a training update.
+        reserve = _WINDOW + _SETTLE + interval if self.memory_first else 2 * _WINDOW
         return (not self.active and not self.finished and len(self.full) == _WINDOW
-                and remaining > 2 * _WINDOW)
+                and remaining > reserve)
 
     def start(self):
         self.active = True
         # Ignore cache release, allocator warmup and the first changed step.
-        self.skip = 2
+        self.skip = _SETTLE
 
     def cancel(self):
         self.active = False
@@ -81,7 +101,17 @@ class CacheTrial:
             full += weight * median(first)
             reduced += weight * median(second)
         self.cancel()
-        if pairs < _MIN_PAIRS:
+        if (pairs < _MIN_PAIRS or not (0 < full < math.inf and 0 < reduced < math.inf)):
             return ()
-        self.prefer_reduced = full >= _MIN_GAIN * reduced
-        return images / full, images / reduced
+        # Both timings represent the same weighted image count. Compare the
+        # unrounded throughput ratio, not the percentage increase in latency.
+        ratio = full / reduced
+        minimum = self.policy.min_throughput
+        self.prefer_reduced = ratio >= minimum or math.isclose(ratio, minimum, rel_tol=1e-12)
+        initial_rate, reduced_rate = images / full, images / reduced
+        self.metrics = dict(adaptive_matched_pairs=pairs,
+                            adaptive_initial_images_per_sec=initial_rate,
+                            adaptive_reduced_images_per_sec=reduced_rate,
+                            adaptive_min_throughput_pct=round(minimum * 100),
+                            adaptive_prefer_reduced=int(self.prefer_reduced))
+        return initial_rate, reduced_rate

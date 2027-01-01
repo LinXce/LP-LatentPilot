@@ -12,6 +12,7 @@ from . import checkpoint
 from .cache import Reader
 from .components.adaptive import controller
 from .components.base import TrainingSession
+from .components.scheduling import checkpoint_stats
 from .data.slider_options import active as slider_enabled
 from .evaluation import Validation
 from .files import UserError, plain_path, write_json
@@ -22,7 +23,7 @@ from .kernels.reporting import emit_dispatch
 from .offload import PagedUpdates
 from .optimization import Average, make_optimizer
 from .phase_memory import DevicePeaks
-from .plan import cursor, epoch_batches, exports_ema, learning_rate, preview_due, save_due, training_plan
+from .plan import cursor, epoch_batches, exports_ema, learning_rate, preview_due, save_due, scheduled_previews, training_plan
 from .prefetch import Lookahead
 from .runtime import Meter, select_device, training_math
 from .safety import AUTOMATIC, CheckpointPolicy
@@ -193,6 +194,8 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
         info.update(muon_precisions(args))
     if accelerated:
         info["kernel_mode"] = cfg["runtime"].get("kernel_mode", "auto")
+    profile = StepProfile.optional(cfg["runtime"], device)
+    info["kernel_profile"] = profile is not None
     setup_seconds = time.monotonic() - started
     run.emit("training", **info, setup_seconds=round(setup_seconds, 4))
     if run.stopping():
@@ -200,10 +203,11 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
         return 130
     if probe is None:
         write_json(run.directory / "training.started", {"run_id": run.run_id, **info}, replace=False)
-    profile = StepProfile.optional(cfg["runtime"], device)
     probe_warmup = getattr(run, "profile_warmup", None) if probe is not None else None
-    eligible = candidates(cfg, run.parts.get("transformer"), run.resources) if accelerated else {}
+    eligible = {}
     if accelerated:
+        capability = torch.cuda.get_device_capability(device) if device.type == "cuda" and not torch.version.hip else None
+        eligible = candidates(cfg, run.parts.get("transformer"), run.resources, capability=capability)
         run.emit("kernel_plan", candidates=eligible)
     meter = Meter()
     microbatches = Counter()
@@ -274,7 +278,8 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
             sample_errors += errors
         return (f"第 {step} 步采样有 {errors} 张失败，请查看日志" if errors else f"第 {step} 步临时采样已完成")
 
-    sample_errors = preview(epoch + int(offset > 0)) if probe is None and sample["at_start"] else 0
+    initial_preview = probe is None and sample["at_start"] and scheduled_previews(sample)
+    sample_errors = preview(epoch + int(offset > 0)) if initial_preview else 0
     if probe_batches is not None:
         if probe is None or len(probe_batches) != target * accumulation:
             raise UserError("测速批次与更新计划不符")
@@ -287,8 +292,7 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
         group = batches[offset:offset + accumulation]
         if adaptive:
             adaptive.upcoming(step - start_step, group)
-            if step > start_step:
-                adaptive.poll(run, device, step - start_step, step)
+            adaptive.poll(run, device, step - start_step, step)
         if phases and step == phases.current["end"]:
             average.finish()
             optimizer = phases.enter(step + 1, optimizer)
@@ -339,6 +343,9 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
             elif not offset and step < target and not run.stopping():
                 batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
             continue
+        stats.update(memory.reading())
+        if profile and step < target and (snapshot := profile.preview()):
+            run.emit("kernel_profile", **snapshot, step=step, partial=True)
         if validation.due(step, target) and not run.stopping():
             optimizer.zero_grad(set_to_none=True)
             try:
@@ -389,6 +396,8 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
     diagnostic = {}
     if profile:
         timeline = profile.report()
+        if timeline["truncated"]:
+            diagnostic["profile_truncated"] = 1
         if timeline["mean_ms"]:
             diagnostic = {"profile_updates": timeline["updates"], "profile_cuda": int(profile.gpu),
                           **{f"profile_{k}_ms": v for k, v in timeline["mean_ms"].items()}}
@@ -406,6 +415,8 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
               **validation.summary, **diagnostic, **reader.stats(), **memory.summary(), **health.summary()}
     if adaptive:
         report.update(adaptive.stats())
+    else:
+        report.update(checkpoint_stats(session.model, len(run.resources.get("layer_bytes", ()))))
     if disk_guard:
         report["disk_guard"] = 1
     status = "completed" if complete else "stopped"

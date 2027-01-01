@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import TrainingTimeline from './TrainingTimeline.vue'
 import { computed } from 'vue'
 import { AlertTriangle } from '@lucide/vue'
-import type { Check } from '../flow/checkReport'
+import { placementEstimate, type Check } from '../flow/checkReport'
 import type { Workflow } from '../flow/types'
 import { display, label, megapixels } from '../flow/labels'
 import { bytes } from '../format'
@@ -14,22 +15,24 @@ import BatchReport from './BatchReport.vue'
 import StagePlan from './StagePlan.vue'
 import SliderSummary from './SliderSummary.vue'
 import TrainingLayers from './TrainingLayers.vue'
+import MemorySchedule from './MemorySchedule.vue'
 
 const props = defineProps<{ info: Check; flow?: Workflow }>()
 const emit = defineEmits<{ locate: [node: string, field: string] }>()
 const showsPlan = computed(() => ['train', 'plan_preview'].includes(props.info.scope))
 const showsBatches = computed(() => showsPlan.value || props.info.scope === 'statistics')
+const devicePlan = computed(() => placementEstimate(props.info.estimates))
 const budgetWarning = computed(() => {
   const estimate = props.info.estimates
   if (
     !estimate?.budget_device_bytes ||
-    !estimate.estimated_device_bytes ||
-    estimate.estimated_device_bytes <= estimate.budget_device_bytes
+    !devicePlan.value.need ||
+    devicePlan.value.need <= estimate.budget_device_bytes
   )
     return
   const owner = props.info.sources?.['runtime.vram_budget_gib']
   return {
-    need: bytes(estimate.estimated_device_bytes),
+    need: bytes(devicePlan.value.need),
     budget: bytes(estimate.budget_device_bytes),
     source: props.flow?.nodes.find((n) => n.id === owner)?.id,
   }
@@ -46,6 +49,7 @@ const origin: Record<string, string> = {
 <template>
   <div>
     <PreflightSummary v-if="info.scope === 'train'" :check="info" :workflow-name="flow?.name" />
+    <TrainingTimeline v-if="info.timeline" :key="'time-' + info.id" :value="info.timeline" />
     <AccelerationDetails v-if="info.acceleration" :plan="info.acceleration" />
     <OperatorCandidates v-else-if="info.operator_candidates" :states="info.operator_candidates" />
     <RunForecast
@@ -53,7 +57,7 @@ const origin: Record<string, string> = {
       :key="info.id"
       :value="info.forecast"
       :cuda="info.effective?.runtime?.device === 'cuda'"
-      :device-bytes="info.estimates?.estimated_device_bytes"
+      :device-bytes="devicePlan.need"
     />
     <PreviousSettings v-if="info.forecast?.previous" :key="info.id" :previous="info.forecast.previous" />
     <div v-if="budgetWarning" class="budget-warning" role="status">
@@ -217,27 +221,37 @@ const origin: Record<string, string> = {
       </h4>
       <p>{{ info.targets }} 个目标投影 · {{ info.estimates.trainable.toLocaleString() }} 个可训练参数</p>
       <TrainingLayers v-if="info.estimates.layer_map" :key="info.id" :plan="info.estimates.layer_map" />
-      <details v-if="info.estimates.estimated_device_bytes != null" class="memory-estimate">
+      <p v-if="info.scope === 'plan_preview' && info.estimates.schedule">
+        计划预览仅按工作流设置估算。完整预检会核对设备和加速策略。
+      </p>
+      <MemorySchedule
+        v-if="info.estimates.schedule && info.effective?.runtime?.device === 'cuda'"
+        :schedule="info.estimates.schedule"
+        :operators="info.acceleration?.candidates ?? info.operator_candidates"
+      />
+      <details v-if="devicePlan.need != null" class="memory-estimate">
         <summary>
-          预估设备内存 {{ bytes(info.estimates.estimated_device_bytes) }}
+          预估设备内存 {{ bytes(devicePlan.need) }}
           {{
             info.effective?.runtime?.low_vram
               ? '（极低显存模式，含预留）'
-              : info.estimates.budget_device_bytes
-                ? '（按预算规划，含预留）'
-                : info.effective?.runtime?.auto_offload
-                  ? '（自动卸载前，含预留）'
-                  : '（含预留）'
+              : devicePlan.live
+                ? '（按当前余量规划，含预留）'
+                : info.estimates.budget_device_bytes
+                  ? '（按预算规划，含预留）'
+                  : info.effective?.runtime?.auto_offload
+                    ? '（自动卸载前，含预留）'
+                    : '（含预留）'
           }}
         </summary>
         <template v-if="info.estimates.budget_device_bytes">
           <p>
             显存预算 {{ bytes(info.estimates.budget_device_bytes) }} · 预计卸载
-            {{ info.estimates.offloaded_blocks }} 层。实际峰值可能超过预算。
+            {{ devicePlan.blocks }} 层。实际峰值可能超过预算。
           </p>
         </template>
-        <p v-if="info.estimates.resident_model_bytes != null && info.estimates.reserve_bytes != null">
-          常驻底模 {{ bytes(info.estimates.resident_model_bytes) }} · 训练预留
+        <p v-if="devicePlan.resident != null && info.estimates.reserve_bytes != null">
+          常驻底模 {{ bytes(devicePlan.resident) }} · 训练预留
           {{ bytes(info.estimates.reserve_bytes) }}
           <template v-if="info.estimates.checkpoint_host_bytes">
             · 重算激活占用内存约 {{ bytes(info.estimates.checkpoint_host_bytes) }}
@@ -259,8 +273,8 @@ const origin: Record<string, string> = {
         </p>
         <template v-if="info.effective?.runtime?.low_vram">
           <p>
-            全部 {{ info.estimates.offloaded_blocks }} 层按需换入，关闭权重预取和额外激活缓存。
-            显存估算不含驱动和 CUDA 上下文，编码、采样的峰值可能不同。
+            全部 {{ devicePlan.blocks }} 层按需换入，关闭权重预取和额外激活缓存。 显存估算不含驱动和 CUDA
+            上下文，编码、采样的峰值可能不同。
           </p>
           <p v-if="info.estimates.projection_host_bytes">
             另需系统内存存放冻结投影约 {{ bytes(info.estimates.projection_host_bytes) }}、 条件层约
@@ -271,7 +285,11 @@ const origin: Record<string, string> = {
         </template>
         <p v-else>
           <template v-if="info.effective?.runtime?.auto_offload">启动时会按可用显存调整卸载层数。</template>
-          可选缓存和预取另按剩余空间安排。编码和采样的峰值可能不同。
+          <template v-if="info.estimates.schedule?.checkpoint_eager">
+            估算已含免重算的激活和预计预取空间。
+          </template>
+          <template v-else>可选缓存和预取另按剩余空间安排。</template>
+          编码和采样的峰值可能不同。
         </p>
       </details>
       <p

@@ -23,14 +23,16 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   const p = effective(w, n)
   if (n.kind === 'slider') items.push(...sliderIssues(p))
   const prompts = promptList(p['sample.prompts'])
+  const samplingOff = n.kind === 'sample' && p['sample.enabled'] === false
   const disabledSample =
-    n.kind === 'sample' &&
-    Array.isArray(n.params['sample.prompts']) &&
-    !n.params['sample.prompts'].length &&
-    !p['sample.at_start'] &&
-    !p['sample.every_steps'] &&
-    !p['sample.every_epochs'] &&
-    !attached.some((e) => e.port === 'prompts')
+    samplingOff ||
+    (n.kind === 'sample' &&
+      Array.isArray(n.params['sample.prompts']) &&
+      !n.params['sample.prompts'].length &&
+      !p['sample.at_start'] &&
+      !p['sample.every_steps'] &&
+      !p['sample.every_epochs'] &&
+      !attached.some((e) => e.port === 'prompts'))
   if (n.kind === 'train') {
     const dataset = attached.find((e) => e.port === 'data')?.source
     const { adapter, stages } = modelChain(w, n.id)
@@ -90,6 +92,12 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
     const a = n.kind === 'train_stage' ? selection(w, n)[1] : String(p['components.adapter'] ?? 'lora')
     const profile = modelProfile(w, n)
     const blocks = p[a + '.blocks']
+    const ranks = p['lora.block_ranks']
+    if (profile && Array.isArray(ranks) && ranks.length > profile.depth)
+      items.push({
+        field: 'lora.block_ranks',
+        message: profile.title + ' 的分层 Rank 最多可设置 ' + profile.depth + ' 层',
+      })
     const layerRates = p[a + '.block_lr']
     if (profile && layerRates) {
       const message = rateIssue(layerRates, profile.depth)
@@ -217,7 +225,17 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
     n.kind === 'prompts' ||
     (n.kind === 'sample' && !attached.some((e) => e.port === 'prompts') && prompts.length)
   ) {
-    if (!prompts.length) items.push({ field: 'sample.prompts', message: '请填写至少一项采样提示词' })
+    if (!prompts.length) {
+      const consumers = index.outgoing.get(n.id)?.filter((e) => e.port === 'prompts')
+      if (
+        !consumers?.length ||
+        !consumers.every((edge) => {
+          const sampler = index.byId.get(edge.target)
+          return sampler && effective(w, sampler)['sample.enabled'] === false
+        })
+      )
+        items.push({ field: 'sample.prompts', message: '请填写至少一项采样提示词' })
+    }
     for (const [i, row] of prompts.entries()) {
       const issue = promptError(row, fields)
       if (issue) {
@@ -226,7 +244,7 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
       }
     }
   }
-  if (n.kind === 'sample') {
+  if (n.kind === 'sample' && !samplingOff) {
     const timing = p['sample.at_start'] || p['sample.every_steps'] || p['sample.every_epochs']
     if (!disabledSample && !timing && p['sample.at_end'] === false)
       items.push({ field: 'sample.at_end', message: '请指定至少一种采样时机' })

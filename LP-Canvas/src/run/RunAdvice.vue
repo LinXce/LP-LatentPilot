@@ -5,13 +5,19 @@ import { snapshot } from '../client'
 import { data, loading, error } from './assets'
 import { paused, tab, lost } from './state'
 import { finished, type Run } from './protocol'
-import { runNotice, resultFiles } from './resultInfo'
+import { fileProblem, runNotice, resultFiles } from './resultInfo'
 const props = defineProps<{ run: Run }>()
 const ended = computed(() => finished(props.run.status))
 const issue = computed(
   () =>
     ['failed', 'interrupted'].includes(props.run.status) ||
-    (ended.value && !!(error.value || data.value?.issues?.length || data.value?.metrics?.sample_errors)),
+    (ended.value &&
+      !!(
+        error.value ||
+        data.value?.issues?.length ||
+        data.value?.metrics?.sample_errors ||
+        fileProblem(data.value)
+      )),
 )
 const message = computed(() => {
   if (lost.value && !ended.value) return '连接中断，任务状态待确认。恢复后会重新读取进度。'

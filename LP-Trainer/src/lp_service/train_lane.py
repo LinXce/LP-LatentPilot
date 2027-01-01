@@ -13,6 +13,7 @@ from pathlib import Path
 from lp_trainer.files import UserError, lock_held, plain_path
 
 from .processes import job, spawn
+from .run_management import ORDER
 
 _LIMIT = 4
 
@@ -36,7 +37,7 @@ def following(store, record):
         with store.connection() as db:
             if store.paused(db):
                 return None
-            row = db.execute("SELECT id FROM runs WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
+            row = db.execute(f"SELECT id FROM runs WHERE status='queued' ORDER BY {ORDER} LIMIT 1").fetchone()
         if row and reuse_key(store.snapshot(row[0])) == current:
             return row[0]
     except (KeyError, TypeError, ValueError, OSError, sqlite3.Error):

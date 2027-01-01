@@ -240,6 +240,9 @@ button.danger:hover:not(:disabled) {
   background: #ff919a13;
 }
 @media (max-width: 800px) and (min-height: 561px), (max-width: 679px) {
+  .run-panel:has(.queue-body.filtered) {
+    grid-template-rows: 40px auto auto minmax(0, 1fr);
+  }
   .run-panel {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 40px 60px auto minmax(0, 1fr);

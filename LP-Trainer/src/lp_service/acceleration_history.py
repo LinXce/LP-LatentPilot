@@ -8,6 +8,7 @@ from statistics import median
 from lp_trainer import __version__
 from lp_trainer.files import plain_path, read_json, write_json
 from lp_trainer.identity import measured_inputs
+from lp_trainer.kernels.hardware import native_bf16
 from lp_trainer.kernels.registry import allows
 from lp_trainer.kernels.settings import validate_requests
 from lp_trainer.tuning import MEASURE, NATIVE_ALTERNATIVES, dispatch_issue, recommend
@@ -166,6 +167,7 @@ def select(home, comp, identity):
     """Only choose a combination from the latest matching sweep. Never mix workload types."""
     decision = comp.acceleration
     if (not decision or decision["strategy"] not in ("auto", "speed") or not decision["machine"]
+            or not native_bf16(decision["machine"].get("capability"))
             or comp.cfg["runtime"]["low_vram"] or comp.cfg["resume"]["state"]):
         return
     inputs = measured_inputs(*(identity.get(k) for k in ("data", "hashes", "adapter_sources", "resume")))

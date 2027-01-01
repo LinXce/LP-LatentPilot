@@ -8,9 +8,12 @@ import { computed, ref, watch, onMounted, defineAsyncComponent } from 'vue'
 import { useWorkspace } from './ui/useWorkspace'
 import { useWorkspaceKeys } from './ui/useWorkspaceKeys'
 const SamplingPage = defineAsyncComponent(() => import('./run/SamplingPage.vue'))
+const PromptShelf = defineAsyncComponent(() => import('./prompts/PromptShelf.vue'))
 const SettingsPage = defineAsyncComponent(() => import('./ui/SettingsPage.vue'))
 import { source as weightSource } from './weights/state'
 const WeightDialog = defineAsyncComponent(() => import('./weights/WeightDialog.vue'))
+import { rankEditor, closeRanks, applyRanks } from './ui/rankEditor'
+const RankDialog = defineAsyncComponent(() => import('./ui/RankDialog.vue'))
 import {
   Save,
   Undo2,
@@ -40,8 +43,10 @@ import PaneDivider from './ui/PaneDivider.vue'
 import { usePaneWidths } from './ui/usePaneWidths'
 import WindowControls from './ui/WindowControls.vue'
 import { isDesktop, monitorAppearance, drag, closePrompt, serviceClosing } from './desktop'
+import { exitStage, cancelExitWait } from './exitGate'
 import CloseDialog from './ui/CloseDialog.vue'
 import ExitProgress from './ui/ExitProgress.vue'
+import Modal from './ui/Modal.vue'
 import WorkflowMenu from './ui/WorkflowMenu.vue'
 import WorkflowPages from './ui/WorkflowPages.vue'
 import SaveWorkflowDialogs from './ui/SaveWorkflowDialogs.vue'
@@ -71,6 +76,9 @@ import StartWorkflow from './ui/StartWorkflow.vue'
 import PrepareDialog from './ui/PrepareDialog.vue'
 import Canvas from './ui/Canvas.vue'
 import TrainingPanel from './ui/TrainingPanel.vue'
+import SimpleConfig from './ui/SimpleConfig.vue'
+import ParamSelect from './ui/ParamSelect.vue'
+import { finishDraftInput } from './flow/draftInput'
 import Library from './ui/Library.vue'
 import Inspector from './ui/Inspector.vue'
 import {
@@ -84,6 +92,7 @@ import {
   library,
   inspector,
   parameterMode,
+  editorView,
   saved,
   selectionEdge,
   readonly,
@@ -94,7 +103,7 @@ import { derive, creating } from './run/history'
 import { online, connecting, reason, reconnect, snapshot } from './client'
 const {
   settings,
-  sampling,
+  showPrompts,
   session,
   tool,
   pageTitle,
@@ -108,13 +117,15 @@ const {
 } = useWorkspace()
 const board = ref<InstanceType<typeof Canvas>>()
 const resumeView = ref(false)
-function openParameters() {
-  resumeView.value = true
-  parameterMode.value = true
+function openParameters(mode: 'panel' | 'simple' = 'panel') {
+  finishDraftInput()
+  if (!parameterMode.value) resumeView.value = true
+  editorView.value = mode
 }
 function showCanvas() {
   if (!parameterMode.value) return
-  parameterMode.value = false
+  finishDraftInput()
+  editorView.value = 'canvas'
   if (innerWidth < 900) inspector.value = false
 }
 if (isDesktop) {
@@ -171,7 +182,9 @@ function togglePanel() {
       :tool="tool"
       @settings="showSettings()"
       @canvas="showCanvas"
+      @simple="openParameters('simple')"
       @sampling="showSampling()"
+      @prompts="showPrompts"
       @navigate="leaveTools"
     />
     <div class="studio">
@@ -224,7 +237,7 @@ function togglePanel() {
             <WorkflowPages />
           </template>
           <div class="grow" />
-          <select
+          <ParamSelect
             :disabled="readonly"
             aria-label="训练目标"
             v-if="targets.length > 1"
@@ -237,7 +250,7 @@ function togglePanel() {
             <option v-for="(n, i) in targets" :key="n.id" :value="n.id">
               {{ n.label || '训练 ' + (i + 1) }}
             </option>
-          </select>
+          </ParamSelect>
           <button
             type="button"
             v-if="!readonly"
@@ -293,7 +306,8 @@ function togglePanel() {
       </header>
       <div class="editing-deck" :class="{ 'focus-run': expanded }" :inert="!!pageTitle">
         <div id="workflow-editor" class="workspace" :key="activePage.key" :inert="expanded">
-          <TrainingPanel v-if="parameterMode" @close="showCanvas" />
+          <SimpleConfig v-if="editorView === 'simple'" @full="openParameters()" @close="showCanvas" />
+          <TrainingPanel v-else-if="parameterMode" @simple="openParameters('simple')" @close="showCanvas" />
           <template v-else>
             <Transition name="dismiss" :css="motion"><Library v-if="library" @place="place" /></Transition>
             <PaneDivider v-if="library" pane="library" />
@@ -308,7 +322,7 @@ function togglePanel() {
               </button>
             </main>
             <Transition name="dismiss" :css="motion">
-              <Inspector v-if="inspector" @expand="openParameters" />
+              <Inspector v-if="inspector" @expand="openParameters()" />
             </Transition>
             <PaneDivider v-if="inspector" pane="inspector" />
           </template>
@@ -385,7 +399,8 @@ function togglePanel() {
         </footer>
       </div>
       <SettingsPage v-if="settings" :initial="settings" @close="back" />
-      <SamplingPage v-else-if="sampling" :session="session" @back="back" @models="showModels" />
+      <SamplingPage v-else-if="tool === 'sampling'" :session="session" @back="back" @models="showModels" />
+      <PromptShelf v-else-if="tool === 'prompts'" inline @close="back" />
       <ResourceLibrary
         v-if="opened && !readonly && !(tool && resourcePage)"
         :key="resourcePage ?? 'popup'"
@@ -400,15 +415,24 @@ function togglePanel() {
     <ExportDialog v-if="exportText" />
     <NativeImport v-if="importDialog" />
     <StartWorkflow v-if="startOpen && !readonly" @opened="leaveTools" />
-    <PrepareDialog
-      :parameter-mode="parameterMode"
-      v-if="prepareOpen && !readonly"
-      @service="showSettings('service')"
-    />
-    <CheckDialog v-if="showCheck" :parameter-mode="parameterMode" />
+    <RankDialog v-if="rankEditor" v-bind="rankEditor" @close="closeRanks" @apply="applyRanks" />
+    <PrepareDialog v-if="prepareOpen && !readonly" @service="showSettings('service')" />
+    <CheckDialog v-if="showCheck" />
     <TuningDialog v-if="tuningNode" :node="tuningNode" @close="closeTuning" />
     <ComparisonDialog v-if="comparisonNode" />
     <ExitProgress v-if="serviceClosing" :busy="serviceClosing === 'busy'" />
     <CloseDialog v-else-if="closePrompt" :key="closePrompt.id" :prompt="closePrompt" />
+    <Modal
+      v-else-if="exitStage === 'waiting'"
+      class="exit-wait"
+      title="退出应用"
+      hide-minimize
+      @close="cancelExitWait"
+    >
+      <p role="status">正在等待当前操作完成，随后会重新核对训练队列。</p>
+      <template #footer>
+        <button class="outline" autofocus @click="cancelExitWait">取消退出</button>
+      </template>
+    </Modal>
   </div>
 </template>

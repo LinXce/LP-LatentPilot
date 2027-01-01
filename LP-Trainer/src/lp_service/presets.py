@@ -1,5 +1,6 @@
 """Portable, inert node presets. Only branches in a user's workflow can run."""
 
+import json
 import math
 import re
 from functools import lru_cache
@@ -66,6 +67,27 @@ def _value(value, key):
         key == "sample.prompts" and isinstance(v, dict) and v.keys() == {"prompt", "width", "height"}
         and isinstance(v["prompt"], str) and type(v["width"]) is int and type(v["height"]) is int
     ) for v in value)
+
+
+def prompt_filter(query):
+    """Search named prompt presets without persisting their text in the library index."""
+    words = tuple(dict.fromkeys(normalized(query).split()))
+
+    def matches(terms, payload):
+        missing = [word for word in words if word not in terms]
+        if not missing:
+            return True
+        try:
+            params = json.loads(payload)["nodes"][0]["params"]
+            rows = params.get("sample.prompts", [])
+            texts = [row.get("prompt") if isinstance(row, dict) else row for row in rows]
+            texts.append(params.get("sample.negative_prompt"))
+            content = normalized("\n".join(t for t in texts if isinstance(t, str)))
+        except (TypeError, ValueError, AttributeError, IndexError, KeyError):
+            return False
+        return all(word in content for word in missing)
+
+    return matches
 
 
 def preset_info(flow, info):

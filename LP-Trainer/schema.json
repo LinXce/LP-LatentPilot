@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.5.0",
+  "engine_version": "0.6.9",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -375,11 +375,13 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
           "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
           "runtime.auto_offload",
           "runtime.reuse_base",
           "runtime.vram_budget_gib",
@@ -460,6 +462,15 @@
               "training.gradient_checkpointing": true
             },
             "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
           }
         ]
       },
@@ -501,11 +512,13 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
           "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
           "runtime.auto_offload",
           "runtime.reuse_base",
           "runtime.vram_budget_gib",
@@ -586,6 +599,15 @@
               "training.gradient_checkpointing": true
             },
             "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
           }
         ]
       },
@@ -627,11 +649,13 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
           "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
           "runtime.auto_offload",
           "runtime.reuse_base",
           "runtime.vram_budget_gib",
@@ -712,6 +736,15 @@
               "training.gradient_checkpointing": true
             },
             "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
           }
         ]
       },
@@ -753,11 +786,13 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
           "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
           "runtime.auto_offload",
           "runtime.reuse_base",
           "runtime.vram_budget_gib",
@@ -838,6 +873,15 @@
               "training.gradient_checkpointing": true
             },
             "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
           }
         ]
       },
@@ -879,11 +923,13 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
           "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
           "runtime.auto_offload",
           "runtime.reuse_base",
           "runtime.vram_budget_gib",
@@ -964,6 +1010,15 @@
               "training.gradient_checkpointing": true
             },
             "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
           },
           {
             "when": {
@@ -1014,11 +1069,13 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
           "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
           "runtime.auto_offload",
           "runtime.reuse_base",
           "runtime.vram_budget_gib",
@@ -1099,6 +1156,15 @@
               "training.gradient_checkpointing": true
             },
             "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
           },
           {
             "when": {
@@ -1149,11 +1215,13 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
           "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
           "runtime.auto_offload",
           "runtime.reuse_base",
           "runtime.vram_budget_gib",
@@ -1234,6 +1302,15 @@
               "training.gradient_checkpointing": true
             },
             "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
           }
         ]
       },
@@ -1275,11 +1352,13 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
           "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
           "runtime.auto_offload",
           "runtime.reuse_base",
           "runtime.vram_budget_gib",
@@ -1360,6 +1439,15 @@
               "training.gradient_checkpointing": true
             },
             "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
           }
         ]
       }
@@ -1403,11 +1491,13 @@
     "sampler": "euler",
     "memory_fields": [
       "training.gradient_checkpointing",
+      "runtime.auto_checkpoint",
       "runtime.low_vram",
       "runtime.offload_blocks",
       "runtime.activation_offload",
       "runtime.activation_cache_mib",
       "runtime.adaptive_cache",
+      "runtime.adaptive_cache_policy",
       "runtime.auto_offload",
       "runtime.reuse_base",
       "runtime.vram_budget_gib",
@@ -1488,6 +1578,15 @@
           "training.gradient_checkpointing": true
         },
         "detail": "activation_offload 需要开启梯度重算"
+      },
+      {
+        "when": {
+          "runtime.auto_checkpoint": true
+        },
+        "requires": {
+          "training.gradient_checkpointing": true
+        },
+        "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
       }
     ]
   },
@@ -2378,7 +2477,7 @@
     },
     "training.gradient_checkpointing": {
       "default": true,
-      "detail": "反向时重算模型模块以节省显存",
+      "detail": "梯度检查点在反向时重算部分中间结果以节省显存，可能降速。画布选择自动时，按最大微批和显存余量判断能否免重算。手动关闭会禁用依赖重算的缓存，不能同时开启激活卸载、极低显存模式或 FFN 分块。",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -2623,6 +2722,17 @@
       "required": false,
       "multiple_of": null,
       "type": "int"
+    },
+    "sample.enabled": {
+      "default": true,
+      "detail": "启用训练期间的自动采样。关闭后保留提示词和时机，跳过采样提示词预编码和自动出图。仍可手动采样。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
     },
     "sample.prompts": {
       "default": [],
@@ -2928,6 +3038,17 @@
     "lora.groups": {
       "default": [],
       "detail": "有序训练分组，只训练所列投影，每个投影只能出现一次",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "list"
+    },
+    "lora.block_ranks": {
+      "default": [],
+      "detail": "按层号从 0 开始排列的 Rank。1 至 256 为指定值，0 或省略沿用全局 Rank。分组手填的 Rank 优先，未选层不参与训练。",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -3468,7 +3589,7 @@
     },
     "runtime.activation_cache_mib": {
       "default": -1,
-      "detail": "加速训练的额外激活缓存预算，单位 MiB。-1 按可用显存自动选择，0 关闭，正数限制计划用量。仅在开启梯度重算且未卸载激活时生效，不包含必需的块输入、优化器和临时工作区。",
+      "detail": "加速训练的额外激活缓存预算，单位 MiB。-1 按可用显存自动选择，0 关闭，正数限制计划用量。梯度重算选自动或开启且未卸载激活时生效，不包含必需的块输入、优化器和临时工作区。",
       "choices": [],
       "minimum": -1,
       "maximum": null,
@@ -3477,9 +3598,9 @@
       "multiple_of": null,
       "type": "int"
     },
-    "runtime.adaptive_cache": {
+    "runtime.auto_checkpoint": {
       "default": false,
-      "detail": "CUDA 加速训练按显存余量逐级调整额外激活缓存。MOSS 多图批次在余量充足时可比较两档吞吐量。配合自动卸载时，显存紧张可再将部分量化冻结投影移回内存。需要梯度重算，不改批量和精度，无法保证不超显存。",
+      "detail": "自动选择梯度重算。加速训练按最大微批、训练层范围、显存预算和可用量评估能否免重算。放不下时保留检查点，优先复用部分中间结果。显存优先、激活卸载和 FFN 分块保留重算。画布中与梯度重算合为一个选项。",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -3487,6 +3608,32 @@
       "required": false,
       "multiple_of": null,
       "type": "bool"
+    },
+    "runtime.adaptive_cache": {
+      "default": false,
+      "detail": "CUDA 加速训练按下一批图文长度和显存余量调整梯度检查点的重算范围，优先保留放得下的注意力结果。配合自动卸载按最大微批规划块数，必要时再移出独立的量化冻结投影。梯度重算需选自动或开启，并关闭激活卸载。连续三次余量充足才逐级恢复。不改变批量和精度，无法保证不超显存。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "runtime.adaptive_cache_policy": {
+      "default": "balanced",
+      "detail": "自适应显存调度开启且存在可估算的缩减档时，按同类微批的图片吞吐量选择缓存档位。均衡允许慢 2%，速度优先要求至少快 3%，显存优先允许慢 10% 并可尝试单图微批。速度优先已自动免重算时跳过缩减档测速。样本不足不作测速决定，显存压力保护始终优先。",
+      "choices": [
+        "balanced",
+        "speed",
+        "memory"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
     },
     "runtime.activation_offload": {
       "default": false,
@@ -3501,7 +3648,7 @@
     },
     "runtime.auto_offload": {
       "default": false,
-      "detail": "按可用显存和预留量增加 CPU 卸载层数，配合动态激活缓存可在更新后调节冻结投影驻留",
+      "detail": "以手动卸载块数为下限，按启动时可用显存和预留量增加 CPU 卸载块数。配合自适应显存调度可在更新之间调整部分量化冻结投影的驻留位置。",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -3726,6 +3873,17 @@
       "required": false,
       "multiple_of": null,
       "type": "list"
+    },
+    "runtime.moss_int8_split": {
+      "default": false,
+      "detail": "实验性高值通道分离。仅用于未旋转的 MOSS-Image Base LoRA，需 CUDA、INT8 加速及自动或实验融合。第 35–39 层前馈输入的 42、1356 通道保留 BF16，其他通道独立计算 INT8 缩放，投影时加回。不改底模权重或 LoRA 分支，可能改变训练轨迹。完整续训须保持原开关。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
     },
     "data.slider_mode": {
       "default": "off",

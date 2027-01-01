@@ -8,7 +8,14 @@ import {
   runningLine,
   type Sample,
 } from '../src/run/queueHints.ts'
-import { fullWeightPath, resultFiles, runNotice } from '../src/run/resultInfo.ts'
+import {
+  fileProblem,
+  folderProblem,
+  fullWeightPath,
+  resultFiles,
+  runNotice,
+} from '../src/run/resultInfo.ts'
+import contract from './contract-v1.json' with { type: 'json' }
 import type { Artifact, Report, Run } from '../src/run/protocol.ts'
 
 const file = (step: number, extra: Partial<Artifact> = {}): Artifact => ({
@@ -93,7 +100,16 @@ test('canceled, paused, stopped, failed and saved tasks give different guidance'
   const row = { error: '', plan: { total_steps: 12 } } as Run
   const details = { issues: [], checkpoints: [file(5)], exports: [file(5)] } as unknown as Report
   assert.match(runNotice({ ...row, status: 'queued' }, undefined, true), /继续/)
-  assert.match(runNotice({ ...row, status: 'stopped' }, details, false), /第 5 步/)
+  assert.match(runNotice({ ...row, status: 'stopped' }, details, false), /记录了第 5 步/)
+  const checked = { ...details, file_check: { ...contract.run_tools.file_check, directory: 'ok' as const } }
+  assert.match(runNotice({ ...row, status: 'stopped' }, checked, false), /可从第 5 步/)
+  assert.match(fileProblem(checked), /1 份权重、1 张样图、1 份配置文件/)
+  assert.equal(folderProblem(checked), '')
+  for (const directory of ['unconfirmed', 'unavailable'] as const) {
+    const missing = { ...checked, file_check: { ...checked.file_check, directory } }
+    assert.match(folderProblem(missing), /目录/)
+    assert.equal(runNotice({ ...row, status: 'stopped' }, missing, false), folderProblem(missing))
+  }
   assert.doesNotMatch(
     runNotice({ ...row, status: 'stopped' }, { ...details, checkpoints: [] }, false),
     /从第/,

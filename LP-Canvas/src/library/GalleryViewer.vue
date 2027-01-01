@@ -131,7 +131,7 @@ watch(url, () => {
 .modal.gallery-viewer {
   width: min(1500px, 96vw);
   height: 94dvh;
-  max-height: 96dvh;
+  --modal-cap: 96dvh;
 }
 .gallery-viewer > .modal-content {
   padding: 0;

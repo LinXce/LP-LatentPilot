@@ -239,6 +239,17 @@ await withPage(async (page, server) => {
   await sheet.waitFor({ state: 'hidden' })
   assert.equal(await setup('target').inputValue(), 'sky')
   assert.equal(await controls.locator('.path-issue').count(), 0)
+  await page.keyboard.press('Escape')
+  await page.locator('dialog.prepare').waitFor({ state: 'detached' })
+  await button('新建工作流').click()
+  const picker = page.locator('dialog.new-workflow')
+  await button('Anima Base · Slider LoRA', picker).click()
+  await button('文本方向', picker).click()
+  await button('创建并配置', picker).click()
+  await controls.waitFor()
+  assert.equal(await button('文本方向', controls).getAttribute('aria-pressed'), 'true')
+  assert.equal(await controls.locator('.pick-path').count(), 0)
+  for (const key of ['target', 'negative', 'positive']) assert.ok(await setup(key).isVisible())
   console.log(
     'PASS Slider LoRA paired + text, swap/draft, preflight/native snapshot/CPU training, new template',
   )

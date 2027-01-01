@@ -16,6 +16,7 @@ export const placementKeys = [
   'runtime.activation_offload',
   'runtime.activation_cache_mib',
   'runtime.adaptive_cache',
+  'runtime.adaptive_cache_policy',
   'runtime.auto_offload',
   'runtime.offload_blocks',
   'runtime.vram_budget_gib',
@@ -29,6 +30,7 @@ const int8Keys = [
   'runtime.convrot',
   'runtime.lokr_projection',
   'runtime.nvfp4_backward',
+  'runtime.moss_int8_split',
   'runtime.moss_input_fusion',
   'runtime.lora_forward',
   'runtime.lora_down',
@@ -58,6 +60,8 @@ export function enabled(
   planned = false,
 ) {
   if (p['runtime.low_vram'] && placementKeys.includes(key)) return false
+  // An absent switch may still be enabled by the acceleration planner.
+  if (key === 'runtime.adaptive_cache_policy') return p['runtime.adaptive_cache'] !== false
   if (key === 'runtime.kernel_mode') return kind === 'kernels' || fast(p) || planned
   // A separate provider can feed several recipients with different compute modes.
   if (operatorKeys.includes(key)) {
@@ -151,6 +155,7 @@ const dependents: Record<string, string[]> = {
   'runtime.lora_down': ['runtime.lora_int8_projections'],
   'training.muon_batch': ['training.muon_update'],
   'runtime.low_vram': placementKeys,
+  'runtime.adaptive_cache': ['runtime.adaptive_cache_policy'],
   'lora.targets': ['lora.projections'],
   'lokr.targets': ['lokr.projections'],
   'lora.down_init': [...svdKeys, ...calibration],
