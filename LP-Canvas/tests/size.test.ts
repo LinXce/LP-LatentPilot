@@ -12,6 +12,7 @@ import {
   resolutionKey,
   sizeChange,
   sizeKey,
+  trainingDimensions,
   validMP,
 } from '../src/flow/size.ts'
 import type { Block, Workflow } from '../src/flow/types.ts'
@@ -23,6 +24,19 @@ const data = (w: Workflow) => node(w, 'dataset')!
 const next = (n: Block, key: typeof mpKey | typeof resolutionKey, value?: number) => ({
   ...n,
   ...sizeChange(n, key, fields, value),
+})
+
+test('training dimensions use kept bucket area, independent of the configured ceiling', () => {
+  const one = { width: 256, height: 256, raw: 1, kept: 1, dropped: 0, batches: 1 }
+  const dropped = { ...one, width: 1024, height: 1024, dropped: 1, kept: 0, batches: 0 }
+  assert.equal(trainingDimensions(), '')
+  assert.equal(trainingDimensions([dropped]), '')
+  assert.equal(trainingDimensions([one, dropped]), '训练尺寸 256 × 256')
+  assert.equal(trainingDimensions([one], true), '噪声尺寸 256 × 256')
+  assert.equal(
+    trainingDimensions([{ ...one, width: 512, height: 96 }, one, dropped]),
+    '训练分桶 2 种，最大 256 × 256',
+  )
 })
 
 test('default, exact area and a reversible unit switch across each size owner', () => {

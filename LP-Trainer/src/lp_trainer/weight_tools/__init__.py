@@ -122,10 +122,15 @@ def inspect_adapter(path, target="", *, transformer=None, verified_digest=None, 
     if invalid:
         errors.append(f"{invalid} 个投影需要检查，详见下方结构。")
     matched = sum(row["matched"] for row in rows)
+    dora = sum("dora_scale" in layer.keys for layer in entries)
+    if "lp_dora" in info.metadata and (info.metadata["lp_dora"] not in ("comfy_base", "direction") or not dora):
+        errors.append("DoRA 幅度类型未知或缺少对应张量。")
     compatible = bool(entries and matched == len(entries) and not errors)
+    if dora and dora != len(entries):
+        notes.append("部分投影带 DoRA 幅度，允许本地采样，不能用于整组统一的权重初始化。")
     comfy = sum(row["comfy"] for row in rows)
     fields = REGISTRY.adapters[adapter].fields() if adapter in REGISTRY.adapters else {}
-    engine = bool(fields) and all(_engine_matrix(layer, fields) for layer in entries)
+    engine = bool(fields) and dora in (0, len(entries)) and all(_engine_matrix(layer, fields) for layer in entries)
     native = _engine_metadata(info.metadata, ref, adapter)
     if any("alpha" not in layer.keys for layer in entries):
         notes.append("部分层没有 Alpha。保留原文件的缺省行为，不能直接用作引擎的初始化权重。")
@@ -157,7 +162,9 @@ def inspect_adapter(path, target="", *, transformer=None, verified_digest=None, 
                   tensors=len(info.tensors), matched=matched, comfy=comfy, conversions=changed,
                   unknown_count=len(unmatched), unknown_keys=unmatched[:12],
                   metadata={k: meta[k][:256] for k in ("base_model", "architecture", "variant", "adapter",
-                            "adapter_revision", "lp_trainer_version", "ema", "step", "ss_base_model_version",
+                            "adapter_revision", "lp_trainer_version", "ema", "step", "lp_dora", "ss_base_model_version",
                             "ss_network_module", "ss_network_dim", "ss_network_alpha") if k in meta})
+    if dora:
+        report["dora"] = dora
     projections = {row["name"]: layer for row, layer in zip(rows, entries, strict=True)} if compatible else {}
     return Inspection(report, plans, info, projections)

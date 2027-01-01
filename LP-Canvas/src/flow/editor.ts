@@ -10,8 +10,8 @@ import { notify, snapshot, specs } from '../client'
 import { archiveDraft, persistDraft, restorableDraft, restore } from './storage'
 import { draftFilesAvailable, queueDraft } from './draftFiles'
 import { finishDraftInput } from './draftInput'
-import { exchange } from './documents'
-import { encodeWorkflow, graphLimits } from './workflowSize'
+import { forExport } from './workflowTransfer'
+import { graphLimits } from './workflowSize'
 import { parkHistory, resumeHistory } from './trayHistory'
 const restored = restore()
 export const pages = shallowRef(restored.pages)
@@ -442,11 +442,11 @@ export async function saveText(filename: string, content: string) {
   // The embedded WebView may disallow file pickers. Never silently place files in Downloads.
   exportText.value = { filename: suggestedName, content }
 }
-export function exportWorkflow() {
+export async function exportWorkflow(machine = false) {
   persist()
-  const w = exchange(draft(), snapshot.value.capabilities.engine_version)
   try {
-    void saveText(w.name + '.lpflow.json', encodeWorkflow(w, true))
+    const copy = await forExport(draft(), machine)
+    await saveText(copy.name + (machine ? '.local.lpflow.json' : '.lpflow.json'), copy.text)
   } catch (error) {
     notify(error instanceof Error ? error.message : '工作流导出失败')
   }

@@ -5,6 +5,7 @@ export interface SourceUse {
   validation: number
   variants: number
   repeats: number
+  repeats_max?: number
   raw: number
   per_epoch: number
   uncertain: boolean
@@ -16,6 +17,7 @@ export interface ResolutionUse {
   width: number
   height: number
   raw: number
+  preserve_raw?: number
   batches: number
   kept: number
   dropped: number
@@ -28,6 +30,8 @@ interface Projection {
 }
 export interface LayerRange {
   index: number
+  block_ratio?: number
+  group_index?: number
   blocks: number[]
   projections: Projection[]
   rank: number
@@ -43,6 +47,8 @@ export interface LayerReport {
   next_step: number
   method: 'lora' | 'lokr'
   up_lr_ratio: number
+  dora_lr_ratio?: number
+  stage?: { index: number; blocks: number[]; projections: string[]; modulation: boolean }
   ranges: LayerRange[]
 }
 
@@ -77,5 +83,6 @@ export interface PreviousSettings {
   changed_model: boolean
   changed_data: boolean
   changed_groups: boolean
+  changed_stages?: boolean
   changes: { key: string; before_key?: string; before: unknown; after: unknown }[]
 }

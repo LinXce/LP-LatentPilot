@@ -9,6 +9,7 @@ import torch
 from safetensors import SafetensorError, safe_open
 from safetensors.torch import save_file
 
+from .data.encoding_plan import training_tensors
 from .data.pixels import read_mask
 from .data.tensor_cache import TensorCache, stamp
 from .files import UserError, atomic_file, exclusive_lock, plain_path, read_json, sha256, write_json
@@ -103,9 +104,9 @@ def _shared(run, sample, kind, private, *, publish, warn=None):
 
 
 def _items(run, kind):
-    if kind == "text":
-        return [*run.inputs["samples"], *run.inputs["conditions"].values()]
-    return run.inputs["samples"]
+    from .data.sliders import cache_items
+
+    return cache_items(run.inputs, kind)
 
 
 def _encode_groups(run, encoder, kind, pending, size, total, hits, reused):
@@ -226,19 +227,20 @@ class Reader(TensorCache):
     def __init__(self, run):
         files, text_lengths = {}, {}
         for sample in _items(run, "text"):
-            for kind in ("latents", "text", "mask"):
-                key = sample.get(kind)
-                if not key or key in files:
+            for member, kind in training_tensors(sample):
+                key = member[kind]
+                if key in files:
                     continue
                 path = _path(run, kind, key)
                 source = stamp(path) if path.is_file() else None
-                if (source is None or not _valid(run, sample, kind, path, text_lengths=text_lengths)
+                if (source is None or not _valid(run, member, kind, path, text_lengths=text_lengths)
                         or source != stamp(path)):
                     stage = "text" if kind == "text" else "latents"
-                    raise UserError(f"{sample['image']} 的缓存无效，请重新执行 cache-{stage}")
+                    raise UserError(f"{member['image']} 的缓存无效，请重新执行 cache-{stage}")
                 files[key] = (path, source)
         super().__init__(files, run.cfg["runtime"]["ram_cache_mib"] * 2**20)
         training = [*run.inputs["samples"]]
+        training.extend(s for k, s in run.inputs["conditions"].items() if k.startswith("slider_"))
         if "empty" in run.inputs["conditions"]:
             training.append(run.inputs["conditions"]["empty"])
         self.max_training_tokens = max(text_lengths[s["text"]] for s in training)

@@ -1,6 +1,7 @@
 @echo off
 setlocal
 set "PY=%~dp0LP-Trainer\.venv\Scripts\python.exe"
+if exist "%~dp0local\runtime\lp-runtime.json" set "PY=%~dp0local\runtime\python.exe"
 if not exist "%PY%" (
   echo LP-Trainer Python environment missing. See README.md. 1>&2
   exit /b 2

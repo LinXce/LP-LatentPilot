@@ -23,7 +23,7 @@ for (const [px, kinds] of [
     'adapter layer_group layers kernels model subset runtime checkpoint schedule noise loss caption validation prompts dtypes warmup',
   ],
   [210, 'preview plan_preview batch cache'],
-  [244, 'new_lora optimizer output precision sample muon_kernel'],
+  [244, 'new_lora optimizer output precision sample muon_kernel slider train_stage'],
   [282, 'statistics'],
   [420, 'train'],
 ] as const)

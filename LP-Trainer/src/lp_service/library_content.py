@@ -18,14 +18,16 @@ from .presets import bundle_settings, preset_info
 from .resources import authorized, path_role
 
 DATA_PATH = "data.directory"
+MASK_PATH = "data.mask_directory"
+DATA_PATHS = (DATA_PATH, MASK_PATH)
 ADAPTER_ROLES = ("restore", "output", "models")
 
 
 def resolve_path(roots, key, ref):
-    require(key in (*MODEL_PATHS, DATA_PATH), "不支持此路径用途")
+    require(key in (*MODEL_PATHS, *DATA_PATHS), "不支持此路径用途")
     try:
         path = roots.resolve(ref, path_role(key))
-        if key in (DATA_PATH, "model.root", "model.tokenizer", "model.search_dirs"):
+        if key in (*DATA_PATHS, "model.root", "model.tokenizer", "model.search_dirs"):
             require(path.is_dir(), "此项需要目录")
         else:
             require(path.is_dir() or (path.is_file() and path.suffix.lower() == ".safetensors"),
@@ -42,7 +44,7 @@ def reference(roots, key, path):
         file = roots.resolve(ref, ADAPTER_ROLES)
         require(file.is_file() and file.suffix.lower() == ".safetensors", "请选择 .safetensors 权重文件")
         return ref
-    require(key in (*MODEL_PATHS, DATA_PATH) and isinstance(path, str), "请指定模型或数据集的路径")
+    require(key in (*MODEL_PATHS, *DATA_PATHS) and isinstance(path, str), "请指定模型或数据集的路径")
     ref = roots.reference(path.strip(), path_role(key))
     resolve_path(roots, key, ref)
     return ref
@@ -81,6 +83,12 @@ def _subset(roots, payload):
         subset[key[5:]] = config.parse_value(key, field, payload.get(key, field.default))
     config.validate_caption(subset)
     subset["directory"] = str(folder)
+    if MASK_PATH in payload:
+        masks = resolve_path(roots, MASK_PATH, payload[MASK_PATH])
+        require(not (folder.is_relative_to(masks) or masks.is_relative_to(folder)),
+                "独立蒙版目录和图片目录不能重叠", field=MASK_PATH)
+        subset["mask_directory"] = str(masks)
+    config.validate_regions(subset)
     return subset
 
 
@@ -136,6 +144,8 @@ def validate(roots, kind, payload, *, bindings=None):
     subset = _subset(roots, payload)
     if bindings is not None:
         bindings[DATA_PATH] = Path(subset["directory"])
+        if subset["mask_directory"]:
+            bindings[MASK_PATH] = Path(subset["mask_directory"])
     return {k: subset[k] for k in ("caption_format", "recursive", "repeats", "validation_only")}
 
 

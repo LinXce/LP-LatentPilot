@@ -49,6 +49,9 @@ await withPage(async (page, server) => {
   assert.equal((await api('/runs/' + accepted.id + '/snapshot')).config.training.batch_size, 2)
   assert.equal(await batch.inputValue(), '4')
   assert.equal(await page.evaluate(() => sessionStorage.getItem('lp.canvas.pending')), null)
+  // The retry control hides while followSubmission is still fetching the queue.
+  // Pending storage can clear before those requests release the busy flag.
+  await run.and(page.locator(':enabled')).waitFor({ timeout: 5000 })
   assert.ok(await run.isEnabled())
   console.log('PASS manual retry after lost response reuses one queued job and preserves the newer draft')
 

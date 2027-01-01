@@ -4,7 +4,8 @@ import { effective } from './modules'
 import { fieldOwner } from './preparation'
 import { grouped, groupScope, providers } from './valueLinks'
 import { hasInterval, intervalState, type IntervalState } from './intervals'
-import { fallback, inheritedKeys } from './groupValues'
+import { fallback, inherits } from './groupValues'
+import { isRateTable, rateText } from './blockRates'
 import { parameterRows, primaryKeys, changedParameter } from './parameterRows'
 import { rowLimit } from './dimensions'
 import { display } from './labels'
@@ -28,6 +29,12 @@ export function item(
       hint = resolved(value)
       summary = hint.split(/[/\\]/).filter(Boolean).at(-1)
     } else if (specs.value[owner.kind].module?.host === 'model') summary = '自动查找'
+  } else if (isRateTable(key) && Array.isArray(value)) {
+    summary = value.length ? value.length + ' 个区间' : '全部 × 1'
+    hint = rateText(value) || field.detail
+  } else if (key === 'data.edits' && Array.isArray(value)) {
+    summary = value.length ? value.length + ' 项' : '未调整'
+    hint = field.detail
   } else if (Array.isArray(value)) {
     if (key.endsWith('.blocks')) summary = ranges(value as number[]) || '全部层'
     else if (key === 'runtime.lora_int8_projections' && !value.length) summary = '全部训练投影'
@@ -63,7 +70,7 @@ function commonRows(n: Block) {
         !enabled(key, owner === n ? values : effective(w, owner, catalog), owner.kind, fields)
       )
         return []
-      const inherited = owner.kind === 'layer_group' && inheritedKeys.includes(key)
+      const inherited = inherits(owner, key)
       const value = owner.params[key] ?? (inherited ? '' : field.default)
       const placeholder = inherited ? fallback(w, owner, key, snapshot.value) : undefined
       return [item(owner, key, field, value, placeholder, interval?.primary === key ? interval : undefined)]

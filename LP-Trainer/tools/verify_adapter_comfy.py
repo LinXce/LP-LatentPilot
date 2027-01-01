@@ -36,7 +36,8 @@ def manifest(file, target, transformer, count):
         dest = "diffusion_model." + path + ".weight"
         base[dest] = (rows, cols)
         records.append(dict(prefix=layer.prefix, shape=layer.shape, keys=layer.keys, target=dest, part=part,
-                            rank=layer.rank, alpha=layer.alpha, adapter=layer.adapter))
+                            rank=layer.rank, alpha=layer.alpha, adapter=layer.adapter,
+                            dora=inspection.info.metadata.get("lp_dora", "direction")))
     return dict(file=str(file), model=model.id, cls=cls, depth=model.projection_schema()["depth"],
                 base=base, layers=records, count=count, adapter=report["adapter"], sha256=report["sha256"])
 

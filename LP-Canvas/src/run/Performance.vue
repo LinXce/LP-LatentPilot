@@ -3,6 +3,8 @@ import { computed } from 'vue'
 import { bytes } from '../format'
 import { cacheDiagnosis, diagnosis } from './diagnosis'
 import OperatorUsage from './OperatorUsage.vue'
+import PhaseMemory from '../ui/PhaseMemory.vue'
+import { updateAlerts } from './memory'
 import { updateRate } from './protocol'
 const props = defineProps<{ stats: Record<string, number> }>()
 const phases = [
@@ -23,6 +25,7 @@ const rows = computed(() =>
 )
 const cache = computed(() => cacheDiagnosis(props.stats))
 const diagnostic = computed(() => diagnosis(props.stats))
+const alerts = computed(() => updateAlerts(props.stats))
 const rate = computed(() => updateRate(props.stats))
 const seconds = (n: number) => (n > 0 && n < 0.01 ? '<0.01' : n.toFixed(2)) + ' 秒'
 </script>
@@ -33,7 +36,13 @@ const seconds = (n: number) => (n > 0 && n < 0.01 ? '<0.01' : n.toFixed(2)) + ' 
       <template v-if="rate">· 更新均速 {{ rate }}</template>
       <template v-if="stats.offloaded">· 卸载 {{ stats.offloaded }} 层</template>
       <template v-if="diagnostic">· {{ diagnostic.main }}占更新的 {{ diagnostic.percent }}%</template>
+      <template v-if="alerts.length">· {{ alerts.length }} 项更新提醒</template>
     </summary>
+    <p class="alert" v-for="alert in alerts" :key="alert">{{ alert }}</p>
+    <p v-if="stats.update_checks">
+      参数抽查 {{ stats.update_checks }} 次，{{ stats.update_changes }}
+      次观察到变化。仅检查当前参与训练的少量参数。
+    </p>
     <div class="phase" v-for="r in rows" :key="r.label">
       <span>{{ r.label }}</span>
       <div><i :style="{ width: r.fraction + '%' }"></i></div>
@@ -56,6 +65,7 @@ const seconds = (n: number) => (n > 0 && n < 0.01 ? '<0.01' : n.toFixed(2)) + ' 
       <p v-if="stats.profile_cuda">按主计算流计时，包含等待。异步传输与计算重叠的部分只计一次。</p>
     </section>
     <OperatorUsage :stats="stats" />
+    <PhaseMemory :stats="stats" />
     <section v-if="cache" class="diagnostic cache-detail" aria-label="编码缓存读取">
       <strong>内存命中 {{ cache.percent }}% · {{ cache.hits }} / {{ cache.count }} 次</strong>
       <p>
@@ -73,7 +83,8 @@ const seconds = (n: number) => (n > 0 && n < 0.01 ? '<0.01' : n.toFixed(2)) + ' 
       结束时{{ ['关闭', '缩减', '保持初始设置'][stats.activation_final_level] }}
     </p>
     <p v-if="stats.peak_reserved_mib">
-      显存分配器预留峰值 {{ (stats.peak_reserved_mib / 1024).toFixed(2) }} GiB，已包含分配给张量的显存。
+      训练进程显存保留峰值
+      {{ (stats.peak_reserved_mib / 1024).toFixed(2) }} GiB，不含单独运行的图像和文本编码进程。
     </p>
     <p v-if="stats.peak_process_mib">
       训练进程内存峰值
@@ -103,6 +114,11 @@ summary {
 }
 .diagnostic strong {
   color: var(--fg);
+}
+.alert {
+  color: var(--warn);
+  background: var(--warn-bg);
+  padding: 6px 10px;
 }
 .phase {
   display: grid;

@@ -14,6 +14,7 @@ from lp_trainer.data.samples import IMAGES
 from lp_trainer.files import plain_path
 
 from .dataset_media import caption_text, render
+from .dataset_pairs import PairIndex
 from .dataset_quality import FILTERS, Quality
 from .errors import Problem, require
 from .library_content import DATA_PATH, resolve_path
@@ -134,6 +135,14 @@ def scan(roots, payload):
 
 def register(app, roots):
     indexes = OrderedDict()
+    matches = {}
+
+    def prune():
+        while len(indexes) > 4:
+            indexes.popitem(last=False)
+        for pair in list(matches):
+            if not all(key in indexes for key in pair):
+                del matches[pair]
     lock = threading.Lock()
     scanning = threading.Lock()
     decoding = threading.BoundedSemaphore(2)
@@ -145,6 +154,30 @@ def register(app, roots):
             indexes.move_to_end(key)
             return indexes[key]
 
+    @app.post("/api/v1/library/paired")
+    def paired(body: dict):
+        with scanning:
+            sides = [scan(roots, {DATA_PATH: body.get(side), "data.recursive": True,
+                                   "data.caption_format": "fixed"}) for side in ("negative", "positive")]
+            match = PairIndex(*sides)
+        keys = [secrets.token_urlsafe(18) for _ in sides]
+        with lock:
+            indexes.update(zip(keys, sides, strict=True))
+            prune()
+            matches[tuple(keys)] = match
+        return match.page(*sides, keys)
+
+    @app.get("/api/v1/library/paired/{negative}/{positive}")
+    def pairs(negative: str, positive: str, offset: int = Query(default=0, ge=0),
+              q: str = Query(default="", max_length=150), issues: bool = False):
+        with lock:
+            match = matches.get((negative, positive))
+            require(match, "配对预览已过期，请刷新图片列表", code="expired", status=410)
+            indexes.move_to_end(negative)
+            indexes.move_to_end(positive)
+            sides = indexes[negative], indexes[positive]
+        return match.page(*sides, [negative, positive], offset, q, issues)
+
     @app.post("/api/v1/library/gallery")
     def open_gallery(body: dict):
         with scanning:
@@ -152,8 +185,7 @@ def register(app, roots):
         key = secrets.token_urlsafe(18)
         with lock:
             indexes[key] = index
-            while len(indexes) > 4:
-                indexes.popitem(last=False)
+            prune()
         return index.page(key)
 
     @app.get("/api/v1/library/gallery/{key}")
@@ -176,6 +208,13 @@ def register(app, roots):
     @app.get("/api/v1/library/gallery/{key}/{item}/caption")
     def caption(key: str, item: int):
         return caption_text(lookup(key).file(roots, item, caption=True))
+
+    @app.post("/api/v1/library/gallery/{key}/{item}/preview")
+    def preview(key: str, item: int, body: dict):
+        from .dataset_adjustments import preview
+
+        with decoding:
+            return preview(lookup(key).file(roots, item), body)
 
     @app.get("/api/v1/library/gallery/{key}/{item}/{size}")
     def image(key: str, item: int, size: str):

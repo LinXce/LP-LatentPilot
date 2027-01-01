@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { example, link, newBlock, modelKey, node } from '../src/flow/graph.ts'
 import { appendSubsets, emptySlot } from '../src/library/subsets.ts'
-import { applyPreset, captureSubsets } from '../src/library/bindings.ts'
+import { applyPreset, captureSubsets, applyPair, pairGroup } from '../src/library/bindings.ts'
 import {
   changeOrder,
   collectionOf,
@@ -17,6 +17,23 @@ const entries: import('../src/library/collections.ts').Entry[] = [
   { name: 'Train', params: { 'data.directory': '@dir/a', 'data.repeats': 4 } },
   { name: 'Holdout', params: { 'data.directory': '@dir/b', 'data.validation_only': true } },
 ]
+test('paired resources fill empty prompts only and keep their direction', () => {
+  const group = validateCollection(
+    'dataset',
+    pairGroup({
+      'data.slider_negative_dir': '@data/a',
+      'data.slider_positive_dir': '@data/b',
+      'data.slider_target': 'sky',
+    }),
+  )
+  const w = example()
+  const added = applyPair(w, group, '')
+  const n = added.nodes.find((x) => x.id === added.selected)!
+  assert.equal(n.params['data.slider_target'], 'sky')
+  assert.equal(n.params['data.slider_negative_dir'], '@data/a')
+  const changed = applyPair({ ...w, ...added }, { ...group, caption: 'different' }, n.id)
+  assert.equal(changed.nodes.find((x) => x.id === n.id)?.params['data.slider_target'], 'sky')
+})
 test('group previews prefer the pipeline or transformer and show a component or search path when needed', () => {
   assert.equal(representative({ 'model.search_dirs': [], 'model.vae': '@local/v' }), '@local/v')
   assert.equal(representative({ 'model.search_dirs': ['@aux/a', '@aux/b'] }), '@aux/a')

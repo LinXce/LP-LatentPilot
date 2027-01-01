@@ -4,6 +4,18 @@ import { branchCatalog, offline } from './graph.ts'
 import type { Block, Workflow, Snapshot } from './types.ts'
 
 export const inheritedKeys = ['lora.rank', 'lora.alpha', 'training.learning_rate']
+const stageDefaults = [
+  'training.learning_rate',
+  'training.schedule',
+  'training.warmup_steps',
+  'training.warmup_ratio',
+]
+export function inherits(n: Block, key: string) {
+  return (
+    (n.kind === 'layer_group' && inheritedKeys.includes(key)) ||
+    (n.kind === 'train_stage' && stageDefaults.includes(key))
+  )
+}
 
 function inheritedDefault(w: Workflow, node: Block, key: string, snapshot: Snapshot) {
   return branchCatalog(w, node, snapshot).fields[key]?.default
@@ -11,7 +23,7 @@ function inheritedDefault(w: Workflow, node: Block, key: string, snapshot: Snaps
 
 // One shared strategy can feed several adapters and training targets.
 export function inherited(w: Workflow, n: Block, key: string, snapshot: Snapshot = offline) {
-  if (n.kind !== 'layer_group' || !inheritedKeys.includes(key)) return []
+  if (!inherits(n, key) || !inheritedKeys.includes(key)) return []
   const { outgoing, incoming, byId, targets } = branchIndex(w)
   const rates = key === 'training.learning_rate'
   const parents = rates
@@ -33,6 +45,7 @@ export function inherited(w: Workflow, n: Block, key: string, snapshot: Snapshot
   return [...new Set(parents.map(Number).filter(Number.isFinite))]
 }
 export function fallback(w: Workflow, n: Block, key: string, snapshot: Snapshot = offline) {
+  if (n.kind === 'train_stage' && key !== 'training.learning_rate') return '随优化器'
   const vals = inherited(w, n, key, snapshot)
   return vals.length === 1 ? '继承 ' + vals[0] : vals.length ? '随训练分支' : '连接后继承'
 }

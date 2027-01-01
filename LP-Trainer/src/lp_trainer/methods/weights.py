@@ -25,26 +25,35 @@ def export_tensor(value, precision, key):
 
 
 def export_weights(directory, name, targets, step, run_id, *, component, method, final=False,
-                   ema=None, adapter_revision=1, precision="bf16"):
+                   ema=None, adapter_revision=1, precision="bf16", slider=None, comfy=None):
     state = {}
     for key, layer in targets.items():
         prefix = component.export_prefix(key)
         for side, suffix_name in layer.export_names.items():
             value = getattr(layer, side) if ema is None else ema[f"{key}.{side}"]
+            if side == "magnitude" and comfy is not None:
+                value = comfy[f"{key}.{side}"]
             state[f"{prefix}.{suffix_name}"] = export_tensor(value, precision, f"{key}.{side}")
         state[f"{prefix}.alpha"] = torch.tensor(layer.alpha, dtype=torch.float32)
     return write_export(directory, name, state, step, run_id, component=component, method=method,
                         final=final, is_ema=ema is not None, adapter_revision=adapter_revision,
-                        layers=len(targets), precision=precision)
+                        layers=len(targets), precision=precision, slider=slider, comfy=comfy is not None)
 
 
 def write_export(directory, name, state, step, run_id, *, component, method, final,
-                 is_ema, adapter_revision, layers, precision="bf16"):
+                 is_ema, adapter_revision, layers, precision="bf16", slider=None, comfy=False):
     """Use the same serialization and round-trip checks for training and recovery."""
     suffix = ("-ema" if is_ema else "") + ("" if final else f"-step_{step:08d}")
     path = directory / "exports" / f"{name}{suffix}.safetensors"
+    # Keep native LoRA keys and alpha. Never embed dataset locations or prompts.
+    extra = {}
+    if method == "lora" and slider and slider.get("slider_mode") in ("paired", "text"):
+        extra = {"lp_slider_mode": slider["slider_mode"], "lp_slider_strength": str(slider["slider_strength"])}
+    if method == "lora" and any(key.endswith(".dora_scale") for key in state):
+        extra["lp_dora"] = "comfy_base" if comfy else "direction"
     with atomic_file(path, replace=False) as temp:
         save_file(state, temp, metadata={
+            **extra,
             "base_model": component.id, "architecture": component.architecture,
             "adapter": method, "adapter_revision": str(adapter_revision),
             "variant": component.variant, "format": "pt", "output_precision": precision,
@@ -58,7 +67,7 @@ def write_export(directory, name, state, step, run_id, *, component, method, fin
                 if not torch.equal(v, saved.get_tensor(k)):
                     raise UserError(f"导出文件回读不一致 {k}")
     write_json(path.with_suffix(".json"),
-               {"run_id": run_id, "step": step, "final": final, "sha256": sha256(path),
+               {**extra, "run_id": run_id, "step": step, "final": final, "sha256": sha256(path),
                 "path": path.name, "layers": layers, "ema": is_ema, "precision": precision,
                 "base_model": component.id, "architecture": component.architecture,
                 "variant": component.variant, "adapter": method, "adapter_revision": adapter_revision},
@@ -85,4 +94,16 @@ def initialize_weights(path: Path, targets, *, component=None):
             incoming[f"{key}.{side}"] = state.pop(name)
     if state:
         raise UserError(f"微调权重包含未映射的键 {next(iter(state))}")
+    if any(key.endswith(".magnitude") for key in incoming):
+        for key, param in parameters(targets).items():
+            if incoming[key].shape != param.shape or not incoming[key].is_floating_point():
+                raise UserError(f"DoRA 参数形状或精度错误 {key}")
+        with safe_open(path, framework="pt") as reader:
+            form = (reader.metadata() or {}).get("lp_dora", "direction")
+        if form == "comfy_base":
+            from .dora import import_magnitudes
+
+            import_magnitudes(targets, incoming)
+        elif form != "direction":
+            raise UserError("DoRA 幅度约定不受支持")
     restore_parameters(incoming, parameters(targets))

@@ -2,7 +2,7 @@
 import { onScopeDispose, ref } from 'vue'
 import { FileInput, UploadCloud } from '@lucide/vue'
 import { online, snapshot } from '../client'
-import { readWorkflowFile } from '../flow/documents'
+import { importLocal } from '../flow/workflowTransfer'
 import { doc, readonly, openPage } from '../flow/editor'
 import { importDialog } from '../flow/preflight'
 import { message, opened, pageBusy } from '../library/state'
@@ -28,7 +28,7 @@ async function load(files?: FileList | null) {
   busy.value = true
   error.value = ''
   try {
-    const next = await readWorkflowFile(files[0])
+    const next = await importLocal(files[0])
     if (!active || readonly.value || pageBusy.value) return
     if (before !== doc.value) throw Error('当前画布已更改，请重新选择工作流文件')
     openPage(next)
@@ -64,7 +64,7 @@ function native() {
     </button>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p>
-      导入后会在新页签中打开。按
+      在新页签中打开。跨设备文件会匹配资源库中的同名模型和数据集，缺少的路径可在「训练准备」补齐。按
       <KeyHint keys="Ctrl + S" />
       保存到本地工作流，原文件保持不变。
     </p>

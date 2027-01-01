@@ -1,10 +1,26 @@
 import type { Block, Field, Params, Snapshot, Value } from './types.ts'
+import type { ResolutionUse } from './trainingReport.ts'
 
 export const resolutionKey = 'data.resolution'
 export const mpKey = 'data.megapixels'
 export const sizeKeys = [resolutionKey, mpKey] as const
 export type SizeKey = (typeof sizeKeys)[number]
 const perMP = 1_000_000
+
+// A configured pixel budget is only a ceiling. Exclude buckets dropped in full.
+export function trainingDimensions(rows?: ResolutionUse[], textSlider = false) {
+  let largest: ResolutionUse | undefined
+  let count = 0
+  for (const row of rows ?? []) {
+    if (!(row.kept > 0 && row.width > 0 && row.height > 0)) continue
+    count++
+    if (!largest || row.width * row.height > largest.width * largest.height) largest = row
+  }
+  if (!largest) return ''
+  const size = largest.width + ' × ' + largest.height
+  if (count === 1) return (textSlider ? '噪声尺寸 ' : '训练尺寸 ') + size
+  return '训练分桶 ' + count + ' 种，最大 ' + size
+}
 
 // The active field is the mode. A missing pair keeps the original resolution default.
 export function isSize(k: string): k is SizeKey {

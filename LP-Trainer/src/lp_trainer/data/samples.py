@@ -8,11 +8,12 @@ from PIL import Image, ImageOps
 
 from ..components import registry
 from ..files import UserError, fingerprint, sha256
-from . import pixels
+from . import adjustments, masks, pixels
 from .layout import load_tags, tags_prompt, to_layout
 from .pixels import processed_image as processed_image
 from .pixels import read_pixels as read_pixels
 from .size import pixel_bucket, pixel_limit
+from .sliders import direction_prompts, images, scan_pairs, text_sample, verify_pairs
 
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
@@ -22,12 +23,14 @@ def bucket(width: int, height: int, resolution: int, buckets: bool, *, stride: i
     return pixel_bucket(width, height, pixels=resolution ** 2, buckets=buckets, stride=stride)
 
 
-def crop_box(width, height, w, h):
+def crop_box(width, height, w, h, position=None):
     if width * h >= height * w:
         cw, ch = round(height * w / h), height
     else:
         cw, ch = width, round(width * h / w)
-    x, y = (width - cw) // 2, (height - ch) // 2
+    position = position or {}
+    x = int((width - cw) * position.get("x", .5))
+    y = int((height - ch) * position.get("y", .5))
     return [x, y, x + cw, y + ch]
 
 
@@ -35,7 +38,10 @@ def _subsets(data):
     return [{**data, **s} for s in data["subsets"]] or [data]
 
 
-def _pairs(subset):
+def _pairs(subset, positions=None):
+    if positions is None:
+        positions, _ = adjustments.changes(subset.get("edits", []))
+    pending = set(positions)
     directory = Path(subset["directory"])
     images, captions = {}, {}
     fixed = subset["caption_format"] == "fixed"
@@ -52,11 +58,18 @@ def _pairs(subset):
                 continue
             if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(directory):
                 raise UserError(f"数据集只接受本目录中的文件 {path}")
+            if suffix in IMAGES and positions:
+                name = path.relative_to(directory).as_posix().casefold()
+                pending.discard(name)
+                if positions.get(name, {}).get("exclude"):
+                    continue
             group = captions if suffix == extension else images
             stem = path.relative_to(directory).with_suffix("").as_posix().casefold()
             if stem in group:
                 raise UserError(f"同名数据文件冲突 {group[stem]} 和 {path}")
             group[stem] = path
+    if pending:
+        raise UserError(f"data.edits 找不到被调整的图片，请重新核对 {sorted(pending)[0]}")
     if not images:
         raise UserError(f"数据集内没有可用图片 {directory}")
     for key, path in sorted(images.items()):
@@ -105,7 +118,7 @@ def validate_layout(text, file):
         raise UserError(f"布局 JSON 缺少有效的 summary 或 items {file}")
 
 
-def _prompt(subset, file, tags, content):
+def _prompt(subset, file, tags, content, rules=None):
     mode = subset["caption_format"]
     try:
         text = content.decode("utf-8-sig") if file else subset["fixed_caption"]
@@ -121,6 +134,7 @@ def _prompt(subset, file, tags, content):
         if tags is None:
             raise UserError(f"请为标签转布局提供 data.tag_csv 或使用现成布局 JSON {file}")
         return to_layout(text, tags)
+    text = adjustments.labels(text, rules)
     if mode == "tags":
         text = tags_prompt(text, tags)
     return (subset["prefix"] + text + subset["suffix"]).strip()
@@ -133,12 +147,23 @@ def tag_digest(data):
 def scan(data, *, stride=None, check=None):
     if stride is None:
         stride = registry.REGISTRY.default.stride
+    if data.get("slider_mode") == "text":
+        return text_sample(data, stride)
+    if data.get("slider_mode") == "paired":
+        return scan_pairs(data, stride, check)
+    return scan_images(data, stride=stride, check=check)
+
+
+def scan_images(data, *, stride, check=None):
     tags = load_tags(Path(data["tag_csv"])) if data["tag_csv"] else None
     budget = pixel_limit(data)
     samples, seen = [], set()
-    for subset in _subsets(data):
+    subsets = _subsets(data)
+    for subset in subsets:
         root = Path(subset["directory"])
-        for image, caption in _pairs(subset):
+        positions, rules = adjustments.changes(subset.get("edits", []))
+        regions = masks.index(subset, check)
+        for image, caption in _pairs(subset, positions):
             if check and len(seen) % 16 == 0:
                 check()
             if image in seen:
@@ -149,7 +174,8 @@ def scan(data, *, stride=None, check=None):
                 if caption.stat().st_size > 2**20:
                     raise UserError(f"文本标签文件超过 1 MiB {caption}")
                 content = caption.read_bytes()
-            prompt = _prompt(subset, caption, tags, content)
+            prompt = _prompt(subset, caption, tags, content, rules)
+            name = image.relative_to(root).as_posix()
             try:
                 stream, image_hash = pixels.image_bytes(image)
                 with stream, Image.open(stream) as src:
@@ -158,7 +184,7 @@ def scan(data, *, stride=None, check=None):
                     im = ImageOps.exif_transpose(src)
                     size = im.size
                     w, h = pixel_bucket(*size, pixels=budget, buckets=data["buckets"], stride=stride)
-                    crop = crop_box(*size, w, h)
+                    crop = crop_box(*size, w, h, positions.get(name.casefold()))
                     if subset["alpha_mask"]:
                         if ("A" not in im.getbands() and "transparency" not in im.info
                                 or not im.convert("RGBA").getchannel("A").crop(crop).getbbox()):
@@ -171,13 +197,16 @@ def scan(data, *, stride=None, check=None):
                       "size": list(size), "bucket": [w, h], "crop": crop, "prompt": prompt,
                       "weight": subset["weight"], "repeats": subset["repeats"],
                       "alpha_mask": subset["alpha_mask"], "flip": False}
+            masks.attach(sample, subset, regions)
+            if subset.get("regularization", "off") != "off":
+                sample["regularization"] = subset["regularization"]
             if subset.get("validation_only"):
                 sample["validation"] = True
             samples.append(sample)
             if subset["flip"] and not sample.get("validation"):
                 samples.append({**sample, "flip": True})
     from .holdout import partition
-    return partition(samples, data)
+    return adjustments.allocate(partition(samples, data), subsets)
 
 
 def manifest_digest(manifest):
@@ -192,6 +221,7 @@ def measure_captions(component, config, parts, samples, *, report=False, check=N
     prompts.update(component.preview_prompts(config["sample"]))
     conditions = {label: {"image": f"sample/{label}", "caption": f"sample/{label}", "prompt": text}
                   for label, text in prompts.items()}
+    directions = direction_prompts(config["data"], samples[0]) if samples else {}
     bind = (component.requires_token_lengths or uses_tokens(config.get("training", {}))
             or config["runtime"].get("text_encoder_batch_size", 1) > 1)
     stats = None
@@ -200,7 +230,14 @@ def measure_captions(component, config, parts, samples, *, report=False, check=N
     limited = bool(config["data"].get("max_tokens", 0))
     if report or limited or component.requires_token_lengths or (bind and any("text_tokens" not in s for s in samples)):
         options = {"conditions": conditions} if component.requires_token_lengths or limited else {}
-        stats = component.measure_tokens(config, parts, samples, bind=bind, check=check, **options)
+        measured = [*samples, *directions.values()] if directions else samples
+        stats = component.measure_tokens(config, parts, measured, bind=bind, check=check, **options)
+        if directions and bind:
+            # Each paired bucket can be evaluated with the same protection prompt.
+            longest = max(s["budget_text"] for s in directions.values())
+            for row in samples:
+                row["budget_text"] = max(row["budget_text"], longest)
+    conditions.update(directions)
     return stats, conditions
 
 
@@ -222,11 +259,18 @@ def build_manifest(config, parts, samples=None, *, scanned_tags=None, conditions
         return fingerprint([*keys.text, prompt])
 
     for s in samples:
+        s["text"] = key(s["prompt"])
+        if "negative" in s:
+            s["negative"] = dict(s["negative"])
+    for s in images(samples):
         geometry = [s["image_hash"], s["crop"], s["bucket"], s["flip"]]
         s["latents"] = fingerprint([*keys.latents, *geometry, s["alpha_mask"]])
-        s["text"] = key(s["prompt"])
-        if s["alpha_mask"]:
-            s["mask"] = fingerprint([*keys.mask, *geometry])
+        if meta := s.get("external_mask"):
+            s["mask"] = fingerprint([*keys.mask, "external-v1", meta["digest"], meta["invert"],
+                                     s.get("mask_floor", 0.), *geometry[1:]])
+        elif s["alpha_mask"]:
+            options = [s["mask_floor"]] if s.get("mask_floor") else []
+            s["mask"] = fingerprint([*keys.mask, *geometry, *options])
     conditions = {label: {**row, "text": key(row["prompt"])} for label, row in conditions.items()}
     from .encoding_plan import bind_batches
     bind_batches(config, samples, conditions)
@@ -236,13 +280,21 @@ def build_manifest(config, parts, samples=None, *, scanned_tags=None, conditions
 
 
 def check_data(data, manifest):
-    current = [(image, caption) for subset in _subsets(data) for image, caption in _pairs(subset)]
+    if data.get("slider_mode") == "text":
+        return
+    if data.get("slider_mode") == "paired":
+        return verify_pairs(data, manifest["samples"])
+    subsets = _subsets(data)
+    regions = {s["directory"]: masks.index(s) for s in subsets if s.get("mask_directory")}
+    current = [(image, caption) for subset in subsets for image, caption in _pairs(subset)]
     expected = [s for s in manifest["samples"] if not s["flip"]]
     if len(current) != len(expected):
         raise UserError("准备后图片或文本标签列表发生变化")
     if data["tag_csv"] and sha256(Path(data["tag_csv"])) != manifest["tag_csv"]:
         raise UserError("标签分类表已变化")
     for pair, s in zip(current, expected, strict=True):
+        if s["directory"] in regions or "external_mask" in s:
+            masks.verify(s, regions.get(s["directory"], {}))
         for kind, file in zip(("image", "caption"), pair, strict=True):
             if file is None and not s[kind]:
                 continue

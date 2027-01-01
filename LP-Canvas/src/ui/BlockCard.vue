@@ -282,13 +282,16 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
         </div>
         <div v-else-if="n.kind === 'preview'" class="properties">
           <button
-            v-if="preview?.examples"
+            v-if="preview?.examples?.length"
             class="sample-strip"
             title="查看上次预览"
             @click="reopenPreview(n.id)"
           >
             <img
-              v-for="(item, i) in preview.examples.slice(0, 3)"
+              v-for="(item, i) in preview.examples.slice(
+                0,
+                preview.dataset?.slider_mode === 'paired' ? 2 : 3,
+              )"
               :key="i"
               :alt="item.name"
               :src="'data:image/jpeg;base64,' + item.jpeg"

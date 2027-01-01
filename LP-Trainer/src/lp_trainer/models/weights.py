@@ -1,10 +1,13 @@
-"""Map file-backed tensors into uninitialized modules without a second full copy."""
+"""Stream or map tensors into uninitialized modules without a second full copy."""
+
+import sys
 
 import torch
 from safetensors import safe_open
 from torch import nn
 
 from ..files import UserError
+from .frozen_reuse import reuse
 from .inputs import canonical_key
 from .quant import FrozenProjection, compress
 
@@ -49,14 +52,32 @@ def stream_text_projections(layer):
     return names
 
 
-def tensors(part, kind):
+def _reader(filename, stream):
+    # Repeatedly mapping a combined Krea RAW on Windows can exhaust commit
+    # before get_tensor() returns. Read one tensor at a time if the destination
+    # is immediately converted. Keep mmap for native host-resident weights.
+    if stream and sys.platform == "win32":
+        try:
+            return safe_open(filename, framework="pt", device="cpu", backend="pread")
+        except TypeError as exc:
+            if "backend" not in str(exc):
+                raise
+            # Older safetensors builds do not expose the backend parameter.
+    return safe_open(filename, framework="pt", device="cpu")
+
+
+def tensors(part, kind, *, select=None, stream=False):
     auxiliary = set(part.get("auxiliary", ()))
     for filename in part["shards"]:
-        with safe_open(filename, framework="pt", device="cpu") as f:
+        with _reader(filename, stream) as f:
             for key in f.keys():
                 name = canonical_key(kind, key)
                 if name is None or key in auxiliary:
                     continue
+                if select is not None:
+                    name = select(name)
+                    if name is None:
+                        continue
                 value = f.get_tensor(key)
                 if (kind == "vae" and ".mid.attn_1." in key and value.ndim == 4
                         and value.shape[-2:] == (1, 1)):
@@ -83,8 +104,24 @@ def assign(model, part, kind, *, device="cpu", dtype=None, on_cpu=(), storage="n
     """Accept an architecture-specific, bounded tensor iterator without an extra state copy."""
     streamed = _stream_linears(model, stream_if)
     expected = {key: v.shape for key, v in model.state_dict().items()}
-    state, replacements = {}, {}
     model.requires_grad_(False)
+    with reuse(model, part, kind, device, dtype, on_cpu, storage, streamed, accelerate_compression) as cached:
+        state, replacements = cached or ({}, {})
+        if not state and not replacements:
+            _read(model, part, kind, device, dtype, on_cpu, storage, items, quantize_if, fp32_if,
+                  accelerate_compression, streamed, expected, state, replacements)
+    if missing := expected.keys() - state.keys() - replacements.keys():
+        raise UserError(f"{kind} 缺少张量 {', '.join(sorted(missing)[:5])}")
+    result = model.load_state_dict(state, strict=False, assign=True)
+    if set(result.missing_keys) != set(replacements) or result.unexpected_keys:
+        raise UserError(f"{kind} 权重不完整 {result}")
+    for key, projection in replacements.items():
+        model.set_submodule(key.removesuffix(".weight"), projection, strict=True)
+    return model.eval()
+
+
+def _read(model, part, kind, device, dtype, on_cpu, storage, items, quantize_if, fp32_if,
+          accelerate_compression, streamed, expected, state, replacements):
     iterator = items if items is not None else tensors(part, kind)
     cuda_compress = accelerate_compression and torch.device(device).type == "cuda"
     for key, value, rotation, extras in iterator:
@@ -136,11 +173,3 @@ def assign(model, part, kind, *, device="cpu", dtype=None, on_cpu=(), storage="n
                                                   dtype=target, **extras)
         else:
             state[key] = value.to(device=where, dtype=target)
-    if missing := expected.keys() - state.keys() - replacements.keys():
-        raise UserError(f"{kind} 缺少张量 {', '.join(sorted(missing)[:5])}")
-    result = model.load_state_dict(state, strict=False, assign=True)
-    if set(result.missing_keys) != set(replacements) or result.unexpected_keys:
-        raise UserError(f"{kind} 权重不完整 {result}")
-    for key, projection in replacements.items():
-        model.set_submodule(key.removesuffix(".weight"), projection, strict=True)
-    return model.eval()

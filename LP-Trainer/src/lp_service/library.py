@@ -9,8 +9,8 @@ import uuid
 
 from fastapi import Query, Request
 
+from . import dataset_history, workflow_shell, workflow_versions
 from . import library_content as content
-from . import workflow_shell
 from .errors import Problem, require
 from .library_order import normalized, prepare, projection, selection
 from .library_sets import pack, path_issues
@@ -73,14 +73,19 @@ class Library:
             return
         with store.connection() as db:
             db.executescript(_SCHEMA)
+            dataset_history.initialize(db)
+            workflow_versions.initialize(db)
         with store.connection(True) as db:
             prepare(db)
             self.workflows.prepare(db)
         self.workflows.start()
 
-    def listing(self, kind, q="", offset=0, *, sort="updated", direction="", focus="", node_kind=""):
+    def listing(self, kind, q="", offset=0, *, sort="updated", direction="", focus="", node_kind="", paired=False):
         require(kind in _TYPES, "不支持的资源类型")
         where, args, order = selection(kind, q, sort, direction)
+        if paired:
+            require(kind == "dataset", "配对筛选仅适用于数据集")
+            where += " AND json_extract(info,'$.paired')=1"
         if node_kind:
             require(kind == "preset", "节点筛选仅适用于预设")
             where += " AND json_extract(info,'$.node_kind')=?"
@@ -177,6 +182,8 @@ class Library:
                 if kind == "workflow":
                     self.workflows.save(db, key, revision, name, payload, info)
                 elif updating:
+                    if kind == "dataset":
+                        dataset_history.archive(db, key, revision)
                     if not restoring and "collection" not in body:
                         previous = db.execute("SELECT info FROM library WHERE id=? AND kind=? AND revision=?",
                                               (key, kind, revision)).fetchone()
@@ -200,7 +207,9 @@ class Library:
             row = db.execute("SELECT id,file_path,file_hash FROM library WHERE id=? AND revision=? "
                              "AND kind='workflow'", (key, revision)).fetchone()
             _changed(db.execute("DELETE FROM library WHERE id=? AND revision=?", (key, revision)))
+            dataset_history.remove(db, key)
             if row:
+                workflow_versions.remove(db, key)
                 self.workflows.remove(db, row)
         return {"removed": True}
 
@@ -238,16 +247,36 @@ def register(app, store, roots, *, canvas=None):
     def listing(kind: str, q: str = Query(default="", max_length=120),
                 offset: int = Query(default=0, ge=0, le=2**31 - 1),
                 sort: str = "updated", direction: str = "", focus: str = Query(default="", max_length=32),
-                node_kind: str = Query(default="", max_length=96)):
-        return library.listing(kind, q, offset, sort=sort, direction=direction, focus=focus, node_kind=node_kind)
+                node_kind: str = Query(default="", max_length=96), paired: bool = False):
+        return library.listing(kind, q, offset, sort=sort, direction=direction, focus=focus,
+                               node_kind=node_kind, paired=paired)
 
     @app.post("/api/v1/library/visit")
     def visit(body: dict):
         return library.visit(body)
 
+    @app.post("/api/v1/library/workflow-links")
+    def workflow_links(body: dict):
+        from .workflow_links import links
+
+        return links(store, roots, body)
+
     @app.get("/api/v1/library/{key}")
     def entry(key: str):
         return library.read(key)
+
+    @app.get("/api/v1/library/{key}/dataset-versions")
+    def versions(key: str, revision: int = Query(default=0, ge=0, le=2**53 - 1)):
+        return dataset_history.versions(store, key, revision)
+
+    @app.get("/api/v1/library/{key}/workflow-versions")
+    def list_versions(key: str, number: int = Query(default=0, ge=0, le=2**53 - 1),
+                      before: int = Query(default=0, ge=0, le=2**53 - 1)):
+        return workflow_versions.versions(store, key, number, before)
+
+    @app.post("/api/v1/library/workflow-versions")
+    def save_version(body: dict):
+        return workflow_versions.save(library, *_version(body), body)
 
     @app.post("/api/v1/library/reference")
     def reference(body: dict):

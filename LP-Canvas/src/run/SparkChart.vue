@@ -23,6 +23,7 @@ const props = withDefaults(
     overlay?: Progress[]
     small?: boolean
     metric?: Metric
+    metricLabel?: string
     run?: string
     otherRun?: string
   }>(),
@@ -157,7 +158,7 @@ function cursor(e: PointerEvent) {
       <svg
         :viewBox="'0 0 ' + width + ' ' + height"
         preserveAspectRatio="none"
-        :aria-label="metrics[metric]"
+        :aria-label="metricLabel ?? metrics[metric]"
         @wheel="wheel"
         @pointerdown="start"
         @lostpointercapture="gesture = undefined"

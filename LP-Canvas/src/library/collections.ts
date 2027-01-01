@@ -4,10 +4,17 @@ import { modelKey, offline } from '../flow/catalog.ts'
 import type { Params } from '../flow/types.ts'
 import type { PresetKind } from './bindings.ts'
 import { datasetResource, newDataset } from './subsets.ts'
+import { detachImages } from '../flow/datasetEdits.ts'
 import type { Item } from './state.ts'
 
 export type Entry = { name: string; params: Params }
-export type Collection = { entries: Entry[]; primary: number; note: string }
+export type Collection = {
+  entries: Entry[]
+  primary: number
+  note: string
+  paired?: boolean
+  caption?: string
+}
 export type Operation = 'add' | 'copy' | 'delete' | 'up' | 'down' | 'primary'
 
 function titleFor(kind: PresetKind, i: number) {
@@ -122,7 +129,10 @@ export function changeOrder(kind: PresetKind, group: Collection, current: number
         : kind === 'model'
           ? { [modelKey]: item.params[modelKey] ?? 'moss_image_base' }
           : newDataset()
-    if (kind === 'dataset') delete params['data.directory']
+    if (kind === 'dataset') {
+      delete params['data.directory']
+      detachImages(params)
+    }
     active = { name: titleFor(kind, i), params }
     entries.push(active)
   } else if (op === 'primary') preferred = item

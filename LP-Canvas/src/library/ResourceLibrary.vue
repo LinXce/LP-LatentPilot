@@ -16,6 +16,7 @@ import {
   FileSearch,
   ImagePlus,
   ArrowUpRight,
+  History,
 } from '@lucide/vue'
 import Modal from '../ui/Modal.vue'
 import MenuTabs from '../ui/MenuTabs.vue'
@@ -32,6 +33,7 @@ import CollectionPicker from './CollectionPicker.vue'
 import {
   available,
   supportsSets,
+  supportsPairs,
   pageBusy,
   opened,
   type Kind,
@@ -40,6 +42,7 @@ import {
   dateLabel,
   useRecords,
   canOrder,
+  canVersion,
   canPreviewDataset,
 } from './state'
 import ShelfIndex from './ShelfIndex.vue'
@@ -55,6 +58,9 @@ import './collections.css'
 
 defineEmits<{ sample: [row: Item, group: number] }>()
 const DatasetGallery = defineAsyncComponent(() => import('./DatasetGallery.vue'))
+const PairGallery = defineAsyncComponent(() => import('./PairGallery.vue'))
+const WorkflowVersions = defineAsyncComponent(() => import('./WorkflowVersions.vue'))
+const versionsFor = ref(opened.value?.versions)
 const tabs = [
   { id: 'model', label: '模型', icon: Box },
   { id: 'dataset', label: '数据集', icon: Database },
@@ -62,6 +68,9 @@ const tabs = [
 ] as const
 const kind = ref<Kind>(opened.value?.kind ?? 'model')
 const inline = !!opened.value?.page
+const fromSlider =
+  supportsPairs.value && doc.value.nodes.some((n) => n.kind === 'slider' && n.id === opened.value?.host)
+const pairsOnly = computed(() => fromSlider && kind.value === 'dataset')
 const {
   query,
   order,
@@ -77,8 +86,14 @@ const {
   load,
   select,
   reload,
-} = useRecords(kind)
-const { host, target, targets, directoryOnly, shared, append } = useTargets(kind)
+} = useRecords(kind, true, fromSlider, versionsFor.value)
+watch(row, (item) => {
+  if (item && item.id !== versionsFor.value) versionsFor.value = undefined
+})
+const paired = computed(
+  () => pairsOnly.value || (kind.value === 'dataset' && !!row.value?.collection?.paired),
+)
+const { host, target, targets, directoryOnly, shared, append } = useTargets(kind, paired)
 const { form, removing, pending, create, revise, importFile, exported, workflow, apply, removeItem } =
   useActions(kind, host, error)
 if (inline) {
@@ -138,17 +153,27 @@ const shownAccess = computed(
   () => list.value.find((item) => item.id === row.value?.id)?.accessed ?? row.value?.accessed,
 )
 const action = computed(() =>
-  !host.value
-    ? '添加到画布'
-    : append.value
-      ? '添加数据集'
-      : kind.value === 'model'
-        ? '填入模型路径'
-        : directoryOnly.value
-          ? '填入数据目录'
-          : '应用目录与标签',
+  paired.value
+    ? host.value
+      ? '填入正负目录'
+      : '新建 Slider LoRA'
+    : !host.value
+      ? '添加到画布'
+      : append.value
+        ? '添加数据集'
+        : kind.value === 'model'
+          ? '填入模型路径'
+          : directoryOnly.value
+            ? '填入数据目录'
+            : '应用目录与标签',
 )
-const canCapture = computed(() => host.value && (!append.value || supportsSets.value) && !workflow.value)
+const canCapture = computed(
+  () =>
+    host.value &&
+    (!append.value || supportsSets.value) &&
+    !workflow.value &&
+    (!paired.value || supportsPairs.value),
+)
 function close() {
   if (!pending.value) opened.value = undefined
 }
@@ -222,7 +247,11 @@ async function remove() {
           <Save />
           {{ append ? '保存所连数据集' : '从节点保存' }}
         </button>
-        <button class="primary" @click="create()">
+        <button v-if="kind === 'dataset' && supportsPairs" @click="create(false, true)">
+          <ImagePlus />
+          新建配对图片
+        </button>
+        <button v-if="!pairsOnly" class="primary" @click="create()">
           <Plus />
           {{ workflow ? (activePage.binding ? '另存为副本' : '保存当前工作流') : '新建' + title }}
         </button>
@@ -286,6 +315,15 @@ async function remove() {
                 </span>
               </span>
               <div class="actions">
+                <button
+                  v-if="workflow && canVersion"
+                  :disabled="!graph"
+                  :aria-pressed="versionsFor === row.id"
+                  @click="versionsFor = versionsFor === row.id ? undefined : row.id"
+                >
+                  <History />
+                  {{ versionsFor === row.id ? '返回预览' : '版本管理' }}
+                </button>
                 <button @click="revise(row, 'edit', choiceIndex)">
                   <Pencil />
                   {{ workflow ? '重命名' : '编辑' }}
@@ -294,7 +332,12 @@ async function remove() {
                   <Copy />
                   复制
                 </button>
-                <button v-if="workflow" @click="exported(row)" :disabled="!graph">
+                <button
+                  v-if="workflow"
+                  @click="exported(row)"
+                  title="导出跨设备副本，用同名资源替代本机路径，移除单图调整"
+                  :disabled="!graph"
+                >
                   <FileOutput />
                   导出
                 </button>
@@ -305,11 +348,21 @@ async function remove() {
               </div>
             </div>
             <template v-if="row.kind === 'workflow'">
-              <WorkflowPreview v-if="graph" :graph="graph" />
+              <WorkflowVersions
+                v-if="canVersion && graph && versionsFor === row.id"
+                :key="row.id + ':' + row.revision"
+                :row="row"
+                :graph="graph"
+              />
+              <WorkflowPreview v-else-if="graph" :graph="graph" />
               <p class="error" v-else>当前画布无法读取此工作流，原件已保留。</p>
               <p v-if="unknown" class="shelf-warn">
                 包含当前引擎不支持的节点，打开后请检查连线和节点版本。
               </p>
+            </template>
+            <template v-else-if="paired && row.collection">
+              <p v-if="row.issues.length" class="error">目录失效，请编辑并重新选择两端图片。</p>
+              <PairGallery v-else :key="row.id + ':' + row.revision" :group="row.collection" />
             </template>
             <template v-else-if="choice">
               <template v-if="gallery && row.collection && !multiData">
@@ -337,9 +390,11 @@ async function remove() {
                   将新建「数据集」节点，并追加到「数据集处理」的输入末尾，保留现有顺序。
                 </template>
                 <template v-else-if="directoryOnly">
-                  只更换图片目录，保留子目录、文本标签和训练设置。
+                  只更换图片目录，保留子目录、文本标签和训练设置。切换目录会清除旧图片的裁切、排除和独立蒙版。
                 </template>
-                <template v-else>更新目录、子目录读取方式和文本标签，保留节点的训练和验证设置。</template>
+                <template v-else>
+                  更新目录、独立蒙版、图片调整和文本标签，保留节点的训练和验证设置。
+                </template>
               </p>
               <component
                 :is="gallery ? DatasetGallery : 'div'"
@@ -380,14 +435,16 @@ async function remove() {
                     ? supportsSets
                       ? '为底模添加完整管线或分件路径。同一底模可保存多套路径。'
                       : '选择底模类型和本地管线，或单独指定分件。'
-                    : supportsSets
-                      ? '添加图片目录和文本标签，再在工作流中设置训练和验证选项。'
-                      : '保存图片目录和文本标签等设置。'
+                    : pairsOnly
+                      ? '选择正负方向的图片目录，按相对子目录与文件名配对。'
+                      : supportsSets
+                        ? '添加图片目录和文本标签，再在工作流中设置训练和验证选项。'
+                        : '保存图片目录和文本标签等设置。'
               }}
             </p>
-            <button v-if="!query" class="outline empty-action" @click="create()">
+            <button v-if="!query" class="outline empty-action" @click="create(false, pairsOnly)">
               <Plus :size="16" />
-              {{ workflow ? '保存此画布' : '创建' + title + '条目' }}
+              {{ workflow ? '保存此画布' : pairsOnly ? '创建图片对' : '创建' + title + '条目' }}
             </button>
             <button v-if="query" class="outline" @click="query = ''">清除搜索</button>
           </div>
@@ -401,7 +458,9 @@ async function remove() {
             目标节点
             <select aria-label="目标节点" v-model="target" :disabled="pending">
               <option v-for="t in targets" :key="t.id" :value="t.id">{{ t.name }}</option>
-              <option value="">新建{{ kind === 'model' ? '底模组件' : '数据集' }}节点</option>
+              <option value="">
+                新建{{ paired ? 'Slider LoRA' : kind === 'model' ? '底模组件' : '数据集' }}节点
+              </option>
             </select>
           </div>
           <span v-if="shared > 1" class="shelf-warn">影响 {{ shared }} 个训练目标</span>
@@ -422,7 +481,7 @@ async function remove() {
           用此模型采样
         </button>
         <button
-          v-if="multiData && row"
+          v-if="multiData && row && !paired"
           class="outline batch-action"
           :disabled="pending || !!row.issues.length"
           :title="
@@ -441,7 +500,12 @@ async function remove() {
         </button>
         <button
           class="primary"
-          :disabled="pending || !choice || !!choice.issues.length"
+          :disabled="
+            pending ||
+            !choice ||
+            !!choice.issues.length ||
+            (paired && (!!row?.issues.length || !supportsPairs))
+          "
           @click="row && apply(row, directoryOnly, choiceIndex)"
         >
           <ArrowUpRight />
@@ -451,7 +515,12 @@ async function remove() {
       <template v-else>
         <span class="shelf-current" :title="doc.name">当前画布　{{ doc.name }}</span>
         <div class="grow" />
-        <button :disabled="pending || !graph" class="outline" @click="row && revise(row, 'update')">
+        <button
+          v-if="versionsFor !== row?.id"
+          :disabled="pending || !graph"
+          class="outline"
+          @click="row && revise(row, 'update')"
+        >
           用当前画布更新
         </button>
         <button class="primary" :disabled="pending || !graph" @click="row && apply(row, false)">
@@ -470,6 +539,7 @@ async function remove() {
       <p v-if="removing.kind === 'workflow' && removing.info.file">
         确认移除「{{ removing.name }}」及其工作流文件？文件将备份到
         backups/workflows，当前画布和历史任务会保留。
+        <strong v-if="canVersion">手动保存的工作流版本也会移除。</strong>
       </p>
       <p v-else>
         确认从资源库移除「{{ removing.name }}」？本机模型文件、图片、当前画布和历史任务均会保留。

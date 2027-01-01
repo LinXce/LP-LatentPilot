@@ -14,7 +14,7 @@ def describe_layers(selection, cfg, layout, plan, start_step):
     exports = selection.adapter.projection_export(options, layout)
     base = args["learning_rate"]
     step = start_step + 1
-    next_rate = learning_rate(args, step, plan.total_steps)
+    next_rate = learning_rate(args, step, plan.total_steps, stages=getattr(plan, "stages", None))
     ratio = options.get("up_lr_ratio", 1.)
     ranges = []
     # Each span selects the same projections and matrix shapes in every block.
@@ -22,6 +22,7 @@ def describe_layers(selection, cfg, layout, plan, start_step):
     # LoKr alpha and the actual auto-selected factor for each projection.
     for index, blocks, names, targets in layout.spans:
         owner = layout.overrides.get(targets[0], options)
+        factor = getattr(layout, "lr_factors", {}).get(targets[0], 1.)
         rate = owner.get("learning_rate", base)
         rank = owner["rank"]
         alpha = exports.alpha_for(targets[0])
@@ -32,9 +33,24 @@ def describe_layers(selection, cfg, layout, plan, start_step):
             if method == "lokr":
                 item["factor"] = shapes["lokr_w1"][0]
             detail.append(item)
+        extra = {}
+        if options.get("block_lr"):
+            extra.update(block_ratio=factor, group_index=index)
+            index = len(ranges)+1 if index else 0
         ranges.append(dict(index=index, blocks=blocks, projections=detail,
                            trainable=(len(blocks) or 1) * sum(p["trainable"] for p in detail),
                            rank=rank, alpha=alpha, scale=alpha / rank if rank else 1.,
-                           learning_rate=rate, next_lr=next_rate * (rate / base)))
-    return dict(depth=layout.policy.depth, names=list(layout.policy.targets["all"]),
-                next_step=step, method=method, up_lr_ratio=ratio, ranges=ranges)
+                           learning_rate=rate * factor, next_lr=next_rate * ((rate / base) * factor), **extra))
+    report = dict(depth=layout.policy.depth, names=list(layout.policy.targets["all"]),
+                  next_step=step, method=method, up_lr_ratio=ratio, ranges=ranges)
+    if options.get("dora"):
+        report["dora_lr_ratio"] = options.get("dora_lr_ratio", 1.)
+    if stages := getattr(plan, "stages", None):
+        from ..phases import window
+        from .projection_policy import selected_projections
+
+        stage = window(stages, step)
+        active = selected_projections(layout.policy.targets, stage["targets"], stage["projections"])
+        report["stage"] = dict(index=stage["index"], blocks=stage["blocks"], projections=active,
+                               modulation=not stage["blocks"] and stage["targets"] == "all")
+    return report

@@ -1,12 +1,15 @@
 import { bindingIssue, providers, grouped, groupScope, withValues } from './valueLinks.ts'
 import { policies, validateOperatorRoutes } from './acceleration.ts'
 import { mpKey, resolutionKey } from './size.ts'
+import { validEdits } from './datasetEdits.ts'
+import { isRateTable, rateIssue } from './blockRates.ts'
 import { branchIndex, targetFor } from './branches.ts'
 import { isSinkLink, migrateSaveLinks } from './outputLinks.ts'
 import { validPrompt, promptKey } from './promptRows.ts'
 import { exceedsCapacity, fitsWorkflow } from './workflowSize.ts'
 import { maxCardWidth, minCardWidth, validCardScale } from './dimensions.ts'
 import { offline, modelKey, adapterKey } from './catalog.ts'
+import { sliderMode, sliderDefault } from './slider.ts'
 import type { Block, Catalog, Link, Params, Pin, Snapshot, Spec, Workflow } from './types.ts'
 
 export { offline, modelKey, adapterKey }
@@ -19,14 +22,19 @@ export const id = () => crypto.randomUUID().replaceAll('-', '')
 // Omission has legacy meaning in native TOML. New and reset nodes must opt out explicitly.
 const outputDefaults: Readonly<Params> = { 'output.export_ema': false }
 export const resetOverride = (key: string) =>
-  Object.hasOwn(outputDefaults, key) ? outputDefaults[key] : undefined
+  key === sliderMode ? sliderDefault : Object.hasOwn(outputDefaults, key) ? outputDefaults[key] : undefined
 export const newBlock = (kind: string, x: number, y: number, params: Params = {}, key = id()): Block => ({
   id: key,
   kind,
   version: 1,
   x,
   y,
-  params: kind === 'output' ? { ...outputDefaults, ...params } : params,
+  params:
+    kind === 'output'
+      ? { ...outputDefaults, ...params }
+      : kind === 'slider'
+        ? { [sliderMode]: sliderDefault, ...params }
+        : params,
   ...(kind === 'runtime' ? { acceleration: 'auto' as const } : {}),
 })
 export function blank(name = '未命名工作流'): Workflow {
@@ -71,6 +79,20 @@ export function before(w: Workflow, to: string, port: string) {
   const { incoming, byId } = branchIndex(w)
   return byId.get(incoming.get(to)?.find((e) => e.port === port)?.source ?? '')
 }
+export function modelChain(w: Workflow, to: string) {
+  const stages: Block[] = []
+  const seen = new Set([to])
+  let adapter = before(w, to, 'adapted')
+  while (adapter?.kind === 'train_stage') {
+    if (seen.has(adapter.id)) return { stages: [], adapter: undefined }
+    seen.add(adapter.id)
+    stages.push(adapter)
+    adapter = before(w, adapter.id, 'adapted')
+  }
+  return { stages: stages.reverse(), adapter }
+}
+export const staged = (w: Workflow, n: Block) =>
+  n.kind === 'train' && before(w, n.id, 'adapted')?.kind === 'train_stage'
 export function upstream(w: Workflow, target = w.target): Set<string> {
   const result = new Set<string>()
   const { parents } = branchIndex(w)
@@ -101,7 +123,9 @@ function detached(w: Workflow, focus: Block) {
   }
 }
 export function selection(w: Workflow, focus?: Block) {
-  const active = before(w, targetFor(w, focus), 'adapted')
+  const active =
+    (focus?.kind === 'train_stage' ? modelChain(w, focus.id).adapter : undefined) ??
+    modelChain(w, targetFor(w, focus)).adapter
   let adapter = active
   if (focus?.kind === 'adapter' || focus?.kind === 'new_lora') adapter = focus
   const local = focus && !branchIndex(w).targets.has(focus.id) ? detached(w, focus) : undefined
@@ -153,6 +177,17 @@ export function connect(w: Workflow, a: Pin, b: Pin, specs: Record<string, Spec>
   const output = src && specs[src.kind]?.outputs.find((s) => s.id === from.id)
   const input = dst && specs[dst.kind]?.inputs.find((s) => s.id === to.id)
   if (!output || !input || !input.types.includes(output.id)) throw Error('两个端口的数据类型不匹配')
+  if (
+    to.id === 'subset' &&
+    w.edges.some(
+      (e) =>
+        e.target === to.node &&
+        e.port === 'subset' &&
+        e.source !== from.node &&
+        (src?.kind === 'slider' || node(w, e.source)?.kind === 'slider'),
+    )
+  )
+    throw Error('Slider LoRA 要单独连接，请先断开「数据集处理」的其他数据源')
   if (
     dst &&
     ((to.id === 'layers' && grouped(w, dst)) ||
@@ -206,6 +241,8 @@ export function readWorkflow(raw: string): Workflow {
       Object.entries(p).every(([key, value]) => {
         if (!/^[\w.-]{1,128}$/.test(key) || Object.hasOwn(Object.prototype, key)) return false
         const type = inputTypes.get(key)
+        if (key === 'data.edits') return validEdits(value)
+        if (isRateTable(key)) return !rateIssue(value)
         if (type === 'list')
           return (
             Array.isArray(value) &&

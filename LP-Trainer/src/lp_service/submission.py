@@ -1,6 +1,7 @@
 """Bind an idempotent, checked execution to a fresh output at dispatch time."""
 
 import copy
+import json
 from pathlib import Path
 
 import tomli_w
@@ -27,7 +28,39 @@ def submit(store, checks, body):
         raise Problem("提交数据格式错误") from exc
     if key := store.submitted(request, digest):
         return key
-    rec = checks.get(body.get("check_id"))
+    record = _record(checks, checks.get(body.get("check_id")), body)
+    return store.enqueue(request, digest, record)
+
+
+def submit_batch(store, checks, body):
+    """Admit local jobs together. A retry can recover the same IDs even after preflight expiry."""
+    request, ids = body.get("request_id"), body.get("checks")
+    require(set(body) == {"request_id", "checks"} and identifier(request) and len(request) >= 12,
+            "批量提交需要唯一提交编号和预检编号列表")
+    require(isinstance(ids, list) and 2 <= len(ids) <= 16 and all(identifier(k) for k in ids)
+            and len(set(ids)) == len(ids), "请选择 2 到 16 项不同的批量预检")
+    digest = "batch:" + fingerprint(body)
+    if keys := store.submitted_batch(request, digest, len(ids)):
+        return keys
+    records = []
+    outputs = set()
+    for index, key in enumerate(ids, 1):
+        try:
+            rec = checks.get(key)
+            require("batch_flow" in rec, "请完成本地模型和数据集的批量预检")
+            flow = json.loads(rec["batch_flow"])
+            record = _record(checks, rec, {"flow": flow, "target": rec["view"]["target"]})
+            name = record["config"]["output"]["name"].casefold()
+            require(name not in outputs, "批量任务的输出名称必须各不相同")
+            outputs.add(name)
+            records.append(record)
+        except Problem as exc:
+            raise Problem(f"第 {index} 项未通过，整批未入队。{exc}",
+                          code=exc.info["code"], status=exc.status) from exc
+    return store.enqueue_many(request, digest, records)
+
+
+def _record(checks, rec, body):
     view = rec["view"]
     require(
         view["scope"] == "train" and view["state"] in ("ready", "download") and "identity" in rec,
@@ -63,6 +96,9 @@ def submit(store, checks, body):
         extra = args.get("extra_steps", 0)
         plan = {"pending": True, "total_steps": 0 if epochs else args["max_steps"] + extra,
                 "total_epochs": 0 if extra else epochs, "steps_per_epoch": 0, "examples": 0, "batches": 0}
+        if stages := args.get("stages"):
+            plan["total_steps"] = (0 if any(r.get("max_epochs") for r in stages)
+                                   else sum(r["max_steps"] for r in stages) + extra)
     record = dict(
         flow=flow,
         documents=1,
@@ -77,7 +113,7 @@ def submit(store, checks, body):
     )
     if decision:
         record["acceleration"] = decision
-    return store.enqueue(request, digest, record)
+    return record
 
 
 def recompile(home, record):

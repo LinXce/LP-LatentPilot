@@ -19,12 +19,12 @@ def inspect_only(state):
             or state["identity"].get("execution") not in EXECUTIONS.values())
 
 
-def payloads(kind, ema):
-    if not isinstance(kind, str) or kind not in OPTIMIZERS or type(ema) is not bool:
+def payloads(kind, ema, comfy=False):
+    if not isinstance(kind, str) or kind not in OPTIMIZERS or type(ema) is not bool or type(comfy) is not bool:
         raise UserError("保存点含有不支持的优化器或 EMA 标记")
     names = ("state.json", "trainable.safetensors", f"optimizer/{kind}.safetensors",
              "rng/streams.safetensors")
-    return names + (("ema.safetensors",) if ema else ())
+    return names + (("ema.safetensors",) if ema else ()) + (("dora_export.safetensors",) if comfy else ())
 
 
 def _read_state(directory, *, verify_tensors):
@@ -40,7 +40,7 @@ def _read_state(directory, *, verify_tensors):
         raise UserError("保存点格式不兼容，请使用匹配的引擎版本")
     kind, ema = (("adamw", False) if version == 1 else
                  (manifest.get("optimizer_name"), manifest.get("ema")))
-    names = payloads(kind, ema)
+    names = payloads(kind, ema, manifest.get("dora_comfy", False))
     if not isinstance(files, dict) or files.keys() != set(names):
         raise UserError("保存点文件清单不完整")
     for name in names:
@@ -54,6 +54,8 @@ def _read_state(directory, *, verify_tensors):
     if (type(state.get("step")) is not int or state["step"] <= 0
             or type(manifest.get("step")) is not int or state["step"] != manifest["step"]
             or state.get("run_id") != manifest.get("run_id")
+            or state.get("dora_comfy", False) is not manifest.get("dora_comfy", False)
+            or (version == 1 and state.get("dora_comfy"))
             or type(state.get("state_version")) is not int or state["state_version"] != version
             or (version == STATE_VERSION and
                 (state.get("optimizer_name") != kind or state.get("ema") is not ema))
@@ -111,7 +113,8 @@ def _group_settings(optimizer, params, expected_lr=None):
     return groups
 
 
-def save(run, params, optimizer, generator, device, step, epoch, offset, average, *, purpose=None, published=None):
+def save(run, params, optimizer, generator, device, step, epoch, offset, average, *,
+         purpose=None, published=None, phases=None, auxiliary=None):
     import torch
 
     root = plain_path(run.directory / "checkpoints")
@@ -127,8 +130,10 @@ def save(run, params, optimizer, generator, device, step, epoch, offset, average
     partial.mkdir()
     args = run.cfg["training"]
     kind = args["optimizer"]
-    names = payloads(kind, average.enabled)
+    names = payloads(kind, average.enabled, auxiliary is not None)
+    extra = {"dora_comfy": True} if auxiliary is not None else {}
     state = {
+        **extra,
         "state_version": STATE_VERSION, "run_id": run.run_id, "identity": run.identity,
         "optimizer_name": kind, "ema": average.enabled,
         "extra_steps": args.get("extra_steps", 0),
@@ -141,14 +146,18 @@ def save(run, params, optimizer, generator, device, step, epoch, offset, average
 
     if purpose:
         state["purpose"] = purpose
+    if phases:
+        state["stage_updates"] = phases.counts(step)
     if groups := _group_settings(optimizer, params):
         state["optimizer_groups"] = groups
     _save_tensors(partial / names[1], {k: _cpu(p) for k, p in params.items()})
-    _save_tensors(partial / names[2], pack_optimizer(optimizer, params, state))
+    _save_tensors(partial / names[2], pack_optimizer(optimizer, phases.active if phases else params, state))
     if average.enabled:
         if average.shadow.keys() != params.keys():
             raise UserError("EMA 保存点缺少适配器权重")
         _save_tensors(partial / names[4], {k: _cpu(v) for k, v in average.shadow.items()})
+    if auxiliary is not None:
+        _save_tensors(partial / names[-1], {k: _cpu(v) for k, v in auxiliary(average).items()})
     rng = {"cpu": torch.random.get_rng_state(), "flow": generator.get_state()}
     if device.type == "cuda":
         rng["cuda"] = torch.cuda.get_rng_state(device)
@@ -160,14 +169,14 @@ def save(run, params, optimizer, generator, device, step, epoch, offset, average
                {"state_version": STATE_VERSION, "run_id": run.run_id, "step": step,
                 **run.selection.ids, "contract": state["identity"]["contract"],
                 "optimizer_name": kind, "ema": average.enabled,
-                "files": files}, replace=False)
+                "files": files, **extra}, replace=False)
     partial.rename(directory)
     if published:
         published(directory, step)
     return directory
 
 
-def restore(source, run, params, optimizer, generator, device, average):
+def restore(source, run, params, optimizer, generator, device, average, *, phases=None):
     import torch
     from safetensors.torch import load_file
 
@@ -183,7 +192,10 @@ def restore(source, run, params, optimizer, generator, device, average):
     if state["step"] >= target:
         raise UserError("已达到更新目标，请从终点检查点追加训练，或使用 resume.weights 开始新任务")
     group = {k: v for k, v in optimizer.param_groups[0].items() if k != "params"}
-    base_lr = learning_rate(args, state["step"], target - added)
+    counts = phases.counts(state["step"]) if phases else None
+    if state.get("stage_updates") != counts:
+        raise UserError("检查点中的更新次数与训练阶段不一致")
+    base_lr = learning_rate(args, state["step"], target - added, stages=getattr(plan, "stages", None))
     group["lr"] = base_lr * group.get("lr_scale", 1.)
     groups = _group_settings(optimizer, params, base_lr)
     hardware = torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"
@@ -197,7 +209,7 @@ def restore(source, run, params, optimizer, generator, device, average):
     if average.enabled:
         average.shadow = {k: torch.empty_like(p, device=average.device) for k, p in params.items()}
         restore_parameters(load_file(source / names[4]), average.shadow)
-    restore_optimizer(optimizer, params, state, load_file(source / names[2]),
+    restore_optimizer(optimizer, phases.active if phases else params, state, load_file(source / names[2]),
                       parked=run.cfg["runtime"].get("low_vram", False))
     streams = load_file(source / names[3])
     generator.set_state(streams["flow"])

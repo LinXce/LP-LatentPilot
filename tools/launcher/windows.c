@@ -29,20 +29,46 @@ static int report(const wchar_t *text, int code, BOOL help) {
 
 extern int run_desktop(const wchar_t *description, int show);
 
+// Resolve every entry point relative to this executable. No PATH fallback.
+static BOOL present(const wchar_t *relative) {
+    if (_snwprintf_s(command, COUNT(command), _TRUNCATE, L"%ls\\%ls", root, relative) < 0) return FALSE;
+    DWORD attrs = GetFileAttributesW(command);
+    return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+}
+
 static int start(const wchar_t *args, int show) {
     DWORD length = GetModuleFileNameW(NULL, root, COUNT(root));
     if (!length || length >= COUNT(root)) return report(L"无法定位启动器目录。", 1, FALSE);
     wchar_t *slash = wcsrchr(root, L'\\');
     if (!slash) return report(L"无法定位启动器目录。", 1, FALSE);
     *slash = 0;
-    if (_snwprintf_s(python, COUNT(python), _TRUNCATE,
-            L"%ls\\LP-Trainer\\.venv\\Scripts\\python.exe", root) < 0 ||
-        GetFileAttributesW(python) == INVALID_FILE_ATTRIBUTES) {
-        return report(L"找不到 LP-Trainer\\.venv\\Scripts\\python.exe。\n"
-                      L"请将启动器放在 LP-Canvas 和 LP-Trainer 的上一级，并按 README.md 安装引擎环境。", 1, FALSE);
+    const wchar_t *dev = L"LP-Trainer\\.venv\\Scripts\\python.exe";
+    const wchar_t *boot = L"local\\installer\\python\\python.exe";
+    const wchar_t *interpreter = present(L"local\\runtime\\lp-runtime.json")
+        ? L"local\\runtime\\python.exe" : dev;
+    BOOL ready = present(interpreter);
+    BOOL check = wcscmp(args, L"--diagnose") == 0;
+    BOOL wizard = wcscmp(args, L"--setup") == 0 ||
+        (!*args && (!ready || present(L"local\\setup-pending") || (GetAsyncKeyState(VK_SHIFT) & 0x8000)));
+    if (wizard || check) {
+        if (present(boot)) interpreter = boot;
+        else if (present(dev)) interpreter = dev;
+        if (!present(L"tools\\setup.py") || !present(interpreter)) {
+            return report(L"找不到项目安装组件或 python.exe。请完整解压 LP-LatentPilot，"
+                          L"源码环境请使用 Python 3.12 运行 tools\\setup.py。", 1, FALSE);
+        }
+    } else if (!ready) {
+        return report(L"未找到 LP-Trainer 的 python.exe。请双击完整套件的启动器进行安装，"
+                      L"或按住 Shift 双击打开修复向导。", 1, FALSE);
     }
-    if (_snwprintf_s(command, COUNT(command), _TRUNCATE,
-            L"\"%ls\" -I -B -X utf8 -m lp_service.launcher \"%ls\\LP-Canvas\\dist\" --desktop %ls", python, root, args) < 0)
+    if (_snwprintf_s(python, COUNT(python), _TRUNCATE, L"%ls\\%ls", root, interpreter) < 0)
+        return report(L"启动目录过长。", 1, FALSE);
+    int lengthCmd = (wizard || check)
+        ? _snwprintf_s(command, COUNT(command), _TRUNCATE,
+            L"\"%ls\" -I -B -X utf8 \"%ls\\tools\\setup.py\" %ls", python, root, check ? L"--check" : L"")
+        : _snwprintf_s(command, COUNT(command), _TRUNCATE,
+            L"\"%ls\" -I -B -X utf8 -m lp_service.launcher \"%ls\\LP-Canvas\\dist\" --desktop %ls", python, root, args);
+    if (lengthCmd < 0)
         return report(L"启动路径或参数过长。", 1, FALSE);
 
     SECURITY_ATTRIBUTES inherit = {sizeof(inherit), NULL, TRUE};
@@ -54,7 +80,7 @@ static int start(const wchar_t *args, int show) {
                                &inherit, OPEN_EXISTING, 0, NULL);
     STARTUPINFOW si = {sizeof(si)};
     PROCESS_INFORMATION pi = {0};
-    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.dwFlags = STARTF_USESTDHANDLES | (wizard ? 0 : STARTF_USESHOWWINDOW);
     si.wShowWindow = SW_HIDE;
     si.hStdInput = input;
     si.hStdOutput = si.hStdError = writeEnd;
@@ -81,9 +107,10 @@ static int start(const wchar_t *args, int show) {
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
     MultiByteToWideChar(CP_UTF8, 0, output, -1, message, COUNT(message));
+    if (wizard || check) return report(message, (int)code, check);
     if (code && (!message[0] || wcsstr(message, L"No module named lp_service") ||
                  wcsstr(message, L"No module named 'lp_service")))
-        return report(L"引擎未安装或版本不匹配，请按 README.md 检查 LP-Trainer 和本地服务依赖。", 1, FALSE);
+        return report(L"LP-Trainer 未安装或依赖异常，请按住 Shift 双击启动器检查和修复环境。", 1, FALSE);
     if (!code && message[0] == L'{') return run_desktop(message, show);
     return report(message, (int)code, wcsstr(args, L"--help") != NULL || wcscmp(args, L"-h") == 0);
 }

@@ -2,9 +2,11 @@
 import { computed } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 import ParamSelect from '../ui/ParamSelect.vue'
+import AdjustDataset from './AdjustDataset.vue'
 import PathPicker from '../ui/PathPicker.vue'
 import { display, label } from '../flow/labels'
 import { captionHint } from '../flow/captions'
+import { detachImages } from '../flow/datasetEdits'
 import { snapshot } from '../client'
 import { legacyOptions } from './subsets'
 import { modelPaths, type PresetKind } from './bindings'
@@ -17,6 +19,7 @@ const mode = computed(() => String(value('data.caption_format')))
 const extension = computed(() => String(value('data.caption_extension')))
 function set(key: string, value?: Value) {
   const params = { ...props.params }
+  if (key === 'data.directory' && params[key] && value !== params[key]) detachImages(params)
   if (value === undefined || value === '') delete params[key]
   else params[key] = value
   emit('change', params)
@@ -173,6 +176,26 @@ const legacy = computed(() => legacyOptions(props.params))
         </template>
       </div>
     </details>
+    <details class="preset-options" v-if="fields['data.mask_directory']">
+      <summary>
+        <ChevronDown :size="15" />
+        独立蒙版
+        <small>{{ value('data.mask_directory') ? '已绑定' : '选填' }}</small>
+      </summary>
+      <div class="preset-body">
+        <PathPicker
+          field="data.mask_directory"
+          control-label="独立蒙版目录"
+          :value="params['data.mask_directory']"
+          paste-path
+          @change="set('data.mask_directory', $event)"
+        />
+        <p class="preset-note">
+          同名同尺寸灰度 PNG，子目录结构与原图一致。白色保留，黑色忽略，反转和背景权重可在节点里调节。
+        </p>
+      </div>
+    </details>
+    <AdjustDataset :params="params" @change="set('data.edits', $event.length ? $event : undefined)" />
     <p v-if="legacy.length" class="dataset-note">
       旧预设保留了「{{ legacy.map(label).join('」「') }}」，可在工作流中调整。
       <template v-if="layout && params['data.flip']">保存布局 JSON 时会移除不兼容的水平翻转。</template>

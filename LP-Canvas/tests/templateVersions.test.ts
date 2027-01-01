@@ -18,13 +18,13 @@ function effective(w: Workflow) {
   return (key: string) => inputs[key] ?? defaults(w, key)
 }
 
-test('quick and regular templates use the advertised base, duration and save units', () => {
+test('quick, regular and Slider LoRA templates use the advertised base, duration and save units', () => {
   const outputs = new Set()
   for (const model of models) {
     const pair = templates.filter((t) => t.start && t.profiles?.[0] === model + '/lora')
-    assert.equal(pair.length, 2)
-    const [trial, regular] = pair.map((t) => t.create())
-    for (const w of [trial, regular]) {
+    assert.equal(pair.length, 3)
+    const [trial, regular, slider] = pair.map((t) => t.create())
+    for (const w of [trial, regular, slider]) {
       assert.deepEqual(selection(w), [model, 'lora'])
       const out = params(w, 'output')
       outputs.add(out['output.name'])
@@ -32,6 +32,9 @@ test('quick and regular templates use the advertised base, duration and save uni
       assert.equal(params(w, 'model')['model.offline'], true)
       assert.equal(effective(w)('training.optimizer'), model.startsWith('moss_') ? 'muon' : 'adamw')
     }
+    assert.equal(params(slider, 'train')['training.max_steps'], 100)
+    assert.equal(params(slider, 'output')['training.save_every'], 50)
+    assert.equal(params(slider, 'slider')['data.slider_mode'], 'paired')
     assert.equal(params(trial, 'train')['training.max_steps'], 20)
     assert.equal(params(trial, 'train')['training.max_epochs'], undefined)
     assert.equal(params(regular, 'train')['training.max_steps'], undefined)
@@ -42,7 +45,7 @@ test('quick and regular templates use the advertised base, duration and save uni
     assert.ok(pair[0].start?.detail.includes('20 步'))
     assert.ok(pair[1].start?.detail.includes(moss ? '50 轮' : '10 轮'))
   }
-  assert.equal(outputs.size, 8)
+  assert.equal(outputs.size, 12)
 })
 
 test('template summaries follow the connected engine without pinning the optimizer', () => {
@@ -52,7 +55,7 @@ test('template summaries follow the connected engine without pinning the optimiz
   const previous = { ...fields, [key]: { ...fields[key], default: 'adamw' } }
   const list = availableTemplates(offline.capabilities.features, { [id]: { fields: previous } })
   const recipes = list.filter((t) => t.start || t.summary.includes('AdamW'))
-  assert.equal(recipes.length, 5)
+  assert.equal(recipes.length, 6)
   for (const t of recipes) {
     assert.match(t.summary, /AdamW/)
     assert.ok(t.create().nodes.every((n) => !(key in n.params)))
@@ -166,6 +169,11 @@ test('an SFT-only engine offers its own trials and training with no Base depende
   const filtered = availableTemplates(offline.capabilities.features, { 'moss_image_sft/lora': {} })
   assert.deepEqual(
     filtered.map((t) => t.title),
-    ['MOSS-Image SFT · 快速试训', 'MOSS-Image SFT · 常规训练', '数据处理与预览'],
+    [
+      'MOSS-Image SFT · 快速试训',
+      'MOSS-Image SFT · 常规训练',
+      'MOSS-Image SFT · Slider LoRA',
+      '数据处理与预览',
+    ],
   )
 })

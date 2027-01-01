@@ -190,6 +190,10 @@
   border-radius: 10px 10px 0 0;
   aspect-ratio: 1;
 }
+.gallery-tile.excluded .gallery-thumb img {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
 .gallery-thumb img,
 .gallery-cover img {
   height: 100%;
@@ -199,6 +203,11 @@
 }
 .gallery-thumb img {
   object-fit: cover;
+}
+@container dataset-area (min-width: 750px) {
+  .adjustment-window .dataset-gallery:not(.unbound) {
+    grid-template-columns: minmax(0, 1fr) clamp(315px, 38%, 440px);
+  }
 }
 .gallery-flag {
   border-radius: var(--radius-sm);

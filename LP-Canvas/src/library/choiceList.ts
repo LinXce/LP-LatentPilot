@@ -17,7 +17,9 @@ export function useChoiceFilter(getEntries: () => Entry[]) {
     return rows.filter(({ entry }) => {
       if (matches(entry.name)) return true
       const paths = Object.entries(entry.params)
-        .filter(([key]) => key === 'data.directory' || key.startsWith('model.'))
+        .filter(
+          ([key]) => ['data.directory', 'data.mask_directory'].includes(key) || key.startsWith('model.'),
+        )
         .flatMap<unknown>(([, value]) => (Array.isArray(value) ? value : [value]))
         .filter((value): value is string => typeof value === 'string' && value.startsWith('@'))
       return paths.some((path) => matches(resolved(path)))

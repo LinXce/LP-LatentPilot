@@ -91,6 +91,8 @@ if ($LASTEXITCODE) { throw $result.error.message }
 | `apply` | 重新校验同一份请求及 `--digest`。更新前备份，通过版本检查后提交。发生冲突需重新读取并核对差异 |
 | `check` | 输入 `id` 和 `revision`。默认检查工作流结构、模型分件清单或数据集图文对。模型或数据集可选 `group`，工作流可选 `target`。加 `"full":true` 对模型或训练分支做完整离线预检，可能读取数十 GB 权重 |
 
+**Slider LoRA 配对图片**　保存 dataset 时使用 `collection.paired = true`，`primary = 0`，两条 entries 依次为负向和正向。可选的 `collection.caption` 为两端共用的中性描述，仅填充空提示词。每条为 name、params，参数只填 `data.directory` 与 `data.recursive = true`。用 `check` 核对文件名的配对、重名和缺配数。给 slider 节点指定 `use` 的 id 和 revision，不传 group，两个目录将同时填入。普通 subset 不能直接绑定整对。训练前还需在工作流中预检内容和尺寸。
+
 **模型和数据集**　`params` 使用原生字段名，支持已授权绝对路径或 `roots` 返回的 `@` 引用。只提交改动的键，用 `null` 清除显式值。编辑分组资源时，`group` 从 0 开始，省略则更新主组。`collection` 代表整体替换，包含 `primary`、`entries` 和可选的 `note`，每个 entry 有 `name` 与 `params`。保留其他组时请优先用 `group` 和 `params`。切换模型类型时须同时传入新模型路径，未指定的旧分件不会沿用。下面是新建模型请求示例，需替换示意引用。
 
 ```json

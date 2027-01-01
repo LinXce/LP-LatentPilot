@@ -1,6 +1,28 @@
 .speed-dialog {
   width: min(710px, 94vw);
 }
+.batch-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  padding: 12px;
+  background: var(--raised);
+  font-size: 13px;
+}
+.batch-controls label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.batch-controls input {
+  width: 84px;
+}
+.batch-controls span {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
 .speed-dialog :deep(footer) {
   flex-wrap: wrap;
   font-size: 13px;

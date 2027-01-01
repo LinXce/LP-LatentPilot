@@ -125,6 +125,7 @@ class ReliabilityTests(unittest.TestCase):
     def test_ema_export_can_change_on_resume_without_changing_training_or_sampling(self):
         from lp_trainer.report import summarize_run
         from lp_trainer.stages import verify_stage
+        from tools.compare_runs import compare, snapshot
 
         self.cfg["training"].update(max_steps=5, save_every=2, checkpoint_every=3, ema_window=.5,
                                     optimizer="muon")
@@ -143,6 +144,14 @@ class ReliabilityTests(unittest.TestCase):
         self.assertEqual([e["ema"] for e in self.events(run) if e["event"] == "sample"], [True])
         state = run.directory / initial["checkpoints"][0]["path"]
         self.assertTrue(inspect_state(state)["ema"])
+        _, normal_only = snapshot(run.directory, 5)
+        self.assertIn("ema.safetensors", normal_only)
+        self.assertIn("export", normal_only)
+        self.assertNotIn("export-ema", normal_only)
+        _, middle = snapshot(run.directory, 3, checkpoint_only=True)
+        self.assertNotIn("export", middle)
+        with self.assertRaisesRegex(UserError, "完整导出"):
+            snapshot(run.directory, 3)
         self.cfg["resume"]["state"] = str(state)
         self.cfg["output"]["export_ema"] = True
         resumed = self.ready()
@@ -153,6 +162,22 @@ class ReliabilityTests(unittest.TestCase):
         self.assertEqual(report["integrity"], "verified")
         self.assertEqual(sorted((e["step"], e["ema"]) for e in report["exports"]),
                          [(4, False), (4, True), (5, False), (5, True)])
+        with self.assertRaisesRegex(UserError, "导出类型不匹配"):
+            compare(run.directory, resumed.directory, 5)
+        differences = compare(run.directory, resumed.directory, 5, samples=True,
+                              checkpoint_only=True, resume_from=3)
+        self.assertFalse(any(row["changed"] for row in differences.values()), differences)
+        with self.assertRaisesRegex(UserError, "早于对比步数"):
+            compare(run.directory, resumed.directory, 5, checkpoint_only=True, resume_from=5)
+        # Independent jobs can have bit-identical tensors. Verify the parent manifest, not the folder name.
+        self.cfg["resume"]["state"] = ""
+        other = self.ready()
+        with other.stage("train"):
+            self.assertEqual(train(other), 0)
+        with self.assertRaisesRegex(UserError, "未从左侧"):
+            compare(other.directory, resumed.directory, 5, checkpoint_only=True, resume_from=3)
+        with self.assertRaisesRegex(UserError, "未从左侧"):
+            compare(run.directory, other.directory, 5, checkpoint_only=True, resume_from=3)
         for name in ("trainable.safetensors", "ema.safetensors", "optimizer/muon.safetensors"):
             first, second = (load_file(r.directory / "checkpoints/step_00000005" / name)
                              for r in (run, resumed))

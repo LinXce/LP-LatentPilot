@@ -101,6 +101,16 @@ def preflight(cfg, *, acquire=False, emit=None, check=None, resume_sha256=None,
         if state:
             _validate_position(cfg["training"], state, plan)
     targets = selection.layout(cfg, parts, weights=weights)
+    if stages := getattr(plan, "stages", None):
+        from .phases import stage_updates
+
+        masks = targets.stage_masks
+        for row, active in zip(stages, masks, strict=True):
+            row["projection_count"] = len(active)
+        if state and state.get("stage_updates") != stage_updates(stages, masks, state["params"], state["step"]):
+            raise UserError("检查点的优化器参数与训练阶段不一致")
+    elif state and "stage_updates" in state:
+        raise UserError("该检查点需要匹配的训练阶段")
     if adapter_sources:
         selection.adapter.check_initialization(cfg[selection.adapter.id], targets)
     estimates = selection.estimate(cfg, parts, samples, targets, tokens=(token_stats or {}).get("longest"))

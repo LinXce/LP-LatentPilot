@@ -210,6 +210,38 @@ class KreaConfiguration(unittest.TestCase):
 
 
 class KreaKeys(unittest.TestCase):
+    def test_windows_streaming_uses_individual_reads_and_supports_old_safetensors(self):
+        from lp_trainer.models import weights
+
+        with patch.object(weights.sys, "platform", "win32"), patch.object(weights, "safe_open") as opening:
+            weights._reader("raw", True)
+            self.assertEqual(opening.call_args.kwargs["backend"], "pread")
+            weights._reader("raw", False)
+            self.assertNotIn("backend", opening.call_args.kwargs)
+            opening.side_effect = [TypeError("unexpected keyword argument 'backend'"), "legacy"]
+            self.assertEqual(weights._reader("raw", True), "legacy")
+            opening.side_effect = TypeError("invalid input")
+            with self.assertRaisesRegex(TypeError, "invalid input"):
+                weights._reader("raw", True)
+
+    def test_combined_model_does_not_read_unused_tensor_payloads(self):
+        import torch
+
+        from lp_trainer.components.krea2.backbone import _items
+
+        image = "blocks.23.mod.lin"
+        fusion = "txtfusion.refiner_blocks.0.mlp.down.weight"
+        with patch("lp_trainer.models.weights.safe_open") as opening:
+            reader = opening.return_value.__enter__.return_value
+            reader.keys.return_value = [image, fusion]
+            reader.get_tensor.return_value = torch.ones(6)
+            part = {"shards": ["combined.safetensors"]}
+            for text, expected in ((False, image), (True, fusion)):
+                values = list(_items(part, text=text, device="cpu", dtype=torch.float32))
+                reader.get_tensor.assert_called_once_with(expected)
+                reader.get_tensor.reset_mock()
+                self.assertEqual(values[0][0], dit_key(expected))
+
     def test_official_and_diffusers_layouts_are_shape_checked(self):
         headers = {key: (list(shape), "BF16") for key, shape in dit_shapes().items()}
         self.assertEqual(len(headers), 430)

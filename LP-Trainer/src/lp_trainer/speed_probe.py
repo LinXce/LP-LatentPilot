@@ -7,7 +7,7 @@ import uuid
 from copy import deepcopy
 from statistics import median
 
-from . import __version__
+from . import __version__, batch_search
 from .data.samples import build_manifest
 from .files import UserError, fingerprint, unchanged
 from .identity import actual_hashes, input_identity, measured_inputs
@@ -33,6 +33,10 @@ class ProbeRun(Run):
 
     prefetched = gates = retained = 0
 
+    @staticmethod
+    def profile_warmup(completed):
+        return completed % (WARMUP + MEASURE) < WARMUP
+
     def emit(self, kind, **values):
         if kind == "training":
             self.setup = values["setup_seconds"]
@@ -46,6 +50,8 @@ class ProbeRun(Run):
             self.retained = values.get("retention_bytes", self.retained)
         elif kind == "kernel_dispatch":
             self.operators = values["operators"]
+        elif kind == "kernel_profile":
+            self.timeline = values
 
 
 def hardware(device):
@@ -134,6 +140,7 @@ def _trial(run, notify, work):
     device = torch.device(run.cfg["runtime"]["device"])
     execution = {**getattr(run, "initial", {}), **dispatch_metrics(run.operators)}
     return {**summarize(work, windows), **({"execution": execution} if execution else {}),
+            **({"timeline": run.timeline} if hasattr(run, "timeline") else {}),
             "activation_mib": round(run.retained / 2**20, 2), "gates": run.gates,
             "muon_compact_calls": run.operators.get("muon_update", {}).get("compact_calls", 0),
             "nvfp4_calls": run.operators.get("nvfp4_backward", {}).get("used", 0),
@@ -142,12 +149,17 @@ def _trial(run, notify, work):
             "setup_seconds": run.setup, **peak(device)}
 
 
-def measure(cfg, scratch, notify, *, fast=False, four_bit=False, multi_bucket=False, optimize=False, known=()):
+def measure(cfg, scratch, notify, *, fast=False, four_bit=False, multi_bucket=False, optimize=False, known=(),
+            effective_batch=None, goal="balanced", profile=False):
     """Verify all inputs offline, encode representative batches once, then reset each model."""
     from .components.registry import REGISTRY
     from .models.inventory import LiveVerification
 
     notify("checking")
+    if effective_batch is not None:
+        batch_search.request(effective_batch, goal, cfg["runtime"]["device"])
+        if fast or four_bit or optimize:
+            raise UserError("自动批次需要固定计算模式和算子，请单独测速")
     if cfg["resume"]["state"]:
         raise UserError("完整续训需沿用原设置，请在不连接续训保存点的工作流中测速")
     selected = REGISTRY.resolve(cfg)
@@ -161,8 +173,12 @@ def measure(cfg, scratch, notify, *, fast=False, four_bit=False, multi_bucket=Fa
 
     checked = preflight(cfg, verify_files=True, acquire=False, token_report=True,
                         model_plan=plan, emit=LiveVerification(event))
-    options = candidates(cfg, fast=fast, four_bit=four_bit)
-    samples, work = workload(checked, cfg, multi_bucket=multi_bucket)
+    if effective_batch is None:
+        options = candidates(cfg, fast=fast, four_bit=four_bit)
+        samples, work = workload(checked, cfg, multi_bucket=multi_bucket)
+    else:
+        samples, work, options = batch_search.search(checked, cfg, effective_batch, goal, multi_bucket)
+    work["profile"] = profile
     machine = hardware(cfg["runtime"]["device"])
     import torch
 
@@ -172,17 +188,21 @@ def measure(cfg, scratch, notify, *, fast=False, four_bit=False, multi_bucket=Fa
             if option["changes"].get("attention_backend") == "flash":
                 option["changes"]["attention_backend"] = (
                     "auto" if cfg["runtime"]["attention_backend"] == "efficient" else "efficient")
-    signature = fingerprint(["timing-v3", optimize, machine, cfg, checked.parts, checked.manifest["digest"],
+    signature = fingerprint(["timing-v4", optimize, machine, cfg, checked.parts, checked.manifest["digest"],
                              checked.adapter_sources, checked.resume_source, options, work])
     if signature in known:
         return signature, None
     from .cache import encode
 
     trial = probe_config(cfg, work)
+    trial["runtime"]["kernel_profile"] = profile
     trial["output"].update(parent="", directory=str(scratch))
     # Rebuild encoder slots for the measured subset. Reusing a slot from the
     # full dataset can require unselected neighbors and poison a shared cache.
-    conditions = {k: dict(v) for k, v in checked.manifest["conditions"].items() if k == "empty"}
+    # A text slider needs both frozen teacher directions even with previews off.
+    # Keep only training conditions and rebuild their encoder slots for this probe.
+    conditions = {k: dict(v) for k, v in checked.manifest["conditions"].items()
+                  if k == "empty" or k.startswith("slider_")}
     manifest = build_manifest(trial, checked.parts, samples, scanned_tags=checked.manifest["tag_csv"],
                               conditions=conditions)
     run_id = uuid.uuid4().hex
@@ -214,8 +234,9 @@ def measure(cfg, scratch, notify, *, fast=False, four_bit=False, multi_bucket=Fa
         unchanged(checked.parts)
         settings = deepcopy(trial)
         settings["runtime"].update(choice["changes"])
+        settings["training"].update(choice.get("training", {}))
         try:
-            stats = _trial(create(settings), progress, work)
+            stats = _trial(create(settings), progress, batch_search.workload(work, choice))
             if reason := dispatch_issue(choice, stats, results[0] if results else None):
                 stats["inactive"] = reason
         except torch.cuda.OutOfMemoryError:
@@ -230,6 +251,8 @@ def measure(cfg, scratch, notify, *, fast=False, four_bit=False, multi_bucket=Fa
     unchanged(checked.parts)
     inputs = measured_inputs(input_identity(checked.samples, checked.manifest["tag_csv"]),
                              actual_hashes(checked.parts), checked.adapter_sources, checked.resume_source)
+    winner = (recommend(results, budget) if effective_batch is None
+              else batch_search.recommend(results, budget, goal))
     return signature, {"machine": machine, "work": work, "results": results, "budget_gib": budget,
                        "inputs": inputs, "optimized": optimize, "extra_candidates": len(options) - original_count,
-                       "recommended": recommend(results, budget), "measured_at": int(time.time())}
+                       "recommended": winner, "measured_at": int(time.time())}

@@ -8,7 +8,7 @@ from lp_trainer import __version__
 from lp_trainer.components.registry import REGISTRY
 from lp_trainer.data.exposures import batch_detail
 from lp_trainer.data.report import summarize
-from lp_trainer.data.samples import scan, tag_digest
+from lp_trainer.data.samples import measure_captions, scan, tag_digest
 from lp_trainer.data.size import inactive_size
 from lp_trainer.files import UserError, sha256
 from lp_trainer.identity import actual_hashes, input_identity
@@ -120,6 +120,14 @@ def _inspect(roots, comp, scope, emit, check):
     selection = REGISTRY.resolve(cfg)
     inactive = {inactive_size(comp.sources),
                 "training.max_steps" if cfg["training"]["max_epochs"] else "training.max_epochs"}
+    if cfg["training"].get("stages"):
+        inactive.update(("training.max_steps", "training.max_epochs"))
+    else:
+        inactive.update(("training.stages", "training.stage_optimizer"))
+    if not cfg.get("lora", {}).get("dora"):
+        inactive.update(("lora.dora_lr_ratio", "output.dora_format"))
+    if not cfg["data"].get("slider_protect"):
+        inactive.update(("data.slider_protect", "data.slider_protect_weight"))
     origins = {
         k: comp.sources.get(
             k,
@@ -164,8 +172,8 @@ def _inspect(roots, comp, scope, emit, check):
                 if not files or any(not p.is_file() for p in files):
                     raise UserError("model.tokenizer 本机缺少分词器，统计不会下载文件")
                 tokenizer = {"files": [{"path": str(p)} for p in files]}
-                result["token_stats"] = selection.model.measure_tokens(
-                    cfg, {"tokenizer": tokenizer}, rows, bind=uses_tokens(args), check=check)
+                result["token_stats"], _ = measure_captions(
+                    selection.model, cfg, {"tokenizer": tokenizer}, rows, report=True, check=check)
         if uses_tokens(args) and "text_tokens" not in rows[0]:
             if scope == "statistics":
                 raise UserError("Token 批次需要底模组件提供本地分词器，请连接底模")
@@ -183,6 +191,10 @@ def _inspect(roots, comp, scope, emit, check):
     if scope == "plan_preview" and result["state"] == "download":
         result.update(state="blocked", reason="计划预览不下载模型，请先用训练预检补齐缺件")
     if scope == "train":
+        if result.get("plan", {}).get("by_resolution"):
+            from .forecasts import bucket_signature
+
+            identity["buckets"] = bucket_signature(result["plan"]["by_resolution"])
         if comp.acceleration:
             if result["state"] == "ready":
                 # Only trusted, verified model/data digests can unlock a stored

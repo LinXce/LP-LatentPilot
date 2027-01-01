@@ -1,6 +1,7 @@
 import type { Block, Params, Workflow } from '../flow/types.ts'
 import type { Collection } from './collections.ts'
 import { branchIndex } from '../flow/branches.ts'
+import { detachImages } from '../flow/datasetEdits.ts'
 import { modelKey, node, link, newBlock, offline, id } from '../flow/graph.ts'
 import { parts, effective } from '../flow/modules.ts'
 import { providers } from '../flow/valueLinks.ts'
@@ -17,6 +18,45 @@ import {
   type DirectoryKey,
 } from './subsets.ts'
 import { place } from './placement.ts'
+import { isTextSlider, pairedFields, sliderTarget } from '../flow/slider.ts'
+
+export function pairGroup(params: Params = {}): Collection {
+  return {
+    paired: true,
+    caption: String(params[sliderTarget] ?? ''),
+    primary: 0,
+    note: '',
+    entries: pairedFields.map((key, i) => ({
+      name: i ? '正向图片' : '负向图片',
+      params: { ...newDataset(), ...(params[key] ? { 'data.directory': params[key] } : {}) },
+    })),
+  }
+}
+
+export function applyPair(w: Workflow, group: Collection, target: string) {
+  if (!group.paired || group.entries.length !== 2) throw Error('请选择正负配对图片')
+  const values: Params = {}
+  if (group.caption?.trim()) values[sliderTarget] = group.caption.trim()
+  pairedFields.forEach((key, i) => {
+    const ref = group.entries[i].params['data.directory']
+    if (typeof ref !== 'string' || !ref) throw Error('请重新选择两端目录')
+    values[key] = ref
+  })
+  const nodes = w.nodes.slice()
+  if (target) {
+    const i = nodes.findIndex((n) => n.id === target)
+    const n = nodes[i]
+    if (!n || n.kind !== 'slider' || isTextSlider(n.params)) throw Error('目标节点需切换到配对图片')
+    const linked = providers(w, n)
+    if (pairedFields.some((field) => linked.has(field))) throw Error('目录由共享参数提供，请先断开对应连线')
+    if (linked.has(sliderTarget) || n.params[sliderTarget]) delete values[sliderTarget]
+    nodes[i] = { ...n, params: { ...n.params, ...values } }
+    return { nodes, edges: w.edges, selected: n.id }
+  }
+  const next = newBlock('slider', 0, 0, values)
+  place(nodes, next)
+  return { nodes, edges: w.edges, selected: next.id }
+}
 
 export type PresetKind = 'model' | 'dataset'
 export { modelPaths }
@@ -175,8 +215,33 @@ export function applyPreset(
   }
   if (!accepts(host, kind)) throw Error('目标节点不匹配')
   if (kind === 'model') return write(w, host, keys, params)
-  if (onlyDirectory) return write(w, host, ['data.directory'], params)
-  if (params['data.caption_format'] === 'layout_json' && effective(w, host)['data.flip'] === true)
+  const current = effective(w, host)
+  const maskKeys = ['data.mask_directory', 'data.mask_invert', 'data.mask_floor']
+  if (onlyDirectory) {
+    if (current['data.directory'] === params['data.directory'])
+      return write(w, host, ['data.directory'], params)
+    const next = { ...current, 'data.directory': params['data.directory'] }
+    detachImages(next)
+    return write(
+      w,
+      host,
+      ['data.directory', 'data.edits', ...(current['data.mask_directory'] ? maskKeys : [])],
+      next,
+    )
+  }
+  if (params['data.mask_directory'] && current['data.alpha_mask'])
+    throw Error('请先在工作流中关闭透明蒙版，再接入独立蒙版目录')
+  if (params['data.caption_format'] === 'layout_json' && current['data.flip'] === true)
     throw Error('布局 JSON 不支持水平翻转，请先在工作流中关闭此数据集的水平翻转')
-  return write(w, host, emptySlot(w, host) ? keys : datasetResourceKeys, params)
+  const clearMask = current['data.mask_directory'] && !params['data.mask_directory']
+  return write(
+    w,
+    host,
+    emptySlot(w, host)
+      ? keys
+      : clearMask
+        ? [...new Set([...datasetResourceKeys, ...maskKeys])]
+        : datasetResourceKeys,
+    params,
+  )
 }

@@ -103,6 +103,11 @@ class ServiceChecks(unittest.TestCase):
                     report, _ = inspect_branch(self.roots, compiled)
                     self.assertEqual(report["state"], case["state"])
                     self.assertEqual(report["plan"]["total_steps"], 4)
+                    if case["id"] == "slider_text":
+                        self.assertEqual(report["plan"]["steps_per_epoch"], 1)
+                        self.assertEqual(report["dataset"]["image_files"], 0)
+                        self.assertEqual(compiled.sources["data.slider_positive"], "slider")
+                        self.assertNotIn("slider_negative_dir", compiled.raw["data"])
                     if case["id"] in ("missing_anima", "missing_krea2"):
                         model = case["id"].removeprefix("missing_")
                         method, projection = ("lora", "cross_k") if model == "anima" else ("lokr", "attn_gate")
@@ -133,6 +138,54 @@ class ServiceChecks(unittest.TestCase):
 
     def compile(self, w=None):
         return compile_branch(self.roots, self.flow if w is None else w, "train")
+
+    def test_slider_data_source_roundtrip_and_conflicts(self):
+        from PIL import Image
+
+        minus = self.folder / "slider-minus"
+        minus.mkdir()
+        for i in range(3):
+            Image.new("RGB", (64, 64 + i * 16), "yellow").save(minus / f"{i}.png")
+        roots = Roots(self.folder / "slider-home", [(role, self.folder / name) for role, name in (
+            ("models", "model"), ("data", "data"), ("data", "slider-minus"),
+            ("output", "runs"), ("imports", "."),
+        )])
+        base = roots.reference(self.folder, ["imports"])
+        for mode, options in [
+            ("paired", dict(slider_positive_dir="data", slider_negative_dir="slider-minus")),
+            ("text", dict(slider_target="sky", slider_positive="red sky", slider_negative="blue sky")),
+        ]:
+            raw = {**self.raw, "data": dict(slider_mode=mode, resolution=64, **options)}
+            flow = import_native(roots, tomli_w.dumps(raw), base)
+            self.assertNotIn("set0", blocks(flow))
+            self.assertEqual(blocks(flow)["slider"]["params"]["data.slider_mode"], mode)
+            compiled = compile_branch(roots, flow, "train")
+            self.assertEqual(compiled.sources["data.slider_mode"], "slider")
+            report, identity = inspect_branch(roots, compiled)
+            self.assertEqual(report["state"], "ready")
+            self.assertEqual(report["dataset"]["slider_mode"], mode)
+            self.assertEqual(report["dataset"]["pairs"], 3 if mode == "paired" else 0)
+            self.assertEqual(report["dataset"]["image_files"], 6 if mode == "paired" else 0)
+            self.assertEqual(report["dataset"]["training_files"], report["dataset"]["image_files"])
+            if mode == "text":
+                self.assertEqual(report["dataset"]["unique_images"], 0)
+                self.assertEqual(report["dataset"]["unique_captions"], 3)
+                self.assertEqual(report["dataset"]["longest_caption_chars"], len("blue sky"))
+            else:
+                self.assertEqual(report["dataset"]["training_pairs"], 3)
+                self.assertEqual(sum(r["files"] for r in report["dataset"]["resolutions"]), 6)
+            self.assertNotIn("directory", tomllib.loads(compiled.native)["data"])
+            check_inputs(identity, preflight(compiled.cfg, verify_files=True))
+            imported = import_native(roots, compiled.native)
+            self.assertEqual(compile_branch(roots, imported, "train").cfg, compiled.cfg)
+            flow["nodes"].append(dict(id="preview", kind="preview", version=1, params={}))
+            flow["edges"].append(dict(source="dataset", target="preview", out="data", port="data"))
+            details, _ = inspect_branch(roots, compile_branch(roots, flow, "preview", "preview"), "preview")
+            self.assertEqual(len(details["examples"]), 6 if mode == "paired" else 0)
+            flow["nodes"].append(dict(id="more", kind="subset", version=1, params={}))
+            flow["edges"].append(dict(source="more", target="dataset", out="subset", port="subset"))
+            with self.assertRaisesRegex(Problem, "一个 Slider LoRA"):
+                compile_branch(roots, flow, "train")
 
     def test_optimizer_follows_base_in_sparse_workflows_and_portable_toml(self):
         for model, method in REGISTRY.matrix:

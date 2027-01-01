@@ -1,6 +1,6 @@
-// Keep all user-facing prose in the handbook. Replace only explicitly marked tables.
+// Keep the handbook readable as plain text. Use its visible structure to update generated sections.
 import { createHash } from 'node:crypto'
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import catalog from '../src/catalog.json' with { type: 'json' }
 import { offline } from '../src/flow/graph.ts'
@@ -13,6 +13,11 @@ import type { Field, Scalar, Socket, Value } from '../src/flow/types.ts'
 const file = (path: string) => fileURLToPath(new URL('../' + path, import.meta.url))
 const read = (path: string) => readFileSync(file(path), 'utf8').replace(/\r\n/g, '\n')
 export const handbook = 'docs/用户节点手册.md'
+const checksum = 'tools/node-manual.sha256.txt'
+const nodeSummary = /^`([\w-]+)` · /
+const returnLink = '[返回节点索引](#节点索引)'
+const indexIntro = '适用版本为 **LP-Canvas '
+const indexNote = '同一字段在不同组合中只计一次。'
 const version: string = JSON.parse(read('package.json')).version
 const { capabilities: caps, catalogs } = offline
 const registry = catalog.capabilities.components
@@ -30,13 +35,17 @@ const internal: Record<string, string> = {
   architecture: '旧版架构',
   variant: '旧版变体',
   'lora.groups': '分层训练策略列表（仅 LoRA）',
+  'training.stages': '训练阶段列表（按连接顺序执行）',
   'data.subsets': '数据集列表（有序）',
   'output.directory': '本次运行目录',
 }
 const visible = (key: string) => !Object.hasOwn(internal, key)
 const editable = Object.keys(fields).filter(visible)
 const code = (value: unknown) => '`' + String(value) + '`'
-const nodeLink = (kind: string) => `[${nodes[kind].title}](#node-${kind})`
+// Use plain headings so previews that escape HTML can still navigate the manual.
+const nodeHeading = (kind: string) => nodes[kind].title.replaceAll(' / ', ' 与 ')
+const nodeLink = (kind: string, title = nodes[kind].title) =>
+  '[' + title + '](#' + nodeHeading(kind).toLowerCase().replaceAll(' ', '-') + ')'
 const section = (body: string[]) => body.filter(Boolean).join('\n\n')
 function table(header: string[], rows: string[][]) {
   return [header, header.map(() => '---'), ...rows]
@@ -48,17 +57,12 @@ function table(header: string[], rows: string[][]) {
 }
 
 function index() {
-  // The offline suite check can verify this even without Node or installed packages.
-  const stamp = createHash('sha256')
-    .update([version, read('src/catalog.json'), read('src/flow/labels.ts')].join('\0'))
-    .digest('hex')
   return section([
-    `<!-- lp-catalog ${stamp} -->`,
-    `适用版本为 **LP-Canvas ${version}** 和 **LP-Trainer ${caps.engine_version}**。工作流格式 ${caps.workflow}，本机 API v${caps.api}。`,
-    `节点库共有 **${groups.length} 组、${entries.length} 类节点**，默认显示 ${new Set(templates.filter((t) => t.start).map((t) => t.group)).size} 组底模，每组 2 个训练入口。另有 ${templates.filter((t) => !t.start).length} 个专项示例。${modules.length} 个组件复用已有的 ${providers.size} 个字段。按原生字段名去重，全部组合合计 **${editable.length} 个可配置参数**，另有 ${Object.keys(internal).length} 个由服务、连线或兼容逻辑处理的字段。`,
+    `${indexIntro}${version}** 和 **LP-Trainer ${caps.engine_version}**。工作流格式 ${caps.workflow}，本机 API v${caps.api}。`,
+    `节点库共有 **${groups.length} 组、${entries.length} 类节点**，默认显示 ${new Set(templates.filter((t) => t.start).map((t) => t.group)).size} 组底模，每组 ${new Set(templates.flatMap((t) => (t.start ? [t.start.purpose] : []))).size} 个训练入口。另有 ${templates.filter((t) => !t.start).length} 个专项示例。${modules.length} 个组件复用已有的 ${providers.size} 个字段。按原生字段名去重，全部组合合计 **${editable.length} 个可配置参数**，另有 ${Object.keys(internal).length} 个由服务、连线或兼容逻辑处理的字段。`,
     table(
       ['节点库分组', '数量', '点击节点名查看接线和参数'],
-      groups.map((g) => [g.name, String(g.kinds.length), g.kinds.map(nodeLink).join(' · ')]),
+      groups.map((g) => [g.name, String(g.kinds.length), g.kinds.map((k) => nodeLink(k)).join(' · ')]),
     ),
     table(
       ['底模', '算法', '可在节点设置', '引擎字段总数'],
@@ -69,7 +73,7 @@ function index() {
         String(Object.keys(c.fields).length),
       ]),
     ),
-    `同一字段在不同组合中只计一次。按条件暂时停用的参数仍计入所属组合。单张工作流最多容纳 ${caps.limits.nodes} 个节点和 ${caps.limits.edges} 条连线。`,
+    `${indexNote}按条件暂时停用的参数仍计入所属组合。单张工作流最多容纳 ${caps.limits.nodes} 个节点和 ${caps.limits.edges} 条连线。`,
   ])
 }
 
@@ -142,7 +146,7 @@ function perModel(key: string, format: (f: Field) => string) {
     byValue.set(text, ids)
   }
   if (byValue.size === 1) return [...byValue.keys()][0]
-  return [...byValue].map(([s, ids]) => '**' + modelLabel([...ids]) + '**　' + s).join('<br>')
+  return [...byValue].map(([s, ids]) => '**' + modelLabel([...ids]) + '**　' + s).join('　·　')
 }
 function applicability(key: string) {
   const models = registry.base_models.filter((m) =>
@@ -279,17 +283,24 @@ function nodeInfo(kind: string) {
       )
       if (params.length) result.push('**' + display(name) + ' 参数**', parameterTable(params))
     }
+  } else if (kind === 'train_stage') {
+    result.push(
+      '从微调算法到训练任务依次串联，最多 32 段。各段学习率、曲线和预热默认沿用优化器，训练范围与算法实际创建的权重取交集。',
+      parameterTable(['training.stage_optimizer']),
+    )
   } else if (kind === 'layer_group') {
     result.push(
-      '训练范围见[训练层选择器](#node-layers)。本组可覆盖[秩和缩放](#node-adapter)及[学习率](#node-optimizer)，留空时继承对应组件的值。',
+      `训练范围见${nodeLink('layers')}。本组可覆盖${nodeLink('adapter', '秩和缩放')}及${nodeLink('optimizer', '学习率')}，留空时继承对应组件的值。`,
     )
   } else if (kind === 'new_lora') {
-    result.push('秩、缩放、丢弃率、LoRA+ 和调制层与[微调算法的 LoRA 参数](#node-adapter)相同。')
+    result.push(
+      `秩、缩放、丢弃率、分层学习率、LoRA+、DoRA 和调制层与${nodeLink('adapter', '微调算法的 LoRA 参数')}相同。`,
+    )
   } else if (direct.length) {
     if (groups.length) result.push('**保留在本节点的参数**')
     result.push(parameterTable(direct))
   }
-  result.push('[返回节点索引](#nodes)')
+  result.push(returnLink)
   return section(result)
 }
 
@@ -364,73 +375,102 @@ function validateCatalog() {
   }
 }
 
+// Only the node summary through the return link belongs to the generator.
+// Never search across another heading when an end line is missing.
+export function manualSections(text: string) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  const sections = new Map<string, { first: number; end: number; body: string }>()
+  const expected = ['index', ...kinds, 'rules', 'internal']
+  let group = ''
+  let heading = -1
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (line.startsWith('## ')) group = line.slice(3)
+    if (/^#{2,3} /.test(line)) heading = i
+    let name = nodeSummary.exec(line)?.[1]
+    if (line.startsWith(indexIntro)) name = 'index'
+    if (line.startsWith('| 使用条件 |')) name = 'rules'
+    if (line.startsWith('| 字段含义 |')) name = 'internal'
+    if (!name) continue
+    if (name !== expected[sections.size]) throw Error('手册章节缺失、重复或顺序错误，请核对 ' + name)
+    const first = i
+    if (name === 'rules' || name === 'internal') {
+      if (group !== '参数联动') throw Error('请核对参数联动表格位置')
+      while (lines[i + 1]?.startsWith('|')) i++
+    } else {
+      const isIndex = name === 'index'
+      if (isIndex) {
+        if (lines[heading] !== '## 节点索引') throw Error('请核对节点索引标题')
+      } else if (
+        lines[heading] !== '### ' + nodeHeading(name) ||
+        !groups.find((g) => g.name === group)?.kinds.includes(name) ||
+        !lines
+          .slice(heading + 1, i)
+          .join('')
+          .trim()
+      )
+        throw Error('请核对节点分组、标题和用途 ' + name)
+      while (isIndex ? !lines[i].startsWith(indexNote) : lines[i] !== returnLink) {
+        i++
+        if (i >= lines.length || lines[i].startsWith('#') || nodeSummary.test(lines[i]))
+          throw Error('手册章节未完整结束 ' + name)
+      }
+    }
+    sections.set(name, { first, end: i + 1, body: lines.slice(first, i + 1).join('\n') })
+  }
+  if (sections.size !== expected.length) throw Error('手册缺少章节 ' + expected[sections.size])
+  return { lines, sections }
+}
+
 export function renderManual(original: string) {
   validateCatalog()
-  const text = original.replace(/\r\n/g, '\n')
-  const expected = ['index', ...kinds, 'rules', 'internal']
-  const found: string[] = []
-  const content = text.replace(
-    /^<!-- lp:auto ([a-z0-9_-]+) -->\n[\s\S]*?^<!-- lp:end -->$/gm,
-    (_, name: string) => {
-      if (!expected.includes(name)) throw Error('手册有未知章节 ' + name)
-      found.push(name)
-      const body =
-        name === 'index'
-          ? index()
-          : name === 'rules'
-            ? restrictions()
-            : name === 'internal'
-              ? parameterTable(Object.keys(internal))
-              : nodeInfo(name)
-      return '<!-- lp:auto ' + name + ' -->\n\n' + body + '\n\n<!-- lp:end -->'
-    },
-  )
-  if (
-    found.join() !== expected.join() ||
-    text.split('<!-- lp:auto ').length !== expected.length + 1 ||
-    text.split('<!-- lp:end -->').length !== expected.length + 1
-  )
-    throw Error(
-      '请按节点库顺序核对手册章节和生成标记。缺少或重复的章节 ' +
-        expected.filter((n) => found.filter((s) => s === n).length !== 1).join('、'),
-    )
+  const { lines, sections } = manualSections(original)
+  const result: string[] = []
+  let cursor = 0
+  for (const [name, { first, end }] of sections) {
+    result.push(...lines.slice(cursor, first))
+    if (name === 'index') result.push(index())
+    else if (name === 'rules') result.push(restrictions())
+    else if (name === 'internal') result.push(parameterTable(Object.keys(internal)))
+    else result.push(nodeInfo(name))
+    cursor = end
+  }
+  const content = [...result, ...lines.slice(cursor)].join('\n')
+  if (/^\[lp-(auto-|end-|catalog\])|<!-- lp[:\-]|<a id=/m.test(content))
+    throw Error('请移除手册中遗留的生成标记和 HTML 锚点')
   for (const { title } of templates) {
     if (!content.includes('| ' + title + ' |')) throw Error('请在模板速查表补充 ' + title)
-  }
-  for (const { name, kinds } of groups) {
-    for (const k of kinds) {
-      const heading = `<a id="node-${k}"></a>\n\n### ${nodes[k].title}\n`
-      const preamble = content.slice(0, content.indexOf('<!-- lp:auto ' + k + ' -->'))
-      const prefix = preamble.slice(preamble.lastIndexOf('\n## '))
-      if (
-        !prefix.startsWith('\n## ' + name + '\n') ||
-        !prefix.includes(heading) ||
-        !prefix.split(heading)[1]?.trim()
-      )
-        throw Error('请在「' + name + '」补写节点用途并核对标题 ' + nodes[k].title)
-    }
   }
   return content
 }
 
-function main() {
-  const target = file(handbook)
-  const prev = readFileSync(target, 'utf8')
-  const next = renderManual(prev)
-  if (next === prev.replace(/\r\n/g, '\n')) {
-    console.log('用户节点手册已同步，' + entries.length + ' 类节点，' + editable.length + ' 个可设置参数')
-    return
-  }
-  if (process.argv.includes('--check')) throw Error('用户节点手册已过期，请运行 npm run docs:nodes')
+function replaceFile(target: string, prev: string | undefined, next: string) {
   const temp = target + '.' + process.pid + '.tmp'
   writeFileSync(temp, next, { flag: 'wx' })
   try {
-    if (readFileSync(target, 'utf8') !== prev) throw Error('手册在生成过程中已变化，请重新同步')
+    if ((existsSync(target) ? readFileSync(target, 'utf8') : undefined) !== prev)
+      throw Error('手册在生成过程中已变化，请重新同步')
     renameSync(temp, target)
   } catch (e) {
     unlinkSync(temp)
     throw e
   }
-  console.log('已更新 ' + handbook)
+}
+
+function main() {
+  const prev = readFileSync(file(handbook), 'utf8')
+  const next = renderManual(prev)
+  const stamp =
+    createHash('sha256')
+      .update([version, read('src/catalog.json'), read('src/flow/labels.ts'), next].join('\0'))
+      .digest('hex') + '\n'
+  const oldStamp = existsSync(file(checksum)) ? readFileSync(file(checksum), 'utf8') : undefined
+  const changed = next !== prev.replace(/\r\n/g, '\n')
+  const stale = stamp !== oldStamp?.replace(/\r\n/g, '\n')
+  if ((changed || stale) && process.argv.includes('--check'))
+    throw Error('用户节点手册已过期，请运行 npm run docs:nodes')
+  if (changed) replaceFile(file(handbook), prev, next)
+  if (stale) replaceFile(file(checksum), oldStamp, stamp)
+  console.log('用户节点手册已同步，' + entries.length + ' 类节点，' + editable.length + ' 个可设置参数')
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main()

@@ -22,9 +22,19 @@ def batch_detail(args, samples, plan, start=0, check=None):
         if sample.get("validation"):
             row["validation"] += int(not sample["flip"])
         else:
+            repeats = sample["repeats"]
+            if not row["variants"]:
+                row["repeats"] = repeats
+            elif row["repeats"] != repeats:
+                row["repeats_max"] = max(row.get("repeats_max", row["repeats"]), repeats)
+                row["repeats"] = min(row["repeats"], repeats)
             row["files"] += int(not sample["flip"])
             row["variants"] += 1
-            row["raw"] += sample["repeats"]
+            row["raw"] += plan.examples if sample.get("text_slider") else sample["repeats"]
+            # Preserve rows trigger an extra frozen forward for their microbatch.
+            # Count before dropping mixed tails, whose membership changes each epoch.
+            if sample.get("regularization") == "preserve":
+                resolutions.setdefault(tuple(sample["bucket"]), Counter())["preserve_raw"] += repeats
 
     per_epoch = Counter()
     uncertain = set()

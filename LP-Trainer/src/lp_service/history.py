@@ -118,6 +118,19 @@ def _from_weights(flow, target):
     nodes = {n["id"]: n for n in flow["nodes"]}
     edges = flow["edges"]
     link = next(e for e in edges if e["target"] == target and e["port"] == "adapted")
+    visited = set()
+    while nodes[link["source"]]["kind"] == "train_stage":
+        source = link["source"]
+        require(source not in visited, "训练阶段不能循环连接")
+        visited.add(source)
+        if any(e["source"] == source and e is not link for e in edges):
+            node = nodes[source]
+            new_id = uuid.uuid4().hex
+            _place(flow, dict(node, id=new_id), node.get("x", 0), node.get("y", 0) + 420)
+            edges.extend([dict(e, target=new_id) for e in edges if e["target"] == source])
+            link["source"] = new_id
+            source = new_id
+        link = next(e for e in edges if e["target"] == source and e["port"] == "adapted")
     adapter = nodes[link["source"]]
     source = adapter["id"]
 

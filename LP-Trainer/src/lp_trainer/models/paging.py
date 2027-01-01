@@ -128,6 +128,7 @@ class _Window:
         self.consumer = torch.cuda.current_stream(device)
         self.producer = torch.cuda.Stream(device=device)
         self.slots = [_Slot(size, device, self.producer, dtype, staging) for _ in range(2)]
+        self.staging = staging
         self.current = None
         self.prefix = 0
         self.batch_active = False
@@ -247,6 +248,13 @@ def enable_prefetch(model, count, device, emit, *, groups=None, staging=False):
     size = sum(p.weight.numel() for p in groups[0])
     if any(sum(p.weight.numel() for p in group) != size for group in groups):
         return False
+    # A queued task may just have retained its frozen weights for the next run.
+    # Recheck the actual room before locking an entire second copy into RAM.
+    from .frozen_reuse import staging_preferred
+
+    if not staging and (staging_preferred() or count * size * dtype.itemsize + 2 * 2**30 > available_host_bytes()):
+        staging = True
+        emit("memory_staging", message="为系统内存保留空间，权重预取改用两个暂存块")
     try:
         if staging:
             # Keep file-backed weights in place and cap locked RAM at two blocks.

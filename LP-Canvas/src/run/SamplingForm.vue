@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ComparisonStrengths from './ComparisonStrengths.vue'
 import { computed, ref } from 'vue'
 import { Plus, Trash2, Shuffle, SlidersHorizontal, TextCursorInput } from '@lucide/vue'
 import ParamSelect from '../ui/ParamSelect.vue'
@@ -80,15 +81,7 @@ function add() {
             {{ fileLabel(item) }}
           </label>
         </div>
-        <label class="base">
-          <input v-model="draft.baseline" type="checkbox" />
-          包含底模对照
-        </label>
-        <label class="entry-label">
-          权重强度
-          <input v-model="draft.strengths" placeholder="例如 0.6, 0.8, 1" aria-label="权重强度" />
-        </label>
-        <p>多档强度用逗号分开。每个提示词下的所有权重使用同一种子。</p>
+        <ComparisonStrengths :draft="draft" />
       </template>
     </section>
     <section>
@@ -270,8 +263,7 @@ h3 {
   overflow: auto;
   background: var(--surface);
 }
-.weight-choices label,
-.base {
+.weight-choices label {
   display: flex;
   gap: 8px;
   padding: 9px;

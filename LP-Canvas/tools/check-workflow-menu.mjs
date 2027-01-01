@@ -70,7 +70,8 @@ await withPage(async (page, server) => {
   assert.equal(await active.innerText(), second)
   const target = await tab(first).boundingBox()
   assert.ok((await popup.boundingBox()).y >= target.y + target.height)
-  assert.equal(await popup.getByRole('menuitem').count(), 3)
+  assert.equal(await popup.getByRole('menuitem').count(), 4)
+  assert.ok(await item('版本管理').isEnabled())
   assert.equal(await popup.locator('.keycap').count(), 4)
   await page.screenshot({ path: 'local/workflow-menu-light.png' })
   await page.screenshot({

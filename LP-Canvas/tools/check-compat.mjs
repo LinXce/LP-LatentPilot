@@ -11,6 +11,13 @@ await withPage(async (page, server) => {
   const button = (name) => page.getByRole('button', { name, exact: true })
   await loadNative(page, opts.native.replace('name = "same"', 'name = "private-name-qa"'))
   await page.locator('.connection').click()
+  await button('环境检查').click()
+  const env = page.getByRole('region', { name: '本机运行环境' })
+  await env.waitFor()
+  assert.match(await env.innerText(), /Python .*PyTorch/)
+  assert.match(await env.innerText(), /固定依赖匹配\s*\d+\s*\/\s*\d+/)
+  await button('收起检查').click()
+  assert.equal(await env.count(), 0)
   const readSaved = await captureSave(page)
   await button('导出诊断').click()
   const text = (await readSaved()).content
@@ -137,6 +144,12 @@ await withPage(async (page, server) => {
         'control',
         'output_sink',
         'training_sinks',
+        'slider_lora',
+        'slider_pairs',
+        'training_stages',
+        'workflow_links',
+        'workflow_versions',
+        'batch_training',
         'prompt_sizes',
         'device_monitor',
         'modules',
@@ -164,6 +177,8 @@ await withPage(async (page, server) => {
   legacy.nodes.sample.inputs = legacy.nodes.sample.inputs.filter((p) => p.id !== 'sample')
   legacy.nodes.sample.outputs = [sample]
   delete legacy.nodes.checkpoint
+  delete legacy.nodes.slider
+  delete legacy.nodes.train_stage
   delete legacy.components.base_models
   legacy.components.compatibility = legacy.components.compatibility.filter((pair) =>
     pair.base_model.startsWith('moss_'),
@@ -183,6 +198,10 @@ await withPage(async (page, server) => {
   await page.reload()
   await page.locator('.connection i.lit').waitFor()
   assert.equal(await page.locator('.library .entry').count(), 14)
+  assert.equal(await page.locator('.library .entry[data-kind="slider"]').count(), 0)
+  assert.equal(await page.locator('.library .entry[data-kind="train_stage"]').count(), 0)
+  await page.locator('.block.train header strong').click()
+  assert.equal(await button('添加训练阶段').count(), 0)
   assert.equal(await page.locator('.device-summary').count(), 0)
   assert.equal(await page.locator('.block.train [data-pin=checkpoint]').count(), 0)
   await page.locator('.block.train [data-pin=sample][data-side=out]').waitFor()
@@ -196,7 +215,7 @@ await withPage(async (page, server) => {
   assert.equal(await page.locator('.library .entry[data-kind="model"]').count(), 1)
   await filter.fill('')
   await page.locator('.flowname').click()
-  assert.doesNotMatch(await page.locator('.workflow-list').innerText(), /Anima|Krea|低显存/i)
+  assert.doesNotMatch(await page.locator('.workflow-list').innerText(), /Anima|Krea|低显存|Slider LoRA/i)
   assert.equal(await page.locator('.workflow-picker .tier-filter').count(), 0)
   assert.equal(await page.locator('.file-menu').getByText('数据处理与预览').count(), 0)
   assert.equal(

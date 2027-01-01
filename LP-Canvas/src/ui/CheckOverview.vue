@@ -11,6 +11,8 @@ import OperatorCandidates from './OperatorCandidates.vue'
 import RunForecast from './RunForecast.vue'
 import PreviousSettings from './PreviousSettings.vue'
 import BatchReport from './BatchReport.vue'
+import StagePlan from './StagePlan.vue'
+import SliderSummary from './SliderSummary.vue'
 import TrainingLayers from './TrainingLayers.vue'
 
 const props = defineProps<{ info: Check; flow?: Workflow }>()
@@ -71,7 +73,15 @@ const origin: Record<string, string> = {
     <p v-if="info.reason" class="error">{{ info.reason }}</p>
     <p v-if="info.state === 'download'">以下文件有缺失，完整模型、目标层和显存检查需要在补齐后进行。</p>
     <div v-if="info.plan && showsPlan" class="totals">
-      <span>
+      <span v-if="info.dataset?.slider_mode === 'paired'">
+        图片对
+        <strong>{{ info.dataset.pairs }} 对</strong>
+      </span>
+      <span v-else-if="info.dataset?.slider_mode === 'text'">
+        不同提示词
+        <strong>{{ info.dataset.unique_captions }} 条</strong>
+      </span>
+      <span v-else>
         图片
         <strong>{{ info.dataset?.image_files }}</strong>
       </span>
@@ -88,7 +98,26 @@ const origin: Record<string, string> = {
         <strong>{{ info.plan.total_steps }} 步</strong>
       </span>
     </div>
-    <div v-if="info.dataset && !info.examples">
+    <StagePlan
+      v-if="showsPlan && info.plan?.stages?.length"
+      :stages="info.plan.stages"
+      :multiplier="info.effective?.training?.optimizer === 'prodigy'"
+    />
+    <SliderSummary v-if="info.dataset?.slider_mode" :info="info" />
+    <p v-if="info.dataset?.masked_items">
+      {{ info.dataset.masked_items }} 个样本使用蒙版。预览中独立蒙版的低权重区域已压暗，训练原图保持不变。
+    </p>
+    <p
+      v-if="info.dataset?.regularization_examples?.class || info.dataset?.regularization_examples?.preserve"
+      class="validation-summary"
+    >
+      每轮正则化 · 类别图 {{ info.dataset.regularization_examples.class || 0 }} 次 · 保持底模
+      {{ info.dataset.regularization_examples.preserve || 0 }} 次
+      <template v-if="info.dataset.regularization_examples.preserve">
+        · 含保持底模样本的批次多一次前向
+      </template>
+    </p>
+    <div v-if="info.dataset && !info.dataset.slider_mode && !info.examples">
       <h4>
         {{ info.dataset.validation_files ? '全部数据' : '训练数据' }} ·
         {{ info.dataset.image_files }} 张图片
@@ -115,7 +144,7 @@ const origin: Record<string, string> = {
     </div>
     <BatchReport v-if="showsBatches" :info="info" />
     <section v-if="info.examples?.length" class="dataset-preview">
-      <div class="preview-overview">
+      <div v-if="!info.dataset?.slider_mode" class="preview-overview">
         <strong>{{ info.dataset?.image_files }} 张图片</strong>
         <span v-if="info.dataset?.validation_files">验证 {{ info.dataset.validation_files }} 张</span>
         <span>{{ info.dataset?.examples_per_subset.length }} 个数据集</span>
@@ -125,13 +154,24 @@ const origin: Record<string, string> = {
       <p v-if="info.dataset?.duplicate_files" class="caution">
         按图片内容发现 {{ info.dataset.duplicate_files }} 个重复文件。
       </p>
-      <p>按数据集顺序显示前 {{ info.examples.length }} 个样本，预览时不会随机丢弃文本标签。</p>
-      <div class="preview-grid">
+      <p v-if="info.dataset?.slider_mode === 'paired'">
+        左侧负向，右侧正向，按相同尺寸裁剪。显示前 {{ info.examples.length / 2 }} 对。
+      </p>
+      <p v-else>按数据集顺序显示前 {{ info.examples.length }} 个样本，预览时不会随机丢弃文本标签。</p>
+      <div class="preview-grid" :class="{ paired: info.dataset?.slider_mode === 'paired' }">
         <figure v-for="(item, i) in info.examples" :key="i">
           <img :src="'data:image/jpeg;base64,' + item.jpeg" :alt="item.name" />
           <figcaption>
             <strong>
               {{ item.name }}{{ item.flip ? ' · 水平翻转' : '' }}{{ item.alpha_mask ? ' · 蒙版' : '' }}
+              {{ item.external_mask ? ' · 独立蒙版' : '' }}
+              {{
+                item.regularization === 'preserve'
+                  ? ' · 保持底模'
+                  : item.regularization === 'class'
+                    ? ' · 类别图'
+                    : ''
+              }}
             </strong>
             <small>
               {{ item.size.join(' × ') }} → {{ item.bucket.join(' × ') }} ·

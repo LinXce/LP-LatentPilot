@@ -14,7 +14,10 @@ from lp_trainer.config import schema
 class ServiceCatalog(unittest.TestCase):
     def test_eight_contracts_cover_native_schema_and_ports(self):
         snap = snapshot()
-        self.assertEqual((len(snap["catalogs"]), len(NODES)), (8, 53))
+        self.assertEqual((len(snap["catalogs"]), len(NODES)), (8, 55))
+        self.assertIn("training_stages", snap["capabilities"]["features"])
+        self.assertIn("slider_lora", snap["capabilities"]["features"])
+        self.assertEqual(NODES["slider"]["outputs"][0]["id"], "subset")
         for feature in ("output_sink", "training_sinks", "prompt_sizes", "device_monitor"):
             self.assertIn(feature, snap["capabilities"]["features"])
         train, output = NODES["train"], NODES["output"]

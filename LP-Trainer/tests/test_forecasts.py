@@ -52,7 +52,7 @@ class ForecastTests(unittest.TestCase):
         from contextlib import closing, nullcontext
         from types import SimpleNamespace
 
-        from lp_service.forecasts import history
+        from lp_service.forecasts import bucket_signature, history
         from lp_service.store import _SCHEMA
 
         cfg = {"components": {"base_model": "moss", "adapter": "lora"}, "lora": {}, "training": {},
@@ -75,6 +75,44 @@ class ForecastTests(unittest.TestCase):
             self.assertEqual((previous["id"], previous["changes"]), ("37", []))
             self.assertTrue(exact)
             self.assertEqual([r["rate"] for r in rows], list(range(37, 5, -2)))
+            # The configured cap alone is insufficient to transfer speed or memory
+            # between datasets. Identical legacy data still matched above.
+            small = bucket_signature([dict(width=256, height=256, kept=2, batches=1)])
+            large = bucket_signature([dict(width=512, height=512, kept=2, batches=1)])
+            changed = dict(ident, data="other", buckets=large)
+            self.assertEqual(history(store, cfg, changed), ([], False))
+            db.execute("UPDATE submissions SET data=? WHERE id='37'",
+                       (json.dumps({"config": cfg, "identity": dict(ident, buckets=small)}),))
+            self.assertEqual(history(store, cfg, changed), ([], False))
+            rows, exact = history(store, cfg, dict(changed, buckets=small))
+            self.assertFalse(exact)
+            self.assertEqual([r["rate"] for r in rows], [37])
+
+    def test_bucket_cost_distinguishes_shapes_shares_and_microbatches_not_repetition(self):
+        from lp_service.forecasts import bucket_signature
+
+        a = dict(width=256, height=512, kept=6, batches=3)
+        b = dict(width=512, height=256, kept=2, batches=1)
+        dropped = dict(width=512, height=512, kept=0, batches=0)
+        self.assertIsNone(bucket_signature([dropped]))
+        key = bucket_signature([a, b])
+        self.assertEqual(key, bucket_signature([dropped, dict(b, kept=4, batches=2),
+                                                 dict(a, kept=12, batches=6)]))
+        self.assertNotEqual(key, bucket_signature([b, dict(a, kept=4, batches=2)]))
+        self.assertNotEqual(key, bucket_signature([a, dict(b, batches=2)]))
+        self.assertNotEqual(bucket_signature([a]), bucket_signature([b]))
+
+    def test_frozen_forward_matches_each_resolution_share_before_dropping_tails(self):
+        from lp_service.forecasts import bucket_signature
+
+        a = dict(width=256, height=512, raw=9, kept=8, batches=4)
+        b = dict(a, width=512, height=256)
+        key = bucket_signature([dict(a, preserve_raw=3), b])
+        self.assertNotEqual(key, bucket_signature([a, b]))
+        self.assertNotEqual(key, bucket_signature([a, dict(b, preserve_raw=3)]))
+        self.assertNotEqual(key, bucket_signature([dict(a, preserve_raw=6), b]))
+        self.assertEqual(key, bucket_signature([dict(a, raw=18, kept=16, batches=8, preserve_raw=6),
+                                                dict(b, raw=18, kept=16, batches=8)]))
 
     def test_previous_comparison_excludes_paths_and_prompts_and_additive_defaults(self):
         from lp_service.previous import compare
@@ -88,6 +126,15 @@ class ForecastTests(unittest.TestCase):
         data = compare(row, before, after, {"data": "after", "hashes": {}}, {"private-e": "h"})
         self.assertEqual(data["changes"], [{"key": "training.max_steps", "before": 3, "after": 7}])
         self.assertTrue(data["changed_model"] and data["changed_data"] and data["changed_groups"])
+        self.assertNotIn("private", repr(data))
+        after["training"]["stages"] = [{"max_steps": 2, "targets": "attention"}]
+        data = compare(row, before, after, {}, {})
+        self.assertTrue(data["changed_stages"])
+        self.assertEqual(data["changes"], [])
+        after["lora"].update(block_lr=[dict(start=0, end=2, ratio=.5)])
+        before["lora"].update(block_lr=["private-path"])
+        data = compare(row, before, after, {}, {})
+        self.assertEqual(data["changes"], [{"key": "lora.block_lr", "before": "格式异常", "after": "0–2 × 0.5"}])
         self.assertNotIn("private", repr(data))
 
     def test_muon_forecasts_keep_default_history_but_separate_changed_precision(self):

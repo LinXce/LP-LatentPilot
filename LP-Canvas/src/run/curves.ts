@@ -9,6 +9,10 @@ export const metrics = {
   images_per_sec: '图片吞吐（张/s）',
 }
 export type Metric = keyof typeof metrics
+export function metricLabels(mode?: Progress['slider_mode']) {
+  if (!mode) return metrics
+  return { ...metrics, images_per_sec: mode === 'paired' ? '配对吞吐（对/s）' : '噪声样本（份/s）' }
+}
 export const width = 680,
   height = 129,
   margin = 6

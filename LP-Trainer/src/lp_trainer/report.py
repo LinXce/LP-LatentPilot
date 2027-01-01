@@ -12,6 +12,8 @@ from .artifacts import Archive, inspect_only
 from .control import live_record
 from .files import UserError, plain_path, read_json, sha256
 from .kernels.stats import dispatch_metrics, initial_metrics
+from .phase_memory import FIELDS as MEMORY_FIELDS
+from .phase_memory import encoding_peaks
 from .plan import cursor, exports_ema, save_due
 
 _INVALID = (OSError, ValueError, KeyError, TypeError, SafetensorError, Image.DecompressionBombError)
@@ -23,7 +25,8 @@ _STATISTICS = ("offloaded", "trained_examples", "seconds", "setup_seconds", "upd
                "profile_updates", "profile_cuda", "profile_prepare_ms", "profile_data_ms", "profile_forward_ms",
                "profile_backward_ms", "profile_clip_ms", "profile_optimizer_ms", "profile_paged_update_ms",
                "profile_ema_ms", "profile_finish_ms", "disk_guard",
-               "activation_reductions", "activation_restores", "activation_final_level")
+               "activation_reductions", "activation_restores", "activation_final_level",
+               "zero_grad_streak", "unchanged_streak", "update_checks", "update_changes")
 
 
 def _journal(run, warnings, *, live):
@@ -54,6 +57,8 @@ def _journal(run, warnings, *, live):
                 last["initial"] = initial_metrics(item, prefetch_host_bytes)
             elif kind == "kernel_dispatch":
                 last["dispatch"] = dispatch_metrics(item.get("operators"))
+            elif kind == "stage":
+                last.update(encoding_peaks(item))
             if kind in ("checkpoint", "export", "sample") and isinstance(item.get("path"), str):
                 last["artifacts"].add(item["path"])
             if kind in ("progress", "stage", "training", "stopped", "completed", "error"):
@@ -235,8 +240,9 @@ def _outcome(run, report, last, checkpoints):
                     or not all(isinstance(p, str) for p in outputs)
                     or len(outputs) != len(expected) or set(outputs) != expected):
                 raise UserError("结果中的导出清单与已验证的权重不符")
-        measured = {k: result[k] for k in _STATISTICS
+        measured = {k: result[k] for k in (*_STATISTICS, *MEMORY_FIELDS)
                     if type(result.get(k)) in (int, float) and math.isfinite(result[k])}
+        measured.update({k: last[k] for k in MEMORY_FIELDS if k in last})
         measured.update(last.get("initial", {}))
         measured.update(last.get("dispatch", {}))
         report.update(status=status, step=step, metrics={**measured, "updated": step - initial})

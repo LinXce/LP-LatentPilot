@@ -45,8 +45,23 @@ export const strategies = {
   norm_rope_native: '分步归一化与旋转',
   int8_decode_native: '原生 INT8 反量化',
 }
-export type Strategy = keyof typeof strategies
+export type Strategy = keyof typeof strategies | `batch_${number}`
+export type BatchGoal = 'balanced' | 'memory' | 'throughput'
+export interface Timeline {
+  clock: 'cuda' | 'cpu'
+  updates: number
+  truncated: boolean
+  mean_ms: Record<string, number>
+}
+export function strategyLabel(id: Strategy, effectiveBatch?: number, batch?: number) {
+  if (effectiveBatch) {
+    const size = batch ?? Number(id.slice(6))
+    if (size) return size + ' × ' + effectiveBatch / size + (id === 'current' ? ' · 当前' : '')
+  }
+  return strategies[id as keyof typeof strategies] || id
+}
 interface BucketCase {
+  preservation?: boolean
   bucket: number[]
   batch: number
   batches: number
@@ -62,6 +77,13 @@ export interface Trial {
   segments?: BucketResult[]
   id: Strategy
   changes: Params
+  training?: Params
+  timeline?: Timeline
+  batch?: number
+  accumulation?: number
+  steps_per_epoch?: number
+  total_steps?: number
+  partial?: boolean
   error?: string
   inactive?: string
   it_per_sec?: number
@@ -88,6 +110,11 @@ export interface Tuning {
   error?: string
   machine?: { device: 'cuda' | 'cpu'; name: string; threads?: number; total_mib?: number }
   work?: {
+    effective_batch?: number
+    goal?: BatchGoal
+    skipped?: { batch: number; accumulation: number; reason: string }[]
+    slider_mode?: 'paired' | 'text' | 'off'
+    stage_scope?: 'all'
     multi_bucket?: boolean
     segments?: BucketCase[]
     covered_batches?: number
@@ -111,6 +138,7 @@ export interface Tuning {
   extra_candidates?: number
   results?: Trial[]
   original?: Params
+  original_training?: Params
   budget_gib?: number
   recommended?: Strategy | null
 }
@@ -120,6 +148,9 @@ export function tuningContext(w: Workflow, host: Block, snapshot: Snapshot, plan
   const [base, method] = selection(w, host)
   const fields = snapshot.catalogs[base + '/' + method]?.fields
   const values = effective(w, host, snapshot.capabilities.nodes)
+  const train = target ? effective(w, target, snapshot.capabilities.nodes) : {}
+  const total =
+    Number(train['training.batch_size'] ?? 1) * Number(train['training.gradient_accumulation_steps'] ?? 1)
   const setting = (k: string) =>
     (k.startsWith('runtime.') ? plan?.changes[k.slice(8)] : undefined) ?? values[k] ?? fields?.[k]?.default
   const mode = setting('runtime.compute_mode')
@@ -128,6 +159,9 @@ export function tuningContext(w: Workflow, host: Block, snapshot: Snapshot, plan
     target,
     cuda,
     mode,
+    canBatch: target?.kind === 'train' && snapshot.capabilities.features.includes('batch_tuning'),
+    canProfile: snapshot.capabilities.features.includes('timing_profile'),
+    effectiveBatch: Number.isInteger(total) && total >= 2 && total <= 64 ? total : 4,
     canOptimize:
       cuda &&
       (mode === 'fast_int8' || mode === 'fast_bf16') &&
@@ -158,7 +192,12 @@ export function applyTrial(
   trial: Trial,
   plan?: AccelerationPlan,
 ) {
-  if (trial.error || trial.inactive || !trial.it_per_sec || !Object.keys(trial.changes).length)
+  if (
+    trial.error ||
+    trial.inactive ||
+    !trial.it_per_sec ||
+    !(Object.keys(trial.changes).length || Object.keys(trial.training ?? {}).length)
+  )
     throw Error('没有可应用的设置')
   if (!users(w, host.id).some((t) => t.id === target)) throw Error('训练分支已变化，请重新测速')
   let next = { ...w, target }
@@ -185,36 +224,50 @@ export function applyTrial(
   const catalog = snapshot.catalogs[selection(w, host).join('/')]?.fields
   // The strategy may have selected a value in a legacy kernel container.
   // Route both the baseline and the timed overrides to their actual owners.
-  for (const [name, value] of Object.entries({ ...plan?.changes, ...trial.changes })) {
-    const baseline =
-      !Object.hasOwn(trial.changes, name) &&
-      ['adaptive_cache', 'kernel_mode', 'ffn_chunk_rows', 'vae_tiling'].includes(name)
-    const key = 'runtime.' + name
-    if ((!baseline && !fieldsForTuning.some((k) => k === name)) || !catalog?.[key] || Array.isArray(value))
-      throw Error('无法应用此测速参数')
-    const owner = fieldOwner(next, runtime(), key, snapshot.capabilities.nodes)
-    if (owner.kind === 'value') throw Error('参数由共享值提供，请在来源节点调整。')
-    let id = owner.id
-    if (users(next, id).length > 1) {
-      const split = isolate(next, id)
-      next = { ...next, nodes: split.nodes, edges: split.edges }
-      id = split.selected
-      isolated = true
+  const edits: [string, Params][] = [
+    ['runtime.', { ...plan?.changes, ...trial.changes }],
+    ['training.', trial.training ?? {}],
+  ]
+  for (const [prefix, values] of edits)
+    for (const [name, value] of Object.entries(values)) {
+      const training = prefix === 'training.'
+      const baseline =
+        !Object.hasOwn(trial.changes, name) &&
+        ['adaptive_cache', 'kernel_mode', 'ffn_chunk_rows', 'vae_tiling'].includes(name)
+      const key = prefix + name
+      const allowed = training
+        ? ['batch_size', 'gradient_accumulation_steps'].includes(name) &&
+          typeof value === 'number' &&
+          Number.isInteger(value) &&
+          value > 0 &&
+          value <= (name === 'batch_size' ? 64 : 8)
+        : baseline || fieldsForTuning.some((k) => k === name)
+      if (!allowed || !catalog?.[key] || Array.isArray(value)) throw Error('无法应用此测速参数')
+      const root = training ? next.nodes.find((n) => n.id === target && n.kind === 'train') : runtime()
+      if (!root) throw Error('找不到对应的训练任务')
+      const owner = fieldOwner(next, root, key, snapshot.capabilities.nodes)
+      if (owner.kind === 'value') throw Error('参数由共享值提供，请在来源节点调整。')
+      let id = owner.id
+      if (users(next, id).length > 1) {
+        const split = isolate(next, id)
+        next = { ...next, nodes: split.nodes, edges: split.edges }
+        id = split.selected
+        isolated = true
+      }
+      // Do not restore unrelated inactive overrides when changing a compute mode.
+      // The backend verifies all effective fields before we commit this edit.
+      next = {
+        ...next,
+        nodes: next.nodes.map((n) => {
+          if (n.id !== id) return n
+          const edited = { ...n, params: { ...n.params, [key]: value } }
+          if (n.inactive && key in n.inactive) {
+            edited.inactive = { ...n.inactive }
+            delete edited.inactive[key]
+          }
+          return edited
+        }),
+      }
     }
-    // Do not restore unrelated inactive overrides when changing a compute mode.
-    // The backend verifies all effective fields before we commit this edit.
-    next = {
-      ...next,
-      nodes: next.nodes.map((n) => {
-        if (n.id !== id) return n
-        const edited = { ...n, params: { ...n.params, [key]: value } }
-        if (n.inactive && key in n.inactive) {
-          edited.inactive = { ...n.inactive }
-          delete edited.inactive[key]
-        }
-        return edited
-      }),
-    }
-  }
   return { nodes: next.nodes, edges: next.edges, isolated, runtime: runtime().id }
 }

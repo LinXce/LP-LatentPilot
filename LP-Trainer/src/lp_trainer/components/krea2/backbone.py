@@ -14,12 +14,15 @@ from ...models.weights import assign, tensors
 from .spec import PATHS, dit_key, projection, stage_conditioning
 
 
-def _items(part, *, text, device, dtype, on_cpu=()):
-    # Safetensors exposes CPU views. Select keys before any dtype conversion or transfer.
-    for raw, value, rotation, extras in tensors(part, "transformer"):
+def _items(part, *, text, device, dtype, on_cpu=(), compress=False):
+    # Filter by header before requesting ANY payload. The text encoder needs
+    # only its fusion weights, even when combined with the 24 GiB denoiser.
+    def select(raw):
         name = dit_key(raw)
-        if name.startswith(("text_fusion.", "txt_in.")) != text:
-            continue
+        return name if name.startswith(("text_fusion.", "txt_in.")) == text else None
+
+    stream = text or (compress and not part.get("quantization"))
+    for name, value, rotation, extras in tensors(part, "transformer", select=select, stream=stream):
         if name.endswith(".scale_shift_table") and value.ndim == 1:
             value = value.view(6, -1)
         if "block_scale" in extras:
@@ -159,7 +162,8 @@ def load_dit(part, device, dtype, offloaded, storage, *, accelerate_compression=
         raise UserError("Krea 2 的 runtime.offload_blocks 超出主块数量")
     cpu = tuple(projection(i, p) + ".weight" for i in range(offloaded) for p in PATHS)
     return assign(model, part, "transformer", device=device, dtype=dtype, storage=storage,
-                  items=_items(part, text=False, device=device, dtype=dtype, on_cpu=cpu),
+                  items=_items(part, text=False, device=device, dtype=dtype, on_cpu=cpu,
+                               compress=storage != "native"),
                   on_cpu=cpu, quantize_if=_is_block_projection,
                   fp32_if=_fp32, accelerate_compression=accelerate_compression,
                   stream_if=stage_conditioning if low_vram else None)

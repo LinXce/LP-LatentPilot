@@ -15,6 +15,7 @@ from .config_fields import COMMON_FIELDS, fields_for, parse_value, validate_prom
 from .config_paths import resolve_path, search_dirs, validate_model_paths, validate_output
 from .data.size import SIZE_FIELDS, inactive_size
 from .data.size import mp_pixels as mp_pixels
+from .data.slider_options import SLIDER_REQUIRED, validate_slider
 from .files import UserError, validate_name
 from .files import plain_path as plain_path
 from .kernels.settings import MUON_UPDATE as MUON_UPDATE
@@ -22,7 +23,8 @@ from .kernels.settings import validate_requests
 from .optimizer_spec import check_dependency, muon_precisions, unused_options
 
 SUBSET_FIELDS = {"directory", "caption_format", "fixed_caption", "caption_extension",
-                 "prefix", "suffix", "recursive", "repeats", "weight", "flip", "alpha_mask", "validation_only"}
+                 "prefix", "suffix", "recursive", "repeats", "sampling_share", "edits", "weight", "flip",
+                 "alpha_mask", "mask_directory", "mask_invert", "mask_floor", "regularization", "validation_only"}
 
 
 class SubsetError(UserError):
@@ -33,6 +35,11 @@ class SubsetError(UserError):
 
 
 def validate_caption(subset, index=0):
+    from .data.adjustments import changes
+
+    _, rules = changes(subset.get("edits", []))
+    if rules and subset["caption_format"] == "layout_json":
+        raise SubsetError(index, "edits", "布局 JSON 含空间信息，不能执行逗号标签替换")
     if any("\0" in subset[key] for key in ("fixed_caption", "prefix", "suffix")):
         raise UserError("文本标签含非法字符")
     if (subset["caption_format"] == "fixed") != bool(subset["fixed_caption"].strip()):
@@ -45,12 +52,26 @@ def validate_caption(subset, index=0):
             raise SubsetError(index, field, "布局 JSON 含空间信息，不支持文本标签前后缀和水平翻转")
 
 
+def validate_regions(subset, index=0):
+    folder = subset.get("mask_directory")
+    if folder and subset.get("alpha_mask"):
+        raise SubsetError(index, "mask_directory", "独立蒙版和透明蒙版只能选择一种")
+    if folder and not Path(folder).is_dir():
+        raise SubsetError(index, "mask_directory", f"独立蒙版目录不存在 {folder}")
+    if not folder and subset.get("mask_invert"):
+        raise SubsetError(index, "mask_invert", "反转蒙版需要选择独立蒙版目录")
+    if not (folder or subset.get("alpha_mask")) and subset.get("mask_floor"):
+        raise SubsetError(index, "mask_floor", "设置背景权重需要先启用蒙版")
+    if subset.get("regularization", "off") != "off" and subset.get("validation_only"):
+        raise SubsetError(index, "regularization", "正则化数据集不能同时用于验证")
+
+
 def _validate_data(data, base, fields):
     if data["validation_split"] >= 1:
         raise UserError("data.validation_split 必须小于 1，需保留训练样本")
     if bool(data["directory"]) == bool(data["subsets"]):
         raise UserError("data.directory 与 data.subsets 需要且只能指定一个")
-    dirs = []
+    dirs, masks = [], {}
     uses_tags = False
     for index, raw in enumerate(data["subsets"] or [data]):
         if raw is not data:
@@ -62,21 +83,36 @@ def _validate_data(data, base, fields):
                     or (Path(raw["directory"]).drive and not Path(raw["directory"]).is_absolute())):
                 raise UserError("data.subsets.directory 路径无效")
             raw["directory"] = str((base / raw["directory"]).resolve())
+            if raw.get("mask_directory"):
+                raw["mask_directory"] = resolve_path("data.subsets.mask_directory", raw["mask_directory"],
+                                                     base, None, resuming=False)
         subset = {**data, **raw}
         folder = Path(subset["directory"])
         if not folder.is_dir() or str(folder) in dirs:
             raise UserError(f"数据集目录不存在或重复 {folder}")
         dirs.append(str(folder))
         validate_caption(subset, index)
+        validate_regions(subset, index)
+        if subset["mask_directory"]:
+            masks[index] = Path(subset["mask_directory"])
         uses_tags |= subset["caption_format"] in ("tags", "layout_json")
-    held = [s.get("validation_only", data["validation_only"]) for s in (data["subsets"] or [data])]
+    from .data.adjustments import mixture
+
+    for index, mask in masks.items():
+        if any(mask.is_relative_to(d) or Path(d).is_relative_to(mask) for d in dirs):
+            raise SubsetError(index, "mask_directory", "独立蒙版目录与任一图片目录都不能重叠")
+    subsets = [{**data, **s} for s in data["subsets"]] or [data]
+    mixture(subsets)
+    held = [s["validation_only"] for s in subsets]
     if all(held):
         raise UserError("data.validation_only 至少保留一个用于训练的目录")
+    if not any(s["regularization"] == "off" and not s["validation_only"] for s in subsets):
+        raise UserError("data.regularization 正则化数据集需要搭配至少一个普通训练数据集")
     if any(held) and data["validation_split"]:
         raise UserError("data.validation_split 与独立验证目录不能同时使用")
     if data["tag_csv"] and (not uses_tags or not Path(data["tag_csv"]).is_file()):
         raise UserError("标签分类表必须是 layout_json 或 tags 使用的本地 CSV 文件")
-    return dirs
+    return [*dirs, *map(str, masks.values())]
 
 
 def _validate_sample(sample, fields):
@@ -90,7 +126,7 @@ def _validate_sample(sample, fields):
         raise UserError("请指定至少一种采样时机")
 
 
-def _validate_training(config, items):
+def _validate_training(config, items, selected, fields):
     train = config["training"]
     if config.get("lora", {}).get("down_init", "kaiming") != "kaiming" and config["resume"]["weights"]:
         raise UserError("resume.weights 已提供初始权重，请移除 SVD 初始化设置")
@@ -110,6 +146,18 @@ def _validate_training(config, items):
             raise UserError(f"training.{k} 不用于 {kind} 优化器")
     if train["max_epochs"] and "training.max_steps" in items:
         raise UserError("training.max_epochs 与显式 max_steps 只能选择一个")
+    if train["stages"]:
+        from .phases import validate_stages
+
+        if "training.max_steps" in items or train["max_epochs"]:
+            raise UserError("training.stages 已定义每段时长，请移除外层 training.max_steps 和 training.max_epochs")
+        train["stages"] = validate_stages(train["stages"], selected, fields)
+        if train["stage_optimizer"] != "restart":
+            for row in train["stages"]:
+                row.setdefault("stage_optimizer", train["stage_optimizer"])
+            train["stage_optimizer"] = "restart"
+    elif train["stage_optimizer"] != "restart":
+        raise UserError("training.stage_optimizer 需要设置 training.stages")
     if train["warmup_ratio"] and train["warmup_steps"]:
         raise UserError("training.warmup_ratio 与预热步数不能同时大于 0")
     if train["warmup_start_ratio"] and not (train["warmup_ratio"] or train["warmup_steps"]):
@@ -136,8 +184,9 @@ def schema(base_model=None, adapter=None) -> dict:
                        for k, f in fields.items()},
             "exclusive": [["resume.state", "resume.weights"], ["output.directory", "output.parent"],
                           list(SIZE_FIELDS)],
-            "requires": {"data.caption_format=fixed": ["data.fixed_caption"]},
-            "one_of": [["data.directory", "data.subsets"]],
+            "requires": {"data.caption_format=fixed": ["data.fixed_caption"],
+                         **{"data.slider_mode=" + mode: list(keys) for mode, keys in SLIDER_REQUIRED.items()}},
+            "one_of": [["data.directory", "data.subsets", "data.slider_mode"]],
             "subset_fields": sorted(SUBSET_FIELDS)}
 
 
@@ -232,19 +281,21 @@ def parse(raw, base, *, models_only=False, data_only=False, base_model=None, ada
     config = _resolve_values(items, fields, selected, base)
 
     data, out, resume = config["data"], config["output"], config["resume"]
+    slider_dirs = None if models_only else validate_slider(config, fields)
     if data_only:
-        _validate_data(data, base, fields)
-        _validate_training(config, items)
+        if slider_dirs is None:
+            _validate_data(data, base, fields)
+        _validate_training(config, items, selected, fields)
         return config
     validate_name(out["name"], "output.name")
     validate_model_paths(config, base)
     if models_only:
         return config
 
-    directories = _validate_data(data, base, fields)
+    directories = _validate_data(data, base, fields) if slider_dirs is None else slider_dirs
     _resume_optimizer(config, fields, items)
     _validate_sample(config["sample"], fields)
-    _validate_training(config, items)
+    _validate_training(config, items, selected, fields)
     if config["runtime"].get("low_vram"):
         # Resolve the policy before preflight, cache identity and worker snapshots.
         # The caller's editable values stay untouched. Depth is known at placement.

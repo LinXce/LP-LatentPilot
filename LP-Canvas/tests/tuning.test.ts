@@ -13,6 +13,35 @@ const rt = (w: Workflow) => node(w, 'runtime')!
 const specs = offline.capabilities.nodes
 const trial: Trial = { id: 'prefetch', it_per_sec: 2, changes: { prefetch_batches: 2 } }
 
+test('batch sweep only edits the active task and isolates a common batch input', () => {
+  let w = create()
+  const task = node(w, 'train')!
+  w = { ...w, ...expandParts(w, task, specs, 'batch') }
+  const key = 'training.batch_size'
+  const original = fieldOwner(w, node(w, 'train')!, key, specs)
+  assert.equal(original.kind, 'batch')
+  w.nodes.push(newBlock('train', 0, 0, {}, 'second'))
+  w.edges.push(link(original.id, 'second', 'batch'))
+  const old = structuredClone(w)
+  const candidate: Trial = {
+    id: 'batch_2',
+    it_per_sec: 2,
+    changes: {},
+    training: { batch_size: 2, gradient_accumulation_steps: 2 },
+  }
+  const out = applyTrial(w, rt(w), 'train', offline, candidate)
+  assert.equal(out.isolated, true)
+  const next = readWorkflow(JSON.stringify({ ...w, nodes: out.nodes, edges: out.edges }))
+  assert.deepEqual(w, old)
+  assert.equal(effective(next, node(next, 'train')!, specs)[key], 2)
+  assert.equal(effective(next, node(next, 'train')!, specs)['training.gradient_accumulation_steps'], 2)
+  assert.equal(fieldOwner(next, node(next, 'second')!, key, specs).id, original.id)
+  assert.deepEqual(node(next, original.id)?.params, original.params)
+  const invalid: Params[] = [{ batch_size: 0 }, { seed: 4 }, { gradient_accumulation_steps: 9 }]
+  for (const training of invalid)
+    assert.throws(() => applyTrial(w, rt(w), 'train', offline, { ...candidate, training }), /无法应用/)
+})
+
 test('timing follows the target and never mutates the other consumer of a shared runtime', () => {
   const w = create()
   w.nodes.push(newBlock('train', 0, 0, {}, 'second'))

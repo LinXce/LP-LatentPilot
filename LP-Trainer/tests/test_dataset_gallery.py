@@ -36,6 +36,34 @@ class DatasetGalleryTests(unittest.IsolatedAsyncioTestCase):
         self.auth = {"X-LP-Session": session.json()["token"]}
         self.path = "/api/v1/library/gallery"
 
+    async def test_relative_pairs_missing_conflicts_and_authorized_images(self):
+        for relative in ("cool/test/1.png", "warm/test/1.jpg", "cool/2.png", "warm/3.png", "warm/3.jpg"):
+            target = self.data / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (32, 64), "red").save(target)
+        path = "/api/v1/library/paired"
+        body = {"negative": self.ref + "/cool", "positive": self.ref + "/warm"}
+        page = (await self.api.post(path, json=body, headers=self.auth)).json()
+        self.assertEqual((page["pairs"], page["missing"], page["conflicts"]), (1, 1, 1))
+        self.assertEqual(page["items"][-1]["name"], "test/1")
+        for key, item in zip(page["keys"], page["items"][-1]["sides"], strict=True):
+            image = await self.api.get(f"{self.path}/{key}/{item}/thumb", headers=self.auth)
+            self.assertEqual(image.json()["width"], 32)
+            large = await self.api.get(f"{self.path}/{key}/{item}/large", headers=self.auth)
+            self.assertEqual(Image.open(BytesIO(large.content)).size, (32, 64))
+        result = await self.api.get(path + "/" + "/".join(page["keys"]) + "?issues=true", headers=self.auth)
+        self.assertEqual(result.json()["total"], 2)
+        swapped = await self.api.get(path + "/" + "/".join(reversed(page["keys"])), headers=self.auth)
+        self.assertEqual(swapped.status_code, 410)
+        listing = path + "/" + "/".join(page["keys"])
+        found = (await self.api.get(listing, params={"q": "TEST/"}, headers=self.auth)).json()
+        self.assertEqual(found["items"], page["items"][-1:])
+        for _ in range(3):
+            await self.gallery()
+        self.assertEqual((await self.api.get(listing, headers=self.auth)).status_code, 410)
+        unsafe = await self.api.post(path, json={**body, "negative": self.ref + "/../"}, headers=self.auth)
+        self.assertGreaterEqual(unsafe.status_code, 400)
+
     async def gallery(self, payload=None, expected=200):
         params = {"data.directory": self.ref, **(payload or {})}
         reply = await self.api.post(self.path, json={"payload": params}, headers=self.auth)

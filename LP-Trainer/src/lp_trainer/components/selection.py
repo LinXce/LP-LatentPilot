@@ -68,6 +68,10 @@ class Selection:
                 raise UserError("底模导出名称冲突或缺少映射清单")
             layout.export_names = aliases
         self.adapter.check_layout(options, layout, weights)
+        if cfg["training"].get("stages"):
+            from ..phases import scopes
+
+            layout.stage_masks = scopes(cfg["training"], layout)
         return layout
 
     def estimate(self, cfg, parts, samples, layout, *, tokens=None):
@@ -82,6 +86,8 @@ class Selection:
             shapes = tuple(self.adapter.parameter_shapes(options, layout))
             costs["optimizer_bytes"] = buffer_bytes(kind, count, shapes, cfg["training"])
         result = self.model.estimate(cfg, parts, samples, count, tokens, **costs)
+        if options.get("dora"):
+            result["dora_channels"] = sum(rows for _, rows in layout.values())
         if result.get("low_vram") and count:
             from .memory import budget_updates
 
@@ -98,6 +104,8 @@ class Selection:
         run.resources = self.estimate(run.cfg, run.parts, run.inputs["samples"], layout, tokens=tokens)
         session = self.model.build(run, device)
         bound = self.adapter.bind(run, session.model, layout, device)
+        if masks := getattr(layout, "stage_masks", None):
+            bound.stage_masks = masks
         session.enable_training(preserve_rng=bound.preserve_rng)
         params = bound.params
         trainable = {id(p) for p in session.model.parameters() if p.requires_grad}

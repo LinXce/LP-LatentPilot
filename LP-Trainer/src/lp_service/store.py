@@ -159,39 +159,61 @@ class Store:
                 self.operation = ""
 
     def enqueue(self, request, digest, record):
-        cfg = record["config"]
-        identity = record["identity"]
+        return self.enqueue_many(request, digest, [record])[0]
+
+    def submitted_batch(self, request, digest, size, db=None):
+        if db is None:
+            with self.connection() as conn:
+                conn.execute("BEGIN")
+                return self.submitted_batch(request, digest, size, conn)
+        first = self.submitted(request, digest, db)
+        if not first:
+            return None
+        # ':' cannot occur in a client request_id. The first run reserves the
+        # external ID against both single and batch submissions.
+        keys = [first] + [self.submitted(f"{request}:{i}", digest, db) for i in range(1, size)]
+        require(all(keys), "批量任务记录不完整，请核对本地队列", status=409)
+        return keys
+
+    def enqueue_many(self, request, digest, records):
         with self.connection(True) as db:
-            if existing := self.submitted(request, digest, db):
+            if existing := self.submitted_batch(request, digest, len(records), db):
                 return existing
             require(not self.closing, "本地服务正在停止，不再接收任务", status=409)
             require(not self.operation, f"正在{self.operation}，请结束后再提交训练", status=409)
-            key = uuid.uuid4().hex
-            now = time.time()
-            db.execute(
-                """INSERT INTO runs(id,request,digest,created,updated,name,target,device,base_model,
-              adapter,status,plan,workflow,engine,start_step) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    key,
-                    request,
-                    digest,
-                    now,
-                    now,
-                    cfg["output"]["name"],
-                    record["target"],
-                    cfg["runtime"]["device"],
-                    cfg["components"]["base_model"],
-                    cfg["components"]["adapter"],
-                    "queued",
-                    dump(record["plan"]),
-                    record["flow"]["id"],
-                    identity["engine"],
-                    record.get("start_step", 0),
-                ),
-            )
-            db.execute("INSERT INTO submissions VALUES(?,?,?)", (key, dump(record), fingerprint(record)))
-            append(db, key, "status", {"status": "queued"})
-            return key
+            return [self._insert(db, request if i == 0 else f"{request}:{i}", digest, record)
+                    for i, record in enumerate(records)]
+
+    @staticmethod
+    def _insert(db, request, digest, record):
+        cfg = record["config"]
+        identity = record["identity"]
+        key = uuid.uuid4().hex
+        now = time.time()
+        db.execute(
+            """INSERT INTO runs(id,request,digest,created,updated,name,target,device,base_model,
+          adapter,status,plan,workflow,engine,start_step) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                key,
+                request,
+                digest,
+                now,
+                now,
+                cfg["output"]["name"],
+                record["target"],
+                cfg["runtime"]["device"],
+                cfg["components"]["base_model"],
+                cfg["components"]["adapter"],
+                "queued",
+                dump(record["plan"]),
+                record["flow"]["id"],
+                identity["engine"],
+                record.get("start_step", 0),
+            ),
+        )
+        db.execute("INSERT INTO submissions VALUES(?,?,?)", (key, dump(record), fingerprint(record)))
+        append(db, key, "status", {"status": "queued"})
+        return key
 
     def snapshot(self, key):
         with self.connection() as db:

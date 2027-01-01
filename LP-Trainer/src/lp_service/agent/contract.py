@@ -56,7 +56,7 @@ class Binding(Lookup):
 class NodeEdit(Input):
     kind: NodeId | None = Field(default=None, description="新增时必填。已有节点不能更换类型。")
     params: dict[str, Any] = Field(default_factory=dict, description="只传要修改的键，null 清除显式值")
-    use: Binding | None = Field(default=None, description="把模型或数据集资源复制到 model 或 subset 节点")
+    use: Binding | None = Field(default=None, description="模型、普通数据集、配对图片分别填入 model、subset、slider")
     label: str | None = Field(default=None, max_length=120)
     x: float | None = Field(default=None, gt=-1e7, lt=1e7)
     y: float | None = Field(default=None, gt=-1e7, lt=1e7)
@@ -79,6 +79,8 @@ class Group(Input):
 
 class Collection(Input):
     primary: Index = 0
+    paired: bool = Field(default=False, description="配对图片按负向、正向排列，均为递归读取的目录")
+    caption: str = Field(default="", max_length=4096, description="配对两端共用的中性描述")
     entries: list[Group] = Field(min_length=1, max_length=256)
     note: str = Field(default="", max_length=2048)
 

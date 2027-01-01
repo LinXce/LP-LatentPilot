@@ -11,6 +11,7 @@ from ..catalog import catalog
 from ..errors import require
 from ..library import Library
 from ..library_content import validate
+from ..library_sets import pack
 from ..resources import Roots, path_role, required_at_binding
 from ..store import Store
 
@@ -95,9 +96,18 @@ class Workspace:
         return params
 
     def preset(self, node_kind, binding):
-        require(node_kind in ("model", "subset"), "仅 model 和 subset 节点可套用资源")
+        require(node_kind in ("model", "subset", "slider"), "仅 model、subset 和 slider 节点可套用资源")
         kind = "model" if node_kind == "model" else "dataset"
         item = self.read(binding.id, binding.revision, kind)
+        pair = item.get("collection", {}).get("paired", False)
+        require(pair == (node_kind == "slider"), "配对图片仅用于 Slider LoRA，普通数据集请接入 subset")
+        if pair:
+            require(binding.group is None, "请同时填入配对图片的两个目录，无需指定 group")
+            pack(self.roots, kind, item["collection"])
+            return {"data.slider_mode": "paired",
+                    **({"data.slider_target": item["collection"]["caption"]} if item["collection"].get("caption") else {}),
+                    "data.slider_negative_dir": select(item, 0)["data.directory"],
+                    "data.slider_positive_dir": select(item, 1)["data.directory"]}
         data = select(item, binding.group)
         # A saved preset can outlive its directory. Validate again before use.
         validate(self.roots, kind, data)

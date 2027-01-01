@@ -11,6 +11,8 @@ from pathlib import Path
 
 TRAINER = Path(__file__).resolve().parents[1]
 PYTHON = TRAINER / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+if os.name == "nt" and (TRAINER.parent / "local/runtime/lp-runtime.json").is_file():
+    PYTHON = TRAINER.parent / "local/runtime/python.exe"
 
 
 def invoke(home, action, request, *, digest=None):
@@ -62,12 +64,12 @@ def main():
 
     parser = argparse.ArgumentParser(description="LP Agent MCP · stdio")
     parser.add_argument("mode", nargs="?", choices=["mcp"], help=argparse.SUPPRESS)
-    parser.add_argument("--home", type=Path, default=default_home())
+    parser.add_argument("--home", type=Path)
     parser.add_argument("--allow-write", action="store_true")
     args = parser.parse_args()
     if not PYTHON.is_file():
         parser.error("请先安装 LP-Trainer/.venv 训练环境")
-    create_server(partial(invoke, args.home), write=args.allow_write).run(transport="stdio")
+    create_server(partial(invoke, args.home or default_home()), write=args.allow_write).run(transport="stdio")
 
 
 if __name__ == "__main__":

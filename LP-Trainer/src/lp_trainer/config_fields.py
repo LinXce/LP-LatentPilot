@@ -7,6 +7,7 @@ from .components import registry
 from .components.base import LR_SCHEDULES, Field, optimizer_field
 from .components.selection import Selection
 from .data.size import mp_pixels
+from .data.slider_options import SLIDER_FIELDS
 from .files import UserError
 from .kernels.settings import MUON_UPDATE
 from .optimizer_spec import MUON_DEFAULTS, MUON_PRECISIONS
@@ -30,9 +31,20 @@ COMMON_FIELDS = {
     "data.suffix": Field("", "在文本标签末尾追加内容，如需逗号和空格请一并填写。可与前缀同时使用"),
     "data.recursive": Field(False, "递归扫描子目录，忽略链接和目录联接"),
     "data.repeats": Field(1, "每轮内每个样本出现次数", (), 1, 1000),
+    "data.sampling_share": Field(0, "数据集采样份数。0 使用重复次数。正整数按比例分配每轮样本，"
+                                    "例如三个训练集填 60、25、15。验证集不参与，不能同时自定义重复次数。", (), 0, 1000),
+    "data.edits": Field([], "数据集调整。按相对图片名保存裁切位置和排除项，按顺序增删替换逗号分隔的完整标签，不修改源文件。"),
     "data.weight": Field(1.0, "当前目录中训练样本的损失倍率", (), 0.0001, 100),
     "data.flip": Field(False, "同时训练水平翻转版本，含方向或文字的图片慎用"),
     "data.alpha_mask": Field(False, "使用图像透明度作为损失区域权重"),
+    "data.mask_directory": Field("", "独立灰度 PNG 目录。按原图相对路径同名匹配，尺寸需与自动转正后的原图一致。"
+                                    "白色保留、黑色忽略，灰色按比例计入。与透明蒙版互斥。", path=True),
+    "data.mask_invert": Field(False, "反转独立蒙版的黑白方向。只影响损失，不改变送进编码器的图片。"),
+    "data.mask_floor": Field(0., "蒙版外的相对损失权重。例如 0.1 保留一成背景权重。"
+                                "每张图按有效区域归一化后再乘损失倍率。", (), 0., 1.),
+    "data.regularization": Field("off", "类别图按常规去噪目标训练。保持底模用相同噪声和时间步对齐冻结底模的预测，"
+                                    "含该类样本的批次多一次前向。两者均不参与验证划分，可另设采样份数和损失倍率。",
+                                    ("off", "class", "preserve")),
     "data.validation_only": Field(False, "将当前目录的图片全部留作验证，不参与训练、翻转和校准"),
     "data.validation_split": Field(0., "按图片内容划出验证集的比例，0 关闭，与独立验证目录互斥", (), 0, 1.),
     "data.validation_seed": Field(42, "验证集划分和验证噪声的固定种子，独立于训练随机序列", (), 0, 2**32 - 1),
@@ -97,6 +109,9 @@ COMMON_FIELDS = {
     "training.gradient_checkpointing": Field(True, "反向时重算模型模块以节省显存"),
     "training.max_steps": Field(100, "包含续训已完成步数的全程更新目标", (), 1, 100000000),
     "training.max_epochs": Field(0, "按完整轮次训练，正数时请省略 max_steps", (), 0, 1000000),
+    "training.stages": Field([], "按训练模型连线顺序执行的阶段。各阶段共享权重、底模、批次和编码缓存，最多 32 段"),
+    "training.stage_optimizer": Field("restart", "阶段切换时重建优化器，或沿用与上一段重叠的参数状态。首段从头开始，完整续训从检查点恢复",
+                                      ("restart", "inherit")),
     "training.extra_steps": Field(0, "完整续训时在原目标上累计追加的更新步数，仅从原计划终点增加", (), 0, 100000000),
     "training.save_every": Field(10, "每隔几次更新导出 LoRA 或 LoKr 权重。0 关闭步数间隔，结束时仍导出", (), 0, 100000000),
     "training.save_every_epochs": Field(0, "每隔几轮导出权重。只按轮次导出时，将步数间隔设为 0", (), 0, 1000000),
@@ -132,6 +147,8 @@ COMMON_FIELDS = {
     "output.directory": Field("", "显式指定尚未创建的独占目录", path=True),
     "output.parent": Field("", "自动分配名称、日期与序号的输出根目录", path=True),
     "output.name": Field("lora", "导出文件名，不含目录或扩展名"),
+    "output.dora_format": Field("comfy", "DoRA 导出方式。本机 ComfyUI 兼容按原底模通道范数换算幅度，"
+                                "标准 DoRA 按加入低秩增量后的方向归一化。均保留原始续训参数。", ("comfy", "standard")),
     "output.export_ema": Field(True, "启用 EMA 平滑时，在普通 LoRA 或 LoKr 权重旁额外保存 -ema 文件。"
                                "关闭不影响采样和续训检查点。新建画布节点关闭，旧配置省略此项时跟随平滑设置"),
     "output.precision": Field("bf16", "LoRA 和 LoKr 导出精度。作用于中间、最终及 EMA 权重。"
@@ -143,6 +160,7 @@ def fields_for(selection: Selection) -> dict[str, Field]:
     models = registry.REGISTRY.models
     component = selection.model
     fields = selection.fields(COMMON_FIELDS)
+    fields.update({"data." + name: spec for name, spec in SLIDER_FIELDS.items()})
     fields["output.name"] = replace(fields["output.name"], default=selection.adapter.id)
     for key in ("data.resolution", "sample.width", "sample.height"):
         field = fields[key]
@@ -180,6 +198,14 @@ def parse_value(key, field, value):
         raise UserError(f"{key} 必须是 {field.multiple_of} 的倍数")
     if key == "data.megapixels":
         mp_pixels(value)
+    if key.endswith(".block_lr"):
+        from .components.rates import ranges
+
+        return ranges(value, key=key)
+    if key.startswith("data.") and key.endswith(".edits"):
+        from .data.adjustments import changes
+
+        changes(value)
     return value
 
 

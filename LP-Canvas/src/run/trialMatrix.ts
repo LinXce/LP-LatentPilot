@@ -54,12 +54,20 @@ export function trialMatrices(
     const strengths = favorite
       ? ordered.filter((n) => visible.some((w) => group?.get(w.asset)?.has(n)))
       : ordered
+    // For a directional sweep, put the shared reference between the two
+    // endpoints. Keep its original image index for stars and full-size preview.
+    const baseline = favorite ? reference != null : view.plan.baseline
+    const inline = baseline && strengths[0] < 0 && strengths.at(-1)! > 0
+    const columns = inline ? [...strengths, 0].sort((a, b) => a - b) : strengths
     return {
       prompt: position,
-      baseline: favorite ? reference != null : view.plan.baseline,
+      baseline: baseline && !inline,
       reference,
-      strengths,
-      rows: visible.map((w) => ({ ...w, cells: strengths.map((n) => group?.get(w.asset)?.get(n)) })),
+      strengths: columns,
+      rows: visible.map((w) => ({
+        ...w,
+        cells: columns.map((n) => (n === 0 ? reference : group?.get(w.asset)?.get(n))),
+      })),
     }
   })
 }

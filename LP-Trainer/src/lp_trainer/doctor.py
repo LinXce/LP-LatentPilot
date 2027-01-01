@@ -4,6 +4,7 @@ import platform
 import struct
 import sys
 from importlib import metadata
+from pathlib import Path
 
 from . import __version__
 from .optimizer_spec import BNB_VERSION, bnb_version
@@ -36,8 +37,19 @@ def diagnose(*, cuda=False):
         if installed != __version__:
             warnings.append(f"安装记录为 {installed}，当前执行源码为 {__version__}，请确认环境")
     except metadata.PackageNotFoundError:
+        from .pins import managed
+
         installed, requirements = None, ()
-        warnings.append("未检测到引擎安装记录，仅检查源码所需的主要依赖")
+        try:
+            record = managed(Path(sys.prefix))
+        except (OSError, ValueError):
+            record = None
+        if record:
+            installed = record["engine"]
+            if installed != __version__:
+                warnings.append(f"独立环境安装时的引擎为 {installed}，当前源码为 {__version__}，请核对依赖")
+        else:
+            warnings.append("未检测到引擎安装记录，仅检查源码所需的主要依赖")
     for name in ESSENTIAL:
         try:
             versions[name] = metadata.version(name)

@@ -4,6 +4,7 @@ import { canFollowPolicy, followsPolicy } from '../flow/acceleration'
 import { computed, useId } from 'vue'
 import { ChevronRight, Folder, Cable } from '@lucide/vue'
 import ParameterMode from './ParameterMode.vue'
+import SliderMode from './SliderMode.vue'
 import IntervalMode from './IntervalMode.vue'
 import { intervalSuffix, type IntervalState } from '../flow/intervals'
 import StartMode from './StartMode.vue'
@@ -84,8 +85,14 @@ function toggle() {
     @contextmenu.stop
   >
     <StartMode v-if="startField(name)" :node="node" compact />
+    <SliderMode
+      v-if="name === 'data.slider_mode' && node.kind === 'slider'"
+      :node="node"
+      compact
+      @click.capture="focus"
+    />
     <button
-      v-if="field.path || field.type === 'list'"
+      v-else-if="field.path || field.type === 'list'"
       class="prop"
       :disabled="readonly"
       :aria-label="accessibleName"
@@ -152,6 +159,9 @@ function toggle() {
         @change="commitField(node, name, $event)"
       >
         <option v-if="canFollowPolicy(node, name, doc)" value="">跟随策略</option>
+        <option v-if="node.kind === 'train_stage' && name === 'training.schedule'" value="">
+          随优化器
+        </option>
         <option
           v-for="item in field.choices"
           :key="String(item)"

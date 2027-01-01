@@ -64,6 +64,53 @@ class AgentTests(unittest.TestCase):
             self.assertIs(nodes["output"]["output.export_ema"], expected)
             self.assertEqual(nodes["train"]["training.ema_window"], 0.1)
 
+    def test_pair_binding_is_atomic_and_cannot_become_a_flat_preset(self):
+        entries = []
+        for name in ("minus", "plus"):
+            (self.data / name).mkdir()
+            (self.data / name / "1.png").touch()
+            entries.append({"name": name, "params": {"data.directory": self.d + "/" + name,
+                                                      "data.recursive": True}})
+        pair = self.save({"kind": "dataset", "name": "pair",
+                          "collection": {"paired": True, "entries": entries, "caption": "sky"}})
+        self.assertEqual(self.invoke("check", ref(pair))["pairs"], 1)
+        with self.assertRaisesRegex(Problem, "配对图片"):
+            self.save({"kind": "workflow", "name": "wrong", "nodes": {"subset": {"use": ref(pair)}}})
+        change = {"kind": "workflow", "name": "slider", "remove_nodes": ["subset"],
+                  "nodes": {"slider": {"kind": "slider", "use": ref(pair), "x": 0, "y": 200}},
+                  "connect": [{"source": "slider", "target": "dataset", "port": "subset"}]}
+        row = self.save(change)
+        nodes = self.library.read(row["id"])["payload"]["nodes"]
+        params = next(n["params"] for n in nodes if n["kind"] == "slider")
+        self.assertEqual(params["data.slider_negative_dir"], self.d + "/minus")
+        self.assertEqual(params["data.slider_positive_dir"], self.d + "/plus")
+        self.assertEqual(params["data.slider_target"], "sky")
+
+    def test_slider_can_switch_sources_without_discarding_directory_or_text_drafts(self):
+        change = {"kind": "workflow", "name": "slider", "remove_nodes": ["subset"],
+                  "nodes": {"slider": {"kind": "slider", "x": 0, "y": 200}},
+                  "connect": [{"source": "slider", "target": "dataset", "port": "subset"}]}
+        missing = self.invoke("plan", change)["info"]["unbound"]["train"]
+        self.assertIn(["slider", "data.slider_negative_dir"], missing)
+        self.assertIn(["slider", "data.slider_positive_dir"], missing)
+        row = self.save(change)
+
+        def edit(params):
+            nonlocal row
+            row = self.save({"kind": "workflow", **ref(row), "nodes": {"slider": {"params": params}}})
+            return next(n for n in self.library.read(row["id"])["payload"]["nodes"] if n["kind"] == "slider")
+
+        text = {"data.slider_mode": "text", "data.slider_target": "sky",
+                "data.slider_negative": "grey sky", "data.slider_positive": "blue sky"}
+        self.assertEqual(edit(text)["params"], text)
+        pair = {"data.slider_mode": "paired", "data.slider_negative_dir": self.d}
+        self.assertEqual(edit(pair)["params"], {**pair, "data.slider_target": "sky"})
+        restored = edit({"data.slider_mode": "text"})
+        self.assertEqual(restored["params"], text)
+        self.assertEqual(restored["inactive"]["data.slider_negative_dir"], self.d)
+        with self.assertRaisesRegex(ValueError, "切换 Slider"):
+            edit({"data.slider_positive_dir": self.d})
+
     def test_duration_changes_keep_one_goal_and_round_trip_old_draft(self):
         steps, epochs = "training.max_steps", "training.max_epochs"
 

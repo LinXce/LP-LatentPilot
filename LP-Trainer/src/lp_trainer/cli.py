@@ -24,15 +24,13 @@ def _selection_flags(cmd):
 
 
 def add_serve(sub):
-    from lp_service.paths import default_home
-
     def local_dir(raw):
         if not raw.strip() or "\0" in raw:
             raise argparse.ArgumentTypeError("本地目录不能为空")
         return Path(raw)
 
     serve = sub.add_parser("serve", help="启动独立本地训练服务")
-    serve.add_argument("--home", type=local_dir, default=default_home())
+    serve.add_argument("--home", type=local_dir)
     serve.add_argument("--canvas", type=local_dir, help="已构建的 LP-Canvas dist 目录")
     serve.add_argument("--port", type=int, default=7357)
     serve.add_argument("--no-picker", action="store_true", help="禁用本机目录授权对话框")
@@ -42,8 +40,22 @@ def add_serve(sub):
         serve.add_argument("--" + role, action="append", type=local_dir, default=[], help="登记一个本机目录，可重复")
 
 
+class _Parser(argparse.ArgumentParser):
+    def parse_args(self, args=None, namespace=None):
+        opts = super().parse_args(args, namespace)
+        # A missing external workspace must not block --home, doctor or recovery.
+        if opts.command in ("serve", "agent") and opts.home is None:
+            from lp_service.paths import default_home
+
+            try:
+                opts.home = default_home()
+            except (OSError, ValueError) as exc:
+                self.error(str(exc))
+        return opts
+
+
 def parser():
-    p = argparse.ArgumentParser(prog="lp-trainer", description="LP-Trainer 单卡微调引擎")
+    p = _Parser(prog="lp-trainer", description="LP-Trainer 单卡微调引擎")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--debug", action="store_true", help="失败时显示完整错误栈")
     sub = p.add_subparsers(dest="command", required=True)
@@ -310,10 +322,13 @@ def execute(args, *, stage_ready=None):
 
 
 def main(argv=None, *, stage_ready=None):
+    from .pins import using_runtime
+
     configure()
     args = parser().parse_args(argv)
     try:
-        return execute(args, stage_ready=stage_ready)
+        with using_runtime():
+            return execute(args, stage_ready=stage_ready)
     except (KeyboardInterrupt, ManagedStop):
         event(getattr(args, "run_id", None) or "cli", "stopped", saved=False)
         return 130

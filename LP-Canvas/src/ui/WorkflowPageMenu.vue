@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { CopyPlus, FolderOpen, SquarePen } from '@lucide/vue'
+import { CopyPlus, FolderOpen, SquarePen, History } from '@lucide/vue'
 import { api, notify, snapshot } from '../client'
 import type { Page } from '../flow/pages'
-import { available } from '../library/state'
+import { available, canVersion, opened } from '../library/state'
 import { saveWorkflow } from '../library/workflowSave'
 import KeyHint from './KeyHint.vue'
 import { dismissOutside } from './menuDismiss'
@@ -34,6 +34,12 @@ function save(asCopy: boolean) {
   if (props.page.saving || !available.value) return
   close()
   void saveWorkflow(asCopy, props.page)
+}
+function versions() {
+  const binding = props.page.binding
+  if (!canVersion.value || !binding || props.page.saving) return
+  close()
+  opened.value = { kind: 'workflow', page: true, versions: binding.id }
 }
 async function openFolder() {
   const binding = props.page.binding
@@ -126,6 +132,17 @@ onBeforeUnmount(() => {
       <CopyPlus :size="16" />
       另存为
       <KeyHint keys="Ctrl + Shift + S" />
+    </button>
+    <button
+      v-if="canVersion"
+      type="button"
+      role="menuitem"
+      :disabled="!page.binding || page.saving"
+      :title="page.binding ? '保存草稿版本、比较参数或回退' : '请先将此工作流保存到本机'"
+      @click="versions"
+    >
+      <History :size="16" />
+      版本管理
     </button>
     <div role="separator" />
     <button

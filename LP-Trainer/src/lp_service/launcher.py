@@ -12,9 +12,10 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from lp_trainer.files import UserError, exclusive_lock, lock_held, plain_path
+from lp_trainer.pins import using_runtime
 
 from .instance import descriptor
-from .paths import default_home
+from .paths import check_ready, default_home
 
 START_TIMEOUT = 30
 
@@ -29,9 +30,11 @@ def directory(text):
 
 
 def arguments(argv):
-    parser = argparse.ArgumentParser(prog="LP-LatentPilot.exe", allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        prog="LP-LatentPilot.exe", allow_abbrev=False,
+        epilog="单独使用 --setup 打开安装向导，或使用 --diagnose 查看环境摘要。")
     parser.add_argument("canvas", type=directory, help=argparse.SUPPRESS)
-    parser.add_argument("--home", type=directory, default=default_home(), help="服务数据目录")
+    parser.add_argument("--home", type=directory, help="服务数据目录")
     parser.add_argument("--port", type=int, default=7357, help="本机端口，默认 7357")
     parser.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--monitor", action="store_true", help="仅打开原生轻量监视窗口")
@@ -39,6 +42,8 @@ def arguments(argv):
     parser.add_argument("--no-open", action="store_true", help="仅启动或确认本机服务，不打开窗口")
     parser.add_argument("--no-picker", action="store_true", help="禁用系统目录选择器")
     args = parser.parse_args(argv)
+    if args.home is None:
+        args.home = default_home()
     if not 1 <= args.port <= 65535:
         raise UserError("端口必须在 1 到 65535 之间")
     return args
@@ -137,6 +142,7 @@ def spawn(args, log):
 
 
 def ensure(args):
+    check_ready()
     if not (plain_path(args.canvas) / "index.html").is_file():
         raise UserError("缺少 LP-Canvas 的构建文件。请在总项目目录执行 npm --prefix LP-Canvas run build。")
     if args.monitor and (args.no_open or not args.desktop) and not (args.canvas / "monitor.html").is_file():
@@ -191,7 +197,8 @@ def launch(args):
 
 if __name__ == "__main__":
     try:
-        print(launch(arguments(sys.argv[1:])))
+        with using_runtime():
+            print(launch(arguments(sys.argv[1:])))
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(1)

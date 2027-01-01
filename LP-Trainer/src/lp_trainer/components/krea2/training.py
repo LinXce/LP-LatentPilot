@@ -77,6 +77,7 @@ class KreaSession(FlowSession):
         if prefetch:
             groups = [tuple(model.get_submodule(projection(i, p)) for p in PATHS) for i in range(count)]
             staged = enable_prefetch(model, count, device, run.emit, groups=groups, staging=staging)
+            staging = bool(staged and getattr(staged, "staging", staging))
         run.emit("acceleration", compute_mode=mode, fused_kernels=self.fused, krea2_fused_blocks=blocks,
                  prefetched_blocks=count if staged else 0, staging=staged and staging,
                  retained_attention_blocks=retained)

@@ -34,7 +34,7 @@ def pack_optimizer(optimizer, params, state):
             if not isinstance(value, torch.Tensor):
                 raise UserError(f"{kind} 缺少优化器状态 {key}")
             value = value.detach().cpu().contiguous()
-            _verify(kind, key, value, dtype, shape, state["step"])
+            _verify(kind, key, value, dtype, shape, state.get("stage_updates", {}).get(name, state["step"]))
             slots[key] = value
     return slots
 
@@ -51,7 +51,7 @@ def restore_optimizer(optimizer, params, state, slots, *, parked):
             value = slots.pop(key, None)
             if value is None:
                 raise UserError(f"{kind} 缺少优化器状态 {key}")
-            _verify(kind, key, value, dtype, shape, state["step"])
+            _verify(kind, key, value, dtype, shape, state.get("stage_updates", {}).get(name, state["step"]))
             if dtype == "I64":
                 current[slot] = value.item()
             elif (slot == "step" and not fused) or (slot != "step" and parked and shape):

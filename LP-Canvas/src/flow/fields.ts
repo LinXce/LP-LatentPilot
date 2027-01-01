@@ -1,4 +1,5 @@
 import { errorMessage } from '../format'
+import { inherits } from './groupValues'
 import { canFollowPolicy, followsPolicy, mayPlanBF16 } from './acceleration'
 import { isSize, mpKey, sizeKey, sizeChange, validMP, type SizeKey } from './size'
 import {
@@ -14,7 +15,9 @@ import { intervalState, intervalEdit, intervalChange, intervalFor, type Interval
 import { editorDefault, requiredParameter } from './parameterInfo'
 import { effective } from './modules'
 import { isWarmup, warmupChange, warmupConflict, warmupKey, warmupValue, type WarmupKey } from './warmup'
+import { isMixture, mixtureChange, type MixtureKey } from './mixture'
 import { providers } from './valueLinks'
+import { sliderMode, textOptions } from './slider'
 import { updateMode } from './conditional'
 export { enabled } from './conditional'
 import type { Block, Field, Value, PromptList } from './types'
@@ -37,6 +40,12 @@ export function fieldsFor(n: Block) {
 export function shortKey(n: Block, key: string) {
   if (key === 'rank' || key === 'alpha') return String(n.params[adapterKey] ?? 'lora') + '.' + key
   return key
+}
+export function switchMixture(n: Block, key: MixtureKey) {
+  const live = branchIndex(doc.value).byId.get(n.id)
+  if (readonly.value || !live || live.kind !== 'subset' || !fieldsFor(live)[key]) return
+  const draft = Number(live.inactive?.[key])
+  patch(n.id, mixtureChange(live, key, draft > 0 ? draft : 1))
 }
 export function switchDuration(n: Block, key: DurationKey) {
   const live = branchIndex(doc.value).byId.get(n.id)
@@ -72,7 +81,28 @@ export function setField(source: Block, key: string, value?: Value) {
   // A blur and click may update two fields of this node in one event turn.
   const n = branchIndex(doc.value).byId.get(source.id)
   if (readonly.value || !n || n.kind !== source.kind || n.version !== source.version) return
+  if (
+    key === 'data.directory' &&
+    n.params[key] &&
+    n.params[key] !== value &&
+    !n.params['data.mask_directory'] &&
+    effective(doc.value, n)['data.mask_directory']
+  ) {
+    notify('图像增强节点仍关联旧图片的独立蒙版。请先解除蒙版绑定，再切换数据目录。')
+    return
+  }
+  if (n.kind === 'slider' && key === sliderMode && value !== 'text') {
+    const linked = providers(doc.value, n)
+    if (textOptions.some((field) => linked.has(field))) {
+      notify('请先断开文本方向专用的共享参数，再切换到配对图片')
+      return
+    }
+  }
   clearRejection(n, key)
+  if (isMixture(key)) {
+    patch(n.id, mixtureChange(n, key, value))
+    return
+  }
   if (isDuration(key)) {
     patch(n.id, durationChange(n, key, fieldsFor(n), value))
     return
@@ -202,10 +232,7 @@ export function commitField(n: Block, key: string, e: Event) {
   if (canFollowPolicy(n, key, doc.value) && !input.value) return setField(n, key)
   const previous = followsPolicy(n, key, doc.value)
     ? ''
-    : (n.params[key] ??
-      (n.kind === 'layer_group' && ['lora.rank', 'lora.alpha', 'training.learning_rate'].includes(key)
-        ? ''
-        : f.default))
+    : (n.params[key] ?? (inherits(n, key) ? '' : f.default))
   try {
     if (input.validity.badInput || input.validity.stepMismatch) throw Error('请输入有效数字')
     let v = parsed(input.value, f, key)

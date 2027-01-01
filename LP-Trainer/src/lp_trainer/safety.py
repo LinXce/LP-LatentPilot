@@ -20,7 +20,10 @@ def save_bytes(params, args, output):
     buffers = buffer_bytes(args["optimizer"], count, [p.shape for p in params.values()], args)
     state = 4 * (1 + int(averaged))
     weights = (4 if output["precision"] == "fp32" else 2) * (1 + int(averaged and output.get("export_ema", True)))
-    return count * (state + weights) + buffers + 4096 * len(params) + 2**20
+    aux = 0
+    if output.get("dora_format", "comfy") == "comfy":
+        aux = state * sum(p.numel() for key, p in params.items() if key.endswith(".magnitude"))
+    return count * (state + weights) + buffers + aux + 4096 * len(params) + 2**20
 
 
 def _files(path, manifest):
@@ -28,7 +31,7 @@ def _files(path, manifest):
     if sha256(plain_path(path / "manifest.json")) != manifest:
         raise UserError("检查点清单在保存后发生了变化")
     info = read_json(path / "manifest.json")
-    files = checkpoint.payloads(info["optimizer_name"], info["ema"]) + ("manifest.json",)
+    files = checkpoint.payloads(info["optimizer_name"], info["ema"], info.get("dora_comfy", False)) + ("manifest.json",)
     names = set(files) | {"optimizer", "rng"}
     for folder in (path, path / "optimizer", path / "rng"):
         entries = {plain_path(p).relative_to(path).as_posix() for p in plain_path(folder).iterdir()}

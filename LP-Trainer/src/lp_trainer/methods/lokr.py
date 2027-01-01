@@ -8,6 +8,7 @@ from torch.nn import functional as F
 
 from ..components.adapters.base import uses_dropout
 from ..components.adapters.lokr_layout import effective_alpha, factor_shapes
+from ..components.rates import scaled_groups
 from ..kernels import lokr
 from ..kernels.registry import allows
 from .branch import compute_dtype, mask_residual
@@ -55,6 +56,8 @@ class LoKrLinear(nn.Module):
         return F.linear(h.transpose(-1, -2), weight).transpose(-1, -2)
 
     def forward(self, x, *, reduced=None):
+        if self.scale == 0.:
+            return self.base(x)
         fuse = (self.mix_plan is not None and self.training and torch.is_grad_enabled()
                 and self.mix_plan.record_projection(self, x))
         if fuse:
@@ -79,6 +82,8 @@ class LoKrBinding:
         if mix or projection:
             self.mix_plan = lokr.enable(self.targets.values(), device, run.emit, mix=mix, projection=projection)
         self.params = parameters(self.targets)
+        self.optimizer_groups = scaled_groups(self.params, layout, options,
+                                              run.cfg.get("training", {}).get("learning_rate", 1.))
         self.layer_count = len(self.targets)
         self.preserve_rng = uses_dropout(options)
 

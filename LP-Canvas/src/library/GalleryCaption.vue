@@ -5,8 +5,11 @@ import { api } from '../http'
 import type { Params } from '../flow/types'
 import { message } from './state'
 import { sourceOf, type Photo } from './gallery'
+import { previewLabels, type TagChange, type DatasetEdit } from '../flow/datasetEdits'
 
-const props = defineProps<{ photo: Photo; gallery: string; params: Params }>()
+const props = defineProps<{ photo: Photo; gallery: string; params: Params; edits?: DatasetEdit[] }>()
+const rules = computed(() => props.edits?.filter((v): v is TagChange => 'action' in v) ?? [])
+const changed = computed(() => previewLabels(text.value, rules.value))
 const text = ref('')
 const file = ref('')
 const warning = ref('')
@@ -83,6 +86,11 @@ async function copy() {
       </button>
     </div>
     <small v-if="file" :title="file">{{ file }}</small>
+    <template v-if="text && rules.length">
+      <strong>应用规则后</strong>
+      <div class="gallery-text" dir="auto">{{ changed || '标签会被清空，请调整规则' }}</div>
+      <small>原始内容</small>
+    </template>
     <p v-if="copied === 'manual'" role="status">请手动选择下方文本并复制</p>
     <p v-if="warning" class="gallery-warning" role="status">{{ warning }}</p>
     <p v-else-if="!text" role="status">正在读取标签…</p>

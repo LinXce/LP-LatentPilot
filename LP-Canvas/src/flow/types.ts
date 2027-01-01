@@ -1,8 +1,10 @@
 import type { Policy } from './acceleration.ts'
+import type { DatasetEdit } from './datasetEdits.ts'
 export type Scalar = string | number | boolean
 export type PromptRow = { prompt: string; width: number; height: number }
 export type PromptList = (string | PromptRow)[]
-export type Value = Scalar | string[] | number[] | PromptList
+export type BlockRate = { start: number; end: number; ratio: number }
+export type Value = Scalar | string[] | number[] | PromptList | DatasetEdit[] | BlockRate[]
 export type Params = Record<string, Value>
 export interface Point {
   x: number

@@ -105,6 +105,7 @@ class MossSession(FlowSession):
         self._acceleration = None
         if mode != "deterministic":
             staged = prefetch and enable_prefetch(model, self.offloaded, device, run.emit, staging=staging)
+            staging = bool(staged and getattr(staged, "staging", staging))
             if staged and allows(cfg, "weight_prefetch"):
                 staged.configure(first, profile=requested(runtime))
                 self.prefetch_window = staged

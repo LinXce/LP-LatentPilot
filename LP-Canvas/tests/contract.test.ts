@@ -163,6 +163,12 @@ test('engine v1 examples retain valid or locally missing resources, flag wrong p
       }
       assert.deepEqual(exchange(w, offline.capabilities.engine_version).nodes, w.nodes)
     }
+    if (item.id === 'slider_text') {
+      const source = w.nodes.find((n) => n.kind === 'slider')!
+      assert.equal(effective(w, source)['data.slider_positive'], 'orange sky')
+      assert.equal(effective(w, source)['data.slider_mode'], 'text')
+      assert.deepEqual(exchange(w, offline.capabilities.engine_version).nodes, w.nodes)
+    }
     if (item.id === 'fine_control') {
       const active = (id: string) =>
         effective(

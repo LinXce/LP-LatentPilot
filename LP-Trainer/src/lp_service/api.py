@@ -152,24 +152,9 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
 
     @app.get("/api/v1/diagnostics")
     def diagnostics():
-        # Inspect package metadata only. Do not load torch or return user file paths.
-        from importlib.metadata import version
+        from .environment import report
 
-        from lp_trainer.doctor import diagnose
-
-        health = diagnose(cuda=False)
-        service = {name: version(name) for name in ("fastapi", "uvicorn", "tomli-w")}
-        keys = (
-            "ok",
-            "engine_version",
-            "installed_version",
-            "platform",
-            "python",
-            "dependencies",
-            "errors",
-            "warnings",
-        )
-        return {**{key: health[key] for key in keys}, "service": service}
+        return report()
 
     @app.get("/api/v1/catalog")
     def fields(base_model: str, adapter: str):

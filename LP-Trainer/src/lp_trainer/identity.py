@@ -8,6 +8,7 @@ from . import __version__
 from .components import registry
 from .config_fields import fields_for
 from .data.size import normalize_size
+from .data.slider_options import SLIDER_DEFAULTS
 from .data.tokens import token_limit_key
 from .files import UserError, fingerprint
 from .optimizer_spec import MUON_DEFAULTS
@@ -50,23 +51,26 @@ def environment():
 
 
 OPTIONAL_DEFAULTS = {
-    "data": {"validation_only": False, "validation_split": 0., "validation_seed": 42,
-             "validation_every": 100, "validation_limit": 0},
-    "output": {"precision": "bf16", "export_ema": True},
+    "data": {**SLIDER_DEFAULTS, "validation_only": False, "validation_split": 0., "validation_seed": 42,
+             "validation_every": 100, "validation_limit": 0, "sampling_share": 0, "edits": [],
+             "mask_directory": "", "mask_invert": False, "mask_floor": 0., "regularization": "off"},
+    "output": {"precision": "bf16", "export_ema": True, "dora_format": "comfy"},
     "lora": {"rank_dropout": 0., "module_dropout": 0., "groups": [], "up_lr_ratio": 1., "mod_rank": 0, "mod_alpha": 0.,
+             "block_lr": [], "dora": False, "dora_lr_ratio": 1.,
              "projections": [], "down_init": "kaiming", "svd_solver": "auto", "svd_slice": 0,
              "svd_slice_count": 0, "svd_drop_loud": 0, "channel_mean": "", "channel_stats": "",
              "calibration_samples": 8},
     "runtime": {"low_vram": False, "vram_budget_gib": 0.0, "vae_encode_cpu": False, "vae_batch_size": 1,
                 "text_encoder_batch_size": 1, "prefetch_batches": 0,
-                "activation_cache_mib": -1, "adaptive_cache": False, "kernel_mode": "auto",
+                "activation_cache_mib": -1, "adaptive_cache": False, "kernel_mode": "auto", "reuse_base": True,
                 "kernel_profile": False, "nvfp4_backward": False, "int8_gemm": "auto", "lora_forward": "auto",
                 "lora_backward": "auto", "lora_down": "legacy", "lora_int8_projections": [],
                 "moss_input_fusion": False, "ffn_chunk_rows": -1, "ffn_gate_cache": True,
                 "weight_prefetch": "auto", "attention_backend": "auto", "norm_rope": "auto",
                 "lokr_mix": "auto", "lokr_projection": "auto", "int8_decode": "auto",
                 "convrot": "auto", "fp8_decode": "auto"},
-    "training": {"extra_steps": 0, "checkpoint_every": -1, "checkpoint_every_epochs": -1, "checkpoint_at_end": True,
+    "training": {"stages": [], "stage_optimizer": "restart",
+                 "extra_steps": 0, "checkpoint_every": -1, "checkpoint_every_epochs": -1, "checkpoint_at_end": True,
                  "checkpoint_minutes": 0, "checkpoint_keep": 0, "checkpoint_reserve_gib": 0.,
                  "adapter_precision": "auto", "warmup_start_ratio": 0., "hold_steps": 0,
                  "lr_cycles": 2, "lr_power": 1., "warmup_ratio": 0., "dynamic_batch_size": False, "max_batch_tokens": 0, "token_bucketing": False,
@@ -76,7 +80,7 @@ OPTIONAL_DEFAULTS = {
                  "muon_update": "auto", "adamw_update": "auto", **MUON_DEFAULTS,
                  "adafactor_clip_threshold": 1., "prodigy_d_coef": 1.,
                  "prodigy_bias_correction": True, "prodigy_safeguard_warmup": True},
-    "lokr": {"projections": [], "rank_dropout": 0., "module_dropout": 0.},
+    "lokr": {"projections": [], "rank_dropout": 0., "module_dropout": 0., "block_lr": []},
 }
 
 
@@ -108,6 +112,7 @@ def settings_digest(cfg):
         settings["data"].pop(key, None)
     settings["runtime"] = {k: v for k, v in cfg["runtime"].items() if k not in (
         "cache_dir", "ram_cache_mib", "prefetch_batches", "activation_cache_mib", "adaptive_cache", "kernel_profile",
+        "reuse_base",
     )}
     if settings["runtime"].get("device") == "cpu":
         settings["runtime"].pop("vae_encode_cpu", None)

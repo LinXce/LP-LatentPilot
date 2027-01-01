@@ -5,6 +5,7 @@ export { height, width } from './dimensions.ts'
 import { theme } from '../theme.ts'
 import {
   CircuitBoard,
+  ListOrdered,
   Thermometer,
   SlidersVertical,
   Gauge,
@@ -51,11 +52,11 @@ import {
 } from '@lucide/vue'
 import type { Block, Point, Spec, Pin, Workflow as Graph, View } from './types'
 export const groups = [
-  { name: '模型与数据', kinds: ['model', 'new_lora', 'adapter', 'subset', 'dataset'] },
+  { name: '模型与数据', kinds: ['model', 'new_lora', 'adapter', 'subset', 'slider', 'dataset'] },
   { name: '参数与范围', kinds: ['layers', 'layer_group', 'lora_init', 'calibration', 'batch', 'value'] },
   {
     name: '训练配置',
-    kinds: ['train', 'optimizer', 'runtime', 'output', 'checkpoint', 'sample', 'prompts'],
+    kinds: ['train', 'train_stage', 'optimizer', 'runtime', 'output', 'checkpoint', 'sample', 'prompts'],
   },
   { name: '模型分件', kinds: ['dit', 'text_encoder', 'tokenizer', 'vae'] },
   { name: '数据处理', kinds: ['caption', 'augment', 'buckets', 'validation', 'preview', 'statistics'] },
@@ -115,11 +116,13 @@ export const icons: Record<string, Component> = {
   new_lora: Layers3,
   layers: Frame,
   layer_group: GitBranch,
+  train_stage: ListOrdered,
   lora_init: Spline,
   calibration: Activity,
   batch: Boxes,
   value: Binary,
   subset: Database,
+  slider: SlidersHorizontal,
   dataset: Settings2,
   optimizer: SlidersHorizontal,
   runtime: Cpu,
@@ -139,8 +142,16 @@ export const icons: Record<string, Component> = {
 }
 const palette = [
   ['model base dit text_encoder tokenizer vae', '#5140af', '#b5a8ff'],
-  ['adapter adapted new_lora group layer_group layers lora_init calibration', '#6932a7', '#d3a6ff'],
-  ['subset dataset data caption augment buckets validation preview statistics', '#006497', '#82d3ff'],
+  [
+    'adapter adapted new_lora group layer_group train_stage layers lora_init calibration',
+    '#6932a7',
+    '#d3a6ff',
+  ],
+  [
+    'subset slider dataset data caption augment buckets validation preview statistics',
+    '#006497',
+    '#82d3ff',
+  ],
   [
     'optimizer runtime cache precision dtypes kernels schedule warmup update_limits batch value muon_kernel transfer',
     '#985316',
@@ -265,7 +276,7 @@ function singleRun(w: Graph): Block[] | undefined {
   const byKind = new Map<string, Block>(),
     sets: Block[] = []
   for (const n of w.nodes) {
-    if (n.kind === 'subset') {
+    if (n.kind === 'subset' || n.kind === 'slider') {
       sets.push(n)
       continue
     }
@@ -343,7 +354,7 @@ function singleRun(w: Graph): Block[] | undefined {
   let nextY = offsetFirst ? 590 : 453
   lower.forEach((kind, i) => {
     if (compact) {
-      if (offsetFirst && !i) put(kind, 0, 473)
+      if (offsetFirst && !i) put(kind, 0, 235 + height({ ...sets[0], folded: false }) + 30)
       else {
         put(kind, spacing, nextY)
         nextY += Math.max(240, height(byKind.get(kind)!) + 30)
@@ -403,7 +414,7 @@ export function layout(w: Graph): Block[] {
     'dit text_encoder tokenizer vae caption augment kernels' + (withGroups ? ' layers' : ''),
     'model lora_init calibration ' +
       (withGroups ? 'layer_group' : 'layers') +
-      ' subset buckets validation schedule update_limits muon_kernel cache precision transfer' +
+      ' subset slider buckets validation schedule update_limits muon_kernel cache precision transfer' +
       operatorKinds,
     'new_lora adapter dataset optimizer runtime state weights noise loss ema batch grad_monitor',
     'statistics train prompts preview',

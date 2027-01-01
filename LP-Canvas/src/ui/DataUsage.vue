@@ -3,7 +3,13 @@ import { computed, ref } from 'vue'
 import type { Plan } from '../flow/checkReport'
 import { megapixels } from '../flow/labels'
 
-const props = defineProps<{ plan: Plan; resumed: boolean; detail: boolean; perEpoch: boolean }>()
+const props = defineProps<{
+  plan: Plan
+  resumed: boolean
+  detail: boolean
+  perEpoch: boolean
+  paired?: boolean
+}>()
 const total = computed(() => (props.perEpoch ? props.plan.examples : (props.plan.remaining_exposure ?? 0)))
 const sources = computed(() =>
   (props.plan.by_source ?? []).map((s) => {
@@ -40,14 +46,15 @@ const fmt = (n: number) => n.toLocaleString('zh-CN', { maximumFractionDigits: 2 
         </div>
         <div class="counts">
           <span v-if="s.files">
-            训练 {{ s.files }} 张
+            训练 {{ s.files }} {{ paired ? '对' : '张' }}
             <template v-if="s.variants > s.files">· 翻转后 {{ s.variants }} 份</template>
-            × {{ s.repeats }} 次
+            × {{ s.repeats
+            }}{{ s.repeats_max && s.repeats_max !== s.repeats ? '～' + s.repeats_max : '' }} 次
             <template v-if="!perEpoch">
               · 每轮{{ s.uncertain ? '约 ' : ' ' }}{{ fmt(s.per_epoch) }} 份
             </template>
           </span>
-          <span v-if="s.validation">验证 {{ s.validation }} 张</span>
+          <span v-if="s.validation">验证 {{ s.validation }} {{ paired ? '对' : '张' }}</span>
         </div>
       </div>
     </div>

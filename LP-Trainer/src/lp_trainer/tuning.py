@@ -1,6 +1,7 @@
 """Small, explicit runtime sweeps. No model loading or hardware imports in this module."""
 
 from copy import deepcopy
+from heapq import nlargest
 
 from .files import UserError
 from .kernels.registry import allows
@@ -135,6 +136,38 @@ def refinement(cfg, results, budget_gib):
     return extra
 
 
+def representative(rows, indices, size, length, *, full_repeats=False):
+    """Keep long examples, including actual teacher work, without expanding a large epoch."""
+    def repeats(i):
+        if not full_repeats:
+            return 1
+        return size if rows[i].get("text_slider") else rows[i]["repeats"]
+
+    def teacher(i):
+        return rows[i].get("regularization") == "preserve"
+
+    def take(pool, count):
+        selected = []
+        if count:
+            for i in nlargest(count, pool, key=length):
+                selected.extend([i] * min(count - len(selected), repeats(i)))
+                if len(selected) == count:
+                    break
+        return selected
+
+    prior = sum(repeats(i) for i in indices if teacher(i))
+    if not prior:
+        return take(indices, size)
+    total = sum(repeats(i) for i in indices)
+    count = max(1, (prior * size + total // 2) // total)
+    anchors = take((i for i in indices if teacher(i)), count)
+    others = take((i for i in indices if not teacher(i)), size - count)
+    # Spread expensive rows across the effective batch. Every candidate sees
+    # the same order, even though microbatch boundaries move.
+    a, b = iter(anchors), iter(others)
+    return [next(a) if i * count // size != (i - 1) * count // size else next(b) for i in range(size)]
+
+
 def workload(checked, cfg, *, multi_bucket=False):
     """Choose real training batches. Frequency uses uncapped repeats, even for large sets."""
     args = cfg["training"]
@@ -173,14 +206,18 @@ def workload(checked, cfg, *, multi_bucket=False):
     samples, segments = [], []
     for group in chosen:
         size = min(group.kept, group.size)
-        indices = sorted(group.indices, key=length, reverse=True)[:size]
+        indices = representative(rows, group.indices, size, length)
         samples.extend({**rows[i], "repeats": accumulation} for i in indices)
         segments.append({"bucket": rows[indices[0]]["bucket"], "batch": size,
                          "batches": frequency(group), "tokens": group.longest,
-                         "text_tokens": rows[indices[0]].get("text_tokens")})
+                         "text_tokens": rows[max(indices, key=length)].get("text_tokens")})
+        if any(rows[i].get("regularization") == "preserve" for i in indices):
+            segments[-1]["preservation"] = True
     return samples, {"bucket": segments[0]["bucket"], "batch": segments[0]["batch"],
+                     **({"stage_scope": "all"} if args.get("stages") else {}),
                      "accumulation": accumulation, "multi_bucket": multi_bucket, "segments": segments,
                      "covered_batches": sum(g["batches"] for g in segments), "total_batches": checked.plan.batches,
+                     "slider_mode": cfg.get("data", {}).get("slider_mode", "off"),
                      "requested_accumulation": args["gradient_accumulation_steps"],
                      "warmup": WARMUP, "measured": MEASURE}
 
@@ -189,15 +226,23 @@ def probe_batches(work):
     """Homogeneous consecutive windows, using the sample order from build_manifest."""
     start = 0
     for segment in work["segments"]:
-        stop = start + segment["batch"]
-        batch = list(range(start, stop))
-        yield from [batch] * (work["accumulation"] * (WARMUP + MEASURE))
+        size = segment["batch"]
+        stop = start + work.get("effective_batch", size)
+        if "effective_batch" in work:
+            group = [list(range(i, i + size)) for i in range(start, stop, size)]
+        else:
+            group = [list(range(start, stop))] * work["accumulation"]
+        yield from group * (WARMUP + MEASURE)
         start = stop
 
 
 def probe_config(cfg, work):
     """Private configuration for timing updates, never a valid submission snapshot."""
     trial = deepcopy(cfg)
+    # A short window measures the full adapter, including the largest optimizer
+    # state. Never truncate a sequence of user-defined phases to fit the probe.
+    if trial["training"].get("stages"):
+        trial["training"].update(stages=[], stage_optimizer="restart")
     trial["runtime"].update(cache_dir="", vae_batch_size=1, text_encoder_batch_size=1, kernel_profile=False)
     trial["training"].update(max_epochs=0, max_steps=(WARMUP + MEASURE) * len(work["segments"]),
                              extra_steps=0, gradient_every=0, warmup_steps=0, warmup_ratio=0.,

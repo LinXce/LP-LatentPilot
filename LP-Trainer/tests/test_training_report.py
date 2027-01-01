@@ -28,6 +28,16 @@ class ExposureTests(unittest.TestCase):
         self.args = dict(batch_size=4, gradient_accumulation_steps=2, max_steps=9, max_epochs=0,
                          dynamic_batch_size=True, max_batch_tokens=90, warmup_steps=0, seed=34)
 
+    def test_frozen_forward_counts_repeats_not_validation_or_class_images(self):
+        for i in (0, 1, -1):
+            self.samples[i]["regularization"] = "preserve"
+        self.samples[3]["regularization"] = "class"
+        self.samples[4]["bucket"] = [128, 64]
+        plan = training_plan(self.args, self.samples)
+        rows = batch_detail(self.args, self.samples, plan)["by_resolution"]
+        self.assertEqual([(r["width"], r["raw"], r.get("preserve_raw")) for r in rows],
+                         [(64, 12, 6), (128, 1, None)])
+
     def test_matches_training_order_and_resume(self):
         for drop, size, steps in itertools.product([False, True], (1, 2, 4), (1, 4, 9)):
             args = {**self.args, "drop_last": drop, "batch_size": size, "max_steps": steps}

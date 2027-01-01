@@ -44,6 +44,19 @@ test('log summaries distinguish independent saves and retain full details', () =
   const row = { seq: 1, time: 0, step: 14 }
   const prepared = { ...row, event: 'prepared', items: 130, estimates: { layer_bytes: [1, 2, 3] } }
   assert.match(jobSummary(prepared)!, /输入已就绪.*130 张图片/)
+  assert.match(jobSummary({ ...prepared, slider_mode: 'paired' })!, /130 对图片/)
+  assert.match(jobSummary({ ...prepared, slider_mode: 'text' })!, /文本方向 · 无需图片/)
+  assert.match(
+    jobSummary({
+      ...row,
+      event: 'training',
+      slider_mode: 'text',
+      slider_strength: 1.5,
+      total_steps: 2,
+      total_epochs: 2,
+    })!,
+    /Slider LoRA · 文本方向 · ±1.5/,
+  )
   assert.doesNotMatch(jobSummary(prepared)!, /layer_bytes/)
   assert.match(eventText(prepared), /layer_bytes/)
   assert.equal(

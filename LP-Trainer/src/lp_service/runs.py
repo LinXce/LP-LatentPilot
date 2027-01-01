@@ -15,7 +15,7 @@ from .errors import require
 from .live import register as register_live
 from .sampling_history import available
 from .store import FINAL, dump
-from .submission import submit
+from .submission import submit, submit_batch
 
 
 def _wait_for_finish(scheduler, callback):
@@ -62,6 +62,12 @@ def register(app, checks, scheduler):
         key = submit(store, checks, body)
         scheduler.wake.set()
         return store.get(key)
+
+    @app.post(root + "/batch", status_code=202)
+    def batch(body: dict):
+        ids = submit_batch(store, checks, body)
+        scheduler.wake.set()
+        return {"ids": ids}
 
     @app.post("/api/v1/queue")
     def pause(body: dict):

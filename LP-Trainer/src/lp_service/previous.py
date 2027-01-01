@@ -18,19 +18,20 @@ _SECTIONS = {
                  "loss huber_delta gradient_every gradient_top_k "
                  "ema_window ema_device save_every save_every_epochs checkpoint_every checkpoint_every_epochs "
                  "checkpoint_at_end checkpoint_minutes checkpoint_keep checkpoint_reserve_gib"),
-    "lora": ("rank alpha targets blocks projections up_lr_ratio mod_rank mod_alpha dropout rank_dropout "
+    "lora": ("rank alpha targets blocks projections up_lr_ratio dora dora_lr_ratio mod_rank mod_alpha dropout rank_dropout "
              "module_dropout down_init svd_solver svd_drop_loud svd_slice svd_slice_count calibration_samples"),
     "lokr": "rank alpha factor targets blocks projections dropout rank_dropout module_dropout",
-    "data": ("resolution megapixels buckets max_tokens caption_format caption_dropout flip repeats weight "
-             "alpha_mask recursive validation_split validation_every validation_limit validation_only validation_seed"),
-    "runtime": ("compute_mode base_storage kernel_mode weight_prefetch prefetch_batches low_vram auto_offload "
+    "data": ("resolution megapixels buckets max_tokens caption_format caption_dropout flip repeats weight sampling_share "
+             "alpha_mask mask_invert mask_floor regularization recursive validation_split validation_every "
+             "validation_limit validation_only validation_seed"),
+    "runtime": ("compute_mode base_storage kernel_mode weight_prefetch prefetch_batches low_vram auto_offload reuse_base "
                 "offload_blocks activation_offload activation_cache_mib adaptive_cache vram_budget_gib "
                 "train_reserve_gib attention_backend int8_gemm nvfp4_backward lora_forward lora_backward "
                 "lora_down lora_int8_projections moss_input_fusion lokr_mix lokr_projection "
                 "norm_rope int8_decode convrot fp8_decode "
                 "ffn_chunk_rows ffn_gate_cache vae_tiling vae_batch_size text_encoder_batch_size "
                 "ram_cache_mib text_reserve_gib vae_encode_cpu kernel_profile"),
-    "output": "precision export_ema",
+    "output": "precision export_ema dora_format",
 }
 
 
@@ -47,6 +48,17 @@ def _active(settings, keys):
                  and 0 < n < 1e12 and math.isfinite(n)), None)
 
 
+def _rates(raw):
+    from lp_trainer.components.rates import ranges
+    from lp_trainer.files import UserError
+
+    try:
+        rows = ranges(raw)
+    except UserError:
+        return "格式异常"
+    return "、".join(f"{r['start']}–{r['end']} × {r['ratio']:g}" for r in rows) or "全部 × 1"
+
+
 def compare(row, old, current, identity, hashes):
     changes = []
     for section, names in _SECTIONS.items():
@@ -56,7 +68,16 @@ def compare(row, old, current, identity, hashes):
             continue
         defaults = OPTIONAL_DEFAULTS.get(section, {})
         skip = set()
+        if section in ("lora", "lokr"):
+            before, after = settings.get("block_lr", []), new.get("block_lr", [])
+            if before != after:
+                changes.append(dict(key=section + ".block_lr", before=_rates(before), after=_rates(after)))
+        if section == "output" and not (current.get("lora") or {}).get("dora"):
+            skip.add("dora_format")
         for pair in _MODES.get(section, ()):
+            if "max_steps" in pair and (settings.get("stages") or new.get("stages")):
+                skip.update(pair)
+                continue
             before_key, after_key = _active(settings, pair), _active(new, pair)
             if not before_key or not after_key:
                 continue
@@ -81,8 +102,10 @@ def compare(row, old, current, identity, hashes):
                                              any(type(x) not in (int, str) for x in before)):
                 continue
             changes.append(dict(key=f"{section}.{key}", before=before, after=after))
+    staged = old.get("training", {}).get("stages", []) != current.get("training", {}).get("stages", [])
     return dict(id=row["id"], name=row["name"], status=row["status"], updated=row["updated"],
                 changed_data=row["dataset"] != identity.get("data"),
                 changed_model=hashes != identity.get("hashes"),
                 changed_groups=old.get("lora", {}).get("groups", []) != current.get("lora", {}).get("groups", []),
-                changes=changes)
+                changes=changes, **({"changed_stages": True} if staged else {}))
+

@@ -186,7 +186,48 @@ const families = {
 } as const
 type Base = keyof typeof families
 export type MossVariant = 'Base' | 'SFT'
-type Purpose = '快速试训' | '常规训练'
+type Purpose = '快速试训' | '常规训练' | 'Slider LoRA'
+
+export function sliderTemplate(base: Base): Recipe {
+  const family = families[base]
+  const title = family.name + ' · Slider LoRA'
+  return {
+    title,
+    profiles: [base + '/lora'],
+    requires: 'slider_lora',
+    keywords: '概念滑块 滑杆 双向 方向 配对图片 图像对 纯文本 sliderlora concept sliders ' + base,
+    start: {
+      purpose: 'Slider LoRA',
+      detail: '配对图片或文本方向',
+      variant: 'variant' in family ? family.variant : undefined,
+    },
+    summary: (optimizer) =>
+      '先选两个图片目录，或切到文本方向填写三条提示词。' +
+      optimizer +
+      '，100 步，Rank 8 / Alpha 8。导出同一份 LoRA，用正负权重调节方向。',
+    create: () => {
+      const w = example()
+      w.name = title
+      node(w, 'model')!.params = { 'components.base_model': base, 'model.offline': true }
+      node(w, 'adapter')!.params = { 'components.adapter': 'lora', 'lora.rank': 8, 'lora.alpha': 8 }
+      const source = newBlock('slider', 0, 0, {}, 'slider')
+      w.nodes = w.nodes.map((n) => (n.kind === 'subset' ? source : n))
+      w.edges = w.edges.map((e) => (e.source === 'subset' ? { ...e, source: source.id } : e))
+      node(w, 'dataset')!.params = { 'data.resolution': 1024 }
+      node(w, 'train')!.params = { 'training.max_steps': 100, 'training.batch_size': 1 }
+      node(w, 'output')!.params = {
+        'output.name': base.replaceAll('_', '-') + '-slider',
+        'training.save_every': 50,
+        'output.export_ema': false,
+      }
+      for (const part of ['runtime', 'optimizer']) {
+        w.nodes.push(newBlock(part, 0, 0, {}, part))
+        w.edges.push(link(part, 'train', part))
+      }
+      return { ...w, nodes: layout(w) }
+    },
+  }
+}
 
 function mossTrial(base: 'moss_image_base' | 'moss_image_sft') {
   const w = example()
@@ -203,7 +244,7 @@ function mossTrial(base: 'moss_image_base' | 'moss_image_sft') {
 // original 20-step attention runs and both 50-epoch MOSS workflows.
 export function trainingTemplate(
   base: Base,
-  purpose: Purpose = base.startsWith('moss_') ? '常规训练' : '快速试训',
+  purpose: Exclude<Purpose, 'Slider LoRA'> = base.startsWith('moss_') ? '常规训练' : '快速试训',
 ): Recipe {
   const family = families[base]
   const moss = 'variant' in family

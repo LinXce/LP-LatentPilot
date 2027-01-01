@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from ..files import UserError
 from .base import Field
+from .rates import layer_rates, ranges
 
 
 class PolicyLayout(dict):
@@ -19,6 +20,7 @@ class PolicyLayout(dict):
         self.policy = None
         self.include_bias = include_bias
         self.export_names = {}
+        self.lr_factors = {}
 
 
 def selected_projections(presets, target, custom):
@@ -35,7 +37,7 @@ def selected_projections(presets, target, custom):
     return presets[target]
 
 
-def _blocks(blocks, depth, field):
+def validate_blocks(blocks, depth, field):
     if (not isinstance(blocks, (list, tuple))
             or any(type(b) is not int or not 0 <= b < depth for b in blocks)
             or len(set(blocks)) != len(blocks)):
@@ -67,7 +69,7 @@ def validate_groups(options, depth, targets):
         if not isinstance(item, dict) or item.keys() - allowed:
             raise UserError(f"lora.groups 第 {i} 组需要参数表，仅支持 {', '.join(sorted(allowed))}")
         blocks = item.get("blocks", [])
-        _blocks(blocks, depth, f"lora.groups 第 {i} 组")
+        validate_blocks(blocks, depth, f"lora.groups 第 {i} 组")
         target, custom = item.get("targets", "all"), item.get("projections", [])
         if not isinstance(target, str) or not isinstance(custom, list):
             raise UserError(f"lora.groups 第 {i} 组投影类型无效")
@@ -113,9 +115,11 @@ class ProjectionPolicy:
     def validate(self, cfg):
         method = cfg["components"]["adapter"]
         options = cfg[method]
-        _blocks(options.get("blocks", []), self.depth, f"{method}.blocks")
+        validate_blocks(options.get("blocks", []), self.depth, f"{method}.blocks")
         selected_projections(self.targets, options.get("targets", "all"), options.get("projections", ()))
         validate_groups(options, self.depth, self.targets)
+        if options.get("block_lr"):
+            options["block_lr"] = ranges(options["block_lr"], self.depth, f"{method}.block_lr")
         if groups := options.get("groups"):
             options["groups"] = [{k: float(v) if k in ("alpha", "learning_rate") else v
                                   for k, v in group.items()} for group in groups]
@@ -130,20 +134,33 @@ class ProjectionPolicy:
         validate_groups(options, self.depth, self.targets)
         result = PolicyLayout(include_bias=self.include_bias)
         result.policy = self
+        factors = layer_rates(options.get("block_lr", []), self.depth)
         for idx, group in enumerate(groups or [options], 1):
             blocks = group.get("blocks", [])
-            _blocks(blocks, self.depth, "blocks")
+            validate_blocks(blocks, self.depth, "blocks")
             names = selected_projections(self.targets, group.get("targets", "all"), group.get("projections", []))
             indices = sorted(blocks) or list(range(self.depth))
             targets = {self._key(i, n): self.sizes[n] for i in indices for n in names}
             if len(targets) != (len(blocks) or self.depth) * len(names) or targets.keys() & result.keys():
                 raise UserError("训练范围映射到重复的底模投影")
             result.update(targets)
-            result.spans.append((idx, indices, names, tuple(targets)[:len(names)]))
+            if factors:
+                by_factor = {}
+                for i in indices:
+                    factor = factors.get(i, 1.)
+                    by_factor.setdefault(factor, []).append(i)
+                    for n in names:
+                        result.lr_factors[self._key(i, n)] = factor
+                for subset in by_factor.values():
+                    keys = tuple(self._key(subset[0], n) for n in names)
+                    result.spans.append((idx, subset, names, keys))
+            else:
+                result.spans.append((idx, indices, names, tuple(targets)[:len(names)]))
             if groups or options.get("mod_rank"):
                 opts = {"rank": group.get("rank", options["rank"]), "alpha": group.get("alpha", options["alpha"]),
                         "learning_rate": group.get("learning_rate", default_lr)}
                 result.overrides.update(dict.fromkeys(targets, opts))
                 result.groups.append({"index": idx, "targets": len(targets), **opts,
-                                      "trainable": opts["rank"]*sum(a+b for a, b in targets.values())})
+                                      "trainable": opts["rank"]*sum(a+b for a, b in targets.values())
+                                      + (sum(b for _, b in targets.values()) if options.get("dora") else 0)})
         return result

@@ -2,8 +2,8 @@
 import { errorMessage } from '../format'
 import { computed, ref, shallowRef, onMounted, nextTick } from 'vue'
 import { frame, isDesktop } from '../desktop'
-import { exportDiagnostics } from '../diagnostics'
-import { FileOutput, Power, FolderPlus, RefreshCw, Folder } from '@lucide/vue'
+import { exportDiagnostics, environmentReport, type EnvironmentReport } from '../diagnostics'
+import { FileOutput, Power, FolderPlus, RefreshCw, Folder, Stethoscope } from '@lucide/vue'
 import { api, online, connecting, reconnect, roots, snapshot, reason, updateRoots } from '../client'
 import { roles } from '../flow/resources'
 import AuthorizedRoots from './AuthorizedRoots.vue'
@@ -16,11 +16,31 @@ const cancelButton = ref<HTMLButtonElement>()
 const exitButton = ref<HTMLButtonElement>()
 const previewing = ref(false)
 const role = ref('models'),
-  busy = ref<'grant' | 'diagnostics' | null>(null),
+  busy = ref<'grant' | 'diagnostics' | 'environment' | null>(null),
+  environment = shallowRef<EnvironmentReport>(),
   err = ref(''),
   review = shallowRef<Awaited<ReturnType<typeof reviewShutdown>>>(),
   list = computed(() => review.value?.jobs),
   stopping = ref<'sending' | 'accepted' | null>(null)
+function refreshConnection() {
+  environment.value = undefined
+  return reconnect()
+}
+async function inspectEnvironment() {
+  if (environment.value) {
+    environment.value = undefined
+    return
+  }
+  busy.value = 'environment'
+  err.value = ''
+  try {
+    environment.value = await environmentReport()
+  } catch (e) {
+    err.value = errorMessage(e)
+  } finally {
+    busy.value = null
+  }
+}
 async function grant() {
   busy.value = 'grant'
   err.value = ''
@@ -96,13 +116,45 @@ onMounted(() => {
           {{ online ? '已连接 LP-Trainer ' + snapshot.capabilities.engine_version : '离线编辑' }}
         </strong>
         <div class="grow" />
-        <button class="outline" :disabled="connecting || !!busy || previewing" @click="reconnect">
+        <button
+          v-if="online && snapshot.capabilities.features.includes('diagnostics')"
+          class="outline"
+          :disabled="!!busy || connecting || previewing"
+          :aria-expanded="!!environment"
+          @click="inspectEnvironment"
+        >
+          <Stethoscope :size="14" />
+          {{ busy === 'environment' ? '检查中…' : environment ? '收起检查' : '环境检查' }}
+        </button>
+        <button class="outline" :disabled="connecting || !!busy || previewing" @click="refreshConnection">
           <RefreshCw :size="14" />
           重新连接
         </button>
       </div>
       <p v-if="!online">{{ reason }}</p>
       <template v-else>
+        <section v-if="environment" aria-label="本机运行环境" class="environment">
+          <strong>
+            Python {{ environment.python }} · PyTorch {{ environment.dependencies?.torch || '未安装' }}
+          </strong>
+          <span v-if="environment.lock">
+            {{ environment.lock.managed ? '独立环境' : '本地环境' }} · 固定依赖匹配
+            {{ environment.lock.count - environment.lock.differences.length }} /
+            {{ environment.lock.count }}
+          </span>
+          <span v-else>此服务未提供固定依赖清单。</span>
+          <span v-if="environment.lock?.lock_changed" class="error">
+            依赖清单已更新，建议重新核验安装。
+          </span>
+          <span v-for="diff in environment.lock?.differences" :key="diff.package">
+            {{ diff.package }} · 当前 {{ diff.version || '未安装' }} · 需要 {{ diff.expected }}
+          </span>
+          <span v-for="message in environment.errors" :key="message" class="error">{{ message }}</span>
+          <span v-for="message in environment.warnings" :key="message">{{ message }}</span>
+          <small>
+            这里只读取版本信息。需要校验文件或检测 CUDA 时，请先正常退出训练器，按住 Shift 双击启动器。
+          </small>
+        </section>
         <p>工作流只记录资源引用。为每种用途单独绑定本机目录，导入的文件不会自动取得本机授权。</p>
         <AuthorizedRoots :items="roots" :key="roots.length" settings v-slot="{ item: r }">
           <div class="grant" :class="{ error: !r.available }">
@@ -183,6 +235,20 @@ onMounted(() => {
 }
 .service-status strong {
   overflow-wrap: anywhere;
+}
+.environment {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--a);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.environment small {
+  color: var(--muted);
+  font-size: 12px;
 }
 .grant {
   display: grid;

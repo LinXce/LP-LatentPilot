@@ -23,9 +23,10 @@ const sections = [
     'weights',
     'state',
   ],
-  ['训练数据', 'subset', 'caption', 'augment', 'dataset', 'buckets', 'validation'],
+  ['训练数据', 'subset', 'slider', 'caption', 'augment', 'dataset', 'buckets', 'validation'],
   [
     '训练策略',
+    'train_stage',
     'train',
     'batch',
     'optimizer',

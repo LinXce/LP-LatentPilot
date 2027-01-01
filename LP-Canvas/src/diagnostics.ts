@@ -4,12 +4,31 @@ import { check } from './flow/preflight'
 import { activeCount, paused, target } from './run/state'
 import { offline } from './flow/catalog'
 
+export interface EnvironmentReport {
+  engine_version: string
+  installed_version?: string | null
+  python: string
+  dependencies: Record<string, string | null>
+  errors?: string[]
+  warnings?: string[]
+  lock?: {
+    managed: boolean
+    count: number
+    differences: { package: string; expected: string; version: string | null }[]
+    lock_changed: boolean
+  } | null
+}
+
+export function environmentReport() {
+  return api<EnvironmentReport>('/diagnostics')
+}
+
 // Build a report only from an allowlist. Never serialize the workflow, logs,
 // user-provided labels, raw errors, prompts, file names, IDs or credentials.
 export async function exportDiagnostics() {
   const caps = snapshot.value.capabilities
   const session = online.value && caps.features.includes('diagnostics')
-  const environment = session ? await api('/diagnostics') : undefined
+  const environment = session ? await environmentReport() : undefined
   const status = target.value
   const task = status
     ? {

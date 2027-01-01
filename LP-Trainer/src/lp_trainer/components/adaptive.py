@@ -50,9 +50,9 @@ class Retention:
 
 
 class AdaptiveCache:
-    def __init__(self, retention, budget, trial=None):
+    def __init__(self, retention, budget, trial=None, *, residency=None, samples=None):
         self.retention = retention
-        self.levels = retention.levels()
+        self.levels = retention.levels() or (0,)
         self.index = len(self.levels) - 1
         self.budget = budget
         self.stable = self.reductions = self.restores = 0
@@ -60,6 +60,18 @@ class AdaptiveCache:
         self.largest_batch = 0
         self.trial = trial
         self.remaining = 0
+        self.residency = residency
+        self.samples = samples
+        self.largest_area = 0
+
+    def upcoming(self, updated, group):
+        if not self.samples:
+            return
+        area = max(len(indices) * self.samples[indices[0]]["bucket"][0] * self.samples[indices[0]]["bucket"][1]
+                   for indices in group)
+        if area > self.largest_area:
+            self.largest_area = area
+            self.next_check = min(self.next_check, updated)
 
     def observe(self, updated, group, elapsed=0., remaining=0):
         # A one-image tail can precede the first full microbatch. Do not wait
@@ -110,11 +122,25 @@ class AdaptiveCache:
         import torch
 
         reading = Reading(torch.cuda.mem_get_info(device)[0], torch.cuda.memory_reserved(device))
-        if self.largest_batch > 1 and self.index and reading.free < 1024 * _MIB:
+        if (self.largest_batch > 1 or self.residency) and reading.free < 1024 * _MIB:
             # Under a GiB, a new wide shape can consume the remaining space
             # before another eight updates. Recheck at the next boundary.
             self.next_check = updated + 1
         previous = self.levels[self.index]
+        if self.residency and not previous and (self.residency.count or reading.pressured(self.budget)):
+            change = self.residency.adjust(reading, self.budget, device)
+            if change:
+                index, size, released = change
+                if released:
+                    with torch.cuda.device(device):
+                        torch.cuda.empty_cache()
+                    self.next_check = updated + 1
+                action = "转入内存" if released else "恢复显存驻留"
+                run.emit("residency", step=step, block=index, host=bool(released), size_bytes=size,
+                         message=f"第 {index} 块冻结投影{action}，{size / _MIB:.1f} MiB")
+            # Restore original placement before expanding optional activations.
+            if self.residency.count or change:
+                return
         if self.trial and self.trial.active and not reading.pressured(self.budget):
             result = self.trial.compare()
             if result is not None:
@@ -139,8 +165,11 @@ class AdaptiveCache:
                  message=f"动态激活缓存切换到「{_NAMES[level]}」，{reason}，调整前设备可用 {reading.free / 2**30:.2f} GiB")
 
     def stats(self):
-        return {"activation_reductions": self.reductions, "activation_restores": self.restores,
-                "activation_final_level": self.levels[self.index]}
+        stats = {"activation_reductions": self.reductions, "activation_restores": self.restores,
+                 "activation_final_level": self.levels[self.index]}
+        if self.residency:
+            stats.update(residency_moves=self.residency.moves, residency_peak_host_blocks=self.residency.peak)
+        return stats
 
 
 def controller(run, session, device):
@@ -152,15 +181,21 @@ def controller(run, session, device):
                and not runtime.get("activation_offload") and runtime.get("activation_cache_mib", -1) != 0
                and run.cfg["training"]["gradient_checkpointing"] and runtime["compute_mode"] != "deterministic")
     retention = factory() if enabled and factory else None
-    if not retention or not retention.levels():
-        run.emit("activation_policy", message="当前计算配置没有可动态调整的额外激活缓存")
+    from .residency import create
+
+    residency = create(runtime, session) if enabled else None
+    if not (retention and retention.levels() or residency):
+        run.emit("activation_policy", message="当前计算配置没有可动态调整的额外激活缓存或冻结投影")
         return None
+    retention = retention or Retention(0)
+    scope = "动态激活缓存和冻结投影调度" if residency else "动态激活缓存"
     run.emit("activation_policy", ceiling_bytes=retention.ceiling,
-             message=f"动态激活缓存已开启，通常每 {_INTERVAL} 步检查显存余量，微批增大时提前检查")
+             message=f"{scope}已开启，通常每 {_INTERVAL} 步检查显存余量，微批或分辨率增大时提前检查")
     trial = None
     if (retention.reduced is not None and retention.levels() == (0, 1, 2)
             and run.resources.get("microbatch_items", 1) > 1):
         from .cache_speed import CacheTrial
 
         trial = CacheTrial(run.inputs["samples"])
-    return AdaptiveCache(retention, device_budget(runtime), trial)
+    return AdaptiveCache(retention, device_budget(runtime), trial, residency=residency,
+                         samples=getattr(run, "inputs", {}).get("samples"))

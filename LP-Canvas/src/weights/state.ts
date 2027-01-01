@@ -45,6 +45,7 @@ export interface WeightReport {
   compatible: boolean
   matched: number
   comfy: number
+  dora?: number
   tensors: number
   layers: Layer[]
   metadata: Record<string, string>

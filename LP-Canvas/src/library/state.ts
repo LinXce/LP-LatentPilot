@@ -9,18 +9,24 @@ import { libraryPageSize, useLibraryOrder } from './order'
 
 export type Kind = PresetKind | 'workflow'
 export const titles = { model: '模型', dataset: '数据集', workflow: '工作流' }
-export const opened = shallowRef<{ kind: Kind; host?: string; page?: boolean }>()
+export const opened = shallowRef<{ kind: Kind; host?: string; page?: boolean; versions?: string }>()
 export const available = computed(
   () => online.value && snapshot.value.capabilities.features.includes('library'),
 )
 export const supportsSets = computed(
   () => available.value && snapshot.value.capabilities.features.includes('library_sets'),
 )
+export const supportsPairs = computed(
+  () => supportsSets.value && snapshot.value.capabilities.features.includes('slider_pairs'),
+)
 export const canOrder = computed(
   () => available.value && snapshot.value.capabilities.features.includes('library_sort'),
 )
 export const canPreviewDataset = computed(
   () => available.value && snapshot.value.capabilities.features.includes('dataset_gallery'),
+)
+export const canVersion = computed(
+  () => available.value && snapshot.value.capabilities.features.includes('workflow_versions'),
 )
 export const pageBusy = ref(false)
 export const resourcePage = computed(() => (opened.value?.page ? opened.value.kind : undefined))
@@ -69,6 +75,7 @@ export function details(row: Summary) {
       i.paths +
       ' 条路径'
     )
+  if (row.kind === 'dataset' && i.paired) return '配对图片 · Slider LoRA'
   if (row.kind === 'dataset' && Number(i.groups) > 1)
     return (
       i.groups +
@@ -120,7 +127,7 @@ async function recordVisit(row: Summary) {
     return
   }
 }
-export function useRecords(kind: Ref<Kind>, preview = true) {
+export function useRecords(kind: Ref<Kind>, preview = true, pairsOnly = false, initial = '') {
   const { order, sortBy } = useLibraryOrder(kind, canOrder)
   const query = ref(''),
     offset = ref(0),
@@ -185,6 +192,7 @@ export function useRecords(kind: Ref<Kind>, preview = true) {
     loading.value = true
     try {
       const params = new URLSearchParams({ kind: kind.value, q: query.value.trim(), offset: String(start) })
+      if (pairsOnly && kind.value === 'dataset') params.set('paired', 'true')
       if (canOrder.value) {
         const [sort, direction] = order.value.split(':')
         params.set('sort', sort)
@@ -250,7 +258,8 @@ export function useRecords(kind: Ref<Kind>, preview = true) {
       total.value = 0
       list.value = []
       offset.value = 0
-      void reload()
+      void reload(initial)
+      initial = ''
     },
     { immediate: true },
   )

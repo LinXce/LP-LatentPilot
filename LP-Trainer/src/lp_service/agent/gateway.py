@@ -74,6 +74,14 @@ def check(ws, query):
             if node["kind"] == "model":
                 node["params"]["model.offline"] = True
     else:
+        if item.get("collection", {}).get("paired") and query.group is None:
+            from ..dataset_gallery import scan
+            from ..dataset_pairs import PairIndex
+
+            match = PairIndex(*(scan(ws.roots, {**select(item, side), "data.caption_format": "fixed"})
+                                for side in (0, 1)))
+            return {"scope": "paired_names", "pairs": match.pairs, "missing": match.missing,
+                    "conflicts": match.conflicts}
         params = select(item, query.group)
         validate(ws.roots, kind, params)
         if kind == "dataset" or not query.full:

@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
+import { tinyConfig } from './flows.mjs'
 import { resolve } from 'node:path'
 
 // Synthetic CPU fixtures only. Real model tests require their own explicit manifest.
@@ -14,17 +15,24 @@ const checks = [
   'check-operators',
   'check-acceleration',
   'check-operator-families',
+  'check-slider',
+  'check-training-stages',
+  'check-dora',
   'check-low-vram',
   'check-parameter-panel',
   'check-node-actions',
   'check-close',
   'check-prepare',
+  'check-batch-training',
+  'check-trial',
   'check-results',
   'check-menu',
   'check-workflow-picker',
   'check-workflow-pages',
   'check-workflow-menu',
+  'check-workflow-versions',
   'check-workflow-files',
+  'check-workflow-links',
   'check-workflow-location',
   'check-catalog',
   'check-models',
@@ -60,6 +68,7 @@ const checks = [
   'check-megapixels',
   'check-library',
   'check-gallery',
+  'check-adjustments',
   'check-storage',
   'check-tuning',
   'check-resource-form',
@@ -84,50 +93,8 @@ const suite = pick.length ? pick : checks
 await mkdir('local', { recursive: true })
 if (suite.some((name) => !['check-file', 'check-catalog'].includes(name)) && !process.env.LP_PYTHON)
   throw Error('Set LP_PYTHON to a service interpreter')
-if (
-  !pick.length ||
-  suite.includes('check-parameters') ||
-  suite.includes('check-parameter-modes') ||
-  suite.includes('check-tuning') ||
-  suite.includes('check-card-details') ||
-  suite.includes('check-muon') ||
-  suite.includes('check-optimizers') ||
-  suite.includes('check-operators') ||
-  suite.includes('check-acceleration') ||
-  suite.includes('check-operator-families') ||
-  suite.includes('check-low-vram') ||
-  suite.includes('check-prepare') ||
-  suite.includes('check-quick-run') ||
-  suite.includes('check-input-guards') ||
-  suite.includes('check-retry') ||
-  suite.includes('check-engine-version') ||
-  suite.includes('check-results') ||
-  suite.includes('check-monitor') ||
-  suite.includes('check-live') ||
-  suite.includes('check-presets') ||
-  suite.includes('check-forecast') ||
-  suite.includes('check-trials') ||
-  suite.includes('check-sampling') ||
-  suite.includes('check-weights') ||
-  suite.includes('check-recovery') ||
-  suite.includes('check-extend') ||
-  suite.includes('check-logpages') ||
-  suite.includes('check-modules') ||
-  suite.includes('check-megapixels') ||
-  suite.includes('check-library') ||
-  suite.includes('check-resource-form') ||
-  suite.includes('check-agent') ||
-  suite.includes('check-collections') ||
-  suite.includes('check-budget') ||
-  suite.includes('check-experiments') ||
-  suite.includes('check-groups') ||
-  suite.includes('check-lora')
-) {
-  if (!process.env.LP_FIXTURE) throw Error('Set LP_FIXTURE to a tiny CPU fixture directory')
-  const cfg = await readFile(resolve(process.env.LP_FIXTURE, 'run.toml'), 'utf8')
-  if (!cfg.includes('device = "cpu"') || !cfg.includes('parent = "runs"'))
-    throw Error('Expected an isolated tiny CPU fixture')
-}
+// Fail early on a full run. Direct and partial runs check the same input in fixture().
+if (!pick.length) await tinyConfig()
 for (const name of suite) {
   console.log('Running ' + name)
   const result = spawnSync(process.execPath, [resolve('tools', name + '.mjs')], {

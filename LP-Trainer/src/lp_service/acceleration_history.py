@@ -74,7 +74,8 @@ def remember(home, cfg, result):
     """Only the isolated worker can produce a completed probe. Never import workflow evidence."""
     machine = result.get("machine") or {}
     work = result.get("work") or {}
-    if (result.get("cached") or machine.get("device") != "cuda" or machine.get("engine") != __version__
+    if (result.get("cached") or work.get("effective_batch") or machine.get("device") != "cuda"
+            or machine.get("engine") != __version__
             or work.get("measured", 0) < MEASURE or work.get("accumulation") != work.get("requested_accumulation")
             or not result.get("inputs") or cfg["resume"]["state"]):
         return

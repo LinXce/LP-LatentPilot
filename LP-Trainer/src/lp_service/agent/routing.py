@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 
 from lp_trainer.data.size import SIZE_FIELDS, inactive_size
+from lp_trainer.data.slider_options import PAIR_FIELDS, SLIDER_REQUIRED, TEXT_FIELDS
 
 from ..catalog import BASE, DATA_FIELDS, MODEL_PATHS
 from ..errors import require
@@ -19,7 +20,7 @@ def active_node(graph, node):
     delegated = graph.delegated_fields(node["id"])
     if delegated.intersection(node["params"]):
         node = {**node, "params": {k: v for k, v in node["params"].items() if k not in delegated}}
-    if node["kind"] != "train":
+    if node["kind"] not in ("train", "train_stage"):
         return node
     linked = sum(
         any(key in graph.index[edge["source"]]["params"] for key in _DURATION)
@@ -58,7 +59,23 @@ def _owner(graph, start, field):
 
 def _switch(node, changes):
     params = node["params"]
-    if node["kind"] in ("train", "value") and any(k in changes for k in _DURATION):
+    if node["kind"] == "slider":
+        key = "data.slider_mode"
+        mode = changes.get(key, params.get(key)) or "paired"
+        require(isinstance(mode, str) and mode in SLIDER_REQUIRED, "请选择配对图片或文本方向", node=node["id"], field=key)
+        if changes.get(key) is None and key in changes:
+            changes[key] = mode
+        active, parked = (PAIR_FIELDS, TEXT_FIELDS) if mode == "paired" else (TEXT_FIELDS, PAIR_FIELDS)
+        for field in parked:
+            name = "data." + field
+            require(changes.get(name) is None, "请先切换 Slider LoRA 训练来源", node=node["id"], field=name)
+            if name in params and name not in changes:
+                node.setdefault("inactive", {})[name] = params.pop(name)
+        for field in active:
+            name = "data." + field
+            if name in node.get("inactive", {}) and name not in changes and name not in params:
+                changes[name] = node["inactive"][name]
+    if node["kind"] in ("train", "train_stage", "value") and any(k in changes for k in _DURATION):
         steps, epochs = _DURATION
         if changes.get(epochs) == 0 and type(changes[epochs]) is int:
             if epochs in params:
@@ -108,12 +125,20 @@ def apply_edits(ws, flow, edits):
             if value is not None:
                 node[attr] = value
         preset = ws.preset(node["kind"], edit.use) if edit.use else {}
+        if "data.slider_target" in preset:
+            field = "data.slider_target"
+            owner, _ = _owner(graph, key, field)
+            if owner != key or node["params"].get(field):
+                del preset[field]
         changes = {**preset, **edit.params}
+        if node["kind"] == "train" and any(k in changes for k in _DURATION):
+            require(not any(e["port"] == "adapted" and graph.index[e["source"]]["kind"] == "train_stage"
+                            for e in graph.incoming[key]), "请在对应训练阶段设置时长", node=key)
         # Never reuse explicit weights of a different base. Keep the previous
         # local bindings in the Canvas draft and clear unprovided path fields.
         current = node["params"].get(BASE, "moss_image_base")
         switching = node["kind"] == "model" and changes.get(BASE, current) != current
-        if edit.use or switching:
+        if (edit.use and node["kind"] != "slider") or switching:
             for field in MODEL_PATHS if node["kind"] == "model" else DATA_FIELDS:
                 owner, _ = _owner(graph, key, field)
                 if field in graph.index[owner]["params"]:

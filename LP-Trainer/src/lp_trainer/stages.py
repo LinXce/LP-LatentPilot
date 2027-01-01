@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from .data.sliders import cache_items
 from .files import UserError, plain_path, read_json, sha256, write_json
 from .plan import exports_ema, training_plan
 
@@ -14,9 +15,7 @@ def verify_stage(run, stage):
         if not path.is_file():
             raise UserError(f"{stage} 正常退出但缺少缓存索引")
         index = read_json(path)
-        items = list(run.inputs["samples"])
-        if kind == "text":
-            items.extend(run.inputs["conditions"].values())
+        items = cache_items(run.inputs, kind)
         if (index.get("run_id") != run.run_id or index.get("items") != len(items)
                 or index.get("keys") != sorted({sample[kind] for sample in items})):
             raise UserError(f"{stage} 的任务编号或缓存索引不匹配")
@@ -56,8 +55,9 @@ def _verify_checkpoint(run, args, target):
             or manifest.get("ema") is not bool(args["ema_window"])):
         raise UserError("最终保存点记录与任务不匹配")
     from .checkpoint import payloads
+    from .plan import exports_comfy
 
-    expected_files = payloads(args["optimizer"], bool(args["ema_window"]))
+    expected_files = payloads(args["optimizer"], bool(args["ema_window"]), exports_comfy(run.cfg))
     entries = manifest.get("files")
     if not isinstance(entries, dict) or set(entries) != set(expected_files):
         raise UserError("最终保存点文件清单不符")

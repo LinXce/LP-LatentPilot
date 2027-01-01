@@ -5,8 +5,9 @@ import uuid
 from pathlib import Path
 
 from lp_trainer.components.registry import REGISTRY
-from lp_trainer.config import parse_value
+from lp_trainer.config import fields_for, parse_value
 from lp_trainer.data.size import inactive_size
+from lp_trainer.phases import field_name, validate_stages
 
 from .catalog import MODULES, NODES, SINKS, SPECIAL, SUBSET, catalog, field_object
 from .errors import require
@@ -19,6 +20,7 @@ POSITIONS = {
     "new_lora": (334, -50),
     "layer_group": (0, -248),
     "subset": (0, 242),
+    "slider": (0, 242),
     "dataset": (334, 242),
     "output": (1078, 80),
     "train": (708, 80),
@@ -30,7 +32,7 @@ POSITIONS = {
     "weights": (334, 462),
     "state": (334, 462),
 }
-DEST = {"model": "adapter", "subset": "dataset", "dataset": "train", "adapter": "train",
+DEST = {"model": "adapter", "subset": "dataset", "slider": "dataset", "dataset": "train", "adapter": "train",
         "layer_group": "adapter", "prompts": "sample"}
 
 
@@ -58,7 +60,7 @@ def _split(raw, base, roots, fields):
             key = section + "." + sub
             require(key in fields, f"不支持的配置项 {key}", field=key)
             spec = fields[key]
-            if key in ("data.subsets", "lora.groups"):
+            if key in ("data.subsets", "lora.groups", "training.stages", "training.stage_optimizer"):
                 continue
             require(
                 key != "output.directory",
@@ -107,6 +109,16 @@ def import_native(roots, content, base_ref=None):
     selected = REGISTRY.resolve(raw, base=base or roots.home)
     fields = catalog(selected.model.id, selected.adapter.id)["fields"]
     grouped, subsets, defaults = _split(raw, base, roots, fields)
+    training = raw.get("training", {})
+    phases = training.get("stages", [])
+    require(isinstance(phases, list), "training.stages 需要阶段列表")
+    stage_default = parse_value("training.stage_optimizer", field_object(fields["training.stage_optimizer"]),
+                                training.get("stage_optimizer", "restart"))
+    require(phases or stage_default == "restart", "training.stage_optimizer 需要设置 training.stages")
+    if phases:
+        require("max_steps" not in training and not training.get("max_epochs"),
+                "使用训练阶段时，请移除全局训练时长")
+        phases = validate_stages(phases, selected, fields_for(selected))
     sample = grouped.get("sample", {})
     if sample.get("sample.prompts"):
         grouped["prompts"] = {k: sample.pop(k) for k in MODULES["prompts"].fields if k in sample}
@@ -127,8 +139,13 @@ def import_native(roots, content, base_ref=None):
     grouped.setdefault("adapter", {})["components.adapter"] = selected.adapter.id
     for key in ("dataset", "train", "output"):
         grouped.setdefault(key, {})
-    items = subsets or [grouped.pop("subset", {})]
-    require(len(items) <= 950 and len(items) + len(groups) + len(grouped) <= MAX_NODES, "数据集节点或分组过多")
+    if "slider" in grouped and grouped["slider"] == {"data.slider_mode": "off"}:
+        del grouped["slider"]
+    require("slider" not in grouped or not (subsets or "subset" in grouped),
+            "Slider LoRA 与普通数据集不能同时使用")
+    items = [] if "slider" in grouped else subsets or [grouped.pop("subset", {})]
+    require(len(items) <= 950 and len(items) + len(groups) + len(grouped) + len(phases) <= MAX_NODES,
+            "数据集节点、分组或阶段过多")
     blocks, edges = [], []
 
     def place(kind, params, key, offset=0):
@@ -164,6 +181,20 @@ def import_native(roots, content, base_ref=None):
         params = {("training." if key == "learning_rate" else "lora.") + key: value
                   for key, value in group.items()}
         place("layer_group", params, f"group{i}", -248 * i)
+    if phases:
+        for node in blocks:
+            if node["x"] >= 700:
+                node["x"] += 306 * len(phases)
+        sink = next(e for e in edges if e["port"] == "adapted")
+        for i, row in enumerate(phases, 1):
+            name = f"phase{i}"
+            params = {field_name(k, selected.adapter.id): v for k, v in row.items()}
+            if stage_default != "restart":
+                params.setdefault("training.stage_optimizer", stage_default)
+            blocks.append(dict(id=name, kind="train_stage", version=NODES["train_stage"]["version"],
+                               params=params, x=690 + 306 * (i - 1), y=0))
+            edges.append(dict(sink, target=name))
+            sink["source"] = name
     name = grouped["output"].get("output.name", "导入的训练")
     return dict(
         format=1, id=uuid.uuid4().hex, name=name, target="train", revision=1, nodes=blocks, edges=edges

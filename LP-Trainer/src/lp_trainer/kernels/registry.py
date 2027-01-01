@@ -75,6 +75,8 @@ def allows(cfg, key):
 def reason(cfg, key):
     if why := OPERATORS[key].reason(cfg):
         return why
+    if key in ("lora_forward", "lora_backward", "lora_down", "ffn_gate") and cfg.get("lora", {}).get("dora"):
+        return "dora"
     if key == "nvfp4_backward" and not cfg["runtime"].get("nvfp4_backward"):
         return "disabled"
     if key == "lora_down":

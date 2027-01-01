@@ -14,9 +14,10 @@ def check_manual(files: dict[str, bytes], version: str) -> None:
     source = [version.encode()]
     for name in ("LP-Canvas/src/catalog.json", "LP-Canvas/src/flow/labels.ts"):
         source.append(files[name].replace(b"\r\n", b"\n"))
-    stamp = digest(b"\0".join(source))
     document = files.get("LP-Canvas/docs/用户节点手册.md", b"")
-    if f"<!-- lp-catalog {stamp} -->".encode() not in document.splitlines():
+    source.append(document.replace(b"\r\n", b"\n"))
+    stamp = files.get("LP-Canvas/tools/node-manual.sha256.txt", b"").strip()
+    if not document or stamp != digest(b"\0".join(source)).encode():
         raise ValueError("用户节点手册缺失或过期，请在 LP-Canvas 运行 npm run docs:nodes 后复查")
 
 

@@ -39,6 +39,25 @@ class LibraryTests(unittest.TestCase):
             ]}}
         self.enterContext(patch("socket.socket.connect", side_effect=AssertionError("network")))
 
+    def test_dataset_versions_restore_as_new_revisions(self):
+        from lp_service.dataset_history import versions
+
+        record = self.service.save(self.data)
+        key = record["id"]
+        edited = {"data.edits": [{"action": "add", "tag": "bright"}], **self.data["payload"]}
+        self.service.save({**self.data, "id": key, "revision": 1, "payload": edited})
+        self.assertEqual([r["revision"] for r in versions(self.service.store, key)["items"]], [1])
+        prior = versions(self.service.store, key, 1)
+        self.service.save({**self.data, "id": key, "revision": 2, "payload": prior["payload"]})
+        with self.assertRaises(Problem):
+            self.service.save({**self.data, "id": key, "revision": 2})
+        self.assertEqual(self.service.read(key)["revision"], 3)
+        self.assertEqual(self.service.read(key)["payload"], self.data["payload"])
+        self.assertEqual(versions(self.service.store, key, 2)["payload"], edited)
+        self.service.remove({"id": key, "revision": 3})
+        with self.assertRaises(Problem):
+            versions(self.service.store, key, 1)
+
     def test_shared_resource_contract(self):
         contract = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())
         for directory in (self.model / "local" / "parts", self.model / "spare",
@@ -316,6 +335,29 @@ class LibraryTests(unittest.TestCase):
         with self.assertRaises(Problem):
             self.service.save({**self.flow, "collection": group})
         self.assertEqual(self.service.listing("model")["total"], 0)
+
+    def test_slider_pair_keeps_order_and_rejects_partial_or_overlapping_groups(self):
+        entries = []
+        for label in ("cool", "warm"):
+            (self.images / label).mkdir()
+            entries.append({"name": label, "params": {"data.directory": self.d + "/" + label,
+                                                       "data.recursive": True}})
+        group = {"paired": True, "entries": entries, "primary": 0}
+        base = {"kind": "dataset", "name": "冷暖"}
+        for bad in ({"primary": 1}, {"entries": entries[:1]}, {"paired": "yes"},
+                    {"entries": [entries[0], {"name": "same", "params": entries[0]["params"]}]}):
+            with self.assertRaises(Problem):
+                self.service.save({**base, "collection": {**group, **bad}})
+        result = self.service.save({**base, "collection": group})
+        self.assertTrue(result["info"]["paired"])
+        row = self.service.read(result["id"])
+        self.assertEqual(row["collection"], {**group, "note": ""})
+        self.assertEqual(self.service.listing("dataset", q="slider")["total"], 1)
+        self.service.save(self.data)
+        view = self.service.listing("dataset", paired=True)
+        self.assertEqual([i["id"] for i in view["items"]], [result["id"]])
+        with self.assertRaises(Problem):
+            self.service.listing("model", paired=True)
 
     def test_dataset_groups_select_distinct_subsets_with_independent_settings(self):
         (self.images / "holdout").mkdir()

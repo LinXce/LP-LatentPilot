@@ -1,5 +1,5 @@
 import { computed, ref, shallowRef, onScopeDispose, type Ref } from 'vue'
-import { api, notify, snapshot, updateRoots } from '../client'
+import { api, notify, updateRoots } from '../client'
 import {
   activePage,
   doc,
@@ -15,12 +15,13 @@ import {
   libraryRemoved,
 } from '../flow/editor'
 import { workflowForm } from './workflowSave'
-import { exchange, readWorkflowFile } from '../flow/documents'
-import { encodeWorkflow, exceedsCapacity } from '../flow/workflowSize'
+import { forExport, importLocal } from '../flow/workflowTransfer'
+import { exceedsCapacity } from '../flow/workflowSize'
 import { readWorkflow, modelKey, id } from '../flow/graph'
 import { selectedItem } from './collections'
+import { effective } from '../flow/modules'
 import { appendSubsets, datasetResource, emptySlot, newDataset } from './subsets'
-import { captureSubsets, capture, applyPreset } from './bindings'
+import { captureSubsets, capture, applyPreset, pairGroup, applyPair } from './bindings'
 import {
   supportsSets,
   available,
@@ -45,14 +46,23 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
   onScopeDispose(() => {
     alive = false
   })
-  const engine = () => snapshot.value.capabilities.engine_version
-  function create(fromNode = false) {
+  function create(fromNode = false, pair = false) {
     try {
       error.value = ''
       if (kind.value === 'workflow') {
         form.value = workflowForm(activePage.value, !!activePage.value.binding)
       } else {
         const n = host.value
+        if (kind.value === 'dataset' && (pair || (fromNode && n?.kind === 'slider'))) {
+          const collection = pairGroup(fromNode && n ? effective(doc.value, n) : undefined)
+          form.value = {
+            kind: 'dataset',
+            name: fromNode ? n?.label || doc.value.name : '',
+            payload: collection.entries[0].params,
+            collection,
+          }
+          return
+        }
         if (fromNode && n?.kind === 'dataset' && kind.value === 'dataset') {
           if (!supportsSets.value) throw Error('请先升级本机服务以保存多个数据集')
           const collection = captureSubsets(doc.value, n)
@@ -117,7 +127,7 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
     if (!file) return
     pending.value = true
     try {
-      const payload = await readWorkflowFile(file)
+      const payload = await importLocal(file)
       form.value = { name: payload.name, kind: 'workflow', payload }
     } catch (e) {
       error.value = message(e)
@@ -126,10 +136,11 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
       input.value = ''
     }
   }
-  function exported(row: Item) {
+  async function exported(row: Item) {
     try {
       const w = readWorkflow(JSON.stringify(row.payload))
-      saveText(row.name + '.lpflow.json', encodeWorkflow(exchange(w, engine()), true))
+      const copy = await forExport(w)
+      await saveText(copy.name + '.lpflow.json', copy.text)
     } catch (e) {
       error.value = message(e)
     }
@@ -153,7 +164,7 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
       if (row.revision !== latest.revision || latest.kind !== row.kind)
         throw Error('条目或本机路径已更改，请刷新后重新选择')
       const choice = selectedItem(latest, index)
-      if (batch ? latest.issues.length : choice.issues.length)
+      if (batch || latest.collection?.paired ? latest.issues.length : choice.issues.length)
         throw Error('条目或本机路径已更改，请刷新后重新选择')
       if (before !== doc.value) throw Error('当前画布已经更改，请重新选择')
       if (latest.kind === 'workflow') {
@@ -162,8 +173,9 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
       } else {
         if (batch && (latest.kind !== 'dataset' || !latest.collection))
           throw Error('该数据集不支持批量添加')
-        const change =
-          batch && latest.collection
+        const change = latest.collection?.paired
+          ? applyPair(before, latest.collection, target)
+          : batch && latest.collection
             ? appendSubsets(before, latest.collection.entries, target, latest.name, directoryId)
             : applyPreset(before, latest.kind, choice.payload as Params, target, onlyDirectory, directoryId)
         if (exceedsCapacity(change.nodes.length, change.edges.length)) throw Error('应用后将超出画布容量')
@@ -173,11 +185,13 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
       }
       void visit(latest)
       opened.value = undefined
-      const detail = batch
-        ? ' · ' + latest.collection?.entries.length + ' 个数据集'
-        : latest.collection && latest.collection.entries.length > 1
-          ? ' · ' + latest.collection.entries[index].name
-          : ''
+      const detail = latest.collection?.paired
+        ? ' · 正负配对'
+        : batch
+          ? ' · ' + latest.collection?.entries.length + ' 个数据集'
+          : latest.collection && latest.collection.entries.length > 1
+            ? ' · ' + latest.collection.entries[index].name
+            : ''
       if (latest.kind !== 'workflow') notify('已应用「' + row.name + detail + '」，可按 Ctrl Z 撤销')
       return true
     } catch (e) {

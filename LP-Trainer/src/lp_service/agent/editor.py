@@ -23,6 +23,10 @@ def _resource(ws, change, data):
     if change.collection is not None:
         require(not change.params and change.group is None, "替换整个路径组时不能同时修改单组参数")
         group = change.collection.model_dump()
+        if not group["paired"]:
+            group.pop("paired")
+        if not group["caption"]:
+            group.pop("caption")
         for item in group["entries"]:
             item["params"] = ws.merge({}, item["params"])
         data.pop("payload", None)

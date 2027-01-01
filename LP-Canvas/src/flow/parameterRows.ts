@@ -1,9 +1,11 @@
 import { mayPlanBF16 } from './acceleration'
 import { operatorFilter } from './operatorContext'
 import { promptList } from './promptRows'
-import { resetOverride } from './graph'
+import { resetOverride, staged, modelChain } from './graph'
+import { durationKeys, isDuration } from './duration'
+import { sliderKeys } from './slider'
 import { users } from './branches'
-import { fallback, inheritedKeys } from './groupValues'
+import { fallback, inherits } from './groupValues'
 import { computeConflicts, muonPrecisionKeys, placementKeys } from './conditional'
 import { enabled, fieldsFor, shortKey } from './fields'
 import { activeUnit, unitSearch } from './parameterUnits'
@@ -30,10 +32,24 @@ function hasEmaSource(n: Block) {
   )
 }
 
+function hasDoRA(n: Block) {
+  const w = doc.value
+  const tasks = users(w, n.id)
+  return (
+    !tasks.length ||
+    tasks.some((t) => {
+      const host = modelChain(w, t.id).adapter
+      return host && effective(w, host, specs.value)['lora.dora']
+    })
+  )
+}
+
 // Keep card priorities and the common section in sync when the user switches modes.
 export function primaryKeys(n: Block, values: Params, interval?: IntervalState) {
   if (n.kind === 'value') return Object.keys(n.params)
+  if (n.kind === 'slider') return sliderKeys(values)
   let keys = quick[n.kind] ?? []
+  if (staged(doc.value, n)) keys = keys.filter((key) => !isDuration(key))
   if (n.kind === 'output' && hasEmaSource(n))
     keys = [...keys.slice(0, 3), 'output.export_ema', 'output.precision']
   if (
@@ -48,10 +64,18 @@ export function primaryKeys(n: Block, values: Params, interval?: IntervalState) 
     keys = [...keys.slice(0, 3), 'runtime.vae_encode_cpu', ...keys.slice(3)]
   if (n.kind === 'subset') {
     const extra = values['data.validation_only'] ? 'data.validation_only' : 'data.repeats'
+    const role =
+      values['data.regularization'] && values['data.regularization'] !== 'off'
+        ? 'data.regularization'
+        : values['data.mask_directory']
+          ? 'data.mask_directory'
+          : undefined
     keys = [
       'data.directory',
+      ...(role ? [role, extra] : []),
       'data.caption_format',
       ...(values['data.caption_format'] === 'fixed' ? ['data.fixed_caption'] : []),
+      ...(values['data.mask_directory'] ? ['data.mask_directory'] : []),
       extra,
     ]
   }
@@ -78,6 +102,7 @@ export function boundKeys(n: Block) {
   const w = doc.value
   return new Set([
     ...providedKeys(providers(w, n)),
+    ...(staged(w, n) ? durationKeys : []),
     ...(grouped(w, n) ? groupScope : []),
     ...parts(w, n, specs.value).flatMap((p) => (p.source ? p.fields : [])),
   ])
@@ -122,13 +147,16 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
           intervalVisible(interval, key) &&
           (inheritedSize || !['sample.width', 'sample.height'].includes(key)) &&
           (n.kind === 'value' || activeUnit(key, values) === key) &&
+          !(n.kind === 'subset' && values['data.validation_only'] && key === 'data.repeats') &&
           !(values['runtime.low_vram'] && placementKeys.includes(key)),
       )
       .map(([key, f]) => {
-        const inherited = n.kind === 'layer_group' && inheritedKeys.includes(key)
+        const inherited = inherits(n, key)
         const position = common.indexOf(key)
         const needsEma = key === 'sample.use_ema' || (key === 'output.export_ema' && n.kind === 'output')
-        const available = !needsEma || hasEmaSource(n)
+        const available =
+          (!needsEma || hasEmaSource(n)) &&
+          (key !== 'output.dora_format' || n.kind !== 'output' || hasDoRA(n))
         const preset = resetOverride(key)
         const value =
           key === 'output.export_ema' && !available
@@ -155,6 +183,14 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
           row.allowed ||
           row.modified ||
           !(
+            row.key.startsWith('data.slider_') ||
+            [
+              'data.mask_invert',
+              'data.mask_floor',
+              'data.regularization',
+              'data.alpha_mask',
+              'data.mask_directory',
+            ].includes(row.key) ||
             row.key.startsWith('training.prodigy_') ||
             row.key === 'training.adafactor_clip_threshold' ||
             row.key === 'training.adamw_update' ||

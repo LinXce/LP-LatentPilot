@@ -2,6 +2,8 @@
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import Modal from '../ui/Modal.vue'
 import CollectionEditor from './CollectionEditor.vue'
+import PairEditor from './PairEditor.vue'
+import DatasetVersions from './DatasetVersions.vue'
 import { resolved } from '../flow/resources'
 import { CollectionError, collectionOf, representative, validateCollection } from './collections'
 import { api, snapshot } from '../client'
@@ -19,6 +21,11 @@ const original =
     kind === 'workflow' ? {} : (props.initial.payload as Params),
   )
 const group = shallowRef(original)
+const restored = ref(0)
+function loadVersion(value: typeof original) {
+  group.value = value
+  restored.value++
+}
 const suggestion = computed(() => {
   if (kind === 'workflow' || id || props.initial.name) return ''
   const path = representative(group.value.entries[group.value.primary].params)
@@ -51,7 +58,8 @@ const changed = computed(() => name.value !== props.initial.name || group.value 
 const title = computed(() =>
   props.initial.saveAs
     ? '另存为工作流'
-    : (updating ? '更新' : id ? '编辑' : kind === 'workflow' ? '保存' : '新建') + titles[kind],
+    : (updating ? '更新' : id ? '编辑' : kind === 'workflow' ? '保存' : '新建') +
+      (group.value.paired ? '配对图片' : titles[kind]),
 )
 const graph = computed(() => props.initial.payload as Workflow)
 function content() {
@@ -123,6 +131,18 @@ async function save() {
           @keydown.enter.prevent="!$event.isComposing && save()"
         />
       </div>
+      <DatasetVersions
+        v-if="
+          kind === 'dataset' &&
+          id &&
+          revision &&
+          snapshot.capabilities.features.includes('dataset_versions')
+        "
+        :id="id"
+        :revision="revision"
+        :changed="changed"
+        @restore="loadVersion"
+      />
       <template v-if="kind === 'workflow'">
         <p>
           {{ graph.nodes.length }} 个节点，{{ graph.edges.length }} 条连接。{{
@@ -135,7 +155,9 @@ async function save() {
           确认保存后，将用当前画布覆盖库中「{{ initial.name }}」的内容。已提交的训练与历史快照保持原样。
         </p>
       </template>
+      <PairEditor v-else-if="group.paired" v-model="group" />
       <CollectionEditor
+        :key="restored"
         ref="editor"
         v-else
         :kind="kind"

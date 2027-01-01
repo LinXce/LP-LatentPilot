@@ -9,7 +9,7 @@ import type { Block } from './types'
 function slot(id: string, key: string, part?: PromptCell) {
   return id + ':' + key + (part ? ':' + part.row + part.axis : '')
 }
-function findIssue(id: string, key: string, part?: PromptCell) {
+export function findIssue(id: string, key: string, part?: PromptCell) {
   if (readonly.value) return
   const issues = activePage.value.rejected
   if (part || key !== promptKey) return issues.get(slot(id, key, part))
@@ -46,9 +46,16 @@ export function clearRejection(n: Block, key: string, part?: PromptCell) {
 export function rememberIssue(issue: Rejection) {
   activePage.value.rejected.set(slot(issue.node, issue.key, issue.part), issue)
 }
-export function rejectField(n: Block, key: string, message: string, input: string, part?: PromptCell) {
+export function rejectField(
+  n: Block,
+  key: string,
+  message: string,
+  input: string,
+  part?: PromptCell,
+  rateCell?: string,
+) {
   if (readonly.value) return
-  const issue = { node: n.id, key, message, previous: n.params[key], input, part }
+  const issue = { node: n.id, key, message, previous: n.params[key], input, part, rateCell }
   rememberIssue(issue)
   notify(issueText(issue) + '，已保留原值。请修正或按 Esc 还原。')
 }

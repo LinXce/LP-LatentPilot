@@ -3,6 +3,8 @@
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
+from .data.encoding_plan import training_tensors
+
 
 def ordered_reads(run, fn, items):
     """During cache preparation only. Never create a worker for tiny or sequential scans."""
@@ -42,10 +44,8 @@ class Lookahead:
 
     def warm(self, indices):
         for index in indices:
-            sample = self.samples[index]
-            for key in ("latents", "text", "mask"):
-                if key in sample:
-                    self.reader.warm(sample, key)
+            for sample, key in training_tensors(self.samples[index]):
+                self.reader.warm(sample, key)
 
     def schedule(self, batches, offset):
         # Retire consumed/finished jobs. A prefetched file still goes through

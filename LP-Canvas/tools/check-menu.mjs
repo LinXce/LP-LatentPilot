@@ -253,7 +253,7 @@ await withPage(async (page, server) => {
   const all = await titles()
   assert.deepEqual(
     await cards.locator('strong').allTextContents(),
-    Array(3).fill(['快速试训', '常规训练']).flat(),
+    Array(3).fill(['快速试训', '常规训练', 'Slider LoRA']).flat(),
   )
   const base = page.getByRole('radio', { name: 'Base', exact: true })
   const sft = page.getByRole('radio', { name: 'SFT', exact: true })
@@ -261,7 +261,11 @@ await withPage(async (page, server) => {
   await base.press('ArrowRight')
   await focused(sft)
   assert.ok(await sft.isChecked())
-  assert.deepEqual((await titles()).slice(0, 2), ['MOSS-Image SFT · 快速试训', 'MOSS-Image SFT · 常规训练'])
+  assert.deepEqual((await titles()).slice(0, 3), [
+    'MOSS-Image SFT · 快速试训',
+    'MOSS-Image SFT · 常规训练',
+    'MOSS-Image SFT · Slider LoRA',
+  ])
   await sft.press('ArrowLeft')
   await focused(base)
   const extra = page.locator('.workflow-picker .more-examples')
@@ -274,8 +278,8 @@ await withPage(async (page, server) => {
     assert.deepEqual(await titles(), all)
     assert.ok(await cards.evaluateAll((items) => items.every((b) => b.scrollWidth <= b.clientWidth + 1)))
   }
-  assert.equal(all.length, 6)
-  assert.equal(new Set(all).size, 6)
+  assert.equal(all.length, 9)
+  assert.equal(new Set(all).size, all.length)
   assert.ok(all.every((title) => !/(24|16|8|4) GB|低显存/.test(title)))
   await checkList()
   await page.locator('.workflow-picker').screenshot({ path: 'local/template-menu-all.png' })

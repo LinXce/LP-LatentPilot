@@ -1,4 +1,5 @@
 import { display, label } from './labels.ts'
+import { sliderMode, sliderKeys, sliderTarget, isTextSlider } from './slider.ts'
 import { epochs, isDuration, steps } from './duration.ts'
 import { isWarmup, warmupRatio } from './warmup.ts'
 import { intervalFor, intervalSuffix } from './intervals.ts'
@@ -41,6 +42,11 @@ export function editorDefault(key: string, field: Field) {
 // requires fields for specific modes that are optional elsewhere in the graph.
 export function requiredParameter(kind: string, key: string, field: Field, values: Params) {
   if (field.required || kind === 'value') return true
+  if (kind === 'slider')
+    return (
+      key === sliderMode ||
+      (sliderKeys(values).includes(key) && (key !== sliderTarget || isTextSlider(values)))
+    )
   if (key === 'model.root') return !hasModelAlternative(values)
   if (['data.directory', 'output.parent', 'resume.state', 'resume.weights'].includes(key)) return true
   if (key === 'sample.prompts')
@@ -61,6 +67,7 @@ export function requiredParameter(kind: string, key: string, field: Field, value
   return false
 }
 export function requirementNote(key: string) {
+  if (key === sliderTarget) return '文本方向必填。配对图片可共用此描述，留空时读取同名 .txt。'
   if (intervalFor(key)?.kind === 'checkpoint')
     return '新建续训检查点节点默认每轮保存一次。填 -1 时跟随权重的同一项间隔。'
   if (key === 'model.root' || modelAlternatives.includes(key))

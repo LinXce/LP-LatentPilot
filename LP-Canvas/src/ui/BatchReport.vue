@@ -4,6 +4,13 @@ import DataUsage from './DataUsage.vue'
 import type { Check } from '../flow/checkReport'
 const props = defineProps<{ info: Check }>()
 const plan = computed(() => props.info.plan)
+const unit = computed(() =>
+  props.info.dataset?.slider_mode === 'paired'
+    ? '对'
+    : props.info.dataset?.slider_mode === 'text'
+      ? '份噪声'
+      : '张',
+)
 const stats = computed(() => {
   const v = props.info.token_stats
   return v && !('unavailable' in v) ? v : undefined
@@ -35,7 +42,8 @@ const estimate = computed(() => {
       <p v-if="(info.dataset.resolution_count ?? 0) > 50">按文件数显示前 50 种分辨率。</p>
     </details>
     <DataUsage
-      v-if="plan?.by_source"
+      v-if="plan?.by_source && info.dataset?.slider_mode !== 'text'"
+      :paired="info.dataset?.slider_mode === 'paired'"
       :key="info.id"
       :plan="plan"
       :resumed="!!info.start_step"
@@ -44,7 +52,7 @@ const estimate = computed(() => {
     />
     <details v-if="stats" :open="detail" class="token-stats">
       <summary>
-        文本标签 Token ·
+        {{ info.dataset?.slider_mode === 'text' ? '提示词' : '文本标签' }} Token ·
         <template v-if="stats.source_maximum != null">T5</template>
         中位数 {{ stats.median }}　P95 {{ stats.p95 }}　最长 {{ stats.maximum }}
         <template v-if="stats.source_maximum != null">· Qwen3 最长 {{ stats.source_maximum }}</template>
@@ -60,13 +68,13 @@ const estimate = computed(() => {
         <template v-if="stats.empty">· 空提示 {{ stats.empty }}</template>
       </p>
       <p v-if="stats.context_floor">
-        两套分词结果分别检查上限。下图统计 T5 的实际长度，每张图的批次预算至少计入
+        两套分词结果分别检查上限。下图统计 T5 的实际长度，每个样本的批次预算至少计入
         {{ stats.context_floor }} 个文本 Token。
       </p>
       <div class="bar-row" v-for="b in stats.bins" :key="b.to">
         <span>{{ b.from }}–{{ b.to }}</span>
         <div><i :style="{ width: (100 * b.files) / stats.count + '%' }"></i></div>
-        <b>{{ b.files }} 张</b>
+        <b>{{ b.files }} {{ info.dataset?.slider_mode === 'text' ? '条' : unit }}</b>
       </div>
     </details>
     <p v-else-if="info.token_stats && 'unavailable' in info.token_stats" class="note">
@@ -77,7 +85,7 @@ const estimate = computed(() => {
       <details class="batch-stats" :open="detail || !!plan.dropped || !!plan.peak_tokens">
         <summary>
           每轮使用 {{ plan.examples }} 个样本 · 实际微批 {{ plan.batch_min
-          }}{{ plan.batch_min !== plan.batch_max ? '–' + plan.batch_max : '' }} 张
+          }}{{ plan.batch_min !== plan.batch_max ? '–' + plan.batch_max : '' }} {{ unit }}
         </summary>
         <p>
           每轮共 {{ plan.batches }} 个微批
@@ -87,7 +95,7 @@ const estimate = computed(() => {
           <span v-if="plan.peak_tokens">· 单批图文最多 {{ plan.peak_tokens }} Token</span>
         </p>
         <div v-for="b in plan.batch_counts" class="bar-row" :key="b.size">
-          <span>{{ b.size }} 张 / 批</span>
+          <span>{{ b.size }} {{ unit }} / 批</span>
           <div><i :style="{ width: (100 * b.batches) / plan.batches + '%' }"></i></div>
           <b>{{ b.batches }} 批</b>
         </div>

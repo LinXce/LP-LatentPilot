@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import SliderMode from './SliderMode.vue'
+import { textFields, sliderTarget, sliderMode, isTextSlider } from '../flow/slider'
 import ParamSelect from './ParamSelect.vue'
 import { canFollowPolicy, followsPolicy } from '../flow/acceleration'
 import { computed, nextTick, watch } from 'vue'
@@ -16,6 +18,8 @@ import type { Block } from '../flow/types'
 import type { ParameterRow } from '../flow/parameterRows'
 import PathPicker from './PathPicker.vue'
 import LayerPicker from './LayerPicker.vue'
+import BlockRates from './BlockRates.vue'
+import { isRateTable } from '../flow/blockRates'
 import ProjectionPicker from './ProjectionPicker.vue'
 import ParameterMode from './ParameterMode.vue'
 import IntervalMode from './IntervalMode.vue'
@@ -27,6 +31,7 @@ import { isValidation, roleKey } from '../flow/validationMode'
 import { startField } from '../flow/startMode'
 import { defaultText, fieldExplanation, parameterHeading } from '../flow/parameterInfo'
 import PromptRows from './PromptRows.vue'
+import AdjustDataset from '../library/AdjustDataset.vue'
 import { durationConflict, epochs, isDuration } from '../flow/duration'
 import { isUnit } from '../flow/parameterUnits'
 import { warmupConflict, warmupRatio, isWarmup } from '../flow/warmup'
@@ -203,8 +208,14 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         <StartMode v-if="startField(o.key)" :node="current" />
         <IntervalMode v-if="o.interval" :node="current" :interval="o.interval" :disabled="!o.allowed" />
         <ParameterMode v-if="isUnit(o.key)" :name="o.key" :node="current" :disabled="!o.allowed" />
+        <SliderMode
+          v-if="o.key === sliderMode && current.kind === 'slider'"
+          :id="prefix + 'in-' + o.key"
+          :node="current"
+          :disabled="!o.allowed"
+        />
         <ValidationMode
-          v-if="isValidation(o.key)"
+          v-else-if="isValidation(o.key)"
           :node="current"
           :name="o.key"
           :control-id="prefix + 'in-' + o.key"
@@ -232,6 +243,9 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           @change="commitField(current, o.key, $event)"
         >
           <option v-if="canFollowPolicy(current, o.key, doc)" value="">跟随策略</option>
+          <option v-if="current.kind === 'train_stage' && o.key === 'training.schedule'" value="">
+            随优化器
+          </option>
           <option
             v-for="v in o.f.choices"
             :key="String(v)"
@@ -271,6 +285,23 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           :disabled="readonly || !o.allowed"
           @change="(v) => setField(current, o.key, v)"
         />
+        <BlockRates
+          v-else-if="isRateTable(o.key)"
+          :id="prefix + 'in-' + o.key"
+          :key="current.id + '-' + o.key"
+          :depth="layerSpec?.depth ?? 4096"
+          :node="current"
+          :field="o.key"
+          :value="o.value"
+          :disabled="readonly || !o.allowed"
+        />
+        <AdjustDataset
+          v-else-if="o.key === 'data.edits'"
+          :node="current"
+          :params="current.params"
+          :disabled="readonly || !o.allowed"
+          @change="setField(current, o.key, $event.length ? $event : undefined)"
+        />
         <PromptRows
           v-else-if="o.key === 'sample.prompts'"
           :node="current"
@@ -279,15 +310,25 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           :control-id="prefix + 'in-' + o.key"
         />
         <textarea
-          v-else-if="o.f.type === 'list'"
+          v-else-if="o.f.type === 'list' || textFields.includes(o.key) || o.key === sliderTarget"
           :id="prefix + 'in-' + o.key"
           rows="3"
           @input="fieldInput($event, current, o.key, o.value)"
           :aria-invalid="rejection(current, o.key) ? true : undefined"
           @keydown="fieldKeydown($event, current, o.key, o.value)"
-          :value="(o.value as string[]).join('\n')"
+          :value="Array.isArray(o.value) ? o.value.join('\n') : String(o.value)"
           :disabled="readonly || !o.allowed"
-          placeholder="每行一项"
+          :placeholder="
+            o.key === sliderTarget
+              ? isTextSlider(current.params)
+                ? '例如 a mountain lake'
+                : '可留空，共用同名 .txt 或空提示词'
+              : o.key === 'data.slider_negative'
+                ? '例如 a mountain lake at noon'
+                : o.key === 'data.slider_positive'
+                  ? '例如 a mountain lake at sunset'
+                  : '每行一项'
+          "
           @change="commitField(current, o.key, $event)"
         ></textarea>
         <span v-else class="field-value">

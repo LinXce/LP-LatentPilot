@@ -12,6 +12,7 @@ const note = computed(() =>
     props.previous.changed_model ? '模型文件或路径有变化' : '',
     props.previous.changed_data ? '数据、路径或读取方式有变化' : '',
     props.previous.changed_groups ? '分层训练设置有变化' : '',
+    props.previous.changed_stages ? '训练阶段有变化，请核对本次各段的范围和时长' : '',
   ].filter(Boolean),
 )
 const units: Record<string, string> = {

@@ -52,6 +52,7 @@ const reasons: Record<string, string> = {
   unbatched: '未分组',
   disabled: '已关闭',
   forward_disabled: '前向融合已关闭',
+  dora: 'DoRA 使用独立方向与幅度计算',
   adapter_precision: '适配器精度',
   gemm_disabled: 'INT8 矩阵融合已关闭',
   gemm_unavailable: 'INT8 投影不可用',

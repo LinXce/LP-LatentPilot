@@ -1,5 +1,5 @@
 import { users } from '../flow/branches.ts'
-import { before } from '../flow/graph.ts'
+import { before, modelChain } from '../flow/graph.ts'
 import { effective } from '../flow/modules.ts'
 import { capture } from '../library/bindings.ts'
 import type { Block, Workflow } from '../flow/types.ts'
@@ -12,7 +12,7 @@ export function inspectionSource(w: Workflow, weights: Block): WeightSource {
   const source: WeightSource = { ref: typeof file === 'string' ? file : '' }
   const runs = users(w, weights.id)
   const run = runs.length === 1 ? runs[0] : runs.find((r) => r.id === w.target)
-  const adapter = run && before(w, run.id, 'adapted')
+  const adapter = run && modelChain(w, run.id).adapter
   const base = adapter && before(w, adapter.id, 'base')
   if (!base || base.kind !== 'model') return source
   try {

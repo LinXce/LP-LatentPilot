@@ -80,12 +80,15 @@ def buckets(args, samples, *, expand=False, track=False):
             if track:
                 group.resolution = tuple(sample["bucket"])
                 group.sources = Counter()
+        # A text direction has no file count. One epoch draws one full
+        # accumulation group of fresh noise, respecting the dynamic token limit.
+        repeats = size * args.get("gradient_accumulation_steps", 1) if sample.get("text_slider") else sample["repeats"]
         if track:
-            group.sources[sample["directory"]] += sample["repeats"]
-        group.count += sample["repeats"]
+            group.sources[sample["directory"]] += repeats
+        group.count += repeats
         group.longest = max(group.longest, tokens)
         if expand:
-            group.indices.extend(array("I", [i]) * sample["repeats"])
+            group.indices.extend(array("I", [i]) * repeats)
     for g in groups.values():
         if args.get("drop_last"):
             g.dropped = g.count % g.size
@@ -100,6 +103,25 @@ def warmup_updates(args, target):
     """Count optimizer updates, including the completed prefix on resume."""
     ratio = args.get("warmup_ratio", 0.)
     return max(1, int(target * ratio)) if ratio else args["warmup_steps"]
+
+
+def check_schedule(args, target):
+    warmup = warmup_updates(args, target)
+    if warmup > target:
+        raise UserError(f"预热步数不能超过总更新次数 {target}")
+    hold = args.get("hold_steps", 0)
+    if hold and warmup + hold >= target:
+        raise UserError(f"training.hold_steps 与预热步数之和必须小于总更新次数 {target}")
+    if args.get("schedule") == "cosine_restarts":
+        remaining = target - max(1, warmup + hold)
+        if remaining < 2 * args.get("lr_cycles", 2):
+            raise UserError(f"training.lr_cycles 每个周期至少需要两个衰减步，当前可用 {remaining} 步")
+    return warmup
+
+
+@dataclass(frozen=True)
+class StagedPlan(TrainingPlan):
+    stages: list[dict]
 
 
 def training_plan(args, samples):
@@ -121,23 +143,23 @@ def training_plan(args, samples):
         raise UserError("没有可用训练样本")
     target = per_epoch * args["max_epochs"] if args["max_epochs"] else args["max_steps"]
     target += args.get("extra_steps", 0)
-    warmup = warmup_updates(args, target)
-    if warmup > target:
-        raise UserError(f"预热步数不能超过总更新次数 {target}")
-    hold = args.get("hold_steps", 0)
-    if hold and warmup + hold >= target:
-        raise UserError(f"training.hold_steps 与预热步数之和必须小于总更新次数 {target}")
-    if args.get("schedule") == "cosine_restarts":
-        remaining = target - max(1, warmup + hold)
-        if remaining < 2 * args.get("lr_cycles", 2):
-            raise UserError(f"training.lr_cycles 每个周期至少需要两个衰减步，当前可用 {remaining} 步")
+    stages = None
+    if args.get("stages"):
+        from .phases import timeline
+
+        stages = timeline(args, per_epoch)
+        target = stages[-1]["end"]
+        warmup = sum(row["warmup_steps"] for row in stages)
+    else:
+        warmup = check_schedule(args, target)
     if target > 100000000:
         raise UserError("总更新次数超过 1 亿，请调整轮次或重复数")
     examples = sum(size*n for size,n in counts.items())
-    return TrainingPlan(examples, batches, per_epoch, target, math.ceil(target / per_epoch),
-                        dropped, min(counts), max(counts),
-                        [dict(size=size, batches=n) for size,n in sorted(counts.items())], peak,
-                        len({s["image_hash"] for s in samples if s.get("validation")}), warmup)
+    values = (examples, batches, per_epoch, target, math.ceil(target / per_epoch),
+              dropped, min(counts), max(counts),
+              [dict(size=size, batches=n) for size,n in sorted(counts.items())], peak,
+              len({s["image_hash"] for s in samples if s.get("validation")}), warmup)
+    return StagedPlan(*values, stages) if stages else TrainingPlan(*values)
 
 
 @dataclass(frozen=True)
@@ -203,6 +225,10 @@ def cursor(step, count, accumulation):
     return step // groups, (step % groups) * accumulation
 
 
+def exports_comfy(cfg):
+    return bool(cfg.get("lora", {}).get("dora")) and cfg.get("output", {}).get("dora_format", "comfy") == "comfy"
+
+
 def exports_ema(cfg):
     """Older configs always exported both variants when averaging was active."""
     return bool(cfg["training"].get("ema_window")) and cfg["output"].get("export_ema", True)
@@ -223,8 +249,17 @@ def save_due(args, step, epoch, boundary, target):
                                   epochs if state_epochs < 0 else state_epochs)
 
 
-def learning_rate(args, step, target):
+def learning_rate(args, step, target, *, stages=None):
     """The next update is one-based. Resume recomputes the schedule from its cursor."""
+    if stages:
+        from .phases import settings, window
+
+        stage = window(stages, step)
+        # An extension after a completed run must validate the saved rate
+        # against the previous end of the last stage, not the extended target.
+        args = settings(args, args["stages"][stage["index"] - 1])
+        step = step - stage["start"] + 1
+        target = min(target, stage["end"]) - stage["start"] + 1
     base, warmup = args["learning_rate"], warmup_updates(args, target)
     if step <= warmup:
         start = args.get("warmup_start_ratio", 0.)

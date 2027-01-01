@@ -66,6 +66,9 @@ await withPage(async (page, server) => {
   })
   assert.equal(v.state, 'ready', JSON.stringify(v.error))
   assert.equal(v.forecast.source, 'history')
+  assert.ok(done.result.metrics.update_checks > 0)
+  assert.ok(done.result.metrics.update_changes > 0)
+  assert.equal(v.forecast.timing.phase_reserved_mib, undefined)
   assert.equal(v.forecast.counts.remaining, 2)
   assert.equal(v.forecast.previous.id, done.id)
   assert.equal(v.estimates.layer_map.next_step, 3)
@@ -78,5 +81,29 @@ await withPage(async (page, server) => {
   assert.ok(v.forecast.space.free_bytes > 0)
   assert.ok(v.forecast.space.cache_bytes > 0)
   assert.equal((await api('/runs')).total, 1)
+  // Only replay the CUDA display fields in the page. The CPU run and its history stay unmodified.
+  await page.keyboard.press('Escape')
+  await page.route('**/api/v1/checks/*', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    if (data.state === 'ready') {
+      data.effective.runtime.device = 'cuda'
+      Object.assign(data.forecast.timing, {
+        reserved_mib: 1890,
+        phase_reserved_mib: { text: 12042, train: 1890, save: 1750 },
+        phase_source: 'similar',
+      })
+    }
+    await route.fulfill({ response, json: data })
+  })
+  await button('预检').click()
+  await panel.locator('summary').click()
+  const peaks = panel.locator('.phase-memory')
+  await peaks.waitFor()
+  assert.match(await panel.innerText(), /训练进程参考保留峰值 1\.85 GiB/)
+  assert.match(await peaks.locator('.peak-label').innerText(), /文本编码 11\.76 GiB/)
+  assert.deepEqual(await peaks.locator('.highest dt').allTextContents(), ['文本编码'])
+  assert.equal(await peaks.locator('dt').count(), 3)
+  await peaks.screenshot({ path: 'local/forecast-phases.png' })
   console.log('PASS manual forecast, historical forecast, actual throughput, resume and cadence')
 }, opts)

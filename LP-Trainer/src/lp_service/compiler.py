@@ -1,5 +1,6 @@
 """Compile registered nodes to a canonical, engine-validated TOML document."""
 
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,6 +46,11 @@ class Compiled:
 def _source_data(branch, roots, config_items, sources):
     group = branch.groups["dataset"][0]
     subsets = branch.groups["subset"]
+    if slides := branch.groups["slider"]:
+        location = dict(node=slides[0]["id"], field="data.slider_mode")
+        require(config_items.get("data.slider_mode") in ("paired", "text"),
+                "请选择配对图片或文本方向", **location)
+        return
     use_list = len(subsets) > 1 or group.get("subset_list") is True
     defaults = group.get("subset_defaults", {}) if use_list else {}
     keys = group.get("subset_keys", {})
@@ -91,8 +97,11 @@ def _source_data(branch, roots, config_items, sources):
 
 
 def located(branch, message, sources):
+    if match := re.search(r"training\.stages 第 (\d+) 段", message):
+        node = sources.get("training.stages." + str(int(match[1]) - 1))
+        if node:
+            return Problem(message, node=node)
     if message.startswith("lora.groups "):
-        import re
         indices = re.findall(r"第 (\d+) 组", message)
         if indices:
             node = sources.get("lora.groups." + str(int(indices[-1]) - 1))
@@ -122,6 +131,10 @@ def located(branch, message, sources):
 
 def _bind_hosts(branch, roots, sources):
     flat = {}
+    if slides := branch.groups.get("slider"):
+        require(len(slides) == 1 and not branch.groups["subset"],
+                "每个数据集处理节点只接一个 Slider LoRA，请移除其他数据源",
+                node=slides[0]["id"], field="data.slider_mode")
     for n in branch.hosts():
         key, kind = n["id"], n["kind"]
         if kind == "subset":
@@ -142,6 +155,22 @@ def _bind_hosts(branch, roots, sources):
                 verify_origin(roots, n)
         require(not flat.keys() & params.keys(), "多节点重复写入同一参数", node=key)
         flat.update(params)
+    if stages := branch.groups.get("train_stage"):
+        # Traversal appends a node after its unique model predecessor. A
+        # user's original single-stage duration stays parked in the draft.
+        for name in ("training.max_steps", "training.max_epochs"):
+            flat.pop(name, None)
+            sources.pop(name, None)
+        rows = []
+        for i, stage in enumerate(stages):
+            origins = {}
+            settings = assemble(branch, stage, roots, origins)
+            rows.append({k.split(".")[1]: settings[k] for k in sorted(settings)})
+            sources[f"training.stages.{i}"] = stage["id"]
+            for name, origin in origins.items():
+                sources[f"training.stages.{i}." + name.split(".")[1]] = origin
+        flat["training.stages"] = rows
+        sources["training.stages"] = stages[0]["id"]
     flat.update({BASE: branch.model, "components.adapter": branch.method})
     return flat
 

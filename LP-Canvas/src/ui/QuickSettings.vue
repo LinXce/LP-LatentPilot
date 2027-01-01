@@ -6,6 +6,7 @@ import { Plus, ArrowUpRight } from '@lucide/vue'
 import { specs } from '../client'
 import { add, doc, focus } from '../flow/editor'
 import { branchIndex, users } from '../flow/branches'
+import { modelChain } from '../flow/graph'
 import { effective } from '../flow/modules'
 import { fieldOwner } from '../flow/preparation'
 import { clearRejection, fieldsFor, setField, parsed, enabled } from '../flow/fields'
@@ -43,13 +44,21 @@ async function attach() {
   await nextTick()
   quick.value?.querySelector<HTMLSelectElement>('[data-setting="runtime.device"] select:enabled')?.focus()
 }
-type Setting = { key: string; field: Field; node?: Block; shared: boolean; value: string }
+type Setting = {
+  slot: string
+  stage?: number
+  key: string
+  field: Field
+  node?: Block
+  shared: boolean
+  value: string
+}
 const controls = computed(() => {
   const task = runTarget.value
   const result: Setting[] = []
   if (!task) return result
   const values = (n: Block) => effective(doc.value, n, specs.value)
-  const include = (host: Block | undefined, key: string) => {
+  const include = (host: Block | undefined, key: string, stage?: number) => {
     if (!host && !key.startsWith('runtime.') && key !== 'training.precision') return
     const node = host && fieldOwner(doc.value, host, key, specs.value)
     if (node && node.version !== specs.value[node.kind]?.version) return
@@ -59,6 +68,8 @@ const controls = computed(() => {
     const value = node?.params[key] ?? field.default
     result.push({
       key,
+      stage,
+      slot: (host?.id ?? '') + ':' + parameterSlot(key),
       field,
       node,
       value: String(value ?? ''),
@@ -70,7 +81,9 @@ const controls = computed(() => {
   if (data) include(data, sizeKey(values(data)))
   if (task.kind === 'train') {
     const p = values(task)
-    include(task, durationKey(p))
+    const stages = modelChain(doc.value, task.id).stages
+    if (!stages.length) include(task, durationKey(p))
+    else stages.forEach((node, i) => include(node, durationKey(values(node)), i + 1))
     include(task, 'training.batch_size')
     include(task, 'training.gradient_accumulation_steps')
     include(runtime.value, 'runtime.device')
@@ -90,32 +103,32 @@ function update(item: Setting, e: Event, typing = false) {
   if (!node || item.shared) return
   if (typing) {
     trackDraftInput(e)
-    drafts.value[item.key] = el.value
+    drafts.value[item.slot] = el.value
   }
   try {
     if (el.validity.badInput || !el.value.trim()) throw Error('请填写有效值')
     const v = parsed(el.value, item.field, item.key)
-    delete errors.value[item.key]
+    delete errors.value[item.slot]
     if (!typing) {
-      delete drafts.value[item.key]
+      delete drafts.value[item.slot]
       if (String(v) !== item.value) setField(node, item.key, v)
       else clearRejection(node, item.key)
     }
   } catch (error) {
-    errors.value[item.key] = error instanceof Error ? error.message : '请检查参数'
+    errors.value[item.slot] = error instanceof Error ? error.message : '请检查参数'
   }
   invalid.value = Object.keys(errors.value).length > 0
 }
 function commit(item: Setting, e: KeyboardEvent) {
   if (e.isComposing) return
   e.preventDefault()
-  if (Object.hasOwn(drafts.value, item.key)) update(item, e)
+  if (Object.hasOwn(drafts.value, item.slot)) update(item, e)
 }
 function reset(item: Setting, e: KeyboardEvent) {
-  if (!Object.hasOwn(drafts.value, item.key) || e.isComposing) return
+  if (!Object.hasOwn(drafts.value, item.slot) || e.isComposing) return
   e.preventDefault()
-  delete drafts.value[item.key]
-  delete errors.value[item.key]
+  delete drafts.value[item.slot]
+  delete errors.value[item.slot]
   invalid.value = Object.keys(errors.value).length > 0
   const el = e.target as HTMLInputElement
   el.value = item.value
@@ -123,14 +136,14 @@ function reset(item: Setting, e: KeyboardEvent) {
 </script>
 <template>
   <div ref="quick" class="quick" v-if="controls.length" :key="runTarget?.id">
-    <div v-for="item in controls" :key="parameterSlot(item.key)" class="setting" :data-setting="item.key">
+    <div v-for="item in controls" :key="item.slot" class="setting" :data-setting="item.key">
       <button
         v-if="item.node"
         class="field-link"
         :title="item.shared ? '此参数已共享，前往来源节点修改' : '前往节点查看完整参数'"
         @click="focusSetting(item.node.id, item.key)"
       >
-        {{ isDuration(item.key) ? '训练总量' : label(item.key) }}
+        {{ item.stage ? '第 ' + item.stage + ' 段' : isDuration(item.key) ? '训练总量' : label(item.key) }}
         <small v-if="item.shared">共享</small>
         <ArrowUpRight :size="13" />
       </button>
@@ -140,7 +153,7 @@ function reset(item: Setting, e: KeyboardEvent) {
           v-if="item.node && (isSize(item.key) || isDuration(item.key))"
           :name="item.key"
           :node="item.node"
-          :disabled="item.shared || !!errors[item.key]"
+          :disabled="item.shared || !!errors[item.slot]"
           compact
         />
         <ParamSelect
@@ -162,23 +175,23 @@ function reset(item: Setting, e: KeyboardEvent) {
           :min="isDuration(item.key) ? 1 : (item.field.minimum ?? undefined)"
           :max="item.field.maximum ?? undefined"
           :step="item.field.multiple_of || (item.field.type === 'int' ? 1 : 'any')"
-          :value="drafts[item.key] ?? item.value"
-          :aria-invalid="!!errors[item.key]"
+          :value="drafts[item.slot] ?? item.value"
+          :aria-invalid="!!errors[item.slot]"
           @input="update(item, $event, true)"
-          @blur="Object.hasOwn(drafts, item.key) && update(item, $event)"
+          @blur="Object.hasOwn(drafts, item.slot) && update(item, $event)"
           @keydown.enter="commit(item, $event)"
           @keydown.esc="reset(item, $event)"
         />
       </div>
-      <small v-if="errors[item.key]" class="error" role="alert">
-        {{ errors[item.key] }}，按
+      <small v-if="errors[item.slot]" class="error" role="alert">
+        {{ errors[item.slot] }}，按
         <KeyHint keys="Esc" />
         还原
       </small>
       <SizeNote
         v-else-if="item.node && isSize(item.key)"
         :node="item.node"
-        :value="Number(drafts[item.key] ?? item.value)"
+        :value="Number(drafts[item.slot] ?? item.value)"
       />
     </div>
   </div>

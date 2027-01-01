@@ -15,7 +15,7 @@ import {
   templateList,
 } from '../src/flow/templateSearch.ts'
 
-test('both pickers offer two training goals per family and keep examples out of the starting list', () => {
+test('both pickers offer three training goals per family and keep examples out of the starting list', () => {
   const start = templateList(templates, 'Base', false)
   assert.deepEqual(start.variants, ['Base', 'SFT'])
   assert.deepEqual(
@@ -23,23 +23,26 @@ test('both pickers offer two training goals per family and keep examples out of 
     [
       'MOSS-Image Base · 快速试训',
       'MOSS-Image Base · 常规训练',
+      'MOSS-Image Base · Slider LoRA',
       'Anima Base · 快速试训',
       'Anima Base · 常规训练',
+      'Anima Base · Slider LoRA',
       'Krea 2 RAW · 快速试训',
       'Krea 2 RAW · 常规训练',
+      'Krea 2 RAW · Slider LoRA',
     ],
   )
   assert.deepEqual([...new Set(start.items.map((t) => t.group))], ['MOSS-Image', 'Anima', 'Krea 2'])
   const alternate = templateList(templates, 'SFT', false)
   assert.deepEqual(
-    alternate.items.slice(0, 2).map((t) => t.title),
-    ['MOSS-Image SFT · 快速试训', 'MOSS-Image SFT · 常规训练'],
+    alternate.items.slice(0, 3).map((t) => t.title),
+    ['MOSS-Image SFT · 快速试训', 'MOSS-Image SFT · 常规训练', 'MOSS-Image SFT · Slider LoRA'],
   )
-  assert.deepEqual(start.items.slice(2), alternate.items.slice(2))
+  assert.deepEqual(start.items.slice(3), alternate.items.slice(3))
   const expanded = templateList(templates, 'Base', true)
-  assert.deepEqual(expanded.items.slice(0, 6), start.items)
+  assert.deepEqual(expanded.items.slice(0, start.items.length), start.items)
   assert.deepEqual(
-    expanded.items.slice(6),
+    expanded.items.slice(start.items.length),
     templates.filter((t) => !t.start),
   )
   assert.equal(new Set(templates.map((t) => t.title)).size, templates.length)
@@ -177,7 +180,7 @@ test('every module is exposed, siblings are disjoint, and child fields belong to
   assert.equal(Object.values(specs).filter((s) => s.module).length, 31)
   assert.equal(availableTemplates([]).length, 5)
   assert.equal(availableTemplates(['training_sinks', 'prompt_sizes']).length, 7)
-  assert.equal(availableTemplates(offline.capabilities.features).length, 21)
+  assert.equal(availableTemplates(offline.capabilities.features).length, 25)
 })
 
 test('only offer model templates that the connected service can execute', () => {
@@ -185,17 +188,17 @@ test('only offer model templates that the connected service can execute', () => 
   const old = availableTemplates(features.filter((f) => f !== 'warmup_ratio'))
   assert.ok(old.every((t) => !t.requires?.includes('warmup_ratio')))
   assert.ok(!old.some((t) => t.start?.variant && t.start.purpose === '常规训练'))
-  assert.equal(old.length, 18)
+  assert.equal(old.length, 22)
   const previous = availableTemplates(
     features.filter((f) => !['vae_encode_cpu', 'vram_budget'].includes(f)),
   )
-  assert.equal(previous.length, 20)
+  assert.equal(previous.length, 24)
   assert.equal(previous.filter((t) => t.baseRecipe).length, 4)
   assert.ok(!previous.some((t) => t.title === 'MOSS · 512 试训'))
   const earlier = availableTemplates(features.filter((f) => f !== 'low_vram'))
   assert.ok(earlier.every((t) => !/512 试训/.test(t.title)))
   const names = availableTemplates(features, { 'krea2/lora': {}, 'anima/lokr': {} }).map((t) => t.title)
-  assert.equal(names.length, 3)
+  assert.equal(names.length, 4)
   assert.ok(names.some((name) => name.startsWith('Krea 2')))
   assert.ok(names.includes('数据处理与预览'))
   assert.ok(

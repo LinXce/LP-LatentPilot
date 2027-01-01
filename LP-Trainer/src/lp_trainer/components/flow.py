@@ -50,9 +50,11 @@ def flow_fields(depth):
                 "仅在开启梯度重算且未卸载激活时生效，不包含必需的块输入、优化器和临时工作区。", minimum=-1),
         "runtime.adaptive_cache": Field(False,
             "CUDA 加速训练按显存余量逐级调整额外激活缓存。MOSS 多图批次在余量充足时可比较两档吞吐量。"
-            "需要梯度重算和可用的激活缓存。不改批量、精度或卸载层数，无法保证不超显存。"),
+            "配合自动卸载时，显存紧张可再将部分量化冻结投影移回内存。需要梯度重算，不改批量和精度，无法保证不超显存。"),
         "runtime.activation_offload": Field(False, "将梯度重算需要的块输入保留在 CPU"),
-        "runtime.auto_offload": Field(False, "按可用显存和预留量增加 CPU 卸载层数"),
+        "runtime.auto_offload": Field(False, "按可用显存和预留量增加 CPU 卸载层数，配合动态激活缓存可在更新后调节冻结投影驻留"),
+        "runtime.reuse_base": Field(True, "队列相邻任务底模和精度一致时，在内存暂存冻结权重，减少重复读取和量化。"
+                                        "每次训练独立初始化。极低显存模式、完整续训或可用内存不足时跳过。"),
         "runtime.vram_budget_gib": Field(
             0.0, "CUDA 显存规划预算（GiB）。0 跟随实际可用量。正值限制文本层驻留、预取和可选缓存，"
             "开启自动卸载时也用于分配训练层。极低显存模式和 CPU 忽略此项。不会限制进程或保证峰值。", (), 0, 128),
@@ -92,7 +94,7 @@ def flow_support():
         ),
         memory_fields=("training.gradient_checkpointing", "runtime.low_vram", "runtime.offload_blocks",
                        "runtime.activation_offload", "runtime.activation_cache_mib", "runtime.adaptive_cache",
-                       "runtime.auto_offload", "runtime.vram_budget_gib", "runtime.vae_tiling",
+                       "runtime.auto_offload", "runtime.reuse_base", "runtime.vram_budget_gib", "runtime.vae_tiling",
                        "runtime.text_reserve_gib", "runtime.train_reserve_gib", "runtime.ram_cache_mib"),
     ) for method in ("lora", "lokr"))
 
@@ -100,6 +102,8 @@ class FlowSession:
     """The architecture supplies its backbone, placement, encoders and preview schedule."""
 
     keep_caption_lengths = False
+    slider = None
+    preservation_layers = ()
 
     def warn_memory(self, free, need):
         if free is None or need <= free:
@@ -153,6 +157,11 @@ class FlowSession:
 
         values = batch(reader, self.run.inputs, indices, self.device, generator,
                        self.run.cfg["data"]["caption_dropout"], keep_lengths=self.keep_caption_lengths)
+        if self.preservation_layers:
+            samples = self.run.inputs["samples"]
+            preserve = [samples[i].get("regularization") == "preserve" for i in indices]
+            if any(preserve):
+                values["preservation"] = (self.preservation_layers, preserve)
         return objectives.flow_loss(self.model, **values, generator=generator,
                                     settings=self.run.cfg["training"])
 
@@ -165,6 +174,8 @@ class FlowSession:
                 "device": self.device.type, "fused": getattr(self, "fused", False)}
 
     def validation_loss(self, reader, index, generator):
+        if self.slider is not None:
+            return self.slider.validation_loss(reader, index, generator)
         from .. import objectives
         from ..data.batches import batch
 

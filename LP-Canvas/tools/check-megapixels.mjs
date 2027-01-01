@@ -180,6 +180,7 @@ await withPage(async (page, server) => {
   await click(quick, '开始预检')
   await valid()
   assert.match(await dialog.locator('.submit-summary').innerText(), /像素上限 0\.005123 MP/)
+  assert.match(await dialog.locator('.submit-summary').innerText(), /训练尺寸 96 × 48/)
   const buckets = dialog.locator('.shape-stats > summary')
   assert.match(await buckets.innerText(), /^1 个分桶\s*·\s*每轮使用 1 份/)
   await buckets.click()

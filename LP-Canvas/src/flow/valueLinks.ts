@@ -2,6 +2,7 @@ import type { Block, Field, Spec, Workflow, Params } from './types.ts'
 import { branchIndex } from './branches.ts'
 import { unitFor } from './parameterUnits.ts'
 import { isWarmup, warmupStart } from './warmup.ts'
+import { sliderEnabled } from './slider.ts'
 
 export function grouped(w: Workflow, host: Block) {
   return (
@@ -15,7 +16,14 @@ export const groupScope = ['lora.targets', 'lora.blocks', 'lora.projections']
 export function shareable(key: string, f: Field) {
   return (
     !f.path &&
-    !['data.subsets', 'lora.groups', 'model.search_dirs', 'output.name'].includes(key) &&
+    ![
+      'data.subsets',
+      'data.slider_mode',
+      'lora.groups',
+      'model.search_dirs',
+      'output.name',
+      'training.stages',
+    ].includes(key) &&
     !/^(components|model|resume)\./.test(key)
   )
 }
@@ -73,6 +81,8 @@ export function bindingIssue(
     f = fields[k]
   if (keys.length !== 1 || !f || !shareable(k, f) || !acceptsField(dst.kind, k, f.owner, specs[dst.kind]))
     return '请选择可以接收此参数的节点'
+  if (dst.kind === 'slider' && !sliderEnabled(k, dst.params))
+    return '请先将 Slider LoRA 的训练来源切换到文本方向'
   if (grouped(w, dst) && groupScope.includes(k)) return '请将训练范围接到分层训练策略'
   if (providerFor(providers(w, dst), k)) return (unitFor(k)?.label ?? k) + ' 已接入共享参数'
   for (const edge of branchIndex(w).incoming.get(dst.id) ?? [])

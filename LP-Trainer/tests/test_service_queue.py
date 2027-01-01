@@ -25,7 +25,7 @@ from lp_service.resources import Roots
 from lp_service.runs import _wait_for_finish
 from lp_service.scheduler import Scheduler
 from lp_service.store import Store
-from lp_service.submission import allocate, submit, verify_config
+from lp_service.submission import allocate, submit, submit_batch, verify_config
 from lp_trainer.files import UserError
 from tests.fixtures import tiny_pipeline
 
@@ -60,6 +60,102 @@ class QueueTests(unittest.TestCase):
 
     def add(self, body=None):
         return submit(self.store, self.inspector, body or self.body)
+
+    def make_batch(self, *names):
+        ids = []
+        for name in names:
+            flow = copy.deepcopy(self.body["flow"])
+            out = next(n for n in flow["nodes"] if n["kind"] == "output")
+            out["params"]["output.name"] = name
+            cid = self.inspector.begin(dict(flow=flow, target="train", batch=True))["id"]
+            deadline = time.monotonic() + 15
+            while self.inspector.get(cid)["view"]["state"] == "checking":
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            rec = self.inspector.get(cid)
+            self.assertEqual(rec["view"]["state"], "ready", rec["view"].get("error"))
+            self.assertNotIn("batch_flow", rec["view"])
+            out["params"]["output.name"] = "later edit"
+            ids.append(cid)
+        return dict(request_id=self.body["request_id"], checks=ids)
+
+    def test_batch_atomic_insert_retry_and_restart(self):
+        body = self.make_batch("blue", "red")
+        with self.store.connection(True) as db:
+            db.execute("CREATE TRIGGER fail_second BEFORE INSERT ON runs WHEN NEW.name='red' "
+                       "BEGIN SELECT RAISE(ABORT,'injected'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            submit_batch(self.store, self.inspector, body)
+        self.assertEqual(self.store.active_count(), 0)
+        with self.store.connection(True) as db:
+            db.execute("DROP TRIGGER fail_second")
+            for table in ("submissions", "events"):
+                self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+        with self.store.idle_operation("迁移"):
+            with self.assertRaises(Problem):
+                submit_batch(self.store, self.inspector, body)
+        self.store.pause(True)
+        with ThreadPoolExecutor(3) as pool:
+            results = list(pool.map(lambda _: submit_batch(self.store, self.inspector, body), range(3)))
+        self.assertEqual(results, [results[0]] * 3)
+        keys = results[0]
+        self.assertEqual(self.store.active_count(), 2)
+        self.assertEqual([self.store.snapshot(k)["config"]["output"]["name"] for k in keys], ["blue", "red"])
+        self.assertIsNone(self.store.schedule())
+        self.store.pause(False)
+        self.assertEqual(self.store.schedule()["id"], keys[0])
+        self.inspector.records.clear()
+        self.assertEqual(submit_batch(Store(self.home), self.inspector, body), keys)
+        with self.assertRaisesRegex(Problem, "不能更改"):
+            submit_batch(self.store, self.inspector, body | {"checks": body["checks"][::-1]})
+        with self.assertRaisesRegex(Problem, "不能更改"):
+            self.add()
+
+    def test_batch_no_partial_admission(self):
+        invalid = self.make_batch("Aa", "aa")
+        with self.assertRaisesRegex(Problem, "各不相同"):
+            submit_batch(self.store, self.inspector, invalid)
+        body = self.make_batch("green", "red")
+        ids = body["checks"]
+        for checks in ([], ids[:1], ids * 2, ids + [self.body["check_id"]], ids + [None],
+                       [uuid.uuid4().hex for _ in range(17)]):
+            with self.assertRaises(Problem):
+                submit_batch(self.store, self.inspector, body | {"checks": checks})
+        self.inspector.records[ids[1]]["expires"] = 0
+        with self.assertRaisesRegex(Problem, "第 2 项"):
+            submit_batch(self.store, self.inspector, body)
+        self.assertEqual(self.store.active_count(), 0)
+        self.add()
+        with self.assertRaisesRegex(Problem, "不能更改"):
+            submit_batch(self.store, self.inspector, body)
+
+    def test_reuse_obeys_queue_head_pause_cancel_and_snapshot(self):
+        from lp_service.train_lane import following, reuse_key
+        from lp_trainer.files import exclusive_lock
+
+        store = self.store
+        key = self.add()
+        store.claim(key)
+        record = store.snapshot(key)
+        second = self.add({**self.body, "request_id": uuid.uuid4().hex})
+        self.assertIsNone(following(store, record))
+        with exclusive_lock(self.home / "service.lock"):
+            self.assertEqual(following(store, record), second)
+            store.pause(True)
+            self.assertIsNone(following(store, record))
+            store.pause(False)
+            for field, value in (("reuse_base", False), ("low_vram", True)):
+                modified = copy.deepcopy(record)
+                modified["config"]["runtime"][field] = value
+                self.assertIsNone(reuse_key(modified))
+            modified = copy.deepcopy(record)
+            modified["config"]["training"]["precision"] = "different"
+            self.assertIsNone(following(store, modified))
+            modified = copy.deepcopy(record)
+            modified["identity"]["hashes"]["new"] = "different"
+            self.assertIsNone(following(store, modified))
+            store.control(second, "cancel")
+            self.assertIsNone(following(store, record))
 
     def test_interactive_commands_only_apply_once_at_update_boundaries(self):
         from types import SimpleNamespace

@@ -72,12 +72,25 @@ python -B tools\launcher\measure.py --gpu-ui
 - `measure.py` 另需 PowerShell 7 和可用的 Windows GPU 性能计数器。它按进程统计界面私有工作集及显存，排除服务、训练和其他应用。用于对照，不能把某台机器的读数设成所有设备的固定门槛。
 - 浏览器验证见画布 `tools/check-monitor.mjs` 和 `tools/check-launcher.mjs`，前者另需小型 CPU 测试模型。桌面实测条件和已知取舍见[桌面复查](LP-Canvas/docs/联调与复查.md#library14)。
 
+### 本机 Windows 整合包
+
+先完成画布构建和上方启动器验收。使用装有三份 Windows 固定依赖的 64 位 CPython 3.12。在独立临时目录安装和验证，自带的测试不会使用日常服务目录。
+
+```powershell
+$python = '.\LP-Trainer\.venv\Scripts\python.exe'
+& $python -I -B -X utf8 tools/build_portable.py
+& $python -I -B -X utf8 tools/launcher/check_setup.py '.\local\packages\LP-LatentPilot-0.5.0-Windows-x64.zip'
+```
+
+已有文件不会覆盖。复测时用 `--output` 指定空闲文件名。检查 ZIP 与依赖摘要、首次启动、切换存储、移动目录、桌面打开和退出、服务使用中的修复保护及 Agent。用户操作见[安装说明](docs/Windows安装.md)。安装包放在本机 `local/packages/`，不进入源码快照。第三方插图和依赖的再分发条件有待核对。
+
 ## 持续维护用户节点手册
 
 统一维护 [LP-Canvas/docs/用户节点手册.md](LP-Canvas/docs/用户节点手册.md)，该文件随画布静态包和源码包分发。节点、端口、模板、参数、校验或操作方式变动时，同步检查手册。生成区内容来自画布内置的各组引擎目录和实际控件名称。底模或算法扩展时按照最新兼容矩阵核对。交互示例、模型文件要求、跨字段规则和排错建议由维护者复核。
 
 - 改引擎字段时先按下方命令导出目录。只改画布时可直接运行 `npm --prefix .\LP-Canvas run docs:nodes`。生产构建也会先同步，内容相同则不写文件。
-- 在生成标记外写使用说明。新增节点时按节点库顺序添加 `<a id="node-节点编号"></a>`、同名三级标题、用途、`<!-- lp:auto 节点编号 -->` 和 `<!-- lp:end -->`。同步程序只更新标记内的内容。删除或改名时检查旧链接。新增模板也要补充模板速查表。
+- 按节点库顺序添加三级标题和用途，标题中的斜线分隔符写成「与」。把手写说明放在标题下、节点编号行之前。新增节点时照已有章节写编号行和「返回节点索引」链接。同步程序更新两者之间的内容（含首尾）、节点索引和附录参数表。使用 Markdown 标题链接，正文不放生成标记、引用定义或 HTML。删除或改名时检查旧链接。新增模板也要补充模板速查表。
+- 修改手册后运行 `npm --prefix .\LP-Canvas run docs:nodes`，同步维护 `LP-Canvas/tools/node-manual.sha256.txt`。该文件用于离线核对版本、目录、字段名和手册内容，不需要手动编辑。
 - `npm --prefix .\LP-Canvas run docs:nodes -- --check` 和 `npm --prefix .\LP-Canvas test` 只核对手册。总项目 `check` 另核对版本、目录与字段名称来源，`check --live` 再与后端实时目录比对。保持一份手册，历史版本随源码快照存档。
 
 参数、组件或引擎版本变动后，先同步原生 `schema.json` 和画布内置目录。两份文件都包含引擎版本，单独升版也要同步。

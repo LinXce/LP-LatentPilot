@@ -42,6 +42,7 @@ await withPage(async (page) => {
   const errors = []
   for (const [name, tag] of [
     ['MOSS-Image Base · 快速试训', 'trial'],
+    ['MOSS-Image Base · Slider LoRA', 'slider'],
     ['MOSS-Image SFT · 快速试训', 'trial-sft'],
     ['Anima Base · 常规训练', 'anima-epochs'],
     ['Krea 2 RAW · 常规训练', 'krea2-epochs'],

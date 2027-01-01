@@ -28,6 +28,7 @@ def _entry(roots, kind, item, base, names, signatures, folders):
     else:
         require(signature not in signatures, "该组的数据目录重复")
         directory = bindings[content.DATA_PATH]
+        require(directory not in folders, "该组的数据目录重复")
         for other, recursive in folders.items():
             require(
                 not (
@@ -43,10 +44,17 @@ def _entry(roots, kind, item, base, names, signatures, folders):
 
 def pack(roots, kind, group):
     require(kind in ("model", "dataset"), "只有模型与数据集支持路径组")
-    require(isinstance(group, dict) and group.keys() <= {"primary", "entries", "note"}, "路径组格式无效")
+    require(isinstance(group, dict) and group.keys() <= {"primary", "entries", "note", "paired", "caption"}, "路径组格式无效")
     entries, primary, note = group.get("entries"), group.get("primary"), group.get("note", "")
     require(isinstance(entries, list) and 1 <= len(entries) <= LIMIT, f"请提供 1 到 {LIMIT} 个路径组或数据集")
     require(type(primary) is int and 0 <= primary < len(entries), "默认条目无效")
+    paired = group.get("paired", False)
+    require(type(paired) is bool, "配对标记无效")
+    caption = group.get("caption", "")
+    require(isinstance(caption, str) and len(caption) <= 4096 and "\0" not in caption and (paired or not caption),
+            "配对图片的共用文本标签需在 4096 字以内")
+    if paired:
+        require(kind == "dataset" and len(entries) == 2 and primary == 0, "配对图片需要负向、正向两个目录")
     require(
         isinstance(note, str) and len(note) <= 2048 and all(c.isprintable() or c in "\r\n\t" for c in note),
         "备注需为 2048 字以内的文本",
@@ -72,6 +80,14 @@ def pack(roots, kind, group):
     # Store an envelope only for explicitly saved collections. A normal GET
     # projects the selected default for clients that only know flat presets.
     data = {"primary": primary, "entries": results, "note": note.strip()}
+    if paired:
+        for entry in results:
+            params = entry["params"]
+            require(params.keys() == {content.DATA_PATH, "data.recursive"} and params["data.recursive"] is True,
+                    "配对图片仅保存两个递归读取的图片目录")
+        data["paired"] = True
+        if caption.strip():
+            data["caption"] = caption.strip()
     info = {
         **parts[primary],
         "groups": len(entries),
@@ -82,6 +98,8 @@ def pack(roots, kind, group):
         info["validation_count"] = sum(p["validation_only"] for p in parts)
     # Never send the full note and alternate names on paginated list calls.
     info["_keywords"] = normalized("\n".join([entry["name"] for entry in results] + [note]))
+    if paired:
+        info.update(paired=True, _keywords=info["_keywords"] + " 配对图片 slider")
     return {"format": 2, "collection": data}, info
 
 
@@ -100,7 +118,7 @@ def path_issues(roots, item):
     problems = []
     for index, params in enumerate(unpack(item)):
         for field, value in params.items():
-            if field not in (*content.MODEL_PATHS, content.DATA_PATH):
+            if field not in (*content.MODEL_PATHS, *content.DATA_PATHS):
                 continue
             for ref in value if isinstance(value, list) else [value]:
                 try:

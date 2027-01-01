@@ -131,6 +131,20 @@ class CacheConcurrencyTests(unittest.TestCase):
             self.assertFalse(ahead.pending)
         self.assertEqual(reader.stats()["cache_reads"], 0)
 
+    def test_negative_side_is_prefetched_and_charged_against_memory_budget(self):
+        row = self.samples[0]
+        neg = row["negative"] = {"latents": self.samples[1]["latents"]}
+        reader = cache.Reader(self.run_data)
+        names = [row["latents"], row["text"], neg["latents"]]
+        reader._limit = sum(reader.files[k][1][0] for k in names) - 1
+        self.assertEqual(reader.prefetch_end(self.samples, [[0]], 0, 1), 0)
+        reader._limit += 1
+        self.assertEqual(reader.prefetch_end(self.samples, [[0]], 0, 1), 1)
+        Lookahead(reader, self.run_data).warm([0])
+        self.assertEqual(reader.stats()["prefetched"], 3)
+        self.assertTrue(torch.equal(reader.tensor(neg, "latents", "cpu"), torch.ones(1, 4, 8)))
+        self.assertEqual(reader.stats()["prefetch_hits"], 1)
+
     def test_shared_parallel_copy_verified_without_model_or_cross_run_links(self):
         for sample in self.samples:
             key = sample["text"]

@@ -3,6 +3,19 @@ import type { Issue, Params, Origin } from './types.ts'
 
 // Reports are also read by history and previews without an active preflight.
 export interface Plan {
+  stages?: {
+    index: number
+    start: number
+    end: number
+    steps: number
+    warmup_steps: number
+    learning_rate: number
+    schedule: string
+    stage_optimizer: string
+    targets: string
+    blocks: number[]
+    projections: string[]
+  }[]
   pending?: boolean
   examples: number
   batches: number
@@ -48,6 +61,10 @@ interface ModelInfo {
   remaining_bytes: number
 }
 interface Dataset {
+  slider_mode?: 'paired' | 'text'
+  pairs?: number
+  training_pairs?: number
+  validation_pairs?: number
   resolutions?: { width: number; height: number; files: number }[]
   resolution_count?: number
   image_files: number
@@ -59,6 +76,8 @@ interface Dataset {
   duplicate_files: number
   longest_caption_chars: number
   examples_per_subset: number[]
+  regularization_examples?: { class?: number; preserve?: number }
+  masked_items?: number
   buckets: { width: number; height: number; examples: number }[]
 }
 export type CheckState = 'checking' | 'failed' | 'ready' | 'download' | 'blocked'
@@ -75,6 +94,8 @@ export interface Check {
     weight: number
     flip: boolean
     alpha_mask: boolean
+    external_mask?: boolean
+    regularization?: 'off' | 'class' | 'preserve'
     validation?: boolean
   }[]
   id: string

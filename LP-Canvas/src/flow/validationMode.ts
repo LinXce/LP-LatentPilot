@@ -71,7 +71,24 @@ export function assignValidation(w: Workflow, view: ValidationGroup, ids: string
     const params = { ...role.params }
     if (next || role.kind === 'value') params[roleKey] = next
     else delete params[roleKey]
-    replace(role, { ...role, params })
+    const inactive = { ...role.inactive }
+    const regularization = 'data.regularization'
+    if (next && params[regularization]) {
+      inactive[regularization] = params[regularization]
+      delete params[regularization]
+    } else if (!next && inactive[regularization]) {
+      params[regularization] = inactive[regularization]
+      delete inactive[regularization]
+    }
+    const share = 'data.sampling_share'
+    if (next && Number(params[share]) > 0) {
+      inactive[share] = params[share]
+      delete params[share]
+    } else if (!next && Number(inactive[share]) > 0 && !('data.repeats' in params)) {
+      params[share] = inactive[share]
+      delete inactive[share]
+    }
+    replace(role, { ...role, params, inactive })
   }
   const params = { ...owner.params },
     inactive = { ...owner.inactive }

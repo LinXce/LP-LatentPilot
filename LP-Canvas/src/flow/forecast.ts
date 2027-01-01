@@ -24,6 +24,8 @@ export interface Forecast {
     validation: number | null
     ram_mib: number | null
     reserved_mib: number | null
+    phase_reserved_mib?: Record<string, number>
+    phase_source?: 'history' | 'similar'
   }
   timestamp: number
   rate?: number

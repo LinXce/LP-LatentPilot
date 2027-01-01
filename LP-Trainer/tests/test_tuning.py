@@ -63,6 +63,37 @@ class Tuning(unittest.TestCase):
             time.sleep(0.1)
         self.fail("timeout")
 
+    def test_batch_and_timeline(self):
+        for bad in ({"effective_batch": True}, {"effective_batch": 0}, {"effective_batch": 65},
+                    {"effective_batch": 4, "optimize": True}, {"goal": "invalid"},
+                    {"effective_batch": 4, "goal": "memory"}, {"profile": 1}):
+            with self.assertRaises(Problem):
+                self.tuner.start({**self.body, **bad})
+        nodes = {n["id"]: n["params"] for n in self.body["flow"]["nodes"]}
+        nodes["subset"]["data.repeats"] = 4
+        body = dict(self.body, effective_batch=4, goal="balanced", profile=True)
+        job = self.wait(self.tuner.start(body))
+        self.assertEqual(job["phase"], "complete", job)
+        self.assertEqual(job["original_training"]["gradient_accumulation_steps"], 2)
+        self.assertEqual(job["work"]["effective_batch"], 4)
+        self.assertIsNotNone(job["recommended"], job)
+        self.assertEqual([(r["batch"], r["accumulation"]) for r in job["results"]], [(1, 4), (2, 2), (4, 1)])
+        self.assertFalse(self.tuner.measurements)
+        for row in job["results"]:
+            self.assertNotIn("error", row)
+            self.assertAlmostEqual(row["images_per_sec"], 4 * row["it_per_sec"])
+            self.assertEqual(row["timeline"]["updates"], MEASURE)
+            self.assertEqual(row["timeline"]["skipped"], WARMUP)
+            self.assertTrue({"forward", "backward", "data", "optimizer"} <= row["timeline"]["mean_ms"].keys())
+        changed = {"target": body["target"], "flow": body["flow"], "candidate": "batch_2"}
+        with self.assertRaises(Problem):
+            self.tuner.validate(job["id"], changed)
+        nodes["train"]["training.batch_size"] = 2
+        self.assertTrue(self.tuner.validate(job["id"], changed)["valid"])
+        nodes["train"]["training.seed"] = 1
+        with self.assertRaises(Problem):
+            self.tuner.validate(job["id"], changed)
+
     def test_planner_and_guards(self):
         self.assertEqual(self.contract["fields"], list(FIELDS))
         self.assertEqual((self.contract["warmup"], self.contract["measured"]), (WARMUP, MEASURE))

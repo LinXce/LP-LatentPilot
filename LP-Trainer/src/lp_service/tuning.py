@@ -9,7 +9,8 @@ from collections import OrderedDict
 from copy import deepcopy
 from pathlib import Path
 
-from lp_trainer.files import fingerprint, plain_path
+from lp_trainer import batch_search
+from lp_trainer.files import UserError, fingerprint, plain_path
 from lp_trainer.identity import measured_inputs
 from lp_trainer.tuning import FIELDS, candidates
 
@@ -53,11 +54,22 @@ class Tuner:
         self.stopped = self.closed = False
 
     def start(self, body):
-        require(set(body) <= {"flow", "target", "fast", "four_bit", "multi_bucket", "optimize", "refresh"}
-                and all(type(body.get(k, False)) is bool for k in ("fast", "four_bit", "multi_bucket", "optimize", "refresh")),
+        flags = {"fast", "four_bit", "multi_bucket", "optimize", "refresh", "profile"}
+        require(set(body) <= {"flow", "target", "effective_batch", "goal"} | flags
+                and all(type(body.get(k, False)) is bool for k in flags),
                 "测速需要工作流、目标和明确的加速选择")
         branch = _compile(self.roots, body)
         cfg = branch.cfg
+        extra = {"profile": body.get("profile", False)}
+        if "effective_batch" in body or "goal" in body:
+            require(not any(body.get(k) for k in ("optimize", "fast", "four_bit")),
+                    "自动批次和算子测速请分开进行")
+            effective, goal = body.get("effective_batch"), body.get("goal", "balanced")
+            try:
+                batch_search.request(effective, goal, cfg["runtime"]["device"])
+            except UserError as exc:
+                raise Problem(str(exc)) from exc
+            extra.update(effective_batch=effective, goal=goal)
         with self.lock:
             require(not self.closed and not self.store.closing, "服务正在退出", status=409)
             require(not self.thread or not self.thread.is_alive(), "已有本机测速，请稍后再试", status=409)
@@ -81,7 +93,7 @@ class Tuner:
             known = [] if body.get("refresh") else [k for k, report in self.reports.items()
                                                       if time.time() - report["measured_at"] < 86400]
             data = {"config": cfg, "known": known, "multi_bucket": body.get("multi_bucket", False),
-                    "optimize": body.get("optimize", False), **options}
+                    "optimize": body.get("optimize", False), **options, **extra}
             self.thread = threading.Thread(target=self._run, args=(data,), name="speed-probe", daemon=True)
             self.thread.start()
             return dict(self.view)
@@ -111,6 +123,7 @@ class Tuner:
                 self.reports.popitem(last=False)
         runtime = data["config"]["runtime"]
         return {"phase": "complete", "cached": cached, **report,
+                "original_training": {k: data["config"]["training"][k] for k in batch_search.FIELDS},
                 "original": {k: runtime[k] for k in FIELDS if k in runtime}}
 
     def measurement(self, cfg, identity):
@@ -122,6 +135,10 @@ class Tuner:
                 return item[1]
 
     def _remember(self, config, result):
+        if result.get("work", {}).get("effective_batch"):
+            # Fixed examples and variable training parameters are not a
+            # per-operator sweep or a timing of the original training plan.
+            return
         acceleration_history.remember(self.roots.home, config, result)
         for row in result["results"]:
             if row.get("inactive") or row.get("error") or not row.get("it_per_sec"):
@@ -170,10 +187,13 @@ class Tuner:
             require(current["phase"] == "complete" and body.get("target") == current["target"],
                     "请先完成当前分支的测速", status=409)
             selected = next((r for r in current["results"] if r["id"] == body.get("candidate")), None)
-            require(selected and selected["changes"] and not selected.get("error")
+            require(selected and (selected["changes"] or selected.get("training")) and not selected.get("error")
                     and not selected.get("inactive"), "没有可应用的测速结果")
             expected = deepcopy(self.config)
             expected["runtime"].update(selected["changes"])
+            if patch := selected.get("training"):
+                require(patch.keys() <= set(batch_search.FIELDS), "测速包含未知的批次参数")
+                expected["training"].update(patch)
         branch = _compile(self.roots, body)
         require(fingerprint(branch.cfg) == fingerprint(expected), "工作流或参数来源已变化，请重新测速", status=409)
         return {"valid": True}

@@ -13,13 +13,26 @@ import {
 import { resolved } from '../flow/resources'
 import type { Params } from '../flow/types'
 import { snapshot } from '../client'
-import { filters, issues, useGallery, useThumbnails } from './gallery'
+import { filters, issues, useGallery, useThumbnails, sourceOf } from './gallery'
+import AdjustImage from './AdjustImage.vue'
+import AdjustLabels from './AdjustLabels.vue'
+import { editsOf, type DatasetEdit } from '../flow/datasetEdits'
 import QualityCheck from './QualityCheck.vue'
 import GalleryCaption from './GalleryCaption.vue'
 import GalleryViewer from './GalleryViewer.vue'
 import './gallery.css'
 
-const props = defineProps<{ params?: Params }>()
+const props = defineProps<{ params?: Params; draft?: DatasetEdit[]; defaults?: Record<string, unknown> }>()
+const emit = defineEmits<{ change: [edits: DatasetEdit[]] }>()
+const changes = computed(() => props.draft ?? editsOf(props.params ?? {}))
+const adjusted = computed(
+  () =>
+    new Map(
+      changes.value.flatMap((v) =>
+        'image' in v ? [[v.image.toLowerCase(), v.exclude ? '已排除' : '已裁切'] as const] : [],
+      ),
+    ),
+)
 const {
   page,
   current,
@@ -173,7 +186,7 @@ watch(
           :key="photo.id"
           :data-photo="photo.id"
           class="gallery-tile"
-          :class="{ selected: i === index }"
+          :class="{ selected: i === index, excluded: adjusted.get(photo.name.toLowerCase()) === '已排除' }"
         >
           <button
             class="gallery-select"
@@ -192,7 +205,13 @@ watch(
                 draggable="false"
               />
               <ImageOff v-else-if="thumbs.get(photo.id)?.error" />
-              <span v-if="photo.state === 'missing' || photo.state === 'conflict'" class="gallery-flag">
+              <span v-if="adjusted.has(photo.name.toLowerCase())" class="gallery-flag">
+                {{ adjusted.get(photo.name.toLowerCase()) }}
+              </span>
+              <span
+                v-else-if="photo.state === 'missing' || photo.state === 'conflict'"
+                class="gallery-flag"
+              >
                 {{ filters[photo.state] }}
               </span>
               <span v-else-if="photo.issues?.length" class="gallery-flag">
@@ -244,7 +263,17 @@ watch(
             {{ currentThumb.width }} × {{ currentThumb.height }}
           </span>
         </div>
+        <AdjustImage
+          v-if="draft"
+          :edits="draft"
+          :defaults="defaults"
+          :name="current.name"
+          :image="currentThumb?.url"
+          :source="sourceOf(page.key, current.id)"
+          @change="emit('change', $event)"
+        />
         <button
+          v-else
           class="gallery-cover"
           type="button"
           aria-label="放大所选图片"
@@ -267,7 +296,13 @@ watch(
           <div v-if="current.issues.includes('small')">短边小于 512 像素，请核对细节。</div>
           <div v-if="current.issues.includes('wide')">长边超过短边的 3 倍，请留意训练裁剪。</div>
         </div>
-        <GalleryCaption :photo="current" :gallery="page.key" :params="params" />
+        <AdjustLabels
+          v-if="draft"
+          :edits="draft"
+          :layout="params['data.caption_format'] === 'layout_json'"
+          @change="emit('change', $event)"
+        />
+        <GalleryCaption :photo="current" :gallery="page.key" :params="params" :edits="changes" />
         <GalleryViewer
           v-if="viewer"
           :photo="current"

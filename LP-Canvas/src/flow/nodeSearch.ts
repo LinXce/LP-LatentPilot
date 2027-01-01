@@ -70,6 +70,8 @@ export function nodeSearch(snapshot: Snapshot) {
     if (kind === 'muon_kernel') terms.push('Muon 更新', 'AdamW 算子')
     if (kind === 'norm_kernel') terms.push('RMSNorm', 'RoPE', '归一化与旋转')
     if (kind === 'subset') terms.push('图文对', '图片目录')
+    if (kind === 'slider')
+      terms.push('概念滑块', '滑杆', '双向', '配对图片', '文本方向', 'concept sliders', 'sliderlora')
     if (kind === 'dataset' || kind === 'buckets') terms.push('图像大小', '图片大小', '像素', 'megapixel')
     if (kind === 'layer_group' || kind === 'new_lora') terms.push('lora.groups')
     if (kind !== 'value') {

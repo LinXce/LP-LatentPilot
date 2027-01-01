@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.4.30",
+  "engine_version": "0.5.0",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -381,6 +381,7 @@
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
           "runtime.auto_offload",
+          "runtime.reuse_base",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
@@ -506,6 +507,7 @@
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
           "runtime.auto_offload",
+          "runtime.reuse_base",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
@@ -631,6 +633,7 @@
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
           "runtime.auto_offload",
+          "runtime.reuse_base",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
@@ -756,6 +759,7 @@
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
           "runtime.auto_offload",
+          "runtime.reuse_base",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
@@ -881,6 +885,7 @@
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
           "runtime.auto_offload",
+          "runtime.reuse_base",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
@@ -1015,6 +1020,7 @@
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
           "runtime.auto_offload",
+          "runtime.reuse_base",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
@@ -1149,6 +1155,7 @@
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
           "runtime.auto_offload",
+          "runtime.reuse_base",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
@@ -1274,6 +1281,7 @@
           "runtime.activation_cache_mib",
           "runtime.adaptive_cache",
           "runtime.auto_offload",
+          "runtime.reuse_base",
           "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
@@ -1401,6 +1409,7 @@
       "runtime.activation_cache_mib",
       "runtime.adaptive_cache",
       "runtime.auto_offload",
+      "runtime.reuse_base",
       "runtime.vram_budget_gib",
       "runtime.vae_tiling",
       "runtime.text_reserve_gib",
@@ -1674,6 +1683,28 @@
       "multiple_of": null,
       "type": "int"
     },
+    "data.sampling_share": {
+      "default": 0,
+      "detail": "数据集采样份数。0 使用重复次数。正整数按比例分配每轮样本，例如三个训练集填 60、25、15。验证集不参与，不能同时自定义重复次数。",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 1000,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "data.edits": {
+      "default": [],
+      "detail": "数据集调整。按相对图片名保存裁切位置和排除项，按顺序增删替换逗号分隔的完整标签，不修改源文件。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "list"
+    },
     "data.weight": {
       "default": 1.0,
       "detail": "当前目录中训练样本的损失倍率",
@@ -1706,6 +1737,54 @@
       "required": false,
       "multiple_of": null,
       "type": "bool"
+    },
+    "data.mask_directory": {
+      "default": "",
+      "detail": "独立灰度 PNG 目录。按原图相对路径同名匹配，尺寸需与自动转正后的原图一致。白色保留、黑色忽略，灰色按比例计入。与透明蒙版互斥。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": true,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "data.mask_invert": {
+      "default": false,
+      "detail": "反转独立蒙版的黑白方向。只影响损失，不改变送进编码器的图片。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "data.mask_floor": {
+      "default": 0.0,
+      "detail": "蒙版外的相对损失权重。例如 0.1 保留一成背景权重。每张图按有效区域归一化后再乘损失倍率。",
+      "choices": [],
+      "minimum": 0.0,
+      "maximum": 1.0,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "data.regularization": {
+      "default": "off",
+      "detail": "类别图按常规去噪目标训练。保持底模用相同噪声和时间步对齐冻结底模的预测，含该类样本的批次多一次前向。两者均不参与验证划分，可另设采样份数和损失倍率。",
+      "choices": [
+        "off",
+        "class",
+        "preserve"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
     },
     "data.validation_only": {
       "default": false,
@@ -2330,6 +2409,31 @@
       "multiple_of": null,
       "type": "int"
     },
+    "training.stages": {
+      "default": [],
+      "detail": "按训练模型连线顺序执行的阶段。各阶段共享权重、底模、批次和编码缓存，最多 32 段",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "list"
+    },
+    "training.stage_optimizer": {
+      "default": "restart",
+      "detail": "阶段切换时重建优化器，或沿用与上一段重叠的参数状态。首段从头开始，完整续训从检查点恢复",
+      "choices": [
+        "restart",
+        "inherit"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
     "training.extra_steps": {
       "default": 0,
       "detail": "完整续训时在原目标上累计追加的更新步数，仅从原计划终点增加",
@@ -2685,6 +2789,20 @@
       "multiple_of": null,
       "type": "str"
     },
+    "output.dora_format": {
+      "default": "comfy",
+      "detail": "DoRA 导出方式。本机 ComfyUI 兼容按原底模通道范数换算幅度，标准 DoRA 按加入低秩增量后的方向归一化。均保留原始续训参数。",
+      "choices": [
+        "comfy",
+        "standard"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
     "output.export_ema": {
       "default": true,
       "detail": "启用 EMA 平滑时，在普通 LoRA 或 LoKr 权重旁额外保存 -ema 文件。关闭不影响采样和续训检查点。新建画布节点关闭，旧配置省略此项时跟随平滑设置",
@@ -2817,6 +2935,39 @@
       "required": false,
       "multiple_of": null,
       "type": "list"
+    },
+    "lora.block_lr": {
+      "default": [],
+      "detail": "按连续的层号区间设置学习率倍率。范围含两端且不能重叠，未指定层为 1。仅作用于已选择的层，与分组、阶段和投影倍率相乘。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "list"
+    },
+    "lora.dora": {
+      "default": false,
+      "detail": "DoRA 按输出通道独立学习幅度，低秩分支学习方向。额外计算方向范数，不使用普通 LoRA 专用加法融合。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "lora.dora_lr_ratio": {
+      "default": 1.0,
+      "detail": "幅度相对下投影的学习率倍率，仅在启用 DoRA 时生效",
+      "choices": [],
+      "minimum": 1e-06,
+      "maximum": 1000,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
     },
     "lora.up_lr_ratio": {
       "default": 1.0,
@@ -3328,7 +3479,7 @@
     },
     "runtime.adaptive_cache": {
       "default": false,
-      "detail": "CUDA 加速训练按显存余量逐级调整额外激活缓存。MOSS 多图批次在余量充足时可比较两档吞吐量。需要梯度重算和可用的激活缓存。不改批量、精度或卸载层数，无法保证不超显存。",
+      "detail": "CUDA 加速训练按显存余量逐级调整额外激活缓存。MOSS 多图批次在余量充足时可比较两档吞吐量。配合自动卸载时，显存紧张可再将部分量化冻结投影移回内存。需要梯度重算，不改批量和精度，无法保证不超显存。",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -3350,7 +3501,18 @@
     },
     "runtime.auto_offload": {
       "default": false,
-      "detail": "按可用显存和预留量增加 CPU 卸载层数",
+      "detail": "按可用显存和预留量增加 CPU 卸载层数，配合动态激活缓存可在更新后调节冻结投影驻留",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "runtime.reuse_base": {
+      "default": true,
+      "detail": "队列相邻任务底模和精度一致时，在内存暂存冻结权重，减少重复读取和量化。每次训练独立初始化。极低显存模式、完整续训或可用内存不足时跳过。",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -3565,6 +3727,131 @@
       "multiple_of": null,
       "type": "list"
     },
+    "data.slider_mode": {
+      "default": "off",
+      "detail": "Slider LoRA 训练来源。配对图片按相对文件名对齐，文本方向只需三条提示词",
+      "choices": [
+        "off",
+        "paired",
+        "text"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "data.slider_positive_dir": {
+      "default": "",
+      "detail": "正向图片目录，训练后加载正权重时趋向这一侧",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": true,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "data.slider_negative_dir": {
+      "default": "",
+      "detail": "负向图片目录，训练后加载负权重时趋向这一侧",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": true,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "data.slider_target": {
+      "default": "",
+      "detail": "两端共用的中性描述。图片配对可留空并使用同名 .txt，文本方向必须填写",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "data.slider_positive": {
+      "default": "",
+      "detail": "描述正向效果的完整提示词，保留中性描述中的主体与构图",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "data.slider_negative": {
+      "default": "",
+      "detail": "描述反向效果的完整提示词。它定义滑块另一端，和采样负面提示词分开",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "data.slider_guidance": {
+      "default": 1.0,
+      "detail": "文本方向的目标差值倍率，数值越大，正负目标越远。与采样 CFG 分开",
+      "choices": [],
+      "minimum": 1e-06,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "data.slider_steps": {
+      "default": 2,
+      "detail": "文本方向每批先用冻结底模从纯噪声走向本次时间步的 Euler 步数。越高越慢",
+      "choices": [],
+      "minimum": 1,
+      "maximum": 64,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "data.slider_strength": {
+      "default": 1.0,
+      "detail": "训练时对 LoRA 分支分别应用此倍率的正负值，不改变 Alpha 或导出格式",
+      "choices": [],
+      "minimum": 1e-06,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "data.slider_protect": {
+      "default": "",
+      "detail": "可选，填写需要保持原样的无关概念描述。每批增加一次底模预测和两次正负向训练，留空无额外计算",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "data.slider_protect_weight": {
+      "default": 1.0,
+      "detail": "保护词损失相对方向损失的倍率。越高越优先保持底模响应，可能减弱滑块效果",
+      "choices": [],
+      "minimum": 1e-06,
+      "maximum": 1000.0,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
     "components.base_model": {
       "default": "moss_image_base",
       "detail": "训练使用的底模组件",
@@ -3642,12 +3929,22 @@
   "requires": {
     "data.caption_format=fixed": [
       "data.fixed_caption"
+    ],
+    "data.slider_mode=paired": [
+      "data.slider_negative_dir",
+      "data.slider_positive_dir"
+    ],
+    "data.slider_mode=text": [
+      "data.slider_negative",
+      "data.slider_target",
+      "data.slider_positive"
     ]
   },
   "one_of": [
     [
       "data.directory",
-      "data.subsets"
+      "data.subsets",
+      "data.slider_mode"
     ]
   ],
   "subset_fields": [
@@ -3655,11 +3952,17 @@
     "caption_extension",
     "caption_format",
     "directory",
+    "edits",
     "fixed_caption",
     "flip",
+    "mask_directory",
+    "mask_floor",
+    "mask_invert",
     "prefix",
     "recursive",
+    "regularization",
     "repeats",
+    "sampling_share",
     "suffix",
     "validation_only",
     "weight"

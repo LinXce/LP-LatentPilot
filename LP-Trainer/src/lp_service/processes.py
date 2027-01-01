@@ -25,7 +25,7 @@ def occupied(device):
     return any(lock_held(p) for p in locks(device))
 
 
-def spawn(module, home, key, actor, log, *, stage="", token=""):
+def spawn(module, home, key, actor, log, *, stage="", token="", pipe=False):
     child = [sys.executable, "-I", "-B", "-u", "-X", "utf8", "-m", "lp_service." + module, str(home), key]
     if stage:
         child.append(stage)
@@ -34,9 +34,9 @@ def spawn(module, home, key, actor, log, *, stage="", token=""):
     return subprocess.Popen(
         child,
         cwd=home,
-        stdin=subprocess.DEVNULL,
-        stdout=log,
-        stderr=subprocess.STDOUT,
+        stdin=subprocess.PIPE if pipe else subprocess.DEVNULL,
+        stdout=subprocess.PIPE if pipe else log,
+        stderr=log if pipe else subprocess.STDOUT,
         env=env,
         close_fds=True,
         start_new_session=os.name != "nt",

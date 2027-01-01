@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { readonly } from '../flow/editor'
-import { fieldsFor, switchDuration, switchSize, switchWarmup } from '../flow/fields'
+import { fieldsFor, switchDuration, switchSize, switchWarmup, switchMixture } from '../flow/fields'
+import { isMixture, shareKey } from '../flow/mixture'
 import { durationValue, isDuration, steps } from '../flow/duration'
 import { isWarmup, warmupValue, warmupRatio } from '../flow/warmup'
 import { unitFor, type UnitKey } from '../flow/parameterUnits'
@@ -27,12 +28,15 @@ const choices = computed(() =>
 )
 function select(key: UnitKey) {
   if (isDuration(key)) switchDuration(props.node, key)
+  else if (isMixture(key)) switchMixture(props.node, key)
   else if (isWarmup(key)) switchWarmup(props.node, key)
   else switchSize(props.node, key)
 }
 function hint(key: UnitKey) {
   const active = key === props.name
   const f = fields.value
+  if (isMixture(key))
+    return key === shareKey ? '多个训练集按正整数份数分配，例如 60、25、15' : '每张图每轮重复指定次数'
   if (isDuration(key)) {
     if (active) return key === steps ? '每次优化器更新计 1 步' : '完整遍历一次训练数据计 1 轮'
     return '切换后使用 ' + durationValue(props.node, key, f) + (key === steps ? ' 步' : ' 轮')

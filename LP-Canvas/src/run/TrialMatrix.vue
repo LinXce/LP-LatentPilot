@@ -66,7 +66,7 @@ const facts = computed(() => [
           <tr>
             <th scope="col">{{ source ? '本地权重' : '训练权重' }}</th>
             <th v-for="strength in matrix.strengths" :key="strength" scope="col" :data-strength="strength">
-              强度
+              {{ strength === 0 ? '底模对照' : '强度' }}
               <b>× {{ strength }}</b>
             </th>
           </tr>

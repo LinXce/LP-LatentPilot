@@ -22,8 +22,10 @@ def partition(samples, config):
     if not training:
         raise UserError("data.validation_only 至少保留一个用于训练的目录")
     if ratio:
+        regularization = {s["image_hash"] for s in samples if s.get("regularization")}
+        training -= regularization
         if len(training) < 2:
-            raise UserError("data.validation_split 至少需要两张内容不同的图片")
+            raise UserError("data.validation_split 至少需要两张内容不同的图片，正则化图片除外")
         n = min(len(training) - 1, max(1, int(len(training) * ratio + 0.5)))
         ordered = sorted(training, key=lambda key: _order(key, config["validation_seed"]))
         reserved = set(ordered[:n])

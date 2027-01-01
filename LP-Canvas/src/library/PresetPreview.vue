@@ -30,7 +30,7 @@ const items = computed(() => {
       (Array.isArray(value) && !value.length)
     )
       return []
-    const path = modelPaths.includes(key) || key === 'data.directory'
+    const path = !!defaults[key]?.path || key === 'model.search_dirs'
     const values = Array.isArray(value) ? value : [value]
     return [{ key, lines: values.map((v) => (path ? resolved(String(v)) : display(v))), path }]
   })

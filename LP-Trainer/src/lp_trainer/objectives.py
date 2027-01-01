@@ -38,19 +38,43 @@ def interpolate(clean, noise, sigma):
     return (1.0 - sigma) * clean + sigma * noise, noise - clean
 
 
-def flow_loss(model, latent, context, generator, *, settings=None, mask=None,
-              context_mask=None, weights=None):
-    opts = settings or {}
-    steps = [timestep(generator, opts) for _ in range(latent.size(0))]
-    noise = torch.randn(latent.shape, dtype=torch.float32, generator=generator).to(latent.device)
-    times = torch.tensor(steps, device=latent.device, dtype=torch.float32)
+def flow_draw(shape, device, generator, opts):
+    """A pair of related examples must share the exact noise, sigma and time."""
+    steps = [timestep(generator, opts) for _ in range(shape[0])]
+    noise = torch.randn(shape, dtype=torch.float32, generator=generator).to(device)
+    times = torch.tensor(steps, device=device, dtype=torch.float32)
     sigma = times / 1000
     shift = opts.get("time_shift", 1.)
     if shift != 1:
         sigma = shift * sigma / (1 + (shift - 1) * sigma)
         times = sigma * 1000
+    return noise, times, sigma
+
+
+def flow_loss(model, latent, context, generator, *, settings=None, mask=None,
+              context_mask=None, weights=None, preservation=None):
+    opts = settings or {}
+    noise, times, sigma = flow_draw(latent.shape, latent.device, generator, opts)
     noisy, velocity = interpolate(latent.float(), noise, sigma[:, None, None, None])
+    if preservation is not None:
+        from .methods.scales import frozen_prediction
+
+        layers, preserve = preservation
+        # Keep padding, conditioning and noise identical to the trainable pass.
+        # Only preservation rows receive the frozen target, never instance images.
+        with torch.no_grad(), frozen_prediction(model, layers):
+            baseline = model(noisy, times, context, context_mask=context_mask).float()
+            if all(preserve):
+                velocity = baseline
+            else:
+                selected = torch.tensor(preserve, device=latent.device)[:, None, None, None]
+                velocity = torch.where(selected, baseline, velocity)
+            del baseline
     pred = model(noisy, times, context, context_mask=context_mask).float()
+    return velocity_loss(pred, velocity, sigma, opts, mask, weights)
+
+
+def velocity_loss(pred, velocity, sigma, opts, mask=None, weights=None):
     if opts.get("loss") == "huber":
         error = F.huber_loss(pred, velocity, delta=opts["huber_delta"], reduction="none")
     elif opts.get("loss") == "mae":

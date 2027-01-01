@@ -12,7 +12,7 @@ test('template has one executable six-node branch', () => {
   assert.equal(w.edges.length, 5)
   assert.deepEqual(selection(w), ['moss_image_base', 'lora'])
   assert.deepEqual(readWorkflow(JSON.stringify(w)), w)
-  assert.equal(Object.keys(specs).length, 53)
+  assert.equal(Object.keys(specs).length, 55)
 })
 test('new output nodes start with ordinary weights only and old workflows retain implicit EMA export', () => {
   for (const template of templates) {
@@ -33,8 +33,8 @@ test('catalog and native selection cover all eight supported pairs', () => {
   for (const pair of offline.capabilities.components.compatibility) {
     const catalog = offline.catalogs[pair.base_model + '/' + pair.adapter]
     const expected = pair.base_model.startsWith('moss_image_')
-      ? { lora: 180, lokr: 167 }
-      : { lora: 171, lokr: 162 }
+      ? { lora: 204, lokr: 189 }
+      : { lora: 195, lokr: 184 }
     const moss = pair.base_model.startsWith('moss_image_')
     assert.equal('runtime.moss_input_fusion' in catalog.fields, moss)
     for (const key of ['runtime.lora_down', 'runtime.lora_int8_projections'])

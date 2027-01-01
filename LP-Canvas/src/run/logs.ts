@@ -25,6 +25,9 @@ const kinds: Record<string, string> = {
   low_vram: '极低显存模式',
   acceleration: '训练加速',
   activation_policy: '动态激活缓存',
+  model_reuse: '底模复用',
+  memory_staging: '权重预取',
+  residency: '显存调度',
   nvfp4_backward: 'NVFP4 反向',
   fp8_decode: 'FP8 解码',
   int8_kernels: 'INT8 算子',
@@ -162,6 +165,8 @@ export function memorySummary(e: MemoryEvent) {
     return '采样缓存 · 每个条件的 K/V 预算 ' + mib(e.kv_bytes_per_condition)
 }
 type JobEvent = EventRow & {
+  slider_mode?: 'paired' | 'text'
+  slider_strength?: number
   base_model?: string
   adapter?: string
   unique?: number
@@ -197,12 +202,24 @@ export function jobSummary(e: JobEvent) {
   if (e.event === 'text_encoder' && e.layers != null && e.offloaded != null)
     return '文本编码器 · 共 ' + e.layers + ' 层 · 卸载 ' + e.offloaded + ' 层'
   if (e.event === 'prepared' && e.items != null) {
-    return ['输入已就绪', display(e.base_model), display(e.adapter), e.items + ' 张图片']
-      .filter(Boolean)
-      .join(' · ')
+    const source =
+      e.slider_mode === 'text'
+        ? '文本方向 · 无需图片'
+        : e.slider_mode === 'paired'
+          ? e.items + ' 对图片'
+          : e.items + ' 张图片'
+    return ['输入已就绪', display(e.base_model), display(e.adapter), source].filter(Boolean).join(' · ')
   }
-  if (e.event === 'training' && e.total_steps != null && e.total_epochs != null)
-    return '开始训练 · ' + e.total_epochs + ' 轮 · 共 ' + e.total_steps + ' 步'
+  if (e.event === 'training' && e.total_steps != null && e.total_epochs != null) {
+    const mode = e.slider_mode
+      ? 'Slider LoRA · ' +
+        (e.slider_mode === 'paired' ? '配对图片' : '文本方向') +
+        ' · ±' +
+        (e.slider_strength ?? 1) +
+        ' · '
+      : ''
+    return '开始训练 · ' + mode + e.total_epochs + ' 轮 · 共 ' + e.total_steps + ' 步'
+  }
   if (e.step == null) return
   const step = '第 ' + e.step + ' 步 · '
   if (e.event === 'saving' && (e.weights || e.state))

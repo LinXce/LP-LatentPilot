@@ -8,6 +8,7 @@ from .headers import scalar
 
 DOWN = "lora_down.weight"
 UP = "lora_up.weight"
+MAGNITUDE = "dora_scale"
 W1 = "lokr_w1"
 W2 = "lokr_w2"
 W2A = "lokr_w2_a"
@@ -25,6 +26,7 @@ _LORA = {
 _SUFFIXES = {s: (role, style) for style, pair in _LORA.items() for role, s in zip((DOWN, UP), pair, strict=True)}
 _SUFFIXES.update({"." + key: (key, "lokr") for key in (W1, W2, W2A, W2B)})
 _SUFFIXES[".alpha"] = ("alpha", "")
+_SUFFIXES["." + MAGNITUDE] = (MAGNITUDE, "")
 
 
 @dataclass
@@ -57,12 +59,15 @@ def _matrices(info, layer):
             raise UserError("仅支持非空二维投影矩阵")
         shapes[role] = shape
     if layer.adapter == "lora":
+        magnitude = shapes.pop(MAGNITUDE, None)
         if set(shapes) != {DOWN, UP}:
             raise UserError("缺少成对的 LoRA 降维和升维矩阵")
         rank, cols = shapes[DOWN]
         rows, other = shapes[UP]
         if rank != other:
             raise UserError("LoRA 上下投影的 Rank 不一致")
+        if magnitude is not None and tuple(magnitude) != (rows, 1):
+            raise UserError("DoRA 幅度必须为每个输出通道一个值，形状为 [输出维数, 1]")
         layer.rank = rank
     else:
         if W1 not in shapes:

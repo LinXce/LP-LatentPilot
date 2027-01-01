@@ -13,12 +13,34 @@ const colors = ['var(--a)', '#078278', '#b26209', '#8259c7', '#bc436e']
 const swatch = (id: number) => colors[(id + colors.length - 1) % colors.length]
 const fmt = (n: number) => String(+n.toPrecision(6))
 const groupName = (g: LayerRange) =>
-  !g.index ? '共享调制层' : props.plan.ranges.length > 1 ? '分组 ' + g.index : '训练层'
+  !g.index
+    ? '共享调制层'
+    : g.block_ratio != null
+      ? '分组 ' + g.group_index + ' · 层倍率 × ' + g.block_ratio
+      : props.plan.ranges.length > 1
+        ? '分组 ' + g.index
+        : '训练层'
+function active(layer: number, name: string) {
+  const stage = props.plan.stage
+  return (
+    !stage || ((!stage.blocks.length || stage.blocks.includes(layer)) && stage.projections.includes(name))
+  )
+}
+function trainedInStage(g: LayerRange) {
+  return (
+    !props.plan.stage ||
+    (g.index === 0
+      ? props.plan.stage.modulation
+      : g.blocks.some((i) => g.projections.some((p) => active(i, p.name))))
+  )
+}
 const describe = (cell: Cell) => {
   const fields = ['第 ' + cell.layer + ' 层', cell.name]
   if (cell.group && cell.projection) {
     fields.push(groupName(cell.group), cell.projection.trainable.toLocaleString() + ' 个参数')
     if (cell.projection.factor) fields.push('分解因子 ' + cell.projection.factor)
+    if (!active(cell.layer, cell.name)) fields.push('本段冻结')
+    else fields.push('学习率 ' + fmt(cell.group.next_lr))
   } else fields.push('冻结')
   return fields.join(' · ')
 }
@@ -46,10 +68,14 @@ function move(event: KeyboardEvent, cell: Cell) {
 <template>
   <details class="layer-map" :open="open" @toggle="open = ($event.target as HTMLDetailsElement).open">
     <summary>
-      训练范围 · {{ matrix.count }} / {{ plan.depth }} 层 · {{ plan.method === 'lokr' ? 'LoKr' : 'LoRA' }}
+      训练范围 · {{ matrix.count }} / {{ plan.depth }} 层 ·
+      {{ plan.method === 'lokr' ? 'LoKr' : plan.dora_lr_ratio ? 'DoRA' : 'LoRA' }}
       <span v-if="plan.up_lr_ratio !== 1">+ 上投影 × {{ plan.up_lr_ratio }}</span>
     </summary>
     <div v-if="open" class="map-body">
+      <p v-if="plan.stage">
+        第 {{ plan.next_step }} 步属于第 {{ plan.stage.index }} 段。浅色表示此段冻结的已选投影。
+      </p>
       <div class="matrix-wrap">
         <table aria-label="训练层与投影">
           <thead>
@@ -71,7 +97,11 @@ function move(event: KeyboardEvent, cell: Cell) {
                   :title="describe(c)"
                   :tabindex="(selected ? selected === c : c.layer === 0 && c.row === 0) ? 0 : -1"
                   :aria-pressed="selected === c"
-                  :class="{ dim: highlighted != null && highlighted !== c.group?.index }"
+                  :class="{
+                    dim:
+                      (highlighted != null && highlighted !== c.group?.index) ||
+                      (c.group && !active(c.layer, c.name)),
+                  }"
                   :style="{ '--tone': c.group ? swatch(c.group.index) : 'var(--line)' }"
                   @keydown="move($event, c)"
                   @click="pick(c)"
@@ -117,12 +147,14 @@ function move(event: KeyboardEvent, cell: Cell) {
             </span>
             <span>基础学习率 {{ fmt(g.learning_rate) }}</span>
           </span>
-          <span class="rates">
+          <span v-if="!trainedInStage(g)" class="rates">第 {{ plan.next_step }} 步 · 本段冻结</span>
+          <span v-else class="rates">
             第 {{ plan.next_step }} 步 · {{ plan.up_lr_ratio !== 1 ? '下投影' : '学习率' }}
             {{ fmt(g.next_lr) }}
             <template v-if="plan.up_lr_ratio !== 1">
               · 上投影 {{ fmt(g.next_lr * plan.up_lr_ratio) }}
             </template>
+            <template v-if="plan.dora_lr_ratio">· 幅度 {{ fmt(g.next_lr * plan.dora_lr_ratio) }}</template>
           </span>
         </button>
       </div>

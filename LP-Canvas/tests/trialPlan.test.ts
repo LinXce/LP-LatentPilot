@@ -142,7 +142,8 @@ test('matrix axes keep original image indices for shuffled variants, missing cel
   const copy = structuredClone(trial)
   const [first] = trialMatrices(trial, files, 0)
   assert.equal(first.reference, 0)
-  assert.deepEqual(first.strengths, [-0.5, 0.6, 1])
+  assert.equal(first.baseline, false)
+  assert.deepEqual(first.strengths, [-0.5, 0, 0.6, 1])
   assert.deepEqual(
     first.rows.map((row) => row.asset),
     ['c', 'a', 'b'],
@@ -150,15 +151,15 @@ test('matrix axes keep original image indices for shuffled variants, missing cel
   assert.deepEqual(
     first.rows.map((row) => row.cells),
     [
-      [undefined, undefined, 4],
-      [5, undefined, undefined],
-      [undefined, 1, 2],
+      [undefined, 0, undefined, 4],
+      [5, 0, undefined, undefined],
+      [undefined, 0, 1, 2],
     ],
   )
   const [next] = trialMatrices(trial, files, 1)
-  assert.equal(next.baseline, true)
+  assert.equal(next.baseline, false)
   assert.equal(next.reference, undefined)
-  assert.equal(next.rows[0].cells[2], 3)
+  assert.equal(next.rows[0].cells[3], 3)
   assert.equal(next.rows.flatMap((row) => row.cells).filter((x) => x != null).length, 1)
   assert.deepEqual(trial, copy)
   trial.images = []
@@ -167,12 +168,12 @@ test('matrix axes keep original image indices for shuffled variants, missing cel
 test('starred matrices group by prompt, keep a sparse intersection empty and support a baseline-only star', () => {
   const { trial, files } = comparison()
   const [a, b] = trialMatrices(trial, files, 'favorites')
-  assert.deepEqual(a.strengths, [-0.5, 0.6])
+  assert.deepEqual(a.strengths, [-0.5, 0, 0.6])
   assert.deepEqual(
     a.rows.map((row) => row.cells),
     [
-      [5, undefined],
-      [undefined, 1],
+      [5, 0, undefined],
+      [undefined, 0, 1],
     ],
   )
   assert.equal(a.reference, 0)

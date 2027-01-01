@@ -5,7 +5,8 @@ from functools import lru_cache
 from lp_trainer import __version__
 from lp_trainer.components.base import Field
 from lp_trainer.components.registry import REGISTRY
-from lp_trainer.config import schema
+from lp_trainer.config import SUBSET_FIELDS, schema
+from lp_trainer.phases import SCOPE, TRAINING
 
 from .errors import Problem
 from .graph_limits import MAX_EDGES, MAX_NODES
@@ -16,8 +17,10 @@ NAMES = {
     "adapter": "微调算法",
     "new_lora": "新建 LoRA",
     "layer_group": "分层训练策略",
+    "train_stage": "训练阶段",
     "value": "参数值",
     "subset": "数据集",
+    "slider": "Slider LoRA",
     "dataset": "数据集处理",
     "optimizer": "优化器与学习率",
     "runtime": "训练加速",
@@ -40,8 +43,10 @@ OUTPUTS = {
     "adapter": ("adapted", "训练模型"),
     "new_lora": ("adapted", "训练模型"),
     "layer_group": ("group", "分组"),
+    "train_stage": ("adapted", "阶段模型"),
     "value": ("value", "参数值"),
     "subset": ("subset", NAMES["subset"]),
+    "slider": ("subset", "滑块数据"),
     "dataset": ("data", "训练数据"),
     "optimizer": ("optimizer", "更新策略"),
     "runtime": ("runtime", "加速"),
@@ -70,20 +75,7 @@ OPTIM = {
     "warmup_ratio", "warmup_start_ratio", "hold_steps", "lr_cycles", "lr_power",
     "min_lr_ratio",
 }
-SUBSET = {
-    "directory",
-    "caption_format",
-    "fixed_caption",
-    "caption_extension",
-    "prefix",
-    "suffix",
-    "recursive",
-    "repeats",
-    "weight",
-    "flip",
-    "alpha_mask",
-    "validation_only",
-}
+SUBSET = SUBSET_FIELDS
 BASE = "components.base_model"
 MODEL_PATHS = ("model.root", "model.transformer", "model.text_encoder", "model.tokenizer",
                "model.vae", "model.search_dirs")
@@ -93,6 +85,8 @@ ROOT_FIELDS = {
     BASE: "model",
     "components.adapter": "adapter",
     "lora.groups": "protocol",
+    "training.stages": "protocol",
+    "training.stage_optimizer": "train_stage",
     "resume.state": "state",
     "training.extra_steps": "state",
     "resume.weights": "weights",
@@ -111,6 +105,8 @@ def owner(key, adapter):
         return ROOT_FIELDS[key]
     section, name = key.split(".", 1)
     if section == "data":
+        if name.startswith("slider_"):
+            return "slider"
         return "subset" if name in SUBSET else "dataset"
     if section == adapter:
         return "adapter"
@@ -140,6 +136,9 @@ def dependency_nodes():
         result[key]["outputs"] = [socket(*spec)]
     for kind in ("new_lora", "adapter"):
         result[kind]["inputs"] = [socket("base", "底模")]
+    result["train_stage"]["inputs"] = [socket("adapted", "训练模型")]
+    result["train_stage"]["fields"] = [*("training." + k for k in TRAINING),
+                                 *(m + "." + k for m in ("lora", "lokr") for k in SCOPE)]
     result["dataset"]["inputs"] = [socket("subset", NAMES["subset"], many=True)]
     result["train"]["inputs"] = [
         socket("adapted", "训练模型"),
@@ -229,6 +228,8 @@ def capabilities():
             "branches",
             "output_sink",
             "training_sinks",
+            "slider_lora",
+            "slider_pairs",
             "prompt_sizes",
             "control",
             "live_controls",
@@ -245,6 +246,7 @@ def capabilities():
             "preview",
             "lora_design",
             "layer_groups",
+            "training_stages",
             "batch_planning",
             "warmup_ratio",
             "training_controls",
@@ -262,10 +264,17 @@ def capabilities():
             "workflow_files",
             "workflow_storage",
             "dataset_gallery",
+            "dataset_edits",
+            "dataset_versions",
+            "workflow_links",
+            "workflow_versions",
+            "batch_training",
             "dataset_quality",
             "storage",
             "local_tuning",
             "multi_bucket_tuning",
+            "batch_tuning",
+            "timing_profile",
             "adaptive_tuning",
             "acceleration_policy",
             "node_presets",
@@ -285,15 +294,16 @@ def accepts(kind, key, field):
     part = MODULES.get(kind)
     if part:
         return key in part.fields
-    if kind == "layer_group":
-        return key in NODES["layer_group"]["fields"]
+    if kind in ("layer_group", "train_stage"):
+        return key in NODES[kind]["fields"]
     if kind == "new_lora":
         return field["owner"] == "adapter" and key.startswith("lora.")
     return field["owner"] == kind
 
 
 def shareable(key, field):
-    return (not field["path"] and key not in {"data.subsets", "lora.groups", "model.search_dirs", "output.name"}
+    return (not field["path"] and key not in {"data.subsets", "data.slider_mode", "lora.groups", "model.search_dirs",
+                                             "training.stages", "output.name"}
             and not key.startswith(("components.", "model.", "resume.")))
 
 

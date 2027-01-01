@@ -122,7 +122,7 @@ export const checkIntent = ref<CheckIntent>('inspect')
 
 // A rejected change rolls back the control. Never take that rollback as
 // permission to run the previous value. Only inspect the requested branch.
-function hasRejectedInput(target: string) {
+export function hasRejectedInput(target: string) {
   const rejected = activePage.value.rejected
   if (!rejected.size) return false
   const branch = upstream(doc.value, target)

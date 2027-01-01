@@ -1,6 +1,6 @@
 import { muonPrecisionKeys } from './conditional.ts'
 import { mayPlanBF16 } from './acceleration.ts'
-import { before, branchCatalog, selection } from './graph.ts'
+import { before, modelChain, branchCatalog, selection } from './graph.ts'
 import { effective, type Specs } from './modules.ts'
 import type { Block, Workflow } from './types.ts'
 
@@ -34,7 +34,7 @@ export function operatorIssues(
     }
     if (r['runtime.moss_input_fusion'] || (r['runtime.lora_down'] && r['runtime.lora_down'] !== 'legacy')) {
       const [base, method] = selection(w, task)
-      const adapter = before(w, task.id, 'adapted')
+      const adapter = modelChain(w, task.id).adapter
       const a = adapter ? effective(w, adapter, specs) : {}
       const supported =
         base.startsWith('moss_image_') && fast && mode === 'fast_int8' && r['runtime.device'] !== 'cpu'
@@ -61,7 +61,7 @@ export function operatorIssues(
       issue('weight_prefetch', '优先重叠需要加速和启用融合算子，可先恢复自动')
     if (Number(r['runtime.ffn_chunk_rows']) > 0) {
       const [base, method] = selection(w, task)
-      const adapter = before(w, task.id, 'adapted')
+      const adapter = modelChain(w, task.id).adapter
       const a = adapter ? effective(w, adapter, specs) : {}
       if (!base.startsWith('moss_image_') || method !== 'lora')
         issue('ffn_chunk_rows', '手动前馈分块仅适用于 MOSS LoRA，改为 -1 可自动选择')

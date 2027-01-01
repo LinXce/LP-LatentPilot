@@ -1,6 +1,12 @@
 {
   "api": 1,
   "workflow": 1,
+  "slider_pairs": {"primary":0,"note":"","paired":true,"caption":"a circle","entries":[{"name":"冷","params":{"data.directory":"@data_id/cold","data.recursive":true}},{"name":"暖","params":{"data.directory":"@data_id/warm","data.recursive":true}}]},
+  "lora": {"lora.dora":true,"lora.up_lr_ratio":2.0,"lora.dora_lr_ratio":1.0,"lora.block_lr":[{"start":1,"end":2,"ratio":1.5}],"output.dora_format":"comfy"},
+  "training_stages": {"training.stages":[{"max_steps":2,"learning_rate":0.0003},{"max_steps":2,"learning_rate":0.0001,"stage_optimizer":"inherit"}]},
+  "workflow_links": {"action":"resolve","entries":[{"kind":"dataset","fields":["data.directory"],"token":"@dataset/素材"},{"kind":"output","fields":["output.parent"],"token":"@output/default"}]},
+  "workflow_versions": {"request":{"id":"<library-id>","revision":1,"note":"微调前","payload":"<workflow>"},"response":{"number":1,"revision":1,"note":"微调前","name":"例子","created":1700000000000}},
+  "batch_training": {"limit":16,"preflight":{"flow":"<workflow>","target":"train","batch":true},"request":{"request_id":"<unique-id>","checks":["<check-1>","<check-2>"]},"response":{"ids":["<run-1>","<run-2>"]}},
   "weight_inspection": {"formats":["engine","comfy","unet"],"example":{"ref":"@models/probe.safetensors","reference":"auto"},"status":["match","review","incompatible","unknown"]},
   "preset": {"kind":"preset","name":"我的 Muon 策略","payload":{"format":1,"id":"fragment","revision":1,"name":"我的 Muon 策略","target":"","nodes":[{"id":"optimizer","kind":"optimizer","version":1,"x":600,"y":0,"group":"demo","bundle":{"name":"我的 Muon 策略","compact":true,"fields":["training.learning_rate"]},"params":{"training.learning_rate":0.0001,"training.optimizer":"muon"}},{"id":"schedule","kind":"schedule","version":1,"x":300,"y":0,"group":"demo","bundle":{"name":"我的 Muon 策略","compact":true,"fields":["training.schedule"]},"params":{"training.schedule":"cosine"}},{"id":"warmup","kind":"warmup","version":1,"x":0,"y":0,"group":"demo","bundle":{"name":"我的 Muon 策略","compact":true,"fields":["training.warmup_steps"]},"params":{"training.warmup_steps":30}}],"edges":[{"source":"schedule","target":"optimizer","out":"schedule","port":"schedule"},{"source":"warmup","target":"schedule","out":"warmup","port":"warmup"}]}},
   "weight_copy": {"destination":"@output/models/loras","name":"example","asset":"<weight-id>","sha256":"<digest>"},
@@ -285,6 +291,34 @@
           {"source":"model","target":"adapter","out":"base","port":"base"},
           {"source":"adapter","target":"train","out":"adapted","port":"adapted"},
           {"source":"subset","target":"dataset","out":"subset","port":"subset"},
+          {"source":"dataset","target":"train","out":"data","port":"data"},
+          {"source":"train","target":"output","out":"output","port":"output"},
+          {"source":"runtime","target":"train","out":"runtime","port":"runtime"}
+        ]
+      }
+    },
+    {
+      "id": "slider_text",
+      "state": "ready",
+      "flow": {
+        "format": 1,
+        "id": "flow_slider",
+        "revision": 1,
+        "name": "Slider LoRA 纯文本双向",
+        "target": "train",
+        "nodes": [
+          {"id":"model","kind":"model","version":1,"x":0,"y":0,"params":{"components.base_model":"moss_image_base","model.root":"@models_pipeline","model.offline":true}},
+          {"id":"adapter","kind":"adapter","version":1,"x":305,"y":0,"params":{"components.adapter":"lora","lora.rank":4,"lora.alpha":4}},
+          {"id":"slider","kind":"slider","version":1,"x":0,"y":235,"params":{"data.slider_mode":"text","data.slider_target":"sky","data.slider_negative":"blue sky","data.slider_positive":"orange sky","data.slider_steps":2}},
+          {"id":"dataset","kind":"dataset","version":1,"x":305,"y":235,"params":{"data.resolution":64}},
+          {"id":"output","kind":"output","version":1,"x":1335,"y":178,"params":{"output.name":"small-test","output.parent":"@output_runs","training.save_every":2}},
+          {"id":"runtime","kind":"runtime","version":1,"x":610,"y":548,"params":{"runtime.device":"cpu","training.precision":"fp32"}},
+          {"id":"train","kind":"train","version":1,"x":975,"y":178,"params":{"training.max_steps":4,"training.gradient_accumulation_steps":2,"training.seed":42}}
+        ],
+        "edges": [
+          {"source":"model","target":"adapter","out":"base","port":"base"},
+          {"source":"adapter","target":"train","out":"adapted","port":"adapted"},
+          {"source":"slider","target":"dataset","out":"subset","port":"subset"},
           {"source":"dataset","target":"train","out":"data","port":"data"},
           {"source":"train","target":"output","out":"output","port":"output"},
           {"source":"runtime","target":"train","out":"runtime","port":"runtime"}

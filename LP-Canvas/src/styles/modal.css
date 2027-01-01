@@ -184,6 +184,9 @@
   gap: 16px;
   margin-block: 16px;
 }
+.preview-grid.paired {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .preview-grid figure {
   margin: 0;
   min-width: 0;

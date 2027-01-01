@@ -37,6 +37,8 @@ def check_source(path, model, adapter):
 
     with safe_open(path, framework="numpy") as file:
         metadata = file.metadata() or {}
+        if metadata.get("lp_dora", "direction") not in ("comfy_base", "direction"):
+            raise UserError("resume.weights 未知的 DoRA 幅度约定")
         if metadata.get("architecture", model.architecture) != model.architecture:
             raise UserError("resume.weights 底模架构不匹配")
         for key in ("adapter", "network_type"):

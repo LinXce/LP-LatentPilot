@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 import { display, megapixels } from '../flow/labels'
+import { trainingDimensions } from '../flow/size'
 import type { Check } from '../flow/checkReport'
 
 const props = defineProps<{ check: Check; workflowName?: string }>()
@@ -49,7 +50,7 @@ const model = computed(() => {
   const alpha = c[type]?.alpha
   return [
     display(c.components?.base_model),
-    display(type),
+    type === 'lora' && c.lora?.dora ? 'DoRA · ' + display(c.output?.dora_format ?? 'comfy') : display(type),
     Number(rank) > 0 && !props.check.estimates?.groups?.length
       ? 'Rank ' + rank
       : type === 'lokr' && rank === 0
@@ -79,15 +80,19 @@ const compute = computed(() => {
       : '',
     c.runtime?.base_storage ? '底模存储 ' + display(c.runtime.base_storage) : '',
     c.output?.precision ? '导出 ' + display(c.output.precision) : '',
-    c.data?.megapixels !== undefined
-      ? `像素上限 ${c.data.megapixels} MP`
-      : c.data?.resolution
-        ? `分辨率 ${c.data.resolution}（上限约 ${megapixels(Number(c.data.resolution))}）`
-        : '',
   ]
     .filter(Boolean)
     .join(' · ')
 })
+const pixelLimit = computed(() => {
+  const data = config.value?.data
+  if (data?.megapixels !== undefined) return `像素上限 ${data.megapixels} MP`
+  if (data?.resolution)
+    return `参考分辨率 ${data.resolution}（上限约 ${megapixels(Number(data.resolution))}）`
+})
+const dimensions = computed(() =>
+  trainingDimensions(props.check.plan?.by_resolution, config.value?.data?.slider_mode === 'text'),
+)
 const optimizer = computed(() => {
   const t = config.value?.training
   if (!t?.optimizer) return ''
@@ -97,6 +102,7 @@ const optimizer = computed(() => {
     steps ? steps + ' 步' : '',
     ratio > 0 ? Number((ratio * 100).toFixed(4)) + '%' : '',
   ].filter(Boolean)
+  const stages = props.check.plan?.stages?.length || (Array.isArray(t.stages) ? t.stages.length : 0)
   return [
     display(t.optimizer),
     t.optimizer === 'muon' &&
@@ -106,14 +112,20 @@ const optimizer = computed(() => {
         ' · 正交化 ' +
         display(t.muon_orthogonalization_precision ?? 'bf16')
       : '',
-    (t.optimizer === 'prodigy' ? '学习率倍率 ' : '学习率 ') + t.learning_rate,
-    display(t.schedule),
-    t.schedule === 'cosine_restarts' ? t.lr_cycles + ' 个周期' : '',
-    t.schedule === 'polynomial' ? '指数 ' + t.lr_power : '',
-    warmup.length ? '预热 ' + warmup.join(' / ') : '',
-    t.warmup_start_ratio ? '起始 ' + Number((Number(t.warmup_start_ratio) * 100).toFixed(4)) + '%' : '',
-    t.hold_steps ? '峰值保持 ' + t.hold_steps + ' 步' : '',
-    t.min_lr_ratio ? '最低 ' + Number((Number(t.min_lr_ratio) * 100).toFixed(4)) + '%' : '',
+    ...(stages
+      ? [stages + ' 个训练阶段 · 学习率与预热按段设置']
+      : [
+          (t.optimizer === 'prodigy' ? '学习率倍率 ' : '学习率 ') + t.learning_rate,
+          display(t.schedule),
+          t.schedule === 'cosine_restarts' ? t.lr_cycles + ' 个周期' : '',
+          t.schedule === 'polynomial' ? '指数 ' + t.lr_power : '',
+          warmup.length ? '预热 ' + warmup.join(' / ') : '',
+          t.warmup_start_ratio
+            ? '起始 ' + Number((Number(t.warmup_start_ratio) * 100).toFixed(4)) + '%'
+            : '',
+          t.hold_steps ? '峰值保持 ' + t.hold_steps + ' 步' : '',
+          t.min_lr_ratio ? '最低 ' + Number((Number(t.min_lr_ratio) * 100).toFixed(4)) + '%' : '',
+        ]),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -140,6 +152,10 @@ const batch = computed(() => {
     <div class="facts-line">
       <span>{{ compute }}</span>
       <span>{{ batch }}</span>
+    </div>
+    <div v-if="dimensions || pixelLimit" class="facts-line">
+      <strong v-if="dimensions" class="training-size">{{ dimensions }}</strong>
+      <span v-if="pixelLimit">{{ pixelLimit }}</span>
     </div>
     <div v-if="optimizer" class="facts-line">
       <span>{{ optimizer }}</span>
@@ -183,7 +199,8 @@ const batch = computed(() => {
 .plan-heading strong {
   font: 600 15px/1.45 var(--sans);
 }
-.plan-heading span {
+.plan-heading span,
+.training-size {
   color: var(--a);
 }
 .facts-line,

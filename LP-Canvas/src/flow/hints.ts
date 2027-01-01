@@ -7,7 +7,11 @@ import { modelProfile } from './layers.ts'
 import { layerPlan } from './layerPlan.ts'
 import { promptError, promptList } from './promptRows.ts'
 import { branchIndex, users } from './branches.ts'
+import { modelChain, selection, staged } from './graph.ts'
+import { rateIssue } from './blockRates.ts'
 import { hasModelAlternative } from './parameterInfo.ts'
+import { label } from './labels.ts'
+import { sliderIssues, isTextSlider } from './slider.ts'
 import { acceptsField, effective, parts } from './modules.ts'
 
 export type Hint = { message: string; field?: string; port?: string }
@@ -17,6 +21,7 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   const index = branchIndex(w)
   const attached = index.incoming.get(n.id) ?? []
   const p = effective(w, n)
+  if (n.kind === 'slider') items.push(...sliderIssues(p))
   const prompts = promptList(p['sample.prompts'])
   const disabledSample =
     n.kind === 'sample' &&
@@ -27,6 +32,18 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
     !p['sample.every_epochs'] &&
     !attached.some((e) => e.port === 'prompts')
   if (n.kind === 'train') {
+    const dataset = attached.find((e) => e.port === 'data')?.source
+    const { adapter, stages } = modelChain(w, n.id)
+    if (stages.length > 32) items.push({ port: 'adapted', message: '每条训练分支最多串联 32 个训练阶段' })
+    if (
+      dataset &&
+      adapter &&
+      adapter.params['components.adapter'] === 'lokr' &&
+      index.incoming
+        .get(dataset)
+        ?.some((e) => e.port === 'subset' && index.byId.get(e.source)?.kind === 'slider')
+    )
+      items.push({ port: 'adapted', message: 'Slider LoRA 需要 LoRA，请切换微调算法' })
     const outputs = index.outgoing.get(n.id)?.filter((e) => e.out === 'output' || e.port === 'output') ?? []
     if (!outputs.length) items.push({ message: '请从右侧「保存」连接到「权重输出」', port: 'output' })
     else if (
@@ -69,10 +86,15 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
     items.push({ message: '请选择一个共享参数' })
   if (n.kind === 'value' && Object.keys(n.params).some((k) => !fields[k] || !shareable(k, fields[k])))
     items.push({ message: '此参数不能共享' })
-  if (['adapter', 'layers', 'new_lora', 'layer_group'].includes(n.kind)) {
-    const a = String(p['components.adapter'] ?? 'lora')
+  if (['adapter', 'layers', 'new_lora', 'layer_group', 'train_stage'].includes(n.kind)) {
+    const a = n.kind === 'train_stage' ? selection(w, n)[1] : String(p['components.adapter'] ?? 'lora')
     const profile = modelProfile(w, n)
     const blocks = p[a + '.blocks']
+    const layerRates = p[a + '.block_lr']
+    if (profile && layerRates) {
+      const message = rateIssue(layerRates, profile.depth)
+      if (message) items.push({ field: a + '.block_lr', message })
+    }
     const chosen = p[a + '.projections']
     if (
       profile &&
@@ -107,7 +129,7 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
       items.push({ field: 'lora.svd_drop_loud', message: '使用绝对均值文件时，排除通道数须大于 0' })
   }
   if (n.kind === 'train' && attached.some((e) => e.port === 'initial' && e.out === 'weights')) {
-    const adapter = branchIndex(w).byId.get(attached.find((e) => e.port === 'adapted')?.source ?? '')
+    const adapter = modelChain(w, n.id).adapter
     if (adapter && (effective(w, adapter)['lora.down_init'] ?? 'kaiming') !== 'kaiming')
       items.push({ port: 'initial', message: '已连接初始权重，请先移除 SVD 初始化和通道校准' })
   }
@@ -119,6 +141,36 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
       .map((e) => branchIndex(w).byId.get(e.source))
       .filter((s) => !!s)
     const held = subsets.filter((s) => effective(w, s)['data.validation_only'] === true)
+    const learning = subsets.filter((s) => !held.includes(s))
+    if (
+      learning.length &&
+      learning.every((s) => ['class', 'preserve'].includes(String(effective(w, s)['data.regularization'])))
+    )
+      items.push({
+        port: 'subset',
+        message: '正则化数据集需要搭配普通训练集，请为主数据集关闭「正则化」。',
+      })
+    const shares = learning.filter((s) => Number(effective(w, s)['data.sampling_share']) > 0)
+    if (shares.length && (shares.length !== learning.length || learning.length < 2))
+      items.push({
+        port: 'subset',
+        message: '按配比采样需至少两个训练数据集。请将它们都切到「配比」并填写份数。',
+      })
+    const slider = subsets.find((s) => s.kind === 'slider')
+    if (slider && subsets.length > 1)
+      items.push({ port: 'subset', message: 'Slider LoRA 只能单独接入，请断开其他数据源' })
+    if (slider && isTextSlider(effective(w, slider))) {
+      if (Number(p['data.validation_split']) > 0)
+        items.push({
+          field: 'data.validation_split',
+          message: '纯文本方向没有验证图片，请将验证集比例设为 0',
+        })
+      if (Number(p['data.caption_dropout']) > 0)
+        items.push({
+          field: 'data.caption_dropout',
+          message: '纯文本方向依赖固定提示词，请将文本标签丢弃概率设为 0',
+        })
+    }
     if (held.length && held.length === subsets.length)
       items.push({ port: 'subset', message: '至少保留一个用于训练的目录' })
     if (held.length && Number(p['data.validation_split']) > 0)
@@ -138,6 +190,18 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   if (n.kind === 'output') missing('output.parent', '请选择输出位置')
   if (n.kind === 'subset') {
     missing('data.directory', '请选择数据目录')
+    if (p['data.alpha_mask'] && p['data.mask_directory'])
+      items.push({ field: 'data.mask_directory', message: '独立蒙版和透明蒙版只能选择一种' })
+    if (p['data.validation_only'] && p['data.regularization'] && p['data.regularization'] !== 'off')
+      items.push({ field: 'data.validation_only', message: '正则化数据集不能同时用于验证' })
+    if (
+      Number(p['data.sampling_share']) > 0 &&
+      (p['data.validation_only'] || Number(p['data.repeats']) > 1)
+    )
+      items.push({
+        field: 'data.sampling_share',
+        message: '采样份数与重复次数、仅用于验证互斥。请切换方式。',
+      })
   }
   if (n.kind === 'caption' || n.kind === 'subset') {
     if (p['data.caption_format'] === 'fixed' && !String(p['data.fixed_caption'] ?? '').trim())
@@ -186,7 +250,7 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   const shared = providers(w, n)
   if (shared.has(steps) && shared.has(epochs))
     items.push({ port: 'value', message: '训练总量只能连接一个共享参数，请保留轮次或步数中的一条连线' })
-  else if (n.kind === 'train' && durationConflict(p))
+  else if (['train', 'train_stage'].includes(n.kind) && !staged(w, n) && durationConflict(p))
     items.push({ field: epochs, message: '文件同时设置了轮次和步数，请在「训练总量」选择单位' })
   if (shared.has(mpKey) && shared.has(resolutionKey))
     items.push({ port: 'value', message: '分辨率和 MP 只能连接一个共享参数' })
@@ -202,6 +266,13 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
     const f = fields[key]
     if (!f || !acceptsField(n.kind, key, f.owner, spec))
       items.push({ field: key, message: '当前组合不支持 ' + key })
+    else if (
+      (f.path || key === 'model.search_dirs') &&
+      [value]
+        .flat()
+        .some((ref) => typeof ref === 'string' && /^@(model|dataset|pair|output|unbound)\//.test(ref))
+    )
+      items.push({ field: key, message: label(key) + ' 需要绑定本机路径' })
     else if (
       typeof value === 'number' &&
       ((f.minimum !== null && value < f.minimum) ||

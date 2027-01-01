@@ -3,6 +3,7 @@ import {
   sampleTitle,
   speedTitle,
   trainingTemplate,
+  sliderTemplate,
   smallExample,
   type Recipe,
 } from './trainingTemplates.ts'
@@ -262,14 +263,27 @@ const sections: { group: string; items: Recipe[] }[] = [
     items: [
       trainingTemplate('moss_image_base', '快速试训'),
       trainingTemplate('moss_image_base', '常规训练'),
+      sliderTemplate('moss_image_base'),
       trainingTemplate('moss_image_sft', '快速试训'),
       trainingTemplate('moss_image_sft', '常规训练'),
+      sliderTemplate('moss_image_sft'),
     ],
   },
-  { group: 'Anima', items: [trainingTemplate('anima', '快速试训'), trainingTemplate('anima', '常规训练')] },
+  {
+    group: 'Anima',
+    items: [
+      trainingTemplate('anima', '快速试训'),
+      trainingTemplate('anima', '常规训练'),
+      sliderTemplate('anima'),
+    ],
+  },
   {
     group: 'Krea 2',
-    items: [trainingTemplate('krea2', '快速试训'), trainingTemplate('krea2', '常规训练')],
+    items: [
+      trainingTemplate('krea2', '快速试训'),
+      trainingTemplate('krea2', '常规训练'),
+      sliderTemplate('krea2'),
+    ],
   },
   {
     group: 'MOSS-Image Base 示例',

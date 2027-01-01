@@ -1,0 +1,75 @@
+import unittest
+from types import SimpleNamespace
+
+from lp_trainer import batch_search as search
+from lp_trainer.files import UserError
+from lp_trainer.plan import training_plan
+from lp_trainer.tuning import probe_batches
+
+
+def setup(**settings):
+    args = {"batch_size": 1, "gradient_accumulation_steps": 4, "warmup_steps": 0,
+            "max_epochs": 1, "max_steps": 0, **settings}
+    cfg = dict(training=args, runtime=dict(device="cuda"), data={})
+    rows = [dict(prompt=str(i), repeats=1, bucket=[96, 64], image_tokens=48, budget_text=20) for i in range(4)]
+    rows.extend([dict(prompt="x", repeats=5, bucket=[64, 64], image_tokens=32, budget_text=17),
+                 dict(prompt="holdout", repeats=9, bucket=[96, 64], validation=True, image_hash="test",
+                      image_tokens=48, budget_text=17)])
+    return SimpleNamespace(samples=rows, plan=training_plan(args, rows)), cfg
+
+
+class BatchSearch(unittest.TestCase):
+    def test_short_preservation_captions_still_time_the_teacher(self):
+        from lp_trainer.tuning import workload
+
+        checked, cfg = setup()
+        checked.samples[0].update(prompt="long" * 100, repeats=6)
+        checked.samples[1].update(regularization="preserve", repeats=3)
+        samples, work, _ = search.search(checked, cfg, 4, "balanced", False)
+        self.assertEqual(sum(s.get("regularization") == "preserve" for s in samples), 1)
+        self.assertTrue(work["segments"][0]["preservation"])
+        samples, work = workload(checked, cfg)
+        self.assertEqual(samples[0]["regularization"], "preserve")
+        self.assertTrue(work["segments"][0]["preservation"])
+
+    def test_divisors_cover_the_same_four_inputs_and_repeats(self):
+        check, cfg = setup()
+        samples, work, choices = search.search(check, cfg, 4, "balanced", True)
+        self.assertEqual([s["prompt"] for s in samples], list("0123xxxx"))
+        self.assertEqual(work["covered_batches"], 9)
+        self.assertEqual([c["id"] for c in choices], ["current", "batch_2", "batch_4"])
+        self.assertEqual([c["partial"] for c in choices], [True] * 3)
+        for opt in choices:
+            case = search.workload(work, opt)
+            batches = list(probe_batches(case))
+            n = opt["accumulation"]
+            self.assertEqual(len(batches), 14 * n)
+            self.assertEqual([i for row in batches[:n] for i in row], [0, 1, 2, 3])
+            self.assertEqual([i for row in batches[-n:] for i in row], [4, 5, 6, 7])
+        self.assertEqual(work["segments"][0]["batch"], 4)
+        self.assertEqual(cfg["training"]["batch_size"], 1)
+
+    def test_dynamic_limits_tail_and_empty_input(self):
+        for dynamic in [True, False]:
+            checked, cfg = setup(dynamic_batch_size=dynamic, max_batch_tokens=145)
+            _, work, choices = search.search(checked, cfg, 4, "memory", False)
+            self.assertEqual([c["batch"] for c in choices], [1, 2])
+            self.assertIn("Token", work["skipped"][0]["reason"])
+        checked, cfg = setup(drop_last=True)
+        self.assertEqual(len(search.search(checked, cfg, 4, "memory", False)[2]), 1)
+        with self.assertRaises(UserError):
+            search.search(checked, cfg, 12, "memory", False)
+        with self.assertRaises(UserError):
+            search.search(checked, cfg, 8, "balanced", True)
+
+    def test_memory_guard_and_noisy_rate(self):
+        rows = [dict(id=str(n), batch=2, accumulation=2, it_per_sec=s, median_it_per_sec=m,
+                     peak_reserved_mib=v) for n, (s, m, v) in enumerate(
+                     ((12, 9, 500), (10, 10, 960), (9.7, 10, 680), (15, 15, 1025)))]
+        rows.append(dict(rows[0], id="invalid", it_per_sec=100, inactive="fallback", peak_reserved_mib=1))
+        self.assertEqual(search.recommend(rows, 1, "throughput"), "1")
+        self.assertEqual(search.recommend(rows, 1, "memory"), "0")
+        self.assertEqual(search.recommend(rows, 1, "balanced"), "2")
+        self.assertEqual(search.recommend(rows, 0, "balanced"), "3")
+        self.assertIsNone(search.recommend(rows, .25, "throughput"))
+        self.assertEqual(search.request(64, "throughput", "cpu"), [(8, 8), (16, 4), (32, 2), (64, 1)])

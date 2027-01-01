@@ -8,6 +8,8 @@ import type { Block, Field } from './types'
 import { height, width } from './visual'
 import { specs } from '../client'
 export function promotable(n: Block, k: string, f: Field) {
+  // Relative image names are scoped to one dataset. Keep existing links readable.
+  if (k === 'data.edits') return false
   if (isDuration(k) && durationConflict(n.params)) return false
   if (isWarmup(k) && warmupConflict(n.params)) return false
   return n.kind !== 'value' && specs.value[n.kind]?.inputs.some((p) => p.id === 'value') && shareable(k, f)

@@ -44,11 +44,12 @@ await withPage(async (page, server) => {
   const list = start.locator('.template-choices button')
   const names = () => list.evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')))
   const count = await list.count()
-  assert.equal(count, 7)
+  assert.equal(count, 10)
   assert.equal(await start.locator('.tier-filter').count(), 0)
   const original = await names()
   assert.equal(original[0], '空白画布')
-  assert.equal(new Set(original).size, 7)
+  assert.equal(new Set(original).size, count)
+  assert.equal(original.filter((name) => name.endsWith(' · Slider LoRA')).length, 3)
   await page.screenshot({ path: 'local/template-start-all.png' })
   assert.deepEqual(await start.locator('.template-heading').allTextContents(), [
     'MOSS-Image',

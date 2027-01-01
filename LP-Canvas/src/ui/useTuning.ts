@@ -4,7 +4,7 @@ import { api, notify, snapshot } from '../client'
 import { doc, edit, readonly, select } from '../flow/editor'
 import { exchange } from '../flow/documents'
 import { engineFlow } from '../flow/outputLinks'
-import { applyTrial, tuningContext, type Tuning, type Strategy } from '../flow/tuning'
+import { applyTrial, tuningContext, type Tuning, type Strategy, type BatchGoal } from '../flow/tuning'
 import { policyOf, type AccelerationPlan } from '../flow/acceleration'
 import type { Block, Workflow } from '../flow/types'
 
@@ -50,6 +50,16 @@ export function useTuning(host: Block, close: () => void) {
   const fourBit = ref(false)
   const multiBucket = ref(false)
   const optimize = ref(false)
+  const search = ref<'operators' | 'batch'>('operators')
+  const effectiveBatch = ref(context.value.effectiveBatch)
+  const goal = ref<BatchGoal>('balanced')
+  const profile = ref(false)
+  const batch = computed(() => context.value.canBatch && search.value === 'batch')
+  const invalidBatch = computed(
+    () =>
+      batch.value &&
+      (!Number.isInteger(effectiveBatch.value) || effectiveBatch.value < 2 || effectiveBatch.value > 64),
+  )
   const selected = ref<Strategy>()
   let disposed = false
   const target = context.value.target?.id
@@ -81,7 +91,8 @@ export function useTuning(host: Block, close: () => void) {
   })
   async function start(refresh = false) {
     const target = context.value.target?.id
-    if (planning.value || running.value || saving.value || !target || readonly.value) return
+    if (planning.value || running.value || saving.value || !target || readonly.value || invalidBatch.value)
+      return
     if (doc.value !== base.value) {
       error.value = '工作流已变化，请重新打开本机测速。'
       return
@@ -96,10 +107,12 @@ export function useTuning(host: Block, close: () => void) {
         '/tuning',
         {
           ...payload(base.value, target),
-          fast: fast.value,
-          four_bit: fourBit.value,
+          fast: !batch.value && fast.value,
+          four_bit: !batch.value && fourBit.value,
           refresh,
-          ...(context.value.canOptimize && optimize.value ? { optimize: true } : {}),
+          ...(batch.value ? { effective_batch: effectiveBatch.value, goal: goal.value } : {}),
+          ...(context.value.canProfile && profile.value ? { profile: true } : {}),
+          ...(!batch.value && context.value.canOptimize && optimize.value ? { optimize: true } : {}),
           ...(context.value.multiBucket && multiBucket.value ? { multi_bucket: true } : {}),
         },
         false,
@@ -195,6 +208,12 @@ export function useTuning(host: Block, close: () => void) {
     fourBit,
     multiBucket,
     optimize,
+    search,
+    batch,
+    effectiveBatch,
+    goal,
+    profile,
+    invalidBatch,
     selected,
     trial,
     plan,

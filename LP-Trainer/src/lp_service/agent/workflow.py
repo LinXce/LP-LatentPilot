@@ -3,6 +3,7 @@
 from lp_trainer import __version__
 from lp_trainer.components.registry import REGISTRY
 from lp_trainer.data.size import inactive_size
+from lp_trainer.data.slider_options import SLIDER_REQUIRED
 from lp_trainer.files import validate_name
 
 from ..bindings import assemble, bind_block
@@ -18,6 +19,8 @@ def block(key, kind, x, y, **params):
     require(kind in NODES, f"未知节点类型 {kind}", node=key)
     if kind == "output":
         params.setdefault("output.export_ema", False)
+    if kind == "slider":
+        params.setdefault("data.slider_mode", "paired")
     result = dict(id=key, kind=kind, version=NODES[kind]["version"], x=x, y=y, params=params)
     if kind == "runtime":
         result["acceleration"] = "auto"
@@ -124,6 +127,12 @@ def validate_flow(roots, flow):
                 missing.append([key, "model.root"])
             if kind == "subset" and "data.directory" not in params:
                 missing.append([key, "data.directory"])
+            if kind == "slider":
+                mode = params.get("data.slider_mode")
+                require(mode in SLIDER_REQUIRED, "请选择配对图片或文本方向", node=key, field="data.slider_mode")
+                for name in SLIDER_REQUIRED[mode]:
+                    if not params.get(name):
+                        missing.append([key, name])
             if kind == "output":
                 if "output.name" in params:
                     validate_name(params["output.name"], "输出名称")

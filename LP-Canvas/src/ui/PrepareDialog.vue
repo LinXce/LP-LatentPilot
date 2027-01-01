@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { branchIndex, users } from '../flow/branches'
-import { computed, ref, nextTick, onMounted } from 'vue'
+import { computed, ref, nextTick, onMounted, defineAsyncComponent } from 'vue'
 import { AlertCircle, ArrowUpRight, CircleCheck, LibraryBig, Settings2, Plus } from '@lucide/vue'
-import { online, snapshot } from '../client'
-import { doc } from '../flow/editor'
+import { notify, online, snapshot, specs } from '../client'
+import { doc, edit, readonly } from '../flow/editor'
+import { linkCount } from '../flow/workflowLinks'
+import { canLink, matchLocal } from '../flow/workflowTransfer'
 import { fieldsFor, setField } from '../flow/fields'
 import { selection } from '../flow/graph'
 import { display, label } from '../flow/labels'
-import { canPreview } from '../flow/preflight'
+import { canPreview, hasRejectedInput } from '../flow/preflight'
+import { canSubmit } from '../run/submission'
+import { pendingBatch } from '../run/batchQueue'
 import { available, showLibrary } from '../library/state'
 import {
   targets,
@@ -22,6 +26,8 @@ import {
   selectTarget,
 } from './setup'
 import QuickSettings from './QuickSettings.vue'
+import TrialSettings from './TrialSettings.vue'
+import SliderSetup from './SliderSetup.vue'
 import { trackDraftInput } from '../flow/draftInput'
 import PathPicker from './PathPicker.vue'
 import Modal from './Modal.vue'
@@ -29,11 +35,47 @@ import Modal from './Modal.vue'
 defineProps<{ parameterMode?: boolean }>()
 const emit = defineEmits<{ service: [] }>()
 const invalid = ref(false)
-const paths = computed(() => review.value.filter((r) => r.path !== undefined))
+const BatchTraining = defineAsyncComponent(() => import('./BatchTraining.vue'))
+const batch = ref(false)
+const canBatch = computed(
+  () =>
+    available.value && canSubmit.value && snapshot.value.capabilities.features.includes('batch_training'),
+)
+async function openBatch() {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  await nextTick()
+  if (!prepareOpen.value || !canBatch.value) return
+  if (!pendingBatch.value && (invalid.value || !runTarget.value || hasRejectedInput(runTarget.value.id)))
+    return
+  batch.value = true
+}
+const links = computed(() => linkCount(doc.value))
+const matching = ref(false)
+async function rebind() {
+  if (matching.value || readonly.value) return
+  const before = doc.value
+  matching.value = true
+  try {
+    const result = await matchLocal(before)
+    if (!prepareOpen.value || readonly.value) return
+    if (before !== doc.value) throw Error('当前工作流已更改，请重新匹配')
+    if (result.matched) edit({ nodes: result.flow.nodes })
+  } catch (error) {
+    notify(error)
+  } finally {
+    matching.value = false
+  }
+}
+const resources = computed(() =>
+  review.value.filter(
+    (r) =>
+      r.path !== undefined || (r.node.kind === 'slider' && r.node.version === specs.value.slider?.version),
+  ),
+)
 const tasks = computed(() => (targets.value.length ? targets.value : previews.value))
 const preview = computed(() => runTarget.value?.kind === 'preview')
 const config = computed(() => selection(doc.value, runTarget.value).map(display).join(' · '))
-const options = computed(() => review.value.filter((r) => !r.path && r.issues.length))
+const options = computed(() => review.value.filter((r) => r.issues.length && !resources.value.includes(r)))
 const canCheck = computed(
   () =>
     online.value &&
@@ -82,7 +124,14 @@ async function confirm() {
 }
 </script>
 <template>
-  <Modal class="prepare" :data-unsaved="invalid || undefined" title="训练准备" @close="prepareOpen = false">
+  <BatchTraining v-if="batch" @back="batch = false" @close="prepareOpen = false" />
+  <Modal
+    v-else
+    class="prepare"
+    :data-unsaved="invalid || undefined"
+    title="训练准备"
+    @close="prepareOpen = false"
+  >
     <div class="prepare-flow summary-strip">
       <strong :title="doc.name">{{ doc.name }}</strong>
       <span v-if="runTarget">{{ preview ? '仅预览数据' : config }}</span>
@@ -97,6 +146,20 @@ async function confirm() {
           {{ t.label || (targets.length ? '训练 ' : '预览 ') + (i + 1) }}
         </option>
       </select>
+    </div>
+    <div v-if="links.count" class="links-notice">
+      <div>
+        <strong>当前工作流有 {{ links.count }} 项路径待绑定</strong>
+        <p>从本机资源库选择对应条目，或手动选择路径。重新匹配只补充同名资源，保留已选路径。</p>
+      </div>
+      <button
+        v-if="links.matchable"
+        class="outline"
+        :disabled="matching || !canLink() || readonly"
+        @click="rebind"
+      >
+        {{ matching ? '匹配中…' : '重新匹配' }}
+      </button>
     </div>
     <div v-if="!runTarget" class="empty">
       <h3>{{ tasks.length ? '先选择一个目标' : '还没有可执行的节点' }}</h3>
@@ -120,8 +183,8 @@ async function confirm() {
         </span>
       </div>
       <div
-        v-for="row in paths"
-        :key="row.node.id"
+        v-for="row in resources"
+        :key="row.node.id + ':' + row.path"
         class="resource-row"
         role="group"
         :aria-label="row.title"
@@ -139,7 +202,9 @@ async function confirm() {
           </button>
           <small v-if="users(doc, row.node.id).length > 1">多分支共享</small>
         </div>
+        <SliderSetup v-if="row.node.kind === 'slider'" :node="row.node" />
         <PathPicker
+          v-else
           :field="row.path!"
           :value="row.node.params[row.path!]"
           :control-id="'setup-' + row.node.id"
@@ -190,6 +255,12 @@ async function confirm() {
         </button>
       </div>
       <QuickSettings v-model:invalid="invalid" />
+      <TrialSettings
+        v-if="!preview && !readonly && specs.checkpoint && specs.prompts && specs.sample"
+        :target="runTarget.id"
+        :key="runTarget.id"
+        :invalid="invalid"
+      />
       <p class="note">
         修改会同步到工作流，可撤销。点击名称可定位参数。{{
           preview ? '数据预览不会提交训练。' : '预检通过后需再次确认才会入队。'
@@ -197,6 +268,15 @@ async function confirm() {
       </p>
     </template>
     <template #footer>
+      <button
+        v-if="canBatch && (runTarget?.kind === 'train' || pendingBatch)"
+        :disabled="invalid && !pendingBatch"
+        class="outline"
+        @click="openBatch"
+      >
+        <LibraryBig :size="16" />
+        {{ pendingBatch ? '确认上次批量提交' : '批量训练' }}
+      </button>
       <button v-if="!canCheck" class="offline" @click="service">
         {{ online ? '检查引擎版本' : '离线编辑 · 连接引擎' }}
       </button>
@@ -214,6 +294,21 @@ async function confirm() {
 <style scoped>
 .modal.prepare {
   width: min(94vw, 760px);
+}
+.links-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--active);
+  color: var(--a);
+  font-size: 13px;
+}
+.links-notice p {
+  margin: 3px 0 0;
+  color: var(--muted);
 }
 .prepare-flow,
 .headline,
@@ -296,6 +391,9 @@ button {
 .resource-row :deep(.pick-path) {
   min-width: 0;
 }
+.resource-row:has(.slider-setup) .path-head {
+  align-self: start;
+}
 .output-name {
   grid-column: 2/3;
   font-size: 13px;
@@ -345,6 +443,7 @@ p.note {
     gap: 6px;
   }
   .resource-row :deep(.pick-path),
+  .slider-setup,
   .output-name,
   .path-issue {
     grid-column: 1/-1;

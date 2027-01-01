@@ -6,9 +6,11 @@ import { http } from './flows.mjs'
 import { label } from '../src/flow/labels.ts'
 import { intervals } from '../src/flow/intervals.ts'
 import { minCardWidth } from '../src/flow/dimensions.ts'
+import { manualSections } from './node-manual.ts'
 const manual = await readFile('docs/用户节点手册.md', 'utf8')
 // Read the same tables that ship with Canvas. The appendix lists service-owned fields.
-const appendix = manual.split('<!-- lp:auto internal -->')[1].split('<!-- lp:end -->')[0]
+const appendix = manualSections(manual).sections.get('internal')?.body
+assert.ok(appendix, '缺少服务、连线和旧配置字段')
 const columns = (text) =>
   new Map(
     [...text.matchAll(/^\| ([^|]+) \| `([\w.]+)` \| ([^|]+) \|/gm)].map(([, name, key, initial]) => [
@@ -26,13 +28,23 @@ function readFields(fields) {
     const prefix = row.id.slice(0, -(key.length + 6))
     const inp = document.getElementById(prefix + 'in-' + key)
     const role = key === 'data.validation_only' ? inp?.querySelector('[aria-label="仅用于验证"]') : null
+    const modes = inp?.querySelector('.slider-mode')
     return {
       key,
       name: row.querySelector('label').textContent.trim(),
-      value: role?.getAttribute('aria-pressed') ?? inp?.getAttribute('aria-checked') ?? inp?.value ?? '',
+      value:
+        modes?.querySelector('[aria-pressed=true]')?.value ??
+        role?.getAttribute('aria-pressed') ??
+        inp?.getAttribute('aria-checked') ??
+        inp?.value ??
+        '',
       detail: row.querySelector('.field-head [aria-expanded]')?.title?.split('\n')[0],
       required: !!row.querySelector('.mandatory'),
-      choices: inp?.options ? [...inp.options].map((o) => o.value) : [],
+      choices: modes
+        ? [...modes.querySelectorAll('button')].map((b) => b.value)
+        : inp?.options
+          ? [...inp.options].map((o) => o.value)
+          : [],
     }
   })
 }
@@ -66,6 +78,7 @@ await withPage(async (page, server) => {
       n.params = {}
       if (n.kind === 'model') n.params['components.base_model'] = base_model
       if (n.kind === 'adapter') n.params['components.adapter'] = adapter
+      if (['subset', 'augment'].includes(n.kind)) n.params['data.mask_directory'] = '@data/manual-mask'
     }
     w.edges.push(
       ...['runtime', 'optimizer'].map((k) => link(k, 'train', k)),
@@ -139,6 +152,56 @@ await withPage(async (page, server) => {
       const inspect = () => page.locator('.field[id^=field-]').evaluateAll(readFields)
       const lines = await inspect()
       if (lines.length) reference.set(kind, lines.slice())
+      if (['subset', 'augment'].includes(kind)) {
+        assert.ok(lines.some((l) => l.key === 'data.mask_invert'))
+        assert.ok(lines.some((l) => l.key === 'data.mask_floor'))
+        await page
+          .locator('.inspector [data-parameter="data.mask_directory"] [title="解除本字段绑定"]')
+          .click()
+        const plain = await inspect()
+        assert.ok(!plain.some((l) => ['data.mask_invert', 'data.mask_floor'].includes(l.key)))
+        lines.push(...plain.filter((l) => l.key === 'data.alpha_mask'))
+        await page.keyboard.press('Control+z')
+        assert.deepEqual(await inspect(), reference.get(kind))
+      }
+      if (lines.some((l) => l.key === 'data.repeats')) {
+        await page.locator('.inspector .mixture-mode').getByText('配比', { exact: true }).click()
+        const withShares = await inspect()
+        assert.ok(!withShares.some((l) => l.key === 'data.repeats'))
+        lines.push(...withShares.filter((l) => l.key === 'data.sampling_share'))
+        await page.keyboard.press('Control+z')
+        assert.deepEqual(await inspect(), reference.get(kind))
+      }
+      if (kind === 'slider') {
+        const protect = page.locator('.inspector [id="in-data.slider_protect"]')
+        const weight = 'data.slider_protect_weight'
+        assert.ok(!lines.some((l) => l.key === weight))
+        await protect.fill('green tree')
+        await protect.blur()
+        const guarded = (await inspect()).filter((l) => l.key === weight)
+        assert.equal(guarded.length, 1)
+        lines.push(...guarded)
+        await protect.fill('')
+        await protect.blur()
+        assert.deepEqual(await inspect(), reference.get(kind))
+        const mode = page.locator('.inspector .slider-mode')
+        const dirs = ['data.slider_negative_dir', 'data.slider_positive_dir']
+        const text = [
+          'data.slider_negative',
+          'data.slider_positive',
+          'data.slider_steps',
+          'data.slider_guidance',
+        ]
+        assert.ok(dirs.every((k) => lines.some((l) => l.key === k)))
+        assert.ok(!lines.some((l) => text.includes(l.key)))
+        await mode.getByRole('button', { name: '文本方向' }).click()
+        const other = await inspect()
+        assert.equal(other.find((l) => l.key === 'data.slider_mode').value, 'text')
+        assert.ok(!other.some((l) => dirs.includes(l.key)))
+        lines.push(...other.filter((l) => text.includes(l.key)))
+        await page.keyboard.press('Control+z')
+        assert.deepEqual(await inspect(), reference.get(kind))
+      }
       if (kind === 'optimizer') {
         const select = page.locator('.inspector [id="in-training.optimizer"]')
         const precision = ['training.muon_momentum_precision', 'training.muon_orthogonalization_precision']
@@ -151,11 +214,17 @@ await withPage(async (page, server) => {
           await page.keyboard.press('Control+z')
           assert.deepEqual(await inspect(), reference.get(kind))
         }
-        for (const name of ['adafactor', 'prodigy']) {
+        const others = ['adafactor', 'prodigy']
+        if (scoped.fields['training.optimizer'].default !== 'adamw') others.push('adamw')
+        for (const name of others) {
           const prefix = 'training.' + name + '_'
           assert.ok(!lines.some((l) => l.key.startsWith(prefix)))
           await select.selectOption(name)
           const other = await inspect()
+          if (name === 'adamw') {
+            assert.ok(other.some((l) => l.key === 'training.adamw_update'))
+            assert.ok(!other.some((l) => precision.includes(l.key)))
+          }
           lines.push(...other.filter((l) => l.key.startsWith(prefix)))
           if (name === 'prodigy') {
             const rate = other.find((l) => l.key === 'training.learning_rate')
@@ -167,7 +236,7 @@ await withPage(async (page, server) => {
           assert.deepEqual(await inspect(), reference.get(kind))
         }
       }
-      if (kind === 'train') {
+      if (kind === 'train' || kind === 'train_stage') {
         const mode = page.locator('.inspector .duration-mode')
         assert.equal(
           lines.some((l) => l.key === 'training.max_epochs'),
@@ -222,6 +291,9 @@ await withPage(async (page, server) => {
         .filter(
           ([key, f]) =>
             !hidden.has(key) &&
+            (!key.startsWith('runtime.lokr_') || adapter === 'lokr') &&
+            (!(key.startsWith('runtime.lora_') || key === 'runtime.ffn_chunk_rows') ||
+              adapter === 'lora') &&
             (kind === 'new_lora'
               ? key.startsWith('lora.')
               : spec.fields
@@ -251,18 +323,35 @@ await withPage(async (page, server) => {
           assert.equal(f.default, true)
           assert.ok(await page.locator('[id="in-output.export_ema"]').isDisabled())
         }
+        const following =
+          (kind === 'runtime' && ['runtime.compute_mode', 'runtime.kernel_mode'].includes(key)) ||
+          (kind === 'train_stage' && key === 'training.schedule')
         const shownValue =
-          key === 'output.export_ema'
-            ? false
-            : key === 'training.max_epochs' || (singleMode && key === interval.epochs)
-              ? 1
-              : f.default
+          following ||
+          (kind === 'train_stage' && ['training.learning_rate', 'training.warmup_steps'].includes(key))
+            ? ''
+            : key === 'data.slider_mode'
+              ? 'paired'
+              : key === 'output.export_ema'
+                ? false
+                : key === 'training.max_epochs' ||
+                    key === 'data.sampling_share' ||
+                    (singleMode && key === interval.epochs)
+                  ? 1
+                  : f.default
         assert.equal(
           value,
           Array.isArray(shownValue) ? shownValue.join('\n') : String(shownValue),
           kind + '/' + key,
         )
-        assert.deepEqual(choices, f.choices.map(String), key)
+        assert.deepEqual(
+          choices,
+          [
+            ...(following ? [''] : []),
+            ...f.choices.filter((v) => key !== 'data.slider_mode' || v !== 'off').map(String),
+          ],
+          key,
+        )
         if (!key.startsWith('components.')) {
           const documented = rows.get(key).initial
           const shown =
@@ -289,6 +378,7 @@ await withPage(async (page, server) => {
         // The budget row includes a batch-edit selector and the native GiB input.
         const preset = row.querySelector('.vram-select')
         const role = row.querySelector('.validation-mode [aria-label="仅用于验证"]')
+        const modes = row.querySelector('.slider-mode')
         const input = preset
           ? row.querySelector('input')
           : row.querySelector('input:not([type=hidden]),select,button:not([aria-pressed])')
@@ -297,8 +387,16 @@ await withPage(async (page, server) => {
           kind,
           key: row.dataset.param,
           preset: preset?.value,
-          value: role?.getAttribute('aria-pressed') ?? input?.getAttribute('aria-checked') ?? input?.value,
-          choices: input?.options ? [...input.options].map((o) => o.value) : [],
+          value:
+            modes?.querySelector('[aria-pressed=true]')?.value ??
+            role?.getAttribute('aria-pressed') ??
+            input?.getAttribute('aria-checked') ??
+            input?.value,
+          choices: modes
+            ? [...modes.querySelectorAll('button')].map((b) => b.value)
+            : input?.options
+              ? [...input.options].map((o) => o.value)
+              : [],
           linked: row.classList.contains('provided'),
           picker: !role && input?.tagName === 'BUTTON' && !input.hasAttribute('aria-checked'),
         }

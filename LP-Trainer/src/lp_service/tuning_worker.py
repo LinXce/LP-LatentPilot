@@ -31,7 +31,9 @@ def main(home, scratch):
             raise UserError("设备仍有训练进程，请在空闲后重试")
         key, result = measure(cfg, scratch, send, fast=request["fast"],
                               four_bit=request["four_bit"], multi_bucket=request.get("multi_bucket", False),
-                              optimize=request.get("optimize", False), known=request["known"])
+                              optimize=request.get("optimize", False), known=request["known"],
+                              effective_batch=request.get("effective_batch"), goal=request.get("goal", "balanced"),
+                              profile=request.get("profile", False))
     send("result", signature=key, report=result)
 
 

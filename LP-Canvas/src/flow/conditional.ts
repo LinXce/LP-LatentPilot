@@ -1,4 +1,6 @@
 import { captionAllowed, captionDependents } from './captions.ts'
+import { detachImages } from './datasetEdits.ts'
+import { sliderMode, sliderEnabled, sliderDependents } from './slider.ts'
 import type { Catalog, Params, Value } from './types.ts'
 import { epochs as epochsKey, steps as stepKey } from './duration.ts'
 const svdKeys = ['lora.svd_solver', 'lora.svd_slice', 'lora.svd_slice_count']
@@ -91,6 +93,7 @@ export function enabled(
     return (kind === 'muon_kernel' || muon) && p['training.muon_batch'] !== false
   if (key === 'training.muon_batch' && kind === 'muon_kernel') return true
   if (key === 'lora.mod_alpha') return Number(p['lora.mod_rank']) > 0
+  if (key === 'lora.dora_lr_ratio') return !!p['lora.dora']
   if (key.startsWith('training.prodigy_')) return optimizer === 'prodigy'
   if (key === 'training.adafactor_clip_threshold') return optimizer === 'adafactor'
   if (['training.beta1', 'training.beta2'].includes(key)) return !muon && optimizer !== 'adafactor'
@@ -123,12 +126,24 @@ export function enabled(
   if (key === stepKey) return !(Number(p[epochsKey]) > 0)
   if (key === 'training.min_lr_ratio' || key === 'training.hold_steps')
     return !['constant', undefined].includes(p['training.schedule'] as string)
+  if (key.startsWith('data.slider_')) return sliderEnabled(key, p)
+  if (key === 'data.regularization') return !p['data.validation_only']
+  if (key === 'data.sampling_share') return !p['data.validation_only']
+  if (key === 'data.mask_floor') return !!(p['data.alpha_mask'] || p['data.mask_directory'])
+  if (key === 'data.mask_invert') return !!p['data.mask_directory']
+  if (key === 'data.alpha_mask') return !p['data.mask_directory'] || !!p[key]
+  if (key === 'data.mask_directory') return !p['data.alpha_mask'] || !!p[key]
   if (key.startsWith('data.')) return captionAllowed(key, p)
   if (key === 'lokr.alpha' || key === 'lokr.rank_dropout') return Number(p['lokr.rank'] ?? 16) !== 0
   return true
 }
 const dependents: Record<string, string[]> = {
+  [sliderMode]: sliderDependents,
+  'data.slider_protect': ['data.slider_protect_weight'],
   'data.caption_format': captionDependents,
+  'data.validation_only': ['data.regularization', 'data.sampling_share'],
+  'data.mask_directory': ['data.mask_invert', 'data.mask_floor'],
+  'data.alpha_mask': ['data.mask_floor'],
   'runtime.compute_mode': ['runtime.kernel_mode', ...operatorKeys],
   'runtime.kernel_mode': operatorKeys,
   'runtime.int8_gemm': ['runtime.lokr_projection'],
@@ -141,6 +156,7 @@ const dependents: Record<string, string[]> = {
   'lora.down_init': [...svdKeys, ...calibration],
   'lora.svd_drop_loud': ['lora.channel_stats'],
   'lora.mod_rank': ['lora.mod_alpha'],
+  'lora.dora': ['lora.dora_lr_ratio'],
   'training.optimizer': [
     'beta1',
     'beta2',
@@ -194,6 +210,7 @@ export function updateMode(
 ) {
   const params = { ...values },
     inactive = { ...draft }
+  if (key === 'data.directory' && params[key] && value !== params[key]) detachImages(params)
   if (value === undefined || value === '') delete params[key]
   else params[key] = value
   if (key !== rate || kind !== 'optimizer') delete inactive[key]

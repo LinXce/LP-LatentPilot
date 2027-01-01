@@ -7,8 +7,10 @@ from torch import nn
 from torch.nn import functional as F
 
 from ..components.adapters.base import uses_dropout
+from ..components.rates import scaled_groups
 from ..files import UserError
 from ..kernels.registry import allows
+from ..plan import exports_comfy
 from .branch import compute_dtype, mask_residual
 from .projections import attach_projections, parameters
 
@@ -68,6 +70,8 @@ class LoRALinear(nn.Module):
         return self.reduce_input(x)
 
     def forward(self, x, *, reduced=None):
+        if self.scale == 0.:
+            return self.base(x)
         fast = (self.fused_add and self.training and torch.is_grad_enabled()
                 and self.compute_dtype in (None, x.dtype))
         fused_up = self.int8_up if fast else None
@@ -117,16 +121,20 @@ class LoRABinding:
         self.run = run
         args = run.cfg[run.adapter.id]
         self.overrides = getattr(layout, "overrides", {})
+        if args.get("dora"):
+            from .dora import DoRALinear as projection_type
+        else:
+            projection_type = LoRALinear
 
         def build(name, base):
             policy = self.overrides.get(name, args)
-            return LoRALinear(base, policy["rank"], policy["alpha"], device, args["dropout"],
+            return projection_type(base, policy["rank"], policy["alpha"], device, args["dropout"],
                               allow_bias=getattr(layout, "include_bias", False) or policy.get("modulation", False),
                               precision=run.cfg.get("training", {}).get("adapter_precision", "auto"),
                               rank_dropout=args.get("rank_dropout", 0.), module_dropout=args.get("module_dropout", 0.))
 
         self.targets = attach_projections(backbone, layout, build, named=True)
-        if run.cfg["runtime"].get("compute_mode", "deterministic") != "deterministic":
+        if not args.get("dora") and run.cfg["runtime"].get("compute_mode", "deterministic") != "deterministic":
             for projection in self.targets.values():
                 projection.fused_add = True
         if allows(run.cfg, "lora_forward"):
@@ -138,21 +146,36 @@ class LoRABinding:
 
                 self.grad_plan = lora_grad.enable(self.targets.values(), device, run.cfg["runtime"], run.emit)
         self.params = parameters(self.targets)
-        self.optimizer_groups = None
-        ratio = args.get("up_lr_ratio", 1.)
-        if self.overrides or ratio != 1.:
-            base_lr = run.cfg["training"]["learning_rate"]
-            groups = {}
-            for name, param in self.params.items():
-                target, side = name.rsplit(".", 1)
-                rate = self.overrides.get(target, {}).get("learning_rate", base_lr)
-                scale = (rate / base_lr) * (ratio if side == "up" else 1.)
-                groups.setdefault(scale, []).append(param)
-            if set(groups) != {1.}:
-                self.optimizer_groups = [{"params": tensors, "lr_scale": scale}
-                                         for scale, tensors in groups.items()]
+        self.optimizer_groups = scaled_groups(self.params, layout, args,
+                                              run.cfg.get("training", {}).get("learning_rate", 1.))
         self.layer_count = len(self.targets)
         self.preserve_rng = uses_dropout(args)
+        if args.get("dora"):
+            self.after_update = self.clear_norms
+            self.exported = {}
+            if exports_comfy(run.cfg):
+                self.checkpoint_aux = self.checkpoint_magnitudes
+
+    def clear_norms(self):
+        # Custom fused optimizers may not increment Tensor._version.
+        self.exported.clear()
+        for target in self.targets.values():
+            target.norm_key = None
+
+    def magnitudes(self, ema):
+        from .dora import export_magnitudes
+
+        kind = "ema" if ema is not None else "raw"
+        if kind not in self.exported:
+            self.exported[kind] = export_magnitudes(self.targets, ema)
+        return self.exported[kind]
+
+    def checkpoint_magnitudes(self, average):
+        # A CPU-only recovery must reproduce the saved format without the base.
+        values = {"raw." + k: v for k, v in self.magnitudes(None).items()}
+        if average.enabled:
+            values.update({"ema." + k: v for k, v in self.magnitudes(average.shadow).items()})
+        return values
 
     def forward_summary(self):
         plans = {layer.int8_up[1] for layer in self.targets.values() if layer.int8_up}
@@ -178,6 +201,8 @@ class LoRABinding:
 
         self.run.adapter.check_source(path, self.run.component)
         initialize_weights(path, self.targets, component=self.run.component)
+        if self.run.cfg["lora"].get("dora"):
+            self.clear_norms()
 
     def export(self, step, final, ema):
         from .lora_weights import export_lora
@@ -185,4 +210,6 @@ class LoRABinding:
         return export_lora(self.run.directory, self.run.cfg["output"]["name"], self.targets,
                            step, self.run.run_id, component=self.run.component, final=final,
                            ema=ema, adapter_revision=self.run.adapter.revision,
+                            comfy=self.magnitudes(ema) if exports_comfy(self.run.cfg) else None,
+                           slider=self.run.cfg.get("data"),
                            precision=self.run.cfg["output"].get("precision", "bf16"))

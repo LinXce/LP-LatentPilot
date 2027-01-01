@@ -7,6 +7,7 @@ from threading import Lock
 from safetensors.torch import load_file
 
 from ..files import UserError
+from .encoding_plan import training_tensors
 
 
 def stamp(path):
@@ -107,9 +108,8 @@ class TensorCache:
         seen = set()
         for i in range(offset, end):
             for index in batches[i]:
-                sample = samples[index]
-                for field in ("latents", "text", "mask"):
-                    key = sample.get(field)
+                for sample, field in training_tensors(samples[index]):
+                    key = sample[field]
                     if key and key not in seen:
                         seen.add(key)
                         # Include the small safetensors header for a conservative bound.

@@ -32,7 +32,11 @@ async function toggleExamples(event: MouseEvent) {
       更多示例
       <span>{{ searching ? catalog.count + ' 个匹配项' : '采样、续训与对比' }}</span>
     </button>
-    <div v-if="items.length" class="template-choices" :class="{ wide }">
+    <div
+      v-if="items.length"
+      class="template-choices"
+      :class="{ wide, goals: items.some((t) => t.start?.purpose === 'Slider LoRA') }"
+    >
       <template
         v-for="(item, index) in items"
         :key="item.start ? item.group + item.start.purpose : item.title"
@@ -210,6 +214,17 @@ async function toggleExamples(event: MouseEvent) {
 @media (min-width: 960px) {
   .wide {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wide.goals {
+    grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  }
+  .wide.goals .purpose {
+    display: grid;
+    align-content: start;
+    gap: 4px;
+  }
+  .wide.goals .template-choice {
+    align-items: flex-start;
   }
 }
 .template-choice[aria-pressed='true'] {

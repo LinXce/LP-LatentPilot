@@ -18,6 +18,7 @@ const pathFields: Record<string, string> = {
   weights: 'resume.weights',
 }
 const order = Object.keys(pathFields)
+order.splice(order.indexOf('output'), 0, 'slider')
 export type ReviewItem = { node: Block; title: string; path?: string; issues: Hint[] }
 export function fieldOwner(w: Workflow, node: Block, field: string, specs: Specs) {
   const visited = new Set<string>()
@@ -79,6 +80,7 @@ export function reviewBranch(
     const dest = fieldOwner(w, host, issue.field, specs)
     entries.get(dest.id)?.issues.push(issue)
   }
-  const rank = (item: ReviewItem) => (item.path ? order.indexOf(item.node.kind) : order.length)
+  const rank = (item: ReviewItem) =>
+    item.path || item.node.kind === 'slider' ? order.indexOf(item.node.kind) : order.length
   return [...entries.values()].sort((a, b) => rank(a) - rank(b))
 }

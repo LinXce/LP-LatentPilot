@@ -2,7 +2,9 @@
 import { computed } from 'vue'
 import { AlertTriangle, ArrowRight, Check, Gauge, RotateCw, Square } from '@lucide/vue'
 import { display, label } from '../flow/labels'
-import { strategies, type Trial } from '../flow/tuning'
+import { strategyLabel, type Trial } from '../flow/tuning'
+import ModeButtons from './ModeButtons.vue'
+import TimingBreakdown from './TimingBreakdown.vue'
 import type { Block } from '../flow/types'
 import OperatorUsage from '../run/OperatorUsage.vue'
 import Modal from './Modal.vue'
@@ -19,6 +21,12 @@ const {
   fourBit,
   multiBucket,
   optimize,
+  search,
+  batch,
+  goal,
+  profile,
+  effectiveBatch,
+  invalidBatch,
   selected,
   trial,
   plan,
@@ -42,6 +50,24 @@ const stages = {
 }
 const done = computed(() => job.value?.phase === 'complete')
 const work = computed(() => job.value?.work)
+const searchChoices = [
+  { key: 'operators', label: '算子与显存' },
+  { key: 'batch', label: '自动批次' },
+] as const
+const goals = computed(
+  () =>
+    [
+      { key: 'balanced', label: '均衡' },
+      { key: 'throughput', label: '最大吞吐' },
+      ...(context.value.cuda ? [{ key: 'memory' as const, label: '最低显存' }] : []),
+    ] as const,
+)
+const rate = (r: Trial) => (work.value?.effective_batch ? r.images_per_sec : r.it_per_sec)
+const labelOf = (r: Trial) => strategyLabel(r.id, work.value?.effective_batch, r.batch)
+const first = computed(() => job.value?.results?.[0])
+const unit = computed(() =>
+  work.value?.slider_mode === 'paired' ? '对' : work.value?.slider_mode === 'text' ? '份噪声' : '张',
+)
 const hardware = computed(() => {
   const machine = job.value?.machine
   if (!machine) return baseline.value?.machine?.name ?? (context.value.cuda ? 'CUDA' : 'CPU')
@@ -53,12 +79,12 @@ const progress = computed(() => {
   if (op?.phase === 'testing' && op.count && op.steps)
     return (
       ((op.index ?? 0) + (op.step ?? 0) / op.steps) /
-      (op.count + (optimize.value && !op.optimizing ? 3 : 0))
+      (op.count + (!batch.value && optimize.value && !op.optimizing ? 3 : 0))
     )
   return undefined
 })
 const max = computed(() =>
-  Math.max(0, ...(job.value?.results ?? []).map((r) => (r.inactive ? 0 : (r.it_per_sec ?? 0)))),
+  Math.max(0, ...(job.value?.results ?? []).map((r) => (r.inactive ? 0 : (rate(r) ?? 0)))),
 )
 const over = (r: Trial) =>
   !!job.value?.budget_gib && (r.peak_reserved_mib ?? 0) > job.value.budget_gib * 1024
@@ -67,7 +93,7 @@ const memory = (mib?: number) =>
   mib == null ? '—' : mib < 1024 ? mib.toFixed(1) + ' MiB' : (mib / 1024).toFixed(2) + ' GiB'
 const change = (r: Trial) => {
   const base = job.value?.results?.[0]?.it_per_sec
-  if (!base || !r.it_per_sec || r.id === 'current') return ''
+  if (!base || !r.it_per_sec || r.id === first.value?.id) return ''
   const gain = (r.it_per_sec / base - 1) * 100
   return (gain > 0 ? '+' : '') + gain.toFixed(1) + '%'
 }
@@ -75,11 +101,11 @@ const plannedHost = (r: Trial) => (r.prefetch === false ? 0 : r.execution?.initi
 const comparison = computed(() => {
   const current = job.value?.results?.[0]
   const row = trial.value
-  if (!row || row.id === 'current' || !current?.it_per_sec || !row.it_per_sec) return ''
+  if (!row || row.id === current?.id || !current?.it_per_sec || !row.it_per_sec) return ''
   const gain = (row.it_per_sec / current.it_per_sec - 1) * 100
   const rate =
     Math.abs(gain) < 0.05 ? '速度基本相同' : (gain > 0 ? '快 ' : '慢 ') + Math.abs(gain).toFixed(1) + '%'
-  const text = ['与当前设置相比', rate]
+  const text = ['与' + labelOf(current) + '相比', rate]
   if (row.peak_reserved_mib != null && current.peak_reserved_mib != null) {
     const diff = row.peak_reserved_mib - current.peak_reserved_mib
     text.push(
@@ -121,7 +147,27 @@ function back() {
     </div>
     <p class="error" v-if="context.reason">{{ context.reason }}</p>
     <template v-else-if="!running && !done">
-      <p v-if="baseline">以当前策略的规则方案为基准。匹配的本机测速可供智能自动和速度优先在预检时选用。</p>
+      <ModeButtons
+        v-if="context.canBatch"
+        title="测速内容"
+        :active="search"
+        :choices="searchChoices"
+        @choose="search = $event"
+      />
+      <div v-if="batch" class="batch-controls">
+        <label>
+          有效批量
+          <input v-model.number="effectiveBatch" type="number" min="2" max="64" step="1" />
+        </label>
+        <ModeButtons title="优化目标" :active="goal" :choices="goals" @choose="goal = $event" />
+        <span v-if="invalidBatch" role="alert" class="speed-warning">请输入 2～64 之间的整数。</span>
+        <span v-else>
+          微批 × 累积次数，最多累积 8 次。固定算子，比较完整批次的吞吐量。显存预算沿用训练加速。
+        </span>
+      </div>
+      <p v-else-if="baseline">
+        以当前策略的规则方案为基准。匹配的本机测速可供智能自动和速度优先在预检时选用。
+      </p>
       <p>
         默认测试当前分支负载最重的分桶。每个分桶先预热 2 步，再计时 5 步。只测更新速度，不采样、不导出权重。
       </p>
@@ -133,37 +179,48 @@ function back() {
       <label v-if="context.multiBucket" class="speed-option">
         <input type="checkbox" v-model="multiBucket" />
         多分辨率测速
-        <span>最多 3 个分桶，按训练批次占比汇总</span>
+        <span>最多 3 个分桶，按{{ batch ? '样本' : '训练批次' }}占比汇总</span>
       </label>
-      <label v-if="context.canOptimize" class="speed-option">
+      <label v-if="context.canProfile" class="speed-option">
+        <input type="checkbox" v-model="profile" />
+        分阶段计时
+        <span>查看数据、前向、反向和优化器耗时，额外计时会有少量开销</span>
+      </label>
+      <label v-if="!batch && context.canOptimize" class="speed-option">
         <input type="checkbox" v-model="optimize" />
         自动调优
         <span>根据首轮算子调用和显存最多加测 3 组</span>
       </label>
-      <label v-if="context.fast" class="speed-option">
+      <label v-if="!batch && context.fast" class="speed-option">
         <input type="checkbox" v-model="fast" />
         同时测试 BF16 加速
       </label>
-      <label v-if="context.fourBit" class="speed-option">
+      <label v-if="!batch && context.fourBit" class="speed-option">
         <input type="checkbox" v-model="fourBit" />
         同时测试实验性 NVFP4 反向
       </label>
-      <p v-if="context.fast || context.fourBit" class="speed-warning">
+      <p v-if="!batch && (context.fast || context.fourBit)" class="speed-warning">
         附加模式可能改变训练数值。测速不会改变工作流，应用前可以查看差异。
       </p>
       <p v-if="job?.phase === 'canceled'" role="status">已取消测速，原设置保持不变。</p>
     </template>
     <p class="workload" v-if="(running || done) && work">
-      <template v-if="work.multi_bucket && work.segments">
+      <template v-if="work.effective_batch">
+        有效批量 {{ work.effective_batch }} · {{ goals.find((g) => g.key === work?.goal)?.label }} · 覆盖
+        {{ work.covered_batches }} / {{ work.total_batches }} {{ unit }}
+      </template>
+      <template v-else-if="work.multi_bucket && work.segments">
         {{ work.segments.length }} 个分桶 · 覆盖每轮 {{ work.covered_batches }} /
         {{ work.total_batches }} 批
       </template>
       <template v-else>{{ work.bucket.join(' × ') }} 像素 · 微批 {{ work.batch }}</template>
-      · 累积 {{ work.accumulation }} 次
+      <template v-if="!work.effective_batch">· 累积 {{ work.accumulation }} 次</template>
       <span v-if="work.accumulation !== work.requested_accumulation">
         （原设 {{ work.requested_accumulation }} 次，按可用批次取样，测速最多累积 8 次）
       </span>
       · 每组预热 {{ work.warmup }} 步 · 计时 {{ work.measured }} 步
+      <span v-if="work.segments?.some((s) => s.preservation)">· 含保持底模的额外前向</span>
+      <span v-if="work.stage_scope === 'all'">· 按全部可训练权重测速，各阶段实际负载可能更小</span>
       <template v-if="done && job?.optimized">
         · {{ job.extra_candidates ? '追加实测 ' + job.extra_candidates + ' 组' : '无需加测' }}
       </template>
@@ -175,8 +232,9 @@ function back() {
           {{ job?.optimizing ? '自动调优 · 追加实测' : job ? stages[job.phase] : stages.starting }}
         </span>
         <span v-if="job?.candidate">
-          {{ (job.index ?? 0) + 1 }} / {{ job.count }}　{{ strategies[job.candidate] }}　{{ job.step }} /
-          {{ job.steps }} 步
+          {{ (job.index ?? 0) + 1 }} / {{ job.count }}　{{
+            strategyLabel(job.candidate, work?.effective_batch)
+          }}　{{ job.step }} / {{ job.steps }} 步
         </span>
       </template>
       <div class="meter" :class="{ pending: progress === undefined }">
@@ -186,8 +244,10 @@ function back() {
     </div>
     <template v-if="(done || running) && job?.results?.length">
       <div class="speed-heading">
-        <strong>{{ work?.multi_bucket ? '加权更新速度' : '更新速度' }}</strong>
-        <span>步/秒</span>
+        <strong>
+          {{ work?.effective_batch ? '微批 × 累积' : work?.multi_bucket ? '加权更新速度' : '更新速度' }}
+        </strong>
+        <span>{{ work?.effective_batch ? unit : '步' }}/秒</span>
         <span v-if="context.cuda" title="含实际使用的张量和分配器预留的复用空间">峰值已保留</span>
       </div>
       <div role="group" aria-label="测速方案" class="speed-results">
@@ -201,16 +261,16 @@ function back() {
           class="speed-row"
         >
           <span class="which">
-            <span>{{ strategies[r.id] }}</span>
+            <span>{{ labelOf(r) }}</span>
             <small v-if="r.id === job.recommended">
               <Check :size="13" />
               推荐
             </small>
           </span>
           <template v-if="r.it_per_sec && !r.inactive">
-            <span class="track"><i :style="{ width: (100 * r.it_per_sec) / max + '%' }" /></span>
+            <span class="track"><i :style="{ width: (100 * (rate(r) ?? 0)) / max + '%' }" /></span>
             <span class="speed-number">
-              {{ speed(r.it_per_sec) }}
+              {{ speed(rate(r) ?? 0) }}
               <small>{{ change(r) }}</small>
             </span>
             <span v-if="context.cuda" :class="{ over: over(r) }">
@@ -226,8 +286,12 @@ function back() {
       <template v-if="done">
         <div class="speed-summary" v-if="trial">
           <div class="sample-rate">
-            <strong>{{ strategies[trial.id] }}</strong>
-            <span v-if="trial.images_per_sec">{{ speed(trial.images_per_sec) }} 张/秒</span>
+            <strong>{{ labelOf(trial) }}</strong>
+            <span v-if="work?.effective_batch && trial.it_per_sec">
+              {{ speed(trial.it_per_sec) }} 步/秒 · 每轮 {{ trial.steps_per_epoch }} 步 · 共
+              {{ trial.total_steps }} 步
+            </span>
+            <span v-else-if="trial.images_per_sec">{{ speed(trial.images_per_sec) }} {{ unit }}/秒</span>
             <span v-if="trial.median_it_per_sec">
               单步中位速度 {{ speed(trial.median_it_per_sec) }} 步/秒
             </span>
@@ -246,9 +310,9 @@ function back() {
               <thead>
                 <tr>
                   <th>分辨率 · 微批</th>
-                  <th>每轮批次</th>
+                  <th>{{ work?.effective_batch ? '每轮样本' : '每轮批次' }}</th>
                   <th>步/秒</th>
-                  <th>张/秒</th>
+                  <th>{{ unit }}/秒</th>
                   <th>单步范围 (ms)</th>
                 </tr>
               </thead>
@@ -265,7 +329,11 @@ function back() {
                 </tr>
               </tbody>
             </table>
-            <p>按选中分桶的批次占比加权单步耗时。尾批与混合累积的实际速度可能不同。</p>
+            <p>
+              按选中分桶的{{
+                work?.effective_batch ? '样本' : '批次'
+              }}占比加权单步耗时。尾批与混合累积的实际速度可能不同。
+            </p>
           </template>
           <p v-if="comparison" class="speed-comparison">{{ comparison }}</p>
           <div class="sample-rate" v-if="context.cuda && trial.attention && !trial.execution">
@@ -276,6 +344,20 @@ function back() {
             <span v-if="trial.prefetch">已使用权重预取</span>
           </div>
           <OperatorUsage v-if="trial.execution" :stats="trial.execution" />
+          <TimingBreakdown
+            v-if="trial.timeline"
+            :value="trial.timeline"
+            :compare="first?.id === trial.id ? undefined : first?.timeline"
+          />
+          <div class="speed-diff" v-for="(value, k) in trial.training" :key="k">
+            <span>{{ label('training.' + k) }}</span>
+            <s>{{ display(job.original_training?.[k]) }}</s>
+            <ArrowRight :size="13" aria-hidden="true" />
+            <strong>{{ display(value) }}</strong>
+          </div>
+          <p v-if="trial.partial" class="speed-warning">
+            分桶或轮末有不足一批的样本，实际有效批量可能低于目标。
+          </p>
           <div class="speed-diff" v-for="(value, k) in trial.changes" :key="k">
             <span>{{ label('runtime.' + k) }}</span>
             <s>{{ display(job.original?.[k]) }}</s>
@@ -288,11 +370,18 @@ function back() {
           <p v-if="over(trial)" class="speed-warning">峰值已保留显存超出规划预算，正式训练可能显存不足。</p>
         </div>
         <p v-if="!job.recommended" class="speed-warning">没有在预算内完成的方案，暂不推荐调整。</p>
+        <p v-for="item in work?.skipped" :key="item.batch" class="speed-notes">
+          已跳过 {{ item.batch }} × {{ item.accumulation }}　{{ item.reason }}
+        </p>
         <p class="speed-notes">
           {{ job.cached ? '复用本机记录' : '本机实测'
           }}{{ job.measured_at ? ' · ' + new Date(job.measured_at * 1000).toLocaleString() : '' }}。
-          当前设置在预算内时，平均速度和单步中位速度都提高至少 3%
-          才推荐更换。短测不含加载、编码、验证、采样和保存时间。
+          <template v-if="work?.effective_batch">
+            比较平均和中位吞吐中的较小值。均衡模式优先选择达到最快吞吐 95%
+            且显存更低的方案。更改批量会影响每轮步数和训练结果。
+          </template>
+          <template v-else>当前设置在预算内时，平均速度和单步中位速度都提高至少 3% 才推荐更换。</template>
+          短测不含加载、编码、验证、采样和保存时间。
         </p>
       </template>
     </template>
@@ -319,7 +408,12 @@ function back() {
       </template>
       <template v-else>
         <button type="button" class="outline" @click="emit('close')">返回</button>
-        <button type="button" class="primary" :disabled="planning || !!context.reason" @click="start()">
+        <button
+          type="button"
+          class="primary"
+          :disabled="planning || !!context.reason || invalidBatch"
+          @click="start()"
+        >
           <Gauge :size="15" />
           开始测速
         </button>

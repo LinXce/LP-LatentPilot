@@ -14,6 +14,7 @@ export function roleFor(key: string) {
   return group === 'model' ? 'models' : group === 'resume' ? 'restore' : group
 }
 export function resolved(value: string) {
+  if (value.startsWith('@unbound/')) return '未绑定 · 请选择本机路径'
   const [base, ...rest] = value.split('/')
   const entry = roots.value.find((r) => r.ref === base)
   if (!entry) return value ? '未绑定 · ' + value : ''

@@ -24,6 +24,12 @@ class MeasurementTests(unittest.TestCase):
         (self.folder / "events.jsonl").write_text("\n".join(map(json.dumps, self.events)), encoding="utf8")
         return summarize(self.folder, warmup)
 
+    def test_slider_units_do_not_count_teacher_passes_or_pairs_as_individual_images(self):
+        for mode, unit, images in (("paired", "pair", 1.66667), ("text", "noise", None), ("off", "image", .83333)):
+            self.events[0]["slider_mode"] = mode
+            stats = self.measure()
+            self.assertEqual((stats["example_unit"], stats["examples_s"], stats["images_s"]), (unit, .83333, images))
+
     def test_profile_and_decisions_are_independent_of_throughput(self):
         for key, data in (("kernel_plan", {"candidates": {"int8_decode": "candidate"}}),
                           ("kernel_profile", {"updates": 2, "clock": "cuda", "mean_ms": {"optimizer": 6.}}),

@@ -31,7 +31,9 @@ const facts = computed(() => {
     [
       '算法',
       r.adapter === 'lora'
-        ? 'LoRA'
+        ? r.dora
+          ? 'DoRA'
+          : 'LoRA'
         : r.adapter === 'lokr'
           ? 'LoKr'
           : r.adapter === 'mixed'
@@ -43,6 +45,18 @@ const facts = computed(() => {
     ['矩阵精度', summarize(rows.flatMap((l) => l.dtypes.map((k) => precision[k] || k)))],
     ['匹配投影', r.matched + ' / ' + rows.length],
     ['ComfyUI 映射', r.comfy + ' / ' + rows.length],
+    ...(r.dora
+      ? [
+          [
+            'DoRA 幅度',
+            r.metadata.lp_dora === 'comfy_base'
+              ? '本机 ComfyUI 兼容'
+              : r.metadata.lp_dora === 'direction'
+                ? '标准格式'
+                : '文件未声明',
+          ],
+        ]
+      : []),
   ]
 })
 const query = ref(''),

@@ -14,6 +14,7 @@ export type Rejection = {
   previous: Value | undefined
   input: string
   part?: PromptCell
+  rateCell?: string
 }
 export function firstSelection(w: Workflow) {
   if (w.target) return [w.target]

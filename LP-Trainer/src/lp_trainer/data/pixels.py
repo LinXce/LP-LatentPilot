@@ -47,14 +47,23 @@ def read_pixels(sample):
     return pixels.permute(2, 0, 1).unsqueeze(0).div_(127.5).sub_(1.0)
 
 
+def region_image(sample):
+    if "external_mask" in sample:
+        from .masks import cropped
+        return cropped(sample)
+    return _crop(sample).convert("RGBA").getchannel("A")
+
+
 def read_mask(sample, *, stride):
     import numpy as np
     import torch
 
     w, h = sample["bucket"]
-    alpha = _crop(sample).convert("RGBA").getchannel("A").convert("F")
+    alpha = region_image(sample).convert("F")
     alpha = alpha.resize((w // stride, h // stride), Image.Resampling.BOX)
     mask = torch.from_numpy(np.array(alpha, dtype=np.float32, copy=True)).div_(255)
     if not mask.any():
-        raise UserError(f"透明度蒙版缩放后为空 {sample['image']}")
+        raise UserError(f"蒙版缩放后为空 {sample['image']}")
+    if floor := sample.get("mask_floor"):
+        mask.mul_(1 - floor).add_(floor)
     return mask.unsqueeze(0)

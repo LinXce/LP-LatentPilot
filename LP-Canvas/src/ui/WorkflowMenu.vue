@@ -11,6 +11,7 @@ import {
   Save,
   CopyPlus,
   FileOutput,
+  HardDrive,
   FileInput,
   FilePlus2,
   FolderOpen,
@@ -22,7 +23,7 @@ import { notify, online, snapshot, toast } from '../client'
 import { activePage, canRedo, canUndo, doc, edit, openPage, exportWorkflow, undo } from '../flow/editor'
 import { saveWorkflow } from '../library/workflowSave'
 import { blank } from '../flow/graph'
-import { readWorkflowFile } from '../flow/documents'
+import { importLocal } from '../flow/workflowTransfer'
 import { importDialog } from '../flow/preflight'
 import WorkflowPicker from './WorkflowPicker.vue'
 import { prepareOpen, startOpen } from './setup'
@@ -62,7 +63,7 @@ async function loadFile(e: Event) {
     const file = input.files?.[0]
     if (!file) return
     const before = doc.value
-    const next = await readWorkflowFile(file)
+    const next = await importLocal(file)
     if (before !== doc.value) throw Error('当前画布已更改，请重新选择工作流文件')
     openPage(next)
   } catch (err) {
@@ -189,11 +190,20 @@ function keydown(e: KeyboardEvent) {
           <button
             class="export-workflow"
             aria-label="导出工作流"
-            title="另存 .lpflow.json 工作流文件"
+            title="用资源库名称替代本机路径。保留提示词，移除单图调整、任务编号和本机草稿"
             @click="exportWorkflow()"
           >
             <FileOutput />
             导出工作流
+            <span class="mode-hint">跨设备</span>
+          </button>
+          <button
+            class="local-workflow"
+            title="保留本机授权路径和单图调整，仅用于本机"
+            @click="exportWorkflow(true)"
+          >
+            <HardDrive />
+            导出本机副本
           </button>
           <button class="small-action" :disabled="!canUndo" @click="undo()">
             <Undo2 />
@@ -287,6 +297,11 @@ function keydown(e: KeyboardEvent) {
 .file-actions .key-hint {
   margin-left: auto;
 }
+.mode-hint {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
 .file-actions .save-as {
   gap: 6px;
 }
@@ -344,7 +359,8 @@ function keydown(e: KeyboardEvent) {
   .file-actions .small-action {
     width: 100%;
   }
-  .file-actions .key-hint {
+  .file-actions .key-hint,
+  .mode-hint {
     display: none;
   }
 }

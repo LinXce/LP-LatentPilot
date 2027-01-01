@@ -42,6 +42,13 @@ export interface GradientReport {
   channels: { projection: string; channel: number; norm: number; ratio: number }[]
 }
 export interface Progress {
+  slider_mode?: 'paired' | 'text'
+  stage_index?: number
+  stage_count?: number
+  stage_step?: number
+  stage_steps?: number
+  stage_inherited?: number
+  stage_trainable?: number
   seq?: number
   gradient_layers?: number
   validation_loss?: number

@@ -25,6 +25,9 @@ class Validation:
                 "validation-v1", run.identity["components"], session.validation_settings(),
                 self.seed, [[samples[i].get(k) for k in ("latents", "text", "mask")] for i in self.indices],
             ])
+            if data.get("slider_mode") == "paired":
+                self.signature = fingerprint(["paired-v1", self.signature, data["slider_strength"],
+                                              [samples[i]["negative"]["latents"] for i in self.indices]])
 
     def due(self, step, target):
         return bool(self.indices) and (step == target or bool(self.every and not step % self.every))

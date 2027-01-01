@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ComparisonStrengths from './ComparisonStrengths.vue'
 import { computed, ref } from 'vue'
 import { FileBox, FolderOpen, Layers, Plus, X } from '@lucide/vue'
 import { resolved } from '../flow/resources'
@@ -84,17 +85,7 @@ function assign(value: unknown) {
       权重强度
       <input type="number" min="-100" max="100" step="0.1" v-model.number="draft.strength" />
     </label>
-    <div v-if="!single" class="compare-row">
-      <label class="strength">
-        权重强度
-        <input type="text" v-model="draft.strengths" aria-label="权重强度" placeholder="0.6, 1" />
-      </label>
-      <label class="baseline">
-        <input v-model="draft.baseline" type="checkbox" />
-        包含底模对照
-      </label>
-    </div>
-    <small v-if="!single">用逗号分隔多档强度，同一提示词使用相同种子。</small>
+    <ComparisonStrengths v-if="!single" :draft="draft" />
     <PathPicker
       v-if="editing != null"
       field="resume.weights"
@@ -112,9 +103,7 @@ function assign(value: unknown) {
 h3,
 .local-file,
 .filename,
-.strength,
-.baseline,
-.compare-row {
+.strength {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -185,8 +174,7 @@ small {
 .picked + .choose-adapter {
   margin-top: 5px;
 }
-.strength,
-.baseline {
+.strength {
   font-size: 13px;
   min-height: 33px;
 }
@@ -199,25 +187,7 @@ small {
   width: 0;
   min-width: 75px;
 }
-.local-weights > .strength,
-.compare-row {
+.local-weights > .strength {
   margin-top: 8px;
-}
-.compare-row {
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin-bottom: 6px;
-}
-.compare-row .strength {
-  flex-basis: 164px;
-}
-.baseline {
-  cursor: pointer;
-}
-.baseline input {
-  accent-color: var(--a);
-  margin: 0;
-  width: 15px;
-  height: 15px;
 }
 </style>

@@ -44,6 +44,22 @@ def _scalar(value):
 
 
 def _value(value, key):
+    if key.endswith(".block_lr"):
+        from lp_trainer.components.rates import ranges
+
+        try:
+            ranges(value)
+            return True
+        except ValueError:
+            return False
+    if key == "data.edits":
+        from lp_trainer.data.adjustments import changes
+
+        try:
+            changes(value)
+            return True
+        except ValueError:
+            return False
     if not isinstance(value, list):
         return _scalar(value)
     return all(_scalar(v) or (

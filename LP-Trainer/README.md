@@ -1,6 +1,6 @@
 # LP-Trainer
 
-**LP-Trainer 0.4.30** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
+**LP-Trainer 0.5.0** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。要用正负权重调节同一属性，参见 [Slider LoRA 训练和使用](docs/20-Slider-LoRA.md)，可选配对图片或纯文本方向。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
 
 MOSS-Image Base 和 SFT 默认使用 Muon，Anima Base 和 Krea 2 默认使用 AdamW。LoRA、LoKr 采用同一规则。手动指定的 `training.optimizer` 优先。旧版 MOSS 配置未写优化器时，新训练采用 Muon。若要沿用旧设置，请指定 `optimizer = "adamw"`。完整续训从检查点读取原优化器，仍需通过一致性校验。
 
@@ -26,7 +26,7 @@ MOSS 的 INT8 加速现在分别记录普通 INT8、ConvRot 和实际旋转次�
 
 在 `[runtime]` 中设置 `auto_offload = true` 和 `vram_budget_gib = 6.0`，可按 6 GiB 预算规划卸载。预算默认 0，跟随可用量。正值只影响显存规划，不能保证实际峰值。CPU 和极低显存模式忽略预算。显存紧张时，在画布的「训练加速」里选择合适的显存档位。
 
-若在图像准备阶段显存不足，可单独设置 `runtime.vae_encode_cpu = true`。图片改用 CPU 和 FP32 编码，训练、文本编码和采样解码设备各自保持原设置。「MOSS · 512 试训」默认启用 CPU 图像编码，使用 512 分辨率、Rank 16 和 Alpha 64。详见[节点手册](../LP-Canvas/docs/用户节点手册.md#low-vram)。
+若在图像准备阶段显存不足，可单独设置 `runtime.vae_encode_cpu = true`。图片改用 CPU 和 FP32 编码，训练、文本编码和采样解码设备各自保持原设置。「MOSS · 512 试训」默认启用 CPU 图像编码，使用 512 分辨率、Rank 16 和 Alpha 64。详见[节点手册](../LP-Canvas/docs/用户节点手册.md#显存不够时怎么开始)。
 
 ## 用 Agent 修改工作流与资源
 
@@ -38,7 +38,7 @@ MOSS 的 INT8 加速现在分别记录普通 INT8、ConvRot 和实际旋转次�
 
 命名工作流默认保存在套件根目录的 `workflows` 下，可在「设置 → 存储空间」迁移。独立引擎或自定义服务数据目录默认使用 `<home>/workflows`，每个文件的后缀为 `.lpflow.json`。升级时自动备份并迁移旧库，SQLite 保留搜索索引、修订号和访问记录。可直接在工作流目录中调整分组，详见[工作流文件和恢复](docs/12-本地服务与任务协议.md#workflow-files)。
 
-配套 LP-Canvas 0.2.28 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和工作流索引保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。[数据集图库](docs/12-本地服务与任务协议.md#dataset-gallery)可按需读取本机图片和文本标签。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
+配套 LP-Canvas 0.3.0 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和工作流索引保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。[数据集图库](docs/12-本地服务与任务协议.md#dataset-gallery)可按需读取本机图片和文本标签。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
 
 Windows 总项目安装环境、构建画布后可双击 `LP-LatentPilot.exe`，在独立窗口打开桌面画布。套件在项目根目录使用 `user/` 存放服务配置和任务库，`output/` 存放默认输出，`cache/` 存放共享缓存。旧版用户可先[复制原工作区](docs/14-独立安装与验收.md#portable-home)。`--monitor` 直接打开原生轻量监视，`--no-open` 仅启动服务。`--gpu-ui` 允许编辑器使用硬件加速，与引擎训练设备和显存策略无关。下面的独立 CLI 示例通过 `--open` 明确要求打开浏览器，且指定了不同的服务目录。如需用 EXE 连接该实例，请传入同一目录的绝对路径和相同端口。
 
@@ -50,7 +50,7 @@ uv pip check --python .venv/Scripts/python.exe
 
 「数据集处理」可选分辨率或 MP。原生 TOML 在 `[data]` 中填写 `resolution = 1024` 或 `megapixels = 1.0`，二选一。后者直接使用 100 万像素上限，见[尺寸与分桶](docs/05-MOSS训练指南.md#size-mode)。
 
-只监听本机 `127.0.0.1:7357`。点击「引擎已连接」登记本机目录，再在「底模组件」「数据集」和「权重输出」节点选择相应资源。模板和配置文件不会自行授予目录访问权限。检查不会下载文件，缺件时仅在确认计划后补齐。桌面版最小化到任务栏后可继续训练。关闭桌面窗口会请求退出本机服务，有任务时先确认，详见[桌面退出说明](../LP-Canvas/docs/用户节点手册.md#desktop-exit)。只停止一项可用队列的「正常停止」。浏览器版关闭标签页会保留服务，可在连接设置中选择「退出服务」。
+只监听本机 `127.0.0.1:7357`。点击「引擎已连接」登记本机目录，再在「底模组件」「数据集」和「权重输出」节点选择相应资源。模板和配置文件不会自行授予目录访问权限。检查不会下载文件，缺件时仅在确认计划后补齐。桌面版最小化到任务栏后可继续训练。关闭桌面窗口会请求退出本机服务，有任务时先确认，详见[桌面退出说明](../LP-Canvas/docs/用户节点手册.md#最小化和关闭桌面窗口)。只停止一项可用队列的「正常停止」。浏览器版关闭标签页会保留服务，可在连接设置中选择「退出服务」。
 
 [独立安装、目录和升级](docs/14-独立安装与验收.md) · [架构](docs/10-双项目架构.md) · [画布节点](docs/11-训练画布与节点.md) · [服务协议](docs/12-本地服务与任务协议.md) · [版本验收与复查](docs/13-双项目开发与验收.md)
 
@@ -132,7 +132,7 @@ $trainer = ".\.venv\Scripts\lp-trainer.exe"
 
 `training.save_every` 和 `training.save_every_epochs` 控制模型导出。`training.checkpoint_every` 和 `training.checkpoint_every_epochs` 单独控制完整状态，默认 `-1` 跟随对应的导出间隔，`0` 关闭该周期。正常完成会导出最终权重，`training.checkpoint_at_end` 控制是否同时保留最终状态。见[保存与逐图采样示例](docs/05-MOSS训练指南.md#sampling-outputs)。
 
-可按需设置 `training.checkpoint_minutes`、`training.checkpoint_keep` 和 `training.checkpoint_reserve_gib`。三项默认关闭。定时保存只写状态。保留数只限制本次训练的自动检查点，新状态核验成功后才清理。请为新状态留出额外空间。接近输出盘预留空间时，服务先暂停后续任务出队，当前任务尝试保存后停止。见[续训检查点](../LP-Canvas/docs/用户节点手册.md#node-checkpoint)。
+可按需设置 `training.checkpoint_minutes`、`training.checkpoint_keep` 和 `training.checkpoint_reserve_gib`。三项默认关闭。定时保存只写状态。保留数只限制本次训练的自动检查点，新状态核验成功后才清理。请为新状态留出额外空间。接近输出盘预留空间时，服务先暂停后续任务出队，当前任务尝试保存后停止。见[续训检查点](../LP-Canvas/docs/用户节点手册.md#续训检查点)。
 
 ## 停止和恢复
 

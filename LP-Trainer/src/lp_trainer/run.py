@@ -211,8 +211,9 @@ def prepare(cfg, *, run_id=None, managed=False, control=None, stage_request=None
             "resume_source": run.resume_source, "adapter_sources": run.adapter_sources,
             "identity": identity, "contract": identity["contract"], "control": str(ctrl),
         }, manifest)
+    mode = cfg["data"].get("slider_mode", "off")
     run.emit("prepared", **selection.ids, directory=str(directory), items=len(manifest["samples"]),
-             estimates=checked.estimates)
+             estimates=checked.estimates, **({"slider_mode": mode} if mode != "off" else {}))
     return run
 
 

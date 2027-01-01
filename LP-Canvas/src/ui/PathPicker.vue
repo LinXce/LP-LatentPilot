@@ -6,6 +6,7 @@ import Modal from './Modal.vue'
 import AuthorizedRoots from './AuthorizedRoots.vue'
 import { roots, api, online, snapshot, updateRoots } from '../client'
 import { roleFor, roles, resolved, suffix, acceptsDirectory } from '../flow/resources'
+import { pairedFields } from '../flow/slider'
 import type { Value } from '../flow/types'
 
 import { usePathListing, pageSize } from './pathListing'
@@ -41,6 +42,8 @@ const canPaste = computed(
     (snapshot.value.capabilities.features.includes('library') &&
       [
         'data.directory',
+        'data.mask_directory',
+        ...pairedFields,
         'model.root',
         'model.transformer',
         'model.text_encoder',
@@ -130,7 +133,8 @@ async function bindPath() {
   err.value = ''
   try {
     const path = absolute.value.trim().replace(/^"(.+)"$/, '$1')
-    const result = await api<{ ref: string }>('/library/reference', { field: props.field, path })
+    const field = pairedFields.includes(props.field) ? 'data.directory' : props.field
+    const result = await api<{ ref: string }>('/library/reference', { field, path })
     if (request === revision) use(result.ref)
   } catch (error) {
     if (request === revision) err.value = errorMessage(error)

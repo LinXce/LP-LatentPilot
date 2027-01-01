@@ -42,6 +42,7 @@ export function layerPlan(
   const [input, output] = layout.modulation ?? [0, 0]
   const plan: Plan = { count: mod ? 1 : 0, parameters: Number(mod) * (input + output) }
   if (mod) visit?.(1, Number(mod), [input, output])
+  if (mod && p['lora.dora']) plan.parameters += output
   const layerIds = Array.from({ length: layout.depth }, (_, i) => i)
   const owner = new Map<string, number>()
   for (let i = 0; i < Math.max(1, groups.length); i++) {
@@ -75,6 +76,8 @@ export function layerPlan(
     }
     plan.count += names.length * ids.length
     plan.parameters += estimateLoRA(ids.length, names, Number(rank), layout)
+    if (p['lora.dora'])
+      plan.parameters += ids.length * names.reduce((n, name) => n + layout.sizes[name][1], 0)
     if (visit) for (const name of names) visit(ids.length, Number(rank), layout.sizes[name])
   }
   return plan
@@ -83,15 +86,19 @@ export function layerPlan(
 // Component profiles provide projection dimensions for the offline estimate.
 // Both halves of a LoRA can have a different quantization threshold outcome.
 function compressedBuffers(w: Workflow, host: Block, snapshot: Snapshot) {
+  const dora = effective(w, host)['lora.dora']
   let quantized = 0,
     muon = 0,
     factored = 0
   const plan = layerPlan(w, host, snapshot, (count, rank, dimensions) => {
-    for (const width of dimensions) {
-      const n = rank * width
+    for (const [height, width] of [
+      ...dimensions.map((width) => [rank, width]),
+      ...(dora ? [[1, dimensions[1]]] : []),
+    ]) {
+      const n = height * width
       quantized += count * (n < 4096 ? n * 4 : n + 4 * Math.ceil(n / 256))
       muon += count * (n + 4 * Math.ceil(n / 32))
-      factored += count * (width + rank + 1) * 4
+      factored += count * (width + height + 1) * 4
     }
   })
   if (!plan || plan.conflict) return

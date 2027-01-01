@@ -3,8 +3,19 @@ import { sizeKey, sizeKeys } from './size.ts'
 import { warmupKey, warmupKeys } from './warmup.ts'
 import type { Params } from './types.ts'
 import { startField } from './startMode.ts'
+import { mixtureKey, mixtureKeys } from './mixture.ts'
 
 export const units = [
+  {
+    id: 'mixture',
+    key: 'data.mixture',
+    keys: mixtureKeys,
+    label: '每轮采样',
+    title: '数据集采样方式',
+    names: ['重复', '配比'],
+    search: '重复次数 采样份数 采样比例 数据集配比',
+    current: mixtureKey,
+  },
   {
     id: 'duration',
     key: 'training.duration',

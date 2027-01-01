@@ -36,6 +36,7 @@ function moveChoice(e: KeyboardEvent) {
     <button
       v-for="choice in choices"
       :key="choice.key"
+      :value="choice.key"
       type="button"
       :disabled="disabled || choice.disabled"
       :aria-label="choice.name ?? choice.label"

@@ -54,9 +54,24 @@ def numerical(torch, patch, key, state, layer):
         right = data("lokr_w2_a") @ data("lokr_w2_b") if layer.rank else data("lokr_w2")
         delta = torch.kron(data("lokr_w1"), right)
     scale = layer.alpha / layer.rank if layer.rank and layer.alpha is not None else 1.
-    strength = 0.75
-    actual = patch.calculate_weight(torch.zeros_like(delta), key, strength, 1., None, lambda x: x)
-    torch.testing.assert_close(actual, delta * (strength * scale), rtol=1e-5, atol=1e-6)
+    # Check both Slider endpoints and the zero setting with the consumer's own
+    # patch math. Never patch any real base weights.
+    origin = torch.zeros_like(delta)
+    expected = delta * scale
+    if "dora_scale" in layer.keys:
+        # A zero reference would turn the local output-axis denominator into
+        # epsilon. Use a finite, nonuniform reproducible matrix for this probe.
+        origin.normal_(generator=torch.Generator().manual_seed(38), std=delta.shape[1] ** -.5)
+        combined = origin + expected
+        if layer.dora == "comfy_base":
+            denom = origin.norm(dim=1, keepdim=True) + torch.finfo(origin.dtype).eps
+        else:
+            denom = combined.norm(dim=1, keepdim=True).clamp_min(1e-12)
+        expected = combined * (data("dora_scale") / denom) - origin
+    for strength in (-1., 0., .75, 1.):
+        actual = patch.calculate_weight(origin.clone(), key, strength, 1., None, lambda x: x)
+        torch.testing.assert_close(actual, origin + expected * strength, rtol=1e-5, atol=1e-6)
+        del actual
     return bool(torch.count_nonzero(delta))
 
 

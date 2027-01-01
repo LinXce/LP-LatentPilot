@@ -6,9 +6,11 @@ import socket
 from lp_trainer.files import UserError, exclusive_lock, plain_path
 
 from .instance import advertise
+from .paths import check_ready
 
 
 def serve(args):
+    check_ready()
     try:
         import uvicorn
 

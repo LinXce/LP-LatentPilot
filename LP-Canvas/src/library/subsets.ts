@@ -12,12 +12,14 @@ export const subsetKeys = Object.keys(defaults).filter((k) => defaults[k].owner 
 // initializing nodes, never when replacing a resource in a configured node.
 export const datasetResourceKeys = [
   'data.directory',
+  'data.mask_directory',
   'data.recursive',
   'data.caption_format',
   'data.caption_extension',
   'data.fixed_caption',
   'data.prefix',
   'data.suffix',
+  'data.edits',
 ]
 // Gallery indexing needs pairing rules only. Keep training settings, the
 // fixed prompt and any other values on the canvas.

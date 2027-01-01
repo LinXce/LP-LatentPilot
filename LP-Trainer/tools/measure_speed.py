@@ -79,6 +79,8 @@ def summarize(folder: Path, warmup=1):
         return round(n / seconds, 5) if seconds > 0 else None
 
     steady = times[warmup:]
+    mode = training.get("slider_mode", "off")
+    unit = {"text": "noise", "paired": "pair", "off": "image"}[mode]
     return {
         "run": folder.name, "status": result["status"],
         "mode": training.get("compute_mode", "deterministic"),
@@ -87,7 +89,8 @@ def summarize(folder: Path, warmup=1):
         "offloaded": training.get("offloaded"), "trainable": training.get("trainable"),
         "start_step": start, "updates": count, "examples": examples,
         "update_seconds": elapsed, "update_it_s": rate(count, elapsed),
-        "images_s": rate(examples, elapsed),
+        "example_unit": unit, "examples_s": rate(examples, elapsed),
+        "images_s": None if mode == "text" else rate((2 if mode == "paired" else 1) * examples, elapsed),
         "first_seconds": times[0], "warmup_excluded": min(count, warmup),
         "steady_it_s": rate(len(steady), sum(steady)),
         "steady_median_seconds": statistics.median(steady) if steady else None,

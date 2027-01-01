@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { metrics, type Metric } from './curves'
+import { metricLabels, type Metric } from './curves'
 import GradientDetails from './GradientDetails.vue'
 import { points, traces } from './state'
 import RunAdvice from './RunAdvice.vue'
@@ -8,6 +8,7 @@ import { currentStep, speed, duration, updateRate, finished, type Run } from './
 import Performance from './Performance.vue'
 import SparkChart from './SparkChart.vue'
 const props = defineProps<{ run: Run }>()
+const metrics = computed(() => metricLabels(props.run.progress?.slider_mode))
 const ended = computed(() => finished(props.run.status))
 const paused = computed(() => props.run.status === 'running' && props.run.live?.paused)
 const measured = computed(() =>
@@ -22,6 +23,14 @@ const validation = computed(() => traces.value.validation.at(-1))
 <template>
   <div class="progress-metrics scroll">
     <RunAdvice :run="run" />
+    <div v-if="measured?.stage_index" class="flex-row stage-progress">
+      <strong>第 {{ measured.stage_index }} / {{ measured.stage_count }} 段</strong>
+      <span>{{ measured.stage_step }} / {{ measured.stage_steps }} 步</span>
+      <small>
+        {{ measured.stage_trainable?.toLocaleString() }} 个可训练参数 · 继承
+        {{ measured.stage_inherited }} 份状态
+      </small>
+    </div>
     <template v-if="run.status !== 'canceled' && (!ended || run.progress || run.result?.metrics?.updated)">
       <div class="facts">
         <span>
@@ -65,7 +74,8 @@ const validation = computed(() => traces.value.validation.at(-1))
           <b>{{ validation.validation_loss?.toPrecision(6) }}</b>
           · 第 {{ validation.step }} 步
           <template v-if="validation.validation_examples != null">
-            · {{ validation.validation_examples }} 张
+            · {{ validation.validation_examples }}
+            {{ run.progress?.slider_mode === 'paired' ? '对' : '张' }}
           </template>
         </span>
         <span v-if="validation.best_validation_loss != null">
@@ -89,7 +99,13 @@ const validation = computed(() => traces.value.validation.at(-1))
           峰值显存 {{ (run.result.metrics.peak_allocated_mib / 1024).toFixed(2) }} GiB
         </small>
       </div>
-      <SparkChart :key="run.id" :run="run.id" :points="points" :metric="metric" />
+      <SparkChart
+        :key="run.id"
+        :run="run.id"
+        :points="points"
+        :metric="metric"
+        :metric-label="metrics[metric]"
+      />
       <Performance v-if="run.result?.metrics" :stats="run.result.metrics" :key="run.id" />
       <GradientDetails :traces="traces" :run="run.id" :key="'grad-' + run.id" />
     </template>

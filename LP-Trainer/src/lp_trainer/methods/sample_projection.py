@@ -9,7 +9,7 @@ from torch.nn import functional as F
 
 from ..files import UserError, file_stamp, plain_path
 from ..sample_weights import scale
-from ..weight_tools.layers import DOWN, UP, W1, W2, W2A, W2B
+from ..weight_tools.layers import DOWN, MAGNITUDE, UP, W1, W2, W2A, W2B
 
 
 class SampleProjection(nn.Module):
@@ -21,19 +21,32 @@ class SampleProjection(nn.Module):
         self.multiplier = scale(layer, metadata)
         self.strength = 1.
         self.matrices = {}
+        self.gain = None
+        self.comfy = metadata.get("lp_dora") == "comfy_base"
         for role, name in layer.keys.items():
             if role == "alpha":
                 continue
-            value = reader.get_tensor(name).to(dtype=dtype)
+            value = reader.get_tensor(name).to(dtype=torch.float32 if role == MAGNITUDE else dtype)
             if not torch.isfinite(value).all():
                 raise UserError(f"权重包含非法数值或精度溢出 {name}")
             self.matrices[role] = value.to(device=device, copy=True)
 
     def forward(self, x):
         frozen = self.base(x)
+        if not self.strength:
+            return frozen
         w = self.matrices
         if DOWN in w:
             delta = F.linear(F.linear(x, w[DOWN].to(x.dtype)), w[UP].to(x.dtype))
+            if MAGNITUDE in w:
+                from .dora import apply_direction, comfy_norm, direction_norm, squared_rows
+
+                if self.gain is None:
+                    squared = squared_rows(self.base, x.device)
+                    norm = (comfy_norm(squared) if self.comfy else
+                            direction_norm(self.base, squared, w[DOWN], w[UP], self.multiplier))
+                    self.gain = w[MAGNITUDE] / norm
+                return apply_direction(self.base, frozen, delta, self.gain, self.multiplier, self.strength)
         else:
             # W1 @ X @ W2.T also covers rectangular first factors and a decomposed W2.
             left = w[W1].to(x.dtype)

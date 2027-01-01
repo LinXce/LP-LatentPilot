@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { ChevronDown, Clock3, HardDrive } from '@lucide/vue'
 import { predict, type Forecast } from '../flow/forecast'
+import PhaseMemory from './PhaseMemory.vue'
 import { bytes } from '../format'
 import { duration } from '../run/protocol'
 import { deviceSnapshot } from './deviceSnapshot'
@@ -129,12 +130,12 @@ const hz = (v: number) => Number(v.toPrecision(4)).toString()
         </small>
       </div>
       <div class="row line" v-if="timing.ram_mib || timing.reserved_mib || (cuda && deviceBytes)">
-        <span v-if="cuda && deviceBytes">计划显存 {{ bytes(deviceBytes) }}</span>
+        <span v-if="cuda && deviceBytes">训练计划显存 {{ bytes(deviceBytes) }}</span>
         <span v-if="cuda && hardware?.gpus.length === 1 && hardware.gpus[0]?.memory">
           显卡容量 {{ bytes(hardware.gpus[0].memory.total) }}
         </span>
         <span v-if="cuda && timing.reserved_mib">
-          参考显存预留峰值 {{ bytes(timing.reserved_mib * 1048576) }}
+          训练进程参考保留峰值 {{ bytes(timing.reserved_mib * 1048576) }}
         </span>
         <span v-if="timing.ram_mib">历史进程内存峰值 {{ bytes(timing.ram_mib * 1048576) }}</span>
         <span v-if="hardware?.memory">
@@ -142,6 +143,11 @@ const hz = (v: number) => Number(v.toPrecision(4)).toString()
           {{ bytes(hardware.memory.total - hardware.memory.used) }}
         </span>
       </div>
+      <PhaseMemory
+        v-if="cuda && timing.phase_reserved_mib"
+        :expected="timing.phase_reserved_mib"
+        :source="timing.phase_source"
+      />
     </div>
   </details>
   <p v-if="low" class="warning" role="alert">

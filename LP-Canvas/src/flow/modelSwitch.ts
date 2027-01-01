@@ -3,7 +3,7 @@ import { mayPlanBF16 } from './acceleration.ts'
 import { operatorAdapter } from './operatorContext.ts'
 import { providers } from './valueLinks.ts'
 import { branchIndex, users } from './branches.ts'
-import { adapterKey, before, modelKey, offline, selection } from './graph.ts'
+import { adapterKey, before, modelChain, modelKey, offline, selection } from './graph.ts'
 import type { Block, Catalog, Params, Workflow } from './types.ts'
 
 // Resolve ownership only on a model change. Shared components must stay intact,
@@ -12,8 +12,8 @@ function owners(w: Workflow) {
   const { incoming } = branchIndex(w)
   const result = new Map<string, Set<string>>()
   for (const n of w.nodes) {
-    if (!['model', 'new_lora', 'adapter', 'train', 'statistics'].includes(n.kind)) continue
-    const parent = n.kind === 'train' ? before(w, n.id, 'adapted') : n
+    if (!['model', 'new_lora', 'adapter', 'train', 'train_stage', 'statistics'].includes(n.kind)) continue
+    const parent = ['train', 'train_stage'].includes(n.kind) ? modelChain(w, n.id).adapter : n
     const model = n.kind === 'model' ? n : before(w, parent?.id ?? '', 'base')
     if (!model) continue
     const todo = [n.id]
@@ -64,6 +64,8 @@ const specific = new Set([
   'lora.mod_rank',
   'lora.mod_alpha',
   'lora.blocks',
+  'lora.block_lr',
+  'lokr.block_lr',
   'lora.targets',
   'lora.projections',
   'lokr.blocks',
@@ -206,6 +208,19 @@ export function changeAdapter(w: Workflow, adapter: Block, next: string) {
   if (from === next) return w.nodes
   return w.nodes.map((n) => {
     if (n === adapter || n.id === adapter.id) return { ...n, ...changeMethod(n, next) }
+    if (n.kind === 'train_stage' && modelChain(w, n.id).adapter?.id === adapter.id) {
+      const remap = (params: Params) =>
+        Object.fromEntries(
+          Object.entries(params).map(([k, v]) => [
+            k.startsWith(from + '.') ? next + k.slice(from.length) : k,
+            v,
+          ]),
+        )
+      const drafts =
+        n.drafts &&
+        Object.fromEntries(Object.entries(n.drafts).map(([key, params]) => [key, remap(params)]))
+      return { ...n, params: remap(n.params), inactive: n.inactive && remap(n.inactive), drafts }
+    }
     if (!['runtime', 'precision', 'kernels', 'lora_kernel', 'ffn_kernel'].includes(n.kind)) return n
     const receivers = users(w, n.id)
     if (!receivers.length || !receivers.every((t) => tasks.has(t))) return n

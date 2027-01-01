@@ -15,10 +15,12 @@ import {
 } from '../flow/parameterRows'
 import LayerSummary from './LayerSummary.vue'
 import SharedInputs from './SharedInputs.vue'
+import TrainingStages from './TrainingStages.vue'
 import { grouped } from '../flow/valueLinks'
 import { roleKey } from '../flow/validationMode'
 import { hasInterval } from '../flow/intervals'
-import { showLibrary } from '../library/state'
+import { showLibrary, supportsPairs } from '../library/state'
+import { isTextSlider } from '../flow/slider'
 import DatasetPreviewButton from '../library/DatasetPreviewButton.vue'
 import AccelerationPanel from './AccelerationPanel.vue'
 import { resolved } from '../flow/resources'
@@ -118,7 +120,7 @@ const incoming = computed(() => {
   if (host?.kind !== 'dataset') return []
   const { byId, incoming } = branchIndex(doc.value)
   return (incoming.get(host.id) ?? [])
-    .filter((e) => e.port === 'subset')
+    .filter((e) => e.port === 'subset' && byId.get(e.source)?.kind === 'subset')
     .map((edge) => {
       const source = byId.get(edge.source)
       const ref = source?.params['data.directory']
@@ -272,7 +274,8 @@ function duplicateSelection() {
           v-if="
             !readonly &&
             current.version === specs[current.kind]?.version &&
-            ['model', 'subset', 'dataset'].includes(current.kind)
+            (['model', 'subset', 'dataset'].includes(current.kind) ||
+              (supportsPairs && current.kind === 'slider' && !isTextSlider(current.params)))
           "
           class="outline shelf-action"
           aria-haspopup="dialog"
@@ -282,9 +285,11 @@ function duplicateSelection() {
           {{
             current.kind === 'model'
               ? '从模型库选用'
-              : current.kind === 'dataset'
-                ? '从数据集库添加'
-                : '从数据集库选用'
+              : current.kind === 'slider'
+                ? '从数据集库选择配对图片'
+                : current.kind === 'dataset'
+                  ? '从数据集库添加'
+                  : '从数据集库选用'
           }}
         </button>
         <DatasetPreviewButton
@@ -300,6 +305,11 @@ function duplicateSelection() {
           <FileSearch :size="15" />
           检查权重
         </button>
+        <TrainingStages v-if="current.kind === 'train'" :task="current" />
+        <p v-if="current.kind === 'train_stage'" class="tip">
+          串联在微调算法与训练任务之间。仅更新所选范围内的权重，学习率、曲线、预热留空时随优化器，填 0
+          步停用本段预热。首段初始化优化器，后续段可继承上一段仍在训练的参数状态。
+        </p>
         <SharedInputs :host="current" />
         <LayerSummary
           v-if="['adapter', 'new_lora', 'layers', 'layer_group'].includes(current.kind)"

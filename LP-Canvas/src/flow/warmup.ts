@@ -40,7 +40,8 @@ export function warmupChange(n: Block, key: WarmupKey, fields: Record<string, Fi
   if (other in params) inactive[other] = params[other]
   delete params[other]
   delete inactive[key]
-  if (value === undefined && key === warmupSteps && n.kind !== 'value') delete params[key]
+  if (value === undefined && (n.kind === 'train_stage' || (key === warmupSteps && n.kind !== 'value')))
+    delete params[key]
   else params[key] = value ?? fields[key].default
   if (n.kind !== 'value') {
     if (!Number(params[key]) && warmupStart in params) {

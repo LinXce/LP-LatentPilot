@@ -1,5 +1,6 @@
 """Bounded asynchronous checks. Only a checked train branch can become a job."""
 
+import json
 import logging
 import threading
 import time
@@ -32,6 +33,8 @@ class Checks:
         target = body.get("target")
         scope = body.get("scope", "train")
         flow = body.get("flow")
+        batch = body.get("batch", False)
+        require(type(batch) is bool and (not batch or scope == "train"), "批量预检仅支持训练任务")
         require(scope in ("train", "dataset", "model", "preview", "statistics", "plan_preview"), "预检目标类型无效")
         try:
             fingerprint(flow)
@@ -47,10 +50,10 @@ class Checks:
                 del self.records[next(k for k, r in self.records.items() if r.get("expires"))]
             key = uuid.uuid4().hex
             self.records[key] = {"view": {"id": key, "state": "checking", "scope": scope}}
-            self.pool.submit(self._run, key, flow, target, scope)
+            self.pool.submit(self._run, key, flow, target, scope, batch)
         return {"id": key}
 
-    def _run(self, key, flow, target, scope):
+    def _run(self, key, flow, target, scope, batch=False):
         def emit(kind, **kw):
             with self.lock:
                 self.records[key]["view"]["progress"] = {"type": kind, **kw}
@@ -62,6 +65,10 @@ class Checks:
             result, identity = inspect_branch(self.roots, comp, scope, LiveVerification(emit))
             if scope == "train" and result["state"] in {"ready", "download"}:
                 extra.update(identity=identity)
+                if batch and result["state"] == "ready":
+                    # Keep the exact private input of a successful local preflight.
+                    # A single batch POST then needs only the list of check IDs.
+                    extra["batch_flow"] = json.dumps(flow, ensure_ascii=False, separators=(",", ":")).encode()
         except Problem as exc:
             result = {"state": "failed", "error": exc.info}
         except (KeyError, OSError, TypeError, ValueError, IndexError, OverflowError, RecursionError) as exc:

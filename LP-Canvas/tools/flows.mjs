@@ -12,17 +12,21 @@ export async function waitUntil(fn, timeout = 120000) {
   }
   throw Error('Timed out waiting for run')
 }
+export async function tinyConfig(dir = process.env.LP_FIXTURE) {
+  if (!dir) throw Error('Set LP_FIXTURE to a generated tiny_pipeline test directory')
+  const cfg = await readFile(resolve(dir, 'run.toml'), 'utf8')
+  if (!cfg.includes('device = "cpu"') || !cfg.includes('parent = "runs"'))
+    throw Error('Expected an isolated tiny CPU fixture')
+  return cfg
+}
 export async function fixture() {
   const dir = process.env.LP_FIXTURE
-  if (!dir) throw Error('Set LP_FIXTURE to a generated tiny_pipeline test directory')
+  const cfg = await tinyConfig(dir)
   const home = await mkdtemp(resolve('local', 'qa-run-'))
   const output = resolve(home, 'output')
   await mkdir(output)
   const args = ['--imports', dir, '--models', resolve(dir, 'model'), '--data', resolve(dir, 'data')]
-  const native = (await readFile(resolve(dir, 'run.toml'), 'utf8')).replace(
-    'parent = "runs"',
-    'parent = "' + output.replaceAll('\\', '/') + '"',
-  )
+  const native = cfg.replace('parent = "runs"', 'parent = "' + output.replaceAll('\\', '/') + '"')
   return { native, home, args }
 }
 export async function http(server) {

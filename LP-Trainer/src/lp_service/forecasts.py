@@ -10,7 +10,8 @@ from pathlib import Path
 from statistics import median
 
 from lp_trainer.files import fingerprint
-from lp_trainer.plan import exports_ema, preview_due
+from lp_trainer.phase_memory import KINDS
+from lp_trainer.plan import exports_comfy, exports_ema, preview_due
 
 
 def _ticks(start, end, steps, period):
@@ -58,7 +59,9 @@ def cache_space(model, checked):
     shapes, text, alpha = set(), set(), set()
     average = (checked.token_stats or {}).get("average")
     approximate = False
-    for row in items["samples"]:
+    from lp_trainer.data.sliders import images
+
+    for row in images(items["samples"]):
         w, h = row["bucket"]
         area = (w // model.stride) * (h // model.stride)
         if row["latents"] not in shapes:
@@ -88,6 +91,8 @@ def output_space(cfg, estimate, counts):
     weights = trainable * width * counts["weights"]
     # Full optimizer slots, the FP32 trainable tensors and optional EMA are separate.
     each = 4 * trainable + estimate["optimizer_bytes"] + estimate["ema_bytes"]
+    if exports_comfy(cfg):
+        each += 4 * estimate.get("dora_channels", 0) * (1 + bool(estimate["ema_bytes"]))
     args = cfg.get("training", {})
     keep = args.get("checkpoint_keep", 0)
     timed = bool(args.get("checkpoint_minutes"))
@@ -114,7 +119,7 @@ def output_space(cfg, estimate, counts):
 
 def profile(cfg):
     """Ignore output names, target length, sampling and optimizer scalar hyperparameters."""
-    runtime = {k: v for k, v in cfg["runtime"].items() if k not in ("cache_dir", "kernel_profile")}
+    runtime = {k: v for k, v in cfg["runtime"].items() if k not in ("cache_dir", "kernel_profile", "reuse_base")}
     for key in ("lokr_mix", "lokr_projection", "norm_rope", "int8_decode", "fp8_decode", "convrot"):
         if runtime.get(key) == "auto":
             del runtime[key]
@@ -131,9 +136,23 @@ def profile(cfg):
     elif args.get("optimizer") == "adamw" and args.get("adamw_update", "auto") != "auto":
         batch["adamw_update"] = args["adamw_update"]
     batch["ema"] = bool(args.get("ema_window"))
+    if args.get("stages"):
+        batch["stages"] = [{k: v for k, v in stage.items()
+                            if k in ("targets", "blocks", "projections", "max_steps", "max_epochs", "stage_optimizer")}
+                           for stage in args["stages"]]
     method = cfg["components"]["adapter"]
     sizes = {k: data.get(k) for k in ("resolution", "megapixels", "buckets", "max_tokens")}
-    return fingerprint([cfg["components"], cfg[method], runtime, batch, sizes])
+    if data.get("slider_mode", "off") != "off":
+        sizes["slider_mode"] = data["slider_mode"]
+        if data.get("slider_protect"):
+            sizes["slider_protect"] = True
+        if data["slider_mode"] == "text":
+            sizes["slider_steps"] = data["slider_steps"]
+    adapter = dict(cfg[method])
+    for key, default in (("block_lr", []), ("dora", False), ("dora_lr_ratio", 1.)):
+        if adapter.get(key) == default:
+            adapter.pop(key)
+    return fingerprint([cfg["components"], adapter, runtime, batch, sizes])
 
 
 def measured_key(cfg):
@@ -145,11 +164,36 @@ def measured_key(cfg):
     )}
     if args.get("optimizer") == "muon":
         work.update(ns_steps=args.get("ns_steps"), nesterov=args.get("nesterov"))
-    return fingerprint([profile(cfg), cfg["data"], cfg["model"], work])
+    data = cfg["data"]
+    if data.get("slider_mode") == "off":
+        data = {k: v for k, v in data.items() if not k.startswith("slider_")}
+    elif not data.get("slider_protect"):
+        data = {k: v for k, v in data.items() if not k.startswith("slider_protect")}
+    return fingerprint([profile(cfg), data, cfg["model"], work])
 
 
 def _positive(x):
     return type(x) in (float, int) and 0 < x < 1e12 and math.isfinite(x)
+
+
+def bucket_signature(rows):
+    """Match actual training shapes and relative batch cost, independent of dataset size."""
+    used = [r for r in rows if r["kept"] > 0]
+    if not used:
+        return None
+    divisor = 0
+    for row in used:
+        divisor = math.gcd(divisor, row["kept"], row["batches"])
+    shapes = []
+    for row in used:
+        shape = (row["width"], row["height"], row["kept"] // divisor, row["batches"] // divisor)
+        if preserve := row.get("preserve_raw"):
+            # The extra frozen pass depends on which shapes contain preservation
+            # examples. Keep the original key for regular training and class images.
+            unit = math.gcd(preserve, row["raw"])
+            shape += (preserve // unit, row["raw"] // unit)
+        shapes.append(shape)
+    return fingerprint(sorted(shapes))
 
 
 def history(store, cfg, identity, *, previous=None):
@@ -159,6 +203,7 @@ def history(store, cfg, identity, *, previous=None):
         SELECT r.id,r.name,r.status,r.updated,
          json_extract(s.data,'$.config') AS config,
          json_extract(s.data,'$.identity.data') AS dataset,
+         json_extract(s.data,'$.identity.buckets') AS buckets,
          json_extract(s.data,'$.identity.hashes') AS hashes,
          r.start_step AS start_step, json_extract(r.plan,'$.total_steps') AS total_steps,
          json_extract(r.result,'$.metrics') AS metrics,
@@ -192,12 +237,51 @@ def history(store, cfg, identity, *, previous=None):
                 previous.update(compare(row, args, cfg, identity, hashes))
             if profile(args) != signature or hashes != identity.get("hashes"):
                 continue
+            same_data = row["dataset"] and row["dataset"] == identity.get("data")
+            # A 512 px ceiling can yield a 256 px bucket. Old submissions with
+            # no size summary remain eligible when the data digest matches.
+            if not same_data and (not row["buckets"] or row["buckets"] != identity.get("buckets")):
+                continue
             item = {**dict(row), "config": args, "metrics": metrics,
                     "rate": metrics["updated"] / metrics["update_seconds"]}
-            (exact if row["dataset"] and row["dataset"] == identity.get("data") else similar).append(item)
+            (exact if same_data else similar).append(item)
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             continue
     return (exact or similar), bool(exact)
+
+
+def _preview_shape(sample):
+    resolutions = {(p["width"], p["height"]) if isinstance(p, dict)
+                   else (sample["width"], sample["height"]) for p in sample["prompts"]}
+    return resolutions, sample.get("guidance", 1) > 1, sample.get("use_ema", False)
+
+
+def phase_peaks(cfg, rows, counts):
+    """Only use observed reservations from compatible work. No added model or log access."""
+    if cfg.get("runtime", {}).get("device") != "cuda":
+        return {}
+    peaks = {}
+    for row in rows:
+        for kind in KINDS:
+            value = row["metrics"].get(f"phase_{kind}_reserved_mib")
+            if not _positive(value):
+                continue
+            try:
+                other = row["config"]
+                if kind == "sample" and (
+                        not counts["images"] or not row["images"] or row["interactive"]
+                        or row["metrics"].get("sample_errors")
+                        or _preview_shape(cfg["sample"]) != _preview_shape(other["sample"])):
+                    continue
+                if kind == "save" and (bool(counts["states"]) != bool(row["states"])
+                        or exports_comfy(cfg) != exports_comfy(other) or exports_ema(cfg) != exports_ema(other)):
+                    continue
+                if kind == "validation" and not counts["validation"]:
+                    continue
+            except (KeyError, ValueError, TypeError, AttributeError):
+                continue
+            peaks[kind] = max(peaks.get(kind, 0), value)
+    return peaks
 
 
 def _timings(cfg, rows, counts, estimate):
@@ -263,6 +347,9 @@ def forecast(store, tuner, cfg, view, identity):
         logging.warning("无法读取历史耗时，保留本次预检的工作量和空间估计", exc_info=True)
         rows, exact = [], False
         timing = _timings(cfg, [], counts, 0)
+    if phases := phase_peaks(cfg, rows, counts):
+        timing["phase_reserved_mib"] = phases
+        timing["phase_source"] = "history" if exact else "similar"
     rates = [r["rate"] for r in rows if _positive(r["rate"])]
     probe = tuner.measurement(cfg, identity) if tuner else None
     source = "history" if exact else "similar"

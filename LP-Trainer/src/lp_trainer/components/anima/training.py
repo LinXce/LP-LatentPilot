@@ -128,6 +128,7 @@ class AnimaSession(FlowSession):
                 groups = [tuple(model.get_submodule(path(i, name)) for name in TARGETS["all"])
                           for i in range(self.offloaded)]
                 active = enable_prefetch(model, self.offloaded, device, run.emit, groups=groups, staging=staging)
+                staging = bool(active and getattr(active, "staging", staging))
             run.emit("acceleration", compute_mode=mode, fused_kernels=self.fused,
                      prefetched_blocks=self.offloaded if active else 0, staging=staging and bool(active),
                      retained_attention=retain, retained_blocks=keep)

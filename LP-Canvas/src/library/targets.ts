@@ -8,7 +8,8 @@ import { effective } from '../flow/modules'
 import { resolved } from '../flow/resources'
 import { opened, type Kind } from './state'
 import type { Block } from '../flow/types'
-export function useTargets(kind: Ref<Kind>) {
+import { isTextSlider } from '../flow/slider'
+export function useTargets(kind: Ref<Kind>, paired: Ref<boolean>) {
   const target = ref(''),
     directoryOnly = ref(false)
   function describe(n: Block, i: number) {
@@ -17,19 +18,26 @@ export function useTargets(kind: Ref<Kind>) {
     const detail =
       n.kind === 'model'
         ? display(p[modelKey] ?? 'moss_image_base')
-        : n.kind === 'dataset'
-          ? '添加数据集'
-          : p['data.directory']
-            ? resolved(String(p['data.directory'])).split(/[/\\]/).at(-1)
-            : '未绑定'
+        : n.kind === 'slider'
+          ? '配对图片'
+          : n.kind === 'dataset'
+            ? '添加数据集'
+            : p['data.directory']
+              ? resolved(String(p['data.directory'])).split(/[/\\]/).at(-1)
+              : '未绑定'
     return prefix + ' ' + (i + 1) + ' · ' + detail
   }
   const targets = computed(() => {
     if (kind.value === 'workflow') return []
-    const types = kind.value === 'model' ? ['model'] : ['subset', 'dataset']
+    const types = kind.value === 'model' ? ['model'] : paired.value ? ['slider'] : ['subset', 'dataset']
     return types.flatMap((t) =>
       doc.value.nodes
-        .filter((n) => n.kind === t && n.version === specs.value[t]?.version)
+        .filter(
+          (n) =>
+            n.kind === t &&
+            n.version === specs.value[t]?.version &&
+            (t !== 'slider' || !isTextSlider(n.params)),
+        )
         .map((n, i) => ({ id: n.id, name: describe(n, i), node: n })),
     )
   })
@@ -39,7 +47,7 @@ export function useTargets(kind: Ref<Kind>) {
   watch(
     // A root refresh only changes displayed paths. Never reset an explicitly selected
     // destination when a picker returns or a second directory becomes available.
-    [kind, doc],
+    [kind, doc, paired],
     () => {
       const list = targets.value
       const preferred = opened.value?.host ?? current.value?.id

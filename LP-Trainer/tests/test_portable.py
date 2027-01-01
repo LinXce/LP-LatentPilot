@@ -51,6 +51,45 @@ class PortableWorkspace(unittest.TestCase):
              patch.object(paths.sys, "executable", str(self.base / "python")):
             self.assertEqual(paths.default_home(), Path.home() / ".lp-trainer")
 
+    def test_setup_storage_is_explicit_and_identified_after_a_move(self):
+        other = self.base / "自定义存储"
+        other.mkdir()
+        self.assertEqual(paths.choose_workspace(self.project, other), other)
+        self.assertEqual(paths.choose_workspace(self.project, other), other)
+        self.assertEqual(paths.default_home(), other)
+        self.assertEqual(launcher.arguments([str(self.canvas)]).home, other)
+        self.assertEqual(parser().parse_args(["agent", "roots"]).home, other)
+        self.assertEqual(parser().parse_args(["serve"]).home, other)
+        self.assertEqual(Roots(other).default_cache("models"), other / "cache/models")
+        self.assertFalse(self.home.exists())
+        moved = other.rename(self.base / "移动后")
+        with self.assertRaises(UserError):
+            paths.default_home()
+        self.assertFalse(other.exists())
+        other.mkdir()
+        with self.assertRaises(UserError):
+            paths.default_home()
+        self.assertFalse(any(other.iterdir()))
+        self.assertEqual(parser().parse_args(["doctor"]).command, "doctor")
+        self.assertEqual(parser().parse_args(["serve", "--home", str(self.home)]).home, self.home)
+        self.assertEqual(launcher.arguments([str(self.canvas), "--home", str(self.home)]).home, self.home)
+        self.assertEqual(paths.choose_workspace(self.project, moved), moved)
+        self.assertEqual(paths.default_home(), moved)
+        with self.assertRaises(UserError):
+            paths.choose_workspace(self.project, other)
+
+    def test_setup_never_hides_a_previous_workspace_or_overwrites_a_directory(self):
+        empty = self.base / "empty"
+        empty.mkdir()
+        for invalid in (Path("."), self.canvas, self.base, self.home):
+            with self.assertRaises(UserError):
+                paths.choose_workspace(self.project, invalid)
+        self.home.mkdir()
+        with self.assertRaises(UserError):
+            paths.choose_workspace(self.project, empty)
+        self.assertEqual(paths.default_home(), self.home)
+        self.assertFalse(any(empty.iterdir()))
+
     def test_project_roots_survive_copy_without_retargeting_external_grants(self):
         roots = Roots(self.home)
         library = Library(Store(self.home), roots)

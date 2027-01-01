@@ -19,7 +19,7 @@ def resolve_layout(dit, options, default_lr):
         result.spans.append((0, [], (name,), (name,)))
         result.overrides[name] = dict(rank=rank, alpha=alpha, learning_rate=default_lr, modulation=True)
         result.groups.append(dict(index=0, targets=1, rank=rank, alpha=alpha, learning_rate=default_lr,
-                                  trainable=rank*dit["dim"]*7))
+                                  trainable=rank*dit["dim"]*7 + (dit["dim"]*6 if options.get("dora") else 0)))
     return result
 
 

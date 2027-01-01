@@ -2,6 +2,7 @@
 
 from ...files import UserError
 from ..base import Field
+from ..rates import BLOCK_LR
 from .base import DROPOUT_FIELDS, Adapter
 from .lokr_layout import effective_alpha, factor_shapes
 from .weights import ProjectionExport, check_source
@@ -10,6 +11,7 @@ from .weights import ProjectionExport, check_source
 class LoKr(Adapter):
     def fields(self):
         return {
+            "block_lr": BLOCK_LR,
             "factor": Field(0, "首个方阵的边长，须同时整除输入和输出。0 自动选择 2 至 8 的最大可用因子",
                             minimum=0),
             "rank": Field(16, "第二矩阵的分解秩。0 使用完整第二矩阵，显存与文件大小可能增加", minimum=0),

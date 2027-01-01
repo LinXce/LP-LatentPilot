@@ -18,7 +18,7 @@ const linked = computed(() => branchIndex(doc.value).outgoing.get(props.host.id)
 const options = computed(() => {
   const fields = fieldsFor(props.host)
   return Object.entries(fields).filter(([id, f]) => {
-    if (!shareable(id, f)) return false
+    if (!shareable(id, f) || (id === 'data.edits' && field.value !== id)) return false
     const unit = unitFor(id)
     if (!unit) return true
     return id === (unit === unitFor(field.value) ? field.value : unit.keys.find((k) => fields[k]))
