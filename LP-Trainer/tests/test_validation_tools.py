@@ -3,11 +3,14 @@
 import json
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
+
+from PIL import Image
 
 from lp_trainer.files import UserError, sha256
 from tools.compare_traces import compare
-from tools.make_validation_set import build
+from tools.make_validation_set import SPEED_LENGTHS, build, build_speed
 
 
 class ValidationToolTests(unittest.TestCase):
@@ -25,6 +28,20 @@ class ValidationToolTests(unittest.TestCase):
                 self.assertEqual(sha256(p), sha256(b / p.relative_to(a)))
         with self.assertRaises(FileExistsError):
             build(a)
+
+    def test_speed_workload_has_the_reference_buckets_and_uses_a_new_directory(self):
+        path = self.root / "grids"
+        build_speed(path)
+        self.assertEqual(len(SPEED_LENGTHS), 76)
+        sizes = Counter()
+        for i, length in enumerate(SPEED_LENGTHS):
+            with Image.open(path / f"sample-{i:03d}.png") as image:
+                sizes[image.size] += 1
+            text = (path / f"sample-{i:03d}.txt").read_text(encoding="utf8")
+            self.assertEqual(len(text.split()) + 11 + len(str(i)), length)
+        self.assertEqual(sizes, {(832, 1216): 63, (1024, 1024): 10, (672, 1568): 2, (1216, 832): 1})
+        with self.assertRaises(FileExistsError):
+            build_speed(path)
 
     def test_comparison_flags_invalid_data_gaps_and_first_difference(self):
         a, b, c = (self.root / k for k in "ABC")

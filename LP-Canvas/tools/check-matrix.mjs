@@ -7,6 +7,7 @@ import { resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 
 const opts = JSON.parse(await readFile(process.argv[2], 'utf8'))
+const builtIn = JSON.parse(await readFile(new URL('../src/catalog.json', import.meta.url), 'utf8'))
 const subset = new Set(process.argv.slice(3))
 const failures = []
 assert.ok(
@@ -16,7 +17,7 @@ assert.ok(
 await withPage(async (page, server) => {
   const { api } = await http(server)
   const cap = await api('/capabilities')
-  assert.equal(cap.engine_version, '0.3.0')
+  assert.equal(cap.engine_version, builtIn.capabilities.engine_version)
   assert.equal((await api('/runs?active=true')).total, 0)
   for (const c of opts.configs) {
     if (subset.size && !subset.has(c.name)) continue
@@ -70,6 +71,11 @@ await withPage(async (page, server) => {
     assert.equal(steps.length, c.steps)
     assert.equal(row.result.integrity, 'verified')
     assert.equal(snapshot.config.data.max_tokens, 4097)
+    if (c.computeMode) {
+      assert.equal(snapshot.config.runtime.compute_mode, c.computeMode)
+      assert.equal(events.find((e) => e.event === 'training')?.compute_mode, c.computeMode)
+      assert.ok(steps.every((e) => Number.isFinite(e.loss) && e.it_per_sec > 0))
+    }
     if (c.name.includes('long'))
       assert.ok(events.some((e) => e.event === 'tokens' && e.longest === 4097 && e.limit === 4097))
     assert.equal(events.filter((e) => e.event === 'download').length, 0)

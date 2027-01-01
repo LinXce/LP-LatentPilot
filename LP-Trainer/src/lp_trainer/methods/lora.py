@@ -24,11 +24,16 @@ class LoRALinear(nn.Module):
         self.alpha = float(alpha)
         self.scale = self.alpha / rank
         self.dropout = dropout
+        self.fused_add = False
 
     def forward(self, x):
         frozen = self.base(x)
         low = F.linear(F.dropout(x, self.dropout, self.training), self.down.to(x.dtype))
-        return frozen + F.linear(low, self.up.to(x.dtype)) * self.scale
+        up = self.up.to(x.dtype)
+        if self.fused_add and self.training and torch.is_grad_enabled():
+            result = torch.addmm(frozen.flatten(0, -2), low.flatten(0, -2), up.T, alpha=self.scale)
+            return result.view_as(frozen)
+        return frozen + F.linear(low, up) * self.scale
 
 
 def inject(model, rank, alpha, targets="all", blocks=(), dropout=0.0):
@@ -48,6 +53,9 @@ class LoRABinding:
         self.run = run
         args = run.cfg[run.adapter.id]
         self.targets = attach(backbone, layout, args["rank"], args["alpha"], device, args["dropout"])
+        if run.cfg["runtime"].get("compute_mode", "deterministic") != "deterministic":
+            for projection in self.targets.values():
+                projection.fused_add = True
         self.params = parameters(self.targets)
         self.layer_count = len(self.targets)
         self.preserve_rng = bool(args["dropout"])

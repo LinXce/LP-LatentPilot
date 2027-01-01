@@ -10,9 +10,10 @@ from contextlib import nullcontext
 import torch
 from torch import nn
 from torch.nn import functional as F
-from torch.utils.checkpoint import checkpoint
+from torch.utils.checkpoint import checkpoint, create_selective_checkpoint_contexts
 
 from ..files import UserError
+from . import cuda_ops
 from .weights import assign
 
 
@@ -20,8 +21,11 @@ class Norm(nn.Module):
     def __init__(self, width):
         super().__init__()
         self.weight = nn.Parameter(torch.ones(width))
+        self.fused = False
 
     def forward(self, x):
+        if self.fused and self.training and torch.is_grad_enabled():
+            return F.rms_norm(x, (x.size(-1),), self.weight, 1e-6)
         raw = x.float()
         rms_inv = torch.rsqrt(raw.square().mean(dim=-1, keepdim=True) + 1e-6)
         return (raw * rms_inv).to(x.dtype) * self.weight
@@ -64,6 +68,7 @@ class AttentionBlock(nn.Module):
     def __init__(self, dim, heads):
         super().__init__()
         self.heads = heads
+        self.kernels = None
         self.norm1 = Norm(dim)
         self.norm2 = Norm(dim)
         self.q_norm = Norm(dim // heads)
@@ -72,8 +77,14 @@ class AttentionBlock(nn.Module):
     def attend(self, q, k, v, angles, mask=None):
         # Q/K are normalized separately for each head before rotary embedding.
         shape = (self.heads, -1)
-        q = rotate(self.q_norm(q.unflatten(-1, shape)), angles)
-        k = rotate(self.k_norm(k.unflatten(-1, shape)), angles)
+        q = self.q_norm(q.unflatten(-1, shape))
+        k = self.k_norm(k.unflatten(-1, shape))
+        if (self.kernels and self.training and torch.is_grad_enabled()
+                and cuda_ops.can_rotate(q, angles) and cuda_ops.can_rotate(k, angles)):
+            q = cuda_ops.Rotate.apply(q, *angles, self.kernels["rotate"])
+            k = cuda_ops.Rotate.apply(k, *angles, self.kernels["rotate"])
+        else:
+            q, k = rotate(q, angles), rotate(k, angles)
         v = v.unflatten(-1, shape)
         out = F.scaled_dot_product_attention(*(t.transpose(1, 2) for t in (q, k, v)),
                                              attn_mask=mask)
@@ -118,12 +129,31 @@ class JointBlock(AttentionBlock):
 
     def forward(self, x, angles, mod, mask=None):
         offset, scale, gain, f_offset, f_scale, f_gain = mod.chunk(6, dim=1)
-        y = self.norm1(x) * (1 + scale) + offset
+        fast = self.kernels is not None and self.training and torch.is_grad_enabled()
+        add_product = torch.addcmul if fast else _add_product
+        y = add_product(offset, self.norm1(x), 1 + scale)
         q, k, v = (self.proj[key](y) for key in "qkv")
-        x = x + self.proj["o"](self.attend(q, k, v, angles, mask)) * gain
-        y = self.norm2(x) * (1 + f_scale) + f_offset
-        hidden, gate = self.proj["ffn_up_gate"](y).chunk(2, dim=-1)
-        return x + self.proj["ffn_down"](gated(hidden, gate)) * f_gain
+        x = add_product(x, self.proj["o"](self.attend(q, k, v, angles, mask)), gain)
+        y = add_product(f_offset, self.norm2(x), 1 + f_scale)
+        packed = self.proj["ffn_up_gate"](y)
+        if fast and self.kernels and cuda_ops.can_gate(packed):
+            activated = cuda_ops.PackedGate.apply(packed, self.kernels)
+        else:
+            activated = gated(*packed.chunk(2, dim=-1))
+        return add_product(x, self.proj["ffn_down"](activated), f_gain)
+
+
+def _add_product(base, value, scale):
+    return base + value * scale
+
+
+def _retain_attention():
+    # Save only SDPA outputs and their normalizers. All other intermediates
+    # are rematerialized by non-reentrant checkpointing as usual.
+    return create_selective_checkpoint_contexts([
+        torch.ops.aten._scaled_dot_product_cudnn_attention.default,
+        torch.ops.aten._scaled_dot_product_flash_attention.default,
+    ])
 
 
 class MossDiT(nn.Module):
@@ -150,6 +180,8 @@ class MossDiT(nn.Module):
         self._layout_config = dict(cfg)
         self.preserve_rng = False
         self.activation_offload = False
+        self.retain_attention = False
+        self.uncheckpointed_prefix = 0
 
     def adapter_layout(self, targets, blocks, dropout):
         from .moss_layout import projections
@@ -194,13 +226,15 @@ class MossDiT(nn.Module):
         for index, block in enumerate(self.layers):
             if index == skip_layer:
                 continue
-            if self.gradient_checkpointing and torch.is_grad_enabled():
+            if (self.gradient_checkpointing and torch.is_grad_enabled()
+                    and index >= self.uncheckpointed_prefix):
                 # Offload checkpoint inputs only. Nested tensors of the frozen RoPE
                 # grid are shared by all blocks, avoiding a second large model copy.
                 offload = self.activation_offload and sequence.is_cuda
                 with torch.autograd.graph.save_on_cpu(pin_memory=True) if offload else nullcontext():
+                    options = {"context_fn": _retain_attention} if self.retain_attention else {}
                     sequence = checkpoint(block, sequence, angles, mod, mask, use_reentrant=False,
-                                          preserve_rng_state=self.preserve_rng)
+                                          preserve_rng_state=self.preserve_rng, **options)
             else:
                 sequence = block(sequence, angles, mod, mask)
         image = self.final_norm_video(sequence[:, :h*w]) * (1 + scale) + offset

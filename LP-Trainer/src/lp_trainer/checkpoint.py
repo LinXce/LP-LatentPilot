@@ -169,7 +169,9 @@ def restore(source, run, params, optimizer, generator, device, average):
                     or (slot == "step" and (value.ndim != 0 or value.item() != state["step"]))
                     or (slot != "step" and value.shape != p.shape)):
                 raise UserError(f"{kind} 状态无效 {name}.{slot}")
-            optimizer.state[p][slot] = value if slot == "step" else value.to(device)
+            # Fused AdamW expects the update counter on the parameter device.
+            host_step = slot == "step" and not group.get("fused")
+            optimizer.state[p][slot] = value if host_step else value.to(device)
     streams = load_file(source / names[3])
     generator.set_state(streams["flow"])
     torch.random.set_rng_state(streams["cpu"])

@@ -1,0 +1,140 @@
+"""Opt-in numerical and stream checks. Set LP_TEST_CUDA=1 on an idle BF16 GPU."""
+
+import os
+import unittest
+
+import torch
+from torch.utils.checkpoint import checkpoint
+
+from lp_trainer.models import cuda_ops
+from lp_trainer.models.moss import MossDiT, gated, rotate
+from lp_trainer.models.paging import enable_prefetch
+from lp_trainer.models.quant import FrozenProjection
+from lp_trainer.runtime import training_math
+from tests.fixtures import DIT
+
+
+@unittest.skipUnless(os.environ.get("LP_TEST_CUDA") == "1" and torch.cuda.is_available()
+                     and torch.cuda.is_bf16_supported(), "requires LP_TEST_CUDA=1 and a BF16 GPU")
+class CudaTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.device = torch.device("cuda")
+        cls.kernels = cuda_ops.build_kernels(cls.device, True, lambda *a, **k: None)
+
+    def setUp(self):
+        torch.manual_seed(22)
+        self.enterContext(training_math(True))
+
+    def check_relative(self, actual, reference, limit=0.004):
+        expected = reference.float()
+        diff = torch.linalg.vector_norm(actual.float() - expected)
+        self.assertLess((diff / torch.linalg.vector_norm(expected)).item(), limit)
+
+    def test_rotary_and_gate_forward_and_gradients(self):
+        if not self.kernels:
+            self.skipTest("optional NVRTC kernels unavailable")
+        phase = torch.randn((1, 41, 1, 64), device="cuda")
+        angles = (phase.cos().bfloat16(), phase.sin().bfloat16())
+        for shape, fast, reference in (
+            ((1, 41, 24, 128),
+             lambda x: cuda_ops.Rotate.apply(x, *angles, self.kernels["rotate"]),
+             lambda x: rotate(x, angles)),
+            ((2, 3, 16384),
+             lambda x: cuda_ops.PackedGate.apply(x, self.kernels),
+             lambda x: gated(*x.chunk(2, dim=-1))),
+        ):
+            x = torch.randn(shape, dtype=torch.bfloat16, device="cuda").requires_grad_()
+            original = x.detach().float().requires_grad_()
+            y, ref = fast(x), reference(original)
+            dy = torch.randn_like(y)
+            y.backward(dy)
+            ref.backward(dy.float())
+            self.check_relative(y, ref)
+            self.check_relative(x.grad, original.grad)
+
+    def test_transpose_is_exact_for_full_tiles_and_fallbacks(self):
+        for rows, cols, shift in ((3072, 3072, 0), (3072, 8192, 0), (16384, 3072, 0),
+                                  (128, 256, 1), (96, 128, 0)):
+            raw = torch.randint(-128, 128, (rows * cols + shift,), device="cuda", dtype=torch.int8)
+            w = raw[shift:].view(rows, cols)
+            actual = cuda_ops._backward_weight(w, self.kernels)
+            self.assertTrue(actual.T.is_contiguous())
+            self.assertTrue(torch.equal(actual, w))
+
+    def test_real_width_int8_and_nonfinite_propagation(self):
+        weight = torch.randint(-127, 128, (3072, 3072), dtype=torch.int8, device="cuda")
+        for size in (1, 3072):
+            module = FrozenProjection(weight, scale=torch.rand(size, device="cuda") * 0.01)
+            x = torch.randn((1, 37, 3072), dtype=torch.bfloat16, device="cuda")
+            x[0, 0].zero_()
+            grad = torch.randn_like(x)
+            module.kernels = {}
+            ref_y = cuda_ops.int8_product(x, module, False)
+            ref_dx = cuda_ops.int8_product(grad, module, True)
+            module.kernels = self.kernels
+            x.requires_grad_()
+            y = module(x)
+            y.backward(grad)
+            self.assertEqual(torch.count_nonzero(y[0, 0]).item(), 0)
+            self.check_relative(y, ref_y)
+            self.check_relative(x.grad, ref_dx)
+            invalid = x.detach().clone()
+            invalid[0, 0, 0] = float("inf")
+            invalid[0, 1, 0] = float("nan")
+            out = module(invalid)
+            self.assertFalse(torch.isfinite(out[0, :2]).any())
+            self.assertTrue(torch.isfinite(out[0, 2:]).all())
+
+    def test_paged_views_survive_direction_changes_and_recomputation(self):
+        model = MossDiT(dict(DIT, num_layers=4))
+        for layer in model.layers:
+            for name, p in layer.proj.items():
+                codes = torch.randint(-12, 13, p.weight.shape, dtype=torch.int8)
+                layer.proj[name] = FrozenProjection(codes, scale=torch.tensor(0.007))
+        self.assertTrue(enable_prefetch(model, 4, self.device, lambda *a, **k: None))
+        got, expected = [], []
+        for i in [0, 1, 2, 3, 3, 2, 1, 0, 3, 1, 2, 0]:
+            for module in model.layers[i].proj.values():
+                self.assertTrue(module.weight.is_pinned())
+                got.append(module.stored_weight(self.device).clone())
+                expected.append(module.weight)
+        self.assertTrue(all(torch.equal(a.cpu(), b) for a, b in zip(got, expected, strict=True)))
+        other = torch.cuda.Stream()
+        with torch.cuda.stream(other):
+            alt = model.layers[0].proj["q"].stored_weight(self.device)
+        other.synchronize()
+        self.assertTrue(torch.equal(alt.cpu(), model.layers[0].proj["q"].weight))
+
+        x = torch.randn(37, 32, device="cuda", dtype=torch.bfloat16).requires_grad_()
+        result = x
+        for layer in model.layers:
+            layer.proj["q"].kernels = self.kernels
+            result = checkpoint(lambda x, p=layer.proj["q"]: p(x).tanh(), result, use_reentrant=False)
+        grad = torch.randn_like(result)
+        result.backward(grad)
+        ref = x.detach().clone().requires_grad_()
+        z = ref
+        for layer in model.layers:
+            p = layer.proj["q"]
+            base = FrozenProjection(p.weight.cuda(), scale=p.scale)
+            base.kernels = self.kernels
+            z = base(z).tanh()
+        z.backward(grad)
+        self.assertTrue(torch.equal(result, z))
+        self.assertTrue(torch.equal(x.grad, ref.grad))
+
+    def test_padded_text_and_selective_recompute(self):
+        model = MossDiT(DIT).to("cuda", torch.bfloat16).train()
+        model.retain_attention = True
+        for layer in model.layers:
+            layer.kernels = self.kernels
+        latent = torch.randn(2, DIT["latent_channels"], 4, 5, device="cuda")
+        text = torch.randn(2, 7, DIT["text_dim"], device="cuda")
+        mask = torch.arange(7, device="cuda")[None] < torch.tensor([[3], [7]], device="cuda")
+        time = torch.tensor([210.0, 530.0], device="cuda")
+        out = model(latent, time, text, context_mask=mask)
+        out.float().square().mean().backward()
+        self.assertTrue(torch.isfinite(out).all())
+        self.assertTrue(all(p.grad is not None and torch.isfinite(p.grad).all()
+                            for p in model.parameters() if p.requires_grad))

@@ -2,6 +2,8 @@ import { withPage } from './with-engine.mjs'
 import { fixture, loadNative, http } from './flows.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+const builtIn = JSON.parse(await readFile(new URL('../src/catalog.json', import.meta.url), 'utf8'))
 const opts = await fixture()
 await withPage(async (page, server) => {
   const { api } = await http(server)
@@ -12,8 +14,8 @@ await withPage(async (page, server) => {
   await button('导出诊断').click()
   const text = await readFile(await (await save).path(), 'utf8')
   const report = JSON.parse(text)
-  assert.equal(report.canvas, '0.1.0')
-  assert.equal(report.environment.engine_version, '0.3.0')
+  assert.equal(report.canvas, pkg.version)
+  assert.equal(report.environment.engine_version, builtIn.capabilities.engine_version)
   assert.ok(report.environment.dependencies.torch)
   assert.ok(
     !/private-name-qa|[A-Z]:\\\\|qa-run-|imports_|token"|executable|@data_|negative_prompt/.test(text),

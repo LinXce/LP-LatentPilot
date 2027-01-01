@@ -70,6 +70,8 @@ class FrozenProjection(nn.Module):
                  embedding=False, dtype=torch.bfloat16):
         super().__init__()
         self.embedding = embedding
+        self.kernels = None
+        self.page = None
         self.compute_dtype = dtype
         self.rotation = rotation
         self.out_features, self.in_features = weight.shape
@@ -80,8 +82,14 @@ class FrozenProjection(nn.Module):
         self.register_buffer("relative", relative)
         self.register_buffer("levels", levels)
 
+    def stored_weight(self, device):
+        if self.page is None:
+            return self.weight.to(device)
+        window, layer, offset = self.page
+        return window.resolve(layer, offset, self.weight, device)
+
     def matrix(self, device, dtype):
-        weight = self.weight.to(device)
+        weight = self.stored_weight(device)
         if self.scale is None:
             return weight.to(dtype)
         if self.relative is not None:
@@ -94,8 +102,11 @@ class FrozenProjection(nn.Module):
                 codes = unpack_w4(weight[r], self.relative[r].to(device), self.levels.to(device))
                 result[r].copy_(codes.mul_(scale[r]))
             return result
-        # INT8/FP8 conversion owns fresh storage. Reuse that FP32 allocation
-        # instead of retaining two expanded matrices. Never modify FP32 weights.
+        if weight.dtype == torch.int8:
+            # The FP32 scale promotes INT8 multiplication to FP32. Cast once on
+            # store, without allocating an entire FP32 projection on every call.
+            return torch.mul(weight, self.scale.to(device), out=torch.empty_like(weight, dtype=dtype))
+        # FP8 cannot use mixed-dtype multiplication. Keep the FP32 scratch private.
         expanded = weight.to(dtype=torch.float32, copy=True)
         return expanded.mul_(self.scale.to(device)).to(dtype)
 
@@ -105,4 +116,9 @@ class FrozenProjection(nn.Module):
             rows = F.embedding(x, self.weight).float()
             scale = self.scale if self.scale.numel() == 1 else F.embedding(x, self.scale)
             return rotate_groups(rows * scale, self.rotation).to(self.compute_dtype)
-        return _Matmul.apply(rotate_groups(x, self.rotation), self)
+        rotated = rotate_groups(x, self.rotation)
+        if self.kernels is not None and self.training and torch.is_grad_enabled():
+            from .cuda_ops import Int8Product
+
+            return Int8Product.apply(rotated, self)
+        return _Matmul.apply(rotated, self)

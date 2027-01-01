@@ -1,0 +1,156 @@
+"""Optional, header-free NVRTC kernels used only for opted-in MOSS training.
+
+The wrappers in cuda_ops.py validate shapes, dtypes and layouts before dispatch.
+The native PyTorch path remains usable without a CUDA compiler.
+"""
+
+_CONVERT = r"""
+__device__ __forceinline__ float read_bf(unsigned short b) {
+    return __uint_as_float(((unsigned int)b) << 16);
+}
+__device__ __forceinline__ unsigned short write_bf(float x) {
+    unsigned short b;
+    asm("cvt.rn.bf16.f32 %0, %1;" : "=h"(b) : "f"(x));
+    return b;
+}
+"""
+
+# Each CTA owns one token. In dX = (dY * scale_w) @ W_int8, apply weight
+# scales BEFORE finding the gradient range. In the forward pass, do so after MM.
+QUANTIZE = _CONVERT + r"""
+template<int width>
+__device__ __forceinline__ void encode(const unsigned short *x, const float *weights,
+                                       int count, signed char *q, float *scale) {
+    const int lane = threadIdx.x;
+    const int start = blockIdx.x * width;
+    float values[width / 256];
+    float peak = 0.f;
+    #pragma unroll
+    for (int j = 0; j < width / 256; ++j) {
+        int col = j * 256 + lane;
+        float v = read_bf(x[start + col]);
+        if (count) v *= weights[count == 1 ? 0 : col];
+        // Keep NaN/Inf visible to the engine's normal non-finite checks.
+        peak = fmaxf(peak, isfinite(v) ? fabsf(v) : __int_as_float(0x7f800000));
+        values[j] = v;
+    }
+    #pragma unroll
+    for (int delta = 16; delta; delta >>= 1)
+        peak = fmaxf(peak, __shfl_xor_sync(0xffffffff, peak, delta));
+
+    __shared__ float warp_peak[8];
+    if ((lane & 31) == 0) warp_peak[lane >> 5] = peak;
+    __syncthreads();
+    peak = warp_peak[lane & 7];
+    #pragma unroll
+    for (int delta = 4; delta; delta >>= 1)
+        peak = fmaxf(peak, __shfl_xor_sync(0xffffffff, peak, delta));
+
+    float step = fmaxf(peak, 1.e-30f) / 127.f;
+    if (!lane) scale[blockIdx.x] = step;
+    float inv = 1.f / step;
+    #pragma unroll
+    for (int j = 0; j < width / 256; ++j)
+        q[start + j * 256 + lane] = (signed char)__float2int_rn(values[j] * inv);
+}
+extern "C" __global__ void quantize(const unsigned short *x, const float *weights,
+                                    int count, signed char *q, float *scale, int width) {
+    if (width == 3072) encode<3072>(x, weights, count, q, scale);
+    if (width == 8192) encode<8192>(x, weights, count, q, scale);
+    if (width == 16384) encode<16384>(x, weights, count, q, scale);
+}
+"""
+
+DEQUANTIZE = _CONVERT + r"""
+extern "C" __global__ void dequantize(const int *accum, const float *scale, const float *weights,
+                                     int count, unsigned short *out, int width) {
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int row = blockIdx.y;
+    int i = row * width + col;
+    if (col < width) {
+        float v = (float)accum[i] * scale[row];
+        if (count) v *= weights[count == 1 ? 0 : col];
+        out[i] = write_bf(v);
+    }
+}
+"""
+
+# One packed [hidden, gate] input for the 8192-channel MOSS feed-forward layer.
+# The gradient kernel writes both halves directly, avoiding a large concatenation.
+GATE = _CONVERT + r"""
+extern "C" __global__ void gate(const unsigned short *x, unsigned short *y, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    int j = i + (i & ~8191);
+    float h = read_bf(x[j]), g = read_bf(x[j + 8192]);
+    float a = tanhf(g * .25f);
+    float b = 1.f / (1.f + __expf(-g));
+    float c = tanhf(h * .04f);
+    y[i] = write_bf(100.f * a * b * c);
+}
+"""
+
+GATE_GRAD = _CONVERT + r"""
+extern "C" __global__ void gate_grad(const unsigned short *x, const unsigned short *dy,
+                                     unsigned short *dx, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    int j = i + (i & ~8191);
+    float h = read_bf(x[j]), g = read_bf(x[j + 8192]);
+    float a = tanhf(g * .25f);
+    float b = 1.f / (1.f + __expf(-g));
+    float c = tanhf(h * .04f);
+    float d = read_bf(dy[i]);
+    dx[j] = write_bf(d * 4.f * a * b * (1.f - c * c));
+    dx[j + 8192] = write_bf(d * 100.f * c * b * (.25f * (1.f - a * a) + a * (1.f - b)));
+}
+"""
+
+# A rotation's input derivative is the transposed rotation. One thread owns
+# a pair of channels in a 128-channel head, with angles shared across heads.
+ROTATE = _CONVERT + r"""
+extern "C" __global__ void rotate(const unsigned short *x, const unsigned short *c,
+                                  const unsigned short *s, unsigned short *y, int pairs, int reverse) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= pairs) return;
+    int head = i / 64, lane = i % 64;
+    int j = (head / 24) * 64 + lane, k = head * 128 + lane;
+    float a = read_bf(x[k]), b = read_bf(x[k + 64]);
+    float cs = read_bf(c[j]), sn = read_bf(s[j]);
+    if (reverse) sn = -sn;
+    y[k] = write_bf(a * cs - b * sn);
+    y[k + 64] = write_bf(b * cs + a * sn);
+}
+"""
+
+
+# Keep the backward GEMM's right operand column-major without saving a second
+# backbone. Every source byte is copied once, including signed INT8 extremes.
+TRANSPOSE = r"""
+extern "C" __global__ void transpose(const unsigned int *src, unsigned int *dst,
+                                     int rows, int cols) {
+    // A 128x128 tile is laid out as 32x32 groups of four 32-bit words.
+    // One extra column avoids bank conflicts when reading across rows.
+    __shared__ unsigned int tile[4][32][33];
+    int x = threadIdx.x, y = threadIdx.y;
+    int i = blockIdx.y * 128, j = blockIdx.x * 128;
+    #pragma unroll
+    for (int p = y; p < 32; p += 8) {
+        #pragma unroll
+        for (int k = 0; k < 4; k++)
+            tile[k][p][x] = src[(i + 4*p + k) * (cols / 4) + j/4 + x];
+    }
+    __syncthreads();
+    #pragma unroll
+    for (int p = y; p < 32; p += 8) {
+        unsigned int a = tile[0][x][p], b = tile[1][x][p];
+        unsigned int c = tile[2][x][p], d = tile[3][x][p];
+        #pragma unroll
+        for (int k = 0; k < 4; k++) {
+            unsigned int ab = __byte_perm(a, b, 0x0040 + 0x11*k);
+            unsigned int cd = __byte_perm(c, d, 0x0040 + 0x11*k);
+            dst[(j + 4*p + k) * (rows / 4) + i/4 + x] = __byte_perm(ab, cd, 0x5410);
+        }
+    }
+}
+"""

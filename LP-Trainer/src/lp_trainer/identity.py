@@ -38,15 +38,24 @@ def settings_digest(cfg):
         settings.pop("components", None)
     settings["data"] = {**cfg["data"], "max_tokens": token_limit_key(cfg["data"]["max_tokens"])}
     settings["runtime"] = {k: v for k, v in cfg["runtime"].items() if k not in ("cache_dir", "ram_cache_mib")}
+    # v0.3.0 and earlier did not serialize the deterministic default.
+    if settings["runtime"].get("compute_mode") == "deterministic":
+        settings["runtime"].pop("compute_mode")
     settings["training"] = {k: v for k, v in cfg["training"].items()
                             if k not in ("save_every", "save_every_epochs")}
     return fingerprint(settings)
 
 
+def execution_mode(cfg):
+    mode = cfg["runtime"].get("compute_mode", "deterministic")
+    return EXECUTION if mode == "deterministic" else f"{mode}-v1"
+
+
 def training_identity(cfg):
     selection = registry.REGISTRY.resolve(cfg)
     return {
-        "version": __version__, "environment": environment(), "execution": EXECUTION,
+        "version": __version__, "environment": environment(),
+        "execution": execution_mode(cfg),
         **selection.ids,
         "contract": {"schema": IDENTITY_SCHEMA, "model": selection.model.revision,
                      "adapter": selection.adapter.revision},

@@ -1,0 +1,195 @@
+"""Mode selection, memory budgets and reference math without a GPU."""
+
+import copy
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import torch
+
+from lp_trainer import config
+from lp_trainer.components.moss_image.memory import MIB, prefetch_budget, retention, validate_int8
+from lp_trainer.files import UserError
+from lp_trainer.identity import execution_mode, settings_digest
+from lp_trainer.models import cuda_ops
+from lp_trainer.models.moss import MossDiT
+from lp_trainer.models.paging import enable_prefetch
+from lp_trainer.models.quant import FrozenProjection
+from lp_trainer.runtime import training_math
+from tests.fixtures import DIT
+
+
+class ModeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        (self.base / "data").mkdir()
+
+    def cfg(self, **kwargs):
+        training = {"precision": kwargs.pop("precision", "bf16")}
+        return config.parse({"schema_version": 1, "data": {"directory": "data"},
+                             "runtime": kwargs, "training": training}, self.base)
+
+    def test_mode_identity_and_legacy_configs(self):
+        default = self.cfg()
+        old = copy.deepcopy(default)
+        self.assertEqual(old["runtime"].pop("compute_mode"), "deterministic")
+        self.assertEqual(execution_mode(old), "deterministic-v2")
+        self.assertEqual(settings_digest(default), settings_digest(old))
+        ids = {settings_digest(default)}
+        for mode in ("fast_bf16", "fast_int8"):
+            cfg = self.cfg(compute_mode=mode)
+            self.assertEqual(execution_mode(cfg), mode + "-v1")
+            ids.add(settings_digest(cfg))
+        self.assertEqual(len(ids), 3)
+
+    def test_reject_unknown_cpu_and_fp32_modes(self):
+        with self.assertRaisesRegex(UserError, "compute_mode"):
+            self.cfg(compute_mode="fast")
+        for mode in ("fast_bf16", "fast_int8"):
+            with self.assertRaisesRegex(UserError, "CUDA"):
+                self.cfg(compute_mode=mode, device="cpu")
+            with self.assertRaisesRegex(UserError, "BF16"):
+                self.cfg(compute_mode=mode, precision="fp32")
+
+    def test_packed_qkv_and_mixed_quantization(self):
+        dit = dict(DIT, num_layers=1)
+        entries = {f"model.diffusion_model.layers.0.proj.{name}.weight": {"format": "int8_tensorwise"}
+                   for name in ("qkv", "o", "ffn_up_gate", "ffn_down")}
+        part = {"config": dit, "quantization": entries}
+        validate_int8(part, "native")
+        key, _ = entries.popitem()
+        with self.assertRaisesRegex(UserError, "base_storage"):
+            validate_int8(part, "native")
+        validate_int8(part, "int8")
+        for fmt in ("fp8", "w4a8"):
+            entries[key] = {"format": fmt}
+            with self.assertRaisesRegex(UserError, "FP8"):
+                validate_int8(part, "int8")
+        for size in (44, 65536):
+            with self.assertRaisesRegex(UserError, "维度"):
+                validate_int8({"config": dict(dit, ffn_dim=size)}, "int8")
+
+    def test_retention_respects_offload_and_headroom(self):
+        cfg = self.cfg(compute_mode="fast_int8")
+        dit = dict(DIT, dim=3072, ffn_dim=8192, num_heads=24, num_layers=42)
+        cfg["lora"].update(rank=32, blocks=[10, 41])
+        plan = {"microbatch_token_rows": 4096}
+        need = 11000 * MIB
+
+        def choose(spare=3000, fused=True):
+            return retention(plan, cfg, dit, need + spare * MIB, need, fused=fused)
+
+        retain, keep, extra = choose()
+        self.assertTrue(retain)
+        self.assertGreater(keep, 0)
+        self.assertLessEqual(extra, (3000 - 256) * MIB)
+        self.assertEqual(choose(spare=256), (False, 0, 0))
+        self.assertEqual(choose(fused=False)[:2], (True, 0))
+        cfg["components"]["adapter"] = "lokr"
+        cfg["lokr"] = {"blocks": []}
+        self.assertEqual(choose()[:2], (True, 0))
+        cfg["components"]["adapter"] = "lora"
+        cfg["lora"]["dropout"] = 0.1
+        self.assertEqual(choose()[:2], (True, 0))
+        cfg["runtime"]["activation_offload"] = True
+        self.assertEqual(choose(), (False, 0, 0))
+        cfg["runtime"].update(activation_offload=False, compute_mode="deterministic")
+        self.assertEqual(choose(), (False, 0, 0))
+        cfg["runtime"]["compute_mode"] = "fast_bf16"
+        cfg["training"]["gradient_checkpointing"] = False
+        self.assertEqual(choose(), (False, 0, 0))
+
+    def test_prefetch_never_spends_the_training_reserve(self):
+        plan = {"layer_bytes": [100 * MIB] * 4, "checkpoint_host_bytes": 1000 * MIB}
+        need = 6000 * MIB
+
+        def budget(free=8000, host=5000, count=3):
+            return prefetch_budget(plan, DIT, free * MIB, need, count, host * MIB)
+
+        device, host = budget()
+        self.assertEqual(host, 300 * MIB)
+        self.assertGreaterEqual(device, 200 * MIB)
+        self.assertLess(device, 201 * MIB)
+        self.assertEqual(budget(count=1), (0, 0))
+        self.assertEqual(budget(free=6455), (0, 0))
+        self.assertEqual(budget(host=3600), (0, 0))
+
+    def test_math_flags_restored_after_failure(self):
+        prev = torch.are_deterministic_algorithms_enabled()
+        warn = torch.is_deterministic_algorithms_warn_only_enabled()
+        self.addCleanup(torch.use_deterministic_algorithms, prev, warn_only=warn)
+        torch.use_deterministic_algorithms(True, warn_only=True)
+        with training_math(False):
+            self.assertTrue(torch.are_deterministic_algorithms_enabled())
+        with self.assertRaisesRegex(RuntimeError, "interrupted"), training_math(True):
+            self.assertFalse(torch.are_deterministic_algorithms_enabled())
+            raise RuntimeError("interrupted")
+        self.assertTrue(torch.are_deterministic_algorithms_enabled())
+        self.assertTrue(torch.is_deterministic_algorithms_warn_only_enabled())
+
+
+class ReferenceTests(unittest.TestCase):
+    def test_int8_row_and_scalar_scales_in_both_directions(self):
+        gen = torch.Generator().manual_seed(17)
+        weights = torch.randint(-125, 126, (64, 32), dtype=torch.int8, generator=gen)
+        base = torch.randn((2, 16, 32), generator=gen).bfloat16()
+        base[0, 0].zero_()
+        grad = torch.randn((2, 16, 64), generator=gen).bfloat16()
+
+        def reference(x, w):
+            steps = x.abs().amax(-1, keepdim=True).clamp_min(1e-30) / 127
+            codes = (x / steps).round().clamp(-127, 127)
+            return (codes @ w.float()) * steps
+
+        def int_mm(a, b):
+            return a.int() @ b.int()
+
+        for rows in (1, 64):
+            scale = torch.rand((rows,), generator=gen) * 0.03
+            module = FrozenProjection(weights, scale=scale)
+            module.kernels = {}
+            x = base.clone().requires_grad_()
+            with patch.object(torch, "_int_mm", int_mm, create=True):
+                y = module(x)
+                y.backward(grad)
+            self.assertTrue(torch.equal(y, (reference(x.float(), weights.T) * scale).bfloat16()))
+            self.assertTrue(torch.equal(x.grad, reference(grad.float() * scale, weights).bfloat16()))
+            self.assertIsNone(module.weight.grad)
+            module.eval()
+            with patch.object(torch, "_int_mm", side_effect=AssertionError, create=True):
+                self.assertEqual(module(base).shape, y.shape)
+
+    def test_invalid_kernel_inputs_rejected_before_dispatch(self):
+        with self.assertRaises(UserError):
+            cuda_ops.PackedGate.apply(torch.zeros(1, 8), {})
+        with self.assertRaises(UserError):
+            cuda_ops.Rotate.apply(torch.zeros(1, 4, 24, 128), torch.zeros(1), torch.zeros(1), None)
+        bad = FrozenProjection(torch.zeros(32, 32, dtype=torch.int8), scale=torch.ones(2))
+        with self.assertRaises(UserError):
+            cuda_ops.int8_product(torch.zeros(32, 32, dtype=torch.bfloat16), bad, False)
+
+    def test_unavailable_pinned_memory_keeps_original_cpu_weights(self):
+        model = MossDiT(DIT)
+        for layer in model.layers:
+            for name, projection in layer.proj.items():
+                weight = torch.zeros_like(projection.weight, dtype=torch.int8)
+                layer.proj[name] = FrozenProjection(weight, scale=torch.tensor(1.0))
+        original = model.layers[0].proj["q"].weight
+        warnings = []
+        with patch.object(torch, "empty", side_effect=RuntimeError("allocation failed")):
+            self.assertFalse(enable_prefetch(model, 2, torch.device("cuda"),
+                                             lambda _, message: warnings.append(message)))
+        self.assertIn("按需换入", warnings[0])
+        self.assertIs(model.layers[0].proj["q"].weight, original)
+        self.assertTrue(all(p.page is None for layer in model.layers for p in layer.proj.values()))
+
+    def test_optional_compiler_fallback_reports_why(self):
+        messages = []
+        with patch.object(torch.cuda, "get_device_capability", return_value=(9, 0)), \
+                patch.object(cuda_ops, "_compile", side_effect=AttributeError("missing")):
+            result = cuda_ops.build_kernels("cuda", False, lambda _, message: messages.append(message))
+        self.assertFalse(result)
+        self.assertIn("NVRTC", messages[0])

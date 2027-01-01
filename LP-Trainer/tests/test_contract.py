@@ -82,6 +82,24 @@ class ContractTests(unittest.TestCase):
             with self.subTest(field), self.assertRaises(UserError):
                 verify_identity(changed, first.identity)
 
+    def test_reopen_030_snapshot_without_changing_its_default_or_files(self):
+        first = self.fit()
+        source = first.directory / "resolved.json"
+        snapshot = read_json(source)
+        snapshot["engine_version"] = snapshot["identity"]["version"] = "0.3.0"
+        snapshot["config"]["runtime"].pop("compute_mode")
+        write_json(source, snapshot)
+        before = sha256(source)
+        for cfg in (snapshot["config"], config.load(self.path)):
+            opened = reopen(cfg, first.directory, first.run_id)
+            self.assertEqual(opened.identity["execution"], "deterministic-v2")
+            self.assertEqual(opened.identity["settings"], first.identity["settings"])
+        cfg = config.load(self.path)
+        cfg["runtime"]["compute_mode"] = "fast_int8"
+        with self.assertRaisesRegex(UserError, "配置"):
+            reopen(cfg, first.directory, first.run_id)
+        self.assertEqual(sha256(source), before)
+
     def test_dev2_snapshot_and_checkpoint_upgrade_only_in_memory(self):
         first = self.fit()
         saved = first.directory / "checkpoints/step_00000002"

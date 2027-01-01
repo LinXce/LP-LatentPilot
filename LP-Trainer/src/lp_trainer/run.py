@@ -231,6 +231,8 @@ def _open(cfg, directory, run_id, control, *, refresh):
     if "ram_cache_mib" not in original["runtime"]:
         amount = COMMON_FIELDS["runtime.ram_cache_mib"].default
         original = {**original, "runtime": {**original["runtime"], "ram_cache_mib": amount}}
+    if "compute_mode" in cfg["runtime"] and "compute_mode" not in original["runtime"]:
+        original = {**original, "runtime": {**original["runtime"], "compute_mode": "deterministic"}}
     if cfg == data["config"]:
         cfg = original
     if data.get("run_id") != key or original != cfg or Path(data["directory"]) != directory:

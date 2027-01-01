@@ -1,4 +1,4 @@
-import type { Params, Value } from './types.ts'
+import type { Catalog, Params, Value } from './types.ts'
 const stepKey = 'training.max_steps',
   epochsKey = 'training.max_epochs'
 export function enabled(key: string, p: Params) {
@@ -35,4 +35,19 @@ export function updateMode(values: Params, draft: Params | undefined, key: strin
     }
   }
   return { params, inactive }
+}
+
+// Read current runtime requirements from the active engine, even when offline.
+// Do not rewrite an explicit choice when the device or precision changes.
+export function computeConflicts(catalog: Catalog, params: Params) {
+  const reasons = new Map<string, string[]>()
+  for (const rule of catalog.compatibility?.requirements ?? []) {
+    const mode = rule.when['runtime.compute_mode']
+    if (typeof mode !== 'string') continue
+    const failed = Object.entries(rule.requires).some(
+      ([key, value]) => (params[key] ?? catalog.fields[key]?.default) !== value,
+    )
+    if (failed) reasons.set(mode, [...(reasons.get(mode) ?? []), rule.detail])
+  }
+  return reasons
 }

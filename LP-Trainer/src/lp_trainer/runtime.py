@@ -5,6 +5,7 @@ import os
 import sys
 import time
 from collections import deque
+from contextlib import contextmanager
 
 from .files import UserError
 
@@ -56,6 +57,28 @@ def select_device(cfg):
             raise UserError("当前 CUDA 设备不支持 BF16")
         torch.cuda.reset_peak_memory_stats(device)
     return device
+
+
+@contextmanager
+def training_math(accelerated):
+    """Only loosen kernel selection for one opted-in optimizer update."""
+    if not accelerated:
+        yield
+        return
+    import torch
+    from torch.nn.attention import SDPBackend, sdpa_kernel
+
+    previous = torch.are_deterministic_algorithms_enabled()
+    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
+    try:
+        torch.use_deterministic_algorithms(False)
+        # Prefer fused kernels when the device and input support them. Mixed
+        # caption lengths and unsupported shapes can still use native SDPA.
+        with sdpa_kernel([SDPBackend.FLASH_ATTENTION, SDPBackend.CUDNN_ATTENTION,
+                          SDPBackend.EFFICIENT_ATTENTION, SDPBackend.MATH], set_priority=True):
+            yield
+    finally:
+        torch.use_deterministic_algorithms(previous, warn_only=warn_only)
 
 
 def _working_set():
@@ -110,7 +133,8 @@ class Meter:
 
     def update(self, start, remaining, examples=1):
         # Exclude startup, periodic export and checkpoint I/O.
-        elapsed = time.monotonic() - start
+        # perf_counter avoids coarse Windows monotonic ticks for short steps.
+        elapsed = time.perf_counter() - start
         self.elapsed += elapsed
         self.examples += examples
         self.history.append((elapsed, examples))

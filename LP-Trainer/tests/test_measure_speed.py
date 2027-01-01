@@ -1,0 +1,44 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.measure_speed import summarize
+
+
+class MeasurementTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.report = dict(run_id="one", status="completed", step=13, updated=3, trained_examples=5,
+                           update_seconds=6.0, seconds=12.0, setup_seconds=1.0,
+                           save_seconds=3.0, preview_seconds=2.0)
+        self.events = [dict(run_id="one", event="training", compute_mode="fast_int8", offloaded=12)]
+        for step, elapsed in [(11, 4.0), (12, 1.0), (13, 1.0)]:
+            self.events.append(dict(run_id="one", event="progress", epoch=2 if step == 13 else 1,
+                                    step=step, examples=1 if step == 12 else 2, update_seconds=elapsed))
+
+    def measure(self, warmup=1):
+        (self.folder / "result.json").write_text(json.dumps(self.report), encoding="utf8")
+        (self.folder / "events.jsonl").write_text("\n".join(map(json.dumps, self.events)), encoding="utf8")
+        return summarize(self.folder, warmup)
+
+    def test_resume_excludes_old_steps_and_counts_actual_examples(self):
+        result = self.measure()
+        self.assertEqual(result["mode"], "fast_int8")
+        self.assertEqual(result["update_it_s"], 0.5)
+        self.assertEqual(result["steady_it_s"], 1.0)
+        self.assertEqual(result["epoch_it_s"], {1: 0.4, 2: 1.0})
+        self.assertEqual(result["train_stage_it_s"], 0.25)
+        self.assertEqual(result["images_s"], 0.83333)
+        self.assertIsNone(self.measure(3)["steady_it_s"])
+        self.assertEqual(self.measure(0)["steady_it_s"], 0.5)
+
+    def test_damaged_history_is_not_a_benchmark(self):
+        for changes in ({"run_id": "other"}, {"step": 9}, {"update_seconds": 4}, {"examples": 99}):
+            old = self.events[-1]
+            self.events[-1] = {**old, **changes}
+            with self.assertRaises(ValueError):
+                self.measure()
+            self.events[-1] = old

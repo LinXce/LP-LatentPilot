@@ -26,7 +26,8 @@ import {
   focusField,
   edit,
 } from '../flow/editor'
-import { enabled, fieldsFor, setField, parsed } from '../flow/fields'
+import { catalogFor, enabled, fieldsFor, setField, parsed } from '../flow/fields'
+import { computeConflicts } from '../flow/conditional'
 import { specs, notify, online } from '../client'
 import { label, display, quick } from '../flow/labels'
 import { icons, color } from '../flow/visual'
@@ -58,6 +59,11 @@ watch(
   },
   { immediate: true },
 )
+const unavailable = computed(() => {
+  const n = current.value
+  return n?.kind === 'runtime' ? computeConflicts(catalogFor(n), n.params) : new Map<string, string[]>()
+})
+const modeReasons = computed(() => [...new Set([...unavailable.value.values()].flat())].join('。'))
 const warnings = computed(() =>
   current.value
     ? hints(doc.value, current.value, specs.value[current.value.kind], fieldsFor(current.value))
@@ -186,6 +192,9 @@ function duplicateSelection() {
       </label>
       <div class="scroll" :key="current.id">
         <p v-for="(h, i) in warnings" :key="'warning' + i" class="warning hint">{{ h.message }}</p>
+        <p v-if="current.kind === 'runtime' && !affected.length" class="warning hint">
+          将「资源」输出连到训练任务的「运行资源」输入，设置才会生效。
+        </p>
         <label v-if="records.length && !readonly" class="branch-info">
           画布观察记录
           <select
@@ -270,6 +279,21 @@ function duplicateSelection() {
               <br />
               {{ o.key }} · 默认 {{ display(o.f.default) || '空' }}
             </p>
+            <p
+              v-if="o.key === 'runtime.compute_mode' && modeReasons"
+              :class="unavailable.has(String(o.value)) ? 'error' : 'detail'"
+            >
+              {{ modeReasons }}
+            </p>
+            <p
+              v-else-if="o.key === 'runtime.compute_mode' && o.value !== o.f.default && help !== o.key"
+              class="detail"
+            >
+              <template v-if="o.value === 'fast_int8'">
+                已量化的 INT8 底模可保留原始精度，浮点底模需将底模存储精度设为 INT8。
+              </template>
+              加速训练可能产生数值差异，完整续训需保留此模式。
+            </p>
             <p v-if="o.key === 'sample.use_ema' && !o.allowed" class="detail">
               先在训练任务中启用 EMA 窗口。
             </p>
@@ -292,7 +316,14 @@ function duplicateSelection() {
                 :disabled="readonly || !o.allowed"
                 @change="change($event, o.key)"
               >
-                <option v-for="v in o.f.choices" :key="String(v)" :value="v">{{ display(v) }}</option>
+                <option
+                  v-for="v in o.f.choices"
+                  :key="String(v)"
+                  :value="v"
+                  :disabled="o.key === 'runtime.compute_mode' && unavailable.has(String(v))"
+                >
+                  {{ display(v) }}
+                </option>
               </select>
               <PathPicker
                 v-else-if="o.f.path || o.key === 'model.search_dirs'"

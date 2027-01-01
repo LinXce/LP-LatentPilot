@@ -18,15 +18,18 @@ const warnings = computed(() => hints(doc.value, n.value, spec.value, fieldsFor(
 const rows = computed(() => {
   if (spec.value?.version !== n.value.version) return []
   const fields = fieldsFor(n.value)
-  return (quick[n.value.kind] ?? []).map((k) => {
-    const key = shortKey(n.value, k),
-      field = fields[key],
-      v = n.value.params[key] ?? field?.default
-    const path = !!field?.path
-    const text =
-      path && v ? (roots.value.find((x) => x.ref === v)?.name ?? String(v).split('/').at(-1)) : display(v)
-    return { key, field, v, path, text }
-  })
+  return (quick[n.value.kind] ?? [])
+    .map((k) => {
+      const key = shortKey(n.value, k),
+        field = fields[key],
+        v = n.value.params[key] ?? field?.default
+      const path = !!field?.path
+      const text =
+        path && v ? (roots.value.find((x) => x.ref === v)?.name ?? String(v).split('/').at(-1)) : display(v)
+      const short = key === 'runtime.compute_mode' && v === 'fast_int8' ? 'INT8 加速' : text
+      return { key, field, v, path, text, short }
+    })
+    .filter((row) => row.field)
 })
 function openField(key: string) {
   jump(n.value.id, key)
@@ -113,7 +116,7 @@ function chooseTarget() {
           <span>{{ label(r.key) }}</span>
           <i v-if="typeof r.v === 'boolean'" :class="['toggle', { on: r.v }]"></i>
           <template v-else>
-            <b :class="{ missing: r.path && !r.text }">{{ r.text || (r.path ? '选择目录' : '未设置') }}</b>
+            <b :class="{ missing: r.path && !r.text }">{{ r.short || (r.path ? '选择目录' : '未设置') }}</b>
             <component :is="r.path ? Folder : ChevronRight" :size="13" />
           </template>
         </button>

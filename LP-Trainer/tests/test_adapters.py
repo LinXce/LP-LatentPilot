@@ -200,15 +200,18 @@ class AdapterTests(unittest.TestCase):
     def test_displayed_requirements_and_live_checks_match(self):
         schema = config.schema(BASE.id, "lora")
         rules = schema["compatibility"]["requirements"]
-        self.assertEqual(len(rules), 2)
+        modes = schema["fields"]["runtime.compute_mode"]["choices"]
+        self.assertEqual(len(rules), 2 + 2 * (len(modes) - 1))
         for rule in rules:
             options = config.load(self.legacy)
+            options["runtime"]["device"] = "cuda"
+            options["training"]["precision"] = "bf16"
             for path, value in rule["when"].items():
                 group, key = path.split(".")
                 options[group][key] = value
             for path, value in rule["requires"].items():
                 group, key = path.split(".")
-                options[group][key] = False if value is True else "cpu"
+                options[group][key] = {True: False, "cuda": "cpu", "bf16": "fp32"}[value]
             with (self.subTest(rule), patch("lp_trainer.models.inputs.describe",
                                             side_effect=AssertionError("acquisition")),
                   self.assertRaisesRegex(UserError, rule["detail"])):

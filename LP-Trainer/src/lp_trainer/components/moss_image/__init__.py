@@ -8,11 +8,21 @@ from ...models.moss_layout import projections
 from ..base import BaseModel, CacheKeys, Requirement, Support
 from . import settings
 
+_FAST_REQUIREMENTS = tuple(
+    Requirement("runtime.compute_mode", mode, key, value, message)
+    for mode in settings.FAST_MODES
+    for key, value, message in (
+        ("runtime.device", "cuda", "训练加速需要 CUDA 设备"),
+        ("training.precision", "bf16", "训练加速需要 BF16 训练精度"),
+    )
+)
+
 
 class MossImage(BaseModel):
     support = tuple(Support(
         method, storage=("native", "int8", "fp8"), objective="flow_matching", sampler="euler",
         requirements=(
+            *_FAST_REQUIREMENTS,
             Requirement("sample.decode_device", "cuda", "runtime.device", "cuda",
                         "CPU 训练需要使用 CPU 或自动解码"),
             Requirement("runtime.activation_offload", True, "training.gradient_checkpointing", True,
@@ -56,6 +66,10 @@ class MossImage(BaseModel):
         dit = parts["transformer"]["config"]
         if cfg["runtime"]["offload_blocks"] > dit["num_layers"]:
             raise UserError("runtime.offload_blocks 不能超过 DiT 层数")
+        if cfg["runtime"].get("compute_mode") == "fast_int8":
+            from .memory import validate_int8
+
+            validate_int8(parts["transformer"], cfg["runtime"]["base_storage"])
         return projections(dit, options["targets"], options["blocks"])
 
     def estimate(self, cfg, parts, samples, trainable, tokens):

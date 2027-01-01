@@ -1,0 +1,78 @@
+"""Compare completed local training runs, with cold updates and I/O reported separately."""
+
+import argparse
+import json
+import math
+import statistics
+from pathlib import Path
+
+
+def summarize(folder: Path, warmup=1):
+    result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+    count = result["updated"]
+    elapsed = result["update_seconds"]
+    if count < 1 or elapsed <= 0 or result["seconds"] <= 0 or warmup < 0:
+        raise ValueError("需要已记录更新耗时的训练结果，预热步数须非负")
+    start = result["step"] - count
+    times, epochs = [], {}
+    training = {}
+    examples = 0
+    with (folder / "events.jsonl").open(encoding="utf-8") as stream:
+        for line in stream:
+            event = json.loads(line)
+            if event["run_id"] != result["run_id"]:
+                raise ValueError("混有其他任务的事件")
+            if event["event"] == "training":
+                training = event
+            if event["event"] != "progress":
+                continue
+            if event["step"] != start + len(times) + 1:
+                raise ValueError("进度记录缺步、重复或起点不一致")
+            seconds = event["update_seconds"]
+            if not math.isfinite(seconds) or seconds < 0:
+                raise ValueError("进度记录中的更新耗时无效")
+            times.append(seconds)
+            examples += event["examples"]
+            group = epochs.setdefault(event["epoch"], [0, 0.0])
+            group[0] += 1
+            group[1] += seconds
+    if len(times) != count or examples != result["trained_examples"]:
+        raise ValueError("进度记录与结果中的更新数或样本数不一致")
+    if not math.isclose(sum(times), elapsed, abs_tol=0.001 + count * 0.0000005):
+        raise ValueError("进度记录与结果中的更新耗时不一致")
+
+    def rate(n, seconds):
+        return round(n / seconds, 5) if seconds > 0 else None
+
+    steady = times[warmup:]
+    return {
+        "run": folder.name, "status": result["status"],
+        "mode": training.get("compute_mode", "deterministic"),
+        "offloaded": training.get("offloaded"), "trainable": training.get("trainable"),
+        "start_step": start, "updates": count, "examples": examples,
+        "update_seconds": elapsed, "update_it_s": rate(count, elapsed),
+        "images_s": rate(examples, elapsed),
+        "first_seconds": times[0], "warmup_excluded": min(count, warmup),
+        "steady_it_s": rate(len(steady), sum(steady)),
+        "steady_median_seconds": statistics.median(steady) if steady else None,
+        "epoch_it_s": {k: rate(n, s) for k, (n, s) in epochs.items()},
+        "train_stage_seconds": result["seconds"], "train_stage_it_s": rate(count, result["seconds"]),
+        "setup_seconds": result["setup_seconds"], "save_seconds": result["save_seconds"],
+        "preview_seconds": result["preview_seconds"], "peak_allocated_mib": result.get("peak_allocated_mib"),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("runs", nargs="+", type=Path, help="directories containing result.json and events.jsonl")
+    parser.add_argument("--warmup", type=int, default=1, help="only excluded from steady-state metrics")
+    args = parser.parse_args()
+    try:
+        reports = [summarize(folder, args.warmup) for folder in args.runs]
+        print(json.dumps(reports, ensure_ascii=False, allow_nan=False, indent=2))
+    except (OSError, TypeError, ValueError, KeyError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

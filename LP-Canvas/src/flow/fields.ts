@@ -4,10 +4,13 @@ import type { Block, Field, Value } from './types'
 import { adapterKey, modelKey, selection } from './graph'
 import { doc, patch } from './editor'
 import { snapshot } from '../client'
-export function fieldsFor(n: Block) {
+export function catalogFor(n: Block) {
   const [model, adapter] = selection(doc.value, n)
   const catalogs = snapshot.value.catalogs
-  return (catalogs[model + '/' + adapter] ?? Object.values(catalogs)[0]).fields
+  return catalogs[model + '/' + adapter] ?? Object.values(catalogs)[0]
+}
+export function fieldsFor(n: Block) {
+  return catalogFor(n).fields
 }
 export function shortKey(n: Block, key: string) {
   if (key === 'rank' || key === 'alpha') return String(n.params[adapterKey] ?? 'lora') + '.' + key

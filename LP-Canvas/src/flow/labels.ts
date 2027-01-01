@@ -80,6 +80,7 @@ export const labels: Record<string, string> = {
   text_reserve_gib: '文本预留 (GiB)',
   offload_blocks: '卸载块数',
   base_storage: '底模存储精度',
+  compute_mode: '训练计算模式',
   activation_offload: '激活卸载',
   auto_offload: '自动卸载',
   train_reserve_gib: '训练预留 (GiB)',
@@ -114,6 +115,9 @@ export const values: Record<string, string> = {
   cuda: 'CUDA',
   cpu: 'CPU',
   native: '原始精度',
+  deterministic: '确定性',
+  fast_bf16: 'BF16 加速',
+  fast_int8: 'INT8 加速（实验）',
 }
 export const quick: Record<string, string[]> = {
   model: ['components.base_model', 'model.root', 'model.offline'],
@@ -121,7 +125,14 @@ export const quick: Record<string, string[]> = {
   subset: ['data.directory', 'data.caption_format', 'data.repeats'],
   dataset: ['data.resolution', 'data.buckets', 'data.max_tokens'],
   optimizer: ['training.optimizer', 'training.learning_rate', 'training.schedule'],
-  runtime: ['runtime.device', 'runtime.auto_offload', 'runtime.activation_offload'],
+  runtime: [
+    'runtime.device',
+    'runtime.compute_mode',
+    'runtime.auto_offload',
+    'training.precision',
+    'runtime.base_storage',
+    'runtime.activation_offload',
+  ],
   output: ['output.name', 'output.parent', 'training.save_every'],
   sample: ['sample.prompts', 'sample.steps', 'sample.every_steps'],
   state: ['resume.state'],

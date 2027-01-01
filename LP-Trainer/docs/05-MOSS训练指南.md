@@ -67,17 +67,48 @@
 2. **图像编码或解码**可启用 VAE 分块。分块可能引入小的数值差异，所以图像缓存按分块开关区分。`sample.decode_device = "auto"` 在显存紧张时改用 CPU 解码，`cpu` 可强制在 CPU 解码。
 3. **文本编码**使用 CPU 词嵌入，按 `text_reserve_gib` 为激活和流式传入的层留空间。增大预留量可让更多层留在 CPU。已验证的 W4A8 码本格式可以按块展开，减少常驻显存。
 4. **训练**的 `offload_blocks` 是手工指定的冻结块卸载数量。启用 `auto_offload` 时，按加载时可用显存、模型尺寸和 `train_reserve_gib` 估算额外卸载量，结果写入 `training.offloaded`。`activation_offload` 需要梯度重算，会增加主存和主机传输开销。估算无法保证随后的其他进程不会占用显存。
-5. **存储精度**默认 `base_storage = "native"`。`int8` 或 `fp8` 在加载时逐行量化浮点 DiT 联合块投影。磁盘权重不变，现成量化层保留原格式。计算前只展开当次投影，反向传播重新展开。量化改变数值，不承诺速度提升。训练精度由 `training.precision` 单独控制。
+5. **存储精度**默认 `base_storage = "native"`。`int8` 或 `fp8` 在加载时逐行量化浮点 DiT 联合块投影。磁盘权重不变，现成量化层保留原格式。在确定性或 BF16 加速模式下，只展开当次投影，反向传播重新展开。量化会改变数值，单独切换存储精度不能保证加速。训练精度由 `training.precision` 单独控制。
+
+### 训练计算模式
+
+仅对新任务选择计算模式。旧配置和工作流缺少 `runtime.compute_mode` 时使用 `deterministic`，无需重写。画布入口在「运行资源」的「训练计算模式」。若模板中没有该节点，请添加它并连到「训练任务」的「运行资源」输入。命令行用户可合并以下字段到已有 TOML 的对应分组。
+
+```toml
+[training]
+precision = "bf16"
+
+[runtime]
+device = "cuda"
+compute_mode = "fast_int8"
+base_storage = "native"
+auto_offload = true
+```
+
+| 取值 | 使用条件 | 训练时的变化 |
+| --- | --- | --- |
+| `deterministic` | 默认，可用 CPU 或 CUDA | 保留原确定性计算顺序、设置摘要和旧保存点兼容性 |
+| `fast_bf16` | CUDA、BF16 | 优先使用高效注意力、融合归一化和门控。AdamW 启用融合更新。支持当前引擎能读的浮点及量化底模 |
+| `fast_int8` | CUDA、BF16、联合块的冻结投影全部是 INT8 | 额外逐行量化投影输入和反向梯度，做整数矩阵乘法。适配器仍保留 FP32 可训练参数。实验性，需评估样图和收敛情况 |
+
+- 原生 INT8 底模保留 `base_storage = "native"`。浮点底模用 `base_storage = "int8"` 在载入时转换，磁盘文件不变。联合块已有 FP8 或 W4 投影时改用 `fast_bf16`。文本编码器的量化格式不决定 DiT 的计算模式。
+- 加速模式只在训练更新期间放宽确定性限制。采样使用原推理路径。设备或 PyTorch 不支持可选 NVRTC 算子时发出警告并使用 PyTorch 等价实现。INT8 矩阵乘法不可用时会明确报错。训练过程不会为这些算子联网安装依赖。
+- 保留 `gradient_checkpointing = true` 时，加速模式会根据可用显存、预留量和微批的最大序列长度决定能保留多少注意力结果和块激活。`activation_offload = true` 会关闭这部分额外保留。显存紧张时可增加 `train_reserve_gib`，或启用激活卸载。
+- 手工卸载的冻结块仍保留在 CPU。INT8 加速在满足内存条件时用两块显存缓冲预取相邻层，减少等待传输的时间。会使用锁页主存，36 个标准块约需 3.8 GiB。主存或显存不足时继续逐次换入。不同 CPU、PCIe 和显卡之间的收益可能不同。
+- 同一随机种子下，加速模式也可能产生不同的梯度和权重。完整续训必须沿用原计算模式。切换模式请用 `resume.weights` 初始化新任务，重新开始优化器、步数和学习率计划。
+
+详见[训练加速实测和复测步骤](../experiments/0.3.1-dev1训练加速验证.md)。
 
 ### 读取资源和耗时
 
-`check` 返回的 `estimates` 含训练参数个数、权重、优化器、EMA、底模存储和预留字节数。此时还没有编码字幕，`max_text_tokens` 为空。训练阶段的 `memory_plan` 按实际缓存中最长的训练字幕重新计算，单独的预览提示不计入训练长度。`estimated_device_bytes` 是只按手动卸载计算的估计，`estimated_after_offload_bytes` 计入实际选定的卸载块。空闲量不足时会给出提示。显存估计没有包含其他应用和驱动的后续内存变化。
+`check` 返回的 `estimates` 含训练参数个数、权重、优化器、EMA、底模存储和预留字节数。此时还没有编码字幕，`max_text_tokens` 为空。训练阶段的 `memory_plan` 按实际缓存中最长的训练字幕重新计算，单独的预览提示不计入训练长度。`estimated_device_bytes` 是只按手动卸载计算的估计，`estimated_after_offload_bytes` 计入实际选定的卸载块、预取缓冲和额外保留的激活。`acceleration` 事件给出融合算子、实际预取块数和保留块数。空闲量不足时会给出提示。显存估计没有包含其他应用和驱动的后续内存变化。
 
 `train_reserve_gib` 为自动卸载预留量的下限，估算同时考虑实际微批、梯度重算、激活卸载、优化器和 EMA。`runtime.auto_offload = false` 时保留手动设置。显存和进程内存的实测值以各阶段结束事件为准。
 
 - `peak_allocated_mib` 和 `peak_reserved_mib` 表示 PyTorch 分配峰值和保留峰值，`peak_process_mib` 表示当前进程的峰值工作集。各阶段独立启动，不能直接把多个峰值相加。
 - `progress.it_per_sec` 是每秒优化器更新数，`images_per_sec` 是每秒实际处理样本数，使用最近最多 20 次更新。`eta_seconds` 不计保存和预览开销。
 - `result.json` 记录本次更新数、实际样本数、准备、更新、保存、采样及训练进程内的总耗时。缓存阶段另有 `seconds`。恢复任务的 `step` 计入已完成的步数，`updated` 只计本次执行的更新。
+
+源码环境可用 `python tools/measure_speed.py "运行目录"` 读取已结束任务的结果和事件。`update_it_s` 包含第一步，`steady_it_s` 默认跳过首步，`train_stage_it_s` 额外计入装载、保存和预览，三者都不含单独的编码缓存阶段。可提供多个目录逐项对照。
 
 ## 训练中采样
 

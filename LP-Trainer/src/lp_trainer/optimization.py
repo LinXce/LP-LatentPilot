@@ -36,11 +36,11 @@ class Lion(torch.optim.Optimizer):
         return loss
 
 
-def make_optimizer(parameters, args):
+def make_optimizer(parameters, args, *, fused=False):
     kw = {"lr": args["learning_rate"], "weight_decay": args["weight_decay"]}
     if args["optimizer"] == "lion":
         return Lion(parameters, **kw)
-    return torch.optim.AdamW(parameters, **kw, foreach=False, fused=False)
+    return torch.optim.AdamW(parameters, **kw, foreach=False, fused=fused)
 
 
 class Average:

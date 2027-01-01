@@ -20,6 +20,8 @@ export default defineConfig({
     },
   ],
   base: './',
+  // Local training runs and previous benchmark builds are never app entries.
+  optimizeDeps: { entries: ['index.html'] },
   build: {
     modulePreload: false,
     rollupOptions: { output: { format: 'iife', inlineDynamicImports: true } },
@@ -27,6 +29,7 @@ export default defineConfig({
   define: { __CANVAS_VERSION__: JSON.stringify(pkg.version) },
   server: {
     port: 5173,
+    watch: { ignored: ['**/local/**'] },
     strictPort: true,
     host: '127.0.0.1',
     proxy: { '/api': { target: process.env.LP_BACKEND || 'http://127.0.0.1:7357', changeOrigin: false } },

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { example, readWorkflow, upstream, connect, selection, offline, edgeKey } from '../src/flow/graph.ts'
+import { templates } from '../src/flow/templates.ts'
 import type { Pin } from '../src/flow/types.ts'
 import { bounds, fit } from '../src/flow/visual.ts'
 const specs = offline.capabilities.nodes
@@ -15,7 +16,7 @@ test('template has one executable six-node branch', () => {
 test('catalog and native selection cover the four supported pairs', () => {
   for (const pair of offline.capabilities.components.compatibility) {
     const catalog = offline.catalogs[pair.base_model + '/' + pair.adapter]
-    assert.equal(Object.keys(catalog.fields).length, pair.adapter === 'lora' ? 94 : 95)
+    assert.equal(Object.keys(catalog.fields).length, pair.adapter === 'lora' ? 95 : 96)
     assert.equal(catalog.fields['components.adapter'].default, pair.adapter)
     for (const f of Object.values(catalog.fields))
       assert.ok(f.owner === 'protocol' || Object.hasOwn(specs, f.owner))
@@ -84,4 +85,26 @@ test('corrupted list drafts, duplicate links and invalid zoom never reach compon
   assert.deepEqual(read().nodes[1], w.nodes[1])
   w.edges.push(w.edges[0])
   assert.throws(read)
+})
+
+test('the opt-in INT8 benchmark binds every override to its owner and leaves the 16 GB template intact', () => {
+  const original = templates.find((t) => t.title === 'MOSS 16 GB · 1024')!
+  const speed = templates.find((t) => t.title.endsWith('INT8 测速'))!.create()
+  assert.deepEqual(readWorkflow(JSON.stringify(speed)), speed)
+  assert.equal(upstream(speed).size, speed.nodes.length)
+  const fields = offline.catalogs['moss_image_base/lora'].fields
+  for (const n of speed.nodes)
+    for (const key of Object.keys(n.params)) assert.equal(fields[key]?.owner, n.kind, key)
+  const params = Object.assign({}, ...speed.nodes.map((n) => n.params))
+  assert.equal(params['runtime.compute_mode'], 'fast_int8')
+  assert.equal(params['runtime.offload_blocks'], 36)
+  assert.equal(params['training.gradient_accumulation_steps'], 1)
+  assert.deepEqual(
+    params['lora.blocks'],
+    Array.from({ length: 32 }, (_, i) => i + 10),
+  )
+  assert.ok(!speed.nodes.some((n) => n.kind === 'sample'))
+  const previous = original.create()
+  assert.equal(previous.nodes.find((n) => n.kind === 'runtime')!.params['runtime.compute_mode'], undefined)
+  assert.ok(previous.nodes.some((n) => n.kind === 'sample'))
 })

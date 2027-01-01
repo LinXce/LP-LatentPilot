@@ -64,9 +64,12 @@ function continueTemplate() {
   return w
 }
 
-function preset() {
+const speedTitle = 'MOSS 16 GB · INT8 测速'
+
+// Keep the memory-first template independent of the opt-in training benchmark.
+function preset(speed = false) {
   const w = example()
-  w.name = 'MOSS 16 GB · 1024'
+  w.name = speed ? speedTitle : 'MOSS 16 GB · 1024'
   const options: Record<string, Params> = {
     model: { 'model.offline': true },
     subset: { 'data.caption_format': 'text' },
@@ -126,13 +129,45 @@ function preset() {
       'sample',
     ),
   )
-  for (const port of ['optimizer', 'runtime', 'sample']) w.edges.push(link(port, 'train', port))
+  if (speed) {
+    // The benchmark matches the measured 76-example workload. A 1040 area
+    // limit preserves the two 672x1568 buckets without changing the images.
+    const overrides: Record<string, Params> = {
+      dataset: { 'data.resolution': 1040 },
+      adapter: {
+        'lora.blocks': Array.from({ length: 32 }, (_, i) => i + 10),
+        'lora.rank': 32,
+        'lora.alpha': 128,
+      },
+      optimizer: { 'training.learning_rate': 0.00005, 'training.warmup_steps': 8 },
+      runtime: {
+        'runtime.device': 'cuda',
+        'runtime.compute_mode': 'fast_int8',
+        'runtime.offload_blocks': 36,
+        'runtime.activation_offload': false,
+        'training.gradient_checkpointing': true,
+      },
+      train: {
+        'training.max_steps': 152,
+        'training.seed': 0,
+        'training.gradient_accumulation_steps': 1,
+        'training.ema_window': 0.1,
+        'training.ema_device': 'device',
+      },
+      output: { 'output.name': 'moss-int8-speed', 'training.save_every': 76 },
+    }
+    w.nodes = w.nodes.filter((n) => n.kind !== 'sample')
+    for (const n of w.nodes) Object.assign(n.params, overrides[n.kind])
+  }
+  const ports = speed ? ['optimizer', 'runtime'] : ['optimizer', 'runtime', 'sample']
+  for (const port of ports) w.edges.push(link(port, 'train', port))
   return { ...w, nodes: layout(w) }
 }
 
 export const templates: { title: string; create: () => Workflow }[] = [
   { title: 'MOSS 单任务', create: example },
   { title: 'MOSS 16 GB · 1024', create: preset },
+  { title: speedTitle, create: () => preset(true) },
   { title: 'LoRA 与 LoKr 对照', create: compareTemplate },
   { title: '从已有保存点继续', create: continueTemplate },
 ]

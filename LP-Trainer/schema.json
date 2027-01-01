@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.3.0",
+  "engine_version": "0.3.1.dev1",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -89,6 +89,42 @@
         "requirements": [
           {
             "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
               "sample.decode_device": "cuda"
             },
             "requires": {
@@ -147,6 +183,42 @@
           "runtime.ram_cache_mib"
         ],
         "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
           {
             "when": {
               "sample.decode_device": "cuda"
@@ -209,6 +281,42 @@
         "requirements": [
           {
             "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
               "sample.decode_device": "cuda"
             },
             "requires": {
@@ -267,6 +375,42 @@
           "runtime.ram_cache_mib"
         ],
         "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
           {
             "when": {
               "sample.decode_device": "cuda"
@@ -329,6 +473,42 @@
       "runtime.ram_cache_mib"
     ],
     "requirements": [
+      {
+        "when": {
+          "runtime.compute_mode": "fast_bf16"
+        },
+        "requires": {
+          "runtime.device": "cuda"
+        },
+        "detail": "训练加速需要 CUDA 设备"
+      },
+      {
+        "when": {
+          "runtime.compute_mode": "fast_bf16"
+        },
+        "requires": {
+          "training.precision": "bf16"
+        },
+        "detail": "训练加速需要 BF16 训练精度"
+      },
+      {
+        "when": {
+          "runtime.compute_mode": "fast_int8"
+        },
+        "requires": {
+          "runtime.device": "cuda"
+        },
+        "detail": "训练加速需要 CUDA 设备"
+      },
+      {
+        "when": {
+          "runtime.compute_mode": "fast_int8"
+        },
+        "requires": {
+          "training.precision": "bf16"
+        },
+        "detail": "训练加速需要 BF16 训练精度"
+      },
       {
         "when": {
           "sample.decode_device": "cuda"
@@ -1266,6 +1446,21 @@
       "required": false,
       "multiple_of": null,
       "type": "float"
+    },
+    "runtime.compute_mode": {
+      "default": "deterministic",
+      "detail": "默认沿用确定性训练。BF16 加速优先使用融合算子和高效注意力。实验性 INT8 加速还会逐行量化冻结投影的输入和反向梯度，需要 INT8 底模或 INT8 存储。加速模式仅用于 CUDA 和 BF16，结果可能有数值差异。完整续训须使用原模式。",
+      "choices": [
+        "deterministic",
+        "fast_bf16",
+        "fast_int8"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
     },
     "runtime.offload_blocks": {
       "default": 0,

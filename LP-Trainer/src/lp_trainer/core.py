@@ -12,7 +12,7 @@ from .components.base import TrainingSession
 from .files import UserError, plain_path, write_json
 from .optimization import Average, make_optimizer
 from .plan import cursor, epoch_batches, learning_rate, preview_due, training_plan
-from .runtime import Meter, peak, select_device
+from .runtime import Meter, peak, select_device, training_math
 from .validation import check_resume_source
 
 
@@ -56,7 +56,9 @@ def train(run):
         return 130
     session, adapter = run.selection.build(run, device, tokens=reader.max_training_tokens)
     params = adapter.params
-    optimizer = make_optimizer(params.values(), args)
+    mode = cfg["runtime"].get("compute_mode", "deterministic")
+    accelerated = mode != "deterministic" and device.type == "cuda"
+    optimizer = make_optimizer(params.values(), args, fused=accelerated)
     average = Average(args, target, device)
     step, epoch, offset = 0, 0, 0
     if cfg["resume"]["state"]:
@@ -70,7 +72,7 @@ def train(run):
     check_resume_source(cfg, run.resume_source)
     start_step = step
     info = {**run.selection.ids, "layers": adapter.layer_count, "start_step": step,
-            "offloaded": session.offloaded,
+            "offloaded": session.offloaded, "compute_mode": mode,
             "trainable": sum(p.numel() for p in params.values()), "examples": plan.examples,
             "batches": plan.batches, "steps_per_epoch": plan.steps_per_epoch,
             "total_steps": target, "total_epochs": plan.total_epochs}
@@ -119,11 +121,12 @@ def train(run):
     sample_errors = preview(epoch + int(offset > 0)) if sample["at_start"] else 0
     batches = epoch_batches(samples, args["batch_size"], seed, epoch)
     while step < target and not run.stopping():
-        start = time.monotonic()
+        start = time.perf_counter()
         group = batches[offset:offset + accumulation]
         lr = learning_rate(args, step + 1, target)
         optimizer.param_groups[0]["lr"] = lr
-        loss, norm, count = update(session, params, optimizer, args, reader, group, device, generator)
+        with training_math(accelerated):
+            loss, norm, count = update(session, params, optimizer, args, reader, group, device, generator)
         average.update(params)
         step += 1
         finished_epoch = epoch + 1

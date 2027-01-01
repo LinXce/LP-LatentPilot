@@ -81,7 +81,7 @@ class ResourceTests(unittest.TestCase):
 
     def test_rates_count_real_examples_and_ignore_gaps(self):
         meter = Meter()
-        with patch("lp_trainer.runtime.time.monotonic", side_effect=[12., 43.]):
+        with patch("lp_trainer.runtime.time.perf_counter", side_effect=[12., 43.]):
             first = meter.update(10., 3, 4)
             second = meter.update(41., 2, 1)
         self.assertEqual(first["it_per_sec"], 0.5)

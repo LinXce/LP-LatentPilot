@@ -31,6 +31,7 @@ await withPage(async (page) => {
   const errors = []
   for (const [name, tag] of [
     ['MOSS 16 GB · 1024', '16gb'],
+    ['MOSS 16 GB · INT8 测速', 'speed'],
     ['从已有保存点继续', 'resume'],
     ['LoRA 与 LoKr 对照', 'compare'],
   ]) {

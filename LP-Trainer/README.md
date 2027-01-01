@@ -1,8 +1,10 @@
 # LP-Trainer
 
-**LP-Trainer 0.3.0** 支持单卡上的 MOSS-Image Base、SFT 和 LoRA、LoKr 四种组合。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、分阶段缓存、训练中采样、完整续训和权重导出。
+**LP-Trainer 0.3.1.dev1** 支持单卡上的 MOSS-Image Base、SFT 和 LoRA、LoKr 四种组合。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、分阶段缓存、训练中采样、完整续训和权重导出。
 
-[版本说明](CHANGELOG.md) · [训练指南](docs/05-MOSS训练指南.md) · [选择底模](docs/06-底模组件.md) · [微调算法与保存点](docs/07-微调算法与保存点.md) · [LoKr 训练](docs/08-LoKr训练.md) · [诊断与故障恢复](docs/09-诊断与故障恢复.md) · [本轮开发与复查](experiments/0.3.0独立画布联调与复查.md) · [MOSS 实测](experiments/MOSS训练与采样验证.md) · [配置字段](schema.json) · [支持范围](docs/01-项目范围.md)
+[版本说明](CHANGELOG.md) · [训练指南](docs/05-MOSS训练指南.md) · [选择底模](docs/06-底模组件.md) · [微调算法与保存点](docs/07-微调算法与保存点.md) · [LoKr 训练](docs/08-LoKr训练.md) · [诊断与故障恢复](docs/09-诊断与故障恢复.md) · [训练加速验证](experiments/0.3.1-dev1训练加速验证.md) · [0.3.0 开发与复查](experiments/0.3.0独立画布联调与复查.md) · [MOSS 实测](experiments/MOSS训练与采样验证.md) · [配置字段](schema.json) · [支持范围](docs/01-项目范围.md)
+
+在 CUDA 上使用 BF16 训练时，可通过 `runtime.compute_mode` 选择 `fast_bf16` 或实验性 `fast_int8`。默认 `deterministic` 保留旧配置的计算方式。加速会改变浮点计算顺序，INT8 还会量化冻结投影的输入与反向梯度。请按[训练计算模式](docs/05-MOSS训练指南.md#训练计算模式)设置底模和显存选项。
 
 ## 使用独立画布
 
@@ -132,7 +134,7 @@ uv pip check --python .venv/Scripts/python.exe
 .\.venv\Scripts\python.exe -m unittest discover -v
 ```
 
-使用本地交付包时，先安装上面的两组依赖，再选择 wheel 安装命令。以下路径从交付包解压后的目录起算。仅运行训练不需要源码验证工具。
+使用 0.3.0 本地交付包时，先安装上面的两组依赖，再选择 wheel 安装命令。以下路径从交付包解压后的目录起算。仅运行训练不需要源码验证工具。
 
 ```powershell
 uv pip install --python .venv/Scripts/python.exe --no-deps .\wheels\lp_trainer-0.3.0-py3-none-any.whl
@@ -142,10 +144,11 @@ uv pip check --python .venv/Scripts/python.exe
 
 [依赖版本](requirements-win-cu130.txt) · [第三方来源](THIRD_PARTY.md) · [路线](ROADMAP.md) · [架构](docs/02-技术架构.md) · [管理器接入](docs/03-管理器接入.md) · [验收方案](docs/04-验收方案.md)
 
-源码仓库提供以下可选验证工具，训练本身不依赖它们。使用方法与实测结果见[本版验证记录](experiments/0.3.0独立画布联调与复查.md)和[早期实验](experiments/MOSS训练与采样验证.md)。
+源码仓库提供以下可选验证工具，训练本身不依赖它们。使用方法与实测结果见[训练加速验证](experiments/0.3.1-dev1训练加速验证.md)、[0.3.0 验证记录](experiments/0.3.0独立画布联调与复查.md)和[早期实验](experiments/MOSS训练与采样验证.md)。
 
 - [生成管理器使用的源码目录和参数描述](tools/manager_package.py)
 - [对照管理器导出配置和引擎解析结果](tools/manager_roundtrip.py)
+- [统计训练速度、逐轮吞吐和保存开销](tools/measure_speed.py)
 - [比较保存点和出图像素](tools/compare_runs.py)
 - [固定噪声评估拟合程度](tools/evaluate_fit.py)
 - [对照 Anima 与 Kohaku 的数值行为](tools/verify_reference.py)

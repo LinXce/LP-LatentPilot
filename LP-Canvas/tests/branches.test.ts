@@ -14,6 +14,7 @@ import {
 } from '../src/flow/graph'
 import { differences, exchange } from '../src/flow/documents'
 import { hints } from '../src/flow/hints'
+import { computeConflicts } from '../src/flow/conditional'
 import type { Workflow } from '../src/flow/types'
 
 test('All templates round-trip, bind no absolute path and have compatible pins', () => {
@@ -108,4 +109,22 @@ test('sampling hints follow the engine when empty prompts disable previews', () 
   assert.deepEqual(warnings(), ['sample.at_end'])
   n.params['sample.at_start'] = true
   assert.deepEqual(warnings(), [])
+})
+
+test('runtime modes honor the selected catalog and keep explicit choices on device changes', () => {
+  for (const catalog of Object.values(offline.catalogs)) {
+    const mode = catalog.fields['runtime.compute_mode']
+    assert.equal(mode.owner, 'runtime')
+    assert.equal(mode.default, 'deterministic')
+    assert.deepEqual(mode.choices, ['deterministic', 'fast_bf16', 'fast_int8'])
+    assert.equal(computeConflicts(catalog, {}).size, 0)
+    const selected = { 'runtime.compute_mode': 'fast_int8', 'runtime.device': 'cpu' }
+    const blocked = computeConflicts(catalog, selected)
+    assert.equal(blocked.has('deterministic'), false)
+    for (const fast of ['fast_bf16', 'fast_int8']) {
+      assert.match(blocked.get(fast)!.join(' '), /CUDA/)
+      assert.match(computeConflicts(catalog, { 'training.precision': 'fp32' }).get(fast)!.join(' '), /BF16/)
+    }
+    assert.equal(selected['runtime.compute_mode'], 'fast_int8')
+  }
 })

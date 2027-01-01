@@ -7,6 +7,7 @@ from ...models.moss_layout import TARGETS
 from ..base import Field
 
 JOINT_BLOCKS = 42
+FAST_MODES = ("fast_bf16", "fast_int8")
 
 PROJECTION_FIELDS = {
     "targets": Field("all", "参与适配的联合块投影", tuple(TARGETS)),
@@ -29,6 +30,13 @@ FIELDS = {
     "training.huber_delta": Field(1.0, "Huber 损失转折点", (), 1e-6, 1000),
     "training.weighting": Field("none", "按速度、干净样本或噪声空间加权", ("none", "x0", "eps")),
     "runtime.text_reserve_gib": Field(3.0, "文本编码为激活与换入层保留的显存", (), 1, 128),
+    "runtime.compute_mode": Field(
+        "deterministic",
+        "默认沿用确定性训练。BF16 加速优先使用融合算子和高效注意力。实验性 INT8 加速还会"
+        "逐行量化冻结投影的输入和反向梯度，需要 INT8 底模或 INT8 存储。加速模式仅用于 CUDA "
+        "和 BF16，结果可能有数值差异。完整续训须使用原模式。",
+        ("deterministic", *FAST_MODES),
+    ),
     "runtime.offload_blocks": Field(0, "保留在 CPU、按需传入显卡的冻结 DiT 块数", (), 0, JOINT_BLOCKS),
     "runtime.base_storage": Field("native", "浮点 DiT 投影的存储精度，已量化文件保持原格式",
                                   ("native", "int8", "fp8")),
