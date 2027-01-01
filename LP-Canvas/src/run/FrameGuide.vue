@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import { Crop, Grid3x3, ArrowLeftRight } from '@lucide/vue'
 import type { PromptRow } from '../flow/types'
@@ -27,16 +28,16 @@ function size(width: number, height: number) {
 }
 </script>
 <template>
-  <section class="frame-guide" aria-label="画幅预览">
+  <section class="frame-guide" :aria-label="tx('画幅预览')">
     <header>
       <Crop :size="15" />
-      <strong>{{ pending ? '正在生成 · 画幅预览' : '画幅预览' }}</strong>
-      <span v-if="multiple">提示词 {{ number }}</span>
+      <strong>{{ pending ? tx('正在生成 · 画幅预览') : tx('画幅预览') }}</strong>
+      <span v-if="multiple">{{ tx('提示词 {0}', number) }}</span>
       <button
         v-if="!pending"
         :aria-pressed="grid"
-        title="切换三分线"
-        aria-label="切换三分线"
+        :title="tx('切换三分线')"
+        :aria-label="tx('切换三分线')"
         @click="grid = !grid"
       >
         <Grid3x3 :size="16" />
@@ -149,9 +150,9 @@ function size(width: number, height: number) {
     </div>
     <div class="dimensions">
       {{ row.width || '—' }} × {{ row.height || '—' }} px
-      <span>尺寸示意</span>
+      <span>{{ tx('尺寸示意') }}</span>
     </div>
-    <div v-if="!review" class="presets" role="group" aria-label="常用画幅">
+    <div v-if="!review" class="presets" role="group" :aria-label="tx('常用画幅')">
       <button
         v-for="[a, b, w, h] in sizes"
         :key="a + 'x' + b"
@@ -168,7 +169,7 @@ function size(width: number, height: number) {
         ></i>
         {{ a }}:{{ b }}
       </button>
-      <button @click="size(row.height, row.width)" aria-label="交换宽高" title="交换宽高">
+      <button @click="size(row.height, row.width)" :aria-label="tx('交换宽高')" :title="tx('交换宽高')">
         <ArrowLeftRight :size="16" />
       </button>
     </div>

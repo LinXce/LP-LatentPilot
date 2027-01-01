@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { ref } from 'vue'
 import { FolderOpen } from '@lucide/vue'
@@ -21,7 +22,7 @@ async function selectFile(e: Event) {
   const file = input.files?.[0]
   if (!file) return
   try {
-    if (file.size > 512000) throw Error('文件超过 512 KB')
+    if (file.size > 512000) throw Error(tx('文件超过 512 KB'))
     text.value = await file.text()
     err.value = ''
   } catch (error) {
@@ -43,37 +44,41 @@ async function apply() {
     }
   } catch (e) {
     const message = errorMessage(e)
-    err.value = message.includes('不支持的配置项 ' + mpKey) ? mpUpgrade : message
+    err.value = message.includes(tx('不支持的配置项 {0}', mpKey)) ? mpUpgrade() : message
   } finally {
     busy.value = false
   }
 }
 </script>
 <template>
-  <Modal title="导入原生配置" @close="importDialog = false">
+  <Modal :title="tx('导入原生配置')" @close="importDialog = false">
     <div class="flex-row">
       <input type="file" ref="chooser" hidden accept=".toml" @change="selectFile" />
       <button class="outline" @click="chooser?.click()">
         <FolderOpen :size="16" />
-        打开 TOML
+        {{ tx('打开 TOML') }}
       </button>
-      <span class="dialog-hint">读取配置后可编辑，原文件保持不变。</span>
+      <span class="dialog-hint">{{ tx('读取配置后可编辑，原文件保持不变。') }}</span>
     </div>
-    <p>相对路径需要先选择配置所在目录，绝对路径可跳过这一步。</p>
+    <p>{{ tx('相对路径需要先选择配置所在目录，绝对路径可跳过这一步。') }}</p>
     <PathPicker field="imports" :value="base" @change="base = String($event || '')" />
-    <p>配置中的模型、数据、缓存和输出位置需要分别授权。输出使用 output.parent，每次分配独立目录。</p>
+    <p>
+      {{ tx('配置中的模型、数据、缓存和输出位置需要分别授权。输出使用 output.parent，每次分配独立目录。') }}
+    </p>
     <textarea
       class="code"
       v-model="text"
       rows="11"
-      aria-label="原生配置"
-      placeholder="粘贴 LP-Trainer TOML"
+      :aria-label="tx('原生配置')"
+      :placeholder="tx('粘贴 LP-Trainer TOML')"
       spellcheck="false"
     />
     <p class="error" v-if="err">{{ err }}</p>
     <template #footer>
-      <button @click="importDialog = false">取消</button>
-      <button class="primary" :disabled="!text.trim() || busy" @click="apply">转为工作流</button>
+      <button @click="importDialog = false">{{ tx('取消') }}</button>
+      <button class="primary" :disabled="!text.trim() || busy" @click="apply">
+        {{ tx('转为工作流') }}
+      </button>
     </template>
   </Modal>
 </template>

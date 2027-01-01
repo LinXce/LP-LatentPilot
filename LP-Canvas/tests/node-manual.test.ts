@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { handbook, manualSections, renderManual } from '../tools/node-manual.ts'
+import { handbook, englishHandbook, manualSections, renderManual } from '../tools/node-manual.ts'
+import { english } from '../src/i18n/english.ts'
+import { withMessages, uiLocale } from '../src/i18n/core.ts'
 import { offline } from '../src/flow/graph.ts'
 import { groups } from '../src/flow/visual.ts'
 import { label } from '../src/flow/labels.ts'
@@ -24,7 +26,47 @@ const hidden = [
   'training.stages',
   'output.directory',
 ]
+function assertLocalOrWebLink(dest: string, base: URL) {
+  const url = new URL(dest, base)
+  if (url.protocol === 'https:') {
+    assert.ok(url.hostname, dest)
+    return
+  }
+  assert.equal(url.protocol, 'file:', dest)
+  assert.ok(existsSync(url), dest)
+}
 const record = (k: string) => '| `' + k + '` |'
+
+test('English and Chinese handbooks cover the same node fields, choices and navigation', () => {
+  const url = new URL('../' + englishHandbook, import.meta.url)
+  const source = readFileSync(url, 'utf8').replace(/\r\n/g, '\n')
+  assert.ok(renderManual(source, 'en') === source, 'Run npm run docs:nodes')
+  assert.throws(() => renderManual(source.replace('### Training task\n', '### Missing\n'), 'en'))
+  assert.equal(uiLocale(), 'zh-CN')
+  const headings = (text: string) => [...text.matchAll(/^(#+) /gm)].map((match) => match[1])
+  assert.deepEqual(headings(source), headings(manual))
+  const translated = withMessages('en', english, () => manualSections(source).sections)
+  assert.deepEqual([...translated.keys()], [...sections.keys()])
+  const fieldOrder = (value: string) =>
+    [...value.matchAll(/^\| [^|]+ \| `([\w.]+)` \| /gm)].map((m) => m[1])
+  for (const [key, part] of translated) {
+    assert.deepEqual(fieldOrder(part.body), fieldOrder(sections.get(key)!), key)
+    assert.doesNotMatch(part.body, /\p{Script=Han}/u)
+  }
+  const anchors = new Set(
+    [...source.matchAll(/^#+ (.+)$/gm)].map(([, h]) =>
+      h
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}_ -]/gu, '')
+        .replaceAll(' ', '-'),
+    ),
+  )
+  assert.equal(anchors.size, headings(source).length)
+  for (const [, dest] of source.matchAll(/\]\(([^)]+)\)/g)) {
+    if (dest.startsWith('#')) assert.ok(anchors.has(dest.slice(1)), dest)
+    else assertLocalOrWebLink(dest, url)
+  }
+})
 
 test('handbook is current and covers every editable and managed key exactly once', () => {
   assert.ok(renderManual(manual) === manual, 'Run npm run docs:nodes after updating the engine or UI')
@@ -57,16 +99,6 @@ test('even plain text contains no generator markers, HTML or hidden reference de
   assert.ok(manual.includes('[返回节点索引](#节点索引)\n\n### 数据集\n'))
   assert.ok(manual.includes('[返回节点索引](#节点索引)\n\n### 训练加速\n'))
 })
-
-function assertLocalOrWebLink(dest: string, base: URL) {
-  const url = new URL(dest, base)
-  if (url.protocol === 'https:') {
-    assert.ok(url.hostname, dest)
-    return
-  }
-  assert.equal(url.protocol, 'file:', dest)
-  assert.ok(existsSync(url), dest)
-}
 
 test('every node is reachable, all heading and local links resolve and all module inputs are linked', () => {
   const slug = (title: string) =>

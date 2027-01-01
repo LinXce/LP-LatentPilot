@@ -87,44 +87,44 @@ wstring duration(double seconds) {
     if (seconds < 0) return L"—";
     long long total = static_cast<long long>(std::min(9e15, round(seconds)));
     auto hours = total / 3600, minutes = (total / 60) % 60;
-    return (hours ? std::to_wstring(hours) + L"时 " : L"") +
-           (hours || minutes ? std::to_wstring(minutes) + L"分 " : L"") +
-           std::to_wstring(total % 60) + L"秒";
+    return (hours ? std::to_wstring(hours) + uiText(L"时 ", L"h ") : L"") +
+           (hours || minutes ? std::to_wstring(minutes) + uiText(L"分 ", L"m ") : L"") +
+           std::to_wstring(total % 60) + uiText(L"秒", L"s");
 }
 
 wstring stageName(const JsonObject& run, const wstring& status) {
     const auto stage = run.GetNamedString(L"stage", L"");
-    if (status == L"queued") return L"排队中";
-    if (status == L"starting") return L"启动中";
-    if (status == L"stopping") return L"正在停止";
-    if (status == L"verifying") return L"核验产物";
-    if (status == L"succeeded") return L"已完成";
-    if (status == L"failed") return L"运行失败";
-    if (status == L"canceled") return L"已取消";
-    if (status == L"stopped") return L"已停止";
-    if (status == L"interrupted") return L"已中断";
+    if (status == L"queued") return uiText(L"排队中", L"Queued");
+    if (status == L"starting") return uiText(L"启动中", L"Starting");
+    if (status == L"stopping") return uiText(L"正在停止", L"Stopping");
+    if (status == L"verifying") return uiText(L"核验产物", L"Verifying outputs");
+    if (status == L"succeeded") return uiText(L"已完成", L"Completed");
+    if (status == L"failed") return uiText(L"运行失败", L"Failed");
+    if (status == L"canceled") return uiText(L"已取消", L"Canceled");
+    if (status == L"stopped") return uiText(L"已停止", L"Stopped");
+    if (status == L"interrupted") return uiText(L"已中断", L"Interrupted");
     auto a = child(run, L"activity");
     wstring cache;
-    if (stage == L"cache-latents") cache = L"图像缓存";
-    if (stage == L"cache-text") cache = L"文本缓存";
+    if (stage == L"cache-latents") cache = uiText(L"图像缓存", L"Caching images");
+    if (stage == L"cache-text") cache = uiText(L"文本缓存", L"Caching text");
     if (a) {
         auto event = a.GetNamedString(L"event", L"");
-        if (event == L"training_paused") return L"训练已暂停";
+        if (event == L"training_paused") return uiText(L"训练已暂停", L"Training paused");
         auto fraction = amount(a, L"completed") + L" / " + amount(a, L"total");
-        if (event == L"calibrating") return L"通道校准 " + fraction;
-        if (event == L"initializing") return L"SVD 初始化 " + fraction;
-        if (event == L"validating") return L"第 " + amount(a, L"step") + L" 步验证 " + fraction;
-        if (event == L"saving") return L"正在保存第 " + amount(a, L"step") + L" 步";
+        if (event == L"calibrating") return uiText(L"通道校准 ", L"Calibrating channels ") + fraction;
+        if (event == L"initializing") return uiText(L"SVD 初始化 ", L"Initializing SVD ") + fraction;
+        if (event == L"validating") return uiText(L"第 ", L"Step ") + amount(a, L"step") + uiText(L" 步验证 ", L" · Validating ") + fraction;
+        if (event == L"saving") return uiText(L"正在保存第 ", L"Saving step ") + amount(a, L"step") + uiText(L" 步", L"");
         if (event == L"sample_progress")
-            return L"采样 " + amount(a, L"iteration") + L" / " + amount(a, L"iterations");
-        if (event == L"download") return L"补齐模型";
+            return uiText(L"采样 ", L"Sampling ") + amount(a, L"iteration") + L" / " + amount(a, L"iterations");
+        if (event == L"download") return uiText(L"补齐模型", L"Downloading missing model files");
         if (!cache.empty() && event == L"cache")
             return cache + L" " + amount(a, L"items") + L" / " + amount(a, L"total");
     }
     if (!cache.empty()) return cache;
-    if (stage == L"prepare") return L"准备模型与数据";
-    if (stage == L"verify") return L"核验产物";
-    return stage == L"train" ? L"训练中" : L"运行中";
+    if (stage == L"prepare") return uiText(L"准备模型与数据", L"Preparing model and data");
+    if (stage == L"verify") return uiText(L"核验产物", L"Verifying outputs");
+    return stage == L"train" ? uiText(L"训练中", L"Training") : uiText(L"运行中", L"Running");
 }
 
 wstring label(const winrt::hstring& key) {
@@ -157,7 +157,18 @@ Sample decodeSample(const JsonObject& body) {
                 sample.operationId.find_first_not_of(L"0123456789abcdef") == wstring::npos &&
                 !sample.operationName.empty() && sample.operationName.size() <= 64);
     }
-    sample.queue = (paused ? L"队列已暂停  ·  排队 " : L"排队 ") + integer(queued) + L" 项";
+    if (englishUI.load()) {
+        // Operation names are fixed service labels. Keep user job names verbatim.
+        auto& name = sample.operationName;
+        if (name == L"本机测速") name = L"Benchmark";
+        else if (name == L"生图采样") name = L"Sampling";
+        else if (name == L"创建量化副本") name = L"Model quantization";
+        else if (name == L"清理编码缓存") name = L"Cache cleanup";
+        else if (name == L"修复模型路径") name = L"Repair model paths";
+        sample.queue = (paused ? L"Paused  ·  Queued " : L"Queued ") + integer(queued);
+    } else {
+        sample.queue = (paused ? L"队列已暂停  ·  排队 " : L"排队 ") + integer(queued) + L" 项";
+    }
     SYSTEMTIME now;
     GetLocalTime(&now);
     wchar_t time[16] = {};
@@ -166,19 +177,21 @@ Sample decodeSample(const JsonObject& body) {
     auto run = child(body, L"run");
     if (!run) {
         if (!sample.operationId.empty()) {
-            sample.stage = L"执行中";
+            sample.stage = uiText(L"执行中", L"Running");
             sample.name = sample.operationName;
-            sample.model = L"返回画布查看详情。";
+            sample.model = uiText(L"返回画布查看详情。", L"Return to the canvas for details.");
             return sample;
         }
-        sample.stage = L"空闲";
-        sample.name = L"暂无训练任务";
-        sample.model = L"返回画布提交任务后，这里会自动显示进度。";
+        sample.idle = true;
+        sample.stage = uiText(L"空闲", L"Idle");
+        sample.name = uiText(L"暂无训练任务", L"No training jobs");
+        sample.model = uiText(L"返回画布提交任务后，这里会自动显示进度。", L"Start a job on the canvas to see its progress here.");
         return sample;
     }
     auto plan = run.GetNamedObject(L"plan"), progress = child(run, L"progress");
     wstring status(run.GetNamedString(L"status"));
     sample.name = run.GetNamedString(L"name");
+    sample.failed = status == L"failed";
     sample.stage = stageName(run, status);
     sample.showTrainingHint = sample.running && !sample.closing &&
         (status == L"running" || status == L"starting" || status == L"verifying");
@@ -187,7 +200,8 @@ Sample decodeSample(const JsonObject& body) {
     double total = plan.GetNamedNumber(L"total_steps");
     sample.percent = total > 0 ? std::clamp(100 * step / total, 0., 100.) : 0;
     sample.percentText = format(floor(sample.percent * 10) / 10, L"%.4g%%");
-    sample.step = integer(step) + L" / " + (total > 0 ? integer(total) : L"—") + L" 步";
+    sample.step = uiText(L"", L"Step ") + integer(step) + L" / " +
+                  (total > 0 ? integer(total) : L"—") + uiText(L" 步", L"");
     sample.epoch = amount(progress, L"epoch") + L" / " +
         (plan.GetNamedNumber(L"total_epochs", 0) > 0 ? amount(plan, L"total_epochs") : L"—");
     double rate = progress ? progress.GetNamedNumber(L"it_per_sec", 0) : 0;
@@ -247,7 +261,7 @@ DWORD WINAPI worker(void* context) {
         try {
             task.sample = fetch(task.launch, task.countsOnly, task.confirmed.get());
         } catch (const localApi::Conflict&) {
-            task.sample.problem = L"任务清单或服务状态已变化。请查看最新任务，再重新确认退出。";
+            task.sample.problem = uiText(L"任务清单或服务状态已变化。请查看最新任务，再重新确认退出。", L"The queue or service has changed. Review the current jobs and confirm again.");
         } catch (...) {
             // A failed HTTP connection alone is not evidence of a stopped service.
             if (task.countsOnly) task.sample.stopped = localApi::released(task.launch);

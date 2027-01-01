@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 // Shared by the canvas and the small monitor. Keep this free of Vue and the editor.
 import { api } from '../http'
 import { statuses, type Run } from './protocol'
@@ -40,13 +41,13 @@ export function noticeQuery() {
   return noticeMode() === 'off' ? '' : '&notices=' + cursor()
 }
 async function playCue() {
-  if (typeof AudioContext === 'undefined') throw Error('此窗口不支持提示音')
+  if (typeof AudioContext === 'undefined') throw Error(tx('此窗口不支持提示音'))
   const audio = new AudioContext()
   try {
     if (audio.state === 'suspended') {
       await Promise.race([
         audio.resume(),
-        new Promise((_, reject) => setTimeout(() => reject(Error('请先点击页面以启用声音')), 1000)),
+        new Promise((_, reject) => setTimeout(() => reject(Error(tx('请先点击页面以启用声音'))), 1000)),
       ])
     }
     const tone = audio.createOscillator(),
@@ -69,7 +70,7 @@ async function playCue() {
 export async function setNoticeMode(mode: NoticeMode) {
   if (mode === 'system') {
     if (typeof Notification === 'undefined' || (await Notification.requestPermission()) !== 'granted')
-      throw Error('系统通知未获授权，可选择提示音。')
+      throw Error(tx('系统通知未获授权，可选择提示音。'))
   }
   if (mode === 'sound') await playCue()
   if (mode !== 'off' && noticeMode() === 'off') {
@@ -98,19 +99,22 @@ export function announce(notices: Notices | undefined, message: (s: string) => v
   if (!items.length || previous < 0) return
   const last = items.at(-1)!
   const text =
-    (items.length > 1 ? items.length + ' 项训练结束 · ' : '') + last.name + ' · ' + statuses[last.status]
+    (items.length > 1 ? tx('{0} 项训练结束 · ', items.length) : '') +
+    last.name +
+    ' · ' +
+    statuses[last.status]
   message(text)
   if (mode === 'system') {
     try {
       if (Notification.permission === 'granted') {
-        new Notification('LP-LatentPilot · 训练提醒', { body: text, tag: 'lp-run-' + last.id })
+        new Notification(tx('LP-LatentPilot · 训练提醒'), { body: text, tag: 'lp-run-' + last.id })
         return
       }
     } catch {
       /* A webview can revoke notification permission at any time. */
     }
-    message(text + ' · 系统通知不可用')
-  } else void playCue().catch(() => message(text + ' · 当前窗口未允许播放声音'))
+    message(tx('{0} · 系统通知不可用', text))
+  } else void playCue().catch(() => message(tx('{0} · 当前窗口未允许播放声音', text)))
 }
 
 // Only opted-in hidden windows need the tiny completion cursor. No detail streams,

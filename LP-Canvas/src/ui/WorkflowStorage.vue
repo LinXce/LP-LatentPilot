@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { computed, ref, watch, onScopeDispose } from 'vue'
 import { FolderOpen, FolderSync, Undo2 } from '@lucide/vue'
@@ -46,10 +47,10 @@ async function perform(action: NonNullable<typeof busy.value>) {
       location.value = result
       next.value = undefined
       message.value = result.moved
-        ? '已迁移 ' + result.moved + ' 份工作流。备份位于 ' + result.backup
-        : '已切换工作流目录。'
+        ? tx('已迁移 {0} 份工作流。备份位于 {1}', result.moved, result.backup)
+        : tx('已切换工作流目录。')
       if (result.kept)
-        message.value += '。原目录中有 ' + result.kept + ' 份文件发生变更或无法移走，已保留。'
+        message.value += tx('。原目录中有 {0} 份文件发生变更或无法移走，已保留。', result.kept)
     }
   } catch (e) {
     if (attempt !== serial) return
@@ -76,34 +77,51 @@ watch(
 </script>
 
 <template>
-  <section v-if="enabled" class="workflow-storage" aria-label="工作流存储" :aria-busy="!!busy">
+  <section v-if="enabled" class="workflow-storage" :aria-label="tx('工作流存储')" :aria-busy="!!busy">
     <header>
-      <strong>工作流目录</strong>
+      <strong>{{ tx('工作流目录') }}</strong>
       <span v-if="location">
         {{
-          location.directory === location.default ? (location.project ? '项目默认' : '服务默认') : '自定义'
+          tx(
+            '{0} · {1} 份',
+            location.directory === location.default
+              ? location.project
+                ? tx('项目默认')
+                : tx('服务默认')
+              : tx('自定义'),
+            location.count,
+          )
         }}
-        · {{ location.count }} 份
       </span>
     </header>
     <template v-if="location">
       <div class="path">{{ location.directory }}</div>
       <p v-if="!location.available" class="error">
-        目录不可用。请重新连接原目录，或选择包含原工作流的文件夹。
+        {{ tx('目录不可用。请重新连接原目录，或选择包含原工作流的文件夹。') }}
       </p>
       <p v-else-if="location.warning" class="error">{{ location.warning }}</p>
       <template v-if="next">
-        <p>将使用以下目录</p>
+        <p>{{ tx('将使用以下目录') }}</p>
         <div class="path target">{{ next.directory }}</div>
         <p v-if="location.available">
-          迁移已保存的工作流并备份原文件。同名文件内容不同时会停止。模型、数据集、草稿与训练记录保持原位。
+          {{
+            tx(
+              '迁移已保存的工作流并备份原文件。同名文件内容不同时会停止。模型、数据集、草稿与训练记录保持原位。',
+            )
+          }}
         </p>
-        <p v-else>核对已有工作流后重新关联，新目录需要包含原文件。</p>
+        <p v-else>{{ tx('核对已有工作流后重新关联，新目录需要包含原文件。') }}</p>
         <div class="actions">
-          <button :disabled="!!busy" @click="next = undefined">取消</button>
+          <button :disabled="!!busy" @click="next = undefined">{{ tx('取消') }}</button>
           <button class="primary" :disabled="!!busy" @click="perform('change')">
             <FolderSync :size="14" />
-            {{ busy ? '正在校验…' : location.available && location.count ? '迁移并使用' : '使用此目录' }}
+            {{
+              busy
+                ? tx('正在校验…')
+                : location.available && location.count
+                  ? tx('迁移并使用')
+                  : tx('使用此目录')
+            }}
           </button>
         </div>
       </template>
@@ -115,9 +133,9 @@ watch(
           @click="perform('pick')"
         >
           <FolderOpen :size="14" />
-          {{ busy === 'pick' ? '正在选择…' : '更改目录' }}
+          {{ busy === 'pick' ? tx('正在选择…') : tx('更改目录') }}
         </button>
-        <span v-else>服务已禁用目录选择器</span>
+        <span v-else>{{ tx('服务已禁用目录选择器') }}</span>
         <button
           v-if="location.directory !== location.default"
           :disabled="!!busy"
@@ -125,13 +143,13 @@ watch(
           @click="reset"
         >
           <Undo2 :size="14" />
-          恢复默认目录
+          {{ tx('恢复默认目录') }}
         </button>
       </div>
     </template>
     <p v-if="error" role="alert" class="error">
       {{ error }}
-      <button :disabled="!!busy" @click="perform('load')">刷新目录</button>
+      <button :disabled="!!busy" @click="perform('load')">{{ tx('刷新目录') }}</button>
     </p>
     <p v-if="message" role="status">{{ message }}</p>
   </section>

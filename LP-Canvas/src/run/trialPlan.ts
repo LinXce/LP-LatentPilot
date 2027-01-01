@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import type { Params, PromptRow, Field } from '../flow/types.ts'
 import { promptList, promptError } from '../flow/promptRows.ts'
 import type { Artifact } from './protocol.ts'
@@ -104,36 +105,37 @@ export const cost = (p: TrialPlan) =>
 export function invalidPlan(p: TrialPlan, fields: Record<string, Field>) {
   const s = p.sample
   const baseOnly = !p.assets.length && !p.strengths.length && p.baseline && s.prompts.length === 1
-  if (!p.assets.length && !baseOnly) return '请选择至少一份权重'
+  if (!p.assets.length && !baseOnly) return tx('请选择至少一份权重')
   if (
     (!baseOnly && !p.strengths.length) ||
     p.strengths.some((n) => !Number.isFinite(n) || !n || Math.abs(n) > 100)
   )
-    return '请填写非零强度，底模对照可单独勾选'
-  if (new Set(p.strengths).size !== p.strengths.length) return '请移除重复的强度'
+    return tx('请填写非零强度，底模对照可单独勾选')
+  if (new Set(p.strengths).size !== p.strengths.length) return tx('请移除重复的强度')
   if (s.negative_prompt.length > 16384 || s.negative_prompt.includes('\0'))
-    return '请检查负向提示词的长度和内容'
-  if (!s.prompts.length) return '请添加提示词'
-  if (cost(p) > 64) return '一次最多生成 64 张，请分批对比'
+    return tx('请检查负向提示词的长度和内容')
+  if (!s.prompts.length) return tx('请添加提示词')
+  if (cost(p) > 64) return tx('一次最多生成 64 张，请分批对比')
   for (const [i, row] of s.prompts.entries()) {
     const message = promptError(row, fields)
-    if (message) return '第 ' + (i + 1) + ' 条 · ' + message
+    if (message) return tx('第 {0} 条 · {1}', i + 1, message)
   }
-  if (!Number.isSafeInteger(s.steps) || s.steps < 1 || s.steps > 200) return '采样步数为 1 到 200 的整数'
+  if (!Number.isSafeInteger(s.steps) || s.steps < 1 || s.steps > 200)
+    return tx('采样步数为 1 到 200 的整数')
   if (!Number.isSafeInteger(s.seed) || s.seed < 0 || s.seed + s.prompts.length > 2 ** 32)
-    return '请核对起始种子及最后一条提示词的种子'
-  if (!Number.isFinite(s.guidance) || s.guidance < 1 || s.guidance > 30) return '引导系数范围为 1 到 30'
+    return tx('请核对起始种子及最后一条提示词的种子')
+  if (!Number.isFinite(s.guidance) || s.guidance < 1 || s.guidance > 30) return tx('引导系数范围为 1 到 30')
   return ''
 }
 export const isBusy = (v?: Trial) => !!v && !['complete', 'failed', 'canceled'].includes(v.phase)
-export const fileLabel = (a: Artifact) => '第 ' + a.step + ' 步 · ' + (a.ema ? 'EMA' : '普通')
+export const fileLabel = (a: Artifact) => tx('第 {0} 步 · {1}', a.step, a.ema ? 'EMA' : tx('普通'))
 export function localLabel(item: LocalWeight) {
   return (item.adapter === 'lokr' ? 'LoKr' : 'LoRA') + ' · ' + item.name.replace(/\.safetensors$/i, '')
 }
 export function variantLabel(m: Map<string, Artifact>, v: Variant, assets: string[], source?: LocalSource) {
-  if (!v.asset) return '底模对照'
+  if (!v.asset) return tx('底模对照')
   const local = source?.weights[v.asset]
   if (local) return localLabel(local) + ' × ' + v.strength
   const item = m.get(v.asset)
-  return (item ? fileLabel(item) : '历史权重 ' + (assets.indexOf(v.asset) + 1)) + ' × ' + v.strength
+  return (item ? fileLabel(item) : tx('历史权重 {0}', assets.indexOf(v.asset) + 1)) + ' × ' + v.strength
 }

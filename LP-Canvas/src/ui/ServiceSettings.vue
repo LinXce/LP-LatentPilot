@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx, closeLabel } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { computed, ref, shallowRef, onMounted, nextTick } from 'vue'
 import { frame, isDesktop } from '../desktop'
@@ -95,7 +96,7 @@ async function shutdown() {
     panel.value = true
     await refresh(true)
     online.value = false
-    reason.value = '正在等待服务退出'
+    reason.value = tx('正在等待服务退出')
   } catch (e) {
     err.value = errorMessage(e)
     stopping.value = null
@@ -114,7 +115,7 @@ onMounted(() => {
     <template v-if="!list">
       <div class="flex-row service-status">
         <strong>
-          {{ online ? '已连接 LP-Trainer ' + snapshot.capabilities.engine_version : '离线编辑' }}
+          {{ online ? tx('已连接 LP-Trainer {0}', snapshot.capabilities.engine_version) : tx('离线编辑') }}
         </strong>
         <div class="grow" />
         <button
@@ -125,76 +126,91 @@ onMounted(() => {
           @click="inspectEnvironment"
         >
           <Stethoscope :size="14" />
-          {{ busy === 'environment' ? '检查中…' : environment ? '收起检查' : '环境检查' }}
+          {{ busy === 'environment' ? tx('检查中…') : environment ? tx('收起检查') : tx('环境检查') }}
         </button>
         <button class="outline" :disabled="connecting || !!busy || previewing" @click="refreshConnection">
           <RefreshCw :size="14" />
-          重新连接
+          {{ tx('重新连接') }}
         </button>
       </div>
-      <p v-if="!online">{{ reason }}</p>
+      <p v-if="!online">{{ tx(reason) }}</p>
       <template v-else>
         <CompletionSettings v-if="snapshot.capabilities.features.includes('run_notifications')" />
-        <section v-if="environment" aria-label="本机运行环境" class="environment">
+        <section v-if="environment" :aria-label="tx('本机运行环境')" class="environment">
           <strong>
-            Python {{ environment.python }} · PyTorch {{ environment.dependencies?.torch || '未安装' }}
+            Python {{ environment.python }} · PyTorch {{ environment.dependencies?.torch || tx('未安装') }}
           </strong>
           <span v-if="environment.lock">
-            {{ environment.lock.managed ? '独立环境' : '本地环境' }} · 固定依赖匹配
-            {{ environment.lock.count - environment.lock.differences.length }} /
-            {{ environment.lock.count }}
+            {{
+              tx(
+                '{0} · 固定依赖匹配 {1} / {2}',
+                environment.lock.managed ? tx('独立环境') : tx('本地环境'),
+                environment.lock.count - environment.lock.differences.length,
+                environment.lock.count,
+              )
+            }}
           </span>
-          <span v-else>此服务未提供固定依赖清单。</span>
+          <span v-else>{{ tx('此服务未提供固定依赖清单。') }}</span>
           <span v-if="environment.lock?.lock_changed" class="error">
-            依赖清单已更新，建议重新核验安装。
+            {{ tx('依赖清单已更新，建议重新核验安装。') }}
           </span>
           <span v-for="diff in environment.lock?.differences" :key="diff.package">
-            {{ diff.package }} · 当前 {{ diff.version || '未安装' }} · 需要 {{ diff.expected }}
+            {{ tx('{0} · 当前 {1} · 需要 {2}', diff.package, diff.version || tx('未安装'), diff.expected) }}
           </span>
           <span v-for="message in environment.errors" :key="message" class="error">{{ message }}</span>
           <span v-for="message in environment.warnings" :key="message">{{ message }}</span>
           <small>
-            这里只读取版本信息。需要校验文件或检测 CUDA 时，请先正常退出训练器，按住 Shift 双击启动器。
+            {{
+              tx(
+                '这里只读取版本信息。需要校验文件或检测 CUDA 时，请先正常退出训练器，按住 Shift 双击启动器。',
+              )
+            }}
           </small>
         </section>
-        <p>工作流只记录资源引用。为每种用途单独绑定本机目录，导入的文件不会自动取得本机授权。</p>
+        <p>
+          {{ tx('工作流只记录资源引用。为每种用途单独绑定本机目录，导入的文件不会自动取得本机授权。') }}
+        </p>
         <AuthorizedRoots :items="roots" :key="roots.length" settings v-slot="{ item: r }">
           <div class="grant" :class="{ error: !r.available }">
             <Folder :size="15" />
             <span>{{ roles[r.role] }}</span>
-            <span>{{ r.path }} {{ r.available ? '' : ' · 已丢失' }}</span>
+            <span>{{ r.path }} {{ r.available ? '' : tx(' · 已丢失') }}</span>
           </div>
         </AuthorizedRoots>
         <div v-if="snapshot.capabilities.picker" class="flex-row bind">
-          <select aria-label="目录用途" v-model="role">
+          <select :aria-label="tx('目录用途')" v-model="role">
             <option v-for="(name, value) in roles" :key="value" :value="value">{{ name }}</option>
           </select>
           <button class="outline" @click="grant" :disabled="!!busy || previewing || connecting">
             <FolderPlus :size="15" />
-            {{ busy === 'grant' ? '等待选择' : '授权目录' }}
+            {{ busy === 'grant' ? tx('等待选择') : tx('授权目录') }}
           </button>
         </div>
-        <p v-else>系统目录选择器未启用，可通过启动参数指定目录。</p>
+        <p v-else>{{ tx('系统目录选择器未启用，可通过启动参数指定目录。') }}</p>
       </template>
     </template>
     <template v-else-if="!stopping">
-      <p>关闭浏览器标签页不会停止训练。退出服务会影响所有连接它的窗口。</p>
+      <p>{{ tx('关闭浏览器标签页不会停止训练。退出服务会影响所有连接它的窗口。') }}</p>
       <p v-if="review?.operation">
-        正在{{ review.operation.name }}。退出会停止当前操作，未完成的进度可能丢失。
+        {{ tx('正在{0}。退出会停止当前操作，未完成的进度可能丢失。', tx(review.operation.name)) }}
       </p>
       <p v-else-if="list.length">
-        确认后将暂停出队，正在运行的任务会在安全边界停止并尽量保存，等待核验结束才退出。排队任务留到下次手动继续。
+        {{
+          tx(
+            '确认后将暂停出队，正在运行的任务会在安全边界停止并尽量保存，等待核验结束才退出。排队任务留到下次手动继续。',
+          )
+        }}
       </p>
-      <p v-else>当前没有正在运行或排队的任务。</p>
-      <ul v-if="list.length" class="service-jobs" aria-label="受影响的任务">
+      <p v-else>{{ tx('当前没有正在运行或排队的任务。') }}</p>
+      <ul v-if="list.length" class="service-jobs" :aria-label="tx('受影响的任务')">
         <li v-for="r in list" :key="r.id">
           <span>{{ r.name }} · {{ r.id.slice(0, 7) }}</span>
           <span>{{ statuses[r.status] }}</span>
         </li>
       </ul>
     </template>
-    <p v-else-if="stopping === 'sending'" role="status">正在请求服务正常退出…</p>
-    <p v-else role="status">退出请求已送达。可关闭此窗口，服务会在活动任务结束后退出。</p>
+    <p v-else-if="stopping === 'sending'" role="status">{{ tx('正在请求服务正常退出…') }}</p>
+    <p v-else role="status">{{ tx('退出请求已送达。可关闭此窗口，服务会在活动任务结束后退出。') }}</p>
     <p v-if="err" class="error" role="alert">{{ err }}</p>
     <div class="flex-row service-actions">
       <button
@@ -205,23 +221,23 @@ onMounted(() => {
         @click="preview"
       >
         <Power :size="14" />
-        {{ isDesktop ? '退出应用和服务' : '退出服务' }}
+        {{ isDesktop ? tx('退出应用和服务') : tx('退出服务') }}
       </button>
       <div class="grow" />
       <button
         v-if="!list"
         :disabled="!!busy || previewing || connecting"
-        title="只包含版本、环境、资源数量和运行摘要，不含本机路径、日志和提示词"
+        :title="tx('只包含版本、环境、资源数量和运行摘要，不含本机路径、日志和提示词')"
         @click="diagnostics"
       >
         <FileOutput :size="14" />
-        {{ busy === 'diagnostics' ? '正在导出' : '导出诊断' }}
+        {{ busy === 'diagnostics' ? tx('正在导出') : tx('导出诊断') }}
       </button>
       <button v-if="list" ref="cancelButton" class="outline" @click="emit('close')">
-        {{ !stopping ? '取消' : '关闭' }}
+        {{ !stopping ? tx('取消') : closeLabel() }}
       </button>
       <button v-if="list && !stopping" class="danger" @click="shutdown">
-        {{ list.length || review?.operation ? '正常停止并退出服务' : '确认退出服务' }}
+        {{ list.length || review?.operation ? tx('正常停止并退出服务') : tx('确认退出服务') }}
       </button>
     </div>
   </div>

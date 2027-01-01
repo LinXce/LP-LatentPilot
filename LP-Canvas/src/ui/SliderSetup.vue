@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { doc } from '../flow/editor'
 import { label } from '../flow/labels'
@@ -26,11 +27,13 @@ const linked = computed(() => {
   <div class="slider-setup">
     <SliderMode :node="node" compact />
     <button v-if="supportsPairs && !text" class="source-link" @click="showLibrary('dataset', node.id)">
-      从数据集库选择配对图片
+      {{ tx('从数据集库选择配对图片') }}
     </button>
     <p class="source-hint">
       {{
-        text ? '三条描述保持主体一致，只改变要调节的属性。' : '两侧按子目录和文件名配对，图片尺寸要相同。'
+        text
+          ? tx('三条描述保持主体一致，只改变要调节的属性。')
+          : tx('两侧按子目录和文件名配对，图片尺寸要相同。')
       }}
     </p>
     <div class="slider-fields">
@@ -43,7 +46,7 @@ const linked = computed(() => {
       class="source-link"
       @click="focusSetting(node.id, key)"
     >
-      {{ label(key) }} · 编辑共享参数
+      {{ tx('{0} · 编辑共享参数', label(key)) }}
     </button>
   </div>
 </template>

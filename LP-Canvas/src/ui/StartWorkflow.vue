@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch, nextTick } from 'vue'
 import { FilePlus2, Search, ArrowRight, Workflow, FolderOpen, FileInput, Save } from '@lucide/vue'
 import { blank } from '../flow/graph'
@@ -23,9 +24,27 @@ function openedLocal() {
   emit('opened')
 }
 const sources = [
-  { id: 'templates', label: '工作流模板', icon: Workflow },
-  { id: 'local', label: '本地工作流', icon: FolderOpen },
-  { id: 'import', label: '导入工作流', icon: FileInput },
+  {
+    id: 'templates',
+    get label() {
+      return tx('工作流模板')
+    },
+    icon: Workflow,
+  },
+  {
+    id: 'local',
+    get label() {
+      return tx('本地工作流')
+    },
+    icon: FolderOpen,
+  },
+  {
+    id: 'import',
+    get label() {
+      return tx('导入工作流')
+    },
+    icon: FileInput,
+  },
 ] as const
 const source = ref<WorkflowSource>(startOpen.value ?? 'templates')
 const local = ref<InstanceType<typeof LocalWorkflows>>()
@@ -35,8 +54,12 @@ function close() {
 
 const empty = {
   group: '',
-  title: '空白画布',
-  summary: '从零搭建工作流。可以从节点库拖入节点，或双击画布搜索。',
+  get title() {
+    return tx('空白画布')
+  },
+  get summary() {
+    return tx('从零搭建工作流。可以从节点库拖入节点，或双击画布搜索。')
+  },
   create: blank,
 }
 const { query, hint, filtered, reset, catalog, variant, expanded } = useTemplateFilter(empty)
@@ -106,13 +129,13 @@ function create() {
 </script>
 <template>
   <Modal
-    title="选择工作流"
+    :title="tx('选择工作流')"
     :data-unsaved="name.trim() ? true : undefined"
     class="new-workflow"
     :class="{ 'browsing-local': source === 'local', 'choosing-template': source === 'templates' }"
     @close="close"
   >
-    <MenuTabs id="start" v-model="source" label="选择工作流来源" :items="sources" />
+    <MenuTabs id="start" v-model="source" :label="tx('选择工作流来源')" :items="sources" />
     <div id="start-panel" role="tabpanel" :aria-labelledby="'start-' + source">
       <LocalWorkflows v-if="source === 'local'" ref="local" @opened="openedLocal" />
       <ImportWorkflow v-else-if="source === 'import'" />
@@ -123,13 +146,13 @@ function create() {
             <input
               type="search"
               v-model="query"
-              aria-label="搜索工作流模板"
-              placeholder="搜索底模或训练用途"
+              :aria-label="tx('搜索工作流模板')"
+              :placeholder="tx('搜索底模或训练用途')"
               autofocus
             />
           </label>
           <p v-if="hint" class="template-hint">{{ hint }}</p>
-          <div class="choices scroll" ref="list" role="group" aria-label="选择起点">
+          <div class="choices scroll" ref="list" role="group" :aria-label="tx('选择起点')">
             <TemplateChoices
               v-if="choice"
               :catalog="catalog"
@@ -140,8 +163,8 @@ function create() {
               @toggle="expanded = !expanded"
             />
             <p v-else>
-              没有找到模板。
-              <button type="button" @click="reset">清空筛选</button>
+              {{ tx('没有找到模板。') }}
+              <button type="button" @click="reset">{{ tx('清空筛选') }}</button>
             </p>
           </div>
         </div>
@@ -149,8 +172,8 @@ function create() {
           <div class="intro" aria-live="polite">
             <h3>{{ choice.title }}</h3>
             <p v-if="plan">
-              分辨率 {{ plan.size }} · 训练 {{ plan.duration }} · {{ plan.save }} LoRA
-              <span v-if="plan.localOnly">· 仅使用本地模型</span>
+              {{ tx('分辨率 {0} · 训练 {1} · {2} LoRA', plan.size, plan.duration, plan.save) }}
+              <span v-if="plan.localOnly">{{ tx('· 仅使用本地模型') }}</span>
             </p>
             <p v-else>{{ choice.summary }}</p>
           </div>
@@ -160,23 +183,23 @@ function create() {
             :key="choice.title"
             :compact="!!plan"
             show-parts
-            label="所选模板的节点与连线"
+            :label="tx('所选模板的节点与连线')"
           />
           <div v-else class="empty">
             <FilePlus2 :size="38" />
-            自主编排节点
+            {{ tx('自主编排节点') }}
           </div>
           <StarterSettings v-if="plan" :plan="plan" @change="updateSetup" />
           <label class="name">
-            工作流名称
+            {{ tx('工作流名称') }}
             <input
               v-model="name"
               :placeholder="graph.name"
-              aria-label="新工作流名称"
-              title="工作流名称用于区分草稿。权重名称在「权重输出」中设置。"
+              :aria-label="tx('新工作流名称')"
+              :title="tx('工作流名称用于区分草稿。权重名称在「权重输出」中设置。')"
             />
           </label>
-          <small v-if="!plan">工作流名称用于区分草稿。权重名称在「权重输出」中设置。</small>
+          <small v-if="!plan">{{ tx('工作流名称用于区分草稿。权重名称在「权重输出」中设置。') }}</small>
         </div>
       </div>
     </div>
@@ -186,16 +209,16 @@ function create() {
         class="save-local"
         @click="local?.saveCurrent()"
         :disabled="local?.pending || pageBusy"
-        :title="'将「' + doc.name + '」另存为本地工作流'"
+        :title="tx('将「{0}」另存为本地工作流', doc.name)"
       >
         <Save :size="15" />
-        {{ activePage.binding ? '另存为副本' : '保存当前画布' }}
+        {{ activePage.binding ? tx('另存为副本') : tx('保存当前画布') }}
       </button>
-      <span class="previous" :title="doc.name">在新页签中打开，保留「{{ doc.name }}」</span>
-      <button class="outline" @click="close">取消</button>
+      <span class="previous" :title="doc.name">{{ tx('在新页签中打开，保留「{0}」', doc.name) }}</span>
+      <button class="outline" @click="close">{{ tx('取消') }}</button>
       <button v-if="source === 'local'" class="primary" :disabled="!local?.canOpen" @click="local?.open()">
         <FolderOpen :size="16" />
-        打开工作流
+        {{ tx('打开工作流') }}
       </button>
       <button
         v-else-if="source === 'templates'"
@@ -203,7 +226,7 @@ function create() {
         :disabled="!graph || pageBusy || readonly"
         @click="create"
       >
-        {{ graph?.nodes.length ? '创建并配置' : '创建空白画布' }}
+        {{ graph?.nodes.length ? tx('创建并配置') : tx('创建空白画布') }}
         <ArrowRight :size="16" />
       </button>
     </template>

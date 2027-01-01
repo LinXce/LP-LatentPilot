@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, onMounted, ref, onScopeDispose } from 'vue'
 import { Database, Images, Activity, Cpu, CirclePause, Box } from '@lucide/vue'
 import { categories, eventClusters, type StepEvents } from './curveEvents'
@@ -27,8 +28,8 @@ const clusters = computed(() => eventClusters(props.groups, props.view, pixels.v
 type Cluster = ReturnType<typeof eventClusters>[number]
 const label = (entry: Cluster) =>
   entry.count > 1
-    ? '放大第 ' + entry.first.step + ' 到 ' + entry.end + ' 步，含 ' + entry.count + ' 个事件步'
-    : '第 ' + entry.first.step + ' 步 · ' + entry.first.items.map((e) => e.label).join('、')
+    ? tx('放大第 {0} 到 {1} 步，含 {2} 个事件步', entry.first.step, entry.end, entry.count)
+    : tx('第 {0} 步 · {1}', entry.first.step, entry.first.items.map((e) => e.label).join(tx('、')))
 function choose(entry: Cluster) {
   emit('hover')
   if (entry.count > 1) emit('zoom', { start: entry.first.step, end: entry.end })
@@ -36,7 +37,7 @@ function choose(entry: Cluster) {
 }
 </script>
 <template>
-  <div ref="track" class="event-track" aria-label="曲线事件">
+  <div ref="track" class="event-track" :aria-label="tx('曲线事件')">
     <div
       v-for="c in clusters"
       :key="c.first.step"

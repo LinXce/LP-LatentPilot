@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import type { Block, Field, Spec, Workflow, Params } from './types.ts'
 import { branchIndex } from './branches.ts'
 import { unitFor } from './parameterUnits.ts'
@@ -84,11 +85,11 @@ export function bindingIssue(
     k = keys[0],
     f = fields[k]
   if (keys.length !== 1 || !f || !shareable(k, f) || !acceptsField(dst.kind, k, f.owner, specs[dst.kind]))
-    return '请选择可以接收此参数的节点'
+    return tx('请选择可以接收此参数的节点')
   if (dst.kind === 'slider' && !sliderEnabled(k, dst.params))
-    return '请先将 Slider LoRA 的训练来源切换到文本方向'
-  if (grouped(w, dst) && groupScope.includes(k)) return '请将训练范围接到分层训练策略'
-  if (providerFor(providers(w, dst), k)) return (unitFor(k)?.label ?? k) + ' 已接入共享参数'
+    return tx('请先将 Slider LoRA 的训练来源切换到文本方向')
+  if (grouped(w, dst) && groupScope.includes(k)) return tx('请将训练范围接到分层训练策略')
+  if (providerFor(providers(w, dst), k)) return tx('{0} 已接入共享参数', unitFor(k)?.label ?? k)
   for (const edge of branchIndex(w).incoming.get(dst.id) ?? [])
-    if (specs[edge.port]?.module?.fields.includes(k)) return '请将共享参数接入已拆分的组件'
+    if (specs[edge.port]?.module?.fields.includes(k)) return tx('请将共享参数接入已拆分的组件')
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import SliderMode from './SliderMode.vue'
 import { textFields, sliderTarget, sliderMode, isTextSlider } from '../flow/slider'
 import ParamSelect from './ParamSelect.vue'
@@ -103,7 +104,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         ['model.search_dirs', 'data.fixed_caption', 'sample.negative_prompt'].includes(o.key),
     }"
   >
-    <div v-if="sections && !i && o.order !== 99" class="section-name">常用设置</div>
+    <div v-if="sections && !i && o.order !== 99" class="section-name">{{ tx('常用设置') }}</div>
     <VramPicker v-if="current.kind === 'runtime' && o.key === budgetKey" :node="current" />
     <div
       :id="prefix + 'field-' + o.key"
@@ -140,16 +141,17 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
               : (o.f.editorLabel ?? parameterHeading(o.key))
           }}
         </label>
-        <span v-if="o.required" class="mandatory" title="必填" aria-hidden="true">*</span>
+        <span v-if="o.required" class="mandatory" :title="tx('必填')" aria-hidden="true">*</span>
         <button
           :title="
-            (o.required ? '必填' : '选填') +
-            ' · 默认值 ' +
-            defaultText(o.key, o.f, o.resetValue, o.placeholder) +
-            '\n' +
-            fieldExplanation(o.key, o.f)
+            tx(
+              '{0} · 默认值 {1}\n{2}',
+              o.required ? tx('必填') : tx('选填'),
+              defaultText(o.key, o.f, o.resetValue, o.placeholder),
+              fieldExplanation(o.key, o.f),
+            )
           "
-          :aria-label="(o.f.editorLabel ?? label(o.key)) + ' 参数详情'"
+          :aria-label="tx('{0} 参数详情', o.f.editorLabel ?? label(o.key))"
           :aria-expanded="help === slotFor(o)"
           :aria-controls="help === slotFor(o) ? prefix + 'info-' + o.key : undefined"
           @click="toggleHelp(o, $event)"
@@ -159,8 +161,8 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         <button
           class="favorite-field"
           :aria-pressed="isFavorite(o.key)"
-          :title="isFavorite(o.key) ? '取消收藏' : '添加到常用参数'"
-          :aria-label="(o.f.editorLabel ?? label(o.key)) + ' 收藏参数'"
+          :title="isFavorite(o.key) ? tx('取消收藏') : tx('添加到常用参数')"
+          :aria-label="tx('{0} 收藏参数', o.f.editorLabel ?? label(o.key))"
           @click="toggleFavorite(o.key)"
         >
           <Star :size="14" :fill="isFavorite(o.key) ? 'currentColor' : 'none'" />
@@ -168,8 +170,8 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         <button
           v-if="sections && promotable(current, o.key, o.f)"
           :disabled="readonly || !o.allowed"
-          :aria-label="label(o.key) + ' 转为输入'"
-          title="转为共享参数输入"
+          :aria-label="tx('{0} 转为输入', label(o.key))"
+          :title="tx('转为共享参数输入')"
           @click="promote(current, o.key, o.f)"
         >
           <Cable :size="14" />
@@ -177,7 +179,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         <button
           v-if="o.modified && !(o.key === roleKey && o.value)"
           class="modified"
-          title="恢复默认"
+          :title="tx('恢复默认')"
           :disabled="readonly"
           @click="setField(current, o.key)"
         >
@@ -186,11 +188,14 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
       </div>
       <ParameterInfo v-if="help === slotFor(o)" :id="prefix + 'info-' + o.key" :row="o" :node="current" />
       <p v-if="o.key === 'runtime.low_vram' && o.value && help !== o.key" class="detail">
-        需 CUDA 和梯度重算。逐层换入、卸载激活、分块编码，自动解码使用
-        CPU。占用更多内存，训练较慢。关闭后恢复原显存设置。
+        {{
+          tx(
+            '需 CUDA 和梯度重算。逐层换入、卸载激活、分块编码，自动解码使用 CPU。占用更多内存，训练较慢。关闭后恢复原显存设置。',
+          )
+        }}
       </p>
       <p v-if="o.key === 'runtime.vae_encode_cpu' && o.value && help !== o.key" class="detail">
-        图像在 CPU 上编码，首次准备较慢。此选项独立于极低显存模式，不影响文本编码和训练设备。
+        {{ tx('图像在 CPU 上编码，首次准备较慢。此选项独立于极低显存模式，不影响文本编码和训练设备。') }}
       </p>
       <p
         v-if="o.key === 'runtime.compute_mode' && modeReasons"
@@ -203,28 +208,30 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         class="detail"
       >
         <template v-if="o.value === 'fast_int8'">
-          已量化的 INT8 底模可保留原始精度，浮点底模需将底模存储精度设为 INT8。
+          {{ tx('已量化的 INT8 底模可保留原始精度，浮点底模需将底模存储精度设为 INT8。') }}
         </template>
-        加速训练可能产生数值差异，完整续训需保留此模式。
+        {{ tx('加速训练可能产生数值差异，完整续训需保留此模式。') }}
       </p>
       <p
         v-if="o.key === 'runtime.kernel_mode' && o.value === 'experimental' && help !== o.key"
         class="detail"
       >
-        额外融合可能改变浮点求和顺序和训练结果。完整续训请保留此策略，实际启用情况见训练日志。
+        {{ tx('额外融合可能改变浮点求和顺序和训练结果。完整续训请保留此策略，实际启用情况见训练日志。') }}
       </p>
-      <p v-if="o.key === 'sample.use_ema' && !o.allowed" class="detail">先在训练任务中启用 EMA 窗口。</p>
+      <p v-if="o.key === 'sample.use_ema' && !o.allowed" class="detail">
+        {{ tx('先在训练任务中启用 EMA 窗口。') }}
+      </p>
       <p v-if="o.key === 'output.export_ema' && help !== o.key" class="detail">
         {{
           !o.allowed
-            ? '请先在训练任务中启用 EMA 平滑。'
+            ? tx('请先在训练任务中启用 EMA 平滑。')
             : o.value
-              ? '每次多保存一份 -ema 权重。'
-              : '只存普通权重，采样和续训不变。'
+              ? tx('每次多保存一份 -ema 权重。')
+              : tx('只存普通权重，采样和续训不变。')
         }}
       </p>
       <p v-if="!o.allowed && o.modified && o.key !== 'output.export_ema'" class="error">
-        与当前模式可能冲突，可点恢复默认移除此项。
+        {{ tx('与当前模式可能冲突，可点恢复默认移除此项。') }}
       </p>
       <div
         class="control"
@@ -275,9 +282,9 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           :disabled="readonly || !o.allowed"
           @change="commitField(current, o.key, $event)"
         >
-          <option v-if="canFollowPolicy(current, o.key, doc)" value="">跟随策略</option>
+          <option v-if="canFollowPolicy(current, o.key, doc)" value="">{{ tx('跟随策略') }}</option>
           <option v-if="current.kind === 'train_stage' && o.key === 'training.schedule'" value="">
-            随优化器
+            {{ tx('随优化器') }}
           </option>
           <option
             v-for="v in o.f.choices"
@@ -362,13 +369,13 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           :placeholder="
             o.key === sliderTarget
               ? isTextSlider(current.params)
-                ? '例如 a mountain lake'
-                : '可留空，共用同名 .txt 或空提示词'
+                ? tx('例如 a mountain lake')
+                : tx('可留空，共用同名 .txt 或空提示词')
               : o.key === 'data.slider_negative'
-                ? '例如 a mountain lake at noon'
+                ? tx('例如 a mountain lake at noon')
                 : o.key === 'data.slider_positive'
-                  ? '例如 a mountain lake at sunset'
-                  : '每行一项'
+                  ? tx('例如 a mountain lake at sunset')
+                  : tx('每行一项')
           "
           @change="commitField(current, o.key, $event)"
         ></textarea>
@@ -394,29 +401,31 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         </span>
       </div>
       <p v-if="rejection(current, o.key)" role="alert" class="field-rejection">
-        {{ rejection(current, o.key) }}，已保留原值。请修正或按 Esc 还原。
+        {{ tx('{0}，已保留原值。请修正或按 Esc 还原。', rejection(current, o.key)) }}
       </p>
       <p v-if="o.key === budgetKey && help !== o.key" class="detail">
-        0 跟随可用显存。实际峰值可能超过预算。
+        {{ tx('0 跟随可用显存。实际峰值可能超过预算。') }}
       </p>
       <p v-if="o.key === checkpointKey && autoSelect(o.key) && help !== o.key" class="detail">
-        自动先看能否放下最大微批，放不下再按需重算。预检可查看原因。
+        {{ tx('自动先看能否放下最大微批，放不下再按需重算。预检可查看原因。') }}
       </p>
       <p v-if="o.key === 'runtime.adaptive_cache' && help !== o.key" class="detail">
-        CUDA 加速训练时按下一批需求调节重算范围。请将梯度重算设为自动或开启，并关闭激活卸载。
+        {{ tx('CUDA 加速训练时按下一批需求调节重算范围。请将梯度重算设为自动或开启，并关闭激活卸载。') }}
       </p>
       <p v-if="o.key === 'runtime.adaptive_cache_policy' && help !== o.key" class="detail">
         <template v-if="followsPolicy(current, 'runtime.adaptive_cache', doc)">
-          预检启用调度后生效。
+          {{ tx('预检启用调度后生效。') }}
         </template>
-        <template v-if="o.value === 'speed'">缩减缓存后每秒图片数至少增加 3% 才保留缩减档。</template>
+        <template v-if="o.value === 'speed'">
+          {{ tx('缩减缓存后每秒图片数至少增加 3% 才保留缩减档。') }}
+        </template>
         <template v-else-if="o.value === 'memory'">
-          每秒图片数下降不超过 10% 就保留缩减档，单图微批也会尝试。
+          {{ tx('每秒图片数下降不超过 10% 就保留缩减档，单图微批也会尝试。') }}
         </template>
-        <template v-else>每秒图片数下降不超过 2% 就保留缩减档。</template>
+        <template v-else>{{ tx('每秒图片数下降不超过 2% 就保留缩减档。') }}</template>
       </p>
       <p v-if="o.key === 'runtime.kernel_profile' && help !== o.key" class="detail">
-        在「训练队列 → 性能」查看前向、反向等耗时。最多计时 32 步，有少量开销。
+        {{ tx('在「训练队列 → 性能」查看前向、反向等耗时。最多计时 32 步，有少量开销。') }}
       </p>
       <p
         v-if="(o.secondInterval || (o.interval && o.interval.mode !== 'both')) && help !== slotFor(o)"
@@ -424,34 +433,42 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
       >
         {{
           current.kind === 'checkpoint'
-            ? '−1 跟随权重间隔，0 关闭。正常停止仍会保存最近的更新。'
-            : '0 关闭该间隔。'
+            ? tx('−1 跟随权重间隔，0 关闭。正常停止仍会保存最近的更新。')
+            : tx('0 关闭该间隔。')
         }}
-        <template v-if="o.secondInterval">两种间隔分别生效，重合时只执行一次。</template>
+        <template v-if="o.secondInterval">{{ tx('两种间隔分别生效，重合时只执行一次。') }}</template>
       </p>
       <p v-if="o.key === 'training.checkpoint_at_end'" class="detail">
-        最后一步按此开关保存检查点。要从中途恢复，可设置步数、轮次或定时保存。
+        {{ tx('最后一步按此开关保存检查点。要从中途恢复，可设置步数、轮次或定时保存。') }}
       </p>
       <p v-if="o.key === 'training.checkpoint_keep' && Number(o.value) > 0" class="detail">
-        保留最近
-        {{ o.value }} 个自动检查点。写入并核验下一份后才清理，手动保存、停止、最终状态和权重均保留。
+        {{
+          tx(
+            '保留最近 {0} 个自动检查点。写入并核验下一份后才清理，手动保存、停止、最终状态和权重均保留。',
+            o.value,
+          )
+        }}
       </p>
       <SizeNote v-if="isSize(o.key)" :node="current" :value="Number(o.value)" />
       <p v-if="isWarmup(o.key) && warmupConflict(current.params)" class="error">
-        预热步数和比例均已启用，请点选要保留的方式。
+        {{ tx('预热步数和比例均已启用，请点选要保留的方式。') }}
       </p>
       <p v-else-if="isWarmup(o.key) && help !== parameterSlot(o.key)" class="detail">
-        {{ o.key === warmupRatio ? '按总更新步数计算，0.05 表示 5%。' : '按优化器更新次数计算。' }}0
-        关闭预热。
+        {{
+          tx(
+            '{0}0 关闭预热。',
+            o.key === warmupRatio ? tx('按总更新步数计算，0.05 表示 5%。') : tx('按优化器更新次数计算。'),
+          )
+        }}
       </p>
       <p v-if="isDuration(o.key) && durationConflict(current.params)" class="error">
-        文件同时设置了步数和轮次，请选择要使用的单位。
+        {{ tx('文件同时设置了步数和轮次，请选择要使用的单位。') }}
       </p>
       <p v-else-if="isDuration(o.key) && help !== parameterSlot(o.key)" class="detail">
         {{
           o.key === epochs
-            ? '每轮遍历一次训练数据，预检时计算总步数。'
-            : '每次优化器更新计 1 步，包含续训已完成的步数。'
+            ? tx('每轮遍历一次训练数据，预检时计算总步数。')
+            : tx('每次优化器更新计 1 步，包含续训已完成的步数。')
         }}
       </p>
     </div>

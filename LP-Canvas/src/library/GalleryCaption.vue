@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
 import { Copy, Check } from '@lucide/vue'
 import { api } from '../http'
@@ -30,12 +31,12 @@ watch(
     copied.value = 'idle'
     text.value = file.value = warning.value = ''
     if (props.photo.state === 'conflict') {
-      warning.value = '同一目录有多个同名图片或标签文件，请检查文件名。'
+      warning.value = tx('同一目录有多个同名图片或标签文件，请检查文件名。')
     } else if (fixed.value) {
       text.value = String(props.params['data.fixed_caption'] ?? '').trim()
-      if (!text.value) warning.value = '还没有填写固定提示词'
+      if (!text.value) warning.value = tx('还没有填写固定提示词')
     } else if (props.photo.state === 'missing') {
-      warning.value = '缺少同名 ' + (props.params['data.caption_extension'] ?? '.txt') + ' 文本标签文件'
+      warning.value = tx('缺少同名 {0} 文本标签文件', props.params['data.caption_extension'] ?? '.txt')
     } else {
       const controller = new AbortController()
       const { signal } = controller
@@ -72,28 +73,28 @@ async function copy() {
 <template>
   <section class="gallery-caption">
     <div class="gallery-caption-head">
-      <strong>{{ fixed ? '固定提示词' : '文本标签' }}</strong>
-      <span v-if="tags.length">{{ tags.length }} 个</span>
+      <strong>{{ fixed ? tx('固定提示词') : tx('文本标签') }}</strong>
+      <span v-if="tags.length">{{ tx('{0} 个', tags.length) }}</span>
       <button
         v-if="text"
         type="button"
         @click="copy"
-        :aria-label="fixed ? '复制固定提示词' : '复制文本标签'"
+        :aria-label="fixed ? tx('复制固定提示词') : tx('复制文本标签')"
       >
         <Check v-if="copied === 'copied'" :size="14" />
         <Copy v-else :size="14" />
-        {{ copied === 'copied' ? '已复制' : '复制' }}
+        {{ copied === 'copied' ? tx('已复制') : tx('复制') }}
       </button>
     </div>
     <small v-if="file" :title="file">{{ file }}</small>
     <template v-if="text && rules.length">
-      <strong>应用规则后</strong>
-      <div class="gallery-text" dir="auto">{{ changed || '标签会被清空，请调整规则' }}</div>
-      <small>原始内容</small>
+      <strong>{{ tx('应用规则后') }}</strong>
+      <div class="gallery-text" dir="auto">{{ changed || tx('标签会被清空，请调整规则') }}</div>
+      <small>{{ tx('原始内容') }}</small>
     </template>
-    <p v-if="copied === 'manual'" role="status">请手动选择下方文本并复制</p>
+    <p v-if="copied === 'manual'" role="status">{{ tx('请手动选择下方文本并复制') }}</p>
     <p v-if="warning" class="gallery-warning" role="status">{{ warning }}</p>
-    <p v-else-if="!text" role="status">正在读取标签…</p>
+    <p v-else-if="!text" role="status">{{ tx('正在读取标签…') }}</p>
     <div v-else-if="tags.length && copied !== 'manual'" class="gallery-tags">
       <span v-for="(tag, i) in tags" :key="i">{{ tag }}</span>
     </div>

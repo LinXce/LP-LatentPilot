@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import type { Params } from './types.ts'
 
 export const captionDependents = [
@@ -16,13 +17,12 @@ export function captionAllowed(key: string, params: Params) {
 }
 
 export function captionHint(mode: string, extension: string) {
-  if (mode === 'fixed') return '所有图片共用一条提示词，无需同名文件。'
+  if (mode === 'fixed') return tx('所有图片共用一条提示词，无需同名文件。')
   if (mode === 'layout_json')
-    return '从同名 ' + extension + ' 文件读取布局。为保留空间信息，不使用前后缀和水平翻转。'
-  return (
-    '读取同名 ' +
-    extension +
-    ' 文件，' +
-    (mode === 'tags' ? '用英文逗号分隔标签。' : '每张图片配一段文字。')
+    return tx('从同名 {0} 文件读取布局。为保留空间信息，不使用前后缀和水平翻转。', extension)
+  return tx(
+    '读取同名 {0} 文件，{1}',
+    extension,
+    mode === 'tags' ? tx('用英文逗号分隔标签。') : tx('每张图片配一段文字。'),
   )
 }

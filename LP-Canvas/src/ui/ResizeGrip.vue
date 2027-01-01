@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, onBeforeUnmount, ref } from 'vue'
 
 const props = defineProps<{
@@ -16,13 +17,13 @@ const emit = defineEmits<{
 }>()
 const active = ref(false)
 const divider = computed(() => ['left', 'right', 'top'].includes(props.side))
-const unit = computed(() => (props.side === 'corner' ? '%' : props.side === 'bottom' ? ' 行' : ' px'))
+const unit = computed(() => (props.side === 'corner' ? '%' : props.side === 'bottom' ? tx(' 行') : ' px'))
 const action = computed(() =>
   props.side !== 'bottom'
-    ? '双击恢复默认'
+    ? tx('双击恢复默认')
     : props.value === props.max
-      ? '双击恢复默认高度'
-      : '双击显示全部',
+      ? tx('双击恢复默认高度')
+      : tx('双击显示全部'),
 )
 type Gesture = {
   el: HTMLElement
@@ -175,7 +176,7 @@ onBeforeUnmount(cancel)
     :aria-valuemax="max"
     :aria-valuenow="value"
     :aria-valuetext="value + unit"
-    :title="label + ' · 拖动调整，' + action"
+    :title="tx('{0} · 拖动调整，{1}', label, action)"
     tabindex="0"
     @pointerdown.stop="start"
     @pointermove.stop="move"

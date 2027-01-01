@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { dateFormatter, tx } from '../i18n/core.ts'
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import {
   ArrowDown,
@@ -40,7 +41,7 @@ const ascending = computed(() => props.order.endsWith(':asc'))
 const title = computed(() => titles[props.kind])
 const search = ref<HTMLInputElement>()
 const list = ref<HTMLElement>()
-const compactDate = new Intl.DateTimeFormat('zh-CN', {
+const compactDate = dateFormatter({
   month: '2-digit',
   day: '2-digit',
   hour: '2-digit',
@@ -48,17 +49,17 @@ const compactDate = new Intl.DateTimeFormat('zh-CN', {
 })
 const icons = { model: Box, dataset: Database, workflow: Workflow }
 const hint = computed(() => {
-  if (!canOrder.value) return props.kind === 'workflow' ? '搜索工作流名称' : '搜索名称、组名、备注'
-  return props.kind === 'workflow' ? '搜索名称或拼音首字母' : '名称、组名、备注、首字母'
+  if (!canOrder.value) return props.kind === 'workflow' ? tx('搜索工作流名称') : tx('搜索名称、组名、备注')
+  return props.kind === 'workflow' ? tx('搜索名称或拼音首字母') : tx('名称、组名、备注、首字母')
 })
 const direction = computed(() =>
   field.value === 'name'
     ? ascending.value
-      ? 'A 到 Z'
-      : 'Z 到 A'
+      ? tx('A 到 Z')
+      : tx('Z 到 A')
     : ascending.value
-      ? '最早在前'
-      : '最近在前',
+      ? tx('最早在前')
+      : tx('最近在前'),
 )
 function clear() {
   query.value = ''
@@ -121,9 +122,9 @@ watch(
           maxlength="120"
           type="search"
           :placeholder="hint"
-          :aria-label="'搜索' + title"
+          :aria-label="tx('搜索{0}', title)"
           aria-keyshortcuts="Control+f Meta+f"
-          :title="canOrder ? 'Ctrl+F 搜索全部条目，多个关键词用空格分开' : 'Ctrl+F 搜索'"
+          :title="canOrder ? tx('Ctrl+F 搜索全部条目，多个关键词用空格分开') : tx('Ctrl+F 搜索')"
           @keydown.enter="
             openOnEnter &&
             !$event.isComposing &&
@@ -138,7 +139,7 @@ watch(
           v-if="query"
           type="button"
           class="clear-query"
-          :aria-label="'清空' + title + '搜索'"
+          :aria-label="tx('清空{0}搜索', title)"
           @click="clear"
         >
           <X />
@@ -146,29 +147,29 @@ watch(
       </div>
       <button
         class="shelf-refresh"
-        title="刷新资源库"
-        aria-label="刷新资源库"
+        :title="tx('刷新资源库')"
+        :aria-label="tx('刷新资源库')"
         :disabled="loading"
         @click="emit('refresh')"
       >
         <RefreshCw />
       </button>
     </div>
-    <div v-if="canOrder" class="shelf-order" role="group" :aria-label="title + '排序'">
+    <div v-if="canOrder" class="shelf-order" role="group" :aria-label="tx('{0}排序', title)">
       <button
         v-for="criterion in criteria"
         :key="criterion.field"
         type="button"
         :aria-pressed="field === criterion.field"
-        :aria-label="'按' + criterion.label + '排序'"
+        :aria-label="tx('按{0}排序', criterion.label)"
         :title="
           field === criterion.field
-            ? direction + '，再次点击反转顺序'
+            ? tx('{0}，再次点击反转顺序', direction)
             : criterion.field === 'name'
-              ? '按拼音首字母和数字顺序排列'
+              ? tx('按拼音首字母和数字顺序排列')
               : criterion.field === 'accessed'
-                ? '最近查看或使用的排在前面'
-                : '最近修改的排在前面'
+                ? tx('最近查看或使用的排在前面')
+                : tx('最近修改的排在前面')
         "
         @click="emit('sort', criterion.field)"
       >
@@ -180,8 +181,8 @@ watch(
         />
       </button>
     </div>
-    <div v-else class="shelf-old">此服务仅按最近更新排列</div>
-    <div ref="list" class="shelf-list" :aria-label="title + '列表'" :aria-busy="loading">
+    <div v-else class="shelf-old">{{ tx('此服务仅按最近更新排列') }}</div>
+    <div ref="list" class="shelf-list" :aria-label="tx('{0}列表', title)" :aria-busy="loading">
       <button
         v-for="item in items"
         :key="item.id"
@@ -202,36 +203,40 @@ watch(
           <strong>{{ item.name }}</strong>
           <small v-if="field === 'accessed'">
             <template v-if="item.accessed">
-              <time class="shelf-date">访问于 {{ dateLabel.format(item.accessed) }}</time>
-              <time class="shelf-compact-date" :title="'访问于 ' + dateLabel.format(item.accessed)">
+              <time class="shelf-date">{{ tx('访问于 {0}', dateLabel.format(item.accessed)) }}</time>
+              <time class="shelf-compact-date" :title="tx('访问于 {0}', dateLabel.format(item.accessed))">
                 {{ compactDate.format(item.accessed) }}
               </time>
             </template>
-            <template v-else>尚未访问</template>
+            <template v-else>{{ tx('尚未访问') }}</template>
           </small>
           <small v-else>{{ details(item) }}</small>
         </span>
       </button>
       <p v-if="!items.length && !loading">
-        {{ query.trim() ? '没有匹配的' + title : '还没有保存的' + title }}
+        {{ query.trim() ? tx('没有匹配的{0}', title) : tx('还没有保存的{0}', title) }}
       </p>
     </div>
     <div class="shelf-pager">
       <span role="status" aria-live="polite">
         {{
           total <= limit
-            ? (query.trim() ? '匹配 ' : '共 ') + total + ' 项'
+            ? tx('{0} 项', (query.trim() ? tx('匹配 ') : tx('共 ')) + total)
             : offset + 1 + ' – ' + Math.min(total, offset + limit) + ' / ' + total
         }}
       </span>
       <template v-if="total > limit">
         <div class="grow" />
-        <button :disabled="!offset || loading" aria-label="上一页" @click="emit('page', offset - limit)">
+        <button
+          :disabled="!offset || loading"
+          :aria-label="tx('上一页')"
+          @click="emit('page', offset - limit)"
+        >
           <ChevronLeft />
         </button>
         <button
           :disabled="offset + limit >= total || loading"
-          aria-label="下一页"
+          :aria-label="tx('下一页')"
           @click="emit('page', offset + limit)"
         >
           <ChevronRight />

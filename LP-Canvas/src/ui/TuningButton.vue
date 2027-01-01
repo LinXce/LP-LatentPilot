@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { Gauge } from '@lucide/vue'
 import { snapshot, online } from '../client'
 import { readonly } from '../flow/editor'
@@ -16,7 +17,7 @@ defineProps<{ node: Block }>()
     @click="openTuning(node)"
   >
     <Gauge :size="15" />
-    本机测速
+    {{ tx('本机测速') }}
   </button>
 </template>
 <style scoped>

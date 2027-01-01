@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiLocale, tx, closeLabel } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import { LockKeyhole, LockKeyholeOpen, RotateCcw } from '@lucide/vue'
 import { users } from '../flow/branches'
@@ -28,13 +29,13 @@ const automatic = ref(false)
 const locked = computed(() => Object.keys(pins.value).length)
 const shared = computed(() => users(doc.value, props.host.id).length)
 const editable = computed(() => !props.disabled && plan.variable.length > 0)
-const fmt = (n: number) => n.toLocaleString('zh-CN')
+const fmt = (n: number) => n.toLocaleString(uiLocale())
 const minimum = rankLimits(plan, {}).min
 const result = computed(() => {
   const draft = { ...original, ...pins.value }
   try {
     if (!Number.isSafeInteger(budget.value) || budget.value <= 0)
-      throw Error('请填写正整数的可训练参数总量')
+      throw Error(tx('请填写正整数的可训练参数总量'))
     const values = automatic.value ? allocateRanks(plan, budget.value, mode.value, pins.value) : draft
     const used = rankLimits(plan, values).min
     const remaining = budget.value - used
@@ -42,7 +43,7 @@ const result = computed(() => {
       values,
       used,
       remaining,
-      error: remaining < 0 ? '已超出预算 ' + fmt(-remaining) + '，请重新分配或提高预算' : '',
+      error: remaining < 0 ? tx('已超出预算 {0}，请重新分配或提高预算', fmt(-remaining)) : '',
     }
   } catch (e) {
     return { values: draft, error: (e as Error).message }
@@ -98,57 +99,61 @@ function apply() {
 </script>
 
 <template>
-  <Modal title="分层 Rank 预算" class="rank-dialog" @close="emit('close')">
+  <Modal :title="tx('分层 Rank 预算')" class="rank-dialog" @close="emit('close')">
     <div class="rank-intro">
       <strong>{{ plan.layout.title }} · {{ plan.dora ? 'DoRA' : 'LoRA' }}</strong>
-      <span>已选 {{ plan.layers.length }} / {{ plan.layout.depth }} 层</span>
-      <span>当前 {{ fmt(plan.total) }} 个参数</span>
-      <span v-if="shared > 1" class="warning">影响 {{ shared }} 个训练目标</span>
+      <span>{{ tx('已选 {0} / {1} 层', plan.layers.length, plan.layout.depth) }}</span>
+      <span>{{ tx('当前 {0} 个参数', fmt(plan.total)) }}</span>
+      <span v-if="shared > 1" class="warning">{{ tx('影响 {0} 个训练目标', shared) }}</span>
     </div>
     <div class="budget-fields" v-if="editable">
       <label>
-        可训练参数总量
+        {{ tx('可训练参数总量') }}
         <input type="number" v-model.number="budget" :min="minimum" step="1" @input="automatic = true" />
       </label>
-      <div class="ratios" role="group" aria-label="按当前参数量设置预算">
+      <div class="ratios" role="group" :aria-label="tx('按当前参数量设置预算')">
         <button v-for="n in [50, 75, 100]" :key="n" class="outline" @click="preset(n)">{{ n }}%</button>
       </div>
       <label>
-        分配方式
+        {{ tx('分配方式') }}
         <ParamSelect :value="mode" @change="distribute">
           <option v-for="(name, key) in distributions" :key="key" :value="key">{{ name }}</option>
         </ParamSelect>
       </label>
-      <button class="outline" @click="automatic = true">预览分配</button>
+      <button class="outline" @click="automatic = true">{{ tx('预览分配') }}</button>
     </div>
     <div class="usage" v-if="result.used != null && editable">
       <div class="usage-legend">
-        <strong>预计使用 {{ fmt(result.used) }}</strong>
-        <span v-if="plan.fixed">含固定 {{ fmt(plan.fixed) }}</span>
-        <span>可用余额 {{ fmt(result.remaining!) }}</span>
+        <strong>{{ tx('预计使用 {0}', fmt(result.used)) }}</strong>
+        <span v-if="plan.fixed">{{ tx('含固定 {0}', fmt(plan.fixed)) }}</span>
+        <span>{{ tx('可用余额 {0}', fmt(result.remaining!)) }}</span>
       </div>
       <div class="rail">
         <i :style="{ width: Math.min(100, (result.used / budget) * 100) + '%' }"></i>
       </div>
     </div>
-    <p v-if="stale" class="error" role="alert">工作流已经变化，请关闭并重新查看分配。</p>
+    <p v-if="stale" class="error" role="alert">{{ tx('工作流已经变化，请关闭并重新查看分配。') }}</p>
     <p v-else-if="result.error" class="error" role="alert">{{ result.error }}</p>
     <p v-else-if="!plan.variable.length">
-      所有投影都已在分层训练策略中指定 Rank。清空组内 Rank 后，即可在这里分配。
+      {{ tx('所有投影都已在分层训练策略中指定 Rank。清空组内 Rank 后，即可在这里分配。') }}
     </p>
     <p v-else-if="editable" class="rank-explanation">
-      改动某层会锁定它。{{ automatic ? '其余层随预算重新分配。' : '点击「预览分配」可重新分配其余层。' }}
-      分组手填的 Rank 优先，Alpha 保持不变。以预检读取的实际模型尺寸为准。
+      {{
+        tx(
+          '改动某层会锁定它。{0} 分组手填的 Rank 优先，Alpha 保持不变。以预检读取的实际模型尺寸为准。',
+          automatic ? tx('其余层随预算重新分配。') : tx('点击「预览分配」可重新分配其余层。'),
+        )
+      }}
     </p>
-    <div class="rank-scroll" tabindex="0" aria-label="逐层分配预览">
+    <div class="rank-scroll" tabindex="0" :aria-label="tx('逐层分配预览')">
       <table>
         <thead>
           <tr>
-            <th>层号</th>
-            <th>训练投影</th>
-            <th>原 Rank</th>
-            <th>分配 Rank</th>
-            <th>参数量</th>
+            <th>{{ tx('层号') }}</th>
+            <th>{{ tx('训练投影') }}</th>
+            <th>{{ tx('原 Rank') }}</th>
+            <th>{{ tx('分配 Rank') }}</th>
+            <th>{{ tx('参数量') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -162,7 +167,7 @@ function apply() {
                 FFN {{ r.ffn.length }}
               </span>
               <span v-if="!r.attention.length && !r.ffn.length">{{ r.names.join(' · ') }}</span>
-              <small v-if="r.fixedRanks.length">分组固定 {{ r.fixedRanks.join(' / ') }}</small>
+              <small v-if="r.fixedRanks.length">{{ tx('分组固定 {0}', r.fixedRanks.join(' / ')) }}</small>
             </td>
             <td>{{ r.unit ? original[r.id] : '—' }}</td>
             <td>
@@ -175,20 +180,20 @@ function apply() {
                     :max="r.max"
                     step="1"
                     :value="r.rank"
-                    :aria-label="'第 ' + r.id + ' 层 Rank'"
+                    :aria-label="tx('第 {0} 层 Rank', r.id)"
                     @input="pins[r.id] = ($event.target as HTMLInputElement).valueAsNumber"
                   />
                   <button
                     :aria-pressed="r.id in pins"
-                    :aria-label="'锁定第 ' + r.id + ' 层'"
-                    :title="r.id in pins ? '取消锁定，跟随分配' : '锁定本层 Rank'"
+                    :aria-label="tx('锁定第 {0} 层', r.id)"
+                    :title="r.id in pins ? tx('取消锁定，跟随分配') : tx('锁定本层 Rank')"
                     @click="pin(r.id)"
                   >
                     <LockKeyhole v-if="r.id in pins" :size="14" />
                     <LockKeyholeOpen v-else :size="14" />
                   </button>
                 </template>
-                <span v-else>{{ r.unit ? r.rank : '分组固定' }}</span>
+                <span v-else>{{ r.unit ? r.rank : tx('分组固定') }}</span>
               </div>
             </td>
             <td>{{ Number.isSafeInteger(r.parameters) && r.parameters > 0 ? fmt(r.parameters) : '—' }}</td>
@@ -198,18 +203,20 @@ function apply() {
     </div>
     <template #footer>
       <template v-if="editable">
-        <button title="还原本次预览" @click="reset">
+        <button :title="tx('还原本次预览')" @click="reset">
           <RotateCcw :size="14" />
-          还原
+          {{ tx('还原') }}
         </button>
-        <span class="rank-count" aria-live="polite">已锁定 {{ locked }} 层 · 改动 {{ changed }} 层</span>
+        <span class="rank-count" aria-live="polite">
+          {{ tx('已锁定 {0} 层 · 改动 {1} 层', locked, changed) }}
+        </span>
         <div class="grow" />
-        <button class="outline" @click="emit('close')">取消</button>
+        <button class="outline" @click="emit('close')">{{ tx('取消') }}</button>
         <button class="primary" :disabled="!!result.error || stale || !changed" @click="apply">
-          应用分配
+          {{ tx('应用分配') }}
         </button>
       </template>
-      <button v-else class="outline" @click="emit('close')">关闭</button>
+      <button v-else class="outline" @click="emit('close')">{{ closeLabel() }}</button>
     </template>
   </Modal>
 </template>

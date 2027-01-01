@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx, closeLabel } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { ref, shallowRef, computed, watch, onMounted } from 'vue'
 import { FileSearch, FileBox, FolderOutput, LoaderCircle } from '@lucide/vue'
@@ -47,18 +48,18 @@ onMounted(() => {
 })
 </script>
 <template>
-  <Modal title="检查权重" class="weight-inspector" :close-locked="busy" @close="$emit('close')">
+  <Modal :title="tx('检查权重')" class="weight-inspector" :close-locked="busy" @close="$emit('close')">
     <div class="weight-source">
       <div v-if="source.run" class="run-source">
         <FileBox :size="18" />
         <strong :title="source.filename">{{ source.filename }}</strong>
       </div>
       <div v-else class="input-group">
-        <label for="inspection-file">LoRA / LoKr 文件</label>
+        <label for="inspection-file">{{ tx('LoRA / LoKr 文件') }}</label>
         <PathPicker
           field="resume.weights"
           control-id="inspection-file"
-          control-label="待检查权重"
+          :control-label="tx('待检查权重')"
           :value="file"
           include-models
           :disabled="busy"
@@ -66,47 +67,49 @@ onMounted(() => {
         />
       </div>
       <div class="input-group">
-        <label for="inspection-model">核对目标</label>
+        <label for="inspection-model">{{ tx('核对目标') }}</label>
         <ParamSelect
           id="inspection-model"
           :value="reference"
           :disabled="busy"
           @change="reference = ($event.target as HTMLSelectElement).value"
         >
-          <option v-if="source.run" value="run">本次任务的底模与参数</option>
-          <option value="auto">根据文件自动识别</option>
-          <option v-if="source.model" value="local">本地 DiT · {{ source.title }}</option>
-          <option v-for="m in models" :key="m.id" :value="m.id">{{ m.label }} · 标准结构</option>
+          <option v-if="source.run" value="run">{{ tx('本次任务的底模与参数') }}</option>
+          <option value="auto">{{ tx('根据文件自动识别') }}</option>
+          <option v-if="source.model" value="local">{{ tx('本地 DiT · {0}', source.title) }}</option>
+          <option v-for="m in models" :key="m.id" :value="m.id">{{ tx('{0} · 标准结构', m.label) }}</option>
         </ParamSelect>
       </div>
       <button :class="report ? 'outline' : 'primary'" :disabled="!ready" @click="inspect">
         <LoaderCircle v-if="busy" class="spin" :size="15" />
         <FileSearch v-else :size="15" />
-        {{ busy ? '正在核验' : report ? '重新检查' : '开始检查' }}
+        {{ busy ? tx('正在核验') : report ? tx('重新检查') : tx('开始检查') }}
       </button>
     </div>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <WeightSummary v-if="report" :key="report.signature" :report="report" />
     <div v-else class="weight-intro" role="status">
       <FileSearch :size="30" />
-      <strong>{{ busy ? '正在读取投影结构和文件摘要' : '核对层名、尺寸、Rank、Alpha 与精度' }}</strong>
+      <strong>
+        {{ busy ? tx('正在读取投影结构和文件摘要') : tx('核对层名、尺寸、Rank、Alpha 与精度') }}
+      </strong>
       <span>
         {{
           reference === 'local'
-            ? '只核对所选路径组中的本地 DiT，缺失文件时会提示。'
-            : '支持本地 .safetensors 文件。检查过程不加载到显卡，不启动训练或采样。'
+            ? tx('只核对所选路径组中的本地 DiT，缺失文件时会提示。')
+            : tx('支持本地 .safetensors 文件。检查过程不加载到显卡，不启动训练或采样。')
         }}
       </span>
     </div>
     <template #footer>
-      <button :disabled="busy" @click="$emit('close')">关闭</button>
+      <button :disabled="busy" @click="$emit('close')">{{ closeLabel() }}</button>
       <button
         v-if="report && Object.keys(report.conversions).length"
         class="primary"
         @click="converting = true"
       >
         <FolderOutput :size="16" />
-        转换并另存
+        {{ tx('转换并另存') }}
       </button>
     </template>
     <WeightConvert

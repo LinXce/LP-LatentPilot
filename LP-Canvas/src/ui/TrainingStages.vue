@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { Plus, Undo2, ChevronRight } from '@lucide/vue'
 import { doc, edit, focus, readonly, select } from '../flow/editor'
@@ -17,8 +18,8 @@ const rows = computed(() =>
     const duration = durationKey(p)
     return {
       id: n.id,
-      duration: String(p[duration] ?? 100) + (duration === epochs ? ' 轮' : ' 步'),
-      rate: p['training.learning_rate'] ?? '随优化器',
+      duration: String(p[duration] ?? 100) + (duration === epochs ? tx(' 轮') : tx(' 步')),
+      rate: p['training.learning_rate'] ?? tx('随优化器'),
     }
   }),
 )
@@ -42,28 +43,28 @@ function detach() {
     class="training-stages"
   >
     <header>
-      <strong v-if="rows.length">{{ rows.length }} 个训练阶段</strong>
+      <strong v-if="rows.length">{{ tx('{0} 个训练阶段', rows.length) }}</strong>
       <button
         v-if="!readonly"
         :disabled="rows.length >= maxStages"
         @click="append"
-        title="在当前训练任务前插入一个阶段"
+        :title="tx('在当前训练任务前插入一个阶段')"
       >
         <Plus :size="14" />
-        添加训练阶段
+        {{ tx('添加训练阶段') }}
       </button>
     </header>
     <template v-if="rows.length">
       <button class="stage-link" v-for="(r, i) in rows" :key="r.id" @click="locate(r.id)">
-        <b>第 {{ i + 1 }} 段</b>
+        <b>{{ tx('第 {0} 段', i + 1) }}</b>
         <span>{{ r.duration }}</span>
         <span>{{ r.rate }}</span>
         <ChevronRight :size="13" />
       </button>
-      <small>总步数由各段相加，预检时换算轮次。断开全部阶段后恢复原训练总量。</small>
-      <button v-if="!readonly" @click="detach" title="保留其他训练任务正在使用的阶段，可撤销">
+      <small>{{ tx('总步数由各段相加，预检时换算轮次。断开全部阶段后恢复原训练总量。') }}</small>
+      <button v-if="!readonly" @click="detach" :title="tx('保留其他训练任务正在使用的阶段，可撤销')">
         <Undo2 :size="13" />
-        移除末段
+        {{ tx('移除末段') }}
       </button>
     </template>
   </section>

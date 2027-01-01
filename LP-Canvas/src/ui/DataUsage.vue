@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiLocale, tx } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import type { Plan } from '../flow/checkReport'
 import { megapixels } from '../flow/labels'
@@ -24,67 +25,82 @@ const approx = computed(() => sources.value.some((s) => s.estimated || s.uncerta
 const showAll = ref(false)
 const showEmpty = ref(false)
 const visible = computed(() => (showEmpty.value ? shapes.value.filter((b) => b.dropped > 0) : shapes.value))
-const fmt = (n: number) => n.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+const fmt = (n: number) => n.toLocaleString(uiLocale(), { maximumFractionDigits: 2 })
 </script>
 <template>
   <details class="usage" v-if="sources.length" :open="detail || sources.length > 1">
     <summary>
-      数据集用量 · {{ perEpoch ? '每轮' : resumed ? '剩余' : '全程'
-      }}{{ !perEpoch && plan.exposure_estimated ? '约 ' : ' ' }}{{ fmt(total) }} 次曝光
+      {{
+        tx(
+          '数据集用量 · {0}{1}{2} 次曝光',
+          perEpoch ? tx('每轮') : resumed ? tx('剩余') : tx('全程'),
+          !perEpoch && plan.exposure_estimated ? tx('约 ') : ' ',
+          fmt(total),
+        )
+      }}
     </summary>
     <div class="data-list">
       <div v-for="s in sources" :key="s.index" class="data-row">
         <div class="source-name">
-          <strong :title="s.name">{{ s.index }} · {{ s.name || '数据集' }}</strong>
+          <strong :title="s.name">{{ s.index }} · {{ s.name || tx('数据集') }}</strong>
           <span v-if="s.files" :class="{ skipped: !s.amount && !s.approximate }">
-            {{ s.approximate ? '约 ' : '' }}{{ fmt(s.amount) }} 次 · {{ s.share.toFixed(1) }}%
+            {{ tx('{0}{1} 次 · {2}%', s.approximate ? tx('约 ') : '', fmt(s.amount), s.share.toFixed(1)) }}
           </span>
-          <span v-else>仅验证</span>
+          <span v-else>{{ tx('仅验证') }}</span>
         </div>
         <div class="track" v-if="s.files">
           <i :style="{ width: s.share + '%' }" />
         </div>
         <div class="counts">
           <span v-if="s.files">
-            训练 {{ s.files }} {{ paired ? '对' : '张' }}
-            <template v-if="s.variants > s.files">· 翻转后 {{ s.variants }} 份</template>
-            × {{ s.repeats
-            }}{{ s.repeats_max && s.repeats_max !== s.repeats ? '～' + s.repeats_max : '' }} 次
+            {{ tx('训练 {0} {1}', s.files, paired ? tx('对') : tx('张')) }}
+            <template v-if="s.variants > s.files">{{ tx('· 翻转后 {0} 份', s.variants) }}</template>
+            {{
+              tx(
+                '× {0}{1} 次',
+                s.repeats,
+                s.repeats_max && s.repeats_max !== s.repeats ? '～' + s.repeats_max : '',
+              )
+            }}
             <template v-if="!perEpoch">
-              · 每轮{{ s.uncertain ? '约 ' : ' ' }}{{ fmt(s.per_epoch) }} 份
+              {{ tx('· 每轮{0}{1} 份', s.uncertain ? tx('约 ') : ' ', fmt(s.per_epoch)) }}
             </template>
           </span>
-          <span v-if="s.validation">验证 {{ s.validation }} {{ paired ? '对' : '张' }}</span>
+          <span v-if="s.validation">
+            {{ tx('验证 {0} {1}', s.validation, paired ? tx('对') : tx('张')) }}
+          </span>
         </div>
       </div>
     </div>
     <p>
-      每次训练读入一份样本计一次曝光，含重复、翻转和尾批处理，排除验证集。
-      <template v-if="perEpoch">全程用量请在训练预检或「训练计划预览」中查看。</template>
-      <template v-else-if="resumed">已扣除续训前的更新。</template>
+      {{ tx('每次训练读入一份样本计一次曝光，含重复、翻转和尾批处理，排除验证集。') }}
+      <template v-if="perEpoch">{{ tx('全程用量请在训练预检或「训练计划预览」中查看。') }}</template>
+      <template v-else-if="resumed">{{ tx('已扣除续训前的更新。') }}</template>
     </p>
     <p v-if="approx">
-      带「约」的数量按分桶比例估算。混合数据集丢尾或大规模重复时，各数据集实际占比会随打乱顺序变化。
+      {{
+        tx('带「约」的数量按分桶比例估算。混合数据集丢尾或大规模重复时，各数据集实际占比会随打乱顺序变化。')
+      }}
     </p>
   </details>
   <details v-if="shapes.length" class="shape-stats" :open="detail || !!plan.dropped">
     <summary>
-      {{ shapes.length }} 个分桶 · 每轮使用 {{ fmt(plan.examples) }} 份
-      <template v-if="plan.dropped">· 跳过 {{ fmt(plan.dropped) }} 份</template>
+      {{ tx('{0} 个分桶 · 每轮使用 {1} 份', shapes.length, fmt(plan.examples)) }}
+      <template v-if="plan.dropped">{{ tx('· 跳过 {0} 份', fmt(plan.dropped)) }}</template>
     </summary>
     <label v-if="plan.dropped">
       <input type="checkbox" v-model="showEmpty" />
-      只看丢尾分桶
+      {{ tx('只看丢尾分桶') }}
     </label>
     <div class="table-wrap">
-      <table aria-label="每轮分桶用量">
+      <table :aria-label="tx('每轮分桶用量')">
         <thead>
           <tr>
-            <th>训练分辨率</th>
-            <th>重复后</th>
-            <th>使用</th>
-            <th>跳过</th>
-            <th>微批数</th>
+            <th>{{ tx('训练分辨率') }}</th>
+            <th>{{ tx('重复后') }}</th>
+            <th>{{ tx('使用') }}</th>
+            <th>{{ tx('跳过') }}</th>
+            <th>{{ tx('微批数') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -106,9 +122,11 @@ const fmt = (n: number) => n.toLocaleString('zh-CN', { maximumFractionDigits: 2 
       </table>
     </div>
     <button class="outline" v-if="visible.length > 12" @click="showAll = !showAll">
-      {{ showAll ? '收起分桶' : '查看全部 ' + visible.length + ' 个分桶' }}
+      {{ showAll ? tx('收起分桶') : tx('查看全部 {0} 个分桶', visible.length) }}
     </button>
-    <p v-if="plan.peak_tokens">同分辨率的不同文本长度和微批容量已合并，丢尾按各自的批次规则计算。</p>
+    <p v-if="plan.peak_tokens">
+      {{ tx('同分辨率的不同文本长度和微批容量已合并，丢尾按各自的批次规则计算。') }}
+    </p>
   </details>
 </template>
 <style scoped>

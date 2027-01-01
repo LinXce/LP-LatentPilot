@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { engineMessage } from '../i18n/engine.ts'
+import { uiLocale, tx, messageMap } from '../i18n/core.ts'
 import { watch, computed } from 'vue'
 import {
   ListRestart,
@@ -52,7 +54,7 @@ const {
   cancel,
   reset,
 } = useSamplingTask(props.session, props.run)
-const phases: Record<string, string> = {
+const phases: Record<string, string> = messageMap({
   starting: '核验任务',
   verifying: '核对本地底模',
   encoding: '编码提示词',
@@ -62,7 +64,7 @@ const phases: Record<string, string> = {
   canceled: '已取消',
   failed: '生成中断',
   canceling: '正在取消',
-}
+})
 // Only show a percentage for stages with measured work. Progress for a
 // denoising pass is relative to the current image, not the model check.
 const progress = computed(() => {
@@ -92,7 +94,7 @@ watch([locked, busy], ([v, running]) => emit('lock', v, running), { immediate: t
 </script>
 
 <template>
-  <section class="sampling-task" aria-label="采样任务" :aria-busy="loading || pending">
+  <section class="sampling-task" :aria-label="tx('采样任务')" :aria-busy="loading || pending">
     <div v-if="run || recent.length || source" v-show="run || !editing" class="task-bar">
       <button
         v-if="run && localEnabled"
@@ -101,35 +103,35 @@ watch([locked, busy], ([v, running]) => emit('lock', v, running), { immediate: t
         @click="emit('local')"
       >
         <Box :size="15" />
-        本地采样
+        {{ tx('本地采样') }}
       </button>
       <button v-if="run" class="change-run" :disabled="locked" @click="emit('changeRun')">
         <ListRestart :size="16" />
-        切换任务
+        {{ tx('切换任务') }}
       </button>
       <div class="run-title" v-if="run">
         <strong :title="run.name">{{ run.name }}</strong>
         <span>{{ display(run.base_model) }} · {{ display(run.adapter) }} · {{ run.id.slice(0, 7) }}</span>
       </div>
       <div v-else class="run-title">
-        <strong>{{ source?.name ?? '本地采样' }}</strong>
+        <strong>{{ source?.name ?? tx('本地采样') }}</strong>
         <span v-if="source">
           {{ display(source.base_model) }}{{ source.group ? ' · ' + source.group : '' }}
         </span>
       </div>
-      <span v-if="view" class="history-label">生成记录</span>
+      <span v-if="view" class="history-label">{{ tx('生成记录') }}</span>
       <Teleport to="#local-records" :disabled="!!run || !editing">
         <ParamSelect
           v-if="recent.length && !confirm"
           class="history"
-          aria-label="生成记录"
+          :aria-label="tx('生成记录')"
           :value="view?.id ?? ''"
           :disabled="locked"
           @change="open(($event.target as HTMLSelectElement).value)"
         >
-          <option disabled value="">生成记录（{{ recent.length }}）</option>
+          <option disabled value="">{{ tx('生成记录（{0}）', recent.length) }}</option>
           <option v-for="r in recent" :key="r.id" :value="r.id">
-            {{ new Date(r.created * 1000).toLocaleString('zh-CN', { hour12: false }) }}
+            {{ new Date(r.created * 1000).toLocaleString(uiLocale(), { hour12: false }) }}
           </option>
         </ParamSelect>
       </Teleport>
@@ -137,12 +139,12 @@ watch([locked, busy], ([v, running]) => emit('lock', v, running), { immediate: t
     <div v-if="unavailable || missing.length" class="absent" role="status">
       <TriangleAlert :size="16" />
       <span>
-        {{ unavailable || '有 ' + missing.length + ' 份权重已丢失或大小改变，已从可选项中移除' }}。{{
-          recent.length ? '仍可查看已有样图。' : ''
+        {{ unavailable || tx('有 {0} 份权重已丢失或大小改变，已从可选项中移除', missing.length) }}。{{
+          recent.length ? tx('仍可查看已有样图。') : ''
         }}
       </span>
       <button v-if="localEnabled && (draft || view)" :disabled="locked" class="outline" @click="reuse">
-        复用采样参数
+        {{ tx('复用采样参数') }}
         <ArrowRight :size="14" />
       </button>
     </div>
@@ -150,7 +152,7 @@ watch([locked, busy], ([v, running]) => emit('lock', v, running), { immediate: t
       {{ error }}
       <button v-if="!loading && !view" class="outline" @click="retry" :disabled="pending">
         <RefreshCw :size="14" />
-        重试
+        {{ tx('重试') }}
       </button>
     </div>
     <div
@@ -159,7 +161,9 @@ watch([locked, busy], ([v, running]) => emit('lock', v, running), { immediate: t
       :key="view?.id || (confirm ? 'review' : 'form')"
     >
       <template v-if="view">
-        <p v-if="view.error || view.warning" class="error">{{ view.error || view.warning }}</p>
+        <p v-if="view.error || view.warning" class="error">
+          {{ engineMessage(view.error || view.warning || '') }}
+        </p>
         <TrialGrid
           :key="view.id"
           :view="view"
@@ -170,17 +174,20 @@ watch([locked, busy], ([v, running]) => emit('lock', v, running), { immediate: t
           @favorites="view = { ...view, favorites: $event }"
         />
       </template>
-      <p v-else-if="loading" role="status">正在读取采样参数…</p>
+      <p v-else-if="loading" role="status">{{ tx('正在读取采样参数…') }}</p>
       <SamplingReview v-else-if="confirm" v-bind="confirm" :files="files" :single="single" />
       <div v-else-if="unavailable" class="lost-output">
         <Box :size="26" />
-        <strong>训练输出不可用</strong>
-        <p>请在本地采样中选择底模，可重新指定已移动的 LoRA 或 LoKr。</p>
-        <button class="primary" v-if="localEnabled" @click="emit('local')">选择本地模型</button>
+        <strong>{{ tx('训练输出不可用') }}</strong>
+        <p>{{ tx('请在本地采样中选择底模，可重新指定已移动的 LoRA 或 LoKr。') }}</p>
+        <button class="primary" v-if="localEnabled" @click="emit('local')">{{ tx('选择本地模型') }}</button>
       </div>
       <p v-else-if="!error && !available">
-        此任务没有可用的已核验权重。{{
-          base ? '可以切换到「单图采样」仅使用底模。' : '请切换到已导出权重的训练任务。'
+        {{
+          tx(
+            '此任务没有可用的已核验权重。{0}',
+            base ? tx('可以切换到「单图采样」仅使用底模。') : tx('请切换到已导出权重的训练任务。'),
+          )
         }}
       </p>
       <SamplingForm
@@ -205,30 +212,30 @@ watch([locked, busy], ([v, running]) => emit('lock', v, running), { immediate: t
           <template v-if="view.phase === 'verifying' && progress != null">
             {{ Math.floor(100 * progress) }}%
           </template>
-          · {{ view.images.length }} / {{ view.count }} 张
+          {{ tx('· {0} / {1} 张', view.images.length, view.count) }}
           <span v-if="view.phase === 'drawing' && view.iteration">
-            · {{ view.iteration }} / {{ view.iterations }} 步
+            {{ tx('· {0} / {1} 步', view.iteration, view.iterations) }}
           </span>
         </span>
         <template v-if="busy">
-          <small>离开页面后继续生成，退出服务会取消</small>
-          <button class="outline" @click="emit('back')">后台继续</button>
+          <small>{{ tx('离开页面后继续生成，退出服务会取消') }}</small>
+          <button class="outline" @click="emit('back')">{{ tx('后台继续') }}</button>
           <button class="danger" :disabled="pending || view.phase === 'canceling'" @click="cancel">
             <Square :size="14" />
-            取消生成
+            {{ tx('取消生成') }}
           </button>
         </template>
         <button v-else-if="available && draft" class="primary" :disabled="pending" @click="reset">
           <Plus :size="15" />
-          {{ single ? '继续采样' : '新建对比' }}
+          {{ single ? tx('继续采样') : tx('新建对比') }}
         </button>
       </template>
       <template v-else-if="confirm">
-        <span v-if="activeCount" class="warning">请等训练队列空闲后再生成。</span>
-        <button class="outline" :disabled="pending" @click="reset">返回修改</button>
+        <span v-if="activeCount" class="warning">{{ tx('请等训练队列空闲后再生成。') }}</span>
+        <button class="outline" :disabled="pending" @click="reset">{{ tx('返回修改') }}</button>
         <button class="primary" :disabled="pending || !!activeCount" @click="start">
           <Play :size="15" />
-          确认生成 {{ confirm.quote.count }} 张
+          {{ tx('确认生成 {0} 张', confirm.quote.count) }}
         </button>
       </template>
       <template v-else-if="draft">
@@ -238,15 +245,17 @@ watch([locked, busy], ([v, running]) => emit('lock', v, running), { immediate: t
           @click="reuse"
           :disabled="locked"
         >
-          复用采样参数
+          {{ tx('复用采样参数') }}
         </button>
         <span v-if="activeCount || issue" class="warning" role="status">
-          {{ activeCount ? '请等训练队列空闲后再生成。' : issue }}
+          {{ activeCount ? tx('请等训练队列空闲后再生成。') : issue }}
         </span>
-        <span v-else class="phase">预计 {{ count }} 张 · 约 {{ count * draft.sample.steps }} 步去噪</span>
+        <span v-else class="phase">
+          {{ tx('预计 {0} 张 · 约 {1} 步去噪', count, count * draft.sample.steps) }}
+        </span>
         <button class="primary" :disabled="!!issue || pending || !!activeCount" @click="preview">
           <Images :size="16" />
-          核对出图数量
+          {{ tx('核对出图数量') }}
         </button>
       </template>
     </footer>

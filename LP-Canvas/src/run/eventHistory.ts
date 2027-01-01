@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { api } from '../http'
 import { waitForVisibility } from '../visibility'
@@ -51,7 +52,7 @@ export function useEventHistory(run: () => string, supported: () => boolean) {
               AbortSignal.any([signal, AbortSignal.timeout(15000)]),
             )
             if (signal.aborted || !rows.length) break
-            if (!(rows[0].seq > low && rows[0].seq < high)) throw Error('事件分页没有前进')
+            if (!(rows[0].seq > low && rows[0].seq < high)) throw Error(tx('事件分页没有前进'))
             for (const row of rows) {
               const e = marker(row)
               if (e) past.push(e)

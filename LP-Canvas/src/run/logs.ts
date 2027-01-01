@@ -1,7 +1,9 @@
+import { engineMessage } from '../i18n/engine.ts'
+import { tx, messageMap } from '../i18n/core.ts'
 import { display } from '../flow/labels.ts'
 import { rotationStatus } from './operatorEvents.ts'
 import { stages, statuses, type EventRow } from './protocol'
-const kinds: Record<string, string> = {
+const kinds: Record<string, string> = messageMap({
   training: '开始训练',
   prepared: '输入已就绪',
   progress: '更新',
@@ -48,7 +50,7 @@ const kinds: Record<string, string> = {
   sample_memory: '采样缓存',
   model_plan: '模型计划',
   download: '下载',
-}
+})
 type MemoryEvent = EventRow & {
   hit?: boolean
   size_bytes?: number
@@ -100,9 +102,9 @@ function peaks(e: MemoryEvent) {
     if (n != null && Number.isFinite(n) && n > 0)
       parts.push(label + (n < 1024 ? n.toFixed(1) + ' MiB' : (n / 1024).toFixed(2) + ' GiB'))
   }
-  add('显存分配峰值 ', e.peak_allocated_mib)
-  add('显存预留峰值 ', e.peak_reserved_mib)
-  add('进程内存峰值 ', e.peak_process_mib)
+  add(tx('显存分配峰值 '), e.peak_allocated_mib)
+  add(tx('显存预留峰值 '), e.peak_reserved_mib)
+  add(tx('进程内存峰值 '), e.peak_process_mib)
   return parts
 }
 
@@ -119,7 +121,7 @@ export function memorySummary(e: MemoryEvent) {
     e.tile_bytes > 0 &&
     e.pinned_bytes === 2 * e.tile_bytes
   )
-    return kinds[e.event] + ' · ' + e.message + ' · 锁页内存双缓冲 2 × ' + mib(e.tile_bytes)
+    return tx('{0} · {1} · 锁页内存双缓冲 2 × {2}', kinds[e.event], e.message, mib(e.tile_bytes))
   if (
     e.event === 'model_reuse' &&
     typeof e.hit === 'boolean' &&
@@ -130,93 +132,93 @@ export function memorySummary(e: MemoryEvent) {
   ) {
     const size = e.size_bytes >= 2 ** 30 ? (e.size_bytes / 2 ** 30).toFixed(2) + ' GiB' : mib(e.size_bytes)
     return [
-      e.hit ? '底模复用命中' : '已为下一任务暂存底模',
-      '系统内存副本 ' + size,
-      ...(e.hit ? [e.retained_bytes ? '保留给下一任务' : '本次后不再保留'] : []),
+      e.hit ? tx('底模复用命中') : tx('已为下一任务暂存底模'),
+      tx('系统内存副本 {0}', size),
+      ...(e.hit ? [e.retained_bytes ? tx('保留给下一任务') : tx('本次后不再保留')] : []),
     ].join(' · ')
   }
   if (e.event === 'memory_plan' && e.selected_offload_blocks != null) {
     const items = [
-      e.free_device_bytes === null ? '内存计划' : '显存计划',
-      '卸载 ' + e.selected_offload_blocks + ' 层',
+      e.free_device_bytes === null ? tx('内存计划') : tx('显存计划'),
+      tx('卸载 {0} 层', e.selected_offload_blocks),
     ]
     if (e.budget_device_bytes && e.planning_device_bytes != null)
-      items.push('可用预算 ' + (e.planning_device_bytes / 2 ** 30).toFixed(2) + ' GiB')
+      items.push(tx('可用预算 {0} GiB', (e.planning_device_bytes / 2 ** 30).toFixed(2)))
     if (e.estimated_after_offload_bytes != null)
-      items.push('预计占用 ' + (e.estimated_after_offload_bytes / 2 ** 30).toFixed(2) + ' GiB')
+      items.push(tx('预计占用 {0} GiB', (e.estimated_after_offload_bytes / 2 ** 30).toFixed(2)))
     if (e.schedule?.auto_checkpoint && e.schedule.checkpoint_reason)
-      items.push('梯度重算（自动） · ' + e.schedule.checkpoint_reason)
+      items.push(tx('梯度重算（自动） · {0}', engineMessage(e.schedule.checkpoint_reason)))
     if (e.retention_bytes != null)
       items.push(
-        (e.schedule?.checkpoint_eager ? '免重算激活预算 ' : '激活缓存预算 ') + mib(e.retention_bytes),
+        (e.schedule?.checkpoint_eager ? tx('免重算激活预算 ') : tx('激活缓存预算 ')) +
+          mib(e.retention_bytes),
       )
     return items.join(' · ')
   }
   if (e.event === 'low_vram') {
-    const items = ['极低显存模式', '按需换入 ' + (e.projections ?? 0) + ' 个投影']
-    if (e.checkpoint_host_bytes) items.push('激活内存预计 ' + mib(e.checkpoint_host_bytes))
-    if (e.gradient_host_bytes) items.push('梯度内存预计 ' + mib(e.gradient_host_bytes))
-    if (e.optimizer_host_bytes) items.push('优化器内存预计 ' + mib(e.optimizer_host_bytes))
-    if (e.conditioning_host_bytes) items.push('条件层内存预计 ' + mib(e.conditioning_host_bytes))
-    items.push(e.pinned_bytes ? '权重换入缓冲 ' + mib(e.pinned_bytes) : '普通内存换入')
+    const items = [tx('极低显存模式'), tx('按需换入 {0} 个投影', e.projections ?? 0)]
+    if (e.checkpoint_host_bytes) items.push(tx('激活内存预计 {0}', mib(e.checkpoint_host_bytes)))
+    if (e.gradient_host_bytes) items.push(tx('梯度内存预计 {0}', mib(e.gradient_host_bytes)))
+    if (e.optimizer_host_bytes) items.push(tx('优化器内存预计 {0}', mib(e.optimizer_host_bytes)))
+    if (e.conditioning_host_bytes) items.push(tx('条件层内存预计 {0}', mib(e.conditioning_host_bytes)))
+    items.push(e.pinned_bytes ? tx('权重换入缓冲 {0}', mib(e.pinned_bytes)) : tx('普通内存换入'))
     return items.join(' · ')
   }
   if (e.event === 'nvfp4_backward' && e.projections)
-    return 'NVFP4 反向 · 本机校验通过 · 可用冻结投影 ' + e.projections + ' 个'
+    return tx('NVFP4 反向 · 本机校验通过 · 可用冻结投影 {0} 个', e.projections)
   if (e.event === 'acceleration' && e.prefetched_blocks != null) {
-    const items = ['训练加速', '权重预取 ' + e.prefetched_blocks + ' 层']
-    if (e.staging) items.push('双缓冲暂存')
-    if (e.fused_kernels) items.push('融合算子')
-    if (e.retained_projections) items.push('跳过注意力投影重算 ' + e.retained_projections + ' 层')
-    if (e.retained_blocks) items.push('整层保留 ' + e.retained_blocks + ' 层')
-    if (e.retained_attention_blocks) items.push('注意力保留 ' + e.retained_attention_blocks + ' 层')
+    const items = [tx('训练加速'), tx('权重预取 {0} 层', e.prefetched_blocks)]
+    if (e.staging) items.push(tx('双缓冲暂存'))
+    if (e.fused_kernels) items.push(tx('融合算子'))
+    if (e.retained_projections) items.push(tx('跳过注意力投影重算 {0} 层', e.retained_projections))
+    if (e.retained_blocks) items.push(tx('整层保留 {0} 层', e.retained_blocks))
+    if (e.retained_attention_blocks) items.push(tx('注意力保留 {0} 层', e.retained_attention_blocks))
     return items.join(' · ')
   }
   if (e.event === 'moss_ffn' && e.cached_gates && e.split_down) {
     const items = [
-      'MOSS 前馈层',
-      '缓存门控 ' + e.cached_gates + ' 层',
-      '跳过下投影重算 ' + e.split_down + ' 层',
+      tx('MOSS 前馈层'),
+      tx('缓存门控 {0} 层', e.cached_gates),
+      tx('跳过下投影重算 {0} 层', e.split_down),
     ]
-    if (e.retention_bytes != null) items.push('预计激活缓存 ' + mib(e.retention_bytes))
+    if (e.retention_bytes != null) items.push(tx('预计激活缓存 {0}', mib(e.retention_bytes)))
     return items.join(' · ')
   }
   if (e.event === 'int8_kernels') {
-    const items = ['INT8 算子']
-    if (e.vector_decode) items.push('向量反量化')
-    if (e.vector_gradient) items.push('并行梯度量化')
+    const items = [tx('INT8 算子')]
+    if (e.vector_decode) items.push(tx('向量反量化'))
+    if (e.vector_gradient) items.push(tx('并行梯度量化'))
     if (e.convrot_projections) {
-      const impl = e.convrot_impl === 'mma' ? 'Tensor Core ' : e.convrot_impl === 'butterfly' ? '蝶形 ' : ''
-      items.push('ConvRot ' + impl + '可用投影 ' + e.convrot_projections + ' 个')
+      const impl =
+        e.convrot_impl === 'mma' ? 'Tensor Core ' : e.convrot_impl === 'butterfly' ? tx('蝶形 ') : ''
+      items.push(tx('ConvRot {0}可用投影 {1} 个', impl, e.convrot_projections))
     } else {
       const status = rotationStatus(e.convrot_status)
       if (status) items.push(status)
     }
     return items.join(' · ')
   }
-  if (e.event === 'norm_rope' && e.head_width) return 'Q/K 归一化与旋转融合 · 每头 ' + e.head_width + ' 维'
+  if (e.event === 'norm_rope' && e.head_width) return tx('Q/K 归一化与旋转融合 · 每头 {0} 维', e.head_width)
   if (e.event === 'lora_up_summary' && e.fused_calls != null && e.fallback_calls != null)
-    return 'LoRA 上投影 · 融合 ' + e.fused_calls + ' 次 · addmm ' + e.fallback_calls + ' 次（含重算）'
+    return tx('LoRA 上投影 · 融合 {0} 次 · addmm {1} 次（含重算）', e.fused_calls, e.fallback_calls)
   if (e.event === 'lora_up_fallback' && e.rows && e.columns && e.rank)
-    return 'LoRA 上投影沿用 addmm · ' + e.rows + ' × ' + e.columns + ' · Rank ' + e.rank
+    return tx('LoRA 上投影沿用 addmm · {0} × {1} · Rank {2}', e.rows, e.columns, e.rank)
   if (e.event === 'lora_up' && e.projections) {
-    const ranks = Array.isArray(e.ranks) && e.ranks.length ? ' · Rank ' + e.ranks.join('、') : ''
-    return 'LoRA 上投影融合 · ' + e.projections + ' 个候选投影' + ranks
+    const ranks = Array.isArray(e.ranks) && e.ranks.length ? ' · Rank ' + e.ranks.join(tx('、')) : ''
+    return tx('LoRA 上投影融合 · {0} 个候选投影{1}', e.projections, ranks)
   }
-  if (e.event === 'fp8_decode' && e.projections) return 'FP8 加速解码 · ' + e.projections + ' 个投影'
+  if (e.event === 'fp8_decode' && e.projections) return tx('FP8 加速解码 · {0} 个投影', e.projections)
   if (e.event === 'nvfp4_forward' && e.projections)
-    return 'NVFP4 补偿前向 · ' + e.projections + ' 个候选投影 · 输入梯度沿用 BF16'
+    return tx('NVFP4 补偿前向 · {0} 个候选投影 · 输入梯度沿用 BF16', e.projections)
   if ((e.event === 'fp8_gemm' || e.event === 'grouped_gemm') && e.projections)
-    return (
-      (e.event === 'fp8_gemm' ? 'FP8' : '分组 INT8') +
-      ' 矩阵乘法 · ' +
-      (e.mode === 'full' ? '前向与反向' : '仅前向') +
-      ' · ' +
-      e.projections +
-      ' 个候选投影'
+    return tx(
+      '{0} 矩阵乘法 · {1} · {2} 个候选投影',
+      e.event === 'fp8_gemm' ? 'FP8' : tx('分组 INT8'),
+      e.mode === 'full' ? tx('前向与反向') : tx('仅前向'),
+      e.projections,
     )
   if (e.event === 'sample_memory' && e.kv_bytes_per_condition != null)
-    return '采样缓存 · 每个条件的 K/V 预算 ' + mib(e.kv_bytes_per_condition)
+    return tx('采样缓存 · 每个条件的 K/V 预算 {0}', mib(e.kv_bytes_per_condition))
 }
 type JobEvent = EventRow & {
   slider_mode?: 'paired' | 'text'
@@ -240,57 +242,57 @@ type JobEvent = EventRow & {
 
 // Keep the full event under its disclosure, including paths and per-layer estimates.
 export function jobSummary(e: JobEvent) {
-  if (e.event === 'live') return e.message || '训练控制'
+  if (e.event === 'live') return e.message ? engineMessage(e.message) : tx('训练控制')
   if (e.event === 'plan' && e.plan)
-    return `训练计划已确认 · 每轮 ${e.plan.steps_per_epoch} 步 · 共 ${e.plan.total_steps} 步`
-  if (e.event === 'model_verified' && e.file) return '校验模型 · ' + e.file
+    return tx('训练计划已确认 · 每轮 {0} 步 · 共 {1} 步', e.plan.steps_per_epoch, e.plan.total_steps)
+  if (e.event === 'model_verified' && e.file) return tx('校验模型 · {0}', e.file)
   if (e.event === 'tokens' && e.unique != null && e.longest != null)
-    return (
-      '文本编码 · ' +
-      e.unique +
-      ' 条不同文本 · 最长 ' +
-      e.longest +
-      ' Token' +
-      (e.limit ? ' · 上限 ' + e.limit : '')
+    return tx(
+      '文本编码 · {0} 条不同文本 · 最长 {1} Token{2}',
+      e.unique,
+      e.longest,
+      e.limit ? tx(' · 上限 {0}', e.limit) : '',
     )
   if (e.event === 'text_encoder' && e.layers != null && e.offloaded != null)
-    return '文本编码器 · 共 ' + e.layers + ' 层 · 卸载 ' + e.offloaded + ' 层'
+    return tx('文本编码器 · 共 {0} 层 · 卸载 {1} 层', e.layers, e.offloaded)
   if (e.event === 'prepared' && e.items != null) {
     const source =
       e.slider_mode === 'text'
-        ? '文本方向 · 无需图片'
+        ? tx('文本方向 · 无需图片')
         : e.slider_mode === 'paired'
-          ? e.items + ' 对图片'
-          : e.items + ' 张图片'
-    return ['输入已就绪', display(e.base_model), display(e.adapter), source].filter(Boolean).join(' · ')
+          ? tx('{0} 对图片', e.items)
+          : tx('{0} 张图片', e.items)
+    return [tx('输入已就绪'), display(e.base_model), display(e.adapter), source].filter(Boolean).join(' · ')
   }
   if (e.event === 'training' && e.total_steps != null && e.total_epochs != null) {
     const mode = e.slider_mode
       ? 'Slider LoRA · ' +
-        (e.slider_mode === 'paired' ? '配对图片' : '文本方向') +
+        (e.slider_mode === 'paired' ? tx('配对图片') : tx('文本方向')) +
         ' · ±' +
         (e.slider_strength ?? 1) +
         ' · '
       : ''
-    return '开始训练 · ' + mode + e.total_epochs + ' 轮 · 共 ' + e.total_steps + ' 步'
+    return tx('开始训练 · {0}{1} 轮 · 共 {2} 步', mode, e.total_epochs, e.total_steps)
   }
   if (e.step == null) return
-  const step = '第 ' + e.step + ' 步 · '
+  const step = tx('第 {0} 步 · ', e.step)
   if (e.event === 'saving' && (e.weights || e.state))
-    return step + '正在保存' + [e.weights && '权重', e.state && '续训检查点'].filter(Boolean).join('和')
-  if (e.event === 'checkpoint') return step + '已保存续训检查点'
-  if (e.event === 'export') return step + (e.ema ? '已导出 EMA 权重' : '已导出权重')
-  if (e.event === 'sampling' && e.index != null) return step + '正在生成样图 ' + (e.index + 1)
+    return tx(
+      '{0}正在保存{1}',
+      step,
+      [e.weights && tx('权重'), e.state && tx('续训检查点')].filter(Boolean).join(tx('和')),
+    )
+  if (e.event === 'checkpoint') return tx('{0}已保存续训检查点', step)
+  if (e.event === 'export') return step + (e.ema ? tx('已导出 EMA 权重') : tx('已导出权重'))
+  if (e.event === 'sampling' && e.index != null) return tx('{0}正在生成样图 {1}', step, e.index + 1)
   if (e.event === 'sample' && e.index != null && e.width && e.height)
-    return (
-      step +
-      '样图 ' +
-      (e.index + 1) +
-      ' · ' +
-      e.width +
-      ' × ' +
-      e.height +
-      (e.seed != null ? ' · 种子 ' + e.seed : '')
+    return tx(
+      '{0}样图 {1} · {2} × {3}{4}',
+      step,
+      e.index + 1,
+      e.width,
+      e.height,
+      e.seed != null ? tx(' · 种子 {0}', e.seed) : '',
     )
 }
 export function eventText(e: EventRow) {
@@ -299,10 +301,10 @@ export function eventText(e: EventRow) {
     return statuses[e.status] + (stage && stage !== statuses[e.status] ? ' · ' + stage : '')
   }
   if (e.event === 'cache')
-    return stages[e.stage!] + ' ' + e.items + ' / ' + e.total + ' · 共享命中 ' + e.shared_hits
-  if (e.event === 'validating') return '第 ' + e.step + ' 步验证 ' + e.completed + ' / ' + e.total
-  if (e.event === 'calibrating') return '通道校准 ' + e.completed + ' / ' + e.total
-  if (e.event === 'model_loading') return '加载底模投影 ' + e.completed + ' / ' + e.total
+    return tx('{0} {1} / {2} · 共享命中 {3}', stages[e.stage!], e.items, e.total, e.shared_hits)
+  if (e.event === 'validating') return tx('第 {0} 步验证 {1} / {2}', e.step, e.completed, e.total)
+  if (e.event === 'calibrating') return tx('通道校准 {0} / {1}', e.completed, e.total)
+  if (e.event === 'model_loading') return tx('加载底模投影 {0} / {1}', e.completed, e.total)
   if (
     e.event === 'base_quantization' &&
     e.message &&
@@ -310,37 +312,40 @@ export function eventText(e: EventRow) {
     Number.isFinite(e.load_seconds) &&
     e.load_seconds > 0
   ) {
-    const elapsed = e.load_seconds < 0.01 ? '不足 0.01 秒' : e.load_seconds.toFixed(2) + ' 秒'
-    return '底模加载　' + e.message + ' · 主干加载 ' + elapsed
+    const elapsed = e.load_seconds < 0.01 ? tx('不足 0.01 秒') : tx('{0} 秒', e.load_seconds.toFixed(2))
+    return tx('底模加载　{0} · 主干加载 {1}', e.message, elapsed)
   }
-  if (e.event === 'initializing') return 'SVD 初始化 ' + e.completed + ' / ' + e.total
+  if (e.event === 'initializing') return tx('SVD 初始化 {0} / {1}', e.completed, e.total)
   if (e.event === 'sample_progress')
-    return '第 ' + e.step + ' 步 · 采样 ' + e.iteration + ' / ' + e.iterations
+    return tx('第 {0} 步 · 采样 {1} / {2}', e.step, e.iteration, e.iterations)
   if (e.event === 'stage') {
-    const name = stages[e.stage!] || e.stage || '阶段'
+    const name = stages[e.stage!] || e.stage || tx('阶段')
     if (String(e.status) === 'completed') {
       const device = e.encoding_device?.toUpperCase()
-      const note = device ? [device + ' 编码'] : e.encoding_device === null ? ['全部复用缓存'] : []
-      return [name + ' 完成', ...note, ...peaks(e)].join(' · ')
+      const note = device
+        ? [tx('{0} 编码', device)]
+        : e.encoding_device === null
+          ? [tx('全部复用缓存')]
+          : []
+      return [tx('{0} 完成', name), ...note, ...peaks(e)].join(' · ')
     }
-    return name + ' 开始'
+    return tx('{0} 开始', name)
   }
   if (e.event === 'progress') {
     const p = e as EventRow & { loss: number; lr: number; epoch: number; it_per_sec: number }
-    return (
-      '第 ' +
-      p.epoch +
-      ' 轮 · 第 ' +
-      p.step +
-      ' 步 · loss ' +
-      p.loss.toPrecision(6) +
-      ' · lr ' +
-      p.lr.toPrecision(4) +
-      ' · ' +
-      p.it_per_sec +
-      ' it/s'
+    return tx(
+      '第 {0} 轮 · 第 {1} 步 · loss {2} · lr {3} · {4} it/s',
+      p.epoch,
+      p.step,
+      p.loss.toPrecision(6),
+      p.lr.toPrecision(4),
+      p.it_per_sec,
     )
   }
   const { event, seq, time, ...more } = e
-  return (kinds[event] || event) + '　' + (e.message || JSON.stringify(more))
+  const summary =
+    (event === 'activation_policy' || event === 'residency') && e.message
+      ? engineMessage(e.message)
+      : e.message
+  return (kinds[event] || event) + '　' + (summary || JSON.stringify(more))
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { Copy, RefreshCw, Trash2 } from '@lucide/vue'
 import { api, online, snapshot } from '../client'
@@ -34,7 +35,7 @@ const rows = computed(() =>
     .filter((r) => r.files)
     .sort((a, b) => b.bytes - a.bytes),
 )
-const chosen = computed(() => kinds.value.map((k) => groups[k]).join('、'))
+const chosen = computed(() => kinds.value.map((k) => groups[k]).join(tx('、')))
 let request = 0
 onScopeDispose(() => ++request)
 
@@ -56,12 +57,12 @@ async function perform(action: NonNullable<typeof busy.value>) {
       )
       if (id !== request) return
       preview.value = undefined
-      status.value =
-        '已清理 ' +
-        result.items +
-        ' 组缓存，共 ' +
-        bytes(result.bytes) +
-        (result.skipped ? '，另有 ' + result.skipped + ' 组未完整清理。' : '。')
+      status.value = tx(
+        '已清理 {0} 组缓存，共 {1}{2}',
+        result.items,
+        bytes(result.bytes),
+        result.skipped ? tx('，另有 {0} 组未完整清理。', result.skipped) : '。',
+      )
     }
     const data = await api<StorageInfo>('/storage')
     if (id === request) info.value = data
@@ -87,53 +88,60 @@ async function copy(path: string) {
     await navigator.clipboard.writeText(path)
     copied.value = path
   } catch {
-    status.value = '请手动选择下方目录并复制。'
+    status.value = tx('请手动选择下方目录并复制。')
   }
 }
 </script>
 
 <template>
   <WorkflowStorage />
-  <p v-if="!enabled">请连接支持存储管理的本机引擎。</p>
-  <section v-else class="storage" aria-label="存储空间" :aria-busy="!!busy">
+  <p v-if="!enabled">{{ tx('请连接支持存储管理的本机引擎。') }}</p>
+  <section v-else class="storage" :aria-label="tx('存储空间')" :aria-busy="!!busy">
     <header>
-      <strong>已统计 {{ info ? bytes(total) : '…' }}</strong>
-      <span v-if="info">服务所在磁盘可用 {{ bytes(info.volume.free) }}</span>
-      <button aria-label="刷新存储空间" title="重新统计" :disabled="!!busy" @click="perform('scan')">
+      <strong>{{ tx('已统计 {0}', info ? bytes(total) : '…') }}</strong>
+      <span v-if="info">{{ tx('服务所在磁盘可用 {0}', bytes(info.volume.free)) }}</span>
+      <button
+        :aria-label="tx('刷新存储空间')"
+        :title="tx('重新统计')"
+        :disabled="!!busy"
+        @click="perform('scan')"
+      >
         <RefreshCw :size="15" />
-        刷新
+        {{ tx('刷新') }}
       </button>
     </header>
     <p v-if="busy" role="status">
       {{
         busy === 'scan'
-          ? '正在统计本机缓存与任务目录…'
+          ? tx('正在统计本机缓存与任务目录…')
           : busy === 'preview'
-            ? '正在校验可清理的编码缓存…'
-            : '正在清理并刷新…'
+            ? tx('正在校验可清理的编码缓存…')
+            : tx('正在清理并刷新…')
       }}
     </p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="status" class="done" role="status">{{ status }}</p>
     <template v-if="info">
-      <div v-if="total" class="distribution" aria-label="文件大小分布">
+      <div v-if="total" class="distribution" :aria-label="tx('文件大小分布')">
         <div v-for="row in rows" :key="row.key" class="usage">
           <span>{{ row.title }}</span>
           <span class="track"><i :style="{ width: (row.bytes / total) * 100 + '%' }" /></span>
-          <span>{{ row.files }} 个文件</span>
+          <span>{{ tx('{0} 个文件', row.files) }}</span>
           <b>{{ bytes(row.bytes) }}</b>
         </div>
       </div>
-      <p v-else>默认缓存和已登记的任务目录中暂无文件。</p>
+      <p v-else>{{ tx('默认缓存和已登记的任务目录中暂无文件。') }}</p>
       <p>
-        仅统计默认缓存与本服务的任务输出，按文件大小合计。自定义共享缓存目录不计入。
+        {{ tx('仅统计默认缓存与本服务的任务输出，按文件大小合计。自定义共享缓存目录不计入。') }}
         <span v-if="info.skipped || info.limited" class="notice">
-          跳过 {{ info.skipped }} 项{{ info.limited ? '，已达扫描上限' : '' }}，部分占用未统计。
+          {{
+            tx('跳过 {0} 项{1}，部分占用未统计。', info.skipped, info.limited ? tx('，已达扫描上限') : '')
+          }}
         </span>
       </p>
       <div class="cleaning">
-        <strong>共享编码缓存 · {{ bytes(shared) }}</strong>
-        <p>可在下次训练时重新生成。模型、任务内缓存、保存点和权重均保留。</p>
+        <strong>{{ tx('共享编码缓存 · {0}', bytes(shared)) }}</strong>
+        <p>{{ tx('可在下次训练时重新生成。模型、任务内缓存、保存点和权重均保留。') }}</p>
         <div class="choices">
           <label v-for="kind in encodings" :key="kind">
             <input type="checkbox" v-model="kinds" :value="kind" :disabled="!!busy" />
@@ -142,13 +150,13 @@ async function copy(path: string) {
         </div>
         <div class="choices">
           <ParamSelect
-            aria-label="缓存修改时间"
+            :aria-label="tx('缓存修改时间')"
             :value="String(days)"
             :disabled="!!busy"
             @change="days = Number(($event.target as HTMLSelectElement).value)"
           >
             <option v-for="age in ages" :key="age" :value="String(age)">
-              {{ age ? age + ' 天前修改的缓存' : '不限修改时间' }}
+              {{ age ? tx('{0} 天前修改的缓存', age) : tx('不限修改时间') }}
             </option>
           </ParamSelect>
           <button
@@ -156,44 +164,55 @@ async function copy(path: string) {
             :disabled="!!busy || !!info.active || !kinds.length || !shared"
             @click="perform('preview')"
           >
-            预览清理
+            {{ tx('预览清理') }}
           </button>
         </div>
-        <p v-if="info.active" class="notice">当前有 {{ info.active }} 个训练或排队任务。空闲后请刷新。</p>
+        <p v-if="info.active" class="notice">
+          {{ tx('当前有 {0} 个训练或排队任务。空闲后请刷新。', info.active) }}
+        </p>
       </div>
       <details v-if="info.runs.length">
-        <summary>按占用查看任务目录（{{ info.runs.length }}）</summary>
+        <summary>{{ tx('按占用查看任务目录（{0}）', info.runs.length) }}</summary>
         <div v-for="row in info.runs.slice(0, visible)" :key="row.id" class="run-location">
           <strong>{{ row.name }}</strong>
-          <span>{{ bytes(row.bytes) }} · 其中缓存 {{ bytes(row.private_bytes) }}</span>
+          <span>{{ tx('{0} · 其中缓存 {1}', bytes(row.bytes), bytes(row.private_bytes)) }}</span>
           <span class="path">{{ row.directory }}</span>
-          <button :aria-label="'复制目录 ' + row.name" @click="copy(row.directory)">
+          <button :aria-label="tx('复制目录 {0}', row.name)" @click="copy(row.directory)">
             <Copy :size="14" />
-            {{ copied === row.directory ? '已复制' : '复制目录' }}
+            {{ copied === row.directory ? tx('已复制') : tx('复制目录') }}
           </button>
         </div>
-        <button v-if="info.runs.length > visible" @click="visible += 20">查看更多</button>
+        <button v-if="info.runs.length > visible" @click="visible += 20">{{ tx('查看更多') }}</button>
       </details>
     </template>
     <Teleport to="body" v-if="preview">
-      <Modal class="clean-dialog" title="清理预览" :close-locked="!!busy" @close="preview = undefined">
+      <Modal
+        class="clean-dialog"
+        :title="tx('清理预览')"
+        :close-locked="!!busy"
+        @close="preview = undefined"
+      >
         <strong>
           {{
             preview.items
-              ? '可清理 ' + bytes(preview.bytes) + ' · ' + preview.items + ' 组缓存'
-              : '没有符合条件的缓存'
+              ? tx('可清理 {0} · {1} 组缓存', bytes(preview.bytes), preview.items)
+              : tx('没有符合条件的缓存')
           }}
         </strong>
-        <p>{{ chosen }}，{{ days ? '仅包含 ' + days + ' 天前修改的文件。' : '不限修改时间。' }}</p>
-        <p v-if="preview.skipped">已排除 {{ preview.skipped }} 组未通过校验的文件。</p>
-        <p v-if="preview.limited">本次达到分批处理上限，清理后可再次预览。</p>
+        <p>{{ chosen }}，{{ days ? tx('仅包含 {0} 天前修改的文件。', days) : tx('不限修改时间。') }}</p>
+        <p v-if="preview.skipped">{{ tx('已排除 {0} 组未通过校验的文件。', preview.skipped) }}</p>
+        <p v-if="preview.limited">{{ tx('本次达到分批处理上限，清理后可再次预览。') }}</p>
         <p v-if="preview.token">
-          确认后将直接删除上述共享编码文件和对应索引，无法撤销。下次训练可能需要重新编码。预览在
-          {{ preview.ttl / 60 }} 分钟内有效。
+          {{
+            tx(
+              '确认后将直接删除上述共享编码文件和对应索引，无法撤销。下次训练可能需要重新编码。预览在 {0} 分钟内有效。',
+              preview.ttl / 60,
+            )
+          }}
         </p>
         <template #footer>
           <button class="outline" autofocus :disabled="!!busy" @click="preview = undefined">
-            {{ preview.token ? '取消' : '返回' }}
+            {{ preview.token ? tx('取消') : tx('返回') }}
           </button>
           <button
             v-if="preview.token"
@@ -202,7 +221,7 @@ async function copy(path: string) {
             @click="perform('clean')"
           >
             <Trash2 :size="14" />
-            {{ busy ? '清理中…' : '确认清理' }}
+            {{ busy ? tx('清理中…') : tx('确认清理') }}
           </button>
         </template>
       </Modal>

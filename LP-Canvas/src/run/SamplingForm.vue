@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import ComparisonStrengths from './ComparisonStrengths.vue'
 import { computed, ref } from 'vue'
 import { Plus, Trash2, Shuffle, SlidersHorizontal, TextCursorInput } from '@lucide/vue'
@@ -60,9 +61,9 @@ function add() {
     </template>
     <section v-else class="weight-panel">
       <template v-if="single">
-        <h3>采样权重</h3>
+        <h3>{{ tx('采样权重') }}</h3>
         <ParamSelect
-          aria-label="采样权重"
+          :aria-label="tx('采样权重')"
           :value="draft.asset"
           @change="draft.asset = ($event.target as HTMLSelectElement).value"
         >
@@ -71,27 +72,27 @@ function add() {
             disabled
             :value="draft.asset"
           >
-            权重已失效，请重新选择
+            {{ tx('权重已失效，请重新选择') }}
           </option>
-          <option v-if="base" value="">仅使用底模</option>
+          <option v-if="base" value="">{{ tx('仅使用底模') }}</option>
           <option v-for="item in files" :key="item.id" :value="item.id" :title="item.path">
             {{ fileLabel(item) }}
           </option>
         </ParamSelect>
         <label v-if="draft.asset" class="entry-label">
-          权重强度
+          {{ tx('权重强度') }}
           <input type="number" min="-100" max="100" step="0.1" v-model.number="draft.strength" />
         </label>
         <p>
           {{
             draft.asset
-              ? '仅生成一张样图。可切换到「权重对比」查看多组效果。'
-              : '只使用这次训练的本地底模，不加载导出的权重。'
+              ? tx('仅生成一张样图。可切换到「权重对比」查看多组效果。')
+              : tx('只使用这次训练的本地底模，不加载导出的权重。')
           }}
         </p>
       </template>
       <template v-else>
-        <h3>对比权重</h3>
+        <h3>{{ tx('对比权重') }}</h3>
         <div class="weight-choices scroll">
           <label v-for="item in files" :key="item.id" :title="item.path">
             <input type="checkbox" v-model="draft.ids" :value="item.id" />
@@ -105,7 +106,7 @@ function add() {
       <div class="row prompt-actions">
         <h3>
           <TextCursorInput :size="16" />
-          提示词与尺寸
+          {{ tx('提示词与尺寸') }}
         </h3>
         <PromptTools
           :rows="prompts"
@@ -120,11 +121,11 @@ function add() {
             v-if="saved.length > 1"
             @click="sample.prompts = saved.map((row) => ({ ...row }))"
           >
-            使用原计划 {{ saved.length }} 条
+            {{ tx('使用原计划 {0} 条', saved.length) }}
           </button>
           <button class="outline" @click="add" :disabled="sample.prompts.length >= 64">
             <Plus :size="14" />
-            添加提示词
+            {{ tx('添加提示词') }}
           </button>
         </template>
       </div>
@@ -133,60 +134,60 @@ function add() {
           :rows="single ? 3 : 2"
           v-model="row.prompt"
           maxlength="16384"
-          placeholder="输入正向提示词，描述想要的画面"
-          :aria-label="single ? '正向提示词' : '对比提示词 ' + (i + 1)"
+          :placeholder="tx('输入正向提示词，描述想要的画面')"
+          :aria-label="single ? tx('正向提示词') : tx('对比提示词 {0}', i + 1)"
         />
         <div class="row">
           <label>
-            宽
+            {{ tx('宽') }}
             <input
               type="number"
               min="64"
               max="2048"
               v-model.number="row.width"
-              :aria-label="'宽度 ' + (i + 1)"
+              :aria-label="tx('宽度 {0}', i + 1)"
             />
           </label>
           <label>
-            高
+            {{ tx('高') }}
             <input
               type="number"
               min="64"
               max="2048"
               v-model.number="row.height"
-              :aria-label="'高度 ' + (i + 1)"
+              :aria-label="tx('高度 {0}', i + 1)"
             />
           </label>
-          <small v-if="!single">种子 {{ Number(sample.seed) + i }}</small>
+          <small v-if="!single">{{ tx('种子 {0}', Number(sample.seed) + i) }}</small>
           <button
             v-if="prompts.length > 1"
             @click="sample.prompts.splice(i, 1)"
-            title="移除此提示词"
-            :aria-label="'移除提示词 ' + (i + 1)"
+            :title="tx('移除此提示词')"
+            :aria-label="tx('移除提示词 {0}', i + 1)"
           >
             <Trash2 :size="15" />
           </button>
         </div>
       </div>
       <label v-if="sample.guidance > 1" class="entry-label">
-        负向提示词
+        {{ tx('负向提示词') }}
         <textarea
           rows="2"
           v-model="sample.negative_prompt"
           maxlength="16384"
-          placeholder="不希望出现在画面中的内容"
+          :placeholder="tx('不希望出现在画面中的内容')"
         />
       </label>
     </section>
     <section class="settings-row">
       <h3>
         <SlidersHorizontal :size="16" />
-        采样设置
+        {{ tx('采样设置') }}
       </h3>
       <label v-if="local" class="device-choice">
-        设备
+        {{ tx('设备') }}
         <ParamSelect
-          aria-label="采样设备"
+          :aria-label="tx('采样设备')"
           :value="local.device"
           @change="local.device = ($event.target as HTMLSelectElement).value === 'cpu' ? 'cpu' : 'cuda'"
         >
@@ -196,22 +197,27 @@ function add() {
       </label>
       <div class="params">
         <label>
-          {{ single ? '种子' : '起始种子' }}
+          {{ single ? tx('种子') : tx('起始种子') }}
           <input type="number" min="0" max="4294967295" v-model.number="sample.seed" />
         </label>
-        <button class="shuffle" aria-label="随机种子" title="随机生成一个新种子" @click="randomSeed">
+        <button
+          class="shuffle"
+          :aria-label="tx('随机种子')"
+          :title="tx('随机生成一个新种子')"
+          @click="randomSeed"
+        >
           <Shuffle :size="14" />
         </button>
         <label class="steps">
-          采样步数
+          {{ tx('采样步数') }}
           <input type="number" min="1" max="200" v-model.number="sample.steps" />
         </label>
         <label>
-          引导系数
+          {{ tx('引导系数') }}
           <input type="number" min="1" max="30" step="0.1" v-model.number="sample.guidance" />
         </label>
       </div>
-      <p v-if="sample.guidance <= 1">引导系数大于 1 时可设置负向提示词。</p>
+      <p v-if="sample.guidance <= 1">{{ tx('引导系数大于 1 时可设置负向提示词。') }}</p>
     </section>
   </SamplingLayout>
 </template>

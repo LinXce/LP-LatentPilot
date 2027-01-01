@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { ref } from 'vue'
 import { Bell } from '@lucide/vue'
 import { noticeMode, setNoticeMode, type NoticeMode } from '../run/completion'
@@ -6,7 +7,17 @@ import { errorMessage } from '../format'
 const choice = ref(noticeMode())
 const busy = ref(false)
 const error = ref('')
-const modes = { off: '关闭', sound: '提示音', system: '系统通知' } as const
+const modes = {
+  get off() {
+    return tx('关闭')
+  },
+  get sound() {
+    return tx('提示音')
+  },
+  get system() {
+    return tx('系统通知')
+  },
+} as const
 async function select(mode: NoticeMode) {
   if (busy.value) return
   error.value = ''
@@ -22,10 +33,10 @@ async function select(mode: NoticeMode) {
 }
 </script>
 <template>
-  <section class="completion-settings" aria-label="训练结束提醒">
+  <section class="completion-settings" :aria-label="tx('训练结束提醒')">
     <div class="flex-row">
       <Bell :size="15" />
-      <strong>训练结束提醒</strong>
+      <strong>{{ tx('训练结束提醒') }}</strong>
       <button
         v-for="(text, mode) in modes"
         :key="mode"
@@ -37,7 +48,9 @@ async function select(mode: NoticeMode) {
         {{ text }}
       </button>
     </div>
-    <small>训练完成、停止或失败时提醒。选择提示音时会试听一次。需要保持训练器或轻量监视窗口打开。</small>
+    <small>
+      {{ tx('训练完成、停止或失败时提醒。选择提示音时会试听一次。需要保持训练器或轻量监视窗口打开。') }}
+    </small>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
   </section>
 </template>

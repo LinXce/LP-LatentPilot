@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { Blocks, Expand, SlidersHorizontal } from '@lucide/vue'
 import { color, height, width } from '../flow/visual'
@@ -42,7 +43,7 @@ function selectGroup(e: Event) {
     class="block bundle"
     :data-cluster="bundle.group"
     :class="{ chosen, compact }"
-    :aria-label="'子工作流 ' + bundle.name"
+    :aria-label="tx('子工作流 {0}', bundle.name)"
     :style="{
       left: proxy.x + 'px',
       top: proxy.y + 'px',
@@ -56,11 +57,11 @@ function selectGroup(e: Event) {
     <header>
       <Blocks :size="18" />
       <strong :title="bundle.name">{{ bundle.name }}</strong>
-      <small v-if="!compact">{{ bundle.nodes.length }} 节点</small>
+      <small v-if="!compact">{{ tx('{0} 节点', bundle.nodes.length) }}</small>
       <button
         v-if="!readonly && !compact"
-        title="展开子工作流"
-        aria-label="展开子工作流"
+        :title="tx('展开子工作流')"
+        :aria-label="tx('展开子工作流')"
         @click="setCompact(bundle.group, false)"
       >
         <Expand :size="16" />
@@ -76,7 +77,7 @@ function selectGroup(e: Event) {
       :data-side="p.side"
       :style="{ top: p.y - 1 + 'px', '--wire': color(p.id) }"
       :title="titles.get(p.node) + ' · ' + p.label"
-      :aria-label="bundle.name + ' ' + p.label + (p.side === 'in' ? ' 输入' : ' 输出')"
+      :aria-label="bundle.name + ' ' + p.label + (p.side === 'in' ? tx(' 输入') : tx(' 输出'))"
     >
       <span v-if="!compact">
         {{ p.label }}
@@ -113,12 +114,14 @@ function selectGroup(e: Event) {
           @open="emit('editSettings', node.id, row.key)"
         />
       </div>
-      <small v-if="rows.length < bundle.fieldCount" class="unavailable">部分参数由连线或当前模式控制</small>
+      <small v-if="rows.length < bundle.fieldCount" class="unavailable">
+        {{ tx('部分参数由连线或当前模式控制') }}
+      </small>
     </div>
     <button
       v-if="!readonly && !compact"
       class="customize"
-      title="选择子工作流显示的参数"
+      :title="tx('选择子工作流显示的参数')"
       @click="
         openPresets(
           'wrap',
@@ -127,7 +130,7 @@ function selectGroup(e: Event) {
       "
     >
       <SlidersHorizontal :size="13" />
-      常用参数 · {{ rows.length }}
+      {{ tx('常用参数 · {0}', rows.length) }}
     </button>
   </article>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import { Images, Layers, SlidersHorizontal, TextCursorInput } from '@lucide/vue'
 import { fileLabel, localLabel, type TrialPlan, type Quote } from './trialPlan'
@@ -10,77 +11,85 @@ const sample = computed(() => props.plan.sample)
 const rows = computed(() =>
   props.plan.assets.map((id) => {
     const local = props.quote.source?.weights[id]
-    if (local) return { id, name: localLabel(local), info: local.layers + ' 个投影' }
+    if (local) return { id, name: localLabel(local), info: tx('{0} 个投影', local.layers) }
     const file = props.files.find((f) => f.id === id)
-    return { id, name: file ? fileLabel(file) : '历史权重', info: '' }
+    return { id, name: file ? fileLabel(file) : tx('历史权重'), info: '' }
   }),
 )
 </script>
 
 <template>
   <SamplingLayout :current="current" :prompts="sample.prompts" review>
-    <section class="sampling-review" aria-label="核对采样参数">
+    <section class="sampling-review" :aria-label="tx('核对采样参数')">
       <header>
         <Images :size="19" />
-        <h3>{{ single ? '单图采样' : '权重对比' }} · {{ quote.count }} 张</h3>
-        <span>{{ plan.device ? plan.device.toUpperCase() + ' · ' : '' }}{{ quote.iterations }} 步去噪</span>
+        <h3>{{ tx('{0} · {1} 张', single ? tx('单图采样') : tx('权重对比'), quote.count) }}</h3>
+        <span>
+          {{ tx('{0}{1} 步去噪', plan.device ? plan.device.toUpperCase() + ' · ' : '', quote.iterations) }}
+        </span>
       </header>
       <h3>
         <Layers :size="16" />
-        权重与强度
+        {{ tx('权重与强度') }}
       </h3>
-      <p v-if="!rows.length">仅使用底模</p>
+      <p v-if="!rows.length">{{ tx('仅使用底模') }}</p>
       <template v-else>
         <p v-if="!single">
-          {{ rows.length }} 份权重 × {{ plan.strengths.length }} 档强度{{
-            plan.baseline ? '，另加底模对照' : ''
-          }}，每组 {{ sample.prompts.length }} 条提示词
+          {{
+            tx(
+              '{0} 份权重 × {1} 档强度{2}，每组 {3} 条提示词',
+              rows.length,
+              plan.strengths.length,
+              plan.baseline ? tx('，另加底模对照') : '',
+              sample.prompts.length,
+            )
+          }}
         </p>
         <div v-for="w in rows" :key="w.id" class="weight">
           <strong>{{ w.name }}</strong>
           <small v-if="w.info">{{ w.info }}</small>
         </div>
-        <p>强度 {{ plan.strengths.map((n) => '× ' + n).join('、') }}</p>
+        <p>{{ tx('强度 {0}', plan.strengths.map((n) => '× ' + n).join(tx('、'))) }}</p>
       </template>
       <h3>
         <SlidersHorizontal :size="16" />
-        采样设置
+        {{ tx('采样设置') }}
       </h3>
       <dl>
         <div>
-          <dt>{{ sample.prompts.length > 1 ? '起始种子' : '种子' }}</dt>
+          <dt>{{ sample.prompts.length > 1 ? tx('起始种子') : tx('种子') }}</dt>
           <dd>{{ sample.seed }}</dd>
         </div>
         <div>
-          <dt>采样步数</dt>
+          <dt>{{ tx('采样步数') }}</dt>
           <dd>{{ sample.steps }}</dd>
         </div>
         <div>
-          <dt>引导系数</dt>
+          <dt>{{ tx('引导系数') }}</dt>
           <dd>{{ sample.guidance }}</dd>
         </div>
       </dl>
       <h3>
         <TextCursorInput :size="16" />
-        提示词与尺寸
+        {{ tx('提示词与尺寸') }}
       </h3>
       <div v-for="(row, i) in sample.prompts" :key="i" class="prompt">
         <button
           v-if="sample.prompts.length > 1"
           @click="current = i"
           :aria-pressed="current === i"
-          :aria-label="'预览提示词 ' + (i + 1) + ' 的画幅'"
+          :aria-label="tx('预览提示词 {0} 的画幅', i + 1)"
         >
-          提示词 {{ i + 1 }} · {{ row.width }} × {{ row.height }} px
+          {{ tx('提示词 {0} · {1} × {2} px', i + 1, row.width, row.height) }}
         </button>
         <strong v-else>{{ row.width }} × {{ row.height }} px</strong>
         <p>{{ row.prompt }}</p>
       </div>
       <div class="prompt" v-if="sample.guidance > 1 && sample.negative_prompt">
-        <strong>负向提示词</strong>
+        <strong>{{ tx('负向提示词') }}</strong>
         <p>{{ sample.negative_prompt }}</p>
       </div>
-      <p class="note">确认后加载本地模型。样图另存到独立目录，生成期间无法启动训练。</p>
+      <p class="note">{{ tx('确认后加载本地模型。样图另存到独立目录，生成期间无法启动训练。') }}</p>
     </section>
   </SamplingLayout>
 </template>

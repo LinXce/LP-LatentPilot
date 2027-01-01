@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 import { LoaderCircle } from '@lucide/vue'
 import { frame, maximized } from '../desktop'
@@ -40,20 +41,20 @@ function resize(edge: (typeof edges)[number]) {
     :class="{ 'dialog-frame': floating }"
     :popover="floating ? 'manual' : undefined"
     role="group"
-    aria-label="窗口控制"
+    :aria-label="tx('窗口控制')"
   >
     <button
       type="button"
-      aria-label="最小化到任务栏"
-      title="最小化到任务栏，继续后台训练"
+      :aria-label="tx('最小化到任务栏')"
+      :title="tx('最小化到任务栏，继续后台训练')"
       @click="frame('minimize')"
     >
       <svg viewBox="0 0 16 16"><path d="M2 8.5H14" /></svg>
     </button>
     <button
       type="button"
-      :aria-label="maximized ? '还原窗口' : '最大化'"
-      :title="maximized ? '还原窗口' : '最大化'"
+      :aria-label="maximized ? tx('还原窗口') : tx('最大化')"
+      :title="maximized ? tx('还原窗口') : tx('最大化')"
       @click="frame('maximize')"
     >
       <svg viewBox="0 0 16 16">
@@ -63,8 +64,8 @@ function resize(edge: (typeof edges)[number]) {
     <button
       type="button"
       class="window-exit"
-      aria-label="关闭窗口"
-      :title="exitStage ? '正在核对任务…' : '退出应用并停止本机训练服务'"
+      :aria-label="tx('关闭窗口')"
+      :title="exitStage ? tx('正在核对任务…') : tx('退出应用并停止本机训练服务')"
       :aria-busy="!!exitStage"
       @click="!exitStage && frame('window-close')"
     >

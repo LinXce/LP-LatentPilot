@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { before, link, newBlock } from '../flow/graph.ts'
 import { users } from '../flow/branches.ts'
 import { placementKeys, updateMode } from '../flow/conditional.ts'
@@ -51,12 +52,12 @@ export function repairDraft(w: Workflow, specs: Record<string, Spec>, change: Re
       value === true) ||
     (key === 'runtime.ffn_chunk_rows' && value === 512) ||
     (['runtime.vae_batch_size', 'runtime.text_encoder_batch_size'].includes(key) && value === 1)
-  if (!lr && !cache && !vram && !batch && !compute) throw Error('此项调整需要手动核对。')
+  if (!lr && !cache && !vram && !batch && !compute) throw Error(tx('此项调整需要手动核对。'))
   if (!cache && before(w, w.target, 'initial')?.kind === 'state')
-    throw Error('完整续训需要保留原训练设置。可改用权重初始化。')
+    throw Error(tx('完整续训需要保留原训练设置。可改用权重初始化。'))
   const kind = lr ? 'optimizer' : batch ? 'train' : 'runtime'
   const target = w.nodes.find((n) => n.id === w.target && n.kind === 'train')
-  if (!target || specs[kind]?.version !== 1) throw Error('请先核对训练任务。')
+  if (!target || specs[kind]?.version !== 1) throw Error(tx('请先核对训练任务。'))
   const host = batch ? target : before(w, w.target, kind)
   let draft = w
   let owner: Block
@@ -69,7 +70,7 @@ export function repairDraft(w: Workflow, specs: Record<string, Spec>, change: Re
       users(w, owner.id).length !== 1 ||
       fields.some((k) => fieldOwner(w, host, k, specs).id !== owner.id)
     ) {
-      throw Error('此参数与其他节点共用，请先复制为新草稿并手动调整，避免影响其他分支。')
+      throw Error(tx('此参数与其他节点共用，请先复制为新草稿并手动调整，避免影响其他分支。'))
     }
   } else {
     let y = target.y + 310

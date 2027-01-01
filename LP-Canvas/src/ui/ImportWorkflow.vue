@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { onScopeDispose, ref } from 'vue'
 import { FileInput, UploadCloud } from '@lucide/vue'
 import { online, snapshot } from '../client'
@@ -21,7 +22,7 @@ async function load(files?: FileList | null) {
   dragging.value = false
   if (!files?.length || busy.value) return
   if (files.length !== 1 || !files[0].name.toLowerCase().endsWith('.json')) {
-    error.value = '请一次选择一个 .lpflow.json 或 .json 工作流文件。'
+    error.value = tx('请一次选择一个 .lpflow.json 或 .json 工作流文件。')
     return
   }
   const before = doc.value
@@ -30,7 +31,7 @@ async function load(files?: FileList | null) {
   try {
     const next = await importLocal(files[0])
     if (!active || readonly.value || pageBusy.value) return
-    if (before !== doc.value) throw Error('当前画布已更改，请重新选择工作流文件')
+    if (before !== doc.value) throw Error(tx('当前画布已更改，请重新选择工作流文件'))
     openPage(next)
     opened.value = undefined
     startOpen.value = undefined
@@ -59,23 +60,25 @@ function native() {
       @click="picker?.click()"
     >
       <UploadCloud :size="36" :stroke-width="1.6" />
-      <strong>{{ busy ? '正在读取工作流…' : '选择工作流文件' }}</strong>
-      <span>也可拖入 .lpflow.json 或 .json 文件，最大 2 MiB</span>
+      <strong>{{ busy ? tx('正在读取工作流…') : tx('选择工作流文件') }}</strong>
+      <span>{{ tx('也可拖入 .lpflow.json 或 .json 文件，最大 2 MiB') }}</span>
     </button>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p>
-      在新页签中打开。跨设备文件会匹配资源库中的同名模型和数据集，缺少的路径可在「训练准备」补齐。按
+      {{
+        tx('在新页签中打开。跨设备文件会匹配资源库中的同名模型和数据集，缺少的路径可在「训练准备」补齐。按')
+      }}
       <KeyHint keys="Ctrl + S" />
-      保存到本地工作流，原文件保持不变。
+      {{ tx('保存到本地工作流，原文件保持不变。') }}
     </p>
     <div class="native">
       <div>
-        <strong>LP-Trainer 原生配置</strong>
+        <strong>{{ tx('LP-Trainer 原生配置') }}</strong>
         <p>
           {{
             online && snapshot.capabilities.features.includes('native')
-              ? '选择 TOML 文件或粘贴配置，转换成工作流。'
-              : '连接支持原生配置的本机引擎后可导入 TOML。'
+              ? tx('选择 TOML 文件或粘贴配置，转换成工作流。')
+              : tx('连接支持原生配置的本机引擎后可导入 TOML。')
           }}
         </p>
       </div>
@@ -85,7 +88,7 @@ function native() {
         @click="native"
       >
         <FileInput :size="16" />
-        导入原生配置
+        {{ tx('导入原生配置') }}
       </button>
     </div>
   </div>

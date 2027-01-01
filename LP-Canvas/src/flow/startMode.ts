@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import type { Block, Params, Spec, Workflow, Origin } from './types.ts'
 
 export type StartKind = 'state' | 'weights'
@@ -24,7 +25,7 @@ function savedOrigin(p: Params): Origin | undefined {
 export function changeStart(w: Workflow, n: Block, next: StartKind, specs: Record<string, Spec>) {
   if (n.kind === next || (n.kind !== 'state' && n.kind !== 'weights')) return
   if (specs[next]?.version !== 1 || n.version !== 1 || !specs[next].outputs.some((p) => p.id === next))
-    throw Error('当前引擎不支持这个训练起点')
+    throw Error(tx('当前引擎不支持这个训练起点'))
   const edges = w.edges.map((e) => {
     if (e.source !== n.id) return e
     if (
@@ -32,7 +33,7 @@ export function changeStart(w: Workflow, n: Block, next: StartKind, specs: Recor
       e.port !== 'initial' ||
       !specs.train.inputs.some((p) => p.id === e.port && p.types.includes(next))
     )
-      throw Error('当前连线不支持此训练起点，请先检查连接')
+      throw Error(tx('当前连线不支持此训练起点，请先检查连接'))
     return { ...e, out: next }
   })
   const drafts = { ...n.drafts }

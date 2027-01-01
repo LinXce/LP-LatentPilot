@@ -1,15 +1,16 @@
+import { tx, messageMap } from '../../i18n/core.ts'
 import { onScopeDispose, ref, watch } from 'vue'
 import { api, updateRoots } from '../../client'
 import { errorMessage } from '../../format'
 import type { Params } from '../../flow/types'
 
 export type ModelTool = 'scan' | 'comfy' | 'repair' | 'download' | 'quantize'
-export const partNames = {
+export const partNames = messageMap({
   transformer: '主模型 DiT',
   text_encoder: '文本编码器',
   vae: 'VAE',
   tokenizer: '分词器',
-}
+})
 export type Part = keyof typeof partNames
 export const parts = Object.keys(partNames) as Part[]
 export type ScannedModel = {
@@ -81,7 +82,7 @@ export function useModelActivity(
           if (state.status === 'running') {
             follow(state.job)
             label.value =
-              (kind === 'quantize' ? '量化中 ' : '下载中 ') +
+              (kind === 'quantize' ? tx('量化中 ') : tx('下载中 ')) +
               Math.floor(((state.done ?? 0) * 100) / (state.total || 1)) +
               '%'
             timer = window.setTimeout(check, 1700)
@@ -89,11 +90,11 @@ export function useModelActivity(
           }
           label.value =
             state.status === 'paused'
-              ? '已暂停'
+              ? tx('已暂停')
               : state.status === 'failed'
                 ? kind === 'quantize'
-                  ? '量化未完成'
-                  : '未完成'
+                  ? tx('量化未完成')
+                  : tx('未完成')
                 : ''
           if (following && state.job === following && state.status === 'complete' && state.item) {
             await updateRoots()

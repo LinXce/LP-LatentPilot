@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { nextTick, useId } from 'vue'
 import { Check, ChevronDown, FilePlus2 } from '@lucide/vue'
 import type { templateList } from '../flow/templateSearch'
@@ -29,8 +30,8 @@ async function toggleExamples(event: MouseEvent) {
       @click="toggleExamples"
     >
       <ChevronDown :size="15" />
-      更多示例
-      <span>{{ searching ? catalog.count + ' 个匹配项' : '采样、续训与对比' }}</span>
+      {{ tx('更多示例') }}
+      <span>{{ searching ? tx('{0} 个匹配项', catalog.count) : tx('采样、续训与对比') }}</span>
     </button>
     <div
       v-if="items.length"
@@ -48,9 +49,9 @@ async function toggleExamples(event: MouseEvent) {
               v-if="catalog.variants.length > 1"
               class="model-variant"
               role="radiogroup"
-              aria-label="MOSS-Image 底模版本"
+              :aria-label="tx('MOSS-Image 底模版本')"
             >
-              <label v-for="v in catalog.variants" :key="v" :title="'使用 MOSS-Image ' + v + ' 权重'">
+              <label v-for="v in catalog.variants" :key="v" :title="tx('使用 MOSS-Image {0} 权重', v)">
                 <input
                   type="radio"
                   :name="radioName"
@@ -74,7 +75,7 @@ async function toggleExamples(event: MouseEvent) {
         >
           <FilePlus2 v-if="!item.group" :size="15" />
           <span v-if="item.start" class="purpose">
-            <strong>{{ item.start.purpose }}</strong>
+            <strong>{{ tx(item.start.purpose) }}</strong>
             <small>{{ item.start.detail }}</small>
           </span>
           <span v-else>{{ item.title }}</span>

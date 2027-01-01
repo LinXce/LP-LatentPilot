@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 const props = defineProps<{
   projections: string[]
   values: string[]
@@ -24,7 +25,7 @@ function toggle(id: string) {
       :disabled="disabled"
       @click="emit('change', [])"
     >
-      全部训练投影
+      {{ tx('全部训练投影') }}
     </button>
     <button
       v-for="key in projections"

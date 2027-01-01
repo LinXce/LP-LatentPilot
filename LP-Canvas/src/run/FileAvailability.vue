@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { FolderSearch } from '@lucide/vue'
 import { data } from './assets'
@@ -10,7 +11,7 @@ const message = computed(() => {
   const report = data.value
   if (!props.gallery || folderProblem(report)) return fileProblem(report)
   const missing = report?.file_check?.samples
-  return missing ? missing + ' 张样图不可用，已从列表中隐藏。' : ''
+  return missing ? tx('{0} 张样图不可用，已从列表中隐藏。', missing) : ''
 })
 const paths = computed(() => {
   const check = data.value?.file_check
@@ -20,17 +21,21 @@ const paths = computed(() => {
 })
 </script>
 <template>
-  <section v-if="message" class="file-availability" aria-label="本地文件状态">
+  <section v-if="message" class="file-availability" :aria-label="tx('本地文件状态')">
     <FolderSearch :size="16" aria-hidden="true" />
     <div>
       <strong role="status">{{ message }}</strong>
-      <p v-if="folderProblem(data)">训练记录仍在。恢复原目录后点刷新，或从快照复制工作流。</p>
+      <p v-if="folderProblem(data)">{{ tx('训练记录仍在。恢复原目录后点刷新，或从快照复制工作流。') }}</p>
       <details v-if="paths.length">
-        <summary>查看不可用路径{{ data?.file_check?.samples ? '（不含样图）' : '' }}</summary>
+        <summary>
+          {{ tx('查看不可用路径{0}', data?.file_check?.samples ? tx('（不含样图）') : '') }}
+        </summary>
         <code v-for="path in paths" :key="path">{{ path }}</code>
       </details>
     </div>
-    <button v-if="gallery || folderProblem(data)" class="outline" @click="tab = '快照'">查看快照</button>
+    <button v-if="gallery || folderProblem(data)" class="outline" @click="tab = '快照'">
+      {{ tx('查看快照') }}
+    </button>
   </section>
 </template>
 <style scoped>

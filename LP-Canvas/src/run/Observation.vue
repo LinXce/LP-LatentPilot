@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { doc, inspecting } from '../flow/editor'
 import type { Block } from '../flow/types'
@@ -29,15 +30,17 @@ function open() {
       <img
         v-if="images.length && images.at(-1)?.id"
         :src="fileUrl(run.id, images.at(-1)!)"
-        alt="最近样图"
+        :alt="tx('最近样图')"
       />
-      <span>{{ data ? images.length + ' 张已核验样图' : '查看采样记录' }} · {{ run.id.slice(0, 6) }}</span>
+      <span>
+        {{ data ? tx('{0} 张已核验样图', images.length) : tx('查看采样记录') }} · {{ run.id.slice(0, 6) }}
+      </span>
     </template>
     <span v-else-if="run && node.kind === 'artifacts'">
       {{
         data
-          ? data.checkpoints.length + ' 个保存点 · ' + data.exports.length + ' 份权重'
-          : '查看保存点与权重'
+          ? tx('{0} 个保存点 · {1} 份权重', data.checkpoints.length, data.exports.length)
+          : tx('查看保存点与权重')
       }}
       <br />
       {{ run.id.slice(0, 6) }}
@@ -45,11 +48,18 @@ function open() {
     <template v-else-if="run">
       <SparkChart v-if="points.length" small :points="points" />
       <span>
-        {{ run.id.slice(0, 6) }} · {{ stageText(run) }} · {{ currentStep(run) || '—' }} /
-        {{ run.plan.total_steps || '—' }} 步
+        {{
+          tx(
+            '{0} · {1} · {2} / {3} 步',
+            run.id.slice(0, 6),
+            stageText(run),
+            currentStep(run) || '—',
+            run.plan.total_steps || '—',
+          )
+        }}
       </span>
     </template>
-    <span v-else>{{ source ? '选择该分支的运行记录' : '请连接训练任务' }}</span>
+    <span v-else>{{ source ? tx('选择该分支的运行记录') : tx('请连接训练任务') }}</span>
   </button>
 </template>
 <style scoped>

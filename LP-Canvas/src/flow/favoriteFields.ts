@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { preference } from '../theme'
 import { intervalFor } from './intervals'
@@ -10,7 +11,7 @@ export const favoriteKey = (key: string) => intervalFor(key)?.steps ?? parameter
 export const favoriteName = (key: string) =>
   intervalFor(key)?.title ??
   units.find((u) => u.key === key)?.label ??
-  (key === 'resume.start' ? '训练起点' : label(key))
+  (key === 'resume.start' ? tx('训练起点') : label(key))
 
 const [saved, save] = preference('favorite-fields.v1', (raw) => raw ?? '')
 export function favoriteOrder(raw: string) {

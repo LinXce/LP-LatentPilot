@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx, messageMap } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import { Plus, X } from '@lucide/vue'
 import { validTag, type DatasetEdit, type TagChange } from '../flow/datasetEdits'
@@ -7,7 +8,7 @@ import ParamSelect from '../ui/ParamSelect.vue'
 const props = defineProps<{ edits: DatasetEdit[]; layout: boolean }>()
 const emit = defineEmits<{ change: [changes: DatasetEdit[]] }>()
 const rules = computed(() => props.edits.filter((item): item is TagChange => 'action' in item))
-const labels = { add: '添加', remove: '移除', replace: '替换' }
+const labels = messageMap({ add: '添加', remove: '移除', replace: '替换' })
 const action = ref<keyof typeof labels>('add')
 const tag = ref('')
 const to = ref('')
@@ -29,13 +30,13 @@ function add() {
 </script>
 <template>
   <div class="adjust-labels">
-    <strong>整组标签 · {{ rules.length }} 条规则</strong>
-    <small v-if="layout">布局 JSON 不支持批量更改标签。</small>
+    <strong>{{ tx('整组标签 · {0} 条规则', rules.length) }}</strong>
+    <small v-if="layout">{{ tx('布局 JSON 不支持批量更改标签。') }}</small>
     <template v-else>
-      <small>按逗号分隔，逐项完整匹配。按下列顺序应用，区分大小写。</small>
+      <small>{{ tx('按逗号分隔，逐项完整匹配。按下列顺序应用，区分大小写。') }}</small>
       <div class="rule-form">
         <ParamSelect
-          aria-label="标签操作"
+          :aria-label="tx('标签操作')"
           :value="action"
           @change="action = ($event.target as HTMLSelectElement).value as keyof typeof labels"
         >
@@ -43,20 +44,26 @@ function add() {
         </ParamSelect>
         <input
           v-model="tag"
-          aria-label="匹配标签"
-          placeholder="单个标签"
+          :aria-label="tx('匹配标签')"
+          :placeholder="tx('单个标签')"
           maxlength="256"
           @keydown.enter.stop.prevent="add"
         />
         <input
           v-if="action === 'replace'"
           v-model="to"
-          aria-label="替换成"
-          placeholder="新标签"
+          :aria-label="tx('替换成')"
+          :placeholder="tx('新标签')"
           maxlength="256"
           @keydown.enter.stop.prevent="add"
         />
-        <button class="outline" type="button" aria-label="添加标签规则" :disabled="!valid" @click="add">
+        <button
+          class="outline"
+          type="button"
+          :aria-label="tx('添加标签规则')"
+          :disabled="!valid"
+          @click="add"
+        >
           <Plus :size="15" />
         </button>
       </div>
@@ -68,7 +75,7 @@ function add() {
         </span>
         <button
           type="button"
-          :aria-label="'移除规则 ' + (i + 1)"
+          :aria-label="tx('移除规则 {0}', i + 1)"
           @click="
             emit(
               'change',

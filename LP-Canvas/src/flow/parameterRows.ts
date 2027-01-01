@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { canFollowPolicy, mayPlanBF16 } from './acceleration'
 import {
   autoCheckpointKey,
@@ -23,7 +24,7 @@ import { grouped, groupScope, providers, providedKeys } from './valueLinks'
 import { budgetKey } from './vramPresets'
 import { matchesMuonMomentum, matchesOptimizer, matchesVramTier } from './nodeSearch'
 import { dataSearchTerm } from './dataNames'
-import { quick, label } from './labels'
+import { quick, label, rawLabel } from './labels'
 import { doc } from './editor'
 import { specs, snapshot } from '../client'
 import type { Block, Catalog, Field, Params, Spec } from './types'
@@ -180,7 +181,7 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
         secondInterval: interval?.mode === 'both' && key === interval.epochs ? interval : undefined,
         resetValue:
           checkpoint && automaticByDefault(n)
-            ? '自动'
+            ? tx('自动')
             : (preset ?? checkpointDefault(n, key, editorDefault(key, f))),
         required: requiredParameter(n.kind, key, f, values),
         followsTarget: false,
@@ -285,7 +286,7 @@ export function matchingRows(rows: ParameterRow[], query: string) {
           label(interval.epochs),
           interval.steps,
           interval.epochs,
-          '步数 轮次 同时',
+          tx('步数 轮次 同时'),
         ]
           .join(' ')
           .toLowerCase()
@@ -293,9 +294,14 @@ export function matchingRows(rows: ParameterRow[], query: string) {
       (key === 'training.optimizer' && matchesOptimizer(search, f.choices)) ||
       (key === 'training.muon_momentum_precision' && matchesMuonMomentum(search)) ||
       (key === budgetKey && matchesVramTier(search)) ||
-      (key === 'data.validation_only' && '数据集用途 参与训练 仅用于验证'.includes(search)) ||
-      (key === 'data.validation_split' && '验证集来源 验证集比例 按比例 独立目录'.includes(search)) ||
+      (key === 'data.validation_only' &&
+        tx('数据集用途 参与训练 仅用于验证').toLowerCase().includes(search)) ||
+      (key === 'data.validation_split' &&
+        tx('验证集来源 验证集比例 按比例 独立目录').toLowerCase().includes(search)) ||
       unitSearch(key, search) ||
-      (key + (f.editorLabel ?? label(key)) + f.detail).toLowerCase().includes(search),
+      [key, rawLabel(key), f.editorLabel ?? label(key), f.detail, tx(f.detail)]
+        .join(' ')
+        .toLowerCase()
+        .includes(search),
   )
 }

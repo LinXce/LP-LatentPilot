@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { api, notify, snapshot } from '../client'
@@ -94,7 +95,7 @@ export function useTuning(host: Block, close: () => void) {
     if (planning.value || running.value || saving.value || !target || readonly.value || invalidBatch.value)
       return
     if (doc.value !== base.value) {
-      error.value = '工作流已变化，请重新打开本机测速。'
+      error.value = tx('工作流已变化，请重新打开本机测速。')
       return
     }
     running.value = true
@@ -158,7 +159,7 @@ export function useTuning(host: Block, close: () => void) {
     const candidate = trial.value
     if (!candidate || !job.value || candidate.id === 'current' || job.value.phase !== 'complete') return
     try {
-      if (base.value !== doc.value || readonly.value) throw Error('工作流已变化，请重新打开本机测速。')
+      if (base.value !== doc.value || readonly.value) throw Error(tx('工作流已变化，请重新打开本机测速。'))
       return {
         change: applyTrial(
           base.value,
@@ -187,11 +188,11 @@ export function useTuning(host: Block, close: () => void) {
       })
       if (disposed) return
       if (!checked.valid || doc.value !== base.value || readonly.value)
-        throw Error('工作流已变化，请重新测速。')
+        throw Error(tx('工作流已变化，请重新测速。'))
       if (edit({ nodes, edges })) {
         close()
         if (change.runtime !== host.id) select(change.runtime)
-        notify('已应用测速设置，可撤销。工作流尚未保存。')
+        notify(tx('已应用测速设置，可撤销。工作流尚未保存。'))
       }
     } catch (e) {
       error.value = errorMessage(e)

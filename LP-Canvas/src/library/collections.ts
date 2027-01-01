@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { captionAllowed, captionDependents } from '../flow/captions.ts'
 import { label } from '../flow/labels.ts'
 import { modelKey, offline } from '../flow/catalog.ts'
@@ -18,7 +19,7 @@ export type Collection = {
 export type Operation = 'add' | 'copy' | 'delete' | 'up' | 'down' | 'primary'
 
 function titleFor(kind: PresetKind, i: number) {
-  return (kind === 'model' ? '路径组 ' : '数据集 ') + (i + 1)
+  return (kind === 'model' ? tx('路径组 ') : tx('数据集 ')) + (i + 1)
 }
 
 export function representative(params: Params): string {
@@ -64,14 +65,14 @@ export function validateCollection(
     const row = titleFor(kind, idx)
     name = name.trim()
     const problem = (message: string, field: string) => new CollectionError(row + ' ' + message, idx, field)
-    if (!name) throw problem('需要名称', 'name')
+    if (!name) throw problem(tx('需要名称'), 'name')
     const key = name.normalize('NFKC').toLowerCase()
-    if (names.has(key)) throw problem('的名称重复', 'name')
+    if (names.has(key)) throw problem(tx('的名称重复'), 'name')
     names.add(key)
     for (const [key, n] of Object.entries(params)) {
       if (typeof n !== 'number') continue
       const f = fields[key]
-      if (!Number.isFinite(n)) throw problem(label(key) + ' 含无效数字', key)
+      if (!Number.isFinite(n)) throw problem(tx('{0} 含无效数字', label(key)), key)
       if (
         f &&
         ((f.minimum !== null && n < f.minimum) ||
@@ -79,22 +80,22 @@ export function validateCollection(
           (f.type === 'int' && !Number.isInteger(n)))
       ) {
         throw problem(
-          label(key) +
-            ' 应为 ' +
-            f.minimum +
-            ' 到 ' +
-            f.maximum +
-            ' 之间的' +
-            (f.type === 'int' ? '整数' : '数值'),
+          tx(
+            '{0} 应为 {1} 到 {2} 之间的{3}',
+            label(key),
+            f.minimum,
+            f.maximum,
+            f.type === 'int' ? tx('整数') : tx('数值'),
+          ),
           key,
         )
       }
     }
     if (kind === 'dataset') {
-      if (!params['data.directory']) throw problem('请选择数据目录', 'data.directory')
+      if (!params['data.directory']) throw problem(tx('请选择数据目录'), 'data.directory')
       if (params['data.caption_format'] === 'fixed' && !String(params['data.fixed_caption'] ?? '').trim())
-        throw problem('请填写固定提示词', 'data.fixed_caption')
-    } else if (!representative(params)) throw problem('请选择管线目录或模型分件', 'model.root')
+        throw problem(tx('请填写固定提示词'), 'data.fixed_caption')
+    } else if (!representative(params)) throw problem(tx('请选择管线目录或模型分件'), 'model.root')
     return { name, params: cleaned(kind, params) }
   })
   return { ...group, note: group.note.trim(), entries }
@@ -114,7 +115,7 @@ export function modifyEntry(kind: PresetKind, group: Collection, index: number, 
 export function changeOrder(kind: PresetKind, group: Collection, current: number, op: Operation) {
   const entries = group.entries.slice(),
     item = entries[current]
-  if (!item) throw Error('请先选择有效条目')
+  if (!item) throw Error(tx('请先选择有效条目'))
   let active = item,
     preferred = entries[group.primary]
   if (op === 'add' || op === 'copy') {
@@ -137,7 +138,7 @@ export function changeOrder(kind: PresetKind, group: Collection, current: number
     entries.push(active)
   } else if (op === 'primary') preferred = item
   else if (op === 'delete') {
-    if (entries.length === 1) throw Error('请至少保留一项')
+    if (entries.length === 1) throw Error(tx('请至少保留一项'))
     entries.splice(current, 1)
     active = entries[Math.min(current, entries.length - 1)]
     if (preferred === item) preferred = active
@@ -156,7 +157,7 @@ export function changeOrder(kind: PresetKind, group: Collection, current: number
 export function selectedItem(row: Item, index: number): Item {
   if (!row.collection) return row
   const selected = row.collection.entries[index]
-  if (!selected) throw Error('所选路径已变更，请刷新')
+  if (!selected) throw Error(tx('所选路径已变更，请刷新'))
   return {
     ...row,
     payload: selected.params,

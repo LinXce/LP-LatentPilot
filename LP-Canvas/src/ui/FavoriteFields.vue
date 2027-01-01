@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { ArrowDown, ArrowUp, Star } from '@lucide/vue'
 import { computed } from 'vue'
 import { favoriteKey, favoriteName, favorites, moveFavorite, toggleFavorite } from '../flow/favoriteFields'
@@ -20,17 +21,17 @@ const entries = computed(() => {
 </script>
 
 <template>
-  <section class="favorite-fields" aria-label="常用参数">
+  <section class="favorite-fields" :aria-label="tx('常用参数')">
     <h3>
       <Star :size="16" />
-      常用参数
+      {{ tx('常用参数') }}
       <small>{{ favorites.length }}</small>
     </h3>
     <p v-if="!favorites.length">
-      点击参数名旁的 ☆，把常改的参数放在这里。收藏顺序可跨工作流保留，参数值随当前任务变化。
+      {{ tx('点击参数名旁的 ☆，把常改的参数放在这里。收藏顺序可跨工作流保留，参数值随当前任务变化。') }}
     </p>
-    <p v-else-if="!target">请先选择训练目标，查看对应的参数。</p>
-    <p v-else>直接编辑当前训练目标的参数。已共享的节点会同步影响其他任务。</p>
+    <p v-else-if="!target">{{ tx('请先选择训练目标，查看对应的参数。') }}</p>
+    <p v-else>{{ tx('直接编辑当前训练目标的参数。已共享的节点会同步影响其他任务。') }}</p>
     <div class="favorite-grid">
       <article v-for="(item, i) in entries" :key="item.key" :data-favorite="item.key">
         <header>
@@ -38,29 +39,29 @@ const entries = computed(() => {
             {{ item.owners.length ? item.owners.map((o) => o.name).join(' · ') : favoriteName(item.key) }}
           </strong>
           <button
-            title="上移"
-            :aria-label="'上移 ' + favoriteName(item.key)"
+            :title="tx('上移')"
+            :aria-label="tx('上移 {0}', favoriteName(item.key))"
             :disabled="i === 0"
             @click="moveFavorite(item.key, -1)"
           >
             <ArrowUp :size="14" />
           </button>
           <button
-            title="下移"
-            :aria-label="'下移 ' + favoriteName(item.key)"
+            :title="tx('下移')"
+            :aria-label="tx('下移 {0}', favoriteName(item.key))"
             :disabled="i === entries.length - 1"
             @click="moveFavorite(item.key, 1)"
           >
             <ArrowDown :size="14" />
           </button>
-          <button v-if="!item.owners.length" title="取消收藏" @click="toggleFavorite(item.key)">
+          <button v-if="!item.owners.length" :title="tx('取消收藏')" @click="toggleFavorite(item.key)">
             <Star :size="14" fill="currentColor" />
           </button>
         </header>
-        <p v-if="!item.owners.length">当前任务未接入或未启用这项设置。</p>
+        <p v-if="!item.owners.length">{{ tx('当前任务未接入或未启用这项设置。') }}</p>
         <div v-for="owner in item.owners" :key="owner.node.id">
           <small v-if="item.owners.length > 1 || owner.shared > 1">
-            {{ owner.name }} {{ owner.shared > 1 ? ' · ' + owner.shared + ' 个任务共用' : '' }}
+            {{ owner.name }} {{ owner.shared > 1 ? tx(' · {0} 个任务共用', owner.shared) : '' }}
           </small>
           <ParameterFields
             :current="owner.node"

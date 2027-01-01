@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>LP-LatentPilot 使用手册</title>
+<style>@@style@@</style>
+<script>if(matchMedia('(prefers-color-scheme:dark)').matches)document.documentElement.dataset.theme='dark'</script>
+</head>
+<body data-canvas="@@canvas@@" data-engine="@@engine@@">
+<header><div class="top">
+<button class="icon" aria-label="切换目录" title="目录" aria-controls="side" id="toggle" aria-expanded="false">%%menu%%</button>
+<a class="brand" href="#guide" aria-label="LP-LatentPilot 使用指南">@@mark@@<span>LP-LatentPilot</span></a>
+<nav class="tabs" aria-label="选择内容">
+<a href="#guide" data-section="guide"><span>使用指南</span><span>指南</span></a>
+<a href="#nodes" data-section="nodes"><span>节点手册</span><span>节点</span></a>
+<a href="#windows" data-section="ref"><span>参考资料</span><span>参考</span></a>
+</nav>
+<button id="find" aria-label="搜索所有章节和参数" aria-keyshortcuts="/ Control+k" aria-haspopup="dialog">%%search%%<span>搜索功能、节点或参数</span><kbd>/</kbd></button>
+<button id="language" title="Switch to English" lang="en">%%globe%%<span>English</span></button>
+<button class="icon" id="print" aria-label="打印当前文档" title="打印当前文档">%%print%%</button>
+<button class="icon" id="theme" aria-label="切换主题"><span id="moon">%%moon%%</span><span id="sun">%%sun%%</span></button>
+</div></header>
+<div class="layout">
+<div id="shade"></div>
+<aside id="side">
+<div id="refs" class="navname" hidden>%%book%%<span>参考资料</span></div>
+<nav id="refnav" aria-label="参考资料" hidden></nav>
+<div class="navname">%%toc%%<span>本页目录</span></div>
+<nav id="toc" aria-label="当前文档目录"></nav>
+</aside>
+<main>
+<label id="compactRef" hidden><span>参考资料</span><select id="selectRef" aria-label="选择参考资料"></select></label>
+@@articles@@
+<footer><span>LP-LatentPilot 离线手册　·　引擎 @@engine@@　画布 @@canvas@@　　↗ 指向项目文件或外部网站</span><a id="start" href="#guide">回到顶部 ↑</a></footer>
+</main>
+</div>
+<dialog aria-label="搜索使用手册">
+<div class="findrow">%%search%%<input id="q" type="search" placeholder="搜索功能、节点或原生字段名" maxlength="130" autocomplete="off" role="combobox" aria-label="搜索内容" aria-controls="results" aria-expanded="true" aria-autocomplete="list" spellcheck="false"><button id="close" class="icon" aria-label="关闭搜索" title="关闭搜索 (Esc)">%%close%%</button></div>
+<div id="notice" aria-live="polite"></div><div id="results" role="listbox" aria-label="搜索结果"></div>
+</dialog>
+<script>@@script@@</script>
+</body></html>

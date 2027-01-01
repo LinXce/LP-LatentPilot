@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { branchIndex } from './branches'
 import { fit, resizedView } from './visual'
 import { encodePages, makePage, modified, type Page, type Binding } from './pages'
@@ -39,7 +40,11 @@ export type EditorView = 'canvas' | 'simple' | 'panel'
 export const editorView = ref<EditorView>('canvas')
 export const parameterMode = computed(() => editorView.value !== 'canvas')
 export const returnToEditor = computed(() =>
-  editorView.value === 'simple' ? '返回简洁配置' : parameterMode.value ? '返回训练面板' : '返回画布',
+  editorView.value === 'simple'
+    ? tx('返回简洁配置')
+    : parameterMode.value
+      ? tx('返回训练面板')
+      : tx('返回画布'),
 )
 export const library = ref(innerWidth >= 1160),
   inspector = ref(innerWidth >= 900),
@@ -62,7 +67,7 @@ function persist() {
     if (saved.value) edited = pagesChanged = false
   } catch (error) {
     saved.value = false
-    notify(error instanceof RangeError ? error.message : '页签草稿未能完整缓存，请保存工作流或导出文件')
+    notify(error instanceof RangeError ? error.message : tx('页签草稿未能完整缓存，请保存工作流或导出文件'))
   }
 }
 watch(
@@ -106,13 +111,13 @@ window.addEventListener('pagehide', () => {
 export function saveBeforeNavigation() {
   if (readonly.value) return false
   if (pages.value.some((page) => page.saving)) {
-    notify('工作流正在保存，请稍后再切换')
+    notify(tx('工作流正在保存，请稍后再切换'))
     return false
   }
   finishDraftInput()
   persist()
   if (saved.value && restorableDraft()) return true
-  notify('当前页签无法在返回时自动恢复。请先保存工作流或导出文件。')
+  notify(tx('当前页签无法在返回时自动恢复。请先保存工作流或导出文件。'))
   return false
 }
 export const inspecting = ref('')
@@ -178,7 +183,7 @@ export function groupSelection(remove = false) {
   const group = remove ? undefined : id()
   const picked = new Set(selected.value)
   if (!remove && picked.size < 2) {
-    notify('请先选择两个或更多节点')
+    notify(tx('请先选择两个或更多节点'))
     return
   }
   edit({ nodes: doc.value.nodes.map((n) => (picked.has(n.id) ? { ...n, group, bundle: undefined } : n)) })
@@ -219,7 +224,7 @@ export function edit(change: Partial<Workflow>) {
   if (readonly.value) return false
   const next = recordEdit(activePage.value, doc.value, change)
   if (!next) {
-    notify('工作流超出 ' + graphLimits.nodes + ' 个节点或 ' + graphLimits.edges + ' 条连接')
+    notify(tx('工作流超出 {0} 个节点或 {1} 条连接', graphLimits.nodes, graphLimits.edges))
     return false
   }
   doc.value = next
@@ -274,18 +279,19 @@ export function openPage(w: Workflow, binding?: Binding) {
     if (found.binding!.revision >= binding.revision || modified(found) || found.saving) {
       switchPage(found)
       if (found.binding!.revision < binding.revision)
-        return '本机已有新版，已保留未保存的页签。可另存为副本，或关闭此页后重新打开。'
-      return '已切换到「' + found.flow.name + '」'
+        return tx('本机已有新版，已保留未保存的页签。可另存为副本，或关闭此页后重新打开。')
+      return tx('已切换到「{0}」', found.flow.name)
     }
   }
   const page = makePage(
     w,
     binding,
-    !binding && (w.nodes.length > 0 || w.name !== '未命名工作流' || w.revision > 1),
+    !binding &&
+      (w.nodes.length > 0 || !['未命名工作流', 'Untitled workflow'].includes(w.name) || w.revision > 1),
   )
   pages.value = found ? pages.value.map((p) => (p === found ? page : p)) : [...pages.value, page]
   switchPage(page, !found)
-  return '已打开「' + w.name + '」'
+  return tx('已打开「{0}」', w.name)
 }
 
 export function closePage(page: Page) {
@@ -377,7 +383,7 @@ export function add(kind: string, at: Point, origin?: Pin, visible = doc.value.n
   }
   if (edit(result.flow)) {
     select(result.block.id)
-    if (result.copied) notify('已从原组件复制参数并切换连接，按 Ctrl Z 可撤销')
+    if (result.copied) notify(tx('已从原组件复制参数并切换连接，按 Ctrl Z 可撤销'))
     return result.block
   }
 }
@@ -392,10 +398,10 @@ export function wire(a: Pin, b: Pin) {
     if (replaced)
       notify(
         input.port === 'output'
-          ? '已更换保存节点，按 Ctrl Z 可撤销'
-          : '已替换原来的输入连接，按 Ctrl Z 可撤销',
+          ? tx('已更换保存节点，按 Ctrl Z 可撤销')
+          : tx('已替换原来的输入连接，按 Ctrl Z 可撤销'),
       )
-    else if (fields?.some((k) => k in host.params)) notify('已改用组件参数，断开连线可恢复本地草稿')
+    else if (fields?.some((k) => k in host.params)) notify(tx('已改用组件参数，断开连线可恢复本地草稿'))
   } catch (e) {
     notify(e)
   }
@@ -418,7 +424,7 @@ export function insertFragment(clip: Fragment, offset: Point) {
   if (!clip.nodes.length || readonly.value) return false
   const result = duplicateFragment(doc.value, clip, offset)
   if (!result) {
-    notify('复制后会超出画布容量')
+    notify(tx('复制后会超出画布容量'))
     return
   }
   if (!edit({ nodes: result.nodes, edges: result.edges })) return false
@@ -459,6 +465,6 @@ export async function exportWorkflow(machine = false) {
     const copy = await forExport(draft(), machine)
     await saveText(copy.name + (machine ? '.local.lpflow.json' : '.lpflow.json'), copy.text)
   } catch (error) {
-    notify(error instanceof Error ? error.message : '工作流导出失败')
+    notify(error instanceof Error ? error.message : tx('工作流导出失败'))
   }
 }

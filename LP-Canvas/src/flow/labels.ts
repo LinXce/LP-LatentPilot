@@ -1,3 +1,5 @@
+import { tx, uiLocale } from '../i18n/core.ts'
+
 export const labels: Record<string, string> = {
   'components.base_model': '底模版本',
   'components.adapter': '微调算法',
@@ -207,8 +209,11 @@ export const labels: Record<string, string> = {
   skip_layer: '跳过层',
   decode_device: '解码设备',
 }
-export function label(k: string) {
+export function rawLabel(k: string) {
   return labels[k] ?? labels[k.split('.').at(-1)!] ?? k
+}
+export function label(k: string) {
+  return tx(rawLabel(k))
 }
 // Leave room for the value and unit inside a node. The tooltip and panel keep the full label.
 const inlineLabels: Record<string, string> = {
@@ -232,8 +237,21 @@ const inlineLabels: Record<string, string> = {
   'runtime.lora_down': '下投影',
   'runtime.lora_int8_projections': '共享 INT8',
 }
+const compactEnglish: Record<string, string> = {
+  'sample.prompts': 'Prompts',
+  'sample.negative_prompt': 'Negative',
+  'model.root': 'Pipeline',
+  'data.buckets': 'Bucketing',
+  'sample.enabled': 'Sampling',
+  'sample.steps': 'Steps',
+  'runtime.compute_mode': 'Compute',
+  'runtime.activation_cache_mib': 'Cache (MiB)',
+  'output.directory': 'Folder',
+  'output.root': 'Folder',
+}
 export function inlineLabel(key: string) {
-  return inlineLabels[key] ?? label(key)
+  if (uiLocale() === 'en-US' && Object.hasOwn(compactEnglish, key)) return compactEnglish[key]
+  return tx(inlineLabels[key] ?? rawLabel(key))
 }
 export const values: Record<string, string> = {
   moss_image_base: 'MOSS-Image Base',
@@ -475,11 +493,13 @@ export function display(value: unknown) {
   const text = String(value ?? '')
   return Array.isArray(value)
     ? value.length
-      ? value.length + ' 项'
+      ? tx('{0} 项', value.length)
       : '—'
     : typeof value === 'boolean'
       ? value
-        ? '开启'
-        : '关闭'
-      : (values[text] ?? text)
+        ? tx('开启')
+        : tx('关闭')
+      : Object.hasOwn(values, text)
+        ? tx(values[text])
+        : text
 }

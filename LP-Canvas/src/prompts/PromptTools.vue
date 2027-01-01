@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, defineAsyncComponent, ref, shallowRef } from 'vue'
 import { BookMarked, BookmarkPlus } from '@lucide/vue'
 import { notify } from '../client'
@@ -21,36 +22,36 @@ const props = defineProps<{
 const picking = ref(false)
 const saving = shallowRef<PromptSet>()
 const filled = computed(() => props.rows.filter((row) => row.prompt.trim()))
-const unavailable = computed(() => (!canUsePresets.value ? '请连接支持节点预设的本机引擎' : ''))
+const unavailable = computed(() => (!canUsePresets.value ? tx('请连接支持节点预设的本机引擎') : ''))
 function save() {
   saving.value = { rows: filled.value.map((row) => ({ ...row })), negative: props.negative }
 }
 function saved(_id: string, name: string) {
   saving.value = undefined
-  notify('已保存「' + name + '」，可在提示词管理中编辑')
+  notify(tx('已保存「{0}」，可在提示词管理中编辑', name))
 }
 </script>
 <template>
-  <div class="prompt-tools" role="group" aria-label="复用提示词">
+  <div class="prompt-tools" role="group" :aria-label="tx('复用提示词')">
     <button
       type="button"
       class="outline"
       :disabled="disabled || !canUsePresets"
-      :title="unavailable || '选择常用提示词，替换或追加'"
+      :title="unavailable || tx('选择常用提示词，替换或追加')"
       @click="picking = true"
     >
       <BookMarked :size="14" />
-      提示词库
+      {{ tx('提示词库') }}
     </button>
     <button
       type="button"
       class="outline"
       :disabled="!canUsePresets"
-      :title="unavailable || '保存已填写的提示词和尺寸'"
+      :title="unavailable || tx('保存已填写的提示词和尺寸')"
       @click="save"
     >
       <BookmarkPlus :size="14" />
-      存为模板
+      {{ tx('存为模板') }}
     </button>
     <Teleport to="body">
       <PromptShelf

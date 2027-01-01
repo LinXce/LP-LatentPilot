@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { Plus, Workflow, X, ChevronLeft, ChevronRight, LoaderCircle } from '@lucide/vue'
 import { activePage, pages, switchPage, edit } from '../flow/editor'
@@ -133,7 +134,7 @@ watch([activePage, pages], () => (menu.value = undefined))
     <button
       class="page-scroll"
       v-if="previous || more"
-      title="向前滚动页签"
+      :title="tx('向前滚动页签')"
       :disabled="!previous"
       @click="slide(-1)"
     >
@@ -142,7 +143,7 @@ watch([activePage, pages], () => (menu.value = undefined))
     <div
       class="page-list"
       role="tablist"
-      aria-label="已打开的工作流"
+      :aria-label="tx('已打开的工作流')"
       ref="list"
       @scroll="overflow"
       @wheel="scroll"
@@ -159,7 +160,7 @@ watch([activePage, pages], () => (menu.value = undefined))
         <input
           v-if="editing === page.key"
           ref="rename"
-          aria-label="重命名工作流"
+          :aria-label="tx('重命名工作流')"
           maxlength="120"
           v-model="draftName"
           @keydown="renameKey"
@@ -172,8 +173,13 @@ watch([activePage, pages], () => (menu.value = undefined))
           class="page-tab"
           :aria-selected="page === activePage"
           :aria-label="page.flow.name"
-          :aria-description="unsaved(page) ? '有未保存修改' : undefined"
-          :title="page.flow.name + (unsaved(page) ? ' · 未保存' : '') + ' · 双击重命名，右键查看更多操作'"
+          :aria-description="unsaved(page) ? tx('有未保存修改') : undefined"
+          :title="
+            tx(
+              '{0} · 双击重命名，右键查看更多操作',
+              page.flow.name + (unsaved(page) ? tx(' · 未保存') : ''),
+            )
+          "
           aria-haspopup="menu"
           :aria-expanded="page === menu?.page"
           :tabindex="page === activePage ? 0 : -1"
@@ -192,9 +198,9 @@ watch([activePage, pages], () => (menu.value = undefined))
         </button>
         <button
           class="close-page"
-          :title="'关闭「' + page.flow.name + '」'"
+          :title="tx('关闭「{0}」', page.flow.name)"
           :disabled="page.saving"
-          :aria-label="'关闭页签 ' + page.flow.name"
+          :aria-label="tx('关闭页签 {0}', page.flow.name)"
           @click="requestClose(page)"
         >
           <X :size="13" />
@@ -204,7 +210,7 @@ watch([activePage, pages], () => (menu.value = undefined))
     <button
       class="page-scroll"
       v-if="previous || more"
-      title="向后滚动页签"
+      :title="tx('向后滚动页签')"
       :disabled="!more"
       @click="slide(1)"
     >
@@ -212,8 +218,8 @@ watch([activePage, pages], () => (menu.value = undefined))
     </button>
     <button
       class="new-page"
-      aria-label="新建工作流页签"
-      title="新建工作流页签"
+      :aria-label="tx('新建工作流页签')"
+      :title="tx('新建工作流页签')"
       @click="startOpen = 'templates'"
     >
       <Plus :size="17" />

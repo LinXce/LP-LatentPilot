@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { engineMessage } from '../i18n/engine.ts'
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { ChevronDown, Zap } from '@lucide/vue'
 import { explainSaving, policies, type AccelerationPlan } from '../flow/acceleration'
@@ -15,7 +17,7 @@ const locked = computed(() =>
 )
 const gib = (mib: number) => (mib / 1024).toFixed(1) + ' GiB'
 const summary = computed(() =>
-  props.plan.source === 'history' ? '本机测速' : props.preview ? '预估方案' : '规则选择',
+  props.plan.source === 'history' ? tx('本机测速') : props.preview ? tx('预估方案') : tx('规则选择'),
 )
 </script>
 <template>
@@ -28,26 +30,38 @@ const summary = computed(() =>
     </summary>
     <div class="decision-body">
       <p>
-        {{ card?.name || plan.device?.toUpperCase() || '当前设备' }} · {{ display(plan.model) }} ·
+        {{ card?.name || plan.device?.toUpperCase() || tx('当前设备') }} · {{ display(plan.model) }} ·
         {{ display(plan.adapter) }}
       </p>
       <p v-if="plan.budget_mib">
-        加速策略参考上限 {{ gib(plan.budget_mib) }}
-        <template v-if="card">，显卡总容量 {{ gib(card.total_mib) }}</template>
-        。实际峰值受训练负载影响。
+        {{ tx('加速策略参考上限 {0}', gib(plan.budget_mib)) }}
+        <template v-if="card">{{ tx('，显卡总容量 {0}', gib(card.total_mib)) }}</template>
+        {{ tx('。实际峰值受训练负载影响。') }}
       </p>
       <p v-if="plan.evidence" class="evidence">
-        {{ new Date(plan.evidence.measured_at * 1000).toLocaleDateString() }} ·
-        {{ plan.evidence.multi_bucket ? '多分辨率' : '单组' }} · {{ plan.evidence.compared }} 组可比方案
+        {{
+          tx(
+            '{0} · {1} · {2} 组可比方案',
+            new Date(plan.evidence.measured_at * 1000).toLocaleDateString(),
+            plan.evidence.multi_bucket ? tx('多分辨率') : tx('单组'),
+            plan.evidence.compared,
+          )
+        }}
         <br />
-        所选组合实测 {{ plan.evidence.repeats }} 次 · 最近 {{ plan.evidence.it_per_sec.toFixed(3) }} it/s ·
-        最高已保留 {{ gib(plan.evidence.peak_reserved_mib) }}
+        {{
+          tx(
+            '所选组合实测 {0} 次 · 最近 {1} it/s · 最高已保留 {2}',
+            plan.evidence.repeats,
+            plan.evidence.it_per_sec.toFixed(3),
+            gib(plan.evidence.peak_reserved_mib),
+          )
+        }}
         <template v-if="plan.evidence.saving">
           <br />
           {{ explainSaving(plan.evidence.saving) }}
         </template>
       </p>
-      <p v-for="reason in plan.reasons" :key="reason">{{ reason }}</p>
+      <p v-for="reason in plan.reasons" :key="reason">{{ engineMessage(reason) }}</p>
       <dl v-if="Object.keys(plan.changes).length">
         <div v-for="(value, key) in plan.changes" :key="key">
           <dt>{{ label('runtime.' + key) }}</dt>
@@ -56,16 +70,16 @@ const summary = computed(() =>
       </dl>
       <OperatorCandidates v-if="plan.candidates" :states="plan.candidates" />
       <p v-else-if="plan.operators.length">
-        候选算子包括{{ plan.operators.join('、') }}。实际调用见训练日志。
+        {{ tx('候选算子包括{0}。实际调用见训练日志。', plan.operators.join(tx('、'))) }}
       </p>
       <details v-if="locked.length" class="locked">
         <summary>
           <ChevronDown :size="13" />
-          手动设置优先 · 已固定 {{ locked.length }} 项
+          {{ tx('手动设置优先 · 已固定 {0} 项', locked.length) }}
         </summary>
-        <p>{{ locked.map((k) => label('runtime.' + k)).join('、') }}</p>
+        <p>{{ locked.map((k) => label('runtime.' + k)).join(tx('、')) }}</p>
       </details>
-      <p v-if="preview">预检会核对文件和历史测速，最终组合以预检为准。</p>
+      <p v-if="preview">{{ tx('预检会核对文件和历史测速，最终组合以预检为准。') }}</p>
     </div>
   </details>
 </template>

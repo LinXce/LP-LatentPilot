@@ -212,15 +212,18 @@ class CompatibilityTests(TempCase):
 
     def test_current_version_is_visible_in_project_and_component_docs(self):
         versions = suite_checks.check(self.files)
-        home = self.files["README.md"].decode("utf-8-sig")
-        self.assertIn(f"**v{versions['trainer']}**", home)
+        for page in ("README.md", "README.en.md"):
+            with self.subTest(page=page):
+                home = self.files[page].decode("utf-8-sig")
+                self.assertIn(f"**v{versions['trainer']}**", home)
+                for project, key in (("LP-Canvas", "canvas"), ("LP-Trainer", "trainer")):
+                    self.assertIn(f"[{project}]({project}/README.md) | {versions[key]} |", home)
         for project, key in (("LP-Canvas", "canvas"), ("LP-Trainer", "trainer")):
             version = versions[key]
             with self.subTest(project=project):
                 readme = self.files[f"{project}/README.md"].decode("utf-8-sig")
                 changes = self.files[f"{project}/CHANGELOG.md"].decode("utf-8-sig")
                 self.assertIn(f"{project} {version}", readme)
-                self.assertIn(f"[{project}]({project}/README.md) | {version} |", home)
                 heading = next(line for line in changes.splitlines() if line.startswith("## "))
                 self.assertEqual(heading.split()[1], version)
 
@@ -270,7 +273,8 @@ class CompatibilityTests(TempCase):
         manual = "LP-Canvas/docs/用户节点手册.md"
         version = json.loads(self.files["LP-Canvas/package.json"])["version"]
         stamp = "LP-Canvas/tools/node-manual.sha256.txt"
-        for key in (manual, stamp, "LP-Canvas/src/catalog.json", "LP-Canvas/src/flow/labels.ts"):
+        for key in (manual, "LP-Canvas/docs/Node-Reference.en.md", "LP-Canvas/src/i18n/en/nodes.json",
+                    stamp, "LP-Canvas/src/catalog.json", "LP-Canvas/src/flow/labels.ts"):
             changed = {**self.files, key: b"" if key == stamp else self.files[key] + b"\n"}
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "用户节点手册"):
                 suite_checks.check(changed)

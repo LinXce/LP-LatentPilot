@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { BookmarkPlus, Blocks, BookOpen, Expand, Shrink, Ungroup, SlidersHorizontal } from '@lucide/vue'
 import { canUsePresets, openPresets, setCompact } from '../flow/presetActions'
@@ -54,7 +55,7 @@ onBeforeUnmount(() => remove?.())
       ref="menu"
       class="node-context pop"
       role="menu"
-      aria-label="节点操作"
+      :aria-label="tx('节点操作')"
       :style="at"
       @contextmenu.prevent
       @keydown.stop="navigate"
@@ -62,15 +63,15 @@ onBeforeUnmount(() => remove?.())
     >
       <button v-if="bundle" role="menuitem" @click="setCompact(bundle.group, !bundle.compact)">
         <component :is="bundle.compact ? Expand : Shrink" />
-        {{ bundle.compact ? '展开子工作流' : '收起子工作流' }}
+        {{ bundle.compact ? tx('展开子工作流') : tx('收起子工作流') }}
       </button>
       <button v-if="nodes.length > 1" role="menuitem" @click="openPresets('wrap')">
         <component :is="bundle ? SlidersHorizontal : Blocks" />
-        {{ bundle ? '编辑子工作流' : '封装为子工作流' }}
+        {{ bundle ? tx('编辑子工作流') : tx('封装为子工作流') }}
       </button>
       <button role="menuitem" :disabled="!canUsePresets" @click="openPresets('save')">
         <BookmarkPlus />
-        保存为预设
+        {{ tx('保存为预设') }}
       </button>
       <button
         role="menuitem"
@@ -79,13 +80,13 @@ onBeforeUnmount(() => remove?.())
         @click="openPresets('apply')"
       >
         <BookOpen />
-        应用预设
+        {{ tx('应用预设') }}
       </button>
       <button v-if="bundle" role="menuitem" @click="groupSelection(true)">
         <Ungroup />
-        解除封装
+        {{ tx('解除封装') }}
       </button>
-      <small v-if="!canUsePresets">连接支持预设的本地服务后可用</small>
+      <small v-if="!canUsePresets">{{ tx('连接支持预设的本地服务后可用') }}</small>
     </div>
   </Teleport>
 </template>

@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import type { Params, Value, Workflow } from './types.ts'
 import { modelKey, offline, readWorkflow } from './graph.ts'
 import { parts } from './modules.ts'
@@ -132,7 +133,7 @@ export async function sharedWorkflow(w: Workflow, engine: string, service?: Link
     unbound = 0
   for (const n of copy.nodes) {
     if (offline.capabilities.nodes[n.kind]?.version !== n.version)
-      throw Error('无法检查未知节点的私有参数，请使用本机保存并核对文件后再分享。')
+      throw Error(tx('无法检查未知节点的私有参数，请使用本机保存并核对文件后再分享。'))
     delete n.origin
     delete n.inactive
     delete n.drafts
@@ -167,10 +168,10 @@ export async function sharedWorkflow(w: Workflow, engine: string, service?: Link
   // Redact whole text values rather than guessing where a path with spaces ends.
   let redacted = 0
   const raw = JSON.stringify(copy, (key, value) => {
-    if (local.test(key)) throw Error('有自定义键包含本机路径，请修改后再分享。')
+    if (local.test(key)) throw Error(tx('有自定义键包含本机路径，请修改后再分享。'))
     if (typeof value === 'string' && local.test(value)) {
       redacted++
-      return '[已隐藏本机路径]'
+      return tx('[已隐藏本机路径]')
     }
     return value
   })

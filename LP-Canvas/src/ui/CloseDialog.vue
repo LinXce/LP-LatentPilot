@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, onMounted, ref, useId } from 'vue'
 import { Activity, CircleAlert, PanelBottomClose } from '@lucide/vue'
 import Modal from './Modal.vue'
@@ -10,17 +11,18 @@ const cancel = ref<HTMLButtonElement>()
 const detached = computed(() => ['changed', 'offline'].includes(props.prompt.status))
 const operation = computed(() => props.prompt.status === 'operation')
 const heading = computed(() => {
-  if (props.prompt.status === 'changed') return '原来的服务已更换'
-  if (props.prompt.status === 'offline') return '本机服务已停止'
-  if (operation.value) return '正在' + props.prompt.names
-  return props.prompt.running ? '还有任务正在执行' : '队列中还有任务'
+  if (props.prompt.status === 'changed') return tx('原来的服务已更换')
+  if (props.prompt.status === 'offline') return tx('本机服务已停止')
+  if (operation.value) return tx('正在{0}', tx(props.prompt.names))
+  return props.prompt.running ? tx('还有任务正在执行') : tx('队列中还有任务')
 })
 const explanation = computed(() => {
-  if (detached.value) return '此窗口已失去连接。关闭它不会停止其他服务。'
-  if (operation.value) return '退出会停止当前操作，未完成的进度可能丢失。所有连接本机服务的窗口都会断开。'
-  const running = props.prompt.running ? '退出会请求正常停止训练，尽量保存检查点。' : ''
-  const queued = props.prompt.queued ? '排队任务会保留，下次启动后需手动恢复队列。' : ''
-  return running + queued + '所有连接本机服务的窗口都会断开。'
+  if (detached.value) return tx('此窗口已失去连接。关闭它不会停止其他服务。')
+  if (operation.value)
+    return tx('退出会停止当前操作，未完成的进度可能丢失。所有连接本机服务的窗口都会断开。')
+  const running = props.prompt.running ? tx('退出会请求正常停止训练，尽量保存检查点。') : ''
+  const queued = props.prompt.queued ? tx('排队任务会保留，下次启动后需手动恢复队列。') : ''
+  return tx('{0}所有连接本机服务的窗口都会断开。', running + queued)
 })
 onMounted(() => {
   cancel.value?.focus({ preventScroll: true })
@@ -29,7 +31,7 @@ onMounted(() => {
 </script>
 <template>
   <Modal
-    :title="detached ? '关闭失效窗口' : '退出应用和服务'"
+    :title="detached ? tx('关闭失效窗口') : tx('退出应用和服务')"
     hide-minimize
     class="close-dialog"
     :aria-describedby="messageId"
@@ -42,40 +44,45 @@ onMounted(() => {
       </div>
       <div class="queue-summary summary-strip" v-if="!detached && !operation">
         <span>
-          执行中
+          {{ tx('执行中') }}
           <strong>{{ prompt.running }}</strong>
         </span>
         <span>
-          排队
+          {{ tx('排队') }}
           <strong>{{ prompt.queued }}</strong>
         </span>
-        <span v-if="prompt.status === 'paused'" class="paused">队列已暂停</span>
+        <span v-if="prompt.status === 'paused'" class="paused">{{ tx('队列已暂停') }}</span>
       </div>
       <p v-if="prompt.names && !operation" class="job-names">{{ prompt.names }}</p>
       <p>{{ explanation }}</p>
       <p v-if="!detached" class="tray-hint">
         {{
-          operation
-            ? '最小化后当前操作会继续。'
-            : prompt.running
-              ? '最小化后训练会继续。'
-              : '最小化不会改变队列状态。'
-        }}双击托盘图标返回画布。
+          tx(
+            '{0}双击托盘图标返回画布。',
+            operation
+              ? tx('最小化后当前操作会继续。')
+              : prompt.running
+                ? tx('最小化后训练会继续。')
+                : tx('最小化不会改变队列状态。'),
+          )
+        }}
       </p>
     </div>
     <template #footer>
       <button type="button" ref="cancel" class="outline" autofocus @click="decideClose('cancel')">
-        取消
+        {{ tx('取消') }}
       </button>
       <span class="grow" />
       <button v-if="detached" type="button" class="outline" @click="decideClose('detach')">
-        关闭失效窗口
+        {{ tx('关闭失效窗口') }}
       </button>
       <template v-else>
-        <button type="button" class="danger" @click="decideClose('shutdown')">停止并退出</button>
+        <button type="button" class="danger" @click="decideClose('shutdown')">
+          {{ tx('停止并退出') }}
+        </button>
         <button type="button" class="primary" @click="decideClose('tray')">
           <PanelBottomClose :size="16" />
-          最小化到托盘
+          {{ tx('最小化到托盘') }}
         </button>
       </template>
     </template>

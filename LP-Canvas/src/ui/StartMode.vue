@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { notify, specs } from '../client'
 import { doc, edit, readonly } from '../flow/editor'
@@ -12,14 +13,14 @@ const choices = computed(
     [
       {
         key: 'state',
-        label: '完整续训',
-        hint: '从保存点目录继续步数和优化器状态',
+        label: tx('完整续训'),
+        hint: tx('从保存点目录继续步数和优化器状态'),
         disabled: specs.value.state?.version !== 1,
       },
       {
         key: 'weights',
-        label: '权重初始化',
-        hint: '从权重文件启动，步数和优化器重新开始',
+        label: tx('权重初始化'),
+        hint: tx('从权重文件启动，步数和优化器重新开始'),
         disabled: specs.value.weights?.version !== 1,
       },
     ] as const,
@@ -38,7 +39,7 @@ function choose(kind: StartKind) {
 <template>
   <ModeButtons
     class="start-mode"
-    title="训练起点"
+    :title="tx('训练起点')"
     :choices="choices"
     :active="node.kind as StartKind"
     :disabled="readonly"

@@ -74,6 +74,10 @@ bool events(HWND window, const wstring& origin, unsigned current) {
             if (local(origin, source) && SUCCEEDED(args->TryGetWebMessageAsString(&value)) && value) {
                 std::wstring_view message(value);
                 if (message == L"ready") PostMessageW(window, EditorReady, nativeDrag, 0);
+                else if (message == L"language-en" || message == L"language-zh-CN" ||
+                         message == L"language-preview-en" || message == L"language-preview-zh-CN")
+                    PostMessageW(window, LanguageChanged, message.ends_with(L"-en"),
+                                 message.starts_with(L"language-preview-"));
                 else if (message.starts_with(L"update-")) updates::request(window, message);
                 else if (message.starts_with(L"close-")) windowClose::handleReply(window, message);
                 else if (message == L"appearance-classic-light" || message == L"appearance-classic-dark" ||

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { ref } from 'vue'
 import { Copy, Star, Maximize2, ImageOff } from '@lucide/vue'
 defineProps<{
@@ -17,12 +18,12 @@ const broken = ref(false)
       class="preview"
       :disabled="broken"
       @click="$emit('zoom')"
-      :aria-label="'放大 ' + label"
+      :aria-label="tx('放大 {0}', label)"
       :title="label"
     >
       <span v-if="broken">
         <ImageOff :size="18" />
-        图片不可用
+        {{ tx('图片不可用') }}
       </span>
       <img v-else :src="url" loading="lazy" decoding="async" :alt="label" @error="broken = true" />
       <Maximize2 v-if="!broken" :size="15" />
@@ -31,8 +32,8 @@ const broken = ref(false)
       v-if="!busy"
       class="mark"
       :aria-pressed="marked"
-      :aria-label="'标记 ' + label"
-      title="标记此图"
+      :aria-label="tx('标记 {0}', label)"
+      :title="tx('标记此图')"
       :disabled="saving"
       @click="$emit('star')"
     >
@@ -40,8 +41,8 @@ const broken = ref(false)
     </button>
     <button
       class="copy"
-      :aria-label="'复制生成参数 · ' + label"
-      title="复制该图的生成参数"
+      :aria-label="tx('复制生成参数 · {0}', label)"
+      :title="tx('复制该图的生成参数')"
       @click="$emit('copy')"
     >
       <Copy :size="15" />

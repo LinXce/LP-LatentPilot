@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import { online } from '../client'
@@ -33,14 +34,14 @@ const stats = computed(() => {
 })
 </script>
 <template>
-  <Modal title="实验对比" class="compare-runs" @close="comparisonNode = ''">
+  <Modal :title="tx('实验对比')" class="compare-runs" @close="comparisonNode = ''">
     <template #heading>
-      <button title="刷新对比数据" @click="refresh++">
+      <button :title="tx('刷新对比数据')" @click="refresh++">
         <RefreshCw :size="15" />
-        刷新
+        {{ tx('刷新') }}
       </button>
     </template>
-    <p v-if="!online">连接本地训练服务后，可读取实验记录。</p>
+    <p v-if="!online">{{ tx('连接本地训练服务后，可读取实验记录。') }}</p>
     <template v-else>
       <div class="choices">
         <ExperimentChoice
@@ -61,11 +62,11 @@ const stats = computed(() => {
       <template v-if="a && b">
         <p v-if="issues.length" class="differences">{{ issues.join('。') }}。</p>
         <div class="flex-row metric">
-          <select aria-label="对比指标" v-model="metric">
+          <select :aria-label="tx('对比指标')" v-model="metric">
             <option v-for="(name, key) in metrics" :key="key" :value="key">{{ name }}</option>
           </select>
-          <small>按步数对齐 · 每个指标最多显示最近 1000 个点</small>
-          <small v-if="!a.points.length || !b.points.length">至少一侧尚无更新</small>
+          <small>{{ tx('按步数对齐 · 每个指标最多显示最近 1000 个点') }}</small>
+          <small v-if="!a.points.length || !b.points.length">{{ tx('至少一侧尚无更新') }}</small>
         </div>
         <SparkChart
           :run="a.row.id"
@@ -77,7 +78,7 @@ const stats = computed(() => {
         <table class="metric-comparison">
           <thead>
             <tr>
-              <th>记录</th>
+              <th>{{ tx('记录') }}</th>
               <th>A · {{ a.row.id.slice(0, 8) }}</th>
               <th>B · {{ b.row.id.slice(0, 8) }}</th>
             </tr>
@@ -91,16 +92,16 @@ const stats = computed(() => {
           </tbody>
         </table>
         <div class="param-head flex-row">
-          <strong>提交参数 · {{ different.length }} 项差异</strong>
+          <strong>{{ tx('提交参数 · {0} 项差异', different.length) }}</strong>
           <label>
             <input type="checkbox" v-model="all" />
-            显示相同参数
+            {{ tx('显示相同参数') }}
           </label>
         </div>
         <table class="parameter-comparison" v-if="all || different.length">
           <thead>
             <tr>
-              <th>参数</th>
+              <th>{{ tx('参数') }}</th>
               <th>A</th>
               <th>B</th>
             </tr>
@@ -116,9 +117,11 @@ const stats = computed(() => {
             </tr>
           </tbody>
         </table>
-        <p>取自实际提交的配置。已略去输出命名、输出位置与缓存目录，路径仅显示末级名称。</p>
+        <p>{{ tx('取自实际提交的配置。已略去输出命名、输出位置与缓存目录，路径仅显示末级名称。') }}</p>
       </template>
-      <p v-else>选择两个运行记录。连接训练任务的「指标」端口可按分支筛选，也可以从全部历史任务中选择。</p>
+      <p v-else>
+        {{ tx('选择两个运行记录。连接训练任务的「指标」端口可按分支筛选，也可以从全部历史任务中选择。') }}
+      </p>
     </template>
   </Modal>
 </template>

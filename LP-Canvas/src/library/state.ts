@@ -1,3 +1,4 @@
+import { dateFormatter, tx, messageMap } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { computed, shallowRef, ref, watch, onScopeDispose, type Ref } from 'vue'
 import { api, online, snapshot, updateRoots, toast } from '../client'
@@ -8,7 +9,7 @@ import type { PresetKind } from './bindings'
 import { libraryPageSize, useLibraryOrder } from './order'
 
 export type Kind = PresetKind | 'workflow'
-export const titles = { model: '模型', dataset: '数据集', workflow: '工作流' }
+export const titles = messageMap({ model: '模型', dataset: '数据集', workflow: '工作流' })
 export const opened = shallowRef<{ kind: Kind; host?: string; page?: boolean; versions?: string }>()
 export const available = computed(
   () => online.value && snapshot.value.capabilities.features.includes('library'),
@@ -68,30 +69,29 @@ export type Draft = {
 export function details(row: Summary) {
   const i = row.info
   if (row.kind === 'model')
-    return (
-      display(i.base_model) +
-      ' · ' +
-      (Number(i.groups) > 1 ? i.groups + ' 组 · ' : '') +
-      i.paths +
-      ' 条路径'
+    return tx(
+      '{0} · {1}{2} 条路径',
+      display(i.base_model),
+      Number(i.groups) > 1 ? tx('{0} 组 · ', i.groups) : '',
+      i.paths,
     )
-  if (row.kind === 'dataset' && i.paired) return '配对图片 · Slider LoRA'
+  if (row.kind === 'dataset' && i.paired) return tx('配对图片 · Slider LoRA')
   if (row.kind === 'dataset' && Number(i.groups) > 1)
-    return (
-      i.groups +
-      ' 个数据集' +
-      (Number(i.validation_count) ? ' · ' + i.validation_count + ' 个仅用于验证' : '')
+    return tx(
+      '{0} 个数据集{1}',
+      i.groups,
+      Number(i.validation_count) ? tx(' · {0} 个仅用于验证', i.validation_count) : '',
     )
   if (row.kind === 'dataset')
     return (
       display(i.caption_format) +
-      (i.recursive ? ' · 包含子目录' : '') +
-      (i.validation_only ? ' · 仅用于验证' : '')
+      (i.recursive ? tx(' · 包含子目录') : '') +
+      (i.validation_only ? tx(' · 仅用于验证') : '')
     )
   const folder = typeof i.file === 'string' ? i.file.slice(0, i.file.lastIndexOf('/') + 1) : ''
-  return (folder ? folder.slice(0, -1) + ' · ' : '') + i.nodes + ' 个节点 · ' + i.targets + ' 个训练目标'
+  return tx('{0} 个节点 · {1} 个训练目标', (folder ? folder.slice(0, -1) + ' · ' : '') + i.nodes, i.targets)
 }
-export const dateLabel = new Intl.DateTimeFormat('zh-CN', {
+export const dateLabel = dateFormatter({
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',

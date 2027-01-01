@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import type { StarterOptions, StarterPlan } from '../flow/starterPlan'
 import ModeButtons from './ModeButtons.vue'
@@ -8,48 +9,48 @@ defineEmits<{ change: [patch: StarterOptions] }>()
 const tip = computed(() => {
   const plan = props.plan
   if (plan.direction) return plan.direction.hint
-  if (!plan.policy) return '在「训练加速」节点中核对计算和显存设置。'
-  if (plan.policy === 'speed') return '显存足够时优先免重算，实际方案见预检。'
-  if (plan.policy === 'memory') return '优先减少缓存和预取，保留原分辨率和批次。'
-  if (plan.base === 'anima') return '准备好 Anima 权重，并核对 Qwen 和 T5 两套分词器。'
-  if (plan.base === 'krea2') return '请选择 Krea 2 RAW 或兼容的 INT8 权重。'
-  return '预检会按设备和显存余量选择加速方式。'
+  if (!plan.policy) return tx('在「训练加速」节点中核对计算和显存设置。')
+  if (plan.policy === 'speed') return tx('显存足够时优先免重算，实际方案见预检。')
+  if (plan.policy === 'memory') return tx('优先减少缓存和预取，保留原分辨率和批次。')
+  if (plan.base === 'anima') return tx('准备好 Anima 权重，并核对 Qwen 和 T5 两套分词器。')
+  if (plan.base === 'krea2') return tx('请选择 Krea 2 RAW 或兼容的 INT8 权重。')
+  return tx('预检会按设备和显存余量选择加速方式。')
 })
 </script>
 <template>
   <div class="starter-settings">
     <dl>
-      <dt>训练范围</dt>
+      <dt>{{ tx('训练范围') }}</dt>
       <dd>
         <span>{{ plan.scope }}</span>
         <span>{{ plan.rank }}</span>
       </dd>
-      <dt>优化器</dt>
+      <dt>{{ tx('优化器') }}</dt>
       <dd>
         <span>{{ plan.optimizer }}</span>
-        <span>学习率 {{ plan.rate }}</span>
+        <span>{{ tx('学习率 {0}', plan.rate) }}</span>
         <span v-if="plan.warmup">{{ plan.warmup }}</span>
       </dd>
-      <dt>计算模式</dt>
+      <dt>{{ tx('计算模式') }}</dt>
       <dd>{{ plan.compute }}</dd>
       <template v-if="plan.samplingOff">
-        <dt>采样出图</dt>
-        <dd>默认关闭，已填正负提示词</dd>
+        <dt>{{ tx('采样出图') }}</dt>
+        <dd>{{ tx('默认关闭，已填正负提示词') }}</dd>
       </template>
     </dl>
     <div v-if="plan.direction && plan.directions.length > 1" class="setting">
-      <span>训练来源</span>
+      <span>{{ tx('训练来源') }}</span>
       <ModeButtons
-        title="模板训练来源"
+        :title="tx('模板训练来源')"
         :active="plan.direction.key"
         :choices="plan.directions"
         @choose="$emit('change', { direction: $event })"
       />
     </div>
     <div v-if="plan.policy && plan.modes.length > 1" class="setting">
-      <span>加速策略</span>
+      <span>{{ tx('加速策略') }}</span>
       <ModeButtons
-        title="模板加速策略"
+        :title="tx('模板加速策略')"
         :active="plan.policy"
         :choices="plan.modes"
         @choose="$emit('change', { policy: $event })"
@@ -65,6 +66,13 @@ const tip = computed(() => {
   gap: 7px;
   font-size: 13px;
   min-width: 0;
+}
+.starter-settings:lang(en) {
+  --label: 114px;
+}
+.starter-settings:lang(en) dd span + span {
+  margin-inline-start: 8px;
+  padding-inline-start: 8px;
 }
 dl {
   display: grid;

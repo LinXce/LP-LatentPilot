@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
 import { usePhotoZoom } from './photoZoom'
 import { ChevronLeft, ChevronRight, Maximize, ZoomIn, ZoomOut } from '@lucide/vue'
@@ -37,7 +38,13 @@ watch(url, () => {
 
 <template>
   <Teleport to="body">
-    <Modal class="gallery-viewer" title="查看大图" focus-close @close="emit('close')" @keydown="keydown">
+    <Modal
+      class="gallery-viewer"
+      :title="tx('查看大图')"
+      focus-close
+      @close="emit('close')"
+      @keydown="keydown"
+    >
       <template #heading>
         <span :title="photo.name">{{ photo.name }}</span>
       </template>
@@ -53,10 +60,10 @@ watch(url, () => {
         @dblclick="factor > 1 ? reset() : zoom(2, $event)"
       >
         <div v-if="failed || thumb?.error" role="alert">
-          {{ thumb?.error ?? '大图加载失败，请关闭大图后刷新列表。' }}
+          {{ thumb?.error ?? tx('大图加载失败，请关闭大图后刷新列表。') }}
         </div>
         <template v-else>
-          <div v-if="!ready" role="status">正在加载大图…</div>
+          <div v-if="!ready" role="status">{{ tx('正在加载大图…') }}</div>
           <img
             :key="url"
             :src="url"
@@ -64,7 +71,7 @@ watch(url, () => {
             :class="{ ready }"
             :style="{ transform }"
             draggable="false"
-            title="滚轮缩放，放大后拖动，双击放大或复原"
+            :title="tx('滚轮缩放，放大后拖动，双击放大或复原')"
             @load="loaded"
             @error="failed = true"
           />
@@ -76,8 +83,8 @@ watch(url, () => {
           <button
             type="button"
             :disabled="!ready || factor <= 1"
-            title="缩小（−）"
-            aria-label="缩小"
+            :title="tx('缩小（−）')"
+            :aria-label="tx('缩小')"
             @click="zoom(0.8)"
           >
             <ZoomOut :size="16" />
@@ -86,8 +93,8 @@ watch(url, () => {
           <button
             type="button"
             :disabled="!ready || factor >= 8"
-            title="放大（+）"
-            aria-label="放大"
+            :title="tx('放大（+）')"
+            :aria-label="tx('放大')"
             @click="zoom(1.25)"
           >
             <ZoomIn :size="16" />
@@ -95,8 +102,8 @@ watch(url, () => {
           <button
             type="button"
             :disabled="!ready || factor <= 1"
-            title="适应窗口（0）"
-            aria-label="适应窗口"
+            :title="tx('适应窗口（0）')"
+            :aria-label="tx('适应窗口')"
             @click="reset"
           >
             <Maximize :size="16" />
@@ -105,8 +112,8 @@ watch(url, () => {
         <div class="grow" />
         <button
           type="button"
-          aria-label="上一张"
-          title="上一张（←）"
+          :aria-label="tx('上一张')"
+          :title="tx('上一张（←）')"
           :disabled="busy || position <= 1"
           @click="emit('step', -1)"
         >
@@ -115,8 +122,8 @@ watch(url, () => {
         <span aria-live="polite">{{ position }} / {{ total }}</span>
         <button
           type="button"
-          aria-label="下一张"
-          title="下一张（→）"
+          :aria-label="tx('下一张')"
+          :title="tx('下一张（→）')"
           :disabled="busy || position >= total"
           @click="emit('step', 1)"
         >

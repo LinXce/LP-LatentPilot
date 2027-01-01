@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, defineAsyncComponent, shallowRef, ref } from 'vue'
 import { Crop } from '@lucide/vue'
 import { snapshot } from '../client'
@@ -31,7 +32,7 @@ const defaults = computed(() => {
 })
 function update(list: DatasetEdit[]) {
   if (!validEdits(list)) {
-    error.value = '请检查图片名和规则，最多 128 条标签操作和 10000 项调整'
+    error.value = tx('请检查图片名和规则，最多 128 条标签操作和 10000 项调整')
     return
   }
   error.value = ''
@@ -52,22 +53,26 @@ function save() {
     @click="update(current)"
   >
     <Crop :size="15" />
-    裁切、排除和标签调整
-    <span v-if="current.length">· {{ current.length }} 项</span>
+    {{ tx('裁切、排除和标签调整') }}
+    <span v-if="current.length">{{ tx('· {0} 项', current.length) }}</span>
   </button>
   <Teleport v-if="draft" to="body">
-    <Modal title="数据集调整" class="dataset-preview-window adjustment-window" @close="draft = undefined">
+    <Modal
+      :title="tx('数据集调整')"
+      class="dataset-preview-window adjustment-window"
+      @close="draft = undefined"
+    >
       <DatasetGallery :params="source" :draft="draft" :defaults="defaults" @change="update" />
       <template #footer>
         <span v-if="error" class="error" role="alert">{{ error }}</span>
         <span v-else class="adjust-tip">
-          仅保存调整规则，原图与标签文件不变。共 {{ draft.length }} 项。
+          {{ tx('仅保存调整规则，原图与标签文件不变。共 {0} 项。', draft.length) }}
         </span>
         <button type="button" class="outline" :disabled="!draft.length" @click="update([])">
-          清空调整
+          {{ tx('清空调整') }}
         </button>
         <button type="button" class="primary" :disabled="disabled" @click="save">
-          应用到{{ node ? '节点' : '草稿' }}
+          {{ tx('应用到{0}', node ? tx('节点') : tx('草稿')) }}
         </button>
       </template>
     </Modal>

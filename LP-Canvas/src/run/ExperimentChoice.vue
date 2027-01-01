@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { ref, shallowRef, watch } from 'vue'
 import { api } from '../http'
 import { requestSnapshot } from './history'
@@ -82,27 +83,29 @@ watch(chosen, async (id, _, onCleanup) => {
   <div class="experiment-choice" :class="{ second: lane }">
     <div class="branch-choice">
       <strong>{{ label }}</strong>
-      <select v-model="task" :aria-label="label + ' 训练分支'">
+      <select v-model="task" :aria-label="tx('{0} 训练分支', label)">
         <option v-for="n in tasks" :value="n.id" :key="n.id">
-          {{ n.label || '训练任务' }} · {{ n.id.slice(0, 12) }}
+          {{ n.label || tx('训练任务') }} · {{ n.id.slice(0, 12) }}
         </option>
-        <option value="">全部历史任务</option>
+        <option value="">{{ tx('全部历史任务') }}</option>
       </select>
     </div>
-    <select v-model="chosen" :aria-label="label + ' 运行记录'" :disabled="!rows.length">
-      <option v-if="!rows.length" value="">{{ loading ? '读取中…' : '暂无记录，请先提交训练' }}</option>
+    <select v-model="chosen" :aria-label="tx('{0} 运行记录', label)" :disabled="!rows.length">
+      <option v-if="!rows.length" value="">
+        {{ loading ? tx('读取中…') : tx('暂无记录，请先提交训练') }}
+      </option>
       <option v-for="row in rows" :key="row.id" :value="row.id">
         {{ row.name }} · {{ row.id.slice(0, 8) }} · {{ statuses[row.status] }} ·
         {{ new Date(row.created * 1000).toLocaleString() }}
       </option>
     </select>
     <div class="flex-row" v-if="total > limit || page">
-      <button :disabled="page === 0 || loading" @click="page--">上一页</button>
+      <button :disabled="page === 0 || loading" @click="page--">{{ tx('上一页') }}</button>
       {{ page + 1 }} / {{ Math.ceil(total / limit) }}
-      <button :disabled="(page + 1) * limit >= total || loading" @click="page++">下一页</button>
+      <button :disabled="(page + 1) * limit >= total || loading" @click="page++">{{ tx('下一页') }}</button>
     </div>
     <p v-if="error" class="error">{{ error }}</p>
-    <span v-else-if="loading" role="status">正在读取提交快照与曲线…</span>
+    <span v-else-if="loading" role="status">{{ tx('正在读取提交快照与曲线…') }}</span>
   </div>
 </template>
 <style scoped>

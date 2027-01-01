@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef } from 'vue'
 import { ChartNoAxesCombined } from '@lucide/vue'
 import { api } from '../client'
@@ -26,7 +27,7 @@ async function toggle(e: Event) {
   error.value = ''
   try {
     fetched.value = await api<Timeline>('/runs/' + props.run.id + '/timeline')
-    if (!fetched.value) error.value = '等待引擎确认批次和更新步数。'
+    if (!fetched.value) error.value = tx('等待引擎确认批次和更新步数。')
   } catch (err) {
     error.value = errorMessage(err)
   } finally {
@@ -60,7 +61,7 @@ const lanes = computed(() => {
         name: laneNames[key],
         marks,
         next,
-        caption: lane ? laneSummary(p, key, lane) : '未启用',
+        caption: lane ? laneSummary(p, key, lane) : tx('未启用'),
         count: lane?.count ?? 0,
         dense: !!lane && marks.length < lane.count,
       },
@@ -84,9 +85,9 @@ const description = computed(() => {
     return lane && nextEvent(p, lane, s - 1) === s
   })
   return [
-    hover.value == null ? '当前' : '查看',
-    '第 ' + s + ' 步',
-    '第 ' + Math.max(1, Math.ceil(s / p.per)) + ' 轮',
+    hover.value == null ? tx('当前') : tx('查看'),
+    tx('第 {0} 步', s),
+    tx('第 {0} 轮', Math.max(1, Math.ceil(s / p.per))),
     ...due.map((d) => d.name),
   ].join(' · ')
 })
@@ -95,23 +96,35 @@ const description = computed(() => {
   <details class="training-timeline" @toggle="toggle">
     <summary>
       <ChartNoAxesCombined :size="16" />
-      训练计划
+      {{ tx('训练计划') }}
       <small v-if="plan">
-        {{ plan.start ? '从第 ' + plan.start + ' 步续训 · ' : '' }}{{ plan.end.toLocaleString() }} 步 ·
-        {{ Math.ceil(plan.end / plan.per) }} 轮
+        {{
+          tx(
+            '{0}{1} 步 · {2} 轮',
+            plan.start ? tx('从第 {0} 步续训 · ', plan.start) : '',
+            plan.end.toLocaleString(),
+            Math.ceil(plan.end / plan.per),
+          )
+        }}
       </small>
+      <span class="toggle-label">{{ open ? tx('收起') : tx('展开') }}</span>
     </summary>
-    <p v-if="pending">正在读取训练计划…</p>
+    <p v-if="pending">{{ tx('正在读取训练计划…') }}</p>
     <p v-else-if="error">{{ error }}</p>
     <template v-else-if="plan && open">
       <div class="calendar">
         <div class="calendar-body" @pointermove="inspect" @pointerleave="hover = undefined">
           <div class="calendar-row lr">
             <span class="row-label">
-              学习率
-              <small>峰值 {{ peak.toPrecision(3) }}</small>
+              {{ tx('学习率') }}
+              <small>{{ tx('峰值 {0}', peak.toPrecision(3)) }}</small>
             </span>
-            <svg viewBox="0 0 100 52" preserveAspectRatio="none" role="img" aria-label="计划学习率曲线">
+            <svg
+              viewBox="0 0 100 52"
+              preserveAspectRatio="none"
+              role="img"
+              :aria-label="tx('计划学习率曲线')"
+            >
               <g v-for="section in plan.sections" :key="section.start">
                 <rect
                   v-if="section.warm >= section.start"
@@ -152,13 +165,13 @@ const description = computed(() => {
           <div v-for="row in lanes" :key="row.key" class="calendar-row lane" :class="row.key">
             <span class="row-label">
               {{ row.name }}
-              <small>{{ row.count }} 次</small>
+              <small>{{ tx('{0} 次', row.count) }}</small>
             </span>
             <i
               v-for="step in row.marks"
               :key="step"
               :style="{ left: position(step) + '%' }"
-              :title="row.name + ' · 第 ' + step + ' 步'"
+              :title="tx('{0} · 第 {1} 步', row.name, step)"
             />
             <span v-if="!row.count" class="no-event">{{ row.caption }}</span>
           </div>
@@ -166,26 +179,26 @@ const description = computed(() => {
           <i v-if="hover != null" class="cursor inspect" :style="{ left: position(hover) + '%' }" />
         </div>
         <div class="marks">
-          <span>{{ plan.start }} 步</span>
-          <span>{{ plan.per }} 步 / 轮</span>
-          <span>{{ plan.end }} 步</span>
+          <span>{{ tx('{0} 步', plan.start) }}</span>
+          <span>{{ tx('{0} 步 / 轮', plan.per) }}</span>
+          <span>{{ tx('{0} 步', plan.end) }}</span>
         </div>
       </div>
       <div class="legend">
-        <b>{{ description || '悬停查看指定步数的计划' }}</b>
-        <span v-if="plan.sections.some((s) => s.warm >= s.start)">浅色为学习率预热</span>
-        <span v-if="plan.sections.length > 1">虚线为阶段边界</span>
-        <span v-if="lanes.some((l) => l.dense)">密集标记已合并，次数按实际计划计算</span>
+        <b>{{ description || tx('悬停查看指定步数的计划') }}</b>
+        <span v-if="plan.sections.some((s) => s.warm >= s.start)">{{ tx('浅色为学习率预热') }}</span>
+        <span v-if="plan.sections.length > 1">{{ tx('虚线为阶段边界') }}</span>
+        <span v-if="lanes.some((l) => l.dense)">{{ tx('密集标记已合并，次数按实际计划计算') }}</span>
       </div>
       <div v-for="row in lanes.filter((l) => l.count)" :key="row.key" class="schedule">
         <strong>{{ row.name }}</strong>
         <span>{{ row.caption }}</span>
-        <b v-if="row.next === plan.start">开始训练时触发</b>
+        <b v-if="row.next === plan.start">{{ tx('开始训练时触发') }}</b>
         <b v-else-if="row.next != null">
-          下次第 {{ row.next }} 步 · 还差 {{ row.next - (cursor ?? 0) }} 步
+          {{ tx('下次第 {0} 步 · 还差 {1} 步', row.next, row.next - (cursor ?? 0)) }}
         </b>
       </div>
-      <p v-if="plan.minutes">按分钟保存的检查点另计，不占用上面的计划次数。</p>
+      <p v-if="plan.minutes">{{ tx('按分钟保存的检查点另计，不占用上面的计划次数。') }}</p>
     </template>
   </details>
 </template>
@@ -209,14 +222,10 @@ summary {
   min-height: 40px;
   flex-wrap: wrap;
 }
-summary:after {
-  content: '展开';
+.toggle-label {
   margin-left: auto;
   color: var(--a);
   font-size: 12px;
-}
-details[open] summary:after {
-  content: '收起';
 }
 small,
 .legend,
@@ -229,7 +238,11 @@ p,
   line-height: 1.6;
 }
 .calendar {
-  padding: 8px 6px 4px 96px;
+  --label-width: 96px;
+  padding: 8px 6px 4px var(--label-width);
+}
+.calendar:lang(en) {
+  --label-width: 144px;
 }
 .calendar-body {
   position: relative;
@@ -249,28 +262,34 @@ p,
   overflow: visible;
 }
 .row-label {
-  position: absolute;
-  top: 50%;
-  left: -96px;
-  transform: translateY(-50%);
+  position: relative;
+  left: calc(-1 * var(--label-width));
   font-weight: 600;
   font-size: 12px;
   display: flex;
-  gap: 4px;
-  width: 94px;
+  gap: 0 4px;
+  width: calc(var(--label-width) - 2px);
+  flex-shrink: 0;
   align-items: center;
   flex-wrap: wrap;
 }
 .lr .row-label {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
   display: grid;
+  gap: 4px;
 }
 .lane {
-  height: 28px;
+  /* A translated label or a long event count may need a second line. */
+  display: flex;
+  align-items: center;
+  min-height: 28px;
   color: var(--a);
 }
 .lane i {
   position: absolute;
-  top: 7px;
+  top: calc(50% - 7px);
   width: 4px;
   height: 13px;
   margin-left: -2px;

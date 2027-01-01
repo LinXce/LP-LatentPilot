@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { ListChecks } from '@lucide/vue'
 import { online, snapshot } from '../client'
@@ -51,7 +52,7 @@ async function showPlan() {
         @click="showPlan"
       >
         <ListChecks :size="15" />
-        {{ pending ? '读取设置…' : preview ? '刷新方案' : '查看方案' }}
+        {{ pending ? tx('读取设置…') : preview ? tx('刷新方案') : tx('查看方案') }}
       </button>
       <TuningButton :node="node" />
     </div>

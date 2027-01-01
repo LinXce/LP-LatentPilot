@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, shallowRef, watch } from 'vue'
 import { watchVisibility } from '../visibility'
 import { announce, noticeQuery, backgroundNotices, type Notices } from './completion'
@@ -333,7 +334,7 @@ export async function control(run: Run, action: 'cancel' | 'stop') {
   try {
     await api('/runs/' + run.id + '/control', { action }, true, AbortSignal.timeout(15000))
   } catch (e) {
-    notify(e instanceof ApiError ? e : '未收到引擎确认，正在重新核对任务状态。')
+    notify(e instanceof ApiError ? e : tx('未收到引擎确认，正在重新核对任务状态。'))
   } finally {
     actionPending.value = false
     await refresh(true)

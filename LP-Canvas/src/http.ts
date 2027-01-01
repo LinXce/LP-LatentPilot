@@ -1,3 +1,5 @@
+import { engineMessage } from './i18n/engine.ts'
+import { tx } from './i18n/core.ts'
 import { dataIssue } from './flow/dataNames'
 import type { Issue } from './flow/types'
 
@@ -12,7 +14,7 @@ export class ApiError extends Error {
     public issue: Issue,
     public status: number,
   ) {
-    super(dataIssue(issue.message, issue.port))
+    super(engineMessage(dataIssue(issue.message, issue.port)))
   }
 }
 // A rejected session or a temporary response can follow a successful admission
@@ -33,9 +35,9 @@ async function handshake() {
     })
       .then(async (r) => {
         if (!r.ok || !r.headers.get('Content-Type')?.includes('json'))
-          throw Error('未连接本地引擎，仍可编辑工作流')
+          throw Error(tx('未连接本地引擎，仍可编辑工作流'))
         const data = await r.json()
-        if (data.api !== 1 || !data.token) throw Error('本地接口版本不兼容')
+        if (data.api !== 1 || !data.token) throw Error(tx('本地接口版本不兼容'))
         return (token = data.token)
       })
       .finally(() => (session = undefined))
@@ -67,8 +69,8 @@ async function request<T>(auth: string, path: string, body: unknown, retry: bool
     if (auth === token) resetSession()
     return api<T>(path, body, false, signal)
   }
-  if (!r.headers.get('Content-Type')?.includes('json')) throw Error('未收到引擎响应，请检查服务')
+  if (!r.headers.get('Content-Type')?.includes('json')) throw Error(tx('未收到引擎响应，请检查服务'))
   const result = await r.json()
-  if (!r.ok) throw new ApiError(result.error || { message: '请求失败 ' + r.status }, r.status)
+  if (!r.ok) throw new ApiError(result.error || { message: tx('请求失败 {0}', r.status) }, r.status)
   return result as T
 }

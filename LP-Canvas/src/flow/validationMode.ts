@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { branchIndex } from './branches.ts'
 import { fieldOwner } from './preparation.ts'
 import type { Block, Spec, Workflow } from './types.ts'
@@ -54,12 +55,13 @@ export function previousSplit(owner: Block) {
 export function assignValidation(w: Workflow, view: ValidationGroup, ids: string[]) {
   const { owner, group, folders } = view
   const held = new Set(ids)
-  if (!folders.length || held.size >= folders.length) throw Error('请至少保留一个训练目录')
-  if (ids.some((id) => !folders.some((f) => f.source.id === id))) throw Error('数据集已改变，请重新选择')
+  if (!folders.length || held.size >= folders.length) throw Error(tx('请至少保留一个训练目录'))
+  if (ids.some((id) => !folders.some((f) => f.source.id === id)))
+    throw Error(tx('数据集已改变，请重新选择'))
   const changes = new Map<string, Block>()
   function replace(n: Block, edited: Block) {
     if (datasetsFor(w, n).some((d) => d !== group))
-      throw Error('此设置还由其他数据集处理节点使用，请先拆分共享来源')
+      throw Error(tx('此设置还由其他数据集处理节点使用，请先拆分共享来源'))
     changes.set(n.id, edited)
   }
   for (const row of folders) {
@@ -67,7 +69,7 @@ export function assignValidation(w: Workflow, view: ValidationGroup, ids: string
     const next = held.has(row.source.id)
     if (next === row.held) continue
     if (folders.some((f) => f.role === role && held.has(f.source.id) !== next))
-      throw Error('共用一个参数的目录不能分开指定，请先断开共享参数')
+      throw Error(tx('共用一个参数的目录不能分开指定，请先断开共享参数'))
     const params = { ...role.params }
     if (next || role.kind === 'value') params[roleKey] = next
     else delete params[roleKey]

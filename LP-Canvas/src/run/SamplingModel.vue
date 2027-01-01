@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { ref, shallowRef, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { Box, ArrowUpRight, RefreshCw, ChevronLeft, ChevronRight, Search } from '@lucide/vue'
@@ -32,18 +33,18 @@ function fail(reason: unknown) {
 async function pick(id: string, signal: AbortSignal, prior?: LocalDraft['model'], refresh = false) {
   const item = await api<Item>('/library/' + encodeURIComponent(id), undefined, true, signal)
   if (signal.aborted) return
-  if (item.kind !== 'model' || item.id !== id) throw Error('模型记录不符，请重新选择')
+  if (item.kind !== 'model' || item.id !== id) throw Error(tx('模型记录不符，请重新选择'))
   const changed = prior && item.revision !== prior.revision
-  if (changed && !refresh) throw Error('模型已更新，请刷新以核对新的路径组')
+  if (changed && !refresh) throw Error(tx('模型已更新，请刷新以核对新的路径组'))
   const next = prior && !changed ? prior.group : (item.collection?.primary ?? 0)
   if (next < 0 || next >= (item.collection?.entries.length ?? 1))
-    throw Error('找不到原来的路径组，请重新选择')
+    throw Error(tx('找不到原来的路径组，请重新选择'))
   selected.value = item
   chooseModel(props.draft, item, next)
 }
 async function select(id: string) {
   const signal = request()
-  props.draft.modelIssue = '正在读取模型'
+  props.draft.modelIssue = tx('正在读取模型')
   try {
     await pick(id, signal)
   } catch (e) {
@@ -55,7 +56,7 @@ async function select(id: string) {
 async function load(offset = 0, restore = false, refresh = false) {
   const signal = request()
   const prior = props.draft.model
-  if (restore) props.draft.modelIssue = '正在读取模型'
+  if (restore) props.draft.modelIssue = tx('正在读取模型')
   const q = new URLSearchParams({ kind: 'model', offset: String(offset), q: needle.value.trim() })
   if (restore && prior) q.set('focus', prior.id)
   try {
@@ -91,17 +92,22 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <section class="model-choice" aria-label="采样底模">
+  <section class="model-choice" :aria-label="tx('采样底模')">
     <div class="line">
       <h3>
         <Box :size="16" />
-        底模
+        {{ tx('底模') }}
       </h3>
-      <button class="manage" aria-label="打开模型管理" @click="$emit('models')">
-        模型管理
+      <button class="manage" :aria-label="tx('打开模型管理')" @click="$emit('models')">
+        {{ tx('模型管理') }}
         <ArrowUpRight :size="14" />
       </button>
-      <button aria-label="刷新模型库" title="刷新模型库" @click="load(0, true, true)" :disabled="loading">
+      <button
+        :aria-label="tx('刷新模型库')"
+        :title="tx('刷新模型库')"
+        @click="load(0, true, true)"
+        :disabled="loading"
+      >
         <RefreshCw :size="14" />
       </button>
     </div>
@@ -111,13 +117,13 @@ onBeforeUnmount(() => {
         <input
           v-model="needle"
           maxlength="120"
-          placeholder="搜索模型或路径组"
-          aria-label="搜索模型或路径组"
+          :placeholder="tx('搜索模型或路径组')"
+          :aria-label="tx('搜索模型或路径组')"
         />
       </label>
       <template v-if="list.total > list.limit">
         <button
-          aria-label="上一页模型"
+          :aria-label="tx('上一页模型')"
           :disabled="loading || !list.offset"
           @click="load(list.offset - list.limit)"
         >
@@ -125,7 +131,7 @@ onBeforeUnmount(() => {
         </button>
         <span>{{ list.offset / list.limit + 1 }} / {{ Math.ceil(list.total / list.limit) }}</span>
         <button
-          aria-label="下一页模型"
+          :aria-label="tx('下一页模型')"
           :disabled="loading || list.offset + list.limit >= list.total"
           @click="load(list.offset + list.limit)"
         >
@@ -136,32 +142,32 @@ onBeforeUnmount(() => {
     <template v-if="list && !options.length && !needle && !loading">
       <button class="outline first-model" @click="$emit('models')">
         <Box :size="15" />
-        前往模型管理添加底模
+        {{ tx('前往模型管理添加底模') }}
       </button>
     </template>
     <template v-else>
       <ParamSelect
         :value="selected?.id ?? ''"
         :disabled="loading"
-        aria-label="选择底模"
+        :aria-label="tx('选择底模')"
         @change="select(($event.target as HTMLSelectElement).value)"
       >
-        <option value="" disabled>{{ loading ? '正在读取模型…' : '从模型管理选择底模' }}</option>
+        <option value="" disabled>{{ loading ? tx('正在读取模型…') : tx('从模型管理选择底模') }}</option>
         <option v-for="item in options" :key="item.id" :value="item.id" :title="item.name">
           {{ item.name }} · {{ display(item.info.base_model) }}
         </option>
       </ParamSelect>
-      <span class="hint" v-if="needle && !list?.total && !loading">未找到符合条件的模型</span>
+      <span class="hint" v-if="needle && !list?.total && !loading">{{ tx('未找到符合条件的模型') }}</span>
       <label v-if="group && selected && draft.model" class="line path-group">
-        路径组
+        {{ tx('路径组') }}
         <ParamSelect
-          aria-label="选择路径组"
+          :aria-label="tx('选择路径组')"
           :disabled="loading"
           :value="String(draft.model.group)"
           @change="chooseModel(draft, selected, Number(($event.target as HTMLSelectElement).value))"
         >
           <option v-for="(item, i) in group.entries" :key="i" :value="String(i)">
-            {{ item.name }}{{ i === group.primary ? ' · 默认' : '' }}
+            {{ item.name }}{{ i === group.primary ? tx(' · 默认') : '' }}
           </option>
         </ParamSelect>
       </label>

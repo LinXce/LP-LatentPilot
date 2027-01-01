@@ -1,3 +1,4 @@
+import { tx, messageMap } from '../i18n/core.ts'
 import { effective } from './modules.ts'
 import { offline, branchCatalog } from './graph.ts'
 import { layerPlan } from './layerPlan.ts'
@@ -5,13 +6,13 @@ import { modelProfile, estimateLoRA } from './layers.ts'
 import type { Block, Workflow, Snapshot } from './types.ts'
 
 export const rankKey = 'lora.block_ranks'
-export const distributions = {
+export const distributions = messageMap({
   parameters: '各层均分参数',
   equal: '各层同等 Rank',
   current: '保持原有比例',
   early: '前层优先',
   late: '后层优先',
-}
+})
 export type Distribution = keyof typeof distributions
 export type RankRow = {
   id: number
@@ -73,7 +74,7 @@ export function rankLimits(plan: RankBudget, pins: RankValues) {
   for (const r of plan.variable) {
     const locked = pins[r.id]
     if (locked != null && (!Number.isInteger(locked) || locked < 1 || locked > r.max))
-      throw Error('第 ' + r.id + ' 层 Rank 应为 1–' + r.max + ' 的整数')
+      throw Error(tx('第 {0} 层 Rank 应为 1–{1} 的整数', r.id, r.max))
     min += r.unit * (locked ?? 1)
     max += r.unit * (locked ?? r.max)
   }
@@ -83,7 +84,7 @@ export function rankLimits(plan: RankBudget, pins: RankValues) {
 export function allocateRanks(plan: RankBudget, budget: number, mode: Distribution, pins: RankValues) {
   const { min, max } = rankLimits(plan, pins)
   if (!Number.isSafeInteger(budget) || budget < min)
-    throw Error('当前选择至少需要 ' + min.toLocaleString() + ' 个参数')
+    throw Error(tx('当前选择至少需要 {0} 个参数', min.toLocaleString()))
   const result = { ...pins }
   let remaining = Math.min(max, budget) - plan.fixed
   const open = plan.variable.flatMap((r, i) => {
@@ -136,7 +137,7 @@ export function rankTable(plan: RankBudget, values: RankValues) {
   const table = [...plan.initial]
   for (const r of plan.variable) {
     const rank = values[r.id]
-    if (!Number.isInteger(rank) || rank < 1 || rank > r.max) throw Error('第 ' + r.id + ' 层 Rank 无效')
+    if (!Number.isInteger(rank) || rank < 1 || rank > r.max) throw Error(tx('第 {0} 层 Rank 无效', r.id))
     while (table.length <= r.id) table.push(0)
     table[r.id] = rank
   }

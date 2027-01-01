@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { branchIndex, users } from './branches.ts'
 import { selection } from './graph.ts'
 import { effective, parts } from './modules.ts'
@@ -66,22 +67,22 @@ export function vramState(w: Workflow, host: Block, snapshot: Snapshot) {
   const ema = new Set<Block>()
   let blocked = ''
   if ((values['runtime.device'] ?? fields['runtime.device']?.default) !== 'cuda')
-    blocked = '显存档位仅用于 CUDA。'
-  else if (values['runtime.low_vram']) blocked = '请先关闭极低显存模式。'
+    blocked = tx('显存档位仅用于 CUDA。')
+  else if (values['runtime.low_vram']) blocked = tx('请先关闭极低显存模式。')
   else if (managedKeys.some((k) => sources.has(k)))
-    blocked = '档位参数已接入共享值，请在来源节点调整或先断开连线。'
+    blocked = tx('档位参数已接入共享值，请在来源节点调整或先断开连线。')
   else if (targets.some((t) => selection(w, t)[0] !== base))
-    blocked = '此节点连接了不同底模，请先为当前分支复制训练加速。'
+    blocked = tx('此节点连接了不同底模，请先为当前分支复制训练加速。')
   if (!blocked && isMoss(base)) {
     for (const task of targets) {
       if (parts(w, task, specs).some((p) => p.kind === 'ema' && p.invalid)) {
-        blocked = '请先检查 EMA 节点的连线。'
+        blocked = tx('请先检查 EMA 节点的连线。')
         break
       }
       if (!(Number(effective(w, task, specs)['training.ema_window']) > 0)) continue
       const owner = fieldOwner(w, task, emaKey, specs)
       if (owner.kind === 'value' || users(w, owner.id).some((other) => !targets.includes(other))) {
-        blocked = 'EMA 设备由共享参数或其他分支控制，请先拆分或断开对应连线。'
+        blocked = tx('EMA 设备由共享参数或其他分支控制，请先拆分或断开对应连线。')
         break
       }
       ema.add(owner)

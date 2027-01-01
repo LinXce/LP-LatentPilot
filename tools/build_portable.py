@@ -23,12 +23,22 @@ from lp_trainer.pins import pins  # noqa: E402
 INSTALLER = "local/installer/"
 
 
+def handbook_links(table, output):
+    # Keep the existing updater allowlist. The root README is a copy one
+    # level above docs/, and cross-platform guides belong in LP-Canvas/docs/.
+    output["README.md"] = output["docs/Windows安装.md"].replace(b"](../LP-Canvas/docs/", b"](LP-Canvas/docs/")
+    output["LP-Canvas/docs/Linux.zh-CN.md"] = table["docs/Linux安装.md"].replace(b"](../LP-Canvas/docs/", b"](")
+    for name, body in output.items():
+        if name.startswith("LP-Canvas/docs/") and name.endswith(".md"):
+            output[name] = body.replace("](../../docs/Linux安装.md".encode(), b"](Linux.zh-CN.md")
+
+
 def payload():
     table = sources.collect()
     output = {name: data for name, data in table.items() if include(name)}
     if missing := CARRY - output.keys():
         raise UserError("缺少安装文件 " + ", ".join(sorted(missing)))
-    output["README.md"] = output["docs/Windows安装.md"]
+    handbook_links(table, output)
     exe = checked(ROOT, sources.LAUNCHER)
     if (exe.stat().st_size > 8 << 20 or any((ROOT / item).stat().st_mtime_ns > exe.stat().st_mtime_ns
             for item in sources.NATIVE_LAUNCHER)):

@@ -252,6 +252,10 @@
   color: var(--selection-fg);
   background: var(--selection-bg);
 }
+.nav-anchor:not(.folded) .nav-rail:lang(en) .nav-tail .settings-trigger {
+  gap: 6px;
+  padding-inline: 6px;
+}
 .nav-tail .key-hint {
   margin-left: auto;
 }

@@ -1,23 +1,31 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { display } from '../flow/labels'
 import type { Plan } from '../flow/checkReport'
 defineProps<{ stages: NonNullable<Plan['stages']>; multiplier: boolean }>()
 </script>
 <template>
   <section class="stage-plan">
-    <strong>训练阶段 · {{ stages.length }} 段</strong>
-    <p>各段在微调算法选定的层内生效，始终保留之前的权重。学习率曲线按段重新计算。</p>
+    <strong>{{ tx('训练阶段 · {0} 段', stages.length) }}</strong>
+    <p>{{ tx('各段在微调算法选定的层内生效，始终保留之前的权重。学习率曲线按段重新计算。') }}</p>
     <div v-for="s in stages" :key="s.index" class="phase">
-      <b>第 {{ s.index }} 段</b>
-      <span>第 {{ s.start }}–{{ s.end }} 步</span>
+      <b>{{ tx('第 {0} 段', s.index) }}</b>
+      <span>{{ tx('第 {0}–{1} 步', s.start, s.end) }}</span>
       <span>
-        {{ multiplier ? '学习率倍率' : '学习率' }} {{ s.learning_rate }} · {{ display(s.schedule) }} · 预热
-        {{ s.warmup_steps }} 步
+        {{
+          tx(
+            '{0} {1} · {2} · 预热 {3} 步',
+            multiplier ? tx('学习率倍率') : tx('学习率'),
+            s.learning_rate,
+            display(s.schedule),
+            s.warmup_steps,
+          )
+        }}
       </span>
-      <span>{{ s.index === 1 ? '初始化' : display(s.stage_optimizer) }}</span>
+      <span>{{ s.index === 1 ? tx('初始化') : display(s.stage_optimizer) }}</span>
       <small>
-        {{ s.blocks.length ? '层号 ' + s.blocks.join('、') : '所选层' }} ·
-        {{ s.projections.length ? s.projections.join('、') : display(s.targets) }}
+        {{ s.blocks.length ? tx('层号 {0}', s.blocks.join(tx('、'))) : tx('所选层') }} ·
+        {{ s.projections.length ? s.projections.join(tx('、')) : display(s.targets) }}
       </small>
     </div>
   </section>

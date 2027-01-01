@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   ArrowLeft,
@@ -81,7 +82,7 @@ const groups = computed(() => {
     return [{ ...step, members, visible, extra, pending, remaining: members.length - visible.length }]
   })
 })
-const title = computed(() => runTarget.value?.label || doc.value.name || '当前训练任务')
+const title = computed(() => runTarget.value?.label || doc.value.name || tx('当前训练任务'))
 const page = activePage.value
 watch(target, () => {
   unrolled.value.clear()
@@ -148,28 +149,28 @@ watch(focus, async ({ id, field }) => {
 })
 </script>
 <template>
-  <section class="simple-config" aria-label="简洁配置">
+  <section class="simple-config" :aria-label="tx('简洁配置')">
     <header class="simple-top">
       <h2>
         <ListFilter :size="18" />
-        简洁配置
+        {{ tx('简洁配置') }}
       </h2>
       <span class="simple-title" :title="title">{{ title }}</span>
       <button class="outline" @click="full()">
         <SlidersHorizontal :size="15" />
-        训练面板
+        {{ tx('训练面板') }}
       </button>
       <button class="outline" @click="emit('close')">
         <ArrowLeft :size="15" />
-        返回画布
+        {{ tx('返回画布') }}
       </button>
     </header>
     <template v-if="isTraining && groups.length">
       <div class="simple-layout">
-        <nav ref="index" aria-label="配置步骤" class="simple-index">
+        <nav ref="index" :aria-label="tx('配置步骤')" class="simple-index">
           <button :aria-current="showFavorites ? 'step' : undefined" @click="showFavorites = true">
             <Star :size="16" />
-            常用参数
+            {{ tx('常用参数') }}
           </button>
           <button
             v-for="group in groups"
@@ -180,12 +181,12 @@ watch(focus, async ({ id, field }) => {
           >
             <component :is="icons[group.id]" :size="16" />
             {{ group.title }}
-            <span v-if="group.pending" class="simple-count" :title="'有 ' + group.pending + ' 项待核对'">
+            <span v-if="group.pending" class="simple-count" :title="tx('有 {0} 项待核对', group.pending)">
               {{ group.pending }}
             </span>
           </button>
           <button v-if="!readonly" class="simple-review" @click="prepareOpen = true">
-            <span>{{ attention.length ? '待核对 ' + attention.length + ' 项' : '核对训练设置' }}</span>
+            <span>{{ attention.length ? tx('待核对 {0} 项', attention.length) : tx('核对训练设置') }}</span>
             <ChevronRight :size="15" />
           </button>
         </nav>
@@ -216,15 +217,15 @@ watch(focus, async ({ id, field }) => {
                 <ResourceActions v-if="group.members.length === 1" :node="group.members[0].node" />
                 <button v-if="group.extra" class="outline" @click="attach(group.extra, group.id)">
                   <Plus :size="14" />
-                  {{ group.extra === 'runtime' ? '添加训练加速' : '添加优化器' }}
+                  {{ group.extra === 'runtime' ? tx('添加训练加速') : tx('添加优化器') }}
                 </button>
                 <button
                   v-if="group.members.length"
                   class="simple-detail"
-                  :aria-label="'查看' + group.title + '详细设置'"
+                  :aria-label="tx('查看{0}详细设置', group.title)"
                   @click="full(group.members[0].node.id)"
                 >
-                  详细设置
+                  {{ tx('详细设置') }}
                   <ChevronRight :size="14" />
                 </button>
               </header>
@@ -237,12 +238,14 @@ watch(focus, async ({ id, field }) => {
                 <div v-if="entry.shared > 1 || group.members.length > 1" class="simple-owner-head">
                   <strong v-if="group.members.length > 1">
                     {{
-                      entry.name === group.title && entry.node.kind === 'subset' ? '图文来源' : entry.name
+                      entry.name === group.title && entry.node.kind === 'subset'
+                        ? tx('图文来源')
+                        : entry.name
                     }}
                   </strong>
                   <span v-if="entry.shared > 1" class="shared-note">
                     <Share2 :size="14" />
-                    影响 {{ entry.shared }} 个目标
+                    {{ tx('影响 {0} 个目标', entry.shared) }}
                   </span>
                   <ResourceActions v-if="group.members.length > 1" :node="entry.node" />
                 </div>
@@ -263,17 +266,17 @@ watch(focus, async ({ id, field }) => {
                 <div v-for="(issue, i) in entry.warnings" :key="i" class="simple-warning">
                   <span>{{ issue.message }}</span>
                   <button v-if="issue.field" @click="focusSetting(entry.node.id, issue.field)">
-                    定位参数
+                    {{ tx('定位参数') }}
                   </button>
-                  <button v-else @click="emit('close')">查看连线</button>
+                  <button v-else @click="emit('close')">{{ tx('查看连线') }}</button>
                 </div>
               </div>
               <button v-if="group.remaining" class="outline" @click="unrolled.add(group.id)">
-                展开其余 {{ group.remaining }} 项
+                {{ tx('展开其余 {0} 项', group.remaining) }}
               </button>
             </section>
             <p class="simple-foot">
-              仅显示当前任务的基础设置。其他参数和连线沿用工作流，可在训练面板中查看。
+              {{ tx('仅显示当前任务的基础设置。其他参数和连线沿用工作流，可在训练面板中查看。') }}
             </p>
           </div>
         </div>
@@ -281,12 +284,18 @@ watch(focus, async ({ id, field }) => {
     </template>
     <div v-else class="simple-empty">
       <Workflow :size="32" />
-      <h3>{{ targets.length ? '请先选择训练目标' : '当前工作流没有训练任务' }}</h3>
-      <p>{{ targets.length ? '在顶部选择要配置的训练任务。' : '从模板开始，或返回画布连接训练任务。' }}</p>
+      <h3>{{ targets.length ? tx('请先选择训练目标') : tx('当前工作流没有训练任务') }}</h3>
+      <p>
+        {{
+          targets.length ? tx('在顶部选择要配置的训练任务。') : tx('从模板开始，或返回画布连接训练任务。')
+        }}
+      </p>
       <button v-if="!readonly && !targets.length" class="primary" @click="startOpen = 'templates'">
-        选择工作流模板
+        {{ tx('选择工作流模板') }}
       </button>
-      <button v-else-if="!readonly" class="outline" @click="prepareOpen = true">选择训练目标</button>
+      <button v-else-if="!readonly" class="outline" @click="prepareOpen = true">
+        {{ tx('选择训练目标') }}
+      </button>
     </div>
   </section>
 </template>

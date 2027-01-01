@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { ArrowUpRight } from '@lucide/vue'
 import { specs } from '../client'
@@ -45,11 +46,11 @@ const connections = computed(() => {
     const label = optimizerNode.value
       ? display(mode)
       : canFollowPolicy(parent, key.value, w) && !(key.value in p)
-        ? '跟随策略'
+        ? tx('跟随策略')
         : mode === 'deterministic'
-          ? '确定性 · 不启用'
+          ? tx('确定性 · 不启用')
           : p['runtime.kernel_mode'] === 'legacy' && props.node.kind !== 'transfer'
-            ? '原有算子'
+            ? tx('原有算子')
             : display(mode)
     return { parent, label }
   })
@@ -58,49 +59,51 @@ const connections = computed(() => {
 <template>
   <section class="kernel-targets">
     <p v-if="optimizerNode && optimizer === 'adamw'" class="tip">
-      普通 AdamW 在 CUDA 加速模式下自动使用融合更新。
+      {{ tx('普通 AdamW 在 CUDA 加速模式下自动使用融合更新。') }}
     </p>
     <p v-else-if="optimizerNode && optimizer && optimizer !== 'muon'" class="tip">
-      {{ display(optimizer) }} 使用自身的更新方式，无需额外设置。
+      {{ tx('{0} 使用自身的更新方式，无需额外设置。', display(optimizer)) }}
     </p>
     <p v-else-if="optimizerNode && !optimizer" class="tip">
-      连接「优化器与学习率」后，显示所选优化器的对应设置。
+      {{ tx('连接「优化器与学习率」后，显示所选优化器的对应设置。') }}
     </p>
     <p v-else-if="optimizerNode" class="tip">
-      Muon 的两项精度可独立选择。融合更新需要开启同形分组和加速模式。
+      {{ tx('Muon 的两项精度可独立选择。融合更新需要开启同形分组和加速模式。') }}
     </p>
     <p v-else-if="node.kind === 'kernels'" class="tip">
-      融合只在加速模式下生效。训练日志会记录实际使用和回退次数。
+      {{ tx('融合只在加速模式下生效。训练日志会记录实际使用和回退次数。') }}
     </p>
     <p v-else-if="node.kind === 'ffn_kernel' && !moss" class="tip">
-      前馈分块和门控缓存仅适用于 MOSS，当前底模使用自身的前馈计算。
+      {{ tx('前馈分块和门控缓存仅适用于 MOSS，当前底模使用自身的前馈计算。') }}
     </p>
     <p v-else-if="node.kind === 'ffn_kernel'" class="tip">
       {{
         lokr
-          ? 'MOSS LoKr 的门控缓存需要残差融合、梯度重算和可用的激活缓存。'
-          : 'MOSS LoRA 分块行数设为 -1 自动选择，设为 0 关闭。'
+          ? tx('MOSS LoKr 的门控缓存需要残差融合、梯度重算和可用的激活缓存。')
+          : tx('MOSS LoRA 分块行数设为 -1 自动选择，设为 0 关闭。')
       }}
     </p>
     <p v-else-if="node.kind === 'lora_kernel' && lokr && !moss" class="tip">
-      当前底模使用原生 LoKr 计算，因子混合和残差融合仅适用于 MOSS。
+      {{ tx('当前底模使用原生 LoKr 计算，因子混合和残差融合仅适用于 MOSS。') }}
     </p>
     <p v-else-if="node.kind === 'lora_kernel' && lokr" class="tip">
-      MOSS LoKr 可独立调节因子混合与残差融合。残差融合需要 INT8 矩阵融合，关闭后也会停用门控缓存。
+      {{
+        tx('MOSS LoKr 可独立调节因子混合与残差融合。残差融合需要 INT8 矩阵融合，关闭后也会停用门控缓存。')
+      }}
     </p>
     <p v-else-if="node.kind === 'lora_kernel'" class="tip">
-      需要 INT8 加速。MOSS 可合并 QKV 或按投影共享 INT8。下投影精度会影响训练，续训保持原设置。
+      {{ tx('需要 INT8 加速。MOSS 可合并 QKV 或按投影共享 INT8。下投影精度会影响训练，续训保持原设置。') }}
     </p>
     <p v-else-if="node.kind === 'int8_kernel'" class="tip">
-      FP8 解码用于 BF16 加速。ConvRot 仅用于带旋转的 INT8 权重。这里的开关不改变底模存储格式。
+      {{ tx('FP8 解码用于 BF16 加速。ConvRot 仅用于带旋转的 INT8 权重。这里的开关不改变底模存储格式。') }}
     </p>
     <p v-else-if="node.kind === 'norm_kernel'" class="tip">
-      MOSS 与 Anima 可融合 128 维注意力头的归一化和旋转。关闭后分步计算。
+      {{ tx('MOSS 与 Anima 可融合 128 维注意力头的归一化和旋转。关闭后分步计算。') }}
     </p>
     <p v-else-if="node.kind === 'transfer'" class="tip">
-      预取会增加系统内存占用。可在日志中核对实际搬运情况。
+      {{ tx('预取会增加系统内存占用。可在日志中核对实际搬运情况。') }}
     </p>
-    <p v-else class="tip">优先尝试所选后端。训练日志会显示抽样记录。</p>
+    <p v-else class="tip">{{ tx('优先尝试所选后端。训练日志会显示抽样记录。') }}</p>
     <button v-for="({ parent, label }, i) in connections" :key="parent.id" @click="jump(parent.id, key)">
       <ArrowUpRight :size="14" />
       <span>

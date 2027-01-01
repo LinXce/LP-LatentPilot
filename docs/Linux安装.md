@@ -1,5 +1,7 @@
 # LP-LatentPilot · Linux 安装
 
+[English](../LP-Canvas/docs/Linux.en.md)
+
 适用于 **Linux x86_64 和 NVIDIA 显卡**。安装器内含 LP-Canvas、LP-Trainer 和独立的 Python 3.12。只提供 CUDA 13.0 环境，缺少显卡或驱动时会给出提示。底模、数据集、用户工作流均不随包分发。
 
 ## 准备
@@ -11,7 +13,7 @@
 
 ## 安装和启动
 
-进入文件所在目录。若同时收到校验文件，先执行第一行。请从可信来源取得安装文件和校验值。
+进入文件所在目录。以下用 0.5.0 的文件名举例，运行时按实际收到的文件名替换。若同时收到校验文件，先执行第一行。请从可信来源取得安装文件和校验值。
 
 ```sh
 sha256sum -c LP-LatentPilot-0.5.0-linux-x86_64.run.sha256

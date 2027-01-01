@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import type { Check } from '../flow/checkReport'
 const props = defineProps<{ info: Check }>()
@@ -8,25 +9,43 @@ const strength = computed(() => Number(data.value?.slider_strength ?? 1))
 const ends = computed(() => {
   const key = paired.value ? '_dir' : ''
   return [
-    ['−' + strength.value, '负向', data.value?.['slider_negative' + key]],
-    ['0', '中性', data.value?.slider_target || '跟随同名 .txt，缺省为空'],
-    ['+' + strength.value, '正向', data.value?.['slider_positive' + key]],
+    ['−' + strength.value, tx('负向'), data.value?.['slider_negative' + key]],
+    ['0', tx('中性'), data.value?.slider_target || tx('跟随同名 .txt，缺省为空')],
+    ['+' + strength.value, tx('正向'), data.value?.['slider_positive' + key]],
   ]
 })
 </script>
 
 <template>
   <section v-if="info.dataset" class="slider-summary">
-    <h4>Slider LoRA · {{ paired ? '配对图片' : '文本方向' }}</h4>
+    <h4>Slider LoRA · {{ paired ? tx('配对图片') : tx('文本方向') }}</h4>
     <p v-if="paired">
-      共 {{ info.dataset.pairs }} 对（{{ info.dataset.image_files }} 张） · 训练
-      {{ info.dataset.training_pairs }} 对
+      {{
+        tx(
+          '共 {0} 对（{1} 张） · 训练 {2} 对',
+          info.dataset.pairs,
+          info.dataset.image_files,
+          info.dataset.training_pairs,
+        )
+      }}
       <template v-if="info.dataset.validation_pairs">
-        · 验证 {{ info.dataset.validation_pairs }} 对，每次取 {{ info.dataset.validation_examples }} 对
+        {{
+          tx(
+            '· 验证 {0} 对，每次取 {1} 对',
+            info.dataset.validation_pairs,
+            info.dataset.validation_examples,
+          )
+        }}
       </template>
     </p>
     <p v-else>
-      无需图片 · 底模准备 {{ data?.slider_steps }} 步 · 方向倍率 {{ data?.slider_guidance }} · 每轮更新 1 次
+      {{
+        tx(
+          '无需图片 · 底模准备 {0} 步 · 方向倍率 {1} · 每轮更新 1 次',
+          data?.slider_steps,
+          data?.slider_guidance,
+        )
+      }}
     </p>
     <div v-if="data" class="ends">
       <div v-for="[scale, name, text] of ends" :key="String(name)">
@@ -36,10 +55,17 @@ const ends = computed(() => {
       </div>
     </div>
     <p v-if="data?.slider_protect" class="note protection">
-      保护词 × {{ data.slider_protect_weight }} · {{ data.slider_protect }}。每个微批额外执行 1 次底模预测和
-      2 次带梯度的预测。
+      {{
+        tx(
+          '保护词 × {0} · {1}。每个微批额外执行 1 次底模预测和 2 次带梯度的预测。',
+          data.slider_protect_weight,
+          data.slider_protect,
+        )
+      }}
     </p>
-    <p class="note">每个微批分别计算两个方向的梯度，取平均后按设置累积。用同一份权重调节正负方向。</p>
+    <p class="note">
+      {{ tx('每个微批分别计算两个方向的梯度，取平均后按设置累积。用同一份权重调节正负方向。') }}
+    </p>
   </section>
 </template>
 

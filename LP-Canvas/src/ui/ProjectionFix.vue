@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { ArrowRight, ListChecks } from '@lucide/vue'
 import { snapshot } from '../client'
@@ -12,7 +13,7 @@ import { busy } from '../run/submission'
 
 const props = defineProps<{ adjustment: Params }>()
 const preview = computed(() => {
-  if (!canAdjustChecked.value) return { error: '当前目标或引擎已变化，请重新预检。' }
+  if (!canAdjustChecked.value) return { error: tx('当前目标或引擎已变化，请重新预检。') }
   try {
     return { result: previewProjectionFix(doc.value, snapshot.value, props.adjustment) }
   } catch (cause) {
@@ -31,10 +32,10 @@ function apply() {
 </script>
 
 <template>
-  <section class="projection-fix summary-strip" aria-label="底模精度调整">
+  <section class="projection-fix summary-strip" :aria-label="tx('底模精度调整')">
     <p v-if="preview.error">{{ preview.error }}</p>
     <template v-else-if="preview.result">
-      <strong>建议调整</strong>
+      <strong>{{ tx('建议调整') }}</strong>
       <div class="diff" v-for="row in preview.result.changes" :key="row.owner + row.key">
         <span>{{ row.title }}</span>
         <span>{{ row.before }}</span>
@@ -42,10 +43,10 @@ function apply() {
         <b>{{ row.after }}</b>
       </div>
       <footer>
-        <small>仅修改上列设置，可一次撤销。预检通过后由你确认运行。</small>
+        <small>{{ tx('仅修改上列设置，可一次撤销。预检通过后由你确认运行。') }}</small>
         <button class="primary" :disabled="activePage.saving || busy" @click="apply">
           <ListChecks :size="16" />
-          应用并重新预检
+          {{ tx('应用并重新预检') }}
         </button>
       </footer>
     </template>

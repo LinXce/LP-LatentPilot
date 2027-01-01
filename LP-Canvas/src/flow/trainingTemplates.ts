@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { updateMode } from './conditional.ts'
 import { example, link, newBlock, node } from './graph.ts'
 import { layout } from './visual.ts'
@@ -146,7 +147,7 @@ function mossRecipe(mode: 'standard' | 'speed' | 'regular' | 'trial') {
 
 export function preset(mode: 'standard' | 'speed' = 'standard') {
   const w = mossRecipe(mode)
-  w.name = mode === 'speed' ? speedTitle : sampleTitle
+  w.name = tx(mode === 'speed' ? speedTitle : sampleTitle)
   if (mode === 'speed') return { ...w, nodes: layout(w) }
   return withSampler(
     w,
@@ -241,13 +242,14 @@ export function sliderTemplate(base: Base): Recipe {
     keywords: '概念滑块 滑杆 双向 方向 配对图片 图像对 纯文本 sliderlora concept sliders ' + base,
     start: {
       purpose: 'Slider LoRA',
-      detail: '配对图片或文本方向',
+      detail: tx('配对图片或文本方向'),
       variant: 'variant' in family ? family.variant : undefined,
     },
     summary: (optimizer) =>
-      '先选两个图片目录，或切到文本方向填写三条提示词。' +
-      optimizer +
-      '，100 步，Rank 8 / Alpha 8。导出同一份 LoRA，用正负权重调节方向。',
+      tx(
+        '先选两个图片目录，或切到文本方向填写三条提示词。{0}，100 步，Rank 8 / Alpha 8。导出同一份 LoRA，用正负权重调节方向。',
+        optimizer,
+      ),
     create: () => {
       const w = example()
       w.name = title
@@ -281,10 +283,12 @@ export function trainingTemplate(
   const family = families[base]
   const moss = 'variant' in family
   const trial = purpose === '快速试训'
-  const title = family.name + ' · ' + purpose
+  const title = family.name + ' · ' + tx(purpose)
   const { epochs, interval } = moss ? mossPlan : attentionPlan
-  const detail = trial ? `${trialSteps} 步，检查训练与保存` : `${epochs} 轮，每 ${interval} 轮保存`
-  const plan = `按完整数据集训练 ${epochs} 轮，每 ${interval} 轮保存。`
+  const detail = trial
+    ? tx('{0} 步，检查训练与保存', trialSteps)
+    : tx('{0} 轮，每 {1} 轮保存', epochs, interval)
+  const plan = tx('按完整数据集训练 {0} 轮，每 {1} 轮保存。', epochs, interval)
   const common = {
     title,
     start: { purpose, detail, variant: moss ? family.variant : undefined },
@@ -305,9 +309,16 @@ export function trainingTemplate(
       requires: trial ? undefined : 'warmup_ratio',
       summary: (optimizer) =>
         trial
-          ? `沿用常规训练的 ${optimizer}、1024 分辨率、Rank 32 / Alpha 128 和第 10–41 层，INT8 加速试训 ${trialSteps} 步。`
-          : plan +
-            `${optimizer} · 1024 · Rank 32 / Alpha 128 · 第 10–41 层。CUDA + BF16 + INT8，5% 预热后保持 0.00005。`,
+          ? tx(
+              '沿用常规训练的 {0}、1024 分辨率、Rank 32 / Alpha 128 和第 10–41 层，INT8 加速试训 {1} 步。',
+              optimizer,
+              trialSteps,
+            )
+          : tx(
+              '{0}{1} · 1024 · Rank 32 / Alpha 128 · 第 10–41 层。CUDA + BF16 + INT8，5% 预热后保持 0.00005。',
+              plan,
+              optimizer,
+            ),
       create: () => {
         const w = mossRecipe(trial ? 'trial' : 'regular')
         node(w, 'model')!.params['components.base_model'] = base
@@ -319,7 +330,7 @@ export function trainingTemplate(
   }
   const { rank } = families[base]
   const precision =
-    base === 'anima' ? 'BF16，先核对两套分词器。' : 'BF16 + INT8，使用 RAW 或兼容的 INT8 权重。'
+    base === 'anima' ? tx('BF16，先核对两套分词器。') : tx('BF16 + INT8，使用 RAW 或兼容的 INT8 权重。')
   return {
     ...common,
     baseRecipe: trial,
@@ -328,8 +339,14 @@ export function trainingTemplate(
       : [],
     requires: 'model_projections',
     summary: (optimizer) =>
-      (trial ? `先跑 ${trialSteps} 步检查模型、数据和权重输出。` : plan) +
-      `注意力层 LoRA · ${optimizer} · 1024 · Rank ${rank} / Alpha ${rank}。CUDA + ${precision}`,
+      tx(
+        '{0}注意力层 LoRA · {1} · 1024 · Rank {2} / Alpha {3}。CUDA + {4}',
+        trial ? tx('先跑 {0} 步检查模型、数据和权重输出。', trialSteps) : plan,
+        optimizer,
+        rank,
+        rank,
+        precision,
+      ),
     create: () => {
       const w = familyTemplate(base, trial)
       w.name = title
@@ -339,10 +356,15 @@ export function trainingTemplate(
 }
 
 export const smallExample: Recipe = {
-  title: 'MOSS · 512 试训',
+  get title() {
+    return tx('MOSS · 512 试训')
+  },
   aliases: ['MOSS · 极限样例'],
   summary: (optimizer) =>
-    `${optimizer} · 512 · Rank 16 / Alpha 64 · CUDA + BF16 + INT8。第 10–41 层，50 轮。CPU 编码图像，逐层换入。尺寸和秩减半可能损失细节。`,
+    tx(
+      '{0} · 512 · Rank 16 / Alpha 64 · CUDA + BF16 + INT8。第 10–41 层，50 轮。CPU 编码图像，逐层换入。尺寸和秩减半可能损失细节。',
+      optimizer,
+    ),
   keywords: 'MOSS Base LoRA 小图 极限样例 显存优先 ultralowvram 极低显存 最低显存',
   profiles: ['moss_image_base/lora'],
   requires: ['warmup_ratio', 'low_vram', 'vae_encode_cpu'],

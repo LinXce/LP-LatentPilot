@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { Images, RefreshCw, X, ArrowLeftRight } from '@lucide/vue'
 import Modal from '../ui/Modal.vue'
@@ -74,9 +75,9 @@ watch([selected, alternate], async ([a, b], _, cleanup) => {
   warning.value = ''
   if (!a || !b || !target.value) return
   const diff = []
-  if (a.step !== b.step) diff.push('步数')
-  if (a.seed !== b.seed) diff.push('采样种子')
-  if (a.width !== b.width || a.height !== b.height) diff.push('尺寸')
+  if (a.step !== b.step) diff.push(tx('步数'))
+  if (a.seed !== b.seed) diff.push(tx('采样种子'))
+  if (a.width !== b.width || a.height !== b.height) diff.push(tx('尺寸'))
   if (a.ema !== b.ema) diff.push('EMA')
   const stop = new AbortController()
   cleanup(() => stop.abort())
@@ -92,93 +93,94 @@ watch([selected, alternate], async ([a, b], _, cleanup) => {
         : l.config.model.transformer !== r.config.model.transformer ||
           l.config.model.root !== r.config.model.root)
     )
-      diff.push('底模')
-    if ((l.initialization_digest ?? null) !== (r.initialization_digest ?? null)) diff.push('初始化文件')
-    if (l.input_digest !== r.input_digest) diff.push('训练数据')
-    if (l.config.training.seed !== r.config.training.seed) diff.push('训练种子')
+      diff.push(tx('底模'))
+    if ((l.initialization_digest ?? null) !== (r.initialization_digest ?? null)) diff.push(tx('初始化文件'))
+    if (l.input_digest !== r.input_digest) diff.push(tx('训练数据'))
+    if (l.config.training.seed !== r.config.training.seed) diff.push(tx('训练种子'))
     if (
       (a.prompt ?? promptTextAt(l.config.sample.prompts, a.index)) !==
         (b.prompt ?? promptTextAt(r.config.sample.prompts, b.index)) ||
       l.config.sample.negative_prompt !== r.config.sample.negative_prompt
     )
-      diff.push('提示词')
+      diff.push(tx('提示词'))
     if (['shift', 'steps', 'guidance', 'skip_layer'].some((k) => l.config.sample[k] !== r.config.sample[k]))
-      diff.push('采样设置')
-    warning.value = diff.length ? '对比条件有差异 · ' + diff.join('、') : ''
+      diff.push(tx('采样设置'))
+    warning.value = diff.length ? tx('对比条件有差异 · {0}', diff.join(tx('、'))) : ''
   } catch {
-    if (!stop.signal.aborted) warning.value = '无法核对对比条件'
+    if (!stop.signal.aborted) warning.value = tx('无法核对对比条件')
   }
 })
 function dimensions(a: Artifact) {
   return a.width && a.height ? a.width + ' × ' + a.height : ''
 }
 function describe(a: Artifact) {
-  return (
-    '步 ' +
-    a.step +
-    (a.manual ? ' · 临时采样 ' + (a.prompt ?? '').slice(0, 80) : ' · 提示 ' + ((a.index ?? 0) + 1)) +
-    (dimensions(a) ? ' · ' + dimensions(a) : '') +
-    ' · 种子 ' +
-    a.seed +
-    (a.ema ? ' · EMA' : '')
+  return tx(
+    '步 {0}{1}{2} · 种子 {3}{4}',
+    a.step,
+    a.manual ? tx(' · 临时采样 {0}', (a.prompt ?? '').slice(0, 80)) : tx(' · 提示 {0}', (a.index ?? 0) + 1),
+    dimensions(a) ? ' · ' + dimensions(a) : '',
+    a.seed,
+    a.ema ? ' · EMA' : '',
   )
 }
 </script>
 <template>
   <div v-if="target" class="scroll gallery">
     <div class="flex-row">
-      <span>样图 {{ available.length }} 张</span>
+      <span>{{ tx('样图 {0} 张', available.length) }}</span>
       <span v-if="data?.metrics?.sample_errors" class="warning">
-        采样失败 {{ data.metrics.sample_errors }} 次
+        {{ tx('采样失败 {0} 次', data.metrics.sample_errors) }}
       </span>
       <div class="grow" />
-      <button :disabled="loading" title="刷新样图" @click="loadAssets"><RefreshCw :size="14" /></button>
+      <button :disabled="loading" :title="tx('刷新样图')" @click="loadAssets">
+        <RefreshCw :size="14" />
+      </button>
     </div>
     <FileAvailability gallery />
     <p v-if="images.length !== available.length" class="warning" role="status">
-      {{ images.length - available.length }} 张样图读取或校验失败，已隐藏。请检查文件后刷新样图。
+      {{ tx('{0} 张样图读取或校验失败，已隐藏。请检查文件后刷新样图。', images.length - available.length) }}
     </p>
     <p v-if="error" class="error">{{ error }}</p>
-    <p v-else-if="loading && !data" role="status">正在读取样图…</p>
+    <p v-else-if="loading && !data" role="status">{{ tx('正在读取样图…') }}</p>
     <div v-else-if="!images.length && !folderProblem(data) && !data?.file_check?.samples" class="tip">
       <Images :size="17" />
-      　尚无已提交的样图
+      {{ tx('　尚无已提交的样图') }}
     </div>
     <div class="thumbs">
       <button v-for="i in available" :key="i.id" @click="view(i)" :title="describe(i)">
         <img
           v-if="i.id"
           :src="fileUrl(target.id, i)"
-          :alt="'第 ' + i.step + ' 步样图'"
+          :alt="tx('第 {0} 步样图', i.step)"
           loading="lazy"
           decoding="async"
           @error="unreadable.add(i.id)"
         />
         <span :title="i.prompt">
-          步 {{ i.step }} · {{ i.manual ? '临时采样' : '提示 ' + ((i.index ?? 0) + 1) }}
+          {{ tx('步 {0} · {1}', i.step, i.manual ? tx('临时采样') : tx('提示 {0}', (i.index ?? 0) + 1)) }}
         </span>
         <small v-if="dimensions(i)">{{ dimensions(i) }}</small>
       </button>
     </div>
-    <Modal v-if="open && selected" class="lightbox" title="采样对比" @close="open = false">
+    <Modal v-if="open && selected" class="lightbox" :title="tx('采样对比')" @close="open = false">
       <div class="flex-row compare-options">
-        <select v-model="left" aria-label="左侧样图">
+        <select v-model="left" :aria-label="tx('左侧样图')">
           <option v-for="item in available" :key="item.id" :value="item.id">{{ describe(item) }}</option>
         </select>
         <ArrowLeftRight :size="15" />
-        <select v-model="other" aria-label="对比任务">
+        <select v-model="other" :aria-label="tx('对比任务')">
           <option v-for="r in choices" :key="r.id" :value="r.id">
             {{ r.name }} · {{ display(r.adapter) }} · {{ r.id.slice(0, 7) }}
           </option>
         </select>
-        <select v-model="right" aria-label="右侧样图">
-          <option value="">{{ second.length ? '选择对比样图' : '无样图' }}</option>
+        <select v-model="right" :aria-label="tx('右侧样图')">
+          <option value="">{{ second.length ? tx('选择对比样图') : tx('无样图') }}</option>
           <option v-for="item in second" :key="item.id" :value="item.id">{{ describe(item) }}</option>
         </select>
         <button :disabled="!alternate" class="outline" @click="side = !side">
-          {{ side ? '滑动对比' : '并排对比' }}
+          {{ side ? tx('滑动对比') : tx('并排对比') }}
         </button>
-        <button v-if="alternate" title="单独查看" @click="right = ''"><X :size="14" /></button>
+        <button v-if="alternate" :title="tx('单独查看')" @click="right = ''"><X :size="14" /></button>
       </div>
       <p v-if="warning" class="warning">{{ warning }}</p>
       <ImageComparison

@@ -1,3 +1,5 @@
+import { engineMessage } from '../i18n/engine.ts'
+import { tx } from '../i18n/core.ts'
 import { shallowRef } from 'vue'
 import { api, notify, snapshot } from '../client'
 import { definitiveRejection } from '../http'
@@ -63,11 +65,11 @@ export async function checkBatchItem(
     caps,
     signal,
     ({ progress: p }) => {
-      if (p && p.total > 0) progress('校验文件 ' + Math.floor((p.bytes / p.total) * 100) + '%')
+      if (p && p.total > 0) progress(tx('校验文件 {0}%', Math.floor((p.bytes / p.total) * 100)))
     },
   )
-  if (result.error) throw Error(dataIssue(result.error.message, result.error.port))
-  if (result.state === 'download') throw Error('本地缺少模型，请先在单任务预检中确认下载')
+  if (result.error) throw Error(engineMessage(dataIssue(result.error.message, result.error.port)))
+  if (result.state === 'download') throw Error(tx('本地缺少模型，请先在单任务预检中确认下载'))
   if (
     result.state !== 'ready' ||
     !result.expires ||
@@ -76,7 +78,7 @@ export async function checkBatchItem(
     !expected ||
     result.effective?.output?.name !== expected
   )
-    throw Error(result.reason || '预检结果不完整，请重新检查')
+    throw Error(result.reason || tx('预检结果不完整，请重新检查'))
   return {
     id: result.id,
     expires: result.expires,
@@ -88,7 +90,7 @@ export async function checkBatchItem(
 
 export async function submitBatch(plans?: BatchPlan[]) {
   const body = pendingBatch.value ?? (plans && { request_id: id(), checks: plans.map((p) => p.id) })
-  if (!body) throw Error('请先完成批量预检')
+  if (!body) throw Error(tx('请先完成批量预检'))
   remember(body)
   let keys: string[]
   try {
@@ -106,17 +108,17 @@ export async function submitBatch(plans?: BatchPlan[]) {
       new Set(ids).size !== ids.length ||
       !ids.every(validId)
     )
-      throw Error('响应不完整')
+      throw Error(tx('响应不完整'))
     keys = ids
   } catch (e) {
     if (definitiveRejection(e)) remember()
     throw e
   }
   remember()
-  notify('已提交 ' + keys.length + ' 项独立训练，按队列顺序运行')
+  notify(tx('已提交 {0} 项独立训练，按队列顺序运行', keys.length))
   try {
     await followSubmission(await api<Run>('/runs/' + keys[0]))
   } catch {
-    notify('已入队，请到任务队列刷新进度。')
+    notify(tx('已入队，请到任务队列刷新进度。'))
   }
 }

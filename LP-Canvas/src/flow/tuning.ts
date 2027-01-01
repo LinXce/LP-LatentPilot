@@ -1,3 +1,4 @@
+import { tx, messageMap } from '../i18n/core.ts'
 import { branchIndex, isolate, users } from './branches.ts'
 import type { AccelerationPlan, MemorySaving } from './acceleration.ts'
 import { fieldOwner } from './preparation.ts'
@@ -25,7 +26,7 @@ export const fieldsForTuning = [
   'int8_decode',
 ] as const
 
-export const strategies = {
+export const strategies = messageMap({
   current: '当前设置',
   prefetch: '批次预读',
   placement: '自动卸载',
@@ -48,7 +49,7 @@ export const strategies = {
   int8_decode_native: '原生 INT8 反量化',
   fp8_decode_native: '分块 FP8 解码',
   convrot_native: '分步 ConvRot 旋转',
-}
+})
 export type Strategy = keyof typeof strategies | `batch_${number}`
 export type BatchGoal = 'balanced' | 'memory' | 'throughput'
 interface BatchPlan {
@@ -74,11 +75,11 @@ export function batchImpact(job?: Tuning, trial?: Trial) {
   const diff = (title: string, before: number, after?: number) =>
     after == null || before === after ? '' : `${title} ${before} → ${after}`
   return [
-    diff('有效批量上限', source.batch * source.accumulation, trial.batch * trial.accumulation),
-    diff('每轮样本', source.examples, trial.examples),
-    diff('每轮步数', source.steps_per_epoch, trial.steps_per_epoch),
-    diff('总步数', source.total_steps, trial.total_steps),
-    diff('每轮丢弃', source.dropped, trial.dropped),
+    diff(tx('有效批量上限'), source.batch * source.accumulation, trial.batch * trial.accumulation),
+    diff(tx('每轮样本'), source.examples, trial.examples),
+    diff(tx('每轮步数'), source.steps_per_epoch, trial.steps_per_epoch),
+    diff(tx('总步数'), source.total_steps, trial.total_steps),
+    diff(tx('每轮丢弃'), source.dropped, trial.dropped),
   ]
     .filter(Boolean)
     .join('，')
@@ -92,7 +93,7 @@ export interface Timeline {
 export function strategyLabel(id: Strategy, effectiveBatch?: number, batch?: number) {
   if (effectiveBatch) {
     const size = batch ?? Number(id.slice(6))
-    if (size) return size + ' × ' + effectiveBatch / size + (id === 'current' ? ' · 当前' : '')
+    if (size) return size + ' × ' + effectiveBatch / size + (id === 'current' ? tx(' · 当前') : '')
   }
   return strategies[id as keyof typeof strategies] || id
 }
@@ -215,8 +216,8 @@ export function tuningContext(w: Workflow, host: Block, snapshot: Snapshot, plan
     reason: target
       ? ''
       : targets.length
-        ? '请先选中使用这份训练加速的训练任务。'
-        : '请先将训练加速接入训练任务。',
+        ? tx('请先选中使用这份训练加速的训练任务。')
+        : tx('请先将训练加速接入训练任务。'),
   }
 }
 
@@ -234,7 +235,7 @@ export function applyTrial(
     !trial.it_per_sec ||
     !(Object.keys(trial.changes).length || Object.keys(trial.training ?? {}).length)
   )
-    throw Error('没有可应用的设置')
+    throw Error(tx('没有可应用的设置'))
   return applyChanges(w, host, target, snapshot, trial, plan)
 }
 
@@ -261,20 +262,20 @@ function applyChanges(
   trial: Pick<Trial, 'changes' | 'training'>,
   plan?: AccelerationPlan,
 ) {
-  if (!users(w, host.id).some((t) => t.id === target)) throw Error('训练分支已变化，请重新测速')
+  if (!users(w, host.id).some((t) => t.id === target)) throw Error(tx('训练分支已变化，请重新测速'))
   let next = { ...w, target }
   let isolated = false
   const runtime = () => {
     const { parents, byId } = branchIndex(next)
     const link = parents.get(target)?.find((e) => e.port === 'runtime')
     const node = link && byId.get(link.source)
-    if (!node || node.kind !== 'runtime') throw Error('请检查训练加速连线')
+    if (!node || node.kind !== 'runtime') throw Error(tx('请检查训练加速连线'))
     return node
   }
-  if (runtime().id !== host.id) throw Error('训练加速来源已变化，请重新测速')
+  if (runtime().id !== host.id) throw Error(tx('训练加速来源已变化，请重新测速'))
   if (plan) {
     if (plan.node !== host.id || plan.strategy !== host.acceleration)
-      throw Error('加速策略已变化，请重新测速')
+      throw Error(tx('加速策略已变化，请重新测速'))
     if (users(next, host.id).length > 1) {
       const split = isolate(next, host.id)
       next = { ...next, nodes: split.nodes, edges: split.edges }
@@ -311,11 +312,11 @@ function applyChanges(
           value > 0 &&
           value <= (name === 'batch_size' ? 64 : 8)
         : baseline || fieldsForTuning.some((k) => k === name)
-      if (!allowed || !catalog?.[key] || Array.isArray(value)) throw Error('无法应用此测速参数')
+      if (!allowed || !catalog?.[key] || Array.isArray(value)) throw Error(tx('无法应用此测速参数'))
       const root = training ? next.nodes.find((n) => n.id === target && n.kind === 'train') : runtime()
-      if (!root) throw Error('找不到对应的训练任务')
+      if (!root) throw Error(tx('找不到对应的训练任务'))
       const owner = fieldOwner(next, root, key, snapshot.capabilities.nodes)
-      if (owner.kind === 'value') throw Error('参数由共享值提供，请在来源节点调整。')
+      if (owner.kind === 'value') throw Error(tx('参数由共享值提供，请在来源节点调整。'))
       let id = owner.id
       if (users(next, id).length > 1) {
         const split = isolate(next, id)

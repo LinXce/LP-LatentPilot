@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { inherits } from './groupValues'
 import { canFollowPolicy, followsPolicy, mayPlanBF16 } from './acceleration'
@@ -89,13 +90,13 @@ export function setField(source: Block, key: string, value?: Value) {
     !n.params['data.mask_directory'] &&
     effective(doc.value, n)['data.mask_directory']
   ) {
-    notify('图像增强节点仍关联旧图片的独立蒙版。请先解除蒙版绑定，再切换数据目录。')
+    notify(tx('图像增强节点仍关联旧图片的独立蒙版。请先解除蒙版绑定，再切换数据目录。'))
     return
   }
   if (n.kind === 'slider' && key === sliderMode && value !== 'text') {
     const linked = providers(doc.value, n)
     if (textOptions.some((field) => linked.has(field))) {
-      notify('请先断开文本方向专用的共享参数，再切换到配对图片')
+      notify(tx('请先断开文本方向专用的共享参数，再切换到配对图片'))
       return
     }
   }
@@ -192,18 +193,18 @@ export function setPromptList(n: Block, list: PromptList, remap = (row: number) 
 }
 export function parsed(text: string, f: Field, key: string): Value | undefined {
   if (isDuration(key) && (!text.trim() || !Number.isSafeInteger(Number(text)) || Number(text) < 1))
-    throw Error('训练总量必须是大于 0 的整数')
-  if (!text && isSize(key)) throw Error('请填写' + (key === mpKey ? '有效的 MP 值' : '分辨率'))
+    throw Error(tx('训练总量必须是大于 0 的整数'))
+  if (!text && isSize(key)) throw Error(tx('请填写{0}', key === mpKey ? tx('有效的 MP 值') : tx('分辨率')))
   if (!text) return undefined
   if (f.type === 'int' || f.type === 'float') {
     const value = Number(text)
-    if (!Number.isFinite(value)) throw Error('请输入有效数字')
-    if (f.type === 'int' && !Number.isSafeInteger(value)) throw Error('该参数必须是整数')
-    if (f.minimum !== null && value < f.minimum) throw Error('最小值为 ' + f.minimum)
-    if (f.maximum !== null && value > f.maximum) throw Error('最大值为 ' + f.maximum)
-    if (f.multiple_of && value % f.multiple_of !== 0) throw Error('请输入 ' + f.multiple_of + ' 的倍数')
-    if (key === mpKey && !validMP(value)) throw Error('MP 最多保留 6 位小数')
-    if (key === 'data.validation_split' && value >= 1) throw Error('验证集比例必须小于 1')
+    if (!Number.isFinite(value)) throw Error(tx('请输入有效数字'))
+    if (f.type === 'int' && !Number.isSafeInteger(value)) throw Error(tx('该参数必须是整数'))
+    if (f.minimum !== null && value < f.minimum) throw Error(tx('最小值为 {0}', f.minimum))
+    if (f.maximum !== null && value > f.maximum) throw Error(tx('最大值为 {0}', f.maximum))
+    if (f.multiple_of && value % f.multiple_of !== 0) throw Error(tx('请输入 {0} 的倍数', f.multiple_of))
+    if (key === mpKey && !validMP(value)) throw Error(tx('MP 最多保留 6 位小数'))
+    if (key === 'data.validation_split' && value >= 1) throw Error(tx('验证集比例必须小于 1'))
     return value
   }
   return text
@@ -239,19 +240,19 @@ export function commitField(n: Block, key: string, e: Event) {
     ? ''
     : (n.params[key] ?? (inherits(n, key) ? '' : f.default))
   try {
-    if (input.validity.badInput || input.validity.stepMismatch) throw Error('请输入有效数字')
+    if (input.validity.badInput || input.validity.stepMismatch) throw Error(tx('请输入有效数字'))
     let v = parsed(input.value, f, key)
     if (f.type === 'list') {
       const lines = input.value.split('\n').filter((s) => s.trim())
       if (key.endsWith('.blocks') && lines.some((line) => !Number.isSafeInteger(Number(line))))
-        throw Error('请每行填写一个整数层号')
+        throw Error(tx('请每行填写一个整数层号'))
       v = lines.length ? (key.endsWith('.blocks') ? lines.map(Number) : lines) : undefined
     }
     if (
       (v === undefined || (typeof v === 'string' && !v.trim())) &&
       requiredParameter(n.kind, key, f, effective(doc.value, n, specs.value))
     )
-      throw Error('请填写必填参数')
+      throw Error(tx('请填写必填参数'))
     // A correction to the original display, including an inherited default,
     // must not create an override or discard redo history.
     if (v === n.params[key] || input.value === editorText(previous)) return clearRejection(n, key)

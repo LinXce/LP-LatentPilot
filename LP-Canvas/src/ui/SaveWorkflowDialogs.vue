@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { closingPage, saveForm, saveWorkflow } from '../library/workflowSave'
 import { closePage } from '../flow/editor'
 import { available } from '../library/state'
@@ -18,17 +19,19 @@ function discard() {
   />
   <Modal
     v-else-if="closingPage"
-    title="保存工作流修改？"
+    :title="tx('保存工作流修改？')"
     class="close-page-dialog"
     focus-close
     @close="closingPage = undefined"
   >
-    <p>「{{ closingPage.flow.name }}」有未保存的修改。选择「不保存」将丢失这些修改。</p>
-    <p v-if="!available" class="warning">工作流库未连接。请点右上角 × 返回，重新连接或先导出文件。</p>
+    <p>{{ tx('「{0}」有未保存的修改。选择「不保存」将丢失这些修改。', closingPage.flow.name) }}</p>
+    <p v-if="!available" class="warning">
+      {{ tx('工作流库未连接。请点右上角 × 返回，重新连接或先导出文件。') }}
+    </p>
     <template #footer>
-      <button class="outline discard" @click="discard">不保存</button>
+      <button class="outline discard" @click="discard">{{ tx('不保存') }}</button>
       <button class="primary" :disabled="!available" @click="saveWorkflow(false, closingPage, true)">
-        保存并关闭
+        {{ tx('保存并关闭') }}
       </button>
     </template>
   </Modal>

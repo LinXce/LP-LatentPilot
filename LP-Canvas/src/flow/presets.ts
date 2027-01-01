@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { blank, id, modelKey, adapterKey, selection, readWorkflow } from './graph.ts'
 import { acceptsField, inlineParams } from './modules.ts'
 import { unitFor } from './parameterUnits.ts'
@@ -21,7 +22,7 @@ export function fragment(
   pins: Record<string, string[]>,
   single?: Params,
 ) {
-  if (!nodes.length || !name.trim()) throw Error('请先选择节点并填写名称')
+  if (!nodes.length || !name.trim()) throw Error(tx('请先选择节点并填写名称'))
   const result = blank(name.trim())
   const ids = new Set(nodes.map((n) => n.id))
   const left = Math.min(...nodes.map((n) => n.x)),
@@ -30,14 +31,14 @@ export function fragment(
   const catalogFields = new Map(Object.values(snapshot.catalogs).flatMap((c) => Object.entries(c.fields)))
   const blocks = nodes.map((n) => {
     const spec = specs[n.kind]
-    if (!spec || spec.version !== n.version) throw Error('请先更新未知或不兼容的节点')
+    if (!spec || spec.version !== n.version) throw Error(tx('请先更新未知或不兼容的节点'))
     const params: Params = {}
     for (const [k, v] of Object.entries(
       nodes.length === 1 && single ? single : inlineParams(w, n, specs),
     )) {
       const field = catalogFields.get(k)
       if (!field || !acceptsField(n.kind, k, field.owner, spec))
-        throw Error('无法识别 ' + k + '，请检查来源节点')
+        throw Error(tx('无法识别 {0}，请检查来源节点', k))
       if (portable(k, field)) params[k] = v
     }
     const block: Block = { id: n.id, x: n.x - left, y: n.y - top, kind: n.kind, version: n.version, params }
@@ -46,7 +47,7 @@ export function fragment(
     if (n.label) block.label = n.label
     return block
   })
-  if (nodes.length === 1 && !Object.keys(blocks[0].params).length) throw Error('请选择要保存的参数')
+  if (nodes.length === 1 && !Object.keys(blocks[0].params).length) throw Error(tx('请选择要保存的参数'))
   result.nodes = blocks.length === 1 ? blocks : wrapNodes(blocks, ids, id(), result.name, pins)
   result.edges = w.edges
     .filter((e) => ids.has(e.source) && ids.has(e.target))
@@ -64,24 +65,25 @@ export function applyPreset(
 ): Block {
   const spec = snapshot.capabilities.nodes[n.kind]
   if (n.kind !== source.kind || source.version !== n.version || spec?.version !== n.version)
-    throw Error('预设与当前节点类型或版本不匹配')
+    throw Error(tx('预设与当前节点类型或版本不匹配'))
   const params = source.params
   const [base, method] = selection(w, n)
   const keys = Object.keys(params)
-  if (!keys.length) throw Error('请至少选择一个要应用的参数')
+  if (!keys.length) throw Error(tx('请至少选择一个要应用的参数'))
   const slots = new Set<string>()
   for (const key of keys) {
     const field = fields[key]
     if (!portable(key, field) || !acceptsField(n.kind, key, field.owner, spec))
-      throw Error('当前底模或算法不支持 ' + key)
+      throw Error(tx('当前底模或算法不支持 {0}', key))
     const unit = unitFor(key)
-    if (unit && slots.has(unit.key)) throw Error('预设包含两种互斥的单位，请保留一种')
+    if (unit && slots.has(unit.key)) throw Error(tx('预设包含两种互斥的单位，请保留一种'))
     if (unit) slots.add(unit.key)
     if (bound.has(key) || unit?.keys.some((k) => bound.has(k)))
-      throw Error(key + ' 已由连线控制，请取消勾选或编辑来源节点')
+      throw Error(tx('{0} 已由连线控制，请取消勾选或编辑来源节点', key))
     if ((key === modelKey && params[key] !== base) || (key === adapterKey && params[key] !== method))
-      throw Error('请先切换到相同的底模和微调算法，或将预设作为新节点添加')
-    if (n.kind === 'value' && !Object.hasOwn(n.params, key)) throw Error('参数值节点只能应用同一参数的预设')
+      throw Error(tx('请先切换到相同的底模和微调算法，或将预设作为新节点添加'))
+    if (n.kind === 'value' && !Object.hasOwn(n.params, key))
+      throw Error(tx('参数值节点只能应用同一参数的预设'))
   }
   if (n.kind === 'value') return { ...n, params: { ...params } }
   let next = { ...n }
@@ -102,6 +104,6 @@ export function applyPreset(
   }
   // Do not let a mode change silently park another selected setting.
   for (const [key, v] of Object.entries(params))
-    if (v !== '' && next.params[key] !== v) throw Error('请检查互斥设置 ' + key)
+    if (v !== '' && next.params[key] !== v) throw Error(tx('请检查互斥设置 {0}', key))
   return next
 }

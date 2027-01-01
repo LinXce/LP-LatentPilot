@@ -82,16 +82,16 @@ void open(HWND window, bool dark, bool useMinimal, const wchar_t* problem) {
     reason = problem;
     offline = replaced = false;
     last = {};
-    last.stage = L"正在连接";
-    last.name = L"正在读取任务";
+    last.stage = uiText(L"正在连接", L"Connecting");
+    last.name = uiText(L"正在读取任务", L"Loading jobs");
     BOOL enabled = dark;
     DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &enabled, sizeof(enabled));
-    SetWindowTextW(window, L"轻量监视 · LP-LatentPilot");
-    back = command(window, ReturnButton, L"返回画布");
-    refresh = command(window, RefreshButton, L"刷新");
-    minimize = command(window, MinButton, L"最小化到任务栏");
-    maximize = command(window, MaxButton, L"最大化");
-    exitButton = command(window, CloseButton, L"关闭窗口");
+    SetWindowTextW(window, uiText(L"轻量监视 · LP-LatentPilot", L"Compact monitor · LP-LatentPilot"));
+    back = command(window, ReturnButton, uiText(L"返回画布", L"Back to canvas"));
+    refresh = command(window, RefreshButton, uiText(L"刷新", L"Refresh"));
+    minimize = command(window, MinButton, uiText(L"最小化到任务栏", L"Minimize to taskbar"));
+    maximize = command(window, MaxButton, uiText(L"最大化", L"Maximize"));
+    exitButton = command(window, CloseButton, uiText(L"关闭窗口", L"Close window"));
     layout(window);
 }
 
@@ -105,7 +105,7 @@ void layout(HWND window) {
     MoveWindow(exitButton, right - p(42), p(5), p(42), p(38), TRUE);
     MoveWindow(maximize, right - p(84), p(5), p(42), p(38), TRUE);
     MoveWindow(minimize, right - p(126), p(5), p(42), p(38), TRUE);
-    SetWindowTextW(maximize, IsZoomed(window) ? L"还原窗口" : L"最大化");
+    SetWindowTextW(maximize, IsZoomed(window) ? uiText(L"还原窗口", L"Restore") : uiText(L"最大化", L"Maximize"));
     MoveWindow(back, std::min(f.right - p(minimal ? 80 : 104), right - p(248)), f.top + p(12), p(104), p(32), TRUE);
     MoveWindow(refresh, f.right - p(72), f.top + p(300), p(72), p(32), TRUE);
 }
@@ -141,7 +141,7 @@ bool button(const DRAWITEMSTRUCT& item) {
     InflateRect(&r, -1, -1);
     if (!primary || down) rounded(item.hDC, r, radius - 1, down ? colors.rule : colors.surface);
     const COLORREF color = disabled ? colors.muted : (primary && !down ? colors.surface : colors.accent);
-    text(item.hwndItem, item.hDC, primary ? L"返回画布" : L"刷新", r, 14, true, color, DT_CENTER);
+    text(item.hwndItem, item.hDC, primary ? uiText(L"返回画布", L"Back to canvas") : uiText(L"刷新", L"Refresh"), r, 14, true, color, DT_CENTER);
     if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
         InflateRect(&r, -3, -3);
         DrawFocusRect(item.hDC, &r);
@@ -166,11 +166,11 @@ void paint(HWND window, HDC dc) {
     const int icon = minimal ? l - p(24) : l;
     DrawIconEx(dc, icon, t + p(12), LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1)),
                p(32), p(32), 0, nullptr, DI_NORMAL);
-    line(L"轻量监视", icon + p(44), r - p(140), 12, 32, 17, true, c.text);
-    const auto stage = offline || last.stage == L"运行失败" ? c.warning :
-                       last.stage == L"空闲" ? c.muted : c.accent;
+    line(uiText(L"轻量监视", L"Compact monitor"), icon + p(44), r - p(140), 12, 32, 17, true, c.text);
+    const auto stage = offline || last.failed ? c.warning :
+                       last.idle ? c.muted : c.accent;
     if (minimal) rounded(dc, {l, t + p(80), l + p(8), t + p(88)}, p(4), stage);
-    line(offline ? L"连接中断" : last.stage, minimal ? l + p(16) : l, r - p(180), 72, 24, 13, true, stage);
+    line(offline ? uiText(L"连接中断", L"Disconnected") : last.stage, minimal ? l + p(16) : l, r - p(180), 72, 24, 13, true, stage);
     if (!offline) line(last.queue, r - p(180), r, 72, 24, 13, false, c.muted, DT_RIGHT);
     const int y = last.step.empty() ? 142 : 99;
     line(last.name, l, r, y, 37, 23, true, c.text);
@@ -182,7 +182,7 @@ void paint(HWND window, HDC dc) {
         rounded(dc, {l, t + p(210), r, bottom}, p(3), c.rule);
         const int done = static_cast<int>(f.width * last.percent / 100);
         rounded(dc, {l, t + p(210), l + done, bottom}, p(3), c.accent);
-        constexpr const wchar_t* names[] = { L"训练轮次", L"训练速度", L"损失值", L"预计剩余" };
+        const wchar_t* names[] = { uiText(L"训练轮次", L"Epoch"), uiText(L"训练速度", L"Speed"), uiText(L"损失值", L"Loss"), uiText(L"预计剩余", L"Time left") };
         const wstring* metrics[] = { &last.epoch, &last.speed, &last.loss, &last.eta };
         for (int i = 0; i < 4; ++i) {
             const int x = l + f.width * i / 4, end = l + f.width * (i+1) / 4 - (i == 3 ? 0 : p(6));
@@ -191,14 +191,14 @@ void paint(HWND window, HDC dc) {
         }
     }
     fill(dc, {l, t + p(288), r, t + p(288) + 1}, c.rule);
-    wstring status = last.busy ? L"每 5 秒刷新" : L"每 15 秒刷新";
-    if (!last.received) status = L"正在读取本机训练进度";
+    wstring status = last.busy ? uiText(L"每 5 秒刷新", L"Refreshes every 5s") : uiText(L"每 15 秒刷新", L"Refreshes every 15s");
+    if (!last.received) status = uiText(L"正在读取本机训练进度", L"Reading local training progress");
     if (last.received) status += L"  ·  " + last.time;
-    if (last.showTrainingHint) status += L"  ·  最小化可继续训练";
+    if (last.showTrainingHint) status += uiText(L"  ·  最小化可继续训练", L"  ·  Training continues when minimized");
     if (!reason.empty()) status = reason;
-    if (offline) status = last.received ? L"自动重连中  ·  上次读取 " + last.time : L"未连接到原服务，正在重试";
-    if (windowClose::stopping() || (last.closing && !offline)) status = L"正在等待本机服务安全退出…";
-    if (replaced) status = L"服务已更换，请关闭此窗口并重新双击启动器。";
+    if (offline) status = last.received ? uiText(L"自动重连中  ·  上次读取 ", L"Reconnecting  ·  Last update ") + last.time : uiText(L"未连接到原服务，正在重试", L"Service unavailable. Retrying…");
+    if (windowClose::stopping() || (last.closing && !offline)) status = uiText(L"正在等待本机服务安全退出…", L"Waiting for the local service to shut down safely…");
+    if (replaced) status = uiText(L"服务已更换，请关闭此窗口并重新双击启动器。", L"Service changed. Close this window and reopen the launcher.");
     line(status, l, r - p(80), 300, 32, 12, false, (offline || !reason.empty()) ? c.warning : c.muted);
 }
 
@@ -210,9 +210,9 @@ void update(HWND window, Sample sample) {
     offline = !sample.received;
     replaced = sample.replaced;
     if (!offline) last = std::move(sample);
-    else if (!last.received) last.name = L"等待本机服务";
-    wstring title = L"轻量监视 · LP-LatentPilot";
-    if (offline) title = L"连接中断 · " + title;
+    else if (!last.received) last.name = uiText(L"等待本机服务", L"Waiting for the local service");
+    wstring title = uiText(L"轻量监视 · LP-LatentPilot", L"Compact monitor · LP-LatentPilot");
+    if (offline) title = uiText(L"连接中断 · ", L"Disconnected · ") + title;
     else if (!last.step.empty()) title = last.percentText + L" · " + last.name + L" · " + title;
     // Do not publish a newer progress title while the old sample is still painted.
     if (!IsIconic(window)) RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);

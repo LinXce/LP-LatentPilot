@@ -1,4 +1,5 @@
-export const groups = {
+import { messageMap } from '../i18n/core.ts'
+export const groups = messageMap({
   latents: '图像编码',
   text: '文本编码',
   mask: '蒙版编码',
@@ -8,7 +9,7 @@ export const groups = {
   exports: '微调权重',
   samples: '样图',
   other: '其他记录',
-}
+})
 export const encodings = ['latents', 'text', 'mask'] as const
 export const ages = [0, 7, 30, 90] as const
 export type Shared = (typeof encodings)[number]

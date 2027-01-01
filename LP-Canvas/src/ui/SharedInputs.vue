@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import ParamSelect from './ParamSelect.vue'
 import { computed } from 'vue'
 import { doc, jump, patch, edit, readonly } from '../flow/editor'
@@ -26,7 +27,9 @@ const options = computed(() => {
 })
 function optionLabel(key: string) {
   const unit = unitFor(key)
-  return unit ? unit.label + ' · ' + unit.names.join(' / ') : label(key) + ' · ' + key
+  return unit
+    ? unit.label + ' · ' + unit.names.map((name) => tx(name)).join(' / ')
+    : label(key) + ' · ' + key
 }
 function choose(e: Event) {
   const key = (e.target as HTMLSelectElement).value
@@ -46,8 +49,13 @@ function disconnect(src: string) {
 <template>
   <div v-if="host.kind === 'value'" class="module-box">
     <div>
-      共享字段
-      <ParamSelect aria-label="共享字段" :value="field" :disabled="readonly || !!linked" @change="choose">
+      {{ tx('共享字段') }}
+      <ParamSelect
+        :aria-label="tx('共享字段')"
+        :value="field"
+        :disabled="readonly || !!linked"
+        @change="choose"
+      >
         <option v-for="[key] in options" :key="key" :value="key">
           {{ optionLabel(key) }}
         </option>
@@ -56,21 +64,22 @@ function disconnect(src: string) {
     <p class="tip">
       {{
         linked
-          ? '已接入 ' +
-            linked +
-            ' 个节点，' +
-            (isUnit(field) ? '切换单位会同步到这些节点。' : '断开后可更换字段。')
-          : '从右侧「参数值」拖出连线，可接收此参数的节点左上角会显示输入端口。'
+          ? tx(
+              '已接入 {0} 个节点，{1}',
+              linked,
+              isUnit(field) ? tx('切换单位会同步到这些节点。') : tx('断开后可更换字段。'),
+            )
+          : tx('从右侧「参数值」拖出连线，可接收此参数的节点左上角会显示输入端口。')
       }}
     </p>
   </div>
   <section v-else-if="shared.length" class="module-box">
     <div v-for="[key, src] in shared" :key="key" class="module-entry">
       <button @click="jump(src.id, key)">{{ label(key) }} · {{ display(src.params[key]) }}</button>
-      <button :disabled="readonly" @click="disconnect(src.id)">断开</button>
+      <button :disabled="readonly" @click="disconnect(src.id)">{{ tx('断开') }}</button>
     </div>
     <p v-if="sharedInterval" class="tip">
-      已连接的间隔由共享参数控制。点击上方参数修改数值，断开后可在此切换步数、轮次或同时触发。
+      {{ tx('已连接的间隔由共享参数控制。点击上方参数修改数值，断开后可在此切换步数、轮次或同时触发。') }}
     </p>
   </section>
 </template>

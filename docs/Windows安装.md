@@ -1,6 +1,10 @@
-# LP-LatentPilot 0.5.0 · Windows 安装和更新
+# LP-LatentPilot · Windows 安装和更新
 
-本版配套 LP-Trainer 0.5.0 和 LP-Canvas 0.3.0，适用于 Windows x64。**首次安装只需要一个 `LP-LatentPilot-Install.exe`**。日常启动和后续更新都在训练器内完成。模型、数据集、工作流和训练记录不随包分发。
+[English](../LP-Canvas/docs/Windows.en.md)
+
+适用于 Windows x64。**首次安装只需要一个 `LP-LatentPilot-Install.exe`**。日常启动和后续更新都在训练器内完成。模型、数据集、工作流和训练记录不随包分发。
+
+本文的体积和依赖数量以 0.5.0 整合包（LP-Trainer 0.5.0、LP-Canvas 0.3.0）为例。实际版本和下载量以手中的安装包与向导为准。安装完成后可在底栏连接状态查看版本。新版源码中的 `LP-Canvas/docs/功能与使用指南.md` 按操作介绍从图片到权重的全过程。旧包可查随附的 `LP-Canvas/docs/用户节点手册.md`。
 
 | 文件 | 用法 |
 | --- | --- |

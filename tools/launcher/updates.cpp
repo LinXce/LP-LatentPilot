@@ -117,8 +117,8 @@ void request(HWND window, wstring_view message) {
         wstring file(32768, L'\0');
         OPENFILENAMEW dialog{sizeof(dialog)};
         dialog.hwndOwner = window;
-        dialog.lpstrTitle = L"选择可信的 LP-LatentPilot 程序更新包";
-        dialog.lpstrFilter = L"LP-LatentPilot 程序更新包\0*.zip\0\0";
+        dialog.lpstrTitle = uiText(L"选择可信的 LP-LatentPilot 程序更新包", L"Select a trusted LP-LatentPilot update");
+        dialog.lpstrFilter = uiText(L"LP-LatentPilot 程序更新包\0*.zip\0\0", L"LP-LatentPilot update\0*.zip\0\0");
         dialog.lpstrFile = file.data();
         dialog.nMaxFile = static_cast<DWORD>(file.size());
         dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;

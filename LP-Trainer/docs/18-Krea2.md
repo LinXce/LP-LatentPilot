@@ -1,5 +1,7 @@
 # Krea 2 训练指南
 
+[English](../../LP-Canvas/docs/Krea2.en.md)
+
 在 LP-Canvas 选择 **Krea 2**，或从 [离线配置示例](../examples/config.krea2.toml) 开始。底模 ID 为 `krea2`，单卡图像训练可选 LoRA、LoKr。文本编码、图像编码、训练、采样、保存和恢复都由 LP-Trainer 执行。
 
 **优先在 RAW 上训练。** [官方模型卡](https://huggingface.co/krea/Krea-2-Raw)建议用 RAW 微调，再在 Turbo 上推理。RAW 和 Turbo 的网络形状相同，采样方案和用途有区别。程序不会按文件名自动切换底模。使用其他变体前，请先确认文件来源、适用模型和参数。

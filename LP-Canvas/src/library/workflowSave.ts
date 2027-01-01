@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { shallowRef } from 'vue'
 import { api, ApiError } from '../http'
@@ -20,7 +21,7 @@ export function requestClose(page: Page) {
 function accepted(page: Page, before: ReturnType<typeof pageDraft>, row: Summary, close: boolean) {
   markSaved(page, before, row, { ...before, name: row.name })
   if (close && !modified(page)) closePage(page)
-  notify('已保存「' + row.name + '」' + (modified(page) ? '，仍有新修改待保存' : ''))
+  notify(tx('已保存「{0}」{1}', row.name, modified(page) ? tx('，仍有新修改待保存') : ''))
 }
 
 export function workflowForm(page: Page, asCopy = false, close = false, notice = ''): Draft {
@@ -29,7 +30,7 @@ export function workflowForm(page: Page, asCopy = false, close = false, notice =
   return {
     kind: 'workflow',
     payload,
-    name: asCopy ? current.name.slice(0, 114) + ' 副本' : current.name.slice(0, 120),
+    name: asCopy ? tx('{0} 副本', current.name.slice(0, 114)) : current.name.slice(0, 120),
     saveAs: asCopy,
     notice,
     onStored: (row) => accepted(page, payload, row, close),
@@ -41,7 +42,7 @@ export async function saveWorkflow(asCopy = false, page = activePage.value, clos
   closingPage.value = undefined
   if (!available.value) {
     if (archiveDraft(pageDraft(page), page.key))
-      notify('工作流库未连接，已备份到最近草稿。连接后请再保存到工作流库。')
+      notify(tx('工作流库未连接，已备份到最近草稿。连接后请再保存到工作流库。'))
     return
   }
   if (!page.binding || asCopy) {
@@ -72,11 +73,16 @@ export async function saveWorkflow(asCopy = false, page = activePage.value, clos
       !readonly.value &&
       !document.querySelector('dialog[open]')
     ) {
-      saveForm.value = workflowForm(page, true, close, err.message + '。原条目未被覆盖，可改名保存副本。')
+      saveForm.value = workflowForm(
+        page,
+        true,
+        close,
+        tx('{0}。原条目未被覆盖，可改名保存副本。', err.message),
+      )
     } else {
       // A preflight dialog can cover the status bar. Let its save action
       // show the same failure without reading a transient global toast.
-      const message = '「' + before.name + '」保存失败，已保留修改。' + errorMessage(err)
+      const message = tx('「{0}」保存失败，已保留修改。{1}', before.name, errorMessage(err))
       notify(message)
       return message
     }

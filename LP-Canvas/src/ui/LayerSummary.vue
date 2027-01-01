@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 import { snapshot } from '../client'
@@ -31,17 +32,24 @@ const summary = computed(() => {
     <p v-if="summary.conflict && summary.fromParent" class="warning hint">{{ summary.conflict }}</p>
     <details v-else-if="!summary.conflict" class="layer-plan inset-panel">
       <summary>
-        <span>整份 {{ summary.dora ? 'DoRA' : 'LoRA' }} · {{ summary.count }} 个投影</span>
+        <span>{{ tx('整份 {0} · {1} 个投影', summary.dora ? 'DoRA' : 'LoRA', summary.count) }}</span>
         <ChevronDown class="disclosure-arrow" :size="15" aria-hidden="true" />
-        <strong>{{ summary.parameters.toLocaleString() }} 个参数</strong>
-        <span v-if="summary.size">设备训练状态约 {{ summary.size }} MiB</span>
+        <strong>{{ tx('{0} 个参数', summary.parameters.toLocaleString()) }}</strong>
+        <span v-if="summary.size">{{ tx('设备训练状态约 {0} MiB', summary.size) }}</span>
       </summary>
       <p>
-        按 {{ summary.layout.title }} 的
-        {{ summary.layout.depth }} 层结构和当前训练范围估算。以预检读取底模后的结果为准。
+        {{
+          tx(
+            '按 {0} 的 {1} 层结构和当前训练范围估算。以预检读取底模后的结果为准。',
+            summary.layout.title,
+            summary.layout.depth,
+          )
+        }}
       </p>
       <p v-if="summary.size">
-        按各任务的权重、梯度、优化器状态和设备上的 EMA 计算。另需为底模、激活和临时张量留出空间。
+        {{
+          tx('按各任务的权重、梯度、优化器状态和设备上的 EMA 计算。另需为底模、激活和临时张量留出空间。')
+        }}
       </p>
     </details>
   </template>

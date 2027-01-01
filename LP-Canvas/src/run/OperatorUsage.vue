@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { executionDiagnosis } from './diagnosis'
 
@@ -8,16 +9,18 @@ const detail = computed(() => executionDiagnosis(props.stats))
 <template>
   <details v-if="detail" class="operator-usage inset-panel">
     <summary>
-      算子执行
-      <template v-if="detail.rows.length">· {{ detail.rows.length }} 项</template>
-      <template v-if="detail.backends.length">· 注意力 {{ detail.backends.join(' / ') }}</template>
+      {{ tx('算子执行') }}
+      <template v-if="detail.rows.length">{{ tx('· {0} 项', detail.rows.length) }}</template>
+      <template v-if="detail.backends.length">
+        {{ tx('· 注意力 {0}', detail.backends.join(' / ')) }}
+      </template>
     </summary>
-    <table v-if="detail.rows.length" aria-label="实际算子调用次数">
+    <table v-if="detail.rows.length" :aria-label="tx('实际算子调用次数')">
       <thead>
         <tr>
-          <th scope="col">算子</th>
-          <th scope="col">命中 / 尝试</th>
-          <th scope="col">回退</th>
+          <th scope="col">{{ tx('算子') }}</th>
+          <th scope="col">{{ tx('命中 / 尝试') }}</th>
+          <th scope="col">{{ tx('回退') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -28,14 +31,20 @@ const detail = computed(() => executionDiagnosis(props.stats))
         </tr>
       </tbody>
     </table>
-    <p v-if="detail.fused">LoKr 残差融合 {{ detail.fused }} 次</p>
-    <p v-if="detail.initial.length">初始安排 · {{ detail.initial.join(' · ') }}</p>
+    <p v-if="detail.fused">{{ tx('LoKr 残差融合 {0} 次', detail.fused) }}</p>
+    <p v-if="detail.initial.length">{{ tx('初始安排 · {0}', detail.initial.join(' · ')) }}</p>
     <p v-if="detail.prefetchMemory">
-      权重预取预计使用 {{ detail.prefetchMemory }} 系统内存，仅计预取缓冲区。
+      {{ tx('权重预取预计使用 {0} 系统内存，仅计预取缓冲区。', detail.prefetchMemory) }}
     </p>
-    <p v-if="detail.mismatch">其中 {{ detail.mismatch }} 次因数值校验未通过，已沿用原计算路径。</p>
-    <p v-if="detail.rows.length">按实际调用计数。形状不合适等情况会自动回退。命中次数不代表提速幅度。</p>
-    <p v-if="detail.backends.length">注意力后端取自抽样，实际选择可能随分辨率和文本长度变化。</p>
+    <p v-if="detail.mismatch">
+      {{ tx('其中 {0} 次因数值校验未通过，已沿用原计算路径。', detail.mismatch) }}
+    </p>
+    <p v-if="detail.rows.length">
+      {{ tx('按实际调用计数。形状不合适等情况会自动回退。命中次数不代表提速幅度。') }}
+    </p>
+    <p v-if="detail.backends.length">
+      {{ tx('注意力后端取自抽样，实际选择可能随分辨率和文本长度变化。') }}
+    </p>
   </details>
 </template>
 <style scoped>

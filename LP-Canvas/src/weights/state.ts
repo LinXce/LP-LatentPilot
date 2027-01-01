@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, shallowRef } from 'vue'
 import { online, snapshot } from '../client'
 import type { Params } from '../flow/types'
@@ -62,7 +63,7 @@ export const available = computed(
 )
 export const models = computed(() => snapshot.value.capabilities.components.base_models ?? [])
 export function modelName(key: string) {
-  return models.value.find((m) => m.id === key)?.label || key || '尚未识别'
+  return models.value.find((m) => m.id === key)?.label || key || tx('尚未识别')
 }
 export function inspectWeights(options: WeightSource) {
   if (available.value) source.value = { ...options }

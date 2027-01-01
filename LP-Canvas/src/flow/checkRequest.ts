@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { api } from '../http'
 import { waitForVisibility } from '../visibility'
 import type { Check } from './checkReport'
@@ -17,7 +18,7 @@ export async function requestCheck(
   const retry = !input.batch
   const { id } = await api<{ id: string }>('/checks', input, retry, AbortSignal.timeout(30000))
   if (typeof id !== 'string' || !/^[\w-]{1,96}$/.test(id) || (input.batch && !/^[a-f0-9]{32}$/.test(id)))
-    throw Error('未收到有效的预检编号，请重新预检。')
+    throw Error(tx('未收到有效的预检编号，请重新预检。'))
   const path = '/checks/' + id
   let finished = false
   try {
@@ -39,7 +40,7 @@ export async function requestCheck(
         ((data.state === 'ready' || data.state === 'download') &&
           (data.error || (input.scope === 'train' && data.target !== input.target)))
       )
-        throw Error('预检结果与所选任务不一致，请重新预检。')
+        throw Error(tx('预检结果与所选任务不一致，请重新预检。'))
       if (data.state !== 'checking') {
         finished = true
         return data

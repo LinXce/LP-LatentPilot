@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { ref, watch } from 'vue'
 const props = defineProps<{
   left: string
@@ -18,7 +19,7 @@ watch(
 )
 </script>
 <template>
-  <p v-if="error" class="error" role="alert">样图不存在或校验未通过</p>
+  <p v-if="error" class="error" role="alert">{{ tx('样图不存在或校验未通过') }}</p>
   <div class="comparison" :class="{ side: right && side }">
     <img :src="left" :alt="leftLabel" @error="error = true" />
     <template v-if="right">
@@ -29,7 +30,14 @@ watch(
         @error="error = true"
       />
       <i v-if="!side" :style="{ left: split + '%' }"></i>
-      <input v-if="!side" type="range" min="0" max="100" v-model.number="split" aria-label="对比位置" />
+      <input
+        v-if="!side"
+        type="range"
+        min="0"
+        max="100"
+        v-model.number="split"
+        :aria-label="tx('对比位置')"
+      />
     </template>
   </div>
 </template>

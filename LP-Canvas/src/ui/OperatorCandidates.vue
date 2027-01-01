@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 import { operatorNames, operatorReason } from '../run/operatorEvents'
@@ -15,10 +16,10 @@ const count = computed(() => options.value.filter(([, state]) => state === 'cand
   <details v-if="options.length" class="operator-candidates">
     <summary>
       <ChevronDown :size="14" aria-hidden="true" />
-      <strong>候选算子</strong>
-      <span>{{ count }} / {{ options.length }} 项可尝试</span>
+      <strong>{{ tx('候选算子') }}</strong>
+      <span>{{ tx('{0} / {1} 项可尝试', count, options.length) }}</span>
     </summary>
-    <p>按当前设置筛选，实际调用和回退见训练日志的「算子实测」。</p>
+    <p>{{ tx('按当前设置筛选，实际调用和回退见训练日志的「算子实测」。') }}</p>
     <ul>
       <li
         v-for="[key, state] of options"
@@ -27,7 +28,7 @@ const count = computed(() => options.value.filter(([, state]) => state === 'cand
         :data-operator="key"
       >
         <span>{{ operatorNames[key] ?? key }}</span>
-        <span>{{ state === 'candidate' ? '可尝试' : operatorReason(state) }}</span>
+        <span>{{ state === 'candidate' ? tx('可尝试') : operatorReason(state) }}</span>
       </li>
     </ul>
   </details>

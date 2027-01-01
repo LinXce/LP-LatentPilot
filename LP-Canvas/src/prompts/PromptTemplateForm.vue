@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, nextTick, ref } from 'vue'
 import { Plus, ListPlus, Trash2, ArrowLeftRight, Check } from '@lucide/vue'
 import { api, snapshot } from '../client'
@@ -62,9 +63,9 @@ async function save() {
   discard.value = false
   const title = name.value.trim()
   error.value = !title
-    ? '请填写模板名称'
+    ? tx('请填写模板名称')
     : lines.value.trim()
-      ? '请先确认按行添加或清空待添加的文本'
+      ? tx('请先确认按行添加或清空待添加的文本')
       : (promptProblem(draft.value, fields.value) ?? '')
   if (error.value) return
   busy.value = true
@@ -80,54 +81,59 @@ async function save() {
 </script>
 <template>
   <Modal
-    :title="edit ? '编辑提示词模板' : initial ? '存为提示词模板' : '新建提示词模板'"
+    :title="edit ? tx('编辑提示词模板') : initial ? tx('存为提示词模板') : tx('新建提示词模板')"
     class="prompt-template-form"
     :close-locked="busy"
     @close="close"
   >
     <fieldset :disabled="busy" @input="changed">
       <label>
-        模板名称
+        {{ tx('模板名称') }}
         <input
           v-model="name"
           maxlength="120"
           autofocus
-          placeholder="例如 人像 · 自然光"
-          aria-label="模板名称"
+          :placeholder="tx('例如 人像 · 自然光')"
+          :aria-label="tx('模板名称')"
         />
       </label>
       <div class="flex-row actions">
-        <strong>正向提示词</strong>
+        <strong>{{ tx('正向提示词') }}</strong>
         <span class="grow" />
         <button class="outline" :aria-expanded="bulk" @click="bulk = !bulk">
           <ListPlus :size="14" />
-          按行添加
+          {{ tx('按行添加') }}
         </button>
         <button class="outline" @click="add">
           <Plus :size="14" />
-          新增一条
+          {{ tx('新增一条') }}
         </button>
       </div>
       <section v-if="bulk" class="batch">
-        <textarea v-model="lines" rows="4" placeholder="每行一条，忽略空行" aria-label="批量提示词" />
+        <textarea
+          v-model="lines"
+          rows="4"
+          :placeholder="tx('每行一条，忽略空行')"
+          :aria-label="tx('批量提示词')"
+        />
         <div class="flex-row">
-          <small>每条 {{ size.width }} × {{ size.height }}，添加后可调整</small>
+          <small>{{ tx('每条 {0} × {1}，添加后可调整', size.width, size.height) }}</small>
           <span class="grow" />
-          <button class="outline" @click="clearBatch">清空并收起</button>
+          <button class="outline" @click="clearBatch">{{ tx('清空并收起') }}</button>
           <button class="primary" :disabled="!parsed.length" @click="paste">
-            添加 {{ parsed.length }} 条
+            {{ tx('添加 {0} 条', parsed.length) }}
           </button>
         </div>
       </section>
       <section v-for="(row, i) in rows" :key="i" class="entry">
         <div class="flex-row dimensions">
-          <strong>第 {{ i + 1 }} 条</strong>
+          <strong>{{ tx('第 {0} 条', i + 1) }}</strong>
           <span class="grow" />
           <label>
-            宽
+            {{ tx('宽') }}
             <input
               type="number"
-              :aria-label="'第 ' + (i + 1) + ' 条宽度'"
+              :aria-label="tx('第 {0} 条宽度', i + 1)"
               v-model.number="row.width"
               min="64"
               max="2048"
@@ -135,59 +141,63 @@ async function save() {
             />
           </label>
           <button
-            title="交换宽高"
-            :aria-label="'交换第 ' + (i + 1) + ' 条宽高'"
+            :title="tx('交换宽高')"
+            :aria-label="tx('交换第 {0} 条宽高', i + 1)"
             @click="[row.width, row.height] = [row.height, row.width]"
           >
             <ArrowLeftRight :size="14" />
           </button>
           <label>
-            高
+            {{ tx('高') }}
             <input
               type="number"
-              :aria-label="'第 ' + (i + 1) + ' 条高度'"
+              :aria-label="tx('第 {0} 条高度', i + 1)"
               v-model.number="row.height"
               min="64"
               max="2048"
               step="16"
             />
           </label>
-          <button title="删除此条" :aria-label="'删除第 ' + (i + 1) + ' 条'" @click="rows.splice(i, 1)">
+          <button
+            :title="tx('删除此条')"
+            :aria-label="tx('删除第 {0} 条', i + 1)"
+            @click="rows.splice(i, 1)"
+          >
             <Trash2 :size="15" />
           </button>
         </div>
         <textarea
           ref="inputs"
           v-model="row.prompt"
-          :aria-label="'模板正向提示词 ' + (i + 1)"
+          :aria-label="tx('模板正向提示词 {0}', i + 1)"
           rows="3"
-          placeholder="描述一张图，换行仍属于同一张图"
+          :placeholder="tx('描述一张图，换行仍属于同一张图')"
         />
       </section>
       <label>
-        共用负向提示词
+        {{ tx('共用负向提示词') }}
         <textarea
           v-model="negative"
           rows="2"
-          aria-label="模板负向提示词"
-          placeholder="可选，也可以只保存负向提示词"
+          :aria-label="tx('模板负向提示词')"
+          :placeholder="tx('可选，也可以只保存负向提示词')"
         />
       </label>
     </fieldset>
     <template #footer>
       <template v-if="discard">
-        <strong>放弃未保存的修改？</strong>
+        <strong>{{ tx('放弃未保存的修改？') }}</strong>
         <span class="grow" />
-        <button class="outline" @click="discard = false">继续编辑</button>
-        <button class="outline error" @click="emit('close')">放弃修改</button>
+        <button class="outline" @click="discard = false">{{ tx('继续编辑') }}</button>
+        <button class="outline error" @click="emit('close')">{{ tx('放弃修改') }}</button>
       </template>
       <template v-else>
         <span v-if="error" role="alert" class="error">{{ error }}</span>
         <span class="grow" />
-        <button :disabled="busy" @click="close">取消</button>
+        <button :disabled="busy" @click="close">{{ tx('取消') }}</button>
         <button class="primary" :disabled="busy" @click="save">
           <Check :size="15" />
-          保存模板
+          {{ tx('保存模板') }}
         </button>
       </template>
     </template>

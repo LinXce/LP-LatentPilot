@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import ParamSelect from './ParamSelect.vue'
 import PromptShortcut from '../prompts/PromptShortcut.vue'
 import AdaptiveMode from './AdaptiveMode.vue'
@@ -54,19 +55,17 @@ const accessibleName = computed(
   () =>
     caption.value +
     (source.value
-      ? ' · 编辑来源「' +
-        (props.node.label || specs.value[props.node.kind]?.title || props.node.kind) +
-        '」'
-      : ' · 节点内编辑'),
+      ? tx(' · 编辑来源「{0}」', props.node.label || specs.value[props.node.kind]?.title || props.node.kind)
+      : tx(' · 节点内编辑')),
 )
 const blocked = computed(() =>
   props.name === 'runtime.compute_mode' ? unavailability(props.node, catalogFor(props.node)) : undefined,
 )
 const tooltip = computed(() => {
-  const field = caption.value + ' · ' + (props.hint || props.field.detail)
+  const field = caption.value + ' · ' + (props.hint || tx(props.field.detail))
   if (!source.value) return field
   const n = props.node
-  return '修改来源「' + (n.label || specs.value[n.kind]?.title || n.kind) + '」的参数。' + field
+  return tx('修改来源「{0}」的参数。{1}', n.label || specs.value[n.kind]?.title || n.kind, field)
 })
 function focus() {
   if (current.value?.id !== props.host.id) select(props.host.id)
@@ -107,7 +106,10 @@ function toggle() {
     >
       <span>{{ shortCaption }}</span>
       <b :class="{ missing: field.path && !summary }">
-        {{ summary || (field.path ? (acceptsDirectory(name) ? '选择目录' : '选择文件') : '未设置') }}
+        {{
+          summary ||
+          (field.path ? (acceptsDirectory(name) ? tx('选择目录') : tx('选择文件')) : tx('未设置'))
+        }}
       </b>
       <component :is="field.path ? Folder : ChevronRight" :size="13" />
     </button>
@@ -152,7 +154,7 @@ function toggle() {
       <i class="toggle" :class="{ on: value }" />
     </button>
     <div v-else class="prop inline-setting">
-      <span v-if="isWarmup(name)" class="warmup-label">预热</span>
+      <span v-if="isWarmup(name)" class="warmup-label">{{ tx('预热') }}</span>
       <ParameterMode v-if="isUnit(name)" :node="node" :name="name" compact />
       <IntervalMode v-if="interval" :node="node" :interval="interval" compact />
       <VramPicker v-if="showTier" :node="node" compact @focus="focus" />
@@ -166,8 +168,8 @@ function toggle() {
           isSize(name)
             ? name === mpKey
               ? field.editorOnly
-                ? '旧服务'
-                : '上限'
+                ? tx('旧服务')
+                : tx('上限')
               : '≈' + megapixels(Number(value))
             : shortCaption
         }}
@@ -178,13 +180,13 @@ function toggle() {
         :aria-label="accessibleName"
         :disabled="readonly"
         :value="automatic ? '' : value"
-        :title="automatic ? '预检时跟随加速策略选择' : display(value)"
+        :title="automatic ? tx('预检时跟随加速策略选择') : display(value)"
         @focus="focus"
         @change="commitField(node, name, $event)"
       >
-        <option v-if="canFollowPolicy(node, name, doc)" value="">跟随策略</option>
+        <option v-if="canFollowPolicy(node, name, doc)" value="">{{ tx('跟随策略') }}</option>
         <option v-if="node.kind === 'train_stage' && name === 'training.schedule'" value="">
-          随优化器
+          {{ tx('随优化器') }}
         </option>
         <option
           v-for="item in field.choices"
@@ -214,7 +216,7 @@ function toggle() {
         @input="fieldInput($event, node, name, value)"
         @change="commitField(node, name, $event)"
       />
-      <label v-if="showTier" :for="id" title="显存预算 (GiB)">GiB</label>
+      <label v-if="showTier" :for="id" :title="tx('显存预算 (GiB)')">GiB</label>
       <label v-if="interval && (interval.mode === 'both' || Number(value) <= 0)" :for="id">
         {{ intervalSuffix(name, value) }}
       </label>

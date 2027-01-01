@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, nextTick, ref, watch } from 'vue'
 import { activePage, returnToEditor } from '../flow/editor'
 import { opened, pageBusy, resourcePage, titles, manage, type Item } from '../library/state'
@@ -11,16 +12,16 @@ export function useWorkspace() {
   const session = samplingSession()
   const tool = computed(() => (settings.value ? 'settings' : section.value))
   const pageTitle = computed(() => {
-    if (settings.value) return '设置'
-    if (section.value === 'sampling') return '生图采样'
-    if (section.value === 'prompts') return '提示词管理'
-    return resourcePage.value ? titles[resourcePage.value] + '管理' : ''
+    if (settings.value) return tx('设置')
+    if (section.value === 'sampling') return tx('生图采样')
+    if (section.value === 'prompts') return tx('提示词管理')
+    return resourcePage.value ? tx('{0}管理', titles[resourcePage.value]) : ''
   })
   const backLabel = computed(() => {
-    if (settings.value && section.value === 'sampling') return '返回生图采样'
-    if (settings.value && section.value === 'prompts') return '返回提示词管理'
-    if (settings.value && resourcePage.value) return '返回' + titles[resourcePage.value] + '管理'
-    if (panel.value) return '返回训练队列'
+    if (settings.value && section.value === 'sampling') return tx('返回生图采样')
+    if (settings.value && section.value === 'prompts') return tx('返回提示词管理')
+    if (settings.value && resourcePage.value) return tx('返回{0}管理', titles[resourcePage.value])
+    if (panel.value) return tx('返回训练队列')
     return returnToEditor.value
   })
   let settingsOpener: HTMLElement | undefined

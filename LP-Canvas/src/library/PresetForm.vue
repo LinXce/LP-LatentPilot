@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 import ParamSelect from '../ui/ParamSelect.vue'
@@ -36,10 +37,10 @@ const affixes = ['data.prefix', 'data.suffix']
 const fileSummary = computed(() => {
   const items = mode.value === 'fixed' ? [] : [extension.value]
   if (!layout.value) {
-    if (value('data.prefix')) items.push('已加前缀')
-    if (value('data.suffix')) items.push('已加后缀')
+    if (value('data.prefix')) items.push(tx('已加前缀'))
+    if (value('data.suffix')) items.push(tx('已加后缀'))
   }
-  return items.join(' · ') || '未设置'
+  return items.join(' · ') || tx('未设置')
 })
 const example = computed(() => {
   const content =
@@ -47,7 +48,7 @@ const example = computed(() => {
       ? String(value('data.fixed_caption')).trim()
       : mode.value === 'tags'
         ? 'sky, clouds'
-        : '云朵飘过天空'
+        : tx('云朵飘过天空')
   return (String(value('data.prefix')) + content + String(value('data.suffix'))).trim()
 })
 const legacy = computed(() => legacyOptions(props.params))
@@ -63,12 +64,12 @@ const legacy = computed(() => legacyOptions(props.params))
         @change="set('model.root', $event)"
       />
     </div>
-    <p class="preset-note">选择管线目录，或展开下方设置单独指定分件。保存时不会下载模型。</p>
+    <p class="preset-note">{{ tx('选择管线目录，或展开下方设置单独指定分件。保存时不会下载模型。') }}</p>
     <details class="preset-options">
       <summary>
         <ChevronDown :size="15" />
-        分件与搜索目录
-        <small>{{ partCount ? '已指定 ' + partCount + ' 个路径' : '选填' }}</small>
+        {{ tx('分件与搜索目录') }}
+        <small>{{ partCount ? tx('已指定 {0} 个路径', partCount) : tx('选填') }}</small>
       </summary>
       <div class="entry-grid model-parts">
         <div v-for="key in parts" :key="key" class="entry-field">
@@ -82,8 +83,8 @@ const legacy = computed(() => legacyOptions(props.params))
     <div class="entry-field">
       <div class="directory-heading">
         <span>
-          数据目录
-          <small class="required-note">必填</small>
+          {{ tx('数据目录') }}
+          <small class="required-note">{{ tx('必填') }}</small>
         </span>
         <label>
           <input
@@ -96,7 +97,7 @@ const legacy = computed(() => legacyOptions(props.params))
       </div>
       <PathPicker
         field="data.directory"
-        control-label="数据目录"
+        :control-label="tx('数据目录')"
         :value="params['data.directory']"
         paste-path
         @change="set('data.directory', $event)"
@@ -105,7 +106,7 @@ const legacy = computed(() => legacyOptions(props.params))
     <div class="entry-field">
       <span>{{ label('data.caption_format') }}</span>
       <ParamSelect
-        aria-label="文本标签格式"
+        :aria-label="tx('文本标签格式')"
         :value="mode"
         @change="set('data.caption_format', ($event.target as HTMLSelectElement).value)"
       >
@@ -121,14 +122,14 @@ const legacy = computed(() => legacyOptions(props.params))
     <p class="preset-note">{{ captionHint(mode, extension) }}</p>
     <div v-if="mode === 'fixed'" class="entry-field">
       <span>
-        固定提示词
-        <small class="required-note">必填</small>
+        {{ tx('固定提示词') }}
+        <small class="required-note">{{ tx('必填') }}</small>
       </span>
       <textarea
-        aria-label="固定提示词"
+        :aria-label="tx('固定提示词')"
         required
         rows="2"
-        placeholder="输入所有图片共用的提示词"
+        :placeholder="tx('输入所有图片共用的提示词')"
         :value="String(value('data.fixed_caption'))"
         @input="set('data.fixed_caption', ($event.target as HTMLTextAreaElement).value)"
       />
@@ -136,14 +137,14 @@ const legacy = computed(() => legacyOptions(props.params))
     <details class="preset-options">
       <summary>
         <ChevronDown :size="15" />
-        {{ layout ? '标签文件' : mode === 'fixed' ? '前后缀' : '标签文件与前后缀' }}
+        {{ layout ? tx('标签文件') : mode === 'fixed' ? tx('前后缀') : tx('标签文件与前后缀') }}
         <small>{{ fileSummary }}</small>
       </summary>
       <div class="preset-body">
         <div v-if="mode !== 'fixed'" class="entry-field">
           <span>{{ label('data.caption_extension') }}</span>
           <ParamSelect
-            aria-label="标签文件扩展名"
+            :aria-label="tx('标签文件扩展名')"
             :value="extension"
             @change="set('data.caption_extension', ($event.target as HTMLSelectElement).value)"
           >
@@ -163,14 +164,14 @@ const legacy = computed(() => legacyOptions(props.params))
               <input
                 :aria-label="label(key)"
                 :value="params[key]"
-                :placeholder="key === 'data.prefix' ? '例如 style, ' : '例如 , daylight'"
+                :placeholder="key === 'data.prefix' ? tx('例如 style, ') : tx('例如 , daylight')"
                 @input="set(key, ($event.target as HTMLInputElement).value)"
               />
             </div>
           </div>
-          <p class="preset-note">前后缀可以同时使用，逗号和空格需自行填写。</p>
+          <p class="preset-note">{{ tx('前后缀可以同时使用，逗号和空格需自行填写。') }}</p>
           <p v-if="example && (value('data.prefix') || value('data.suffix'))" class="caption-example">
-            {{ mode === 'fixed' ? '拼接结果' : '拼接示例' }}　
+            {{ mode === 'fixed' ? tx('拼接结果') : tx('拼接示例') }}　
             <span>{{ example }}</span>
           </p>
         </template>
@@ -179,27 +180,35 @@ const legacy = computed(() => legacyOptions(props.params))
     <details class="preset-options" v-if="fields['data.mask_directory']">
       <summary>
         <ChevronDown :size="15" />
-        独立蒙版
-        <small>{{ value('data.mask_directory') ? '已绑定' : '选填' }}</small>
+        {{ tx('独立蒙版') }}
+        <small>{{ value('data.mask_directory') ? tx('已绑定') : tx('选填') }}</small>
       </summary>
       <div class="preset-body">
         <PathPicker
           field="data.mask_directory"
-          control-label="独立蒙版目录"
+          :control-label="tx('独立蒙版目录')"
           :value="params['data.mask_directory']"
           paste-path
           @change="set('data.mask_directory', $event)"
         />
         <p class="preset-note">
-          同名同尺寸灰度 PNG，子目录结构与原图一致。白色保留，黑色忽略，反转和背景权重可在节点里调节。
+          {{
+            tx(
+              '同名同尺寸灰度 PNG，子目录结构与原图一致。白色保留，黑色忽略，反转和背景权重可在节点里调节。',
+            )
+          }}
         </p>
       </div>
     </details>
     <AdjustDataset :params="params" @change="set('data.edits', $event.length ? $event : undefined)" />
     <p v-if="legacy.length" class="dataset-note">
-      旧预设保留了「{{ legacy.map(label).join('」「') }}」，可在工作流中调整。
-      <template v-if="layout && params['data.flip']">保存布局 JSON 时会移除不兼容的水平翻转。</template>
+      {{ tx('旧预设保留了「{0}」，可在工作流中调整。', legacy.map(label).join('」「')) }}
+      <template v-if="layout && params['data.flip']">
+        {{ tx('保存布局 JSON 时会移除不兼容的水平翻转。') }}
+      </template>
     </p>
-    <p v-else class="dataset-note">在「数据集」节点设置训练和验证选项，这些设置随工作流保存。</p>
+    <p v-else class="dataset-note">
+      {{ tx('在「数据集」节点设置训练和验证选项，这些设置随工作流保存。') }}
+    </p>
   </template>
 </template>

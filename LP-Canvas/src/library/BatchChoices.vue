@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Plus, RefreshCw } from '@lucide/vue'
 import { details, fetchItem, message, useRecords, type Item, type Kind, type Summary } from './state'
@@ -48,7 +49,7 @@ async function expand(row: Summary) {
     const item = await fetchItem(row.id, AbortSignal.any([ctrl.signal, AbortSignal.timeout(15000)]))
     if (ctrl.signal.aborted) return
     if (item.revision !== row.revision || !item.collection || item.collection.paired)
-      throw Error('数据集已更新，请刷新')
+      throw Error(tx('数据集已更新，请刷新'))
     group.value = item
   } catch (e) {
     if (!ctrl.signal.aborted) issue.value = message(e)
@@ -58,29 +59,29 @@ async function expand(row: Summary) {
 }
 </script>
 <template>
-  <section class="batch-library" aria-label="选择数据集">
+  <section class="batch-library" :aria-label="tx('选择数据集')">
     <div class="search-line">
       <input
         type="search"
-        aria-label="搜索数据集"
+        :aria-label="tx('搜索数据集')"
         v-model="query"
         maxlength="120"
-        :placeholder="paired ? '搜索正负配对图片' : '搜索本地数据集'"
+        :placeholder="paired ? tx('搜索正负配对图片') : tx('搜索本地数据集')"
       />
-      <button class="outline" aria-label="刷新数据集" :disabled="loading" @click="load(offset)">
+      <button class="outline" :aria-label="tx('刷新数据集')" :disabled="loading" @click="load(offset)">
         <RefreshCw :size="15" />
       </button>
     </div>
     <p class="error" v-if="error || issue" role="alert">{{ error || issue }}</p>
     <div class="picks" :aria-busy="loading">
-      <p v-if="loading">正在读取…</p>
+      <p v-if="loading">{{ tx('正在读取…') }}</p>
       <p v-else-if="!rows.length">
         {{
           total > limit
-            ? '此页没有匹配的数据集，试试翻页或搜索。'
+            ? tx('此页没有匹配的数据集，试试翻页或搜索。')
             : query
-              ? '没有匹配的数据集。'
-              : '请先在数据集管理里添加' + (paired ? '正负配对图片' : '普通图文数据集') + '。'
+              ? tx('没有匹配的数据集。')
+              : tx('请先在数据集管理里添加{0}。', paired ? tx('正负配对图片') : tx('普通图文数据集'))
         }}
       </p>
       <template v-else v-for="item in rows" :key="item.id">
@@ -92,7 +93,7 @@ async function expand(row: Summary) {
         >
           <span>
             <strong>{{ item.name }}</strong>
-            <small>{{ picking === item.id ? '正在读取…' : details(item) }}</small>
+            <small>{{ picking === item.id ? tx('正在读取…') : details(item) }}</small>
           </span>
           <ChevronDown v-if="!paired && Number(item.info.groups) > 1" :size="15" />
           <Check v-else-if="chosen(item)" :size="16" />
@@ -108,7 +109,7 @@ async function expand(row: Summary) {
             @click="pick(item, i, entry.name || String(i + 1))"
           >
             <span>
-              {{ entry.name || '数据集 ' + (i + 1) }}
+              {{ entry.name || tx('数据集 {0}', i + 1) }}
               <small>{{ resolved(String(entry.params['data.directory'] || '')) }}</small>
             </span>
             <Check v-if="chosen(item, i)" :size="16" />
@@ -118,13 +119,17 @@ async function expand(row: Summary) {
       </template>
     </div>
     <div v-if="total > limit" class="pages">
-      <button :disabled="loading || !offset" aria-label="上一页" @click="load(Math.max(0, offset - limit))">
+      <button
+        :disabled="loading || !offset"
+        :aria-label="tx('上一页')"
+        @click="load(Math.max(0, offset - limit))"
+      >
         <ChevronLeft />
       </button>
       {{ 1 + Math.floor(offset / limit) }} / {{ Math.ceil(total / limit) }}
       <button
         :disabled="loading || offset + limit >= total"
-        aria-label="下一页"
+        :aria-label="tx('下一页')"
         @click="load(offset + limit)"
       >
         <ChevronRight />

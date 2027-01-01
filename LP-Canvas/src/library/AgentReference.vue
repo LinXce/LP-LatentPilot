@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { Bot, Check } from '@lucide/vue'
 import { fetchItem, type Item } from './state'
@@ -10,11 +11,13 @@ const instruction = computed(() => {
   const { kind, id, revision, collection } = props.row
   const reference = { kind, id, revision, ...(collection ? { group: props.index } : {}) }
   return [
-    'LP-LatentPilot 本机资源库',
+    tx('LP-LatentPilot 本机资源库'),
     JSON.stringify(reference),
-    '可用 lp_get 读取该 id，或在套件根目录用 PowerShell 运行下行命令。',
+    tx('可用 lp_get 读取该 id，或在套件根目录用 PowerShell 运行下行命令。'),
     `'${JSON.stringify({ id })}' | .\\lp-agent.cmd get --input -`,
-    '先核对版本。按我的要求先 plan 预览，再用相同请求和 digest 执行 apply。版本不符时先说明差异。不要启动训练。接口见 LP-Trainer/docs/19-Agent接入.md。',
+    tx(
+      '先核对版本。按我的要求先 plan 预览，再用相同请求和 digest 执行 apply。版本不符时先说明差异。不要启动训练。接口见 LP-Trainer/docs/19-Agent接入.md。',
+    ),
   ].join('\n')
 })
 watch(instruction, () => {
@@ -59,20 +62,20 @@ onScopeDispose(() => {
     <h2>{{ row.name }}</h2>
     <button
       class="agent-copy"
-      title="复制条目编号和版本给本机 Agent，不含路径和训练内容"
-      aria-label="复制给 Agent"
+      :title="tx('复制条目编号和版本给本机 Agent，不含路径和训练内容')"
+      :aria-label="tx('复制给 Agent')"
       @click="copy"
     >
       <Check v-if="state === 'copied'" />
       <Bot v-else />
-      {{ state === 'copied' ? '已复制' : '复制给 Agent' }}
+      {{ state === 'copied' ? tx('已复制') : tx('复制给 Agent') }}
     </button>
   </div>
   <p v-if="state === 'copied'" role="status">
-    已复制第 {{ row.revision }} 版引用。粘贴给 Agent 后，告诉它要改什么。
+    {{ tx('已复制第 {0} 版引用。粘贴给 Agent 后，告诉它要改什么。', row.revision) }}
   </p>
   <label v-if="state === 'manual'" class="agent-manual">
-    剪贴板不可用，请手动复制给 Agent
+    {{ tx('剪贴板不可用，请手动复制给 Agent') }}
     <textarea
       readonly
       rows="4"

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { engineMessage } from '../i18n/engine.ts'
+import { tx, messageMap } from '../i18n/core.ts'
 import { computed, defineAsyncComponent, ref, useId, watch } from 'vue'
 import { effectiveParameters, filterParameters } from '../flow/effectiveParameters'
 import { lost, paused } from '../run/state'
@@ -49,32 +51,32 @@ const which = computed(() => {
   const tasks = w?.nodes.filter((n) => n.kind === 'train') ?? []
   return tasks.length > 1
     ? tasks.find((n) => n.id === w?.target)?.label ||
-        '训练 ' + (tasks.findIndex((n) => n.id === w?.target) + 1)
+        tx('训练 {0}', tasks.findIndex((n) => n.id === w?.target) + 1)
     : ''
 })
 const checkingToRun = computed(() => checkIntent.value === 'run' && info.value?.state === 'checking')
 const heading = computed(() =>
   checkingToRun.value
-    ? '预检并运行'
+    ? tx('预检并运行')
     : info.value?.scope === 'statistics'
-      ? '数据集统计'
+      ? tx('数据集统计')
       : info.value?.scope === 'plan_preview'
-        ? '训练计划预览'
+        ? tx('训练计划预览')
         : info.value?.scope === 'preview'
-          ? '预处理预览'
+          ? tx('预处理预览')
           : info.value?.scope === 'model'
-            ? '模型检查'
+            ? tx('模型检查')
             : info.value?.scope === 'dataset'
-              ? '数据集检查'
-              : '训练预检',
+              ? tx('数据集检查')
+              : tx('训练预检'),
 )
-const stateText = {
+const stateText = messageMap({
   checking: '正在读取本地文件',
   ready: '检查通过',
   failed: '需要调整',
   blocked: '无法继续',
   download: '需要补齐模型',
-}
+})
 const tab = ref('概览'),
   filter = ref('')
 watch(
@@ -87,7 +89,7 @@ watch(
 )
 function showParameters(defaultsOnly: boolean) {
   tab.value = '生效参数'
-  filter.value = defaultsOnly ? '引擎默认' : ''
+  filter.value = defaultsOnly ? tx('引擎默认') : ''
 }
 watch(
   () => engineReview.value?.reviewDefaults,
@@ -135,48 +137,52 @@ function saveNative() {
       </span>
     </template>
     <details v-if="info.resume_changes?.length" :open="!!info.error" class="resume-changes summary-strip">
-      <summary>与续训来源相比 · {{ info.resume_changes.length }} 项设置变化</summary>
+      <summary>{{ tx('与续训来源相比 · {0} 项设置变化', info.resume_changes.length) }}</summary>
       <p v-for="field in info.resume_changes" :key="field.key">
         <span :title="field.key">{{ label(field.key) }}</span>
         <b v-if="field.before != null">{{ display(field.before) }} → {{ display(field.after) }}</b>
-        <span v-else>已更改</span>
+        <span v-else>{{ tx('已更改') }}</span>
       </p>
-      <small>列出来源任务与当前配置的差异，能否恢复以完整预检为准。</small>
+      <small>{{ tx('列出来源任务与当前配置的差异，能否恢复以完整预检为准。') }}</small>
     </details>
     <template v-if="info.state === 'checking'">
-      <p v-if="checkingToRun" class="run-hint">检查通过后自动加入训练队列。关闭预检弹窗可取消本次运行。</p>
+      <p v-if="checkingToRun" class="run-hint">
+        {{ tx('检查通过后自动加入训练队列。关闭预检弹窗可取消本次运行。') }}
+      </p>
       <CheckProgress :progress="info.progress" />
     </template>
     <template v-else-if="info.error">
-      <p class="error">{{ info.error.message }}</p>
+      <p class="error">{{ engineMessage(info.error.message) }}</p>
       <ProjectionFix
         v-if="info.scope === 'train' && info.error.code === 'projection_conflict' && info.error.adjustment"
         :adjustment="info.error.adjustment"
       />
       <p v-if="info.guidance" class="recovery-tip summary-strip">
-        <strong>{{ info.guidance.title }}</strong>
-        {{ info.guidance.help }}
+        <strong>{{ engineMessage(info.guidance.title) }}</strong>
+        {{ engineMessage(info.guidance.help) }}
       </p>
       <button v-if="info.error.node" class="outline" @click="locate(info.error.node, info.error.field)">
-        定位{{ info.error.field ? label(info.error.field) : '节点' }}
+        {{ tx('定位{0}', info.error.field ? label(info.error.field) : tx('节点')) }}
         <ArrowUpRight :size="15" />
       </button>
       <div v-if="otherIssues.length" class="other-issues">
-        <h4>当前分支还需核对</h4>
+        <h4>{{ tx('当前分支还需核对') }}</h4>
         <button
           v-for="({ row, issue: item }, i) in otherIssues"
           :key="i"
           @click="locate(row.node.id, item.field)"
         >
-          <span>{{ row.title }} · {{ item.message }}</span>
+          <span>{{ row.title }} · {{ engineMessage(item.message) }}</span>
           <ArrowUpRight :size="14" />
         </button>
       </div>
-      <button v-if="info.scope === 'train'" class="prepare-all" @click="prepare">打开训练准备</button>
+      <button v-if="info.scope === 'train'" class="prepare-all" @click="prepare">
+        {{ tx('打开训练准备') }}
+      </button>
     </template>
     <template v-else>
       <p v-if="which && info.scope === 'train'">
-        本次只执行　
+        {{ tx('本次只执行　') }}
         <strong>{{ which }}</strong>
       </p>
       <EngineVersionReview
@@ -184,18 +190,24 @@ function saveNative() {
         :key="info.id"
         :expired="expired"
         :multiple="!!which"
-        :filtered="info.native ? tab === '生效参数' && filter === '引擎默认' : undefined"
+        :filtered="info.native ? tab === '生效参数' && filter === tx('引擎默认') : undefined"
         @parameters="showParameters"
       />
       <p v-if="info.initial" class="starting-mode">
         <template v-if="info.initial.mode === 'weights'">
-          {{ info.initial.origin?.ema ? 'EMA ' : '' }}权重初始化 · 从第 0 步开始，重新创建优化器
+          {{ tx('{0}权重初始化 · 从第 0 步开始，重新创建优化器', info.initial.origin?.ema ? 'EMA ' : '') }}
         </template>
         <template v-else-if="info.start_step != null">
-          完整续训 · 已完成 {{ info.start_step }} 步，下一步 {{ info.start_step + 1 }}，总目标
-          {{ info.plan?.total_steps }} 步
+          {{
+            tx(
+              '完整续训 · 已完成 {0} 步，下一步 {1}，总目标 {2} 步',
+              info.start_step,
+              info.start_step + 1,
+              info.plan?.total_steps,
+            )
+          }}
         </template>
-        <template v-else>完整续训 · 补齐模型后再核验恢复进度</template>
+        <template v-else>{{ tx('完整续训 · 补齐模型后再核验恢复进度') }}</template>
       </p>
       <div v-if="info.native" class="tabs">
         <button
@@ -204,7 +216,7 @@ function saveNative() {
           :class="{ selected: tab === t }"
           @click="tab = t"
         >
-          {{ t }}
+          {{ tx(t) }}
         </button>
       </div>
       <BatchAdvice
@@ -219,8 +231,12 @@ function saveNative() {
       />
       <CheckOverview v-if="tab === '概览'" :info="info" :flow="checkedFlow" @locate="locate" />
       <div v-else-if="tab === '生效参数'">
-        <input v-model="filter" aria-label="筛选生效参数" placeholder="筛选参数、原生字段或来源" />
-        <p>引擎解析后的值与来源。概览按当前数据集和批次换算训练进度。</p>
+        <input
+          v-model="filter"
+          :aria-label="tx('筛选生效参数')"
+          :placeholder="tx('筛选参数、原生字段或来源')"
+        />
+        <p>{{ tx('引擎解析后的值与来源。概览按当前数据集和批次换算训练进度。') }}</p>
         <div v-for="f in fields" :key="f.key" class="source-row">
           <span>
             {{ f.title }}
@@ -233,7 +249,7 @@ function saveNative() {
         </div>
       </div>
       <div v-else>
-        <p>含本机绝对路径与提示词。导出前请确认分享范围。</p>
+        <p>{{ tx('含本机绝对路径与提示词。导出前请确认分享范围。') }}</p>
         <pre>{{ info.native }}</pre>
       </div>
     </template>
@@ -242,8 +258,13 @@ function saveNative() {
       v-if="!expired && info.scope === 'train' && info.state === 'download' && info.models"
     >
       <input type="checkbox" :disabled="busy" v-model="approved" />
-      我允许本次从 Hugging Face 下载上面列出的 {{ info.models.missing.length }} 个缺件（共
-      {{ bytes(info.models.download_bytes) }}）。清单扩大时重新确认。
+      {{
+        tx(
+          '我允许本次从 Hugging Face 下载上面列出的 {0} 个缺件（共 {1}）。清单扩大时重新确认。',
+          info.models.missing.length,
+          bytes(info.models.download_bytes),
+        )
+      }}
     </label>
     <p v-if="issue" class="error">{{ issue }}</p>
     <template #footer>
@@ -254,15 +275,17 @@ function saveNative() {
       </div>
       <button v-if="info.native" class="outline" @click="saveNative">
         <FileOutput :size="15" />
-        导出 TOML
+        {{ tx('导出 TOML') }}
       </button>
       <div class="grow" />
       <button class="outline" :disabled="busy" @click="dismiss">
-        {{ checkingToRun ? '取消运行' : info.state === 'checking' ? '取消检查' : returnToEditor }}
+        {{ checkingToRun ? tx('取消运行') : info.state === 'checking' ? tx('取消检查') : returnToEditor }}
       </button>
-      <p v-if="!canSubmit && info.scope === 'train'" class="warning">服务缺少训练控制能力，请检查版本。</p>
+      <p v-if="!canSubmit && info.scope === 'train'" class="warning">
+        {{ tx('服务缺少训练控制能力，请检查版本。') }}
+      </p>
       <button v-if="expired && canSubmit" class="primary" :disabled="busy || !!pending" @click="repeat">
-        重新预检
+        {{ tx('重新预检') }}
       </button>
       <button
         v-else-if="canSubmit && info.scope === 'train' && info.state === 'download'"
@@ -272,7 +295,7 @@ function saveNative() {
         @click="submit"
       >
         <CloudDownload :size="16" />
-        {{ busy ? '正在提交' : '排队补齐并训练' }}
+        {{ busy ? tx('正在提交') : tx('排队补齐并训练') }}
       </button>
       <button
         v-else-if="canSubmit && info.scope === 'train' && info.state === 'ready'"
@@ -282,7 +305,7 @@ function saveNative() {
         @click="submit"
       >
         <ListPlus :size="16" />
-        {{ busy ? '正在提交' : '排队运行' + (which ? ' ' + which : '') }}
+        {{ busy ? tx('正在提交') : tx('排队运行{0}', which ? ' ' + which : '') }}
       </button>
     </template>
   </Modal>

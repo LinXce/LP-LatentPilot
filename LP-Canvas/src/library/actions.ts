@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef, onScopeDispose, type Ref } from 'vue'
 import { api, notify, updateRoots } from '../client'
 import {
@@ -64,7 +65,7 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
           return
         }
         if (fromNode && n?.kind === 'dataset' && kind.value === 'dataset') {
-          if (!supportsSets.value) throw Error('请先升级本机服务以保存多个数据集')
+          if (!supportsSets.value) throw Error(tx('请先升级本机服务以保存多个数据集'))
           const collection = captureSubsets(doc.value, n)
           form.value = {
             kind: 'dataset',
@@ -99,7 +100,13 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
           collection = { ...collection, entries }
         }
       }
-      form.value = { kind: row.kind, name: row.name.slice(0, 114) + ' 副本', payload, collection, active }
+      form.value = {
+        kind: row.kind,
+        name: tx('{0} 副本', row.name.slice(0, 114)),
+        payload,
+        collection,
+        active,
+      }
       return
     }
     const page = activePage.value
@@ -162,23 +169,24 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
       ])
       if (!alive || readonly.value || !available.value) return
       if (row.revision !== latest.revision || latest.kind !== row.kind)
-        throw Error('条目或本机路径已更改，请刷新后重新选择')
+        throw Error(tx('条目或本机路径已更改，请刷新后重新选择'))
       const choice = selectedItem(latest, index)
       if (batch || latest.collection?.paired ? latest.issues.length : choice.issues.length)
-        throw Error('条目或本机路径已更改，请刷新后重新选择')
-      if (before !== doc.value) throw Error('当前画布已经更改，请重新选择')
+        throw Error(tx('条目或本机路径已更改，请刷新后重新选择'))
+      if (before !== doc.value) throw Error(tx('当前画布已经更改，请重新选择'))
       if (latest.kind === 'workflow') {
         const w = readWorkflow(JSON.stringify(latest.payload))
         notify(openPage(w, latest))
       } else {
         if (batch && (latest.kind !== 'dataset' || !latest.collection))
-          throw Error('该数据集不支持批量添加')
+          throw Error(tx('该数据集不支持批量添加'))
         const change = latest.collection?.paired
           ? applyPair(before, latest.collection, target)
           : batch && latest.collection
             ? appendSubsets(before, latest.collection.entries, target, latest.name, directoryId)
             : applyPreset(before, latest.kind, choice.payload as Params, target, onlyDirectory, directoryId)
-        if (exceedsCapacity(change.nodes.length, change.edges.length)) throw Error('应用后将超出画布容量')
+        if (exceedsCapacity(change.nodes.length, change.edges.length))
+          throw Error(tx('应用后将超出画布容量'))
         if (!edit({ nodes: change.nodes, edges: change.edges })) return
         select(change.selected)
         focus.value = { id: change.selected }
@@ -186,13 +194,13 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
       void visit(latest)
       opened.value = undefined
       const detail = latest.collection?.paired
-        ? ' · 正负配对'
+        ? tx(' · 正负配对')
         : batch
-          ? ' · ' + latest.collection?.entries.length + ' 个数据集'
+          ? tx(' · {0} 个数据集', latest.collection?.entries.length)
           : latest.collection && latest.collection.entries.length > 1
             ? ' · ' + latest.collection.entries[index].name
             : ''
-      if (latest.kind !== 'workflow') notify('已应用「' + row.name + detail + '」，可按 Ctrl Z 撤销')
+      if (latest.kind !== 'workflow') notify(tx('已应用「{0}{1}」，可按 Ctrl Z 撤销', row.name, detail))
       return true
     } catch (e) {
       error.value = message(e)

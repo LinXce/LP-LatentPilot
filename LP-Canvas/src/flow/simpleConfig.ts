@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import type { Block } from './types.ts'
 import { durationKeys } from './duration.ts'
 import { mixtureKeys } from './mixture.ts'
@@ -6,12 +7,48 @@ import { sizeKeys } from './size.ts'
 // Whitelist the short form, after resolving links, units and conditional fields.
 // Every editable value is owned by the original node, including shared inputs.
 export const steps = [
-  { id: 'model', title: '底模', kinds: ['model', 'dit', 'text_encoder', 'tokenizer', 'vae'] },
-  { id: 'data', title: '数据集', kinds: ['subset', 'slider', 'caption', 'dataset', 'buckets'] },
-  { id: 'method', title: '微调方式', kinds: ['adapter', 'new_lora', 'weights', 'state'] },
-  { id: 'train', title: '训练', kinds: ['train_stage', 'train', 'batch', 'optimizer'] },
-  { id: 'runtime', title: '显存与加速', kinds: ['runtime', 'precision'] },
-  { id: 'output', title: '保存', kinds: ['output', 'checkpoint'] },
+  {
+    id: 'model',
+    get title() {
+      return tx('底模')
+    },
+    kinds: ['model', 'dit', 'text_encoder', 'tokenizer', 'vae'],
+  },
+  {
+    id: 'data',
+    get title() {
+      return tx('数据集')
+    },
+    kinds: ['subset', 'slider', 'caption', 'dataset', 'buckets'],
+  },
+  {
+    id: 'method',
+    get title() {
+      return tx('微调方式')
+    },
+    kinds: ['adapter', 'new_lora', 'weights', 'state'],
+  },
+  {
+    id: 'train',
+    get title() {
+      return tx('训练')
+    },
+    kinds: ['train_stage', 'train', 'batch', 'optimizer'],
+  },
+  {
+    id: 'runtime',
+    get title() {
+      return tx('显存与加速')
+    },
+    kinds: ['runtime', 'precision'],
+  },
+  {
+    id: 'output',
+    get title() {
+      return tx('保存')
+    },
+    kinds: ['output', 'checkpoint'],
+  },
 ] as const
 export type SimpleStep = (typeof steps)[number]['id']
 

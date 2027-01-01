@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { readonly } from '../flow/editor'
 import { fieldsFor, switchDuration, switchSize, switchWarmup, switchMixture } from '../flow/fields'
@@ -15,14 +16,14 @@ const unit = computed(() => unitFor(props.name)!)
 const fields = computed(() => fieldsFor(props.node))
 const choices = computed(() =>
   unit.value.keys.map((key, index) => {
-    const label = unit.value.names[index]
+    const label = tx(unit.value.names[index])
     const available = !!fields.value[key]
     return {
       key,
       label,
-      name: '按' + label + '设置',
+      name: tx('按{0}设置', label),
       disabled: !available,
-      hint: available ? hint(key) : '当前服务不支持此单位',
+      hint: available ? hint(key) : tx('当前服务不支持此单位'),
     }
   }),
 )
@@ -36,25 +37,31 @@ function hint(key: UnitKey) {
   const active = key === props.name
   const f = fields.value
   if (isMixture(key))
-    return key === shareKey ? '多个训练集按正整数份数分配，例如 60、25、15' : '每张图每轮重复指定次数'
+    return key === shareKey
+      ? tx('多个训练集按正整数份数分配，例如 60、25、15')
+      : tx('每张图每轮重复指定次数')
   if (isDuration(key)) {
-    if (active) return key === steps ? '每次优化器更新计 1 步' : '完整遍历一次训练数据计 1 轮'
-    return '切换后使用 ' + durationValue(props.node, key, f) + (key === steps ? ' 步' : ' 轮')
+    if (active) return key === steps ? tx('每次优化器更新计 1 步') : tx('完整遍历一次训练数据计 1 轮')
+    return tx('切换后使用 {0}{1}', durationValue(props.node, key, f), key === steps ? tx(' 步') : tx(' 轮'))
   }
   if (isWarmup(key)) {
     if (active)
-      return key === warmupRatio ? '按总步数的比例预热，0.05 表示 5%' : '按优化器更新次数预热，0 关闭'
+      return key === warmupRatio
+        ? tx('按总步数的比例预热，0.05 表示 5%')
+        : tx('按优化器更新次数预热，0 关闭')
     const value = warmupValue(props.node, key, f)
     return value
-      ? '切换后使用 ' + value + (key === warmupRatio ? ' 的预热比例' : ' 步预热')
-      : '切换后填入预热值，0 关闭'
+      ? tx('切换后使用 {0}{1}', value, key === warmupRatio ? tx(' 的预热比例') : tx(' 步预热'))
+      : tx('切换后填入预热值，0 关闭')
   }
   if (active)
-    return key === resolutionKey ? '按参考边长的平方限制像素数' : '直接限制总像素数，1 MP 为 100 万像素'
+    return key === resolutionKey
+      ? tx('按参考边长的平方限制像素数')
+      : tx('直接限制总像素数，1 MP 为 100 万像素')
   if (key === resolutionKey)
-    return '切换后向下对齐到 ' + alignedSide(Number(props.node.params[mpKey]), f[key]) + ' px'
+    return tx('切换后向下对齐到 {0} px', alignedSide(Number(props.node.params[mpKey]), f[key]))
   const side = Number(props.node.params[resolutionKey] ?? f[resolutionKey].default)
-  return '切换后使用 ' + (rememberedMP(props.node, side, f) ?? mpForSide(side)) + ' MP'
+  return tx('切换后使用 {0} MP', rememberedMP(props.node, side, f) ?? mpForSide(side))
 }
 </script>
 <template>

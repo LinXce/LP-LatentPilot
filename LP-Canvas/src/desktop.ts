@@ -1,3 +1,4 @@
+import type { Locale } from './i18n/core.ts'
 import type { Design } from './design.ts'
 import { nextTick, ref, shallowRef } from 'vue'
 import { createExitGate, type ExitGateMessage } from './exitGate.ts'
@@ -17,6 +18,7 @@ type Reply =
   | `close-${'shown' | 'ready' | 'blocked' | 'unsaved' | CloseAction}:${string}`
   | 'unsaved'
   | `appearance-${Design}-${'light' | 'dark'}`
+  | `language-${'' | 'preview-'}${Locale}`
   | 'monitor-dark'
   | 'monitor-light'
 type Listener = (event: MessageEvent<unknown>) => void
@@ -81,6 +83,9 @@ export function onUpdate(listener: (json: string) => void) {
 }
 export const maximized = ref(false)
 const manual = ref(false)
+export function monitorLanguage(language: Locale, temporary: boolean) {
+  desktop()?.postMessage(temporary ? `language-preview-${language}` : `language-${language}`)
+}
 export function monitorAppearance(design: Design, theme: 'light' | 'dark') {
   desktop()?.postMessage(`appearance-${design}-${theme}`)
 }

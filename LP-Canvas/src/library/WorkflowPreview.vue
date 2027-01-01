@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx, messageMap, uiLocale } from '../i18n/core.ts'
 import { computed, ref, watchPostEffect } from 'vue'
 import { offline, modelKey } from '../flow/catalog'
 import { canvasPalette } from '../ui/canvasPalette'
@@ -10,12 +11,12 @@ const props = defineProps<{ graph: Workflow; label?: string; showParts?: boolean
 const parts = computed(() => {
   const names = new Map<string, number>()
   for (const n of props.graph.nodes) {
-    const title = offline.capabilities.nodes[n.kind]?.title || n.kind
+    const title = tx(offline.capabilities.nodes[n.kind]?.title ?? n.kind)
     names.set(title, (names.get(title) ?? 0) + 1)
   }
-  return [...names].map(([title, count]) => title + (count > 1 ? ' × ' + count : '')).join('、')
+  return [...names].map(([title, count]) => title + (count > 1 ? ' × ' + count : '')).join(tx('、'))
 })
-const captions: Record<string, string> = {
+const captions: Record<string, string> = messageMap({
   model: '底模',
   adapter: '微调',
   output: '输出',
@@ -33,6 +34,17 @@ const captions: Record<string, string> = {
   state: '续训',
   new_lora: 'LoRA',
   weights: '权重',
+})
+const shortEnglish: Record<string, string> = {
+  dataset: 'Process',
+  subset: 'Dataset',
+  runtime: 'Compute',
+  slider: 'Slider',
+  train: 'Train',
+  checkpoint: 'Resume',
+  state: 'State',
+  optimizer: 'Optim.',
+  adapter: 'Tune',
 }
 const preview = ref<HTMLCanvasElement>()
 const models = computed(() =>
@@ -42,7 +54,7 @@ const models = computed(() =>
         .filter((n) => n.kind === 'model')
         .map((n) => display(n.params[modelKey] ?? 'moss_image_base')),
     ),
-  ].join('、'),
+  ].join(tx('、')),
 )
 // Render the saved graph, never touching the live viewport. One canvas also
 // keeps a large workflow from adding thousands of controls to the dialog.
@@ -111,8 +123,12 @@ watchPostEffect(() => {
     }
     // Keep the thumbnail legible without creating one DOM element per node.
     if (props.showParts && width(n) * scaleX >= 76 && height(n) * s >= (props.compact ? 32 : 53)) {
-      const text = captions[n.kind] ?? offline.capabilities.nodes[n.kind]?.title
-      if (!text || (text.length > 4 && n.kind !== 'dataset')) continue
+      const en = uiLocale() === 'en-US'
+      const text =
+        (en && shortEnglish[n.kind]) ||
+        captions[n.kind] ||
+        tx(offline.capabilities.nodes[n.kind]?.title ?? '')
+      if (!text || (text.length > (en ? 10 : 4) && n.kind !== 'dataset')) continue
       ctx.save()
       ctx.translate(n.x + width(n) / 2, n.y + (height(n) + 26) / 2)
       ctx.scale(1 / scaleX, 1 / s)
@@ -133,24 +149,24 @@ watchPostEffect(() => {
     class="flow-preview"
     width="996"
     :height="compact ? 274 : 380"
-    :aria-label="label || '已保存工作流的节点与连线'"
+    :aria-label="label || tx('已保存工作流的节点与连线')"
   />
-  <p v-else>空白工作流</p>
+  <p v-else>{{ tx('空白工作流') }}</p>
   <dl class="record-fields">
     <template v-if="models && !compact">
-      <dt>底模</dt>
+      <dt>{{ tx('底模') }}</dt>
       <dd>{{ models }}</dd>
     </template>
-    <dt>画布结构</dt>
+    <dt>{{ tx('画布结构') }}</dt>
     <dd>
       <details v-if="showParts" class="preview-parts">
-        <summary>{{ graph.nodes.length }} 个节点，{{ graph.edges.length }} 条连接</summary>
+        <summary>{{ tx('{0} 个节点，{1} 条连接', graph.nodes.length, graph.edges.length) }}</summary>
         <p>{{ parts }}</p>
       </details>
-      <template v-else>{{ graph.nodes.length }} 个节点，{{ graph.edges.length }} 条连接</template>
+      <template v-else>{{ tx('{0} 个节点，{1} 条连接', graph.nodes.length, graph.edges.length) }}</template>
     </dd>
     <template v-if="!compact">
-      <dt>训练目标</dt>
+      <dt>{{ tx('训练目标') }}</dt>
       <dd
         v-if="
           showParts &&
@@ -158,12 +174,12 @@ watchPostEffect(() => {
           graph.nodes.some((n) => n.kind === 'preview')
         "
       >
-        仅预览数据，不提交训练
+        {{ tx('仅预览数据，不提交训练') }}
       </dd>
-      <dd v-else>{{ graph.nodes.filter((n) => n.kind === 'train').length }} 个</dd>
+      <dd v-else>{{ tx('{0} 个', graph.nodes.filter((n) => n.kind === 'train').length) }}</dd>
     </template>
     <template v-if="graph.engine">
-      <dt>来源引擎</dt>
+      <dt>{{ tx('来源引擎') }}</dt>
       <dd>{{ graph.engine }}</dd>
     </template>
   </dl>

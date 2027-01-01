@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watchPostEffect } from 'vue'
 import type { Block } from '../flow/types'
 import { bounds, color, width, height } from '../flow/visual'
@@ -74,7 +75,7 @@ function recenter(e: PointerEvent) {
   <div class="hud mini">
     <canvas
       ref="layer"
-      aria-label="工作流缩略图"
+      :aria-label="tx('工作流缩略图')"
       :width="widthPx * scale"
       :height="heightPx * scale"
       @pointerdown.stop="recenter"

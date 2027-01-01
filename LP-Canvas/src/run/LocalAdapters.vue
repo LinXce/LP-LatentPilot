@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import ComparisonStrengths from './ComparisonStrengths.vue'
 import { computed, ref } from 'vue'
 import { FileBox, FolderOpen, Layers, Plus, X } from '@lucide/vue'
@@ -37,7 +38,7 @@ function assign(value: unknown) {
     return
   }
   if (value !== prior && d.ids.includes(value)) {
-    error.value = '已选择这份权重'
+    error.value = tx('已选择这份权重')
     return
   }
   d.ids.splice(editing.value, 1, value)
@@ -51,8 +52,8 @@ function assign(value: unknown) {
         <Layers :size="16" />
         LoRA / LoKr
       </h3>
-      <small v-if="single">{{ files.length ? '单份权重' : '可选 · 当前仅用底模' }}</small>
-      <small v-else>已选 {{ files.length }} 份</small>
+      <small v-if="single">{{ files.length ? tx('单份权重') : tx('可选 · 当前仅用底模') }}</small>
+      <small v-else>{{ tx('已选 {0} 份', files.length) }}</small>
     </div>
     <div class="picked scroll" v-if="files.length">
       <div v-for="(file, i) in files" :key="file" class="local-file">
@@ -60,12 +61,12 @@ function assign(value: unknown) {
           class="filename"
           :title="resolved(file)"
           @click="editing = i"
-          :aria-label="'更换权重 ' + (i + 1)"
+          :aria-label="tx('更换权重 {0}', i + 1)"
         >
           <FileBox :size="15" />
           <span>{{ file.split('/').pop() }}</span>
         </button>
-        <button :aria-label="'移除权重 ' + (i + 1)" title="移除此权重" @click="remove(i)">
+        <button :aria-label="tx('移除权重 {0}', i + 1)" :title="tx('移除此权重')" @click="remove(i)">
           <X :size="15" />
         </button>
       </div>
@@ -77,12 +78,12 @@ function assign(value: unknown) {
       @click="editing = files.length"
     >
       <component :is="files.length ? Plus : FolderOpen" :size="15" />
-      {{ files.length ? '添加权重' : '选择本地权重' }}
+      {{ files.length ? tx('添加权重') : tx('选择本地权重') }}
       <span v-if="!files.length" aria-hidden="true">.safetensors</span>
     </button>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <label v-if="single && files.length" class="strength">
-      权重强度
+      {{ tx('权重强度') }}
       <input type="number" min="-100" max="100" step="0.1" v-model.number="draft.strength" />
     </label>
     <ComparisonStrengths v-if="!single" :draft="draft" />

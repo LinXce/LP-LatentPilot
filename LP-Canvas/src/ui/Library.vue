@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { ref, computed } from 'vue'
 import PixelGlyph from './PixelGlyph.vue'
 import { classic } from '../theme'
@@ -20,28 +21,33 @@ function toggle(name: string) {
 }
 </script>
 <template>
-  <aside class="library pane" aria-label="节点库" @keydown="browse">
+  <aside class="library pane" :aria-label="tx('节点库')" @keydown="browse">
     <div class="pane-title">
       <i v-if="classic" class="pixel-tile"><PixelGlyph name="grid" :size="14" /></i>
       <LayoutGrid v-else class="pane-icon" :size="17" aria-hidden="true" />
-      <strong>节点库</strong>
-      <button title="收起节点库" @click="library = false"><PanelLeftClose :size="16" /></button>
+      <strong>{{ tx('节点库') }}</strong>
+      <button :title="tx('收起节点库')" @click="library = false"><PanelLeftClose :size="16" /></button>
     </div>
     <label class="filter">
       <Search :size="15" />
-      <input v-model="needle" placeholder="搜索节点" aria-label="搜索节点" aria-describedby="node-usage" />
+      <input
+        v-model="needle"
+        :placeholder="tx('搜索节点')"
+        :aria-label="tx('搜索节点')"
+        aria-describedby="node-usage"
+      />
     </label>
     <button
       v-if="canUsePresets && !readonly"
       class="my-presets"
-      title="我的预设"
+      :title="tx('我的预设')"
       @click="openPresets('insert', [])"
     >
       <BookMarked :size="14" />
-      我的预设
+      {{ tx('我的预设') }}
     </button>
     <div id="node-usage" class="node-usage">
-      {{ readonly ? '只读快照 · 可查看节点' : '点名称查看，点 + 添加' }}
+      {{ readonly ? tx('只读快照 · 可查看节点') : tx('点名称查看，点 + 添加') }}
     </div>
     <div class="scroll">
       <section v-for="g in found" :key="g.name">
@@ -52,7 +58,7 @@ function toggle(name: string) {
           @click="toggle(g.name)"
         >
           <ChevronDown :size="14" :class="{ rotated: !needle && closed.has(g.name) }" />
-          {{ g.name }}
+          {{ tx(g.name) }}
           <small>{{ g.kinds.length }}</small>
         </button>
         <template v-if="!closed.has(g.name) || needle">
@@ -67,7 +73,7 @@ function toggle(name: string) {
           />
         </template>
       </section>
-      <p v-if="!found.length" class="tip" role="status">没有符合条件的节点</p>
+      <p v-if="!found.length" class="tip" role="status">{{ tx('没有符合条件的节点') }}</p>
     </div>
   </aside>
 </template>

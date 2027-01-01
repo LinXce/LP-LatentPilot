@@ -3,6 +3,8 @@ import test from 'node:test'
 import { example, link, node, newBlock, offline } from '../src/flow/graph.ts'
 import { defaultWorkflow, preset } from '../src/flow/trainingTemplates.ts'
 import { prepareReuse, previewReuse } from '../src/flow/trainingReuse.ts'
+import { withMessages } from '../src/i18n/core.ts'
+import { english } from '../src/i18n/english.ts'
 import { effective, expandParts } from '../src/flow/modules.ts'
 import { recordEdit, stepHistory } from '../src/flow/pageHistory.ts'
 import { exchange } from '../src/flow/documents.ts'
@@ -158,6 +160,22 @@ test('a shared branch, shared value, resume or incompatible ranks refuse the who
   assert.throws(() => apply(example(), ['rank'], r), /范围|无效/)
   assert.throws(() => apply(example(), []), /先选择/)
 })
+test('reuse localizes built-in names without translating a user label or changing applied values', () => {
+  const w = defaultWorkflow()
+  const data = record()
+  const rank = (flow: Workflow) => node(apply(flow, ['rank'], data), 'adapter')!.params
+  const expected = rank(w)
+  const shared = example()
+  shared.nodes.push(newBlock('train', 0, 400, {}, 'other'))
+  shared.edges.push(link('adapter', 'other', 'adapted'))
+  withMessages('en', english, () => {
+    assert.deepEqual(rank(w), expected)
+    assert.match(option(shared, 'rank', data).reason!, /share Adapter/)
+    node(shared, 'adapter')!.label = '训练任务'
+    assert.match(option(shared, 'rank', data).reason!, /share 训练任务/)
+  })
+})
+
 test('full-matrix LoKr parks incompatible overrides without sending them to the engine', () => {
   const w = example(),
     r = record()
@@ -176,7 +194,10 @@ test('full-matrix LoKr parks incompatible overrides without sending them to the 
   assert.equal(adapter.inactive?.['lokr.rank_dropout'], 0.1)
   for (const key of ['lokr.alpha', 'lokr.rank_dropout']) {
     assert.equal(changes.find((c) => c.key === key)?.after, '未启用')
-    assert.equal(exchange(next, 'test').nodes.some((n) => key in n.params), false)
+    assert.equal(
+      exchange(next, 'test').nodes.some((n) => key in n.params),
+      false,
+    )
   }
 })
 test('manual acceleration uses the actual graph, never a measured hardware choice or device path', () => {

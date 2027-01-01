@@ -185,6 +185,24 @@ await withPage(
     await body.locator('.calendar').waitFor()
     assert.match(await body.locator('.training-timeline').innerText(), /12 次/)
     await shot('training-timeline')
+    // The English event name and count used to wrap into the next lane.
+    for (const lang of ['en', 'zh-CN']) {
+      await page.evaluate((newValue) => {
+        window.dispatchEvent(new StorageEvent('storage', { key: 'lp.canvas.language', newValue }))
+      }, lang)
+      await page.locator('html[lang="' + lang + '"]').waitFor()
+      const lanes = body.locator('.training-timeline .lane')
+      assert.ok((await lanes.count()) >= 2)
+      assert.ok(
+        await lanes.evaluateAll((rows) =>
+          rows.every((row) => {
+            const lane = row.getBoundingClientRect()
+            const label = row.querySelector('.row-label').getBoundingClientRect()
+            return label.top >= lane.top - 1 && label.bottom <= lane.bottom + 1 && label.right <= lane.left
+          }),
+        ),
+      )
+    }
     await tab('对比').click()
     await body.getByText(/已固定当前记录/).waitFor()
     await choose(ids[1])

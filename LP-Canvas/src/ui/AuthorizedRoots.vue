@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx, uiLocale } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
 import { Search } from '@lucide/vue'
 import { roles } from '../flow/resources'
@@ -10,7 +11,13 @@ const order = ref<'original' | 'asc' | 'desc'>('original')
 const missingOnly = ref(false)
 const missing = computed(() => props.items.filter((row) => !row.available).length)
 const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replaceAll('\\', '/')
-const byName = new Intl.Collator('zh-Hans-CN-u-co-pinyin', { numeric: true, sensitivity: 'base' })
+const byName = computed(
+  () =>
+    new Intl.Collator(uiLocale() === 'zh-CN' ? 'zh-Hans-CN-u-co-pinyin' : 'en-US', {
+      numeric: true,
+      sensitivity: 'base',
+    }),
+)
 const showTools = computed(() => props.items.length > 8 || !!query.value || order.value !== 'original')
 const rows = computed(() => {
   const words = normalize(query.value).split(/\s+/).filter(Boolean)
@@ -22,7 +29,8 @@ const rows = computed(() => {
   })
   if (order.value !== 'original') {
     const sign = order.value === 'asc' ? 1 : -1
-    result.sort((a, b) => sign * (byName.compare(a.name, b.name) || byName.compare(a.path, b.path)))
+    const { compare } = byName.value
+    result.sort((a, b) => sign * (compare(a.name, b.name) || compare(a.path, b.path)))
   }
   return result
 })
@@ -46,30 +54,30 @@ watch(missing, (count) => {
         type="search"
         v-model="query"
         maxlength="260"
-        aria-label="搜索授权目录"
-        :placeholder="settings ? '搜索目录用途或路径' : '搜索授权目录'"
+        :aria-label="tx('搜索授权目录')"
+        :placeholder="settings ? tx('搜索目录用途或路径') : tx('搜索授权目录')"
         @keydown.esc="!$event.isComposing && query && ($event.preventDefault(), (query = ''))"
       />
       <small role="status">{{ rows.length }} / {{ items.length }}</small>
     </label>
-    <select v-model="order" aria-label="授权目录排序">
-      <option value="original">登记顺序</option>
-      <option value="asc">首字母 A → Z</option>
-      <option value="desc">首字母 Z → A</option>
+    <select v-model="order" :aria-label="tx('授权目录排序')">
+      <option value="original">{{ tx('登记顺序') }}</option>
+      <option value="asc">{{ tx('首字母 A → Z') }}</option>
+      <option value="desc">{{ tx('首字母 Z → A') }}</option>
     </select>
     <button
       v-if="settings && missing"
       class="outline"
       :aria-pressed="missingOnly"
       @click="missingOnly = !missingOnly"
-      aria-label="只看失效目录"
+      :aria-label="tx('只看失效目录')"
     >
-      只看失效 · {{ missing }}
+      {{ tx('只看失效 · {0}', missing) }}
     </button>
   </div>
   <div ref="list" :class="{ 'root-results': showTools }">
     <template v-for="row in rows" :key="row.id"><slot :item="row" /></template>
-    <p v-if="!rows.length && items.length">没有匹配的授权目录。</p>
+    <p v-if="!rows.length && items.length">{{ tx('没有匹配的授权目录。') }}</p>
   </div>
 </template>
 <style scoped>

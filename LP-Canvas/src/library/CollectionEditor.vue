@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, nextTick } from 'vue'
 import { ChevronUp, ChevronDown, Plus, Copy, Trash2, Star, Folder, Box } from '@lucide/vue'
 import { label } from '../flow/labels'
@@ -30,7 +31,7 @@ const removing = ref(false)
 const details = ref(false)
 const expanded = computed(() => props.multiple && (details.value || group.value.entries.length > 1))
 const model = props.kind === 'model'
-const title = model ? '路径组' : '数据集'
+const title = computed(() => (model ? tx('路径组') : tx('数据集')))
 const row = computed(() => group.value.entries[index.value])
 const data = computed(() => cleaned(props.kind, row.value.params))
 const list = ref<HTMLElement>()
@@ -71,7 +72,7 @@ function alter(operation: Operation) {
 }
 function hint(entry: Entry) {
   const path = representative(entry.params)
-  return path ? resolved(path) : '等待绑定'
+  return path ? resolved(path) : tx('等待绑定')
 }
 </script>
 <template>
@@ -79,18 +80,18 @@ function hint(entry: Entry) {
     <aside v-if="expanded" class="group-index">
       <div class="group-index-head">
         <strong>
-          {{ model ? '模型路径组' : '数据集列表' }}
+          {{ model ? tx('模型路径组') : tx('数据集列表') }}
           <span>{{ group.entries.length }}</span>
         </strong>
         <button
           class="outline"
           :disabled="group.entries.length >= 256"
           @click="alter('add')"
-          :aria-label="'添加' + title"
-          :title="'添加' + title"
+          :aria-label="tx('添加{0}', title)"
+          :title="tx('添加{0}', title)"
         >
           <Plus :size="15" />
-          添加
+          {{ tx('添加') }}
         </button>
       </div>
       <GroupFilter
@@ -98,33 +99,33 @@ function hint(entry: Entry) {
         :model="model"
         :count="choices.length"
         :total="group.entries.length"
-        :hidden-selection="choices.some((r) => r.i === index) ? '' : row.name || '未命名'"
+        :hidden-selection="choices.some((r) => r.i === index) ? '' : row.name || tx('未命名')"
       />
-      <div ref="list" class="group-list" :aria-label="title + '列表'">
+      <div ref="list" class="group-list" :aria-label="tx('{0}列表', title)">
         <button
           v-for="{ entry, i } in choices"
           :key="i"
           :aria-pressed="i === index"
-          :aria-label="'编辑' + title + ' ' + (i + 1)"
+          :aria-label="tx('编辑{0} {1}', title, i + 1)"
           :title="hint(entry)"
           @click="select(i)"
         >
           <component :is="model ? Box : Folder" :size="17" />
           <span>
-            <strong>{{ entry.name || '未命名' }}</strong>
+            <strong>{{ entry.name || tx('未命名') }}</strong>
             <small>{{ hint(entry).split(/[/\\]/).at(-1) }}</small>
           </span>
-          <Star v-if="i === group.primary" :size="14" aria-label="默认" fill="currentColor" />
+          <Star v-if="i === group.primary" :size="14" :aria-label="tx('默认')" fill="currentColor" />
         </button>
       </div>
       <div class="entry-field note">
-        <span>备注</span>
+        <span>{{ tx('备注') }}</span>
         <textarea
-          aria-label="备注"
+          :aria-label="tx('备注')"
           rows="3"
           maxlength="2048"
           :value="group.note"
-          placeholder="用途、版本或来源，可选"
+          :placeholder="tx('用途、版本或来源，可选')"
           @input="group = { ...group, note: ($event.target as HTMLTextAreaElement).value }"
         />
       </div>
@@ -132,10 +133,10 @@ function hint(entry: Entry) {
     <section class="group-fields" ref="panel">
       <div v-if="expanded" class="group-edit-head">
         <div class="entry-field">
-          <span>{{ title }}名称</span>
+          <span>{{ tx('{0}名称', title) }}</span>
           <input
             ref="nickname"
-            :aria-label="title + '名称'"
+            :aria-label="tx('{0}名称', title)"
             :value="row.name"
             maxlength="80"
             @input="change({ name: ($event.target as HTMLInputElement).value })"
@@ -148,22 +149,22 @@ function hint(entry: Entry) {
             @click="alter('primary')"
           >
             <Star :size="15" :fill="index === group.primary ? 'currentColor' : 'none'" />
-            {{ index === group.primary ? '默认' : '设为默认' }}
+            {{ index === group.primary ? tx('默认') : tx('设为默认') }}
           </button>
-          <button title="上移" aria-label="上移" :disabled="index === 0" @click="alter('up')">
+          <button :title="tx('上移')" :aria-label="tx('上移')" :disabled="index === 0" @click="alter('up')">
             <ChevronUp :size="16" />
           </button>
           <button
-            title="下移"
-            aria-label="下移"
+            :title="tx('下移')"
+            :aria-label="tx('下移')"
             :disabled="index === group.entries.length - 1"
             @click="alter('down')"
           >
             <ChevronDown :size="16" />
           </button>
           <button
-            :title="model ? '复制路径组' : '复制设置，另选目录'"
-            :aria-label="'复制' + title"
+            :title="model ? tx('复制路径组') : tx('复制设置，另选目录')"
+            :aria-label="tx('复制{0}', title)"
             :disabled="group.entries.length >= 256"
             @click="alter('copy')"
           >
@@ -171,8 +172,8 @@ function hint(entry: Entry) {
           </button>
           <button
             class="danger"
-            :aria-label="'移除' + title"
-            :title="'移除' + title"
+            :aria-label="tx('移除{0}', title)"
+            :title="tx('移除{0}', title)"
             :disabled="group.entries.length === 1"
             @click="removing = true"
           >
@@ -181,9 +182,9 @@ function hint(entry: Entry) {
         </div>
       </div>
       <div v-if="model" class="entry-field">
-        <span>底模类型</span>
+        <span>{{ tx('底模类型') }}</span>
         <ParamSelect
-          aria-label="底模类型"
+          :aria-label="tx('底模类型')"
           :value="row.params[modelKey]"
           @change="
             change({ params: { ...row.params, [modelKey]: ($event.target as HTMLSelectElement).value } })
@@ -195,32 +196,32 @@ function hint(entry: Entry) {
         </ParamSelect>
       </div>
       <p v-if="model && group.entries.length > 1" class="shared-base">
-        同一模型的所有路径组共用底模类型。每次填入一组。
+        {{ tx('同一模型的所有路径组共用底模类型。每次填入一组。') }}
       </p>
       <PresetForm :key="index" :kind="kind" :params="row.params" @change="change({ params: $event })" />
       <Inventory :kind="kind" :payload="data" />
       <div class="single-actions" v-if="multiple && group.entries.length === 1">
         <button :aria-expanded="expanded" @click="details = !details">
-          {{ expanded ? '收起分组' : group.note ? '分组与备注 · 已填写' : '分组与备注' }}
+          {{ expanded ? tx('收起分组') : group.note ? tx('分组与备注 · 已填写') : tx('分组与备注') }}
         </button>
         <template v-if="!expanded">
-          <button @click="alter('copy')" :title="model ? '复制路径组' : '复制设置，另选目录'">
+          <button @click="alter('copy')" :title="model ? tx('复制路径组') : tx('复制设置，另选目录')">
             <Copy :size="14" />
-            复制{{ title }}
+            {{ tx('复制{0}', title) }}
           </button>
           <button @click="alter('add')">
             <Plus :size="15" />
-            添加{{ title }}
+            {{ tx('添加{0}', title) }}
           </button>
         </template>
       </div>
     </section>
   </div>
-  <Modal v-if="removing" :title="'移除' + title" @close="removing = false">
-    <p>将从此条目移除「{{ row.name }}」。磁盘上的文件会保留，保存条目后生效。</p>
+  <Modal v-if="removing" :title="tx('移除{0}', title)" @close="removing = false">
+    <p>{{ tx('将从此条目移除「{0}」。磁盘上的文件会保留，保存条目后生效。', row.name) }}</p>
     <template #footer>
-      <button class="outline" @click="removing = false">取消</button>
-      <button class="danger" @click="alter('delete')">确认移除</button>
+      <button class="outline" @click="removing = false">{{ tx('取消') }}</button>
+      <button class="danger" @click="alter('delete')">{{ tx('确认移除') }}</button>
     </template>
   </Modal>
 </template>

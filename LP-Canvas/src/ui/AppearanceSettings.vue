@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { Check, Grid2x2, Map, Sun, Moon, Monitor, Type } from '@lucide/vue'
+import { tx } from '../i18n/core.ts'
+import { Check, Grid2x2, Map, Sun, Moon, Monitor, Type, Languages } from '@lucide/vue'
+import { language, setLanguage } from '../i18n/canvas'
 import {
   appearance,
   classic,
@@ -20,18 +22,74 @@ import WorkflowGlyph from './WorkflowGlyph.vue'
 import ParamSelect from './ParamSelect.vue'
 
 const designs = [
-  { id: 'classic', name: '经典', detail: '方格画布、直角节点、像素图标' },
-  { id: 'minimal', name: '简约', detail: '点阵画布、圆角节点、线性图标' },
+  {
+    id: 'classic',
+    get name() {
+      return tx('经典')
+    },
+    get detail() {
+      return tx('方格画布、直角节点、像素图标')
+    },
+  },
+  {
+    id: 'minimal',
+    get name() {
+      return tx('简约')
+    },
+    get detail() {
+      return tx('点阵画布、圆角节点、线性图标')
+    },
+  },
 ] as const
 const modes = [
-  { id: 'light', label: '浅色主题', icon: Sun, pixel: 'sun' },
-  { id: 'dark', label: '深色主题', icon: Moon, pixel: 'moon' },
-  { id: 'system', label: '跟随系统', icon: Monitor, pixel: 'screen' },
+  {
+    id: 'light',
+    get label() {
+      return tx('浅色主题')
+    },
+    icon: Sun,
+    pixel: 'sun',
+  },
+  {
+    id: 'dark',
+    get label() {
+      return tx('深色主题')
+    },
+    icon: Moon,
+    pixel: 'moon',
+  },
+  {
+    id: 'system',
+    get label() {
+      return tx('跟随系统')
+    },
+    icon: Monitor,
+    pixel: 'screen',
+  },
 ] as const
 </script>
 <template>
-  <h3>界面风格</h3>
-  <div class="designs" role="group" aria-label="界面风格">
+  <div class="language">
+    <h3 id="language-heading">
+      <Languages :size="17" aria-hidden="true" />
+      <span lang="zh-CN">界面语言</span>
+      <span lang="en">Language</span>
+    </h3>
+    <div class="languages" role="group" aria-labelledby="language-heading">
+      <button
+        v-for="code in ['zh-CN', 'en'] as const"
+        :key="code"
+        :lang="code"
+        :aria-pressed="language === code"
+        @click="setLanguage(code)"
+      >
+        <Check :size="15" aria-hidden="true" />
+        {{ code === 'en' ? 'English' : '简体中文' }}
+      </button>
+    </div>
+  </div>
+  <h3>{{ tx('界面风格') }}</h3>
+  <div class="designs" role="group" :aria-label="tx('界面风格')">
     <button
       v-for="item in designs"
       :key="item.id"
@@ -50,8 +108,8 @@ const modes = [
       <span class="detail">{{ item.detail }}</span>
     </button>
   </div>
-  <h3>明暗模式</h3>
-  <div class="themes" role="group" aria-label="显示主题">
+  <h3>{{ tx('明暗模式') }}</h3>
+  <div class="themes" role="group" :aria-label="tx('显示主题')">
     <button
       v-for="mode in modes"
       :key="mode.id"
@@ -67,7 +125,7 @@ const modes = [
   <div class="canvas-options">
     <label class="font-option">
       <Type :size="16" />
-      界面字体
+      {{ tx('界面字体') }}
       <ParamSelect
         :value="font"
         @change="setFont(fonts[($event.target as HTMLSelectElement).selectedIndex].id)"
@@ -84,7 +142,7 @@ const modes = [
     </label>
     <label>
       <Grid2x2 :size="16" />
-      显示网格
+      {{ tx('显示网格') }}
       <input
         type="checkbox"
         :checked="grid"
@@ -93,7 +151,7 @@ const modes = [
     </label>
     <label>
       <Map :size="16" />
-      显示工作流缩略图
+      {{ tx('显示工作流缩略图') }}
       <input
         type="checkbox"
         :checked="minimap"
@@ -101,10 +159,52 @@ const modes = [
       />
     </label>
   </div>
-  <p v-if="temporaryPreferences" role="status">本地存储不可用，偏好仅在当前页面生效。</p>
-  <p v-else>偏好自动保存在本机，导出的工作流不包含这些设置。</p>
+  <p v-if="temporaryPreferences" role="status">{{ tx('本地存储不可用，偏好仅在当前页面生效。') }}</p>
+  <p v-else>{{ tx('偏好自动保存在本机，导出的工作流不包含这些设置。') }}</p>
 </template>
 <style scoped>
+.language,
+.language h3,
+.languages {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.language {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.language h3 {
+  margin: 0;
+}
+.language h3 svg {
+  color: var(--a);
+}
+.languages {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.languages button {
+  min-height: 34px;
+  padding-inline: 10px;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--control-line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.languages button[aria-pressed='false'] svg {
+  visibility: hidden;
+}
+.languages button:is(:hover, [aria-pressed='true']) {
+  background: var(--tint-bg);
+  color: var(--a);
+  border-color: var(--a);
+}
 h3 {
   margin: 0 0 12px;
   font-size: 14px;

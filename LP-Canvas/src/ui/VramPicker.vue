@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, useId } from 'vue'
 import { snapshot, notify } from '../client'
 import { doc, edit, readonly } from '../flow/editor'
@@ -14,8 +15,8 @@ const hint = computed(() => {
   const info = state.value
   if (!info) return ''
   if (info.blocked) return info.blocked
-  const ema = info.ema.size ? ' 8、4 GB 用 CPU 更新 EMA，其余档用训练设备。' : ''
-  return '选档会调整预算、卸载和缓存，开启 VAE 分块。保留手动设置的梯度重算。' + ema
+  const ema = info.ema.size ? tx(' 8、4 GB 用 CPU 更新 EMA，其余档用训练设备。') : ''
+  return tx('选档会调整预算、卸载和缓存，开启 VAE 分块。保留手动设置的梯度重算。{0}', ema)
 })
 function change(event: Event) {
   const select = event.target as HTMLSelectElement
@@ -33,37 +34,37 @@ function change(event: Event) {
 </script>
 <template>
   <div v-if="state" class="vram-picker" :class="{ compact }" :title="hint">
-    <label :for="id">显存档位</label>
+    <label :for="id">{{ tx('显存档位') }}</label>
     <ParamSelect
       :id="id"
       class="vram-select"
-      :aria-label="compact ? '显存档位 · 节点内编辑' : '显存档位'"
+      :aria-label="compact ? tx('显存档位 · 节点内编辑') : tx('显存档位')"
       :value="state.choice"
       :disabled="readonly || !!state.blocked"
       @focus="$emit('focus')"
       @change="change"
     >
-      <option value="auto">{{ compact ? '自动' : '自动 · 预算跟随可用显存' }}</option>
+      <option value="auto">{{ compact ? tx('自动') : tx('自动 · 预算跟随可用显存') }}</option>
       <option
         v-for="tier in tierIds"
         :key="tier"
         :value="tier"
         :disabled="tier === 'g4' && state.compactBlocked"
-        :title="'预算 ' + tiers[tier].budget + ' GiB'"
+        :title="tx('预算 {0} GiB', tiers[tier].budget)"
       >
-        {{ tiers[tier].label }}{{ compact ? '' : ' · 预算 ' + tiers[tier].budget + ' GiB' }}
+        {{ tiers[tier].label }}{{ compact ? '' : tx(' · 预算 {0} GiB', tiers[tier].budget) }}
       </option>
-      <option v-if="state.choice === 'custom'" value="custom" disabled>自定义</option>
-      <option v-if="state.canRestore" value="restore">恢复原设置</option>
+      <option v-if="state.choice === 'custom'" value="custom" disabled>{{ tx('自定义') }}</option>
+      <option v-if="state.canRestore" value="restore">{{ tx('恢复原设置') }}</option>
     </ParamSelect>
     <p v-if="!compact" class="detail">
       {{
         state.blocked ||
         (state.compactBlocked
-          ? '4 GB 档需要将梯度重算设为自动或开启。'
+          ? tx('4 GB 档需要将梯度重算设为自动或开启。')
           : state.ema.size
-            ? '同步调整卸载、缓存和 EMA 设备。'
-            : '同步调整卸载、缓存和 VAE 分块。')
+            ? tx('同步调整卸载、缓存和 EMA 设备。')
+            : tx('同步调整卸载、缓存和 VAE 分块。'))
       }}
     </p>
   </div>

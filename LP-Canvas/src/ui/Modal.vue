@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx, closeLabel } from '../i18n/core.ts'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Minus, X } from '@lucide/vue'
 import { isDesktop, frame } from '../desktop'
@@ -51,17 +52,17 @@ onBeforeUnmount(() => {
       <div class="grow" />
       <button
         v-if="isDesktop && !hideMinimize"
-        aria-label="最小化并保留对话框"
-        title="最小化到任务栏，保留对话框"
+        :aria-label="tx('最小化并保留对话框')"
+        :title="tx('最小化到任务栏，保留对话框')"
         @click="frame('minimize')"
       >
         <Minus :size="16" />
       </button>
       <button
-        aria-label="关闭对话框"
+        :aria-label="tx('关闭对话框')"
         :autofocus="focusClose"
         :disabled="closeLocked"
-        :title="closeLocked ? '正在处理，请稍候' : '关闭'"
+        :title="closeLocked ? tx('正在处理，请稍候') : closeLabel()"
         @click="emit('close')"
       >
         <X :size="17" />

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { Zap } from '@lucide/vue'
 import { specs } from '../client'
@@ -30,10 +31,10 @@ function focus() {
     <label :class="compact ? 'prop inline-setting' : 'strategy-setting'" :title="policyHints[policy]">
       <span>
         <Zap :size="compact ? 13 : 15" aria-hidden="true" />
-        加速策略
+        {{ tx('加速策略') }}
       </span>
       <ParamSelect
-        :aria-label="compact ? '加速策略 · 节点内编辑' : '加速策略'"
+        :aria-label="compact ? tx('加速策略 · 节点内编辑') : tx('加速策略')"
         :value="policy"
         :disabled="readonly"
         @focus="focus"

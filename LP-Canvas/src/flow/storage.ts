@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { shallowRef } from 'vue'
 import { notify } from '../notifications'
 import { readWorkflow, id } from './graph'
@@ -68,13 +69,13 @@ export function restore() {
     return decodePages(w ?? defaultWorkflow(), w ? lastPages : null)
   } catch {
     recovery()
-    notify('本地草稿或页签无法解析，已保留原件。编辑后将另存副本。')
+    notify(tx('本地草稿或页签无法解析，已保留原件。编辑后将另存副本。'))
     return decodePages(w ?? defaultWorkflow(), null)
   }
 }
 export function getRecent(k: string) {
   const entry = copies(k.split('#')[0]).find((item) => item.key === k)
-  if (!entry) throw Error('没有找到此草稿，请刷新后重试')
+  if (!entry) throw Error(tx('没有找到此草稿，请刷新后重试'))
   return entry.flow
 }
 export function archiveDraft(w: Workflow, slot = w.id) {
@@ -95,7 +96,7 @@ export function archiveDraft(w: Workflow, slot = w.id) {
     refreshRecent()
     return true
   } catch (error) {
-    notify(error instanceof RangeError ? error.message : '最近草稿备份失败，请保存到工作流库或导出文件')
+    notify(error instanceof RangeError ? error.message : tx('最近草稿备份失败，请保存到工作流库或导出文件'))
   }
 }
 // A recovery copy can coexist with a newer primary draft from another tab.
@@ -117,7 +118,7 @@ export function persistDraft(w: Workflow, edited: boolean, pages: () => string, 
   if ((stored !== last && stored !== raw) || localStorage.getItem(pageKey()) !== lastPages) {
     if (!edited) return false
     recovery()
-    notify('另一个窗口已保存新草稿，本窗口保留在「最近草稿」')
+    notify(tx('另一个窗口已保存新草稿，本窗口保留在「最近草稿」'))
   }
   const state = changed || !lastPages ? pages() : lastPages
   // Keep a draft and its library binding together, including on quota failures.

@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, ApiError, snapshot } from '../client'
@@ -53,7 +54,7 @@ async function inputs(id: string, signal: AbortSignal): Promise<Inputs> {
     sample: record ? (record.config.sample ?? {}) : undefined,
     recent,
     base: false,
-    error: record ? undefined : '无法读取原任务参数，可查看已有的生成记录',
+    error: record ? undefined : tx('无法读取原任务参数，可查看已有的生成记录'),
   }
 }
 
@@ -93,11 +94,11 @@ export function useSamplingTask(session: SamplingSession, run?: SamplingRun) {
     if (!p) return ''
     if (!run) {
       if (session.local.modelIssue) return session.local.modelIssue
-      if (!p.model) return '请从模型管理选择底模'
-      if (p.assets.length !== new Set(p.assets).size) return '请移除重复的文件'
+      if (!p.model) return tx('请从模型管理选择底模')
+      if (p.assets.length !== new Set(p.assets).size) return tx('请移除重复的文件')
     } else if (p.assets.some((id) => !files.value.some((f) => id === f.id)))
-      return '原权重已不可用，请重新选择'
-    if (!p.assets.length && (!single.value || !base.value)) return '请选择权重'
+      return tx('原权重已不可用，请重新选择')
+    if (!p.assets.length && (!single.value || !base.value)) return tx('请选择权重')
     const message = invalidPlan(p, fields.value)
     return single.value ? message.replace(/^第 1 条 · /, '') : message
   })
@@ -126,7 +127,7 @@ export function useSamplingTask(session: SamplingSession, run?: SamplingRun) {
           AbortSignal.any([signal(), task.signal]),
         )
         if (reading !== task) return
-        if (progress.id !== current.id || progress.run !== runId) throw Error('采样记录与任务不符')
+        if (progress.id !== current.id || progress.run !== runId) throw Error(tx('采样记录与任务不符'))
         // The immutable plan may contain 64 long prompts. Only merge progress.
         view.value = { ...current, ...progress }
         error.value = ''
@@ -158,7 +159,7 @@ export function useSamplingTask(session: SamplingSession, run?: SamplingRun) {
     try {
       const result = await api<Trial>(path + '/' + encodeURIComponent(id), undefined, true, signal())
       if (turn !== revision) return
-      if (result.id !== id || result.run !== runId) throw Error('采样记录与任务不符')
+      if (result.id !== id || result.run !== runId) throw Error(tx('采样记录与任务不符'))
       // A recent single sample must not redirect the queue's comparison shortcut.
       if (source === 'compare' && result.count === 1 && !isBusy(result)) {
         session.result = undefined
@@ -246,7 +247,7 @@ export function useSamplingTask(session: SamplingSession, run?: SamplingRun) {
     try {
       const chosen: TrialPlan = JSON.parse(JSON.stringify(plan.value))
       const quote = await api<Quote>(path + '/preview', chosen, true, signal())
-      if (quote.count !== cost(chosen)) throw Error('出图数量已变化，请重新核对')
+      if (quote.count !== cost(chosen)) throw Error(tx('出图数量已变化，请重新核对'))
       confirm.value = { plan: chosen, quote }
     } catch (e) {
       if (request.signal.aborted) return

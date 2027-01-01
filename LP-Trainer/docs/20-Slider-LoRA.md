@@ -1,5 +1,7 @@
 # Slider LoRA 训练与使用
 
+[English](../../LP-Canvas/docs/Slider-LoRA.en.md)
+
 适用于 LP-Trainer 0.4.31 和 LP-Canvas 0.2.29。目标是让一份标准 LoRA 学会一个可调属性。例如把冷色定为负向、暖色定为正向，然后用同一个提示词比较 −1、0 和 +1。
 
 ## 选哪种数据

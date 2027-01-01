@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import type { Block, Field, Workflow } from './types.ts'
 import { branchIndex } from './branches.ts'
 import { upstream } from './graph.ts'
@@ -49,7 +50,7 @@ export function reviewBranch(
   for (const node of w.nodes) {
     if (!active.has(node.id)) continue
     const spec = specs[node.kind]
-    const title = node.label || spec?.title || node.kind
+    const title = node.label || (spec ? tx(spec.title) : node.kind)
     titles.set(title, (titles.get(title) ?? 0) + 1)
     const path =
       Object.hasOwn(pathFields, node.kind) && spec?.version === node.version

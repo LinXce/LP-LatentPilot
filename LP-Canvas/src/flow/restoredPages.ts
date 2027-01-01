@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { watch } from 'vue'
 import { api, online, snapshot, notify } from '../client'
 import { activePage, doc, openPage, pages, readonly, restoredSession, view, viewport } from './editor'
@@ -53,10 +54,10 @@ export function checkRestoredPages() {
           return
         const flow = readWorkflow(JSON.stringify(latest.payload))
         openPage({ ...flow, view: view.value, viewport: viewport.value }, latest)
-        notify('已载入「' + flow.name + '」的最新保存版本')
+        notify(tx('已载入「{0}」的最新保存版本', flow.name))
       } catch {
         // Missing or disconnected storage must never discard the local copy.
-        if (!request.signal.aborted) notify('暂时无法核对工作流文件，已保留本机页签')
+        if (!request.signal.aborted) notify(tx('暂时无法核对工作流文件，已保留本机页签'))
       }
     },
     { immediate: true },

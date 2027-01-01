@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { muonPrecisionKeys } from './conditional.ts'
 import { mayPlanBF16 } from './acceleration.ts'
 import { before, modelChain, branchCatalog, selection } from './graph.ts'
@@ -26,19 +27,19 @@ export function operatorIssues(
     const issue = (field: string, message: string) =>
       issues.push({ host: runtime, field: 'runtime.' + field, message })
     if (r['runtime.int8_gemm'] === 'fused' && (!fast || mode !== 'fast_int8'))
-      issue('int8_gemm', '矩阵优先融合需要 INT8 加速和启用融合算子，可先恢复自动')
+      issue('int8_gemm', tx('矩阵优先融合需要 INT8 加速和启用融合算子，可先恢复自动'))
     if (!fast || (!planned && mode !== 'fast_bf16') || r['runtime.device'] === 'cpu') {
       if (r['runtime.fp8_gemm'] && r['runtime.fp8_gemm'] !== 'off')
-        issue('fp8_gemm', 'FP8 矩阵乘法需要 CUDA、BF16 加速和融合算子，可关闭该选项')
+        issue('fp8_gemm', tx('FP8 矩阵乘法需要 CUDA、BF16 加速和融合算子，可关闭该选项'))
       if (r['runtime.grouped_gemm'] && r['runtime.grouped_gemm'] !== 'off')
-        issue('grouped_gemm', '分组 INT8 矩阵乘法需要 CUDA、BF16 加速和融合算子，可关闭该选项')
+        issue('grouped_gemm', tx('分组 INT8 矩阵乘法需要 CUDA、BF16 加速和融合算子，可关闭该选项'))
       if (r['runtime.nvfp4_forward'])
-        issue('nvfp4_forward', 'NVFP4 补偿前向需要 CUDA、BF16 加速和融合算子，可关闭该选项')
+        issue('nvfp4_forward', tx('NVFP4 补偿前向需要 CUDA、BF16 加速和融合算子，可关闭该选项'))
     }
     if (r['runtime.nvfp4_backward']) {
       const [base] = selection(w, task)
       if (!base.startsWith('moss_image_') || !fast || mode !== 'fast_int8' || r['runtime.device'] === 'cpu')
-        issue('nvfp4_backward', 'NVFP4 反向需要 MOSS、CUDA、INT8 加速和融合算子，可关闭该选项')
+        issue('nvfp4_backward', tx('NVFP4 反向需要 MOSS、CUDA、INT8 加速和融合算子，可关闭该选项'))
     }
     if (
       r['runtime.moss_input_fusion'] ||
@@ -54,12 +55,15 @@ export function operatorIssues(
         r['runtime.moss_int8_split'] &&
         (!supported || base !== 'moss_image_base' || method !== 'lora' || a['lora.dora'])
       )
-        issue('moss_int8_split', '高值通道分离需要 MOSS-Image Base、LoRA、CUDA 和 INT8 融合，请关闭 DoRA')
+        issue(
+          'moss_int8_split',
+          tx('高值通道分离需要 MOSS-Image Base、LoRA、CUDA 和 INT8 融合，请关闭 DoRA'),
+        )
       if (
         r['runtime.moss_input_fusion'] &&
         (!supported || r['runtime.kernel_mode'] !== 'experimental' || a['lora.mod_rank'])
       )
-        issue('moss_input_fusion', 'MOSS 输入融合需要 INT8 加速和实验融合，请关闭共享调制层训练')
+        issue('moss_input_fusion', tx('MOSS 输入融合需要 INT8 加速和实验融合，请关闭共享调制层训练'))
       if (r['runtime.lora_down'] && r['runtime.lora_down'] !== 'legacy') {
         if (
           !supported ||
@@ -67,30 +71,30 @@ export function operatorIssues(
           r['runtime.lora_forward'] === 'legacy' ||
           r['training.adapter_precision'] === 'fp32'
         )
-          issue('lora_down', '下投影加速需要 MOSS LoRA、INT8 加速、上投影融合及自动或 BF16 适配器精度')
+          issue('lora_down', tx('下投影加速需要 MOSS LoRA、INT8 加速、上投影融合及自动或 BF16 适配器精度'))
         else if (a['lora.dropout'] || a['lora.rank_dropout'] || a['lora.module_dropout'])
-          issue('lora_down', '下投影加速需要将 LoRA 的所有 Dropout 设为 0')
+          issue('lora_down', tx('下投影加速需要将 LoRA 的所有 Dropout 设为 0'))
       }
     }
     if (r['runtime.attention_backend'] && r['runtime.attention_backend'] !== 'auto' && !fast)
-      issue('attention_backend', '指定注意力优先级需要加速和启用融合算子，可先恢复自动')
+      issue('attention_backend', tx('指定注意力优先级需要加速和启用融合算子，可先恢复自动'))
     if (r['runtime.weight_prefetch'] === 'overlap' && !fast)
-      issue('weight_prefetch', '优先重叠需要加速和启用融合算子，可先恢复自动')
+      issue('weight_prefetch', tx('优先重叠需要加速和启用融合算子，可先恢复自动'))
     if (Number(r['runtime.ffn_chunk_rows']) > 0) {
       const [base, method] = selection(w, task)
       const adapter = modelChain(w, task.id).adapter
       const a = adapter ? effective(w, adapter, specs) : {}
       if (!base.startsWith('moss_image_') || method !== 'lora')
-        issue('ffn_chunk_rows', '手动前馈分块仅适用于 MOSS LoRA，改为 -1 可自动选择')
+        issue('ffn_chunk_rows', tx('手动前馈分块仅适用于 MOSS LoRA，改为 -1 可自动选择'))
       else if (!fast || r['training.gradient_checkpointing'] === false)
-        issue('ffn_chunk_rows', '手动前馈分块需要加速、启用融合算子和梯度重算')
+        issue('ffn_chunk_rows', tx('手动前馈分块需要加速、启用融合算子和梯度重算'))
       else if (
         a['lora.dropout'] ||
         a['lora.rank_dropout'] ||
         a['lora.module_dropout'] ||
         a['lora.mod_rank']
       )
-        issue('ffn_chunk_rows', '手动前馈分块需要将 LoRA 的所有 dropout 和 mod_rank 设为 0')
+        issue('ffn_chunk_rows', tx('手动前馈分块需要将 LoRA 的所有 dropout 和 mod_rank 设为 0'))
     }
   }
   if (optimizer) {
@@ -105,19 +109,19 @@ export function operatorIssues(
       issues.push({
         host: optimizer,
         field: 'training.adamw_update',
-        message: '当前优化器未使用普通 AdamW，请恢复 AdamW 融合更新默认值或断开组件',
+        message: tx('当前优化器未使用普通 AdamW，请恢复 AdamW 融合更新默认值或断开组件'),
       })
     else if (!muon && (changed || t['training.muon_batch'] === false || precision))
       issues.push({
         host: optimizer,
         field: changed ? 'training.muon_update' : (precision ?? 'training.muon_batch'),
-        message: '当前优化器未使用 Muon，请恢复 Muon 更新默认值或断开组件',
+        message: tx('当前优化器未使用 Muon，请恢复 Muon 更新默认值或断开组件'),
       })
     else if (t['training.muon_update'] === 'fused' && (!fast || t['training.muon_batch'] === false))
       issues.push({
         host: optimizer,
         field: 'training.muon_update',
-        message: 'Muon 优先融合需要加速、启用融合算子和同形矩阵分组',
+        message: tx('Muon 优先融合需要加速、启用融合算子和同形矩阵分组'),
       })
   }
   return issues

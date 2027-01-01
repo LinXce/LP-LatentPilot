@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch, type Ref } from 'vue'
 import { doc, current } from '../flow/editor'
 import { specs } from '../client'
@@ -19,12 +20,12 @@ export function useTargets(kind: Ref<Kind>, paired: Ref<boolean>) {
       n.kind === 'model'
         ? display(p[modelKey] ?? 'moss_image_base')
         : n.kind === 'slider'
-          ? '配对图片'
+          ? tx('配对图片')
           : n.kind === 'dataset'
-            ? '添加数据集'
+            ? tx('添加数据集')
             : p['data.directory']
               ? resolved(String(p['data.directory'])).split(/[/\\]/).at(-1)
-              : '未绑定'
+              : tx('未绑定')
     return prefix + ' ' + (i + 1) + ' · ' + detail
   }
   const targets = computed(() => {

@@ -6,6 +6,7 @@ export function forgetNotes(ids: Set<string>) {
 }
 </script>
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
 import { NotebookPen, Star, Trash2 } from '@lucide/vue'
 import { api, notify, online, snapshot } from '../client'
@@ -104,8 +105,8 @@ function keepDraft() {
     <div class="metadata">
       <template v-if="canMark">
         <button
-          title="收藏任务"
-          aria-label="收藏任务"
+          :title="tx('收藏任务')"
+          :aria-label="tx('收藏任务')"
           :aria-pressed="current.starred"
           :disabled="busy || !online || lost"
           @click="save(true)"
@@ -113,21 +114,21 @@ function keepDraft() {
           <Star :size="15" :fill="current.starred ? 'currentColor' : 'none'" />
         </button>
         <button
-          :title="current.note || '编辑训练备注'"
-          aria-label="训练备注"
+          :title="current.note || tx('编辑训练备注')"
+          :aria-label="tx('训练备注')"
           :aria-expanded="opened"
           @click="opened = !opened"
         >
           <NotebookPen :size="15" />
-          {{ dirty ? '备注 · 未保存' : '备注' }}
+          {{ dirty ? tx('备注 · 未保存') : tx('备注') }}
         </button>
       </template>
       <OutputFolder v-if="tab !== '产物'" :run="run" compact />
       <button
         v-if="historyDeletion && finished(run.status)"
         class="remove-record"
-        title="删除历史记录，保留本地文件"
-        aria-label="删除历史记录"
+        :title="tx('删除历史记录，保留本地文件')"
+        :aria-label="tx('删除历史记录')"
         :disabled="busy || !online || lost || loadingGraph"
         @click="$emit('remove', run.id)"
       >
@@ -142,32 +143,34 @@ function keepDraft() {
       v-if="snapshot.capabilities.features.includes('history') && inspecting !== run.id"
       class="inspect-run"
       :disabled="loadingGraph || !online"
-      title="查看提交时的只读画布，保留当前草稿和监视器"
+      :title="tx('查看提交时的只读画布，保留当前草稿和监视器')"
       @click="$emit('inspect')"
     >
-      {{ loadingGraph ? '正在读取…' : parameterMode ? '查看运行参数' : '查看运行画布' }}
+      {{ loadingGraph ? tx('正在读取…') : parameterMode ? tx('查看运行参数') : tx('查看运行画布') }}
     </button>
-    <small v-else-if="inspecting === run.id">当前运行快照</small>
+    <small v-else-if="inspecting === run.id">{{ tx('当前运行快照') }}</small>
     <div class="grow" />
     <span :class="run.status" :title="stageText(run)" role="status">{{ stageText(run) }}</span>
   </div>
   <div v-if="opened && canMark" class="annotation-editor">
     <div v-if="conflict" class="conflict">
-      此备注已在其他窗口修改。已保存的内容为「{{ current.note || '空' }}」。
-      <button @click="keepDraft">继续编辑我的内容</button>
+      {{ tx('此备注已在其他窗口修改。已保存的内容为「{0}」。', current.note || tx('空')) }}
+      <button @click="keepDraft">{{ tx('继续编辑我的内容') }}</button>
     </div>
     <textarea
       v-model="draft.text"
-      aria-label="训练备注内容"
+      :aria-label="tx('训练备注内容')"
       rows="2"
       maxlength="2000"
       :disabled="busy"
-      placeholder="记录本次训练的改动和观察，Ctrl + Enter 保存"
+      :placeholder="tx('记录本次训练的改动和观察，Ctrl + Enter 保存')"
       @keydown.ctrl.enter.prevent="save()"
     />
-    <button class="outline" :disabled="busy" @click="discard">{{ dirty ? '放弃修改' : '收起' }}</button>
+    <button class="outline" :disabled="busy" @click="discard">
+      {{ dirty ? tx('放弃修改') : tx('收起') }}
+    </button>
     <button class="primary" :disabled="!dirty || conflict || busy || !online || lost" @click="save()">
-      保存备注
+      {{ tx('保存备注') }}
     </button>
   </div>
 </template>

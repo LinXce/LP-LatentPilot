@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { computed, ref, watch } from 'vue'
 import { Pencil } from '@lucide/vue'
@@ -26,21 +27,21 @@ const independent = computed(() => (role.value ? !!props.value : groups.value.so
 const choices = computed(() =>
   role.value
     ? [
-        { key: 'ratio', label: '参与训练', hint: '此目录可参加训练' },
-        { key: 'folder', label: '仅用于验证', hint: '不将此目录的图片用于训练' },
+        { key: 'ratio', label: tx('参与训练'), hint: tx('此目录可参加训练') },
+        { key: 'folder', label: tx('仅用于验证'), hint: tx('不将此目录的图片用于训练') },
       ]
     : [
         {
           key: 'ratio',
-          label: props.compact ? '比例' : '按比例',
-          name: '按比例',
-          hint: '从训练目录划出验证集，0 关闭',
+          label: props.compact ? tx('比例') : tx('按比例'),
+          name: tx('按比例'),
+          hint: tx('从训练目录划出验证集，0 关闭'),
         },
         {
           key: 'folder',
-          label: props.compact ? '目录' : '独立目录',
-          name: '独立目录',
-          hint: '指定只用于验证的数据集目录',
+          label: props.compact ? tx('目录') : tx('独立目录'),
+          name: tx('独立目录'),
+          hint: tx('指定只用于验证的数据集目录'),
         },
       ],
 )
@@ -67,14 +68,14 @@ function choose(mode: string) {
   if (!group.value) {
     notify(
       groups.value.length
-        ? '此参数由多个数据集处理节点共用，请先拆分需要单独设置的分支。'
-        : '请先连接「数据集处理」和两个数据集目录。',
+        ? tx('此参数由多个数据集处理节点共用，请先拆分需要单独设置的分支。')
+        : tx('请先连接「数据集处理」和两个数据集目录。'),
     )
     return
   }
   const view = group.value
   if (!role.value && folder && view.folders.length < 2) {
-    notify('使用独立验证目录需要至少两个数据集，请先连接到同一个「数据集处理」。')
+    notify(tx('使用独立验证目录需要至少两个数据集，请先连接到同一个「数据集处理」。'))
     return
   }
   error.value = ''
@@ -83,7 +84,7 @@ function choose(mode: string) {
       .filter((f) => (f.role.id === props.node.id ? folder : f.held))
       .map((f) => f.source.id)
     if (selected.value.length === view.folders.length) {
-      notify('至少需保留一个训练目录，请先接入其他数据集。')
+      notify(tx('至少需保留一个训练目录，请先接入其他数据集。'))
       return
     }
     if (folder && !previousSplit(view.owner)) {
@@ -111,11 +112,11 @@ watch(doc, () => {
 </script>
 <template>
   <div class="validation-setting" :class="{ compact }">
-    <span v-if="compact && !role" class="validation-label">验证</span>
+    <span v-if="compact && !role" class="validation-label">{{ tx('验证') }}</span>
     <ModeButtons
       class="validation-mode"
       :choices="choices"
-      :title="role ? '数据集用途' : '验证集来源'"
+      :title="role ? tx('数据集用途') : tx('验证集来源')"
       :active="independent ? 'folder' : 'ratio'"
       :compact="compact"
       :disabled="disabled || readonly"
@@ -130,10 +131,10 @@ watch(doc, () => {
         class="held-count"
         :disabled="disabled || readonly"
         @click="choose('folder')"
-        aria-label="编辑独立验证目录"
-        title="编辑独立验证目录"
+        :aria-label="tx('编辑独立验证目录')"
+        :title="tx('编辑独立验证目录')"
       >
-        {{ group ? group.held.length + (compact ? ' 个' : ' 个目录') : '多分支' }}
+        {{ group ? group.held.length + (compact ? tx(' 个') : tx(' 个目录')) : tx('多分支') }}
         <Pencil :size="12" />
       </button>
       <input
@@ -142,7 +143,7 @@ watch(doc, () => {
         step="any"
         min="0"
         max="1"
-        aria-label="验证集比例"
+        :aria-label="tx('验证集比例')"
         @input="fieldInput($event, node, name, value)"
         :id="controlId"
         :value="value"
@@ -158,45 +159,45 @@ watch(doc, () => {
     <Modal
       v-if="selecting && group"
       class="choose-holdout"
-      :title="selecting === 'folder' ? '选择独立验证目录' : '切换为按比例划分'"
+      :title="selecting === 'folder' ? tx('选择独立验证目录') : tx('切换为按比例划分')"
       @close="selecting = ''"
     >
       <template v-if="selecting === 'folder'">
-        <p>选中的目录只用于验证。至少保留一个未选中的训练目录。</p>
+        <p>{{ tx('选中的目录只用于验证。至少保留一个未选中的训练目录。') }}</p>
         <label v-for="(entry, i) in folders" :key="entry.source.id" class="directory">
           <input type="checkbox" v-model="selected" :value="entry.source.id" @change="error = ''" />
           <span>
-            {{ entry.source.label || '数据集 ' + (i + 1) }}
+            {{ entry.source.label || tx('数据集 {0}', i + 1) }}
             <small>
-              {{ resolved(String(entry.source.params['data.directory'] ?? '')) || '尚未绑定目录' }}
+              {{ resolved(String(entry.source.params['data.directory'] ?? '')) || tx('尚未绑定目录') }}
             </small>
           </span>
         </label>
         <p v-if="previousSplit(group.owner)">
-          将暂停按比例划分，并保留原比例 {{ previousSplit(group.owner) }}。
+          {{ tx('将暂停按比例划分，并保留原比例 {0}。', previousSplit(group.owner)) }}
         </p>
       </template>
       <p v-if="returning.length" class="reassign">
-        以下目录将重新参与训练。
+        {{ tx('以下目录将重新参与训练。') }}
         <span v-for="entry in returning" :key="entry.source.id">
           {{
             resolved(String(entry.source.params['data.directory'] ?? '')) ||
             entry.source.label ||
-            '数据集 ' + (folders.indexOf(entry) + 1)
+            tx('数据集 {0}', folders.indexOf(entry) + 1)
           }}
         </span>
       </p>
       <p v-if="selecting === 'ratio'">
         {{
           previousSplit(group.owner)
-            ? '恢复验证集比例 ' + previousSplit(group.owner) + '。'
-            : '当前比例为 0，填写大于 0 且小于 1 的比例后启用验证。'
+            ? tx('恢复验证集比例 {0}。', previousSplit(group.owner))
+            : tx('当前比例为 0，填写大于 0 且小于 1 的比例后启用验证。')
         }}
       </p>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <template #footer>
-        <button class="outline" @click="selecting = ''">取消</button>
-        <button class="primary" :disabled="!valid || readonly" @click="apply">确认切换</button>
+        <button class="outline" @click="selecting = ''">{{ tx('取消') }}</button>
+        <button class="primary" :disabled="!valid || readonly" @click="apply">{{ tx('确认切换') }}</button>
       </template>
     </Modal>
   </Teleport>

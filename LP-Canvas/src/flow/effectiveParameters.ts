@@ -1,3 +1,5 @@
+import { engineMessage } from '../i18n/engine.ts'
+import { tx } from '../i18n/core.ts'
 import { placementKeys } from './conditional.ts'
 import { autoCheckpointKey, checkpointKey } from './checkpointMode.ts'
 import { dataSearchTerm } from './dataNames.ts'
@@ -13,8 +15,8 @@ const controlledReserves = new Set([
 ])
 
 function placementValue(key: string, value: unknown, count?: number) {
-  if (key === 'runtime.offload_blocks') return count == null ? '全部' : String(count)
-  return controlledReserves.has(key) ? '不使用' : String(value)
+  if (key === 'runtime.offload_blocks') return count == null ? tx('全部') : String(count)
+  return controlledReserves.has(key) ? tx('不使用') : String(value)
 }
 
 // Build once per checked snapshot. Editing the search box must not traverse
@@ -39,12 +41,12 @@ export function effectiveParameters(
       const plan = report.estimates?.schedule
       const title = label(key)
       const text = plan?.checkpoint_eager
-        ? '自动 · 预计免重算'
+        ? tx('自动 · 预计免重算')
         : plan?.checkpoint_reason
-          ? '自动 · ' + plan.checkpoint_reason
-          : '自动'
+          ? tx('自动 · {0}', engineMessage(plan.checkpoint_reason))
+          : tx('自动')
       const src = sources[autoCheckpointKey] ?? source
-      const name = report.acceleration?.changes.auto_checkpoint ? '训练加速 · 策略' : '训练加速'
+      const name = report.acceleration?.changes.auto_checkpoint ? tx('训练加速 · 策略') : tx('训练加速')
       rows.push({
         key,
         src,
@@ -63,19 +65,21 @@ export function effectiveParameters(
     const field = controlled ? 'runtime.low_vram' : key
     const src = controlled ? (sources[field] ?? 'default') : source
     const name = controlled
-      ? '极低显存模式'
+      ? tx('极低显存模式')
       : parts[0] === 'runtime' &&
           report.acceleration &&
           Object.hasOwn(report.acceleration.changes, parts[1])
-        ? '训练加速 · ' +
-          (report.acceleration.source === 'history' &&
-          Object.hasOwn(report.acceleration.evidence?.changes ?? {}, parts[1])
-            ? '本机测速'
-            : '策略')
+        ? tx(
+            '训练加速 · {0}',
+            report.acceleration.source === 'history' &&
+              Object.hasOwn(report.acceleration.evidence?.changes ?? {}, parts[1])
+              ? tx('本机测速')
+              : tx('策略'),
+          )
         : source === 'default'
-          ? '引擎默认'
+          ? tx('引擎默认')
           : source === 'service'
-            ? '本机服务'
+            ? tx('本机服务')
             : (specs[kinds.get(source) ?? '']?.title ?? source)
     const text = controlled
       ? placementValue(key, value, placement.blocks)
@@ -99,7 +103,7 @@ export function effectiveParameters(
 
 export function filterParameters(rows: ReturnType<typeof effectiveParameters>, input: string) {
   if (!input) return rows
-  if (input === '引擎默认') return rows.filter((row) => row.name === input)
+  if (input === tx('引擎默认')) return rows.filter((row) => row.name === input)
   const query = input.toLowerCase()
   const term = dataSearchTerm(query)
   return rows.filter((row) => row.search.includes(term) || row.searchValue.includes(query))

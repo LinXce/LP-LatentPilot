@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import KeyHint from './KeyHint.vue'
-import { defineAsyncComponent, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { Database, HardDrive, Keyboard, Palette, RefreshCw } from '@lucide/vue'
 import { online, snapshot } from '../client'
 import AppearanceSettings from './AppearanceSettings.vue'
@@ -11,42 +12,72 @@ const version = __CANVAS_VERSION__
 const StorageSettings = defineAsyncComponent(() => import('./StorageSettings.vue'))
 const UpdateSettings = defineAsyncComponent(() => import('./UpdateSettings.vue'))
 const pages = [
-  { id: 'appearance', label: '外观', icon: Palette },
-  { id: 'service', label: '资源与服务', icon: HardDrive },
-  { id: 'storage', label: '存储空间', icon: Database },
-  { id: 'updates', label: '软件更新', icon: RefreshCw },
-  { id: 'shortcuts', label: '快捷键', icon: Keyboard },
+  {
+    id: 'appearance',
+    get label() {
+      return tx('外观')
+    },
+    icon: Palette,
+  },
+  {
+    id: 'service',
+    get label() {
+      return tx('资源与服务')
+    },
+    icon: HardDrive,
+  },
+  {
+    id: 'storage',
+    get label() {
+      return tx('存储空间')
+    },
+    icon: Database,
+  },
+  {
+    id: 'updates',
+    get label() {
+      return tx('软件更新')
+    },
+    icon: RefreshCw,
+  },
+  {
+    id: 'shortcuts',
+    get label() {
+      return tx('快捷键')
+    },
+    icon: Keyboard,
+  },
 ] as const
 const props = defineProps<{ initial: 'appearance' | 'service' }>()
 const emit = defineEmits<{ close: [] }>()
 const page = ref<(typeof pages)[number]['id']>(props.initial)
 const confirming = ref(false)
-const shortcuts = [
-  ['打开本地工作流', 'Ctrl + O'],
-  ['保存工作流', 'Ctrl + S'],
-  ['另存为工作流', 'Ctrl + Shift + S'],
-  ['重命名选中的页签', 'F2'],
-  ['打开工作流页签菜单', 'Shift + F10'],
-  ['打开设置', 'Ctrl + ,'],
-  ['适应视图', 'F'],
-  ['添加节点', '空格'],
-  ['撤销', 'Ctrl + Z'],
-  ['重做', 'Ctrl + Y'],
-  ['复制', 'Ctrl + C'],
-  ['粘贴', 'Ctrl + V'],
-  ['创建副本', 'Ctrl + D'],
-  ['全选节点', 'Ctrl + A'],
-  ['组成分组', 'Ctrl + G'],
-  ['取消分组', 'Ctrl + Shift + G'],
-  ['删除所选节点或连线', 'Delete'],
-  ['取消当前操作', 'Esc'],
-]
+const shortcuts = computed(() => [
+  [tx('打开本地工作流'), 'Ctrl + O'],
+  [tx('保存工作流'), 'Ctrl + S'],
+  [tx('另存为工作流'), 'Ctrl + Shift + S'],
+  [tx('重命名选中的页签'), 'F2'],
+  [tx('打开工作流页签菜单'), 'Shift + F10'],
+  [tx('打开设置'), 'Ctrl + ,'],
+  [tx('适应视图'), 'F'],
+  [tx('添加节点'), tx('空格')],
+  [tx('撤销'), 'Ctrl + Z'],
+  [tx('重做'), 'Ctrl + Y'],
+  [tx('复制'), 'Ctrl + C'],
+  [tx('粘贴'), 'Ctrl + V'],
+  [tx('创建副本'), 'Ctrl + D'],
+  [tx('全选节点'), 'Ctrl + A'],
+  [tx('组成分组'), 'Ctrl + G'],
+  [tx('取消分组'), 'Ctrl + Shift + G'],
+  [tx('删除所选节点或连线'), 'Delete'],
+  [tx('取消当前操作'), 'Esc'],
+])
 </script>
 <template>
-  <section class="workspace-page settings-page" aria-label="设置">
+  <section class="workspace-page settings-page" :aria-label="tx('设置')">
     <div class="settings-content">
-      <h2 v-if="confirming">退出本机训练服务</h2>
-      <MenuTabs v-if="!confirming" id="settings" v-model="page" label="设置页面" :items="pages" />
+      <h2 v-if="confirming">{{ tx('退出本机训练服务') }}</h2>
+      <MenuTabs v-if="!confirming" id="settings" v-model="page" :label="tx('设置页面')" :items="pages" />
       <div
         :key="page"
         class="settings-panel"
@@ -72,7 +103,7 @@ const shortcuts = [
               </dd>
             </div>
           </dl>
-          <p>在画布上使用这些快捷键。编辑输入框时保留文本快捷键。</p>
+          <p>{{ tx('在画布上使用这些快捷键。编辑输入框时保留文本快捷键。') }}</p>
         </template>
       </div>
       <div v-if="!confirming && page !== 'updates'" class="versions">

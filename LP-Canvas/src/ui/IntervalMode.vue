@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { readonly } from '../flow/editor'
 import { switchInterval } from '../flow/fields'
@@ -9,9 +10,13 @@ const props = defineProps<{ node: Block; interval: IntervalState; compact?: bool
 const choices = computed(
   () =>
     [
-      { key: 'steps', label: '步数', hint: '仅按优化器更新次数触发' },
-      { key: 'epochs', label: '轮次', hint: '仅在整轮结束时触发' },
-      { key: 'both', label: '同时', hint: '分别设置步数和轮次，任一条件满足即触发，重合时只执行一次' },
+      { key: 'steps', label: tx('步数'), hint: tx('仅按优化器更新次数触发') },
+      { key: 'epochs', label: tx('轮次'), hint: tx('仅在整轮结束时触发') },
+      {
+        key: 'both',
+        label: tx('同时'),
+        hint: tx('分别设置步数和轮次，任一条件满足即触发，重合时只执行一次'),
+      },
     ] as const,
 )
 </script>

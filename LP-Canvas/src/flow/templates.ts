@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import {
   defaultWorkflow,
   preset,
@@ -14,7 +15,7 @@ import { display } from './labels.ts'
 import type { Catalog } from './types.ts'
 
 export function compareTemplate() {
-  const w = blank('LoRA 与 LoKr 对照')
+  const w = blank(tx('LoRA 与 LoKr 对照'))
   w.target = 'train-a'
   w.nodes = [
     newBlock('model', 0, 204, { 'components.base_model': 'moss_image_base' }, 'model'),
@@ -79,7 +80,7 @@ export function compareTemplate() {
 }
 function continueTemplate() {
   const w = example()
-  w.name = '从已有保存点继续'
+  w.name = tx('从已有保存点继续')
   w.nodes.push(newBlock('state', 310, 700, {}, 'state'))
   w.edges.push(link('state', 'train', 'initial', 'state'))
   return { ...w, nodes: layout(w) }
@@ -87,7 +88,7 @@ function continueTemplate() {
 
 function componentTemplate() {
   const w = example()
-  w.name = 'MOSS 分件训练'
+  w.name = tx('MOSS 分件训练')
   for (const k of ['dit', 'text_encoder', 'tokenizer', 'vae']) {
     w.nodes.push(newBlock(k, 0, 0, {}, k))
     w.edges.push(link(k, 'model', k))
@@ -96,7 +97,7 @@ function componentTemplate() {
 }
 
 function previewTemplate() {
-  const w = blank('数据处理与预览')
+  const w = blank(tx('数据处理与预览'))
   w.nodes = [
     newBlock('caption', 0, 0, { 'data.caption_format': 'text' }, 'caption'),
     newBlock('augment', 0, 0, { 'data.flip': true }, 'augment'),
@@ -116,7 +117,7 @@ function previewTemplate() {
 }
 function strategyTemplate() {
   const w = example()
-  w.name = 'MOSS 损失与时间步'
+  w.name = tx('MOSS 损失与时间步')
   w.nodes.push(
     newBlock('noise', 0, 0, { 'training.timestep': 'moss' }, 'noise'),
     newBlock('loss', 0, 0, { 'training.loss': 'huber', 'training.huber_delta': 0.25 }, 'loss'),
@@ -128,7 +129,7 @@ function strategyTemplate() {
 
 function newLoRA() {
   const w = example()
-  w.name = '新建 LoRA · 分层训练'
+  w.name = tx('新建 LoRA · 分层训练')
   const adapter = w.nodes.find((n) => n.kind === 'adapter')!
   adapter.kind = 'new_lora'
   adapter.params = { 'lora.rank': 32, 'lora.alpha': 128 }
@@ -154,13 +155,13 @@ function newLoRA() {
 
 function groupedLoRA() {
   const w = example()
-  w.name = '分组 LoRA · ATTN 与 FFN'
+  w.name = tx('分组 LoRA · ATTN 与 FFN')
   const adapter = w.nodes.find((n) => n.kind === 'adapter')!
   adapter.kind = 'new_lora'
   adapter.params = { 'lora.rank': 16, 'lora.alpha': 32, 'lora.up_lr_ratio': 2 }
   for (const [key, title, rank, rate] of [
-    ['attention', '注意力 · ATTN', 16, 0.00003],
-    ['ffn', '前馈 · FFN', 8, 0.00002],
+    ['attention', tx('注意力 · ATTN'), 16, 0.00003],
+    ['ffn', tx('前馈 · FFN'), 8, 0.00002],
   ] as const) {
     const n = newBlock(
       'layer_group',
@@ -183,7 +184,7 @@ function groupedLoRA() {
 
 function budgetTemplate() {
   const w = example()
-  w.name = '批次规划 · Token 预算'
+  w.name = tx('批次规划 · Token 预算')
   w.nodes.push(
     newBlock(
       'batch',
@@ -212,7 +213,7 @@ function budgetTemplate() {
 }
 
 export function experimentTemplate() {
-  const w = blank('实验对比 · Rank 与验证集')
+  const w = blank(tx('实验对比 · Rank 与验证集'))
   w.target = 'train-a'
   w.nodes = [
     newBlock('model', 0, 0, { 'components.base_model': 'moss_image_base' }, 'model'),
@@ -258,7 +259,7 @@ export function experimentTemplate() {
 
 // Both creation surfaces share this order. Filtering by engine capability must
 // never interleave families or instantiate the unselected workflow graphs.
-const sections: { group: string; items: Recipe[] }[] = [
+const sections = (): { group: string; items: Recipe[] }[] => [
   {
     group: 'MOSS-Image',
     items: [
@@ -287,95 +288,141 @@ const sections: { group: string; items: Recipe[] }[] = [
     ],
   },
   {
-    group: 'MOSS-Image Base 示例',
+    get group() {
+      return tx('MOSS-Image Base 示例')
+    },
     items: [
       {
-        title: 'MOSS 单任务',
-        summary: '从八个已连好的节点开始，适合首次训练 MOSS LoRA。已预填正负提示词，采样默认关闭。',
+        get title() {
+          return tx('MOSS 单任务')
+        },
+        get summary() {
+          return tx('从八个已连好的节点开始，适合首次训练 MOSS LoRA。已预填正负提示词，采样默认关闭。')
+        },
         create: defaultWorkflow,
       },
       smallExample,
       {
-        title: sampleTitle,
+        title: tx(sampleTitle),
         aliases: ['MOSS 16 GB · 1024'],
-        summary: (optimizer) => `${optimizer} · 1024 分辨率，训练 20 步，每 10 步及结束时采样出图。`,
+        summary: (optimizer) => tx('{0} · 1024 分辨率，训练 20 步，每 10 步及结束时采样出图。', optimizer),
         keywords: '图像 样图 预览',
         create: preset,
         requires: ['training_sinks', 'prompt_sizes'],
       },
       {
-        title: 'MOSS 分件训练',
-        summary: '分别指定 DiT、文本编码器、分词器和 VAE，适合模型分散在多个位置的情况。',
+        get title() {
+          return tx('MOSS 分件训练')
+        },
+        get summary() {
+          return tx('分别指定 DiT、文本编码器、分词器和 VAE，适合模型分散在多个位置的情况。')
+        },
         keywords: '分离 权重',
         create: componentTemplate,
         requires: 'modules',
       },
       {
-        title: 'MOSS 损失与时间步',
-        summary: '独立调节损失、时间步等训练策略，适合比较不同训练配置。',
+        get title() {
+          return tx('MOSS 损失与时间步')
+        },
+        get summary() {
+          return tx('独立调节损失、时间步等训练策略，适合比较不同训练配置。')
+        },
         create: strategyTemplate,
         requires: 'modules',
       },
       {
-        title: speedTitle,
+        title: tx(speedTitle),
         aliases: ['MOSS 16 GB · INT8 测速'],
         summary: (optimizer) =>
-          `${optimizer} · 1040 分辨率，固定 152 步，在同一数据集上比较 INT8 训练速度和占用。`,
+          tx('{0} · 1040 分辨率，固定 152 步，在同一数据集上比较 INT8 训练速度和占用。', optimizer),
         keywords: '速度 benchmark',
         create: () => preset('speed'),
       },
     ],
   },
   {
-    group: '数据与续训',
+    get group() {
+      return tx('数据与续训')
+    },
     items: [
       {
-        title: '数据处理与预览',
-        summary: '先看图片裁剪、增强、分桶和文本标签效果。此模板只预览数据。',
+        get title() {
+          return tx('数据处理与预览')
+        },
+        get summary() {
+          return tx('先看图片裁剪、增强、分桶和文本标签效果。此模板只预览数据。')
+        },
         keywords: '数据集 图文对',
         create: previewTemplate,
         requires: 'preview',
         profiles: [],
       },
       {
-        title: '批次规划 · Token 预算',
-        summary: '根据分辨率和 Token 预算安排每批图片数，并预览训练计划。',
+        get title() {
+          return tx('批次规划 · Token 预算')
+        },
+        get summary() {
+          return tx('根据分辨率和 Token 预算安排每批图片数，并预览训练计划。')
+        },
         create: budgetTemplate,
         requires: 'batch_planning',
       },
       {
-        title: '从已有保存点继续',
-        summary: '接入完整保存点，保留优化器与训练进度。只持有权重时请用权重初始化。',
+        get title() {
+          return tx('从已有保存点继续')
+        },
+        get summary() {
+          return tx('接入完整保存点，保留优化器与训练进度。只持有权重时请用权重初始化。')
+        },
         keywords: '续训 恢复 checkpoint resume',
         create: continueTemplate,
       },
     ],
   },
   {
-    group: '微调与对比',
+    get group() {
+      return tx('微调与对比')
+    },
     items: [
       {
-        title: '新建 LoRA · 分层训练',
-        summary: '设置秩、初始化方式和参与训练的层，控制微调范围。',
+        get title() {
+          return tx('新建 LoRA · 分层训练')
+        },
+        get summary() {
+          return tx('设置秩、初始化方式和参与训练的层，控制微调范围。')
+        },
         create: newLoRA,
         requires: 'lora_design',
       },
       {
-        title: '分组 LoRA · ATTN 与 FFN',
-        summary: '分别设置注意力与前馈网络的秩和学习率。',
+        get title() {
+          return tx('分组 LoRA · ATTN 与 FFN')
+        },
+        get summary() {
+          return tx('分别设置注意力与前馈网络的秩和学习率。')
+        },
         create: groupedLoRA,
         requires: 'layer_groups',
       },
       {
-        title: 'LoRA 与 LoKr 对照',
-        summary: '两个训练分支共用数据，分别提交 LoRA 与 LoKr 后比较。',
+        get title() {
+          return tx('LoRA 与 LoKr 对照')
+        },
+        get summary() {
+          return tx('两个训练分支共用数据，分别提交 LoRA 与 LoKr 后比较。')
+        },
         create: compareTemplate,
         requires: ['training_sinks', 'prompt_sizes'],
         profiles: ['moss_image_base/lora', 'moss_image_base/lokr'],
       },
       {
-        title: '实验对比 · Rank 与验证集',
-        summary: '共用验证数据和底模，分两次训练比较不同秩下的表现。',
+        get title() {
+          return tx('实验对比 · Rank 与验证集')
+        },
+        get summary() {
+          return tx('共用验证数据和底模，分两次训练比较不同秩下的表现。')
+        },
         create: experimentTemplate,
         requires: 'experiments',
       },
@@ -387,7 +434,7 @@ const defaultPair = 'moss_image_base/lora'
 
 // The connected service may have a different optimizer default from the offline catalog.
 function describe(catalogs: Catalogs) {
-  return sections.flatMap(({ group, items }) =>
+  return sections().flatMap(({ group, items }) =>
     items.map((item) => {
       const pair = item.profiles?.[0] ?? defaultPair
       const key = 'training.optimizer'
@@ -405,7 +452,7 @@ function describe(catalogs: Catalogs) {
 export const templates = describe(offline.catalogs)
 
 export function availableTemplates(features: string[], catalogs?: Catalogs) {
-  return (catalogs ? describe(catalogs) : templates).filter(
+  return describe(catalogs ?? offline.catalogs).filter(
     (t) =>
       (!t.requires ||
         (Array.isArray(t.requires) ? t.requires : [t.requires]).every((key) => features.includes(key))) &&

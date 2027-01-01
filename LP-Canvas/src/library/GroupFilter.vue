@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { Search } from '@lucide/vue'
 defineProps<{ model: boolean; count: number; total: number; hiddenSelection?: string }>()
 const query = defineModel<string>({ required: true })
@@ -11,13 +12,13 @@ const query = defineModel<string>({ required: true })
         v-model="query"
         type="search"
         maxlength="120"
-        :aria-label="model ? '筛选路径组' : '筛选组内数据集'"
-        placeholder="筛选名称或路径"
+        :aria-label="model ? tx('筛选路径组') : tx('筛选组内数据集')"
+        :placeholder="tx('筛选名称或路径')"
         @keydown.esc="!$event.isComposing && query && ($event.preventDefault(), (query = ''))"
       />
       <small v-if="query" role="status">{{ count }} / {{ total }}</small>
     </label>
-    <p v-if="query && hiddenSelection" role="status">当前选择仍为「{{ hiddenSelection }}」</p>
+    <p v-if="query && hiddenSelection" role="status">{{ tx('当前选择仍为「{0}」', hiddenSelection) }}</p>
   </div>
 </template>
 <style scoped>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { defineAsyncComponent, ref } from 'vue'
 import { Images } from '@lucide/vue'
 import type { Params } from '../flow/types'
@@ -16,17 +17,17 @@ const expanded = ref(false)
     type="button"
     class="dataset-preview-button"
     :class="{ outline: !iconOnly }"
-    :aria-label="iconOnly ? '预览数据集图片' : undefined"
+    :aria-label="iconOnly ? tx('预览数据集图片') : undefined"
     aria-haspopup="dialog"
     :disabled="!params['data.directory']"
-    :title="params['data.directory'] ? '浏览目录中的图片和文本标签' : '请先选择数据目录'"
+    :title="params['data.directory'] ? tx('浏览目录中的图片和文本标签') : tx('请先选择数据目录')"
     @click="expanded = true"
   >
     <Images :size="15" />
-    <template v-if="!iconOnly">预览图片</template>
+    <template v-if="!iconOnly">{{ tx('预览图片') }}</template>
   </button>
   <Teleport to="body" v-if="expanded && canPreviewDataset && params['data.directory']">
-    <Modal class="dataset-preview-window" title="数据集图片预览" @close="expanded = false">
+    <Modal class="dataset-preview-window" :title="tx('数据集图片预览')" @close="expanded = false">
       <DatasetGallery :params="params" />
     </Modal>
   </Teleport>

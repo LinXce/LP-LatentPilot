@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import ProjectionStorageLine from './ProjectionStorageLine.vue'
 import { computed } from 'vue'
 import { ChevronDown } from '@lucide/vue'
@@ -11,12 +12,12 @@ const props = defineProps<{ check: Check; workflowName?: string }>()
 const config = computed(() => props.check.effective)
 function schedule(steps: number, epochs: number, final: boolean, minutes = 0) {
   const intervals = [
-    steps > 0 ? '每 ' + steps + ' 步' : '',
-    epochs > 0 ? '每 ' + epochs + ' 轮' : '',
-    minutes > 0 ? '距上次保存 ' + minutes + ' 分钟' : '',
+    steps > 0 ? tx('每 {0} 步', steps) : '',
+    epochs > 0 ? tx('每 {0} 轮', epochs) : '',
+    minutes > 0 ? tx('距上次保存 {0} 分钟', minutes) : '',
   ].filter(Boolean)
-  if (!intervals.length) return final ? '仅结束时' : '关闭自动保存'
-  return intervals.join('或') + (final ? '及结束时' : '，结束时不保存')
+  if (!intervals.length) return final ? tx('仅结束时') : tx('关闭自动保存')
+  return intervals.join(tx('或')) + (final ? tx('及结束时') : tx('，结束时不保存'))
 }
 const saving = computed(() => {
   const t = config.value?.training
@@ -30,10 +31,10 @@ const saving = computed(() => {
   const withEma = Number(t.ema_window) > 0 && config.value?.output?.export_ema !== false
   return {
     weights: schedule(steps, epochs, true),
-    variants: withEma ? '普通 + EMA' : '仅普通权重',
+    variants: withEma ? tx('普通 + EMA') : tx('仅普通权重'),
     state:
       stateSteps < 0 && stateEpochs < 0 && last && !minutes
-        ? '跟随权重'
+        ? tx('跟随权重')
         : schedule(
             stateSteps < 0 ? steps : stateSteps,
             stateEpochs < 0 ? epochs : stateEpochs,
@@ -59,14 +60,14 @@ const model = computed(() => {
     display(c.components?.base_model),
     type === 'lora' && c.lora?.dora ? 'DoRA · ' + display(c.output?.dora_format ?? 'comfy') : display(type),
     min > 0
-      ? '分层 Rank ' + (min === max ? min : min + '–' + max)
+      ? tx('分层 Rank {0}', min === max ? min : min + '–' + max)
       : Number(rank) > 0 && !props.check.estimates?.groups?.length
         ? 'Rank ' + rank
         : type === 'lokr' && rank === 0
-          ? '完整第二矩阵'
+          ? tx('完整第二矩阵')
           : '',
     alpha != null && Number(rank) > 0 && !props.check.estimates?.groups?.length
-      ? 'Alpha ' + (type === 'lokr' && alpha === 0 ? rank + '（自动）' : alpha)
+      ? 'Alpha ' + (type === 'lokr' && alpha === 0 ? tx('{0}（自动）', rank) : alpha)
       : '',
   ]
     .filter(Boolean)
@@ -78,28 +79,28 @@ const compute = computed(() => {
   const t = c.training
   return [
     display(c.runtime?.device),
-    c.runtime?.low_vram ? '极低显存模式' : '',
+    c.runtime?.low_vram ? tx('极低显存模式') : '',
     c.runtime?.device === 'cuda' && !c.runtime.low_vram && Number(c.runtime.vram_budget_gib) > 0
-      ? `预算 ${c.runtime.vram_budget_gib} GiB`
+      ? tx('预算 {0} GiB', c.runtime.vram_budget_gib)
       : '',
-    c.runtime?.vae_encode_cpu ? 'CPU 编码图像' : '',
-    t?.precision ? '计算 ' + display(t.precision) : '',
+    c.runtime?.vae_encode_cpu ? tx('CPU 编码图像') : '',
+    t?.precision ? tx('计算 {0}', display(t.precision)) : '',
     t?.adapter_precision
-      ? '微调 ' + (t.adapter_precision === 'auto' ? '跟随模型' : display(t.adapter_precision))
+      ? tx('微调 {0}', t.adapter_precision === 'auto' ? tx('跟随模型') : display(t.adapter_precision))
       : '',
     c.runtime?.base_storage && !props.check.models?.projections
-      ? '底模存储 ' + display(c.runtime.base_storage)
+      ? tx('底模存储 {0}', display(c.runtime.base_storage))
       : '',
-    c.output?.precision ? '导出 ' + display(c.output.precision) : '',
+    c.output?.precision ? tx('导出 {0}', display(c.output.precision)) : '',
   ]
     .filter(Boolean)
     .join(' · ')
 })
 const pixelLimit = computed(() => {
   const data = config.value?.data
-  if (data?.megapixels !== undefined) return `像素上限 ${data.megapixels} MP`
+  if (data?.megapixels !== undefined) return tx('像素上限 {0} MP', data.megapixels)
   if (data?.resolution)
-    return `参考分辨率 ${data.resolution}（上限约 ${megapixels(Number(data.resolution))}）`
+    return tx('参考分辨率 {0}（上限约 {1}）', data.resolution, megapixels(Number(data.resolution)))
 })
 const dimensions = computed(() =>
   trainingDimensions(props.check.plan?.by_resolution, config.value?.data?.slider_mode === 'text'),
@@ -110,7 +111,7 @@ const optimizer = computed(() => {
   const steps = props.check.plan?.warmup_steps ?? t.warmup_steps
   const ratio = Number(t.warmup_ratio)
   const warmup = [
-    steps ? steps + ' 步' : '',
+    steps ? tx('{0} 步', steps) : '',
     ratio > 0 ? Number((ratio * 100).toFixed(4)) + '%' : '',
   ].filter(Boolean)
   const stages = props.check.plan?.stages?.length || (Array.isArray(t.stages) ? t.stages.length : 0)
@@ -118,24 +119,25 @@ const optimizer = computed(() => {
     display(t.optimizer),
     t.optimizer === 'muon' &&
     (t.muon_momentum_precision === 'int8' || t.muon_orthogonalization_precision === 'fp32')
-      ? '动量 ' +
-        display(t.muon_momentum_precision ?? 'fp32') +
-        ' · 正交化 ' +
-        display(t.muon_orthogonalization_precision ?? 'bf16')
+      ? tx(
+          '动量 {0} · 正交化 {1}',
+          display(t.muon_momentum_precision ?? 'fp32'),
+          display(t.muon_orthogonalization_precision ?? 'bf16'),
+        )
       : '',
     ...(stages
-      ? [stages + ' 个训练阶段 · 学习率与预热按段设置']
+      ? [tx('{0} 个训练阶段 · 学习率与预热按段设置', stages)]
       : [
-          (t.optimizer === 'prodigy' ? '学习率倍率 ' : '学习率 ') + t.learning_rate,
+          (t.optimizer === 'prodigy' ? tx('学习率倍率 ') : tx('学习率 ')) + t.learning_rate,
           display(t.schedule),
-          t.schedule === 'cosine_restarts' ? t.lr_cycles + ' 个周期' : '',
-          t.schedule === 'polynomial' ? '指数 ' + t.lr_power : '',
-          warmup.length ? '预热 ' + warmup.join(' / ') : '',
+          t.schedule === 'cosine_restarts' ? tx('{0} 个周期', t.lr_cycles) : '',
+          t.schedule === 'polynomial' ? tx('指数 {0}', t.lr_power) : '',
+          warmup.length ? tx('预热 {0}', warmup.join(' / ')) : '',
           t.warmup_start_ratio
-            ? '起始 ' + Number((Number(t.warmup_start_ratio) * 100).toFixed(4)) + '%'
+            ? tx('起始 {0}%', Number((Number(t.warmup_start_ratio) * 100).toFixed(4)))
             : '',
-          t.hold_steps ? '峰值保持 ' + t.hold_steps + ' 步' : '',
-          t.min_lr_ratio ? '最低 ' + Number((Number(t.min_lr_ratio) * 100).toFixed(4)) + '%' : '',
+          t.hold_steps ? tx('峰值保持 {0} 步', t.hold_steps) : '',
+          t.min_lr_ratio ? tx('最低 {0}%', Number((Number(t.min_lr_ratio) * 100).toFixed(4))) : '',
         ]),
   ]
     .filter(Boolean)
@@ -149,13 +151,15 @@ const batch = computed(() => {
     plan?.batch_min && plan?.batch_max && plan.batch_min !== plan.batch_max
       ? plan.batch_min + '–' + plan.batch_max
       : t.batch_size
-  return (
-    (t.dynamic_batch_size ? '动态批次 ' : '批量 ') + micro + ' · 梯度累积 ' + t.gradient_accumulation_steps
+  return tx(
+    '{0} · 梯度累积 {1}',
+    (t.dynamic_batch_size ? tx('动态批次 ') : tx('批量 ')) + micro,
+    t.gradient_accumulation_steps,
   )
 })
 </script>
 <template>
-  <div class="submit-summary summary-strip" v-if="config" aria-label="本次训练配置">
+  <div class="submit-summary summary-strip" v-if="config" :aria-label="tx('本次训练配置')">
     <div class="plan-heading">
       <strong>{{ config.output?.name || workflowName }}</strong>
       <span>{{ model }}</span>
@@ -177,20 +181,20 @@ const batch = computed(() => {
       <span>{{ optimizer }}</span>
     </div>
     <div v-if="saving" class="facts-line save-summary">
-      <span>权重输出 · {{ saving.weights }} · {{ saving.variants }}</span>
-      <span title="主动停止时仍会尽量保存最近完成的更新">
-        续训检查点 · {{ saving.state }}
-        <template v-if="saving.keep">· 保留最近 {{ saving.keep }} 个自动检查点</template>
+      <span>{{ tx('权重输出 · {0} · {1}', saving.weights, saving.variants) }}</span>
+      <span :title="tx('主动停止时仍会尽量保存最近完成的更新')">
+        {{ tx('续训检查点 · {0}', saving.state) }}
+        <template v-if="saving.keep">{{ tx('· 保留最近 {0} 个自动检查点', saving.keep) }}</template>
       </span>
     </div>
     <details v-if="check.preview" class="destination">
       <summary :title="check.preview">
         <ChevronDown class="disclosure-arrow" :size="15" aria-hidden="true" />
-        <span>输出目录预览</span>
+        <span>{{ tx('输出目录预览') }}</span>
         <b dir="rtl">{{ check.preview }}</b>
       </summary>
       <p>{{ check.preview }}</p>
-      <small>创建任务时会分配实际序号，每次使用独立目录。</small>
+      <small>{{ tx('创建任务时会分配实际序号，每次使用独立目录。') }}</small>
     </details>
   </div>
 </template>

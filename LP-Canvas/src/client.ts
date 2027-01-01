@@ -1,5 +1,6 @@
+import { tx } from './i18n/core.ts'
 import { computed, ref, shallowRef } from 'vue'
-import { offline } from './flow/catalog'
+import { displaySpecs, offline } from './flow/catalog'
 import { alignDataNames } from './flow/dataNames'
 import { alignSavePins } from './flow/outputLinks'
 import { enableSizeEditor } from './flow/size'
@@ -10,7 +11,7 @@ export { api, ApiError } from './http'
 export { notify, toast } from './notifications'
 
 export const snapshot = shallowRef<Snapshot>(offline)
-export const specs = computed(() => snapshot.value.capabilities.nodes)
+export const specs = computed(() => displaySpecs(snapshot.value.capabilities.nodes))
 export const online = ref(false)
 export const connecting = ref(false)
 export const reason = ref('')
@@ -29,8 +30,8 @@ export async function reconnect() {
   try {
     resetSession()
     const cap = await api<Capabilities>('/capabilities')
-    if (cap.closing) throw Error('服务正在正常退出')
-    if (cap.api !== 1 || cap.workflow !== 1) throw Error('服务版本不兼容')
+    if (cap.closing) throw Error(tx('服务正在正常退出'))
+    if (cap.api !== 1 || cap.workflow !== 1) throw Error(tx('服务版本不兼容'))
     const catalogs: Record<string, Catalog> = {}
     await Promise.all(
       cap.components.compatibility.map(async (pair) => {
@@ -50,7 +51,7 @@ export async function reconnect() {
     reason.value = ''
   } catch (e) {
     online.value = false
-    reason.value = e instanceof Error ? e.message : '服务不可用'
+    reason.value = e instanceof Error ? e.message : tx('服务不可用')
   } finally {
     connecting.value = false
   }

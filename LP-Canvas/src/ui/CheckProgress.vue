@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { bytes } from '../format'
 import type { Check } from '../flow/checkReport'
@@ -14,17 +15,17 @@ const fraction = computed(() => {
 <template>
   <p class="check-progress-info">
     <span :class="{ reserved: fraction != null }">
-      只读扫描图像、文本标签和模型。首次校验需要读取完整权重文件。
+      {{ tx('只读扫描图像、文本标签和模型。首次校验需要读取完整权重文件。') }}
     </span>
     <span v-if="progress && fraction != null" class="reading">
       <span :title="progress.file">{{ progress.file }}</span>
-      <span>已读取 {{ bytes(progress.bytes) }} / {{ bytes(progress.total) }}</span>
+      <span>{{ tx('已读取 {0} / {1}', bytes(progress.bytes), bytes(progress.total)) }}</span>
     </span>
   </p>
   <div
     class="check-progress"
     role="progressbar"
-    aria-label="本地文件校验进度"
+    :aria-label="tx('本地文件校验进度')"
     :aria-valuenow="fraction == null ? undefined : Math.floor(fraction * 100)"
     :class="{ scanning: fraction == null }"
   >

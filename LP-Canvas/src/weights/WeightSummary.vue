@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
 import { Search, CircleCheck, CircleHelp, TriangleAlert, ChevronLeft, ChevronRight } from '@lucide/vue'
 import { bytes } from '../format'
@@ -7,29 +8,31 @@ import { precision, needsReview, statusName } from './report'
 const props = defineProps<{ report: WeightReport }>()
 const source = computed(() => {
   const m = props.report.model
-  if (m.basis === 'metadata') return modelName(m.declared) + ' · 文件声明'
-  if (m.basis === 'layers') return modelName(m.inferred) + ' · 层名推断'
-  if (m.basis === 'family') return m.candidates.map(modelName).join(' / ') + ' · 共用结构'
-  return props.report.metadata.base_model || '尚未识别'
+  if (m.basis === 'metadata') return tx('{0} · 文件声明', modelName(m.declared))
+  if (m.basis === 'layers') return tx('{0} · 层名推断', modelName(m.inferred))
+  if (m.basis === 'family') return tx('{0} · 共用结构', m.candidates.map(modelName).join(' / '))
+  return props.report.metadata.base_model || tx('尚未识别')
 })
 const target = computed(() => {
   const m = props.report.model
-  if (m.family_only) return '共用结构'
-  if (!m.target) return '未确定'
+  if (m.family_only) return tx('共用结构')
+  if (!m.target) return tx('未确定')
   return (
-    modelName(m.target) + ' · ' + { standard: '标准结构', local: '本地 DiT', run: '训练记录' }[m.reference]
+    modelName(m.target) +
+    ' · ' +
+    { standard: tx('标准结构'), local: tx('本地 DiT'), run: tx('训练记录') }[m.reference]
   )
 })
 function summarize(items: (number | string)[]) {
   const values = [...new Set(items)]
-  return !values.length ? '—' : values.length < 4 ? values.join(' / ') : values.length + ' 种'
+  return !values.length ? '—' : values.length < 4 ? values.join(' / ') : tx('{0} 种', values.length)
 }
 const facts = computed(() => {
   const r = props.report,
     rows = r.layers
   return [
     [
-      '算法',
+      tx('算法'),
       r.adapter === 'lora'
         ? r.dora
           ? 'DoRA'
@@ -37,23 +40,26 @@ const facts = computed(() => {
         : r.adapter === 'lokr'
           ? 'LoKr'
           : r.adapter === 'mixed'
-            ? '混合'
-            : '未识别',
+            ? tx('混合')
+            : tx('未识别'),
     ],
-    ['Rank', summarize(rows.map((l) => (l.rank === 0 ? '完整矩阵' : (l.rank ?? '—'))))],
-    ['Alpha', summarize(rows.map((l) => (l.alpha === null ? '未写入' : Number(l.alpha.toPrecision(6)))))],
-    ['矩阵精度', summarize(rows.flatMap((l) => l.dtypes.map((k) => precision[k] || k)))],
-    ['匹配投影', r.matched + ' / ' + rows.length],
-    ['ComfyUI 映射', r.comfy + ' / ' + rows.length],
+    ['Rank', summarize(rows.map((l) => (l.rank === 0 ? tx('完整矩阵') : (l.rank ?? '—'))))],
+    [
+      'Alpha',
+      summarize(rows.map((l) => (l.alpha === null ? tx('未写入') : Number(l.alpha.toPrecision(6))))),
+    ],
+    [tx('矩阵精度'), summarize(rows.flatMap((l) => l.dtypes.map((k) => precision[k] || k)))],
+    [tx('匹配投影'), r.matched + ' / ' + rows.length],
+    [tx('ComfyUI 映射'), r.comfy + ' / ' + rows.length],
     ...(r.dora
       ? [
           [
-            'DoRA 幅度',
+            tx('DoRA 幅度'),
             r.metadata.lp_dora === 'comfy_base'
-              ? '本机 ComfyUI 兼容'
+              ? tx('本机 ComfyUI 兼容')
               : r.metadata.lp_dora === 'direction'
-                ? '标准格式'
-                : '文件未声明',
+                ? tx('标准格式')
+                : tx('文件未声明'),
           ],
         ]
       : []),
@@ -93,12 +99,12 @@ const size = (shape?: number[]) => shape?.join(' × ') || '—'
         />
         {{ statusName[report.status] }}
       </strong>
-      <span>{{ bytes(report.bytes) }} · {{ report.tensors }} 个张量</span>
+      <span>{{ tx('{0} · {1} 个张量', bytes(report.bytes), report.tensors) }}</span>
     </div>
     <div class="model-id">
-      <span>来源</span>
+      <span>{{ tx('来源') }}</span>
       <b>{{ source }}</b>
-      <span>对照</span>
+      <span>{{ tx('对照') }}</span>
       <b>{{ target }}</b>
     </div>
     <dl class="facts-grid">
@@ -109,50 +115,55 @@ const size = (shape?: number[]) => shape?.join(' × ') || '—'
     </dl>
     <div class="report-notes">
       <p v-if="report.initialization" :class="{ problem: !report.initialization.compatible }">
-        按原参数初始化 · {{ report.initialization.compatible ? '通过' : report.initialization.detail }}
+        {{
+          tx(
+            '按原参数初始化 · {0}',
+            report.initialization.compatible ? tx('通过') : report.initialization.detail,
+          )
+        }}
       </p>
       <p v-for="error in report.errors" :key="error" class="problem">{{ error }}</p>
       <p v-for="note in report.notes" :key="note" class="note">{{ note }}</p>
-      <p>ComfyUI 按层名和矩阵尺寸静态核对。实际加载还取决于本机 ComfyUI 版本、底模与加载器。</p>
+      <p>{{ tx('ComfyUI 按层名和矩阵尺寸静态核对。实际加载还取决于本机 ComfyUI 版本、底模与加载器。') }}</p>
     </div>
     <template v-if="report.layers.length">
       <div class="layer-tools">
         <label class="search search-field">
           <Search :size="15" />
-          <input v-model="query" placeholder="搜索层名或原始前缀" aria-label="搜索权重层" />
+          <input v-model="query" :placeholder="tx('搜索层名或原始前缀')" :aria-label="tx('搜索权重层')" />
         </label>
         <label class="issues">
           <input type="checkbox" v-model="issues" />
-          仅看待核对
+          {{ tx('仅看待核对') }}
         </label>
-        <span>{{ filtered.length }} 层</span>
+        <span>{{ tx('{0} 层', filtered.length) }}</span>
       </div>
       <div ref="table" class="layer-scroll">
         <table>
           <thead>
             <tr>
-              <th>原始投影名</th>
-              <th>输入 × 输出</th>
+              <th>{{ tx('原始投影名') }}</th>
+              <th>{{ tx('输入 × 输出') }}</th>
               <th>Rank / Alpha</th>
-              <th>精度</th>
-              <th>核对结果</th>
+              <th>{{ tx('精度') }}</th>
+              <th>{{ tx('核对结果') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="r in shown" :key="r.prefix">
               <td>
                 <code>{{ r.prefix }}</code>
-                <small v-if="r.name && r.name !== r.prefix">对应 {{ r.name }}</small>
+                <small v-if="r.name && r.name !== r.prefix">{{ tx('对应 {0}', r.name) }}</small>
               </td>
               <td>
                 {{ size(r.shape) }}
                 <small v-if="r.expected && size(r.expected) !== size(r.shape)">
-                  需要 {{ size(r.expected) }}
+                  {{ tx('需要 {0}', size(r.expected)) }}
                 </small>
               </td>
               <td>
-                {{ r.rank === 0 ? '完整' : (r.rank ?? '—') }} / {{ r.alpha ?? '—' }}
-                <small v-if="r.factor">因子 {{ r.factor }}</small>
+                {{ r.rank === 0 ? tx('完整') : (r.rank ?? '—') }} / {{ r.alpha ?? '—' }}
+                <small v-if="r.factor">{{ tx('因子 {0}', r.factor) }}</small>
               </td>
               <td>{{ r.dtypes.map((k) => precision[k] || k).join(' / ') }}</td>
               <td
@@ -164,27 +175,27 @@ const size = (shape?: number[]) => shape?.join(' × ') || '—'
                 {{
                   r.issues.join(' · ') ||
                   (!r.matched
-                    ? '未确定'
+                    ? tx('未确定')
                     : !r.comfy
-                      ? '需转换层名'
+                      ? tx('需转换层名')
                       : r.alpha === null
-                        ? '无 Alpha'
-                        : '可映射')
+                        ? tx('无 Alpha')
+                        : tx('可映射'))
                 }}
               </td>
             </tr>
           </tbody>
         </table>
-        <p v-if="!filtered.length" class="empty">没有匹配的层。</p>
+        <p v-if="!filtered.length" class="empty">{{ tx('没有匹配的层。') }}</p>
       </div>
       <div class="layer-page" v-if="filtered.length > pageSize">
-        <button :disabled="!offset" aria-label="上一页投影" @click="offset -= pageSize">
+        <button :disabled="!offset" :aria-label="tx('上一页投影')" @click="offset -= pageSize">
           <ChevronLeft :size="15" />
         </button>
         {{ offset + 1 }} – {{ offset + shown.length }} / {{ filtered.length }}
         <button
           :disabled="offset + pageSize >= filtered.length"
-          aria-label="下一页投影"
+          :aria-label="tx('下一页投影')"
           @click="offset += pageSize"
         >
           <ChevronRight :size="15" />
@@ -192,11 +203,13 @@ const size = (shape?: number[]) => shape?.join(' × ') || '—'
       </div>
     </template>
     <details v-if="report.unknown_keys.length">
-      <summary>未支持的张量 · {{ report.unknown_keys.length }} / {{ report.unknown_count }}</summary>
+      <summary>
+        {{ tx('未支持的张量 · {0} / {1}', report.unknown_keys.length, report.unknown_count) }}
+      </summary>
       <code v-for="k in report.unknown_keys" :key="k">{{ k }}</code>
     </details>
     <details>
-      <summary>文件与元数据</summary>
+      <summary>{{ tx('文件与元数据') }}</summary>
       <code>{{ report.filename }}</code>
       <code v-if="report.sha256">SHA-256 · {{ report.sha256 }}</code>
       <code v-for="(value, key) in report.metadata" :key="key">{{ key }} · {{ value }}</code>

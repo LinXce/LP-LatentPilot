@@ -55,6 +55,7 @@ const checks = [
   'check-engine-version',
   'check-progress',
   'check-offline',
+  'check-language',
   'check-queue-order',
   'check-queue',
   'check-monitor',

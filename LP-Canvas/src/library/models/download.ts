@@ -1,21 +1,22 @@
+import { tx, messageMap } from '../../i18n/core.ts'
 import { computed, ref, shallowRef, watch, onMounted, onScopeDispose } from 'vue'
 import { errorMessage } from '../../format'
 import { updateRoots } from '../../client'
 import { request, useOperation, parts, type Part, type SavedModel, type ScannedModel } from './access'
 
-export const sources: Record<string, string> = {
+export const sources: Record<string, string> = messageMap({
   auto: '自动测速',
   hf: 'Hugging Face 官方',
   mirror: 'HF 镜像',
   ms: '魔搭 ModelScope',
-}
-export const phases: Record<string, string> = {
+})
+export const phases: Record<string, string> = messageMap({
   prepare: '准备中',
   probe: '正在测试三个下载源',
   download: '下载中',
   verify: '正在校验文件',
   inspect: '正在核对训练所需分件',
-}
+})
 type Option = { code: string; label: string; bytes: number; repositories: string[] }
 type Base = { id: string; name: string; parts: Record<Part, Option[]> }
 type Request = {
@@ -153,7 +154,7 @@ export function useDownload(initial: ScannedModel | undefined, lock: (value: boo
   function start() {
     const confirmed = plan.value
     if (!confirmed || !allow.value) return
-    void run('正在提交下载', async () => {
+    void run(tx('正在提交下载'), async () => {
       progress.value = await request<Progress>('download', { ...input.value, proof: confirmed.proof })
       editing.value = false
       stopping.value = false
@@ -178,7 +179,7 @@ export function useDownload(initial: ScannedModel | undefined, lock: (value: boo
     preview()
   }
   function init() {
-    void run('正在读取可用分件', async () => {
+    void run(tx('正在读取可用分件'), async () => {
       const [list, state] = await Promise.all([
         request<{ bases: Base[]; folder: string }>('packages'),
         request<Progress>('download'),

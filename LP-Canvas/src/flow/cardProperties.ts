@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { doc } from './editor'
 import { checkpointDefault } from './checkpointMode'
 import { fieldsFor, enabled } from './fields'
@@ -29,26 +30,26 @@ export function item(
     if (typeof value === 'string' && value) {
       hint = resolved(value)
       summary = hint.split(/[/\\]/).filter(Boolean).at(-1)
-    } else if (specs.value[owner.kind].module?.host === 'model') summary = '自动查找'
+    } else if (specs.value[owner.kind].module?.host === 'model') summary = tx('自动查找')
   } else if (key === 'lora.block_ranks' && Array.isArray(value)) {
     const count = value.filter(Boolean).length
-    summary = count ? count + ' 层已指定' : '按预算分配'
-    hint = field.detail
+    summary = count ? tx('{0} 层已指定', count) : tx('按预算分配')
+    hint = tx(field.detail)
   } else if (isRateTable(key) && Array.isArray(value)) {
-    summary = value.length ? value.length + ' 个区间' : '全部 × 1'
-    hint = rateText(value) || field.detail
+    summary = value.length ? tx('{0} 个区间', value.length) : tx('全部 × 1')
+    hint = rateText(value) || tx(field.detail)
   } else if (key === 'data.edits' && Array.isArray(value)) {
-    summary = value.length ? value.length + ' 项' : '未调整'
-    hint = field.detail
+    summary = value.length ? tx('{0} 项', value.length) : tx('未调整')
+    hint = tx(field.detail)
   } else if (Array.isArray(value)) {
-    if (key.endsWith('.blocks')) summary = ranges(value as number[]) || '全部层'
-    else if (key === 'runtime.lora_int8_projections' && !value.length) summary = '全部训练投影'
+    if (key.endsWith('.blocks')) summary = ranges(value as number[]) || tx('全部层')
+    else if (key === 'runtime.lora_int8_projections' && !value.length) summary = tx('全部训练投影')
     else summary = display(value)
     hint =
       value
         .map((row) => (validPrompt(row) ? row.width + ' × ' + row.height + ' · ' + row.prompt : row))
         .join(key === 'sample.prompts' ? '\n' : ' · ')
-        .slice(0, 500) || field.detail
+        .slice(0, 500) || tx(field.detail)
   }
   return { owner, key, field, value, placeholder, summary, hint, interval }
 }

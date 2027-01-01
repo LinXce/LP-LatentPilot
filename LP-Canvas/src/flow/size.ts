@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import type { Block, Field, Params, Snapshot, Value } from './types.ts'
 import type { ResolutionUse } from './trainingReport.ts'
 
@@ -18,8 +19,8 @@ export function trainingDimensions(rows?: ResolutionUse[], textSlider = false) {
   }
   if (!largest) return ''
   const size = largest.width + ' × ' + largest.height
-  if (count === 1) return (textSlider ? '噪声尺寸 ' : '训练尺寸 ') + size
-  return '训练分桶 ' + count + ' 种，最大 ' + size
+  if (count === 1) return (textSlider ? tx('噪声尺寸 ') : tx('训练尺寸 ')) + size
+  return tx('训练分桶 {0} 种，最大 {1}', count, size)
 }
 
 // The active field is the mode. A missing pair keeps the original resolution default.
@@ -84,13 +85,14 @@ export function sizeChange(n: Block, key: SizeKey, fields: Record<string, Field>
     (f.maximum !== null && result > f.maximum) ||
     (key === mpKey ? !validMP(result) : !Number.isInteger(result) || result % (side.multiple_of || 1) !== 0)
   )
-    throw Error('请先修正数据集处理的尺寸设置')
+    throw Error(tx('请先修正数据集处理的尺寸设置'))
   return { params, inactive }
 }
 
 // Old API v1 services can still edit and save MP workflows. Mark the extra
 // field explicitly so a check never silently submits a smaller legacy budget.
-export const mpUpgrade = '当前引擎不支持 MP。请在任务结束后退出旧服务并重启新版引擎，或切回分辨率。'
+export const mpUpgrade = () =>
+  tx('当前引擎不支持 MP。请在任务结束后退出旧服务并重启新版引擎，或切回分辨率。')
 export function enableSizeEditor(live: Snapshot, bundled: Snapshot) {
   for (const [pair, catalog] of Object.entries(live.catalogs)) {
     const field = bundled.catalogs[pair]?.fields[mpKey]

@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import type { Block, Params, Workflow } from '../flow/types.ts'
 import type { Collection } from './collections.ts'
 import { branchIndex } from '../flow/branches.ts'
@@ -27,28 +28,29 @@ export function pairGroup(params: Params = {}): Collection {
     primary: 0,
     note: '',
     entries: pairedFields.map((key, i) => ({
-      name: i ? '正向图片' : '负向图片',
+      name: i ? tx('正向图片') : tx('负向图片'),
       params: { ...newDataset(), ...(params[key] ? { 'data.directory': params[key] } : {}) },
     })),
   }
 }
 
 export function applyPair(w: Workflow, group: Collection, target: string) {
-  if (!group.paired || group.entries.length !== 2) throw Error('请选择正负配对图片')
+  if (!group.paired || group.entries.length !== 2) throw Error(tx('请选择正负配对图片'))
   const values: Params = {}
   if (group.caption?.trim()) values[sliderTarget] = group.caption.trim()
   pairedFields.forEach((key, i) => {
     const ref = group.entries[i].params['data.directory']
-    if (typeof ref !== 'string' || !ref) throw Error('请重新选择两端目录')
+    if (typeof ref !== 'string' || !ref) throw Error(tx('请重新选择两端目录'))
     values[key] = ref
   })
   const nodes = w.nodes.slice()
   if (target) {
     const i = nodes.findIndex((n) => n.id === target)
     const n = nodes[i]
-    if (!n || n.kind !== 'slider' || isTextSlider(n.params)) throw Error('目标节点需切换到配对图片')
+    if (!n || n.kind !== 'slider' || isTextSlider(n.params)) throw Error(tx('目标节点需切换到配对图片'))
     const linked = providers(w, n)
-    if (pairedFields.some((field) => linked.has(field))) throw Error('目录由共享参数提供，请先断开对应连线')
+    if (pairedFields.some((field) => linked.has(field)))
+      throw Error(tx('目录由共享参数提供，请先断开对应连线'))
     if (linked.has(sliderTarget) || n.params[sliderTarget]) delete values[sliderTarget]
     nodes[i] = { ...n, params: { ...n.params, ...values } }
     return { nodes, edges: w.edges, selected: n.id }
@@ -66,8 +68,8 @@ const accepts = (target: Block, kind: PresetKind) =>
   target.version === 1 && target.kind === (kind === 'model' ? 'model' : 'subset')
 
 export function capture(w: Workflow, host: Block, kind: PresetKind): Params {
-  if (!accepts(host, kind)) throw Error('请选择匹配的节点')
-  if (parts(w, host).some((p) => p.invalid)) throw Error('请先修复组件连线')
+  if (!accepts(host, kind)) throw Error(tx('请选择匹配的节点'))
+  if (parts(w, host).some((p) => p.invalid)) throw Error(tx('请先修复组件连线'))
   const params = effective(w, host)
   if (kind === 'dataset') {
     const saved = datasetResource(params)
@@ -79,19 +81,19 @@ export function capture(w: Workflow, host: Block, kind: PresetKind): Params {
 }
 
 export function captureSubsets(w: Workflow, host: Block): Collection {
-  if (host.kind !== 'dataset' || host.version !== 1) throw Error('请选择「数据集处理」节点')
+  if (host.kind !== 'dataset' || host.version !== 1) throw Error(tx('请选择「数据集处理」节点'))
   const seen = new Set<string>()
   const entries = siblings(w, host.id).map((n, i) => {
-    if (!n) throw Error('请先修复「数据集」节点的连线')
+    if (!n) throw Error(tx('请先修复「数据集」节点的连线'))
     const params = capture(w, n, 'dataset')
-    const label = n.label?.trim().slice(0, 72) || '数据集 ' + (i + 1)
+    const label = n.label?.trim().slice(0, 72) || tx('数据集 {0}', i + 1)
     let name = label,
       suffix = 1
     while (seen.has(name.normalize('NFKC').toLowerCase())) name = label + ' ' + ++suffix
     seen.add(name.normalize('NFKC').toLowerCase())
     return { name, params }
   })
-  if (!entries.length) throw Error('请先连接「数据集」节点')
+  if (!entries.length) throw Error(tx('请先连接「数据集」节点'))
   return { primary: 0, note: '', entries }
 }
 
@@ -103,7 +105,7 @@ function isolate(w: Workflow, host: Block, keys: string[], p: Params) {
   const keep = new Set<string>()
   let graph = w
   for (const slot of parts(w, host)) {
-    if (slot.invalid) throw Error('请先修复组件连线')
+    if (slot.invalid) throw Error(tx('请先修复组件连线'))
     const src = slot.source
     if (!src || (outgoing.get(src.id)?.length ?? 0) <= 1) continue
     const fields = slot.fields.filter((key) => keys.includes(key))
@@ -119,7 +121,7 @@ function isolate(w: Workflow, host: Block, keys: string[], p: Params) {
     const index = graph.edges.findIndex(
       (e) => e.source === src.id && e.target === host.id && e.port === slot.kind,
     )
-    if (index < 0) throw Error('请先修复组件连线')
+    if (index < 0) throw Error(tx('请先修复组件连线'))
     graph.edges[index] = { ...graph.edges[index], source: copy.id }
     for (const edge of incoming.get(src.id) ?? []) graph.edges.push({ ...edge, target: copy.id })
   }
@@ -188,12 +190,12 @@ export function applyPreset(
   toKey: DirectoryKey = (x) => x,
 ) {
   const keys = allowed(kind)
-  if (Object.keys(params).some((k) => !keys.includes(k))) throw Error('资源包含与节点无关的参数')
+  if (Object.keys(params).some((k) => !keys.includes(k))) throw Error(tx('资源包含与节点无关的参数'))
   if (kind === 'model' && !offline.catalogs[String(params[modelKey]) + '/lora'])
-    throw Error('当前画布不支持此底模')
-  if (kind === 'dataset' && !params['data.directory']) throw Error('数据目录已丢失')
+    throw Error(tx('当前画布不支持此底模'))
+  if (kind === 'dataset' && !params['data.directory']) throw Error(tx('数据目录已丢失'))
   const host = target ? node(w, target) : undefined
-  if (target && (!host || host.version !== 1)) throw Error('目标节点已更改，请重新选择')
+  if (target && (!host || host.version !== 1)) throw Error(tx('目标节点已更改，请重新选择'))
   if (host && kind === 'dataset') {
     const actual =
       onlyDirectory && host.kind === 'subset'
@@ -213,7 +215,7 @@ export function applyPreset(
       selected: card.id,
     }
   }
-  if (!accepts(host, kind)) throw Error('目标节点不匹配')
+  if (!accepts(host, kind)) throw Error(tx('目标节点不匹配'))
   if (kind === 'model') return write(w, host, keys, params)
   const current = effective(w, host)
   const maskKeys = ['data.mask_directory', 'data.mask_invert', 'data.mask_floor']
@@ -230,9 +232,9 @@ export function applyPreset(
     )
   }
   if (params['data.mask_directory'] && current['data.alpha_mask'])
-    throw Error('请先在工作流中关闭透明蒙版，再接入独立蒙版目录')
+    throw Error(tx('请先在工作流中关闭透明蒙版，再接入独立蒙版目录'))
   if (params['data.caption_format'] === 'layout_json' && current['data.flip'] === true)
-    throw Error('布局 JSON 不支持水平翻转，请先在工作流中关闭此数据集的水平翻转')
+    throw Error(tx('布局 JSON 不支持水平翻转，请先在工作流中关闭此数据集的水平翻转'))
   const clearMask = current['data.mask_directory'] && !params['data.mask_directory']
   return write(
     w,

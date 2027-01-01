@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { Blocks, Expand, SlidersHorizontal } from '@lucide/vue'
 import { readonly } from '../flow/editor'
@@ -22,14 +23,14 @@ const entries = computed(
     <div v-if="!readonly" class="controls">
       <button @click="openPresets('wrap')">
         <SlidersHorizontal :size="15" />
-        选择常用参数
+        {{ tx('选择常用参数') }}
       </button>
       <button @click="setCompact(selectedBundle.group, false)">
         <Expand :size="15" />
-        展开节点
+        {{ tx('展开节点') }}
       </button>
     </div>
-    <p v-if="!entries.length" class="tip">暂时没有可编辑的常用参数。展开后可以查看所有节点。</p>
+    <p v-if="!entries.length" class="tip">{{ tx('暂时没有可编辑的常用参数。展开后可以查看所有节点。') }}</p>
     <section v-for="{ node, rows } in entries" :key="node.id">
       <h4>{{ node.label || specs[node.kind]?.title }}</h4>
       <ParameterFields :current="node" :fields="rows" :prefix="'bundle-' + node.id + '-'" />

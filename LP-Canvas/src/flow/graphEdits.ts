@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { remapSubsetKeys } from './branches.ts'
 import { placeCard } from './dimensions.ts'
 import { connect, edgeKey, id, newBlock, node } from './graph.ts'
@@ -22,7 +23,7 @@ export function planAddition(
   if (!spec) return
   const host = origin?.side === 'in' && spec.module && origin.id === kind ? node(w, origin.node) : undefined
   const slot = host && parts(w, host, specs).find((p) => p.kind === kind)
-  if (slot?.invalid) return { error: '请先检查该组件的现有连线' }
+  if (slot?.invalid) return { error: tx('请先检查该组件的现有连线') }
   const x = Math.round(at.x),
     y = Math.round(at.y)
   const block =
@@ -44,7 +45,7 @@ export function planAddition(
         continue
       }
     }
-    if (flow.edges === w.edges) return { error: '未找到对应端口' }
+    if (flow.edges === w.edges) return { error: tx('未找到对应端口') }
   }
   if (
     kind === 'sample' &&

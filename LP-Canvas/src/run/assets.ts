@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, shallowRef, ref, watch, onScopeDispose } from 'vue'
 import { api } from '../http'
 import { online, snapshot } from '../client'
@@ -44,7 +45,7 @@ export async function loadAssets() {
     const value = await lookup(run.id, signal, done && !!run.directory)
     if (reading === request && target.value?.id === run.id) data.value = value
   } catch (e) {
-    if (reading === request) error.value = '无法读取产物，请刷新重试。' + errorMessage(e)
+    if (reading === request) error.value = tx('无法读取产物，请刷新重试。{0}', errorMessage(e))
   } finally {
     if (reading === request) {
       loading.value = false

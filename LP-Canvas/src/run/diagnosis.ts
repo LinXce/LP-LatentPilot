@@ -1,6 +1,7 @@
+import { tx, messageMap } from '../i18n/core.ts'
 import { operatorNames, stages } from './operatorEvents.ts'
 
-const tips: Record<string, string> = {
+const tips: Record<string, string> = messageMap({
   data: '检查编码缓存所在磁盘和内存缓存命中率，可用本机测速对比批次预读。',
   forward: '可用本机测速对比注意力后端，检查是否频繁在 CPU 和显卡间搬运权重。',
   backward: '反向通常耗时最多。显存有余量时可对比不同激活缓存设置，减少重复计算。',
@@ -10,7 +11,7 @@ const tips: Record<string, string> = {
   prepare: '更新准备包含梯度清理和初始化，请用更多步确认是否持续偏高。',
   finish: '更新收尾包含读取损失和梯度统计时的同步等待。',
   ema: 'EMA 耗时包含同步等待，可检查平均权重的存放设备。',
-}
+})
 export function diagnosis(stats: Record<string, number>) {
   if (!(stats.profile_updates > 0)) return
   const rows = Object.entries(stages)
@@ -22,12 +23,12 @@ export function diagnosis(stats: Record<string, number>) {
   const main = rows[0]
   const tip =
     !stats.profile_cuda && ['forward', 'backward'].includes(main.key)
-      ? '本次在 CPU 上计算。先核对训练设备、输入分辨率与有效批量，再对比更新速度。'
+      ? tx('本次在 CPU 上计算。先核对训练设备、输入分辨率与有效批量，再对比更新速度。')
       : tips[main.key]
   return {
     main: main.label,
     percent: Math.round((main.ms * 100) / total),
-    tip: stats.profile_updates < 3 ? '计时步数较少，可用更长的训练确认耗时分布。' : tip,
+    tip: stats.profile_updates < 3 ? tx('计时步数较少，可用更长的训练确认耗时分布。') : tip,
     rows: rows.map((row) => ({ ...row, percent: (row.ms * 100) / total })),
   }
 }
@@ -39,9 +40,9 @@ export function cacheDiagnosis(s: Record<string, number>) {
     return
   const percent = Math.round((hits * 1000) / count) / 10
   const hint = s.prefetch_limited
-    ? '部分微批超出内存缓存容量，已缩短或跳过预取。'
+    ? tx('部分微批超出内存缓存容量，已缩短或跳过预取。')
     : s.cache_evictions && percent < 50
-      ? '多数读取未命中且出现过淘汰。若数据会重复使用且主存有余量，可适当提高内存缓存。'
+      ? tx('多数读取未命中且出现过淘汰。若数据会重复使用且主存有余量，可适当提高内存缓存。')
       : ''
   return { count, hits, percent, hint }
 }
@@ -70,8 +71,8 @@ export function executionDiagnosis(stats: Record<string, number>) {
   const backends = Object.entries({
     cudnn: 'cuDNN',
     flash: 'Flash',
-    efficient: '高效注意力',
-    math: '数学实现',
+    efficient: tx('高效注意力'),
+    math: tx('数学实现'),
   })
     .filter(([key]) => {
       const n = stats['attention_probes_' + key]
@@ -79,16 +80,16 @@ export function executionDiagnosis(stats: Record<string, number>) {
     })
     .map(([, label]) => label)
   const initial = Object.entries({
-    prefetched_blocks: '权重预取',
-    retained_attention_blocks: '注意力缓存',
-    retained_blocks: '整层缓存',
-    cached_gates: '门控缓存',
-    retained_projections: '投影缓存',
+    prefetched_blocks: tx('权重预取'),
+    retained_attention_blocks: tx('注意力缓存'),
+    retained_blocks: tx('整层缓存'),
+    cached_gates: tx('门控缓存'),
+    retained_projections: tx('投影缓存'),
   }).flatMap(([key, label]) => {
     const n = stats['initial_' + key]
     if (!count(n) || !n) return []
-    const via = key === 'prefetched_blocks' ? ['直传', '中转'][stats.initial_staging] : ''
-    return [label + ' ' + n + ' 层' + (via ? '（' + via + '）' : '')]
+    const via = key === 'prefetched_blocks' ? [tx('直传'), tx('中转')][stats.initial_staging] : ''
+    return [tx('{0} {1} 层{2}', label, n, via ? '（' + via + '）' : '')]
   })
   if (!rows.length && !backends.length && !initial.length) return
   const fused = stats.op_lokr_projections

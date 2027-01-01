@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiLocale, tx, messageMap } from '../i18n/core.ts'
 import { computed } from 'vue'
 import type { PreviousSettings } from '../flow/trainingReport'
 import { label, display } from '../flow/labels'
@@ -9,31 +10,31 @@ import { isWarmup, warmupRatio } from '../flow/warmup'
 const props = defineProps<{ previous: PreviousSettings }>()
 const note = computed(() =>
   [
-    props.previous.changed_model ? '模型文件或路径有变化' : '',
-    props.previous.changed_data ? '数据、路径或读取方式有变化' : '',
-    props.previous.changed_groups ? '分层训练设置有变化' : '',
-    props.previous.changed_stages ? '训练阶段有变化，请核对本次各段的范围和时长' : '',
+    props.previous.changed_model ? tx('模型文件或路径有变化') : '',
+    props.previous.changed_data ? tx('数据、路径或读取方式有变化') : '',
+    props.previous.changed_groups ? tx('分层训练设置有变化') : '',
+    props.previous.changed_stages ? tx('训练阶段有变化，请核对本次各段的范围和时长') : '',
   ].filter(Boolean),
 )
-const units: Record<string, string> = {
+const units: Record<string, string> = messageMap({
   'training.max_steps': '步',
   'training.max_epochs': '轮',
   'training.warmup_steps': '步',
   'data.resolution': 'px',
   'data.megapixels': 'MP',
-}
+})
 function modeName(k: string) {
-  if (isDuration(k)) return '训练长度'
-  if (isWarmup(k)) return '学习率预热'
-  return '图像尺寸'
+  if (isDuration(k)) return tx('训练长度')
+  if (isWarmup(k)) return tx('学习率预热')
+  return tx('图像尺寸')
 }
 function value(k: string, v: unknown) {
-  if (isWarmup(k) && v === 0) return '关闭'
+  if (isWarmup(k) && v === 0) return tx('关闭')
   if (k === warmupRatio && typeof v === 'number') return Number((v * 100).toPrecision(12)) + '%'
   if (units[k] && typeof v === 'number') return display(v) + ' ' + units[k]
   if (Array.isArray(v)) {
-    if (k.endsWith('.blocks') && v.every(Number.isInteger)) return v.length ? ranges(v) : '全部'
-    return v.join('、') || '未指定'
+    if (k.endsWith('.blocks') && v.every(Number.isInteger)) return v.length ? ranges(v) : tx('全部')
+    return v.join(tx('、')) || tx('未指定')
   }
   return display(v)
 }
@@ -41,22 +42,26 @@ function value(k: string, v: unknown) {
 <template>
   <details class="previous">
     <summary>
-      与上次训练比较 ·
-      {{ previous.changes.length ? previous.changes.length + ' 项设置变化' : '主要设置相同' }}
-      <span v-if="note.length">· {{ note.length }} 项输入变化</span>
+      {{
+        tx(
+          '与上次训练比较 · {0}',
+          previous.changes.length ? tx('{0} 项设置变化', previous.changes.length) : tx('主要设置相同'),
+        )
+      }}
+      <span v-if="note.length">{{ tx('· {0} 项输入变化', note.length) }}</span>
     </summary>
     <p>
-      {{ previous.name }} · {{ previous.status === 'stopped' ? '已停止' : '已完成' }} ·
-      {{ new Date(previous.updated * 1000).toLocaleString('zh-CN') }} · {{ previous.id.slice(0, 8) }}
+      {{ previous.name }} · {{ previous.status === 'stopped' ? tx('已停止') : tx('已完成') }} ·
+      {{ new Date(previous.updated * 1000).toLocaleString(uiLocale()) }} · {{ previous.id.slice(0, 8) }}
     </p>
     <p v-if="note.length" class="warning">{{ note.join('，') }}。</p>
     <div class="previous-table" v-if="previous.changes.length">
-      <table aria-label="与上次训练比较">
+      <table :aria-label="tx('与上次训练比较')">
         <thead>
           <tr>
-            <th>参数</th>
-            <th>上次</th>
-            <th>本次</th>
+            <th>{{ tx('参数') }}</th>
+            <th>{{ tx('上次') }}</th>
+            <th>{{ tx('本次') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -70,7 +75,11 @@ function value(k: string, v: unknown) {
         </tbody>
       </table>
     </div>
-    <p>取同底模类型、微调算法和设备类型下最近有更新记录的任务。仅比较主要训练设置，耗时预估另行匹配。</p>
+    <p>
+      {{
+        tx('取同底模类型、微调算法和设备类型下最近有更新记录的任务。仅比较主要训练设置，耗时预估另行匹配。')
+      }}
+    </p>
   </details>
 </template>
 <style scoped>

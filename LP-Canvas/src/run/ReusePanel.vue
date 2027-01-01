@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef } from 'vue'
 import { ArrowRight, Check, X, RotateCw } from '@lucide/vue'
 import { notify, snapshot } from '../client'
@@ -54,27 +55,27 @@ function apply() {
   )
     return
   if (edit({ nodes: current.next.nodes, edges: current.next.edges })) {
-    notify('已复用 ' + picked.value.size + ' 组参数。可一次撤销，训练前请重新预检。')
+    notify(tx('已复用 {0} 组参数。可一次撤销，训练前请重新预检。', picked.value.size))
     emit('close')
   }
 }
 </script>
 <template>
-  <section class="reuse" aria-label="复用训练参数">
+  <section class="reuse" :aria-label="tx('复用训练参数')">
     <div class="reuse-head">
       <div class="destination">
         <strong>{{ source }}</strong>
         <ArrowRight :size="14" />
-        <span>{{ doc.name }} · {{ task?.label || '训练任务' }} #{{ doc.target.slice(0, 7) }}</span>
+        <span>{{ doc.name }} · {{ task?.label || tx('训练任务') }} #{{ doc.target.slice(0, 7) }}</span>
       </div>
-      <button aria-label="收起复用面板" @click="emit('close')"><X :size="14" /></button>
+      <button :aria-label="tx('收起复用面板')" @click="emit('close')"><X :size="14" /></button>
     </div>
-    <p v-if="readonly">当前为只读快照，请返回工作流后再复用。</p>
+    <p v-if="readonly">{{ tx('当前为只读快照，请返回工作流后再复用。') }}</p>
     <p v-else-if="error || stale || !plan" class="warning">
-      {{ error || '当前工作流或引擎已变化，请重新预览。' }}
+      {{ error || tx('当前工作流或引擎已变化，请重新预览。') }}
       <button class="outline" @click="prepare">
         <RotateCw :size="13" />
-        重新预览
+        {{ tx('重新预览') }}
       </button>
     </p>
     <template v-else>
@@ -97,29 +98,33 @@ function apply() {
         </div>
         <div class="preview">
           <div class="review">
-            <strong>{{ picked.size ? '确认修改' : '勾选左侧参数，预览差异' }}</strong>
+            <strong>{{ picked.size ? tx('确认修改') : tx('勾选左侧参数，预览差异') }}</strong>
             <button class="primary" :disabled="!preview?.result || activePage.saving" @click="apply">
               <Check :size="14" />
-              应用到当前工作流
+              {{ tx('应用到当前工作流') }}
             </button>
           </div>
           <p v-if="!picked.size">
-            仅修改当前训练目标的草稿。未勾选的设置、底模和训练起点保持原样，不会启动训练。
+            {{ tx('仅修改当前训练目标的草稿。未勾选的设置、底模和训练起点保持原样，不会启动训练。') }}
           </p>
           <p v-if="preview?.error" class="error" role="alert">{{ preview.error }}</p>
           <template v-if="preview?.result">
             <p v-for="n in preview.result.added" :key="n.id" class="warning">
-              将补接「{{ snapshot.capabilities.nodes[n.kind].title }}」节点{{
-                n.kind === 'sample' ? '，采样默认关闭' : ''
+              {{
+                tx(
+                  '将补接「{0}」节点{1}',
+                  tx(snapshot.capabilities.nodes[n.kind].title),
+                  n.kind === 'sample' ? tx('，采样默认关闭') : '',
+                )
               }}
             </p>
             <p v-for="o in options?.filter((o) => picked.has(o.id) && o.note)" :key="o.id">{{ o.note }}</p>
-            <table aria-label="复用差异">
+            <table :aria-label="tx('复用差异')">
               <thead>
                 <tr>
-                  <th>参数</th>
-                  <th>当前值</th>
-                  <th>复用后</th>
+                  <th>{{ tx('参数') }}</th>
+                  <th>{{ tx('当前值') }}</th>
+                  <th>{{ tx('复用后') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -130,7 +135,7 @@ function apply() {
                 </tr>
               </tbody>
             </table>
-            <p>共 {{ preview.result.changes.length }} 项修改，可用 Ctrl + Z 一次撤销。</p>
+            <p>{{ tx('共 {0} 项修改，可用 Ctrl + Z 一次撤销。', preview.result.changes.length) }}</p>
           </template>
         </div>
       </div>

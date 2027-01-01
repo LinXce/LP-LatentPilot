@@ -1,7 +1,8 @@
+import { tx, messageMap } from '../i18n/core.ts'
 import type { EventRow } from './protocol.ts'
 import { display } from '../flow/labels.ts'
 
-export const operatorNames: Record<string, string> = {
+export const operatorNames: Record<string, string> = messageMap({
   int8_gemm: 'INT8 矩阵融合',
   int8_direct: '反向分块转置',
   int8_adapter_input: '合并 LoRA 输入梯度',
@@ -31,8 +32,8 @@ export const operatorNames: Record<string, string> = {
   ffn_chunks: '前馈分块',
   ffn_gate: '门控缓存',
   int8_decode: 'INT8 向量反量化',
-}
-const reasons: Record<string, string> = {
+})
+const reasons: Record<string, string> = messageMap({
   mismatch: '数值校验未通过',
   shape_policy: '形状策略',
   factor: '分解因子',
@@ -83,21 +84,21 @@ const reasons: Record<string, string> = {
   packed_prefetch: '混合精度或极低显存下，NVFP4 按投影传输',
   no_rotation: '未启用 ConvRot 编码',
   not_observed: '未记录到调用',
-}
+})
 export const operatorReason = (state: string) =>
-  state === 'candidate' ? '待运行时判断' : Object.hasOwn(reasons, state) ? reasons[state] : state
-const inverseNames: Record<string, string> = {
+  state === 'candidate' ? tx('待运行时判断') : Object.hasOwn(reasons, state) ? reasons[state] : state
+const inverseNames: Record<string, string> = messageMap({
   nvfp4: 'NVFP4',
   int8_gemm: 'INT8 矩阵融合',
   decode: '反量化',
   native: '原计算',
-}
+})
 export function rotationStatus(status?: string) {
   if (status === 'unrotated') return reasons.unrotated
   if (status && status !== 'ready' && Object.hasOwn(reasons, status))
-    return 'ConvRot 沿用原计算（' + reasons[status] + '）'
+    return tx('ConvRot 沿用原计算（{0}）', reasons[status])
 }
-export const stages: Record<string, string> = {
+export const stages: Record<string, string> = messageMap({
   prepare: '更新准备',
   data: '数据与传输',
   forward: '前向',
@@ -107,7 +108,7 @@ export const stages: Record<string, string> = {
   paged_update: '分页更新',
   ema: 'EMA',
   finish: '更新收尾',
-}
+})
 interface Subset {
   used: number
   calls: number
@@ -196,7 +197,7 @@ const entries = (obj: Record<string, number> = {}) =>
 const nonnegative = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
 function streamDetail(op: Operator) {
   return nonnegative(op.streamed) && op.streamed && nonnegative(op.tile_rows) && op.tile_rows
-    ? '分段反向 ' + op.streamed + ' 次，每段最多 ' + op.tile_rows + ' 行'
+    ? tx('分段反向 {0} 次，每段最多 {1} 行', op.streamed, op.tile_rows)
     : ''
 }
 
@@ -207,113 +208,102 @@ function subsetDetail(label: string, part?: Subset) {
   if (!part || !nonnegative(part.used) || !nonnegative(part.calls) || !part.calls || part.used > part.calls)
     return ''
   const fallback = explainFallbacks(part)
-  return (
-    ' · ' +
-    label +
-    ' ' +
-    part.used +
-    ' / ' +
-    part.calls +
-    ' 次' +
-    (fallback.length ? '（' + fallback.join('、') + '）' : '')
+  return tx(
+    ' · {0} {1} / {2} 次{3}',
+    label,
+    part.used,
+    part.calls,
+    fallback.length ? '（' + fallback.join(tx('、')) + '）' : '',
   )
 }
 function tileDetail(op: Operator) {
-  const line = subsetDetail('分组遍历', op.grouped)
+  const line = subsetDetail(tx('分组遍历'), op.grouped)
   if (!line || !op.grouped) return line
   const { sm, l2_bytes: bytes } = op.grouped
   return (
     line +
     (nonnegative(sm) && nonnegative(bytes)
-      ? '（' + sm + ' 个 SM，L2 ' + Math.round(bytes / 2 ** 20) + ' MiB）'
+      ? tx('（{0} 个 SM，L2 {1} MiB）', sm, Math.round(bytes / 2 ** 20))
       : '')
   )
 }
 function detail(key: string, op: Operator) {
-  if (key === 'ffn_chunks' || key === 'ffn_gate') return '实际执行 ' + op.used + ' 个块'
-  if (key === 'adamw_update') return '融合更新 ' + op.used + ' 步'
+  if (key === 'ffn_chunks' || key === 'ffn_gate') return tx('实际执行 {0} 个块', op.used)
+  if (key === 'adamw_update') return tx('融合更新 {0} 步', op.used)
   if (op.calls === 0 && !['attention', 'convrot', 'weight_prefetch', 'moss_cache'].includes(key))
-    return key === 'int8_decode' ? '未单独调用，矩阵融合可直接完成反量化' : '未记录到调用'
+    return key === 'int8_decode' ? tx('未单独调用，矩阵融合可直接完成反量化') : tx('未记录到调用')
   if (key === 'moss_cache') {
     return [
-      (op.microbatches ?? 0) + ' 个微批',
-      '累计缓存门控 ' + (op.cached_gates ?? 0) + ' 层、Q/K/V/O ' + (op.cached_qkvo ?? 0) + ' 组',
-      nonnegative(op.expected_replays) && '缓存批次预计额外投影 ' + op.expected_replays + ' 次',
+      tx('{0} 个微批', op.microbatches ?? 0),
+      tx('累计缓存门控 {0} 层、Q/K/V/O {1} 组', op.cached_gates ?? 0, op.cached_qkvo ?? 0),
+      nonnegative(op.expected_replays) && tx('缓存批次预计额外投影 {0} 次', op.expected_replays),
       nonnegative(op.planned_peak_bytes) &&
-        '计划峰值 ' + Math.ceil(op.planned_peak_bytes / 2 ** 20) + ' MiB',
-      op.oversize && '超出缓存范围 ' + op.oversize + ' 批',
-      op.disabled && '未启用缓存 ' + op.disabled + ' 批',
-      op.rejected_groups && '合并条件变化，重算 ' + op.rejected_groups + ' 组',
+        tx('计划峰值 {0} MiB', Math.ceil(op.planned_peak_bytes / 2 ** 20)),
+      op.oversize && tx('超出缓存范围 {0} 批', op.oversize),
+      op.disabled && tx('未启用缓存 {0} 批', op.disabled),
+      op.rejected_groups && tx('合并条件变化，重算 {0} 组', op.rejected_groups),
     ]
       .filter(Boolean)
       .join(' · ')
   }
   if (key === 'attention') {
     const observed = entries(op.observed).map(([backend, n]) => display(backend) + ' × ' + n)
-    return (
-      '优先级 ' +
-      display(op.preference) +
-      ' · ' +
-      (observed.length ? '抽样 ' + observed.join('、') : '没有抽样记录') +
-      (op.aligned_queries ? ' · 查询补齐 ' + op.aligned_queries + ' 次' : '') +
-      (op.fused_queries ? ' · 归一化直接补齐 ' + op.fused_queries + ' 次' : '') +
-      (op.variable_calls ? ' · 变长注意力 ' + op.variable_calls + ' 次' : '') +
-      (op.removed_keys ? ' · 跳过 ' + op.removed_keys + ' 个填充位置' : '') +
-      (op.short_sequences ? ' · 短文本调度 ' + op.short_sequences + ' 次' : '')
+    return tx(
+      '优先级 {0} · {1}{2}{3}{4}{5}{6}',
+      display(op.preference),
+      observed.length ? tx('抽样 {0}', observed.join(tx('、'))) : tx('没有抽样记录'),
+      op.aligned_queries ? tx(' · 查询补齐 {0} 次', op.aligned_queries) : '',
+      op.fused_queries ? tx(' · 归一化直接补齐 {0} 次', op.fused_queries) : '',
+      op.variable_calls ? tx(' · 变长注意力 {0} 次', op.variable_calls) : '',
+      op.removed_keys ? tx(' · 跳过 {0} 个填充位置', op.removed_keys) : '',
+      op.short_sequences ? tx(' · 短文本调度 {0} 次', op.short_sequences) : '',
     )
   }
   if (key === 'weight_prefetch') {
     if (op.prefetched_blocks != null)
       return [
-        '预取 ' +
-          op.prefetched_blocks +
-          ' 层 · 卸载 ' +
-          op.initial_blocks +
-          ' → ' +
-          op.selected_blocks +
-          ' 层',
-        op.prefetched_blocks && typeof op.staging === 'boolean' && (op.staging ? '双缓冲中转' : '锁页直传'),
+        tx('预取 {0} 层 · 卸载 {1} → {2} 层', op.prefetched_blocks, op.initial_blocks, op.selected_blocks),
+        op.prefetched_blocks &&
+          typeof op.staging === 'boolean' &&
+          (op.staging ? tx('双缓冲中转') : tx('锁页直传')),
         nonnegative(op.slot_hits) &&
           nonnegative(op.layer_requests) &&
           op.layer_requests > 0 &&
           op.slot_hits <= op.layer_requests &&
-          '窗口命中 ' + op.slot_hits + ' / ' + op.layer_requests + ' 次',
-        nonnegative(op.copies) && '全程搬运 ' + op.copies + ' 次',
-        nonnegative(op.copy_bytes) && '累计 ' + (op.copy_bytes / 2 ** 30).toFixed(2) + ' GiB',
-        op.primed && '其中跨批预取 ' + op.primed + ' 次',
+          tx('窗口命中 {0} / {1} 次', op.slot_hits, op.layer_requests),
+        nonnegative(op.copies) && tx('全程搬运 {0} 次', op.copies),
+        nonnegative(op.copy_bytes) && tx('累计 {0} GiB', (op.copy_bytes / 2 ** 30).toFixed(2)),
+        op.primed && tx('其中跨批预取 {0} 次', op.primed),
         op.profile_batches &&
           nonnegative(op.copy_ms) &&
           nonnegative(op.wait_ms) &&
-          op.profile_batches +
-            ' 个微批均值，复制 ' +
-            op.copy_ms.toFixed(2) +
-            ' ms，计算流等待 ' +
-            op.wait_ms.toFixed(2) +
-            ' ms（可重叠）',
+          tx(
+            '{0} 个微批均值，复制 {1} ms，计算流等待 {2} ms（可重叠）',
+            op.profile_batches,
+            op.copy_ms.toFixed(2),
+            op.wait_ms.toFixed(2),
+          ),
       ]
         .filter(Boolean)
         .join(' · ')
-    return (
-      '投影命中 ' +
-      (op.hits ?? 0) +
-      ' 次 · 复用 ' +
-      (op.reused ?? 0) +
-      ' 次 · 丢弃 ' +
-      (op.discarded ?? 0) +
-      ' 次'
+    return tx(
+      '投影命中 {0} 次 · 复用 {1} 次 · 丢弃 {2} 次',
+      op.hits ?? 0,
+      op.reused ?? 0,
+      op.discarded ?? 0,
     )
   }
   const reasonsUsed = explainFallbacks(op)
   if (key === 'nvfp4_forward' || key === 'fp8_gemm' || key === 'grouped_gemm') {
     const compensated = key === 'nvfp4_forward'
     return [
-      '前向 ' + ((compensated ? op.used : op.forward) ?? 0) + ' 次',
-      compensated && op.chunks ? '分段计算 ' + op.chunks + ' 次' : '',
-      compensated ? '输入梯度 BF16' : '输入梯度 ' + (op.backward ?? 0) + ' 次',
+      tx('前向 {0} 次', (compensated ? op.used : op.forward) ?? 0),
+      compensated && op.chunks ? tx('分段计算 {0} 次', op.chunks) : '',
+      compensated ? tx('输入梯度 BF16') : tx('输入梯度 {0} 次', op.backward ?? 0),
       streamDetail(op),
-      op.direct ? '分块转置 ' + op.direct + ' 次' : '',
-      op.shared ? '复用激活编码 ' + op.shared + ' 次' : '',
-      reasonsUsed.length ? '回退 ' + reasonsUsed.join('、') : '',
+      op.direct ? tx('分块转置 {0} 次', op.direct) : '',
+      op.shared ? tx('复用激活编码 {0} 次', op.shared) : '',
+      reasonsUsed.length ? tx('回退 {0}', reasonsUsed.join(tx('、'))) : '',
     ]
       .filter(Boolean)
       .join(' · ')
@@ -323,36 +313,37 @@ function detail(key: string, op: Operator) {
     const status = rotationStatus(op.status)
     return [
       status,
-      op.calls ? '前向编码 ' + (op.used ?? 0) + ' / ' + op.calls + ' 次' : !status && '没有前向编码',
-      reasonsUsed.length > 0 && '回退 ' + reasonsUsed.join('、'),
-      inverse.length > 0 && '逆旋转 ' + inverse.join('、'),
+      op.calls ? tx('前向编码 {0} / {1} 次', op.used ?? 0, op.calls) : !status && tx('没有前向编码'),
+      reasonsUsed.length > 0 && tx('回退 {0}', reasonsUsed.join(tx('、'))),
+      inverse.length > 0 && tx('逆旋转 {0}', inverse.join(tx('、'))),
     ]
       .filter(Boolean)
       .join(' · ')
   }
   if (key === 'moss_int8_split') {
     return [
-      '分离 ' + (op.used ?? 0) + ' 次',
-      '矩阵融合 ' + (op.fused ?? 0) + ' 次',
-      op.tiled && '分步计算 ' + op.tiled + ' 次',
-      op.native_encode === false && '分步编码',
+      tx('分离 {0} 次', op.used ?? 0),
+      tx('矩阵融合 {0} 次', op.fused ?? 0),
+      op.tiled && tx('分步计算 {0} 次', op.tiled),
+      op.native_encode === false && tx('分步编码'),
     ]
       .filter(Boolean)
       .join(' · ')
   }
   if (key === 'lora_down' || key === 'moss_input' || key === 'moss_gate') {
     return [
-      (key === 'lora_down' ? '投影 ' : key === 'moss_gate' ? '融合 ' : '输入 ') +
-        (op.used ?? 0) +
-        ' / ' +
-        (op.calls ?? 0) +
-        ' 次',
-      op.packed && '合并 QKV ' + op.packed + ' 组',
-      op.shared && '共享 INT8 ' + op.shared + ' 次',
-      op.attention && '注意力 ' + op.attention + ' 次',
-      op.ffn && '前馈 ' + op.ffn + ' 次',
-      op.rotated && '含 ConvRot ' + op.rotated + ' 次',
-      reasonsUsed.length > 0 && '回退 ' + reasonsUsed.join('、'),
+      tx(
+        '{0} / {1} 次',
+        (key === 'lora_down' ? tx('投影 ') : key === 'moss_gate' ? tx('融合 ') : tx('输入 ')) +
+          (op.used ?? 0),
+        op.calls ?? 0,
+      ),
+      op.packed && tx('合并 QKV {0} 组', op.packed),
+      op.shared && tx('共享 INT8 {0} 次', op.shared),
+      op.attention && tx('注意力 {0} 次', op.attention),
+      op.ffn && tx('前馈 {0} 次', op.ffn),
+      op.rotated && tx('含 ConvRot {0} 次', op.rotated),
+      reasonsUsed.length > 0 && tx('回退 {0}', reasonsUsed.join(tx('、'))),
     ]
       .filter(Boolean)
       .join(' · ')
@@ -363,25 +354,24 @@ function detail(key: string, op: Operator) {
         .filter((s) => [s?.rows, s?.columns, s?.rank].every((n) => Number.isSafeInteger(n) && n > 0))
         .map((s) => s.rows + '×' + s.columns + ' (Rank ' + s.rank + ')')
     : []
-  return (
-    (key === 'nvfp4_backward' ? '四位计算 ' : key === 'nvfp4_decode' ? '加速解码 ' : '融合 ') +
-    (op.used ?? 0) +
-    ' / ' +
-    (op.calls ?? 0) +
-    ' 次' +
-    (key === 'lokr_mix' && op.fused_projections != null
-      ? ' · 残差融合 ' + op.fused_projections + ' 次'
-      : '') +
-    (reasonsUsed.length ? ' · 回退 ' + reasonsUsed.join('、') : '') +
-    (key === 'lora_backward' ? subsetDetail('逆旋转合并', op.nvfp4_inverse) : '') +
-    (key === 'int8_gemm'
+  return tx(
+    '{0} / {1} 次{2}{3}{4}{5}{6}{7}',
+    (key === 'nvfp4_backward' ? tx('四位计算 ') : key === 'nvfp4_decode' ? tx('加速解码 ') : tx('融合 ')) +
+      (op.used ?? 0),
+    op.calls ?? 0,
+    key === 'lokr_mix' && op.fused_projections != null
+      ? tx(' · 残差融合 {0} 次', op.fused_projections)
+      : '',
+    reasonsUsed.length ? tx(' · 回退 {0}', reasonsUsed.join(tx('、'))) : '',
+    key === 'lora_backward' ? subsetDetail(tx('逆旋转合并'), op.nvfp4_inverse) : '',
+    key === 'int8_gemm'
       ? tileDetail(op) +
-        (streamDetail(op) ? ' · ' + streamDetail(op) : '') +
-        subsetDetail('反向分块转置', op.direct_input) +
-        subsetDetail('合并 LoRA 输入梯度', op.adapter_input)
-      : '') +
-    (key === 'lokr_mix' && op.factor16_used ? ' · 因子 16 命中 ' + op.factor16_used + ' 次' : '') +
-    (samples.length ? ' · 校验回退示例 ' + samples.join('、') : '')
+          (streamDetail(op) ? ' · ' + streamDetail(op) : '') +
+          subsetDetail(tx('反向分块转置'), op.direct_input) +
+          subsetDetail(tx('合并 LoRA 输入梯度'), op.adapter_input)
+      : '',
+    key === 'lokr_mix' && op.factor16_used ? tx(' · 因子 16 命中 {0} 次', op.factor16_used) : '',
+    samples.length ? tx(' · 校验回退示例 {0}', samples.join(tx('、'))) : '',
   )
 }
 export function operatorReport(e: OperatorEvent): Report | undefined {
@@ -397,7 +387,7 @@ export function operatorReport(e: OperatorEvent): Report | undefined {
       }
     const missing = lines.length - count
     return {
-      title: '算子实测 · ' + count + ' 项执行记录' + (missing ? ' · ' + missing + ' 项未启用' : ''),
+      title: tx('算子实测 · {0} 项执行记录{1}', count, missing ? tx(' · {0} 项未启用', missing) : ''),
       lines,
     }
   }
@@ -405,7 +395,7 @@ export function operatorReport(e: OperatorEvent): Report | undefined {
     const options = Object.entries(e.candidates)
     const active = options.filter(([, state]) => state === 'candidate').length
     return {
-      title: '候选算子 · ' + active + ' / ' + options.length + ' 项可尝试',
+      title: tx('候选算子 · {0} / {1} 项可尝试', active, options.length),
       lines: options.map(([key, state]) => (operatorNames[key] ?? key) + '　' + operatorReason(state)),
     }
   }
@@ -414,29 +404,35 @@ export function operatorReport(e: OperatorEvent): Report | undefined {
     const lines = stats.map(([name, ms]) => (stages[name] ?? name) + '　' + ms.toFixed(2) + ' ms')
     if (e.overlapped_ema_steps)
       lines.push(
-        '全程有 ' + e.overlapped_ema_steps + ' 次 CPU EMA 与前向重叠，EMA 耗时只反映主计算流上的等待。',
+        tx('全程有 {0} 次 CPU EMA 与前向重叠，EMA 耗时只反映主计算流上的等待。', e.overlapped_ema_steps),
       )
     const frame = e.truncated
-      ? '采集达到上限，省略均值'
+      ? tx('采集达到上限，省略均值')
       : !stats.length
-        ? '预热后无完整更新'
-        : (e.clock === 'cuda' ? 'CUDA' : 'CPU') + ' · ' + e.updates + ' 次更新均值'
-    return { title: (e.partial ? '训练阶段计时预览 · ' : '训练阶段计时汇总 · ') + frame, lines }
+        ? tx('预热后无完整更新')
+        : tx('{0} · {1} 次更新均值', e.clock === 'cuda' ? 'CUDA' : 'CPU', e.updates)
+    return { title: (e.partial ? tx('训练阶段计时预览 · ') : tx('训练阶段计时汇总 · ')) + frame, lines }
   }
   if (e.event === 'kernel_fallback' && e.operator && e.reason)
     return {
-      title:
-        (operatorNames[e.operator] ?? e.operator) + ' · 沿用原有实现 · ' + (reasons[e.reason] ?? e.reason),
+      title: tx(
+        '{0} · 沿用原有实现 · {1}',
+        operatorNames[e.operator] ?? e.operator,
+        reasons[e.reason] ?? e.reason,
+      ),
       lines: [],
     }
   if (e.event === 'ffn_chunks' && e.rows)
-    return { title: '前馈分块 · 每块目标上限 ' + e.rows + ' 行', lines: [] }
+    return { title: tx('前馈分块 · 每块目标上限 {0} 行', e.rows), lines: [] }
   if (e.event === 'ffn_summary' && e.rows && e.blocks != null)
-    return { title: '前馈分块 · 实际分块 ' + e.blocks + ' 次 · 每块目标上限 ' + e.rows + ' 行', lines: [] }
+    return { title: tx('前馈分块 · 实际分块 {0} 次 · 每块目标上限 {1} 行', e.blocks, e.rows), lines: [] }
   if (e.event === 'projection_prefetch' && e.projections && e.max_bytes)
     return {
-      title:
-        '投影预取 · ' + e.projections + ' 个投影 · 工作区 ' + (e.max_bytes / 2 ** 20).toFixed(1) + ' MiB',
+      title: tx(
+        '投影预取 · {0} 个投影 · 工作区 {1} MiB',
+        e.projections,
+        (e.max_bytes / 2 ** 20).toFixed(1),
+      ),
       lines: [],
     }
 }

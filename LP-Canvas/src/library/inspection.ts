@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, shallowReactive, ref, onScopeDispose, watch } from 'vue'
 import { api, ApiError } from '../http'
 import { available, message, type Item } from './state'
@@ -20,7 +21,7 @@ export function useInspection(props: Readonly<Inspection>) {
   const busy = ref(false),
     batch = ref(false),
     scanningAll = ref(false),
-    interruption = ref('')
+    interruption = ref<{ cancelled: true } | { cancelled: false; error: string }>()
   const entries = computed(() => props.row?.collection?.entries ?? [])
   const index = computed(() => props.index ?? 0)
   const results = shallowReactive(new Map<number, Result>())
@@ -44,7 +45,7 @@ export function useInspection(props: Readonly<Inspection>) {
   })
   let task: AbortController | undefined
   function cancel() {
-    if (busy.value) interruption.value = '已停止检查'
+    if (busy.value) interruption.value = { cancelled: true }
     task?.abort()
     task = undefined
     busy.value = false
@@ -52,7 +53,7 @@ export function useInspection(props: Readonly<Inspection>) {
   function reset() {
     cancel()
     batch.value = false
-    interruption.value = ''
+    interruption.value = undefined
     results.clear()
   }
   onScopeDispose(reset)
@@ -63,7 +64,7 @@ export function useInspection(props: Readonly<Inspection>) {
     if (busy.value) return
     if (all) reset()
     batch.value ||= all
-    interruption.value = ''
+    interruption.value = undefined
     scanningAll.value = all
     const request = (task = new AbortController())
     busy.value = true
@@ -71,7 +72,7 @@ export function useInspection(props: Readonly<Inspection>) {
     try {
       for (const i of jobs) {
         if (invalid.value.has(i)) {
-          results.set(i, { error: '路径失效' })
+          results.set(i, { error: tx('路径失效') })
           continue
         }
         results.delete(i)
@@ -93,7 +94,7 @@ export function useInspection(props: Readonly<Inspection>) {
           // A bad path only affects this entry. Service contention, timeouts
           // or disconnection affect the entire batch and must not fan out.
           if (!available.value || !(e instanceof ApiError) || e.status !== 422) {
-            interruption.value = message(e)
+            interruption.value = { cancelled: false, error: message(e) }
             return
           }
           results.set(i, { error: message(e) })

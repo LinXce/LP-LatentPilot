@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import TrainingTimeline from '../ui/TrainingTimeline.vue'
 import { snapshot } from '../client'
 import { computed } from 'vue'
@@ -23,29 +24,34 @@ const validation = computed(() => traces.value.validation.at(-1))
   <div class="progress-metrics scroll">
     <RunAdvice :run="run" />
     <div v-if="measured?.stage_index" class="flex-row stage-progress">
-      <strong>第 {{ measured.stage_index }} / {{ measured.stage_count }} 段</strong>
-      <span>{{ measured.stage_step }} / {{ measured.stage_steps }} 步</span>
+      <strong>{{ tx('第 {0} / {1} 段', measured.stage_index, measured.stage_count) }}</strong>
+      <span>{{ tx('{0} / {1} 步', measured.stage_step, measured.stage_steps) }}</span>
       <small>
-        {{ measured.stage_trainable?.toLocaleString() }} 个可训练参数 · 继承
-        {{ measured.stage_inherited }} 份状态
+        {{
+          tx(
+            '{0} 个可训练参数 · 继承 {1} 份状态',
+            measured.stage_trainable?.toLocaleString(),
+            measured.stage_inherited,
+          )
+        }}
       </small>
     </div>
     <template v-if="run.status !== 'canceled' && (!ended || run.progress || run.result?.metrics?.updated)">
       <div class="facts">
         <span>
-          训练轮次
+          {{ tx('训练轮次') }}
           <b>{{ measured?.epoch ?? '—' }} / {{ run.plan.total_epochs || '—' }}</b>
         </span>
         <span>
-          更新步数
+          {{ tx('更新步数') }}
           <b>{{ currentStep(run) || '—' }} / {{ run.plan.total_steps || '—' }}</b>
         </span>
         <span>
-          {{ average ? '更新均速' : ended ? '末次速度' : '训练速度' }}
-          <b>{{ paused ? '已暂停' : average || speed(measured?.it_per_sec) }}</b>
+          {{ average ? tx('更新均速') : ended ? tx('末次速度') : tx('训练速度') }}
+          <b>{{ paused ? tx('已暂停') : average || speed(measured?.it_per_sec) }}</b>
         </span>
         <span>
-          {{ ended ? '本次训练用时' : '剩余更新用时' }}
+          {{ ended ? tx('本次训练用时') : tx('剩余更新用时') }}
           <b>
             {{
               duration(
@@ -59,11 +65,11 @@ const validation = computed(() => traces.value.validation.at(-1))
           </b>
         </span>
         <span>
-          损失
+          {{ tx('损失') }}
           <b>{{ measured?.loss?.toPrecision(5) ?? '—' }}</b>
         </span>
         <span>
-          学习率
+          {{ tx('学习率') }}
           <b>{{ measured?.lr?.toPrecision(4) ?? '—' }}</b>
         </span>
       </div>
@@ -78,23 +84,23 @@ const validation = computed(() => traces.value.validation.at(-1))
       />
       <div class="evaluation" v-if="validation?.validation_loss != null">
         <span>
-          验证损失
+          {{ tx('验证损失') }}
           <b>{{ validation.validation_loss?.toPrecision(6) }}</b>
-          · 第 {{ validation.step }} 步
+          {{ tx('· 第 {0} 步', validation.step) }}
           <template v-if="validation.validation_examples != null">
             · {{ validation.validation_examples }}
-            {{ run.progress?.slider_mode === 'paired' ? '对' : '张' }}
+            {{ run.progress?.slider_mode === 'paired' ? tx('对') : tx('张') }}
           </template>
         </span>
         <span v-if="validation.best_validation_loss != null">
-          本次最低
+          {{ tx('本次最低') }}
           <b>{{ validation.best_validation_loss?.toPrecision(6) }}</b>
           <template v-if="validation.best_validation_step != null">
-            · 第 {{ validation.best_validation_step }} 步
+            {{ tx('· 第 {0} 步', validation.best_validation_step) }}
           </template>
         </span>
         <span v-if="validation.validation_seconds != null">
-          累计验证 {{ validation.validation_seconds.toFixed(2) }} 秒
+          {{ tx('累计验证 {0} 秒', validation.validation_seconds.toFixed(2)) }}
         </span>
       </div>
       <TrainingCurve :key="run.id" :run="run" />

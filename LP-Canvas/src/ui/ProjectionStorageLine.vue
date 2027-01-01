@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { ArrowRight, Layers } from '@lucide/vue'
 import type { ProjectionStorage } from '../flow/checkReport'
@@ -15,29 +16,30 @@ const notes = computed(() => {
   const packed = !loaded.NVFP4
     ? ''
     : runtime?.nvfp4_forward === true
-      ? '计划使用 NVFP4 补偿前向，输入梯度沿用 BF16'
+      ? tx('计划使用 NVFP4 补偿前向，输入梯度沿用 BF16')
       : runtime?.compute_mode === 'fast_bf16'
-        ? '四位权重按投影解码，使用 BF16 加速'
-        : '四位权重按投影解码，可选 BF16 加速'
+        ? tx('四位权重按投影解码，使用 BF16 加速')
+        : tx('四位权重按投影解码，可选 BF16 加速')
   const fp8 = Object.keys(loaded).some((key) => key.startsWith('FP8'))
     ? runtime?.fp8_gemm === 'full'
-      ? '计划使用 FP8 前向与输入梯度'
+      ? tx('计划使用 FP8 前向与输入梯度')
       : runtime?.fp8_gemm === 'forward'
-        ? '计划使用 FP8 前向，输入梯度沿用 BF16'
+        ? tx('计划使用 FP8 前向，输入梯度沿用 BF16')
         : ''
     : ''
   const grouped = !Object.keys(loaded).some((key) => /^W[46]A8( ConvRot)?$/.test(key))
     ? ''
     : runtime?.grouped_gemm === 'full'
-      ? '分组权重计划使用 INT8 前向与输入梯度'
+      ? tx('分组权重计划使用 INT8 前向与输入梯度')
       : runtime?.grouped_gemm === 'forward'
-        ? '分组权重计划使用 INT8 前向，输入梯度沿用 BF16'
+        ? tx('分组权重计划使用 INT8 前向，输入梯度沿用 BF16')
         : ''
-  if (quantized === undefined) return [count + ' 个投影', packed, fp8, grouped].filter(Boolean).join(' · ')
+  if (quantized === undefined)
+    return [tx('{0} 个投影', count), packed, fp8, grouped].filter(Boolean).join(' · ')
   return [
-    quantized ? quantized + ' 个加载时量化' : '',
-    preserved ? (preserved === count ? '全部保留原编码' : preserved + ' 个保留原编码') : '',
-    !quantized && !preserved ? '未启用量化' : '',
+    quantized ? tx('{0} 个加载时量化', quantized) : '',
+    preserved ? (preserved === count ? tx('全部保留原编码') : tx('{0} 个保留原编码', preserved)) : '',
+    !quantized && !preserved ? tx('未启用量化') : '',
     packed,
     fp8,
     grouped,
@@ -49,18 +51,18 @@ const notes = computed(() => {
 <template>
   <div
     class="projection-storage"
-    aria-label="底模投影精度"
-    title="统计训练主干的投影权重。加载时转换不会改写磁盘底模和文本编码器。"
+    :aria-label="tx('底模投影精度')"
+    :title="tx('统计训练主干的投影权重。加载时转换不会改写磁盘底模和文本编码器。')"
   >
     <Layers :size="14" aria-hidden="true" />
     <span>
-      底模文件
+      {{ tx('底模文件') }}
       <b>{{ label(profile.source) }}</b>
     </span>
     <template v-if="profile.loaded">
       <ArrowRight :size="14" aria-hidden="true" />
       <span>
-        加载后
+        {{ tx('加载后') }}
         <b>{{ label(profile.loaded) }}</b>
       </span>
     </template>
@@ -68,9 +70,9 @@ const notes = computed(() => {
     <span
       v-if="profile.text_source"
       class="text-weights"
-      title="按文本编码器文件中各层的二维投影统计，不含词嵌入和输出头。"
+      :title="tx('按文本编码器文件中各层的二维投影统计，不含词嵌入和输出头。')"
     >
-      文本编码器
+      {{ tx('文本编码器') }}
       <b>{{ label(profile.text_source) }}</b>
     </span>
   </div>

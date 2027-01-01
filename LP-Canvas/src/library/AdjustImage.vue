@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
 import { RotateCcw } from '@lucide/vue'
 import { api, snapshot } from '../client'
@@ -82,26 +83,32 @@ function change(patch?: Partial<Crop>) {
       <img
         v-if="shape && image"
         :src="image"
-        :alt="'裁切预览 ' + name"
+        :alt="tx('裁切预览 {0}', name)"
         :style="{
           aspectRatio: String(ratio),
           width: 'min(100%, ' + 176 * ratio + 'px)',
           objectPosition: x * 100 + '% ' + y * 100 + '%',
         }"
       />
-      <small v-else>{{ warning || '读取分桶…' }}</small>
+      <small v-else>{{ warning || tx('读取分桶…') }}</small>
     </div>
     <div class="recipe-row">
       <strong>
-        {{ position?.exclude ? '已排除' : shape ? '分桶 ' + shape.bucket.join(' × ') : '分桶预览' }}
+        {{
+          position?.exclude
+            ? tx('已排除')
+            : shape
+              ? tx('分桶 {0}', shape.bucket.join(' × '))
+              : tx('分桶预览')
+        }}
       </strong>
       <button type="button" :disabled="!position" @click="change()">
         <RotateCcw :size="13" />
-        还原本图
+        {{ tx('还原本图') }}
       </button>
     </div>
     <label v-if="adjustable" class="recipe-slider">
-      {{ adjustable === 'x' ? '左右位置' : '上下位置' }}
+      {{ adjustable === 'x' ? tx('左右位置') : tx('上下位置') }}
       <input
         type="range"
         min="0"
@@ -119,14 +126,16 @@ function change(patch?: Partial<Crop>) {
         :checked="position?.exclude"
         @change="change({ exclude: !position?.exclude })"
       />
-      排除此图
+      {{ tx('排除此图') }}
     </label>
     <details>
       <summary>
-        预览设置 · {{ useMP ? mp + ' MP' : edge + ' px' }} · {{ buckets ? '按比例' : '方形' }}
+        {{
+          tx('预览设置 · {0} · {1}', useMP ? mp + ' MP' : edge + ' px', buckets ? tx('按比例') : tx('方形'))
+        }}
       </summary>
       <ParamSelect
-        aria-label="预览底模"
+        :aria-label="tx('预览底模')"
         :value="model"
         @change="model = ($event.target as HTMLSelectElement).value"
       >
@@ -135,7 +144,7 @@ function change(patch?: Partial<Crop>) {
       <div class="recipe-row">
         <label>
           <input type="checkbox" v-model="buckets" />
-          按比例分桶
+          {{ tx('按比例分桶') }}
         </label>
         <label>
           <input type="checkbox" v-model="useMP" />
@@ -148,7 +157,7 @@ function change(patch?: Partial<Crop>) {
           min="0.004096"
           max="4.194304"
           step=".01"
-          aria-label="预览 MP"
+          :aria-label="tx('预览 MP')"
         />
         <input
           v-else
@@ -157,10 +166,10 @@ function change(patch?: Partial<Crop>) {
           min="64"
           max="2048"
           step="16"
-          aria-label="预览分辨率"
+          :aria-label="tx('预览分辨率')"
         />
       </div>
-      <small>此处仅预览。训练按「数据集处理」的分辨率与分桶应用裁切位置。</small>
+      <small>{{ tx('此处仅预览。训练按「数据集处理」的分辨率与分桶应用裁切位置。') }}</small>
     </details>
   </div>
 </template>

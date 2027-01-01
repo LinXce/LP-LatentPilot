@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 export interface Forecast {
   previous?: import('./trainingReport').PreviousSettings
   counts: { remaining: number; weights: number; states: number; images: number; validation: number }
@@ -42,10 +43,10 @@ export function predict(v: Forecast, speed?: number) {
   const manual = speed != null && typeof speed === 'number'
   const rate = manual ? speed : v.rate
   const segments = [
-    { label: '准备与核验', seconds: t.setup, needed: true },
-    { label: '保存', seconds: t.save, needed: !!(c.weights + c.states) },
-    { label: '采样', seconds: t.sample, needed: c.images > 0 },
-    { label: '验证', seconds: t.validation, needed: c.validation > 0 },
+    { label: tx('准备与核验'), seconds: t.setup, needed: true },
+    { label: tx('保存'), seconds: t.save, needed: !!(c.weights + c.states) },
+    { label: tx('采样'), seconds: t.sample, needed: c.images > 0 },
+    { label: tx('验证'), seconds: t.validation, needed: c.validation > 0 },
   ].filter((s) => s.needed)
   const additional = segments.reduce((sum, t) => sum + (t.seconds ?? 0), 0)
   const missing = segments.filter((s) => s.seconds == null).map((s) => s.label)
@@ -55,13 +56,13 @@ export function predict(v: Forecast, speed?: number) {
   const fastest = manual ? undefined : total(v.rate_max),
     slowest = manual ? undefined : total(v.rate_min)
   const provenance = manual
-    ? '手填速度'
+    ? tx('手填速度')
     : v.source === 'probe'
-      ? '本机测速'
+      ? tx('本机测速')
       : v.source === 'history'
-        ? '同配置记录 ' + v.observations + ' 次'
+        ? tx('同配置记录 {0} 次', v.observations)
         : v.source === 'similar'
-          ? '相近任务 ' + v.observations + ' 次'
-          : '暂无匹配记录'
+          ? tx('相近任务 {0} 次', v.observations)
+          : tx('暂无匹配记录')
   return { rate, manual, provenance, seconds, fastest, slowest, missing, segments }
 }

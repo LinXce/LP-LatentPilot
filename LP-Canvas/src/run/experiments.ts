@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { display, label } from '../flow/labels.ts'
 import type { Progress, Run, Snapshot } from './protocol.ts'
 
@@ -9,25 +10,26 @@ export interface Experiment {
 }
 export function comparisonIssues(x: Experiment, y: Experiment) {
   const notes: string[] = []
-  if (x.row.id === y.row.id) notes.push('两侧选择了同一次运行')
-  if (x.snapshot.engine !== y.snapshot.engine) notes.push('训练引擎版本不同')
-  if (!x.snapshot.model_digest || !y.snapshot.model_digest) notes.push('至少一侧缺少底模内容校验记录')
-  else if (x.snapshot.model_digest !== y.snapshot.model_digest) notes.push('底模文件或版本不同')
+  if (x.row.id === y.row.id) notes.push(tx('两侧选择了同一次运行'))
+  if (x.snapshot.engine !== y.snapshot.engine) notes.push(tx('训练引擎版本不同'))
+  if (!x.snapshot.model_digest || !y.snapshot.model_digest) notes.push(tx('至少一侧缺少底模内容校验记录'))
+  else if (x.snapshot.model_digest !== y.snapshot.model_digest) notes.push(tx('底模文件或版本不同'))
   if ((x.snapshot.initialization_digest ?? null) !== (y.snapshot.initialization_digest ?? null))
-    notes.push('初始权重、保存点或通道校准文件不同')
-  if (x.snapshot.input_digest !== y.snapshot.input_digest) notes.push('图片、文本标签、预处理或划分不同')
-  if (x.snapshot.config.training?.seed !== y.snapshot.config.training?.seed) notes.push('训练种子不同')
+    notes.push(tx('初始权重、保存点或通道校准文件不同'))
+  if (x.snapshot.input_digest !== y.snapshot.input_digest)
+    notes.push(tx('图片、文本标签、预处理或划分不同'))
+  if (x.snapshot.config.training?.seed !== y.snapshot.config.training?.seed) notes.push(tx('训练种子不同'))
   if (
     [x, y].some(
       (s) => String(s.snapshot.config.runtime?.compute_mode ?? 'deterministic') !== 'deterministic',
     )
   )
-    notes.push('启用了加速模式，相同种子也可能出现数值差异')
+    notes.push(tx('启用了加速模式，相同种子也可能出现数值差异'))
   const a = (x.validation ?? x.points).findLast((p) => p.validation_id)?.validation_id
   const b = (y.validation ?? y.points).findLast((p) => p.validation_id)?.validation_id
-  if (a && b && a !== b) notes.push('验证图片、噪声或计算条件不同，验证损失不可直接比较')
-  if (!!a !== !!b) notes.push('只有一侧记录了验证损失')
-  if (x.row.start_step !== y.row.start_step) notes.push('起始步数不同')
+  if (a && b && a !== b) notes.push(tx('验证图片、噪声或计算条件不同，验证损失不可直接比较'))
+  if (!!a !== !!b) notes.push(tx('只有一侧记录了验证损失'))
+  if (x.row.start_step !== y.row.start_step) notes.push(tx('起始步数不同'))
   return notes
 }
 
@@ -90,19 +92,22 @@ export function summary(exp: Experiment) {
       ? stats.trained_examples / stats.update_seconds
       : undefined
   return [
-    ['更新步数', (last?.step ?? row.start_step) + ' / ' + (row.plan.total_steps || '—')],
-    ['轮次', (last?.epoch ?? '—') + ' / ' + (row.plan.total_epochs || '—')],
-    ['最近训练损失', toText(last?.loss)],
-    ['最近验证损失', toText(val?.validation_loss ?? stats?.validation_loss)],
-    ['本次最低验证损失', best != null ? toText(best) + ' · 第 ' + bestStep + ' 步' : '—'],
-    ['最近梯度范数', toText(last?.grad_norm)],
-    ['最近速度（it/s）', toText(last?.it_per_sec)],
-    ['平均速度（it/s）', toText(speed)],
-    ['样本吞吐（样本/s）', toText(throughput)],
+    [tx('更新步数'), (last?.step ?? row.start_step) + ' / ' + (row.plan.total_steps || '—')],
+    [tx('轮次'), (last?.epoch ?? '—') + ' / ' + (row.plan.total_epochs || '—')],
+    [tx('最近训练损失'), toText(last?.loss)],
+    [tx('最近验证损失'), toText(val?.validation_loss ?? stats?.validation_loss)],
+    [tx('本次最低验证损失'), best != null ? tx('{0} · 第 {1} 步', toText(best), bestStep) : '—'],
+    [tx('最近梯度范数'), toText(last?.grad_norm)],
+    [tx('最近速度（it/s）'), toText(last?.it_per_sec)],
+    [tx('平均速度（it/s）'), toText(speed)],
+    [tx('样本吞吐（样本/s）'), toText(throughput)],
     [
-      '峰值已分配显存（GiB）',
+      tx('峰值已分配显存（GiB）'),
       stats?.peak_allocated_mib ? (stats.peak_allocated_mib / 1024).toFixed(2) : '—',
     ],
-    ['峰值已保留显存（GiB）', stats?.peak_reserved_mib ? (stats.peak_reserved_mib / 1024).toFixed(2) : '—'],
+    [
+      tx('峰值已保留显存（GiB）'),
+      stats?.peak_reserved_mib ? (stats.peak_reserved_mib / 1024).toFixed(2) : '—',
+    ],
   ]
 }

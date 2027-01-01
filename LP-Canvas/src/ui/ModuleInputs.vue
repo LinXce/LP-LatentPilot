@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { ChevronDown, Plus, FoldHorizontal, ArrowUpRight, Zap } from '@lucide/vue'
 import { doc, readonly, jump } from '../flow/editor'
@@ -21,8 +22,8 @@ const active = computed(() => items.value.filter((p) => p.source).length)
 const groups = computed(() => {
   if (!acceleration.value) return [{ title: '', inputs: items.value }]
   return [
-    { title: '训练算子', inputs: items.value.filter((p) => directOperators.includes(p.kind)) },
-    { title: '精度与缓存', inputs: items.value.filter((p) => !directOperators.includes(p.kind)) },
+    { title: tx('训练算子'), inputs: items.value.filter((p) => directOperators.includes(p.kind)) },
+    { title: tx('精度与缓存'), inputs: items.value.filter((p) => !directOperators.includes(p.kind)) },
   ].filter((group) => group.inputs.length)
 })
 const promptInput = computed(() => items.value.find((p) => p.kind === 'prompts'))
@@ -44,7 +45,7 @@ const policy = computed(() => {
       @click="jump(promptInput.source.id, 'sample.prompts')"
     >
       <ArrowUpRight :size="15" />
-      {{ readonly ? '查看' : '编辑' }}采样提示词
+      {{ tx('{0}采样提示词', readonly ? tx('查看') : tx('编辑')) }}
     </button>
     <button
       v-else-if="!readonly"
@@ -53,25 +54,25 @@ const policy = computed(() => {
       @click="toggleParts(host, false, 'prompts')"
     >
       <Plus :size="15" />
-      接入采样提示词
+      {{ tx('接入采样提示词') }}
     </button>
   </template>
   <section v-else-if="items.length" class="module-box" :class="{ expanded: open }">
     <div class="module-bar">
       <button :aria-expanded="open" @click="rememberDetails(openKey, compact ? open : !open)">
         <ChevronDown :size="14" :class="{ rotated: !open }" />
-        {{ acceleration ? '按需拆分算子' : '组件输入' }}
+        {{ acceleration ? tx('按需拆分算子') : tx('组件输入') }}
         <span v-if="!acceleration">{{ active }} / {{ items.length }}</span>
-        <span v-else-if="active && !open">已接 {{ active }} 项</span>
+        <span v-else-if="active && !open">{{ tx('已接 {0} 项', active) }}</span>
       </button>
       <button
         v-if="!readonly && active < items.length && (!compact || open)"
         @click="toggleParts(host, false)"
       >
-        全部拆分
+        {{ tx('全部拆分') }}
       </button>
       <button v-if="active && !readonly && (!compact || open)" @click="toggleParts(host, true)">
-        全部合并
+        {{ tx('全部合并') }}
       </button>
     </div>
     <div
@@ -80,12 +81,12 @@ const policy = computed(() => {
     >
       <button @click="toggleParts(host, false, 'kernels')">
         <Zap :size="14" />
-        {{ policy ? '查看融合算子' : '拆出融合算子' }}
+        {{ policy ? tx('查看融合算子') : tx('拆出融合算子') }}
       </button>
     </div>
     <template v-if="open">
       <p v-if="acceleration" class="tip">
-        未接线的算子跟随策略。LoRA / LoKr 随微调算法切换，优化器算子在「优化器与学习率」拆分。
+        {{ tx('未接线的算子跟随策略。LoRA / LoKr 随微调算法切换，优化器算子在「优化器与学习率」拆分。') }}
       </p>
       <template v-for="group in groups" :key="group.title">
         <h4 v-if="group.title" class="module-section">
@@ -105,11 +106,11 @@ const policy = computed(() => {
             @click="toggleParts(host, !!item.source, item.kind)"
           >
             <component :is="item.source ? FoldHorizontal : Plus" :size="13" />
-            {{ item.source ? '合并' : item.invalid && acceleration ? '已有连线' : '拆分' }}
+            {{ item.source ? tx('合并') : item.invalid && acceleration ? tx('已有连线') : tx('拆分') }}
           </button>
         </div>
       </template>
-      <p class="tip">断开可恢复草稿，合并会写回当前值，保留其他分支。仅导出生效配置。</p>
+      <p class="tip">{{ tx('断开可恢复草稿，合并会写回当前值，保留其他分支。仅导出生效配置。') }}</p>
     </template>
   </section>
 </template>

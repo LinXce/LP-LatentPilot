@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { ArrowLeftRight } from '@lucide/vue'
 import { computed } from 'vue'
 import PathPicker from '../ui/PathPicker.vue'
@@ -28,36 +29,38 @@ function set(i: number, value?: Value) {
 <template>
   <div class="pair-editor">
     <div class="directions">
-      <span>负向 −1　←　底模 0　→　正向 +1</span>
+      <span>{{ tx('负向 −1　←　底模 0　→　正向 +1') }}</span>
       <button class="outline" type="button" @click="change([...paths].reverse())">
         <ArrowLeftRight :size="15" />
-        对调目录
+        {{ tx('对调目录') }}
       </button>
     </div>
     <div v-for="(entry, i) in group.entries" :key="i" class="entry-field">
-      <span>{{ entry.name }}目录</span>
+      <span>{{ tx('{0}目录', entry.name) }}</span>
       <PathPicker
         field="data.directory"
-        :control-label="entry.name + '目录'"
+        :control-label="tx('{0}目录', entry.name)"
         :control-id="'pair-path-' + i"
         :value="paths[i]"
         @change="set(i, $event)"
       />
     </div>
-    <p class="pair-note">递归读取子目录，按相对文件名配对。两端使用相同尺寸，扩展名可以不同。</p>
+    <p class="pair-note">
+      {{ tx('递归读取子目录，按相对文件名配对。两端使用相同尺寸，扩展名可以不同。') }}
+    </p>
     <label class="entry-field">
-      共用文本标签（选填）
+      {{ tx('共用文本标签（选填）') }}
       <textarea
         rows="2"
         maxlength="4096"
         :value="group.caption"
-        placeholder="填写两端共同的中性描述，留空时沿用同名 .txt"
+        :placeholder="tx('填写两端共同的中性描述，留空时沿用同名 .txt')"
         @input="group = { ...group, caption: ($event.target as HTMLTextAreaElement).value }"
       ></textarea>
-      <small>只填入空的中性提示词，保留已有提示词和原始文件。</small>
+      <small>{{ tx('只填入空的中性提示词，保留已有提示词和原始文件。') }}</small>
     </label>
     <label class="entry-field">
-      备注
+      {{ tx('备注') }}
       <textarea
         rows="2"
         maxlength="2048"

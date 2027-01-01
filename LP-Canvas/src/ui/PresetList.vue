@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { computed, ref, watch } from 'vue'
 import { Plus, Search, Blocks, Box, Trash2, Check, ChevronLeft, ChevronRight } from '@lucide/vue'
@@ -93,9 +94,9 @@ function use() {
       if (!insertFragment(w, placement(w))) return
       focus.value = { id: selected.value[0] }
     }
-    void api('/library/visit', binding(item)).catch(() => notify('已使用预设，最近使用时间未能更新'))
+    void api('/library/visit', binding(item)).catch(() => notify(tx('已使用预设，最近使用时间未能更新')))
     emit('close')
-    notify((n ? '已应用' : '已添加') + '「' + item.name + '」，可按 Ctrl + Z 撤销')
+    notify(tx('{0}「{1}」，可按 Ctrl + Z 撤销', n ? tx('已应用') : tx('已添加'), item.name))
   } catch (e) {
     error.value = errorMessage(e)
   }
@@ -103,7 +104,7 @@ function use() {
 </script>
 <template>
   <Modal
-    :title="target ? '应用预设 · ' + attachedTitle(target) : '我的预设'"
+    :title="target ? tx('应用预设 · {0}', attachedTitle(target)) : tx('我的预设')"
     class="preset-window presets"
     :close-locked="busy"
     @close="emit('close')"
@@ -112,36 +113,41 @@ function use() {
       <div class="preset-tools">
         <label class="preset-filter search-field">
           <Search :size="15" />
-          <input v-model="search" maxlength="120" placeholder="搜索名称或节点" aria-label="搜索预设" />
+          <input
+            v-model="search"
+            maxlength="120"
+            :placeholder="tx('搜索名称或节点')"
+            :aria-label="tx('搜索预设')"
+          />
         </label>
         <ParamSelect
           v-if="!target"
           :value="kind"
-          aria-label="预设类别"
+          :aria-label="tx('预设类别')"
           @change="kind = ($event.target as HTMLSelectElement).value"
         >
-          <option value="">全部类型</option>
-          <option value="bundle">子工作流</option>
+          <option value="">{{ tx('全部类型') }}</option>
+          <option value="bundle">{{ tx('子工作流') }}</option>
           <option v-for="(s, k) in specs" :key="k" :value="k">{{ s.title }}</option>
         </ParamSelect>
         <ParamSelect
           :value="sort"
-          aria-label="预设排序"
+          :aria-label="tx('预设排序')"
           @change="sort = ($event.target as HTMLSelectElement).value"
         >
-          <option value="accessed">最近使用</option>
-          <option value="updated">最近保存</option>
-          <option value="name">名称排序</option>
+          <option value="accessed">{{ tx('最近使用') }}</option>
+          <option value="updated">{{ tx('最近保存') }}</option>
+          <option value="name">{{ tx('名称排序') }}</option>
         </ParamSelect>
       </div>
-      <div v-if="loading" role="status" class="empty">正在读取预设…</div>
+      <div v-if="loading" role="status" class="empty">{{ tx('正在读取预设…') }}</div>
       <div v-else-if="!result?.items.length" class="empty">
         <Blocks :size="25" />
-        <strong>{{ search || kind ? '没有匹配的预设' : '还没有预设' }}</strong>
-        <p>右键单个节点保存参数，或框选多个节点保存子工作流。</p>
+        <strong>{{ search || kind ? tx('没有匹配的预设') : tx('还没有预设') }}</strong>
+        <p>{{ tx('右键单个节点保存参数，或框选多个节点保存子工作流。') }}</p>
       </div>
       <div v-else class="preset-split">
-        <div class="preset-items" aria-label="预设列表">
+        <div class="preset-items" :aria-label="tx('预设列表')">
           <button
             v-for="item in result.items"
             :key="item.id"
@@ -153,19 +159,24 @@ function use() {
             <span>
               <b>{{ item.name }}</b>
               <small>
-                {{ item.info.nodes > 1 ? item.info.nodes + ' 个节点' : item.info.titles[0] }} ·
-                {{ item.info.parameters }} 项设置
+                {{
+                  tx(
+                    '{0} · {1} 项设置',
+                    item.info.nodes > 1 ? tx('{0} 个节点', item.info.nodes) : item.info.titles[0],
+                    item.info.parameters,
+                  )
+                }}
               </small>
             </span>
           </button>
         </div>
         <div class="preset-detail">
           <h4>{{ chosen?.name }}</h4>
-          <p v-if="target">仅更改勾选项。已连接的参数由来源节点控制。</p>
-          <p v-else>添加独立副本，保留原来的训练目标。路径和外部输入需重新设置。</p>
+          <p v-if="target">{{ tx('仅更改勾选项。已连接的参数由来源节点控制。') }}</p>
+          <p v-else>{{ tx('添加独立副本，保留原来的训练目标。路径和外部输入需重新设置。') }}</p>
           <section v-for="n in flow?.nodes" :key="n.id">
             <h5>{{ attachedTitle(n) }}</h5>
-            <p v-if="!Object.keys(n.params).length">沿用默认值或连线</p>
+            <p v-if="!Object.keys(n.params).length">{{ tx('沿用默认值或连线') }}</p>
             <label
               v-for="(v, k) in n.params"
               :key="k"
@@ -174,8 +185,8 @@ function use() {
             >
               <input v-if="target" type="checkbox" v-model="wanted" :value="k" :disabled="bound.has(k)" />
               <span>{{ label(k) }}</span>
-              <small v-if="target && bound.has(k)">由连线提供</small>
-              <b>{{ display(v) || '未设置' }}</b>
+              <small v-if="target && bound.has(k)">{{ tx('由连线提供') }}</small>
+              <b>{{ display(v) || tx('未设置') }}</b>
             </label>
           </section>
         </div>
@@ -183,7 +194,7 @@ function use() {
       <div v-if="result && result.total > result.limit" class="pager">
         <button
           :disabled="!result.offset || loading || busy"
-          aria-label="上一页预设"
+          :aria-label="tx('上一页预设')"
           @click="page(result.offset - result.limit)"
         >
           <ChevronLeft :size="15" />
@@ -191,23 +202,23 @@ function use() {
         {{ result.offset + 1 }} – {{ result.offset + result.items.length }} / {{ result.total }}
         <button
           :disabled="result.offset + result.limit >= result.total || loading || busy"
-          aria-label="下一页预设"
+          :aria-label="tx('下一页预设')"
           @click="page(result.offset + result.limit)"
         >
           <ChevronRight :size="15" />
         </button>
       </div>
       <p v-if="error || stale" role="alert" class="problem">
-        {{ error || '当前工作流已更改，请重新打开。' }}
-        <button @click="page()">刷新</button>
+        {{ error || tx('当前工作流已更改，请重新打开。') }}
+        <button @click="page()">{{ tx('刷新') }}</button>
       </p>
     </section>
     <template #footer>
       <button v-if="chosen" class="remove-preset" :disabled="busy" @click="remove">
         <Trash2 :size="15" />
-        {{ confirming ? '确认删除预设' : '删除预设' }}
+        {{ confirming ? tx('确认删除预设') : tx('删除预设') }}
       </button>
-      <button v-if="confirming" @click="confirming = false">保留</button>
+      <button v-if="confirming" @click="confirming = false">{{ tx('保留') }}</button>
       <span class="grow" />
       <button
         class="primary"
@@ -215,7 +226,7 @@ function use() {
         @click="use"
       >
         <component :is="target ? Check : Plus" :size="15" />
-        {{ target ? '应用到此节点' : '添加到画布' }}
+        {{ target ? tx('应用到此节点') : tx('添加到画布') }}
       </button>
     </template>
   </Modal>

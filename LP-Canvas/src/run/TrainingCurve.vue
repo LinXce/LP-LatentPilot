@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, Logs, X } from '@lucide/vue'
 import { snapshot } from '../client'
@@ -39,39 +40,41 @@ function toggle(k: Category) {
 </script>
 <template>
   <div class="curve-options flex-row">
-    <select v-model="metric" aria-label="曲线指标">
+    <select v-model="metric" :aria-label="tx('曲线指标')">
       <option v-for="(label, key) in metrics" :key="key" :value="key">{{ label }}</option>
     </select>
-    <small v-if="run.plan.pending">模型补齐后计算批次和步数</small>
-    <small v-else-if="run.plan.steps_per_epoch != null">{{ run.plan.steps_per_epoch }} 步 / 轮</small>
-    <small v-if="run.result?.metrics?.peak_allocated_mib">
-      峰值显存 {{ (run.result.metrics.peak_allocated_mib / 1024).toFixed(2) }} GiB
+    <small v-if="run.plan.pending">{{ tx('模型补齐后计算批次和步数') }}</small>
+    <small v-else-if="run.plan.steps_per_epoch != null">
+      {{ tx('{0} 步 / 轮', run.plan.steps_per_epoch) }}
     </small>
-    <div v-if="kinds.length" class="filters" role="group" aria-label="曲线事件筛选">
-      <span>事件</span>
+    <small v-if="run.result?.metrics?.peak_allocated_mib">
+      {{ tx('峰值显存 {0} GiB', (run.result.metrics.peak_allocated_mib / 1024).toFixed(2)) }}
+    </small>
+    <div v-if="kinds.length" class="filters" role="group" :aria-label="tx('曲线事件筛选')">
+      <span>{{ tx('事件') }}</span>
       <button
         v-for="kind in kinds"
         :key="kind"
         :aria-pressed="!hidden.has(kind)"
         @click="toggle(kind)"
-        :title="(hidden.has(kind) ? '显示' : '隐藏') + categories[kind].label + '事件'"
+        :title="tx('{0}事件', (hidden.has(kind) ? tx('显示') : tx('隐藏')) + categories[kind].label)"
       >
         <i :style="{ background: categories[kind].color }"></i>
         {{ categories[kind].label }}
       </button>
     </div>
-    <small v-if="loading">正在读取事件…</small>
-    <button v-else-if="failed" @click="retry">部分事件未加载 · 重试</button>
-    <small v-else-if="!enabled && run.seq > 120">旧引擎仅显示最近日志中的事件</small>
+    <small v-if="loading">{{ tx('正在读取事件…') }}</small>
+    <button v-else-if="failed" @click="retry">{{ tx('部分事件未加载 · 重试') }}</button>
+    <small v-else-if="!enabled && run.seq > 120">{{ tx('旧引擎仅显示最近日志中的事件') }}</small>
   </div>
-  <div v-if="selected" ref="detail" class="event-detail" role="group" aria-label="已选曲线事件">
-    <button :disabled="!index" aria-label="上一个事件步" @click="focus = groups[index - 1].step">
+  <div v-if="selected" ref="detail" class="event-detail" role="group" :aria-label="tx('已选曲线事件')">
+    <button :disabled="!index" :aria-label="tx('上一个事件步')" @click="focus = groups[index - 1].step">
       <ChevronLeft :size="14" />
     </button>
-    <strong>第 {{ selected.step }} 步</strong>
+    <strong>{{ tx('第 {0} 步', selected.step) }}</strong>
     <button
       :disabled="index === groups.length - 1"
-      aria-label="下一个事件步"
+      :aria-label="tx('下一个事件步')"
       @click="focus = groups[index + 1].step"
     >
       <ChevronRight :size="14" />
@@ -81,12 +84,12 @@ function toggle(k: Category) {
       :key="e.seq"
       class="event-log"
       @click="locateEvent('日志', e, metric)"
-      :title="'定位日志第 ' + e.seq + ' 条'"
+      :title="tx('定位日志第 {0} 条', e.seq)"
     >
       <Logs :size="13" />
       {{ e.label }} · #{{ e.seq }}
     </button>
-    <button aria-label="取消事件定位" @click="focus = undefined"><X :size="14" /></button>
+    <button :aria-label="tx('取消事件定位')" @click="focus = undefined"><X :size="14" /></button>
   </div>
   <SparkChart
     :run="run.id"

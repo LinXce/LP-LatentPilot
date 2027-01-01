@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { label, display } from '../flow/labels'
 import { resolved } from '../flow/resources'
@@ -46,11 +47,13 @@ const items = computed(() => {
     </template>
   </dl>
   <p v-if="legacy.length" class="shelf-warn">
-    旧预设保留了「{{ legacy.join('」「') }}」。
-    <template v-if="trainsHoldout">单独填入当前节点后，这些图片将参与训练。请确认节点用途。</template>
-    <template v-else>新建节点或填充模板空位时沿用，已配置的节点保留原设置。</template>
+    {{ tx('旧预设保留了「{0}」。', legacy.join('」「')) }}
+    <template v-if="trainsHoldout">
+      {{ tx('单独填入当前节点后，这些图片将参与训练。请确认节点用途。') }}
+    </template>
+    <template v-else>{{ tx('新建节点或填充模板空位时沿用，已配置的节点保留原设置。') }}</template>
   </p>
   <p class="error" v-for="(issue, i) in row.issues" :key="i" role="alert">
-    {{ label(issue.field) }} · {{ issue.message }}。请编辑并重新绑定。
+    {{ tx('{0} · {1}。请编辑并重新绑定。', label(issue.field), issue.message) }}
   </p>
 </template>

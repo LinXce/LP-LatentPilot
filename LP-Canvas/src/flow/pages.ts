@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { shallowReactive } from 'vue'
 import type { Value, Workflow } from './types.ts'
 import { id, readWorkflow, restoreEdge } from './graph.ts'
@@ -96,7 +97,7 @@ export function decodePages(w: Workflow, raw: string | null) {
         b.revision < 1 ||
         bound.has(b.id))
     )
-      throw Error('工作流保存信息无效')
+      throw Error(tx('工作流保存信息无效'))
     if (b) bound.add(b.id)
     const page = makePage(flow, b, row.dirty === true)
     if (typeof row.key === 'string' && /^[0-9a-f]{32}$/.test(row.key) && !keys.has(row.key))

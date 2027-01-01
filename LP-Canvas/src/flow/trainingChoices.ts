@@ -1,3 +1,5 @@
+import { engineMessage } from '../i18n/engine.ts'
+import { tx } from '../i18n/core.ts'
 import type { Params, Snapshot, Value, Workflow } from './types.ts'
 import type { Snapshot as RunSnapshot } from '../run/protocol.ts'
 import { branchIndex } from './branches.ts'
@@ -51,7 +53,7 @@ const hardwareKeys = new Set([
   'runtime.auto_offload',
   strategyKey,
 ])
-const same = '与当前设置一致'
+const same = () => tx('与当前设置一致')
 type Suggestions = ReuseSetting['values']
 
 function recipe(w: Workflow, catalog: Snapshot, facts?: ChoiceContext) {
@@ -59,7 +61,7 @@ function recipe(w: Workflow, catalog: Snapshot, facts?: ChoiceContext) {
   const [base, method] = selection(w, task)
   const { fields } = branchCatalog(w, task, catalog)
   if (!hasRecipe(base) || !['lora', 'lokr'].includes(method))
-    throw Error('当前底模或算法没有对应的配置参考')
+    throw Error(tx('当前底模或算法没有对应的配置参考'))
   const specs = catalog.capabilities.nodes
   const params = (kind: string): Params => {
     const n = host(kind)
@@ -105,23 +107,23 @@ function recipe(w: Workflow, catalog: Snapshot, facts?: ChoiceContext) {
   }
   const staged = byKind('train_stage').length > 0
   const structure = byKind('weights').length
-    ? '已有初始化权重，保留其结构'
+    ? tx('已有初始化权重，保留其结构')
     : byKind('layer_group').length ||
         (Array.isArray(adapter['lora.block_ranks']) && adapter['lora.block_ranks'].length)
-      ? '保留分层和逐层 Rank 设置'
+      ? tx('保留分层和逐层 Rank 设置')
       : adapter['lora.dora']
-        ? '保留 DoRA 结构'
+        ? tx('保留 DoRA 结构')
         : facts?.depth &&
             facts.depth !==
               catalog.capabilities.components.base_models?.find((m) => m.id === base)?.projections?.depth
-          ? '实际层数与模板不同，保留已有结构'
+          ? tx('实际层数与模板不同，保留已有结构')
           : undefined
   if (method === 'lora') {
     const rank = get('adapter', 'lora.rank'),
       alpha = get('adapter', 'lora.alpha')
     add(
       'rank',
-      'Rank 与 Alpha',
+      tx('Rank 与 Alpha'),
       'adapter',
       { 'lora.rank': rank, 'lora.alpha': alpha },
       'Rank ' + rank + ' / Alpha ' + alpha,
@@ -131,11 +133,11 @@ function recipe(w: Workflow, catalog: Snapshot, facts?: ChoiceContext) {
     const targets = get('adapter', 'lora.targets')
     add(
       'layers',
-      '训练层与投影',
+      tx('训练层与投影'),
       'adapter',
       { 'lora.targets': targets, 'lora.blocks': blocks },
-      (blocks?.length ? '第 ' + ranges(blocks) + ' 层' : '全部层') + ' · ' + display(targets),
-      structure || (staged ? '训练阶段已指定范围' : undefined),
+      (blocks?.length ? tx('第 {0} 层', ranges(blocks)) : tx('全部层')) + ' · ' + display(targets),
+      structure || (staged ? tx('训练阶段已指定范围') : undefined),
     )
   }
   const optimizer = facts?.optimizer ?? fields['training.optimizer'].default
@@ -153,41 +155,44 @@ function recipe(w: Workflow, catalog: Snapshot, facts?: ChoiceContext) {
   lr[unit] = warmup
   lr[unit === warmupRatio ? warmupSteps : warmupRatio] = undefined
   const hint = warmup
-    ? ' · 预热 ' + (unit === warmupRatio ? Number((Number(warmup) * 100).toFixed(2)) + '%' : warmup + ' 步')
+    ? tx(
+        ' · 预热 {0}',
+        unit === warmupRatio ? Number((Number(warmup) * 100).toFixed(2)) + '%' : tx('{0} 步', warmup),
+      )
     : ''
   add(
     'learning',
-    '优化器与学习率',
+    tx('优化器与学习率'),
     'optimizer',
     lr,
     display(optimizer) + ' · ' + rate + ' · ' + display(schedule) + hint,
     staged
-      ? '训练阶段已单独设置学习率'
+      ? tx('训练阶段已单独设置学习率')
       : original === 'prodigy'
-        ? '当前采用 Prodigy 倍率，保留手动设置'
+        ? tx('当前采用 Prodigy 倍率，保留手动设置')
         : undefined,
   )
   const batch = get('train', 'training.batch_size'),
     accum = get('train', 'training.gradient_accumulation_steps')
   add(
     'batch',
-    '批次与梯度累积',
+    tx('批次与梯度累积'),
     'train',
     { 'training.batch_size': batch, 'training.gradient_accumulation_steps': accum },
-    '单批 ' + batch + ' 张 · 累积 ' + accum + ' 次',
-    train['training.dynamic_batch_size'] ? '保留动态批次' : undefined,
+    tx('单批 {0} 张 · 累积 {1} 次', batch, accum),
+    train['training.dynamic_batch_size'] ? tx('保留动态批次') : undefined,
   )
   const rounds = Number(get('train', epochs))
   const length = get('train', steps)
   add(
     'duration',
-    '训练时长',
+    tx('训练时长'),
     'train',
     { [epochs]: rounds || undefined, [steps]: rounds ? undefined : length },
-    rounds ? rounds + ' 轮' : length + ' 步',
-    staged ? '训练阶段已指定时长' : undefined,
+    rounds ? tx('{0} 轮', rounds) : tx('{0} 步', length),
+    staged ? tx('训练阶段已指定时长') : undefined,
   )
-  return { options, title: method === 'lora' ? source.title : display(base) + ' · LoKr 引擎默认值' }
+  return { options, title: method === 'lora' ? source.title : tx('{0} · LoKr 引擎默认值', display(base)) }
 }
 
 export function chooseSettings(
@@ -197,30 +202,30 @@ export function chooseSettings(
   previous?: RunSnapshot,
 ) {
   const { task, byKind, host } = branchHosts(w)
-  if (byKind('state').length) throw Error('完整续训需保留原配置，不提供自动选参')
+  if (byKind('state').length) throw Error(tx('完整续训需保留原配置，不提供自动选参'))
   const [base, method] = selection(w, task)
   if (facts && (facts.target !== w.target || facts.base !== base || facts.adapter !== method))
-    throw Error('训练目标已变化，请重新选参')
+    throw Error(tx('训练目标已变化，请重新选参'))
   let { options, title } = recipe(w, catalog, facts)
   if (previous) {
     const source = readWorkflow(JSON.stringify(previous.flow))
     source.target = previous.target
     const [oldBase, oldMethod] = selection(source, branchHosts(source).task)
     if (!facts?.previous || base !== oldBase || method !== oldMethod)
-      throw Error('历史记录与当前目标不匹配，请重新选参')
+      throw Error(tx('历史记录与当前目标不匹配，请重新选参'))
     options = reuseSettings(source, previous, w, catalog).filter((o) => reusable.has(o.id))
-    for (const option of options) if (option.id === 'duration') option.title = '训练时长'
-    title = facts.previous.name + ' · ' + facts.previous.steps + ' 步'
+    for (const option of options) if (option.id === 'duration') option.title = tx('训练时长')
+    title = tx('{0} · {1} 步', facts.previous.name, facts.previous.steps)
   }
   if (facts?.adjustment) {
     options.unshift({
       ...projectionSetting(w, catalog, facts.values),
-      note: facts.reasons.join(' '),
+      note: facts.reasons.map((reason) => engineMessage(reason)).join(' '),
     })
   } else if (facts && Object.keys(facts.values).length) {
     const values = { ...facts.values }
     if (Object.keys(values).some((k) => !hardwareKeys.has(k)))
-      throw Error('引擎提供了未知的加速选项，请核对引擎版本')
+      throw Error(tx('引擎提供了未知的加速选项，请核对引擎版本'))
     const runtime = host('runtime')
     const current = runtime ? effective(w, runtime, catalog.capabilities.nodes) : {}
     const trial = { ...current, ...values }
@@ -229,19 +234,19 @@ export function chooseSettings(
     )
     options.unshift({
       id: 'hardware',
-      title: '计算与底模存储',
+      title: tx('计算与底模存储'),
       host: 'runtime',
       values,
-      note: facts.reasons.join(' '),
-      reason: conflicts ? '保留手动指定的算子，切换计算模式前请先核对算子设置' : undefined,
+      note: facts.reasons.map((reason) => engineMessage(reason)).join(' '),
+      reason: conflicts ? tx('保留手动指定的算子，切换计算模式前请先核对算子设置') : undefined,
     })
   }
   const plan = prepareSettings(w, catalog, options)
   const explicit = specified(plan)
   if (facts?.adjustment) explicit.add('hardware')
-  const unchanged = plan.options.filter((o) => o.reason === same)
+  const unchanged = plan.options.filter((o) => o.reason === same())
   const choices = plan.options
-    .filter((o) => o.reason !== same)
+    .filter((o) => o.reason !== same())
     .map((o) => ({
       ...o,
       rows: visibleChanges(plan, o.changes),
@@ -262,8 +267,8 @@ function visibleChanges(plan: ReusePlan, changes: ReuseChange[]) {
     return block ? effective(w, block, plan.catalog.capabilities.nodes) : {}
   }
   const pairs = [
-    { title: '训练总量', kind: 'train', keys: [epochs, steps], active: durationKey },
-    { title: '学习率预热', kind: 'optimizer', keys: [warmupRatio, warmupSteps], active: warmupKey },
+    { title: tx('训练总量'), kind: 'train', keys: [epochs, steps], active: durationKey },
+    { title: tx('学习率预热'), kind: 'optimizer', keys: [warmupRatio, warmupSteps], active: warmupKey },
   ]
   return changes.flatMap((c) => {
     const pair = pairs.find((p) => p.keys.includes(c.key))
@@ -279,9 +284,9 @@ function visibleChanges(plan: ReusePlan, changes: ReuseChange[]) {
     const show = (params: Params) => {
       const k = pair.active(params)
       const v = params[k] ?? fields[k].default
-      if (k === warmupSteps && v) return v + ' 步'
+      if (k === warmupSteps && v) return tx('{0} 步', v)
       if (k === warmupRatio && v) return Number((Number(v) * 100).toFixed(5)) + '%'
-      return parameterValue(k, fields[k], v, '关闭')
+      return parameterValue(k, fields[k], v, tx('关闭'))
     }
     return [{ ...c, title: pair.title, before: show(current), after: show(next) }]
   })

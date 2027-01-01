@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, nextTick, ref, watch, useTemplateRef } from 'vue'
 import { current, doc, focus } from '../flow/editor'
 import { focusField } from '../flow/fields'
@@ -8,9 +9,24 @@ import { useBranchSettings, visibleSectionIndex } from './useBranchSettings'
 import { motion } from '../theme'
 
 export const modes = [
-  { id: 'common', name: '常用' },
-  { id: 'all', name: '全部参数' },
-  { id: 'changed', name: '已修改' },
+  {
+    id: 'common',
+    get name() {
+      return tx('常用')
+    },
+  },
+  {
+    id: 'all',
+    get name() {
+      return tx('全部参数')
+    },
+  },
+  {
+    id: 'changed',
+    get name() {
+      return tx('已修改')
+    },
+  },
 ] as const
 type Mode = (typeof modes)[number]['id']
 const pageSize = 18

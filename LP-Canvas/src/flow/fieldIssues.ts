@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { notify } from '../notifications'
 import { activePage, readonly } from './editor'
 import type { PromptCell, Rejection } from './pages'
@@ -18,7 +19,7 @@ export function findIssue(id: string, key: string, part?: PromptCell) {
   }
 }
 export function issueText({ part, message }: Rejection) {
-  return part ? '第 ' + (part.row + 1) + ' 张图片的' + message : message
+  return part ? tx('第 {0} 张图片的{1}', part.row + 1, message) : message
 }
 export function rejection(n: Block, key: string, part?: PromptCell) {
   const issue = findIssue(n.id, key, part)
@@ -57,5 +58,5 @@ export function rejectField(
   if (readonly.value) return
   const issue = { node: n.id, key, message, previous: n.params[key], input, part, rateCell }
   rememberIssue(issue)
-  notify(issueText(issue) + '，已保留原值。请修正或按 Esc 还原。')
+  notify(tx('{0}，已保留原值。请修正或按 Esc 还原。', issueText(issue)))
 }

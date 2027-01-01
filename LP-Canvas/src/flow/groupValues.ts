@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { branchIndex } from './branches.ts'
 import { effective } from './modules.ts'
 import { branchCatalog, offline } from './graph.ts'
@@ -55,10 +56,11 @@ export function inherited(w: Workflow, n: Block, key: string, snapshot: Snapshot
   return [...new Set(parents.map(Number).filter(Number.isFinite))]
 }
 export function fallback(w: Workflow, n: Block, key: string, snapshot: Snapshot = offline) {
-  if (n.kind === 'train_stage' && key !== 'training.learning_rate') return '随优化器'
+  if (n.kind === 'train_stage' && key !== 'training.learning_rate') return tx('随优化器')
   const vals = inherited(w, n, key, snapshot)
-  if (key === 'lora.rank' && vals.length > 1) return '继承 ' + Math.min(...vals) + '–' + Math.max(...vals)
-  return vals.length === 1 ? '继承 ' + vals[0] : vals.length ? '随训练分支' : '连接后继承'
+  if (key === 'lora.rank' && vals.length > 1)
+    return tx('继承 {0}–{1}', Math.min(...vals), Math.max(...vals))
+  return vals.length === 1 ? tx('继承 {0}', vals[0]) : vals.length ? tx('随训练分支') : tx('连接后继承')
 }
 
 export function selectionValues(w: Workflow, n: Block, snapshot: Snapshot = offline) {

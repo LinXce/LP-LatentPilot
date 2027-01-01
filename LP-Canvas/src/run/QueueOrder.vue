@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiLocale, tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { ChevronDown, ChevronUp, GripVertical, Timer } from '@lucide/vue'
 import { api, notify, online } from '../client'
@@ -46,21 +47,20 @@ watch(
 )
 function when(job: Waiting) {
   const queue = view.value!
-  if (queue.paused) return '已暂停出队'
-  if (queue.held) return '当前训练已暂停'
-  if (job.starts_at == null) return '前序用时待定'
-  if (job.starts_at <= queue.timestamp) return '准备开始'
+  if (queue.paused) return tx('已暂停出队')
+  if (queue.held) return tx('当前训练已暂停')
+  if (job.starts_at == null) return tx('前序用时待定')
+  if (job.starts_at <= queue.timestamp) return tx('准备开始')
   const date = new Date(job.starts_at * 1000)
   const today = date.toDateString() === new Date().toDateString()
-  return (
-    '预计 ' +
-    date.toLocaleString('zh-CN', {
+  return tx(
+    '预计 {0} 开始',
+    date.toLocaleString(uiLocale(), {
       ...(!today ? ({ month: 'numeric', day: 'numeric' } as const) : {}),
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
-    }) +
-    ' 开始'
+    }),
   )
 }
 function drag(e: DragEvent, id: string) {
@@ -97,9 +97,9 @@ async function move(id: string, index: number) {
   <div class="scroll queue-order" :aria-busy="saving">
     <p v-if="error" class="error">
       {{ error }}
-      <button @click="revision++">重新读取</button>
+      <button @click="revision++">{{ tx('重新读取') }}</button>
     </p>
-    <p v-else-if="!view" class="tip">正在读取排队顺序…</p>
+    <p v-else-if="!view" class="tip">{{ tx('正在读取排队顺序…') }}</p>
     <template v-if="view">
       <button
         v-if="view.current"
@@ -113,11 +113,11 @@ async function move(id: string, index: number) {
           <small class="running">{{ statuses[view.current.status] }}</small>
         </div>
       </button>
-      <p v-if="!view.waiting.length" class="tip">没有等待中的训练任务。</p>
+      <p v-if="!view.waiting.length" class="tip">{{ tx('没有等待中的训练任务。') }}</p>
       <template v-else>
         <div class="hint">
           <Timer :size="13" />
-          等待 {{ view.waiting.length }} 项 · 拖动或用 ↑ ↓ 排序
+          {{ tx('等待 {0} 项 · 拖动或用 ↑ ↓ 排序', view.waiting.length) }}
         </div>
         <div
           v-for="(job, i) in view.waiting"
@@ -137,10 +137,10 @@ async function move(id: string, index: number) {
         >
           <button
             class="drag"
-            title="拖动调整顺序，也可用 Alt + ↑ / ↓"
+            :title="tx('拖动调整顺序，也可用 Alt + ↑ / ↓')"
             :disabled="disabled || ordered.length < 2"
             draggable="true"
-            :aria-label="'拖动排序 ' + job.name"
+            :aria-label="tx('拖动排序 {0}', job.name)"
             @dragstart.stop="drag($event, job.id)"
             @dragend="clear"
           >
@@ -158,20 +158,20 @@ async function move(id: string, index: number) {
               <small>{{ job.id.slice(0, 7) }}</small>
             </div>
             <small>{{ when(job) }}</small>
-            <small v-if="job.estimate">约需 {{ duration(job.estimate) }}</small>
+            <small v-if="job.estimate">{{ tx('约需 {0}', duration(job.estimate)) }}</small>
           </button>
           <div class="move">
             <button
-              title="上移"
-              :aria-label="'上移 ' + job.name"
+              :title="tx('上移')"
+              :aria-label="tx('上移 {0}', job.name)"
               :disabled="disabled || !i"
               @click="move(job.id, i - 1)"
             >
               <ChevronUp :size="14" />
             </button>
             <button
-              title="下移"
-              :aria-label="'下移 ' + job.name"
+              :title="tx('下移')"
+              :aria-label="tx('下移 {0}', job.name)"
               :disabled="disabled || i === ordered.length - 1"
               @click="move(job.id, i + 1)"
             >
@@ -179,7 +179,7 @@ async function move(id: string, index: number) {
             </button>
           </div>
         </div>
-        <p class="hint">时间按当前进度和历史测速估算，缺少记录的准备、保存和采样耗时未计入。</p>
+        <p class="hint">{{ tx('时间按当前进度和历史测速估算，缺少记录的准备、保存和采样耗时未计入。') }}</p>
       </template>
     </template>
   </div>

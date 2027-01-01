@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { dateFormatter, tx } from '../i18n/core.ts'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { FolderOpen, History, Search, Workflow } from '@lucide/vue'
 import { notify } from '../notifications'
@@ -13,13 +14,31 @@ import LocalWorkflows from './LocalWorkflows.vue'
 
 const emit = defineEmits<{ opened: [] }>()
 const sources = [
-  { id: 'templates', label: '工作流模板', icon: Workflow },
-  { id: 'local', label: '本地工作流', icon: FolderOpen },
-  { id: 'recent', label: '最近草稿', icon: History },
+  {
+    id: 'templates',
+    get label() {
+      return tx('工作流模板')
+    },
+    icon: Workflow,
+  },
+  {
+    id: 'local',
+    get label() {
+      return tx('本地工作流')
+    },
+    icon: FolderOpen,
+  },
+  {
+    id: 'recent',
+    get label() {
+      return tx('最近草稿')
+    },
+    icon: History,
+  },
 ] as const
 const source = ref<(typeof sources)[number]['id']>('templates')
 const { query, hint, filtered, reset, catalog, variant, expanded } = useTemplateFilter()
-const searchLabel = computed(() => (source.value === 'templates' ? '筛选模板' : '筛选最近草稿'))
+const searchLabel = computed(() => (source.value === 'templates' ? tx('筛选模板') : tx('筛选最近草稿')))
 const drafts = useDraftFiles(
   computed(() => source.value === 'recent'),
   recent,
@@ -30,7 +49,7 @@ watch(source, () => {
   request?.abort()
   reset()
 })
-const when = new Intl.DateTimeFormat('zh-CN', {
+const when = dateFormatter({
   month: '2-digit',
   day: '2-digit',
   hour: '2-digit',
@@ -65,7 +84,7 @@ async function open(index: number, e?: KeyboardEvent) {
 </script>
 <template>
   <div class="workflow-picker">
-    <MenuTabs id="workflow" v-model="source" label="工作流来源" :items="sources" />
+    <MenuTabs id="workflow" v-model="source" :label="tx('工作流来源')" :items="sources" />
     <div role="tabpanel" id="workflow-panel" :aria-labelledby="'workflow-' + source">
       <LocalWorkflows v-if="source === 'local'" quick @opened="emit('opened')" />
       <template v-else>
@@ -92,8 +111,8 @@ async function open(index: number, e?: KeyboardEvent) {
               @toggle="expanded = !expanded"
             />
             <p v-else>
-              没有匹配的工作流
-              <button type="button" @click="reset">清空筛选</button>
+              {{ tx('没有匹配的工作流') }}
+              <button type="button" @click="reset">{{ tx('清空筛选') }}</button>
             </p>
           </template>
           <template v-else>
@@ -101,7 +120,7 @@ async function open(index: number, e?: KeyboardEvent) {
               <span>{{ item.name }}</span>
               <time>{{ when.format(item.updated) }}</time>
             </button>
-            <p v-if="!entries.length">{{ query.trim() ? '没有匹配的草稿' : '暂无最近草稿' }}</p>
+            <p v-if="!entries.length">{{ query.trim() ? tx('没有匹配的草稿') : tx('暂无最近草稿') }}</p>
           </template>
         </div>
       </template>

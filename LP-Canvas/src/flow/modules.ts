@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { enabled, muonPrecisionKeys, operatorKeys } from './conditional.ts'
 import { branchIndex } from './branches.ts'
 import {
@@ -138,7 +139,7 @@ export function makePart(source: Block, kind: string, fields: string[], x: numbe
 // Find a free spot on the input side without rearranging existing nodes.
 export function expandParts(w: Workflow, host: Block, specs: Specs, only?: string) {
   const slots = parts(w, host, specs).filter((p) => !p.source && !p.invalid && (!only || p.kind === only))
-  if (!slots.length) throw Error('没有可拆分的组件')
+  if (!slots.length) throw Error(tx('没有可拆分的组件'))
   const nodes = w.nodes.slice(),
     edges = w.edges.slice()
   const splitting = new Set(slots.flatMap((p) => (directKernel(p.kind) ? p.fields : [])))
@@ -167,7 +168,7 @@ export function expandParts(w: Workflow, host: Block, specs: Specs, only?: strin
 // A compact runtime can expose its compute and policy sockets in one undo step.
 export function exposeKernels(w: Workflow, runtime: Block, specs: Specs) {
   if (runtime.kind !== 'runtime' || specs.kernels?.module?.host !== 'precision')
-    throw Error('当前引擎不支持独立融合算子')
+    throw Error(tx('当前引擎不支持独立融合算子'))
   let next = w
   let precision = parts(w, runtime, specs).find((p) => p.kind === 'precision')?.source
   if (!precision) {
@@ -182,7 +183,7 @@ export function exposeKernels(w: Workflow, runtime: Block, specs: Specs) {
 
 export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string, snapshot = offline) {
   const selected = parts(w, host, specs).filter((p) => p.source && (!only || p.kind === only))
-  if (!selected.length) throw Error('没有可合并的组件')
+  if (!selected.length) throw Error(tx('没有可合并的组件'))
   // A direct operator merged back into an older tree belongs to the surviving
   // precision/kernels component. Never edit another branch's shared settings.
   let destination = host
@@ -191,7 +192,7 @@ export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string
     if (parent) {
       const precision = parts(w, host, specs).find((p) => p.kind === 'precision')!.source!
       if ([precision, parent].some((n) => (branchIndex(w).outgoing.get(n.id)?.length ?? 0) > 1))
-        throw Error('计算或融合设置由多个节点共用，请先拆分共享来源。')
+        throw Error(tx('计算或融合设置由多个节点共用，请先拆分共享来源。'))
       destination = parent
     }
   }
@@ -216,10 +217,10 @@ export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string
           )
         : assigned
     if (incoming.get(child.id)?.some((e) => e.port !== 'value'))
-      throw Error('请先在「' + specs[kind].title + '」合并下一级组件')
-    if (incoming.has(child.id)) throw Error('组件接有共享参数，请先断开共享参数连线再合并')
+      throw Error(tx('请先在「{0}」合并下一级组件', tx(specs[kind].title)))
+    if (incoming.has(child.id)) throw Error(tx('组件接有共享参数，请先断开共享参数连线再合并'))
     if (Object.keys(child.params).some((k) => !fields.includes(k)))
-      throw Error('组件含有无法合并的参数，请检查工作流')
+      throw Error(tx('组件含有无法合并的参数，请检查工作流'))
     for (const k of fields) {
       delete params[k]
       delete inactive[k]

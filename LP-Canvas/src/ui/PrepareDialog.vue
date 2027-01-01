@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { branchIndex, users } from '../flow/branches'
 import { computed, ref, nextTick, onMounted, defineAsyncComponent } from 'vue'
 import {
@@ -50,7 +51,7 @@ async function openChoices() {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   await nextTick()
   if (!prepareOpen.value || invalid.value || readonly.value || runTarget.value?.kind !== 'train') return
-  if (hasRejectedInput(runTarget.value.id)) return notify('请先修正未能写入的参数，再自动选参。')
+  if (hasRejectedInput(runTarget.value.id)) return notify(tx('请先修正未能写入的参数，再自动选参。'))
   choosing.value = true
 }
 async function backFromChoices() {
@@ -80,7 +81,7 @@ async function rebind() {
   try {
     const result = await matchLocal(before)
     if (!prepareOpen.value || readonly.value) return
-    if (before !== doc.value) throw Error('当前工作流已更改，请重新匹配')
+    if (before !== doc.value) throw Error(tx('当前工作流已更改，请重新匹配'))
     if (result.matched) edit({ nodes: result.flow.nodes })
   } catch (error) {
     notify(error)
@@ -152,12 +153,12 @@ async function confirm() {
     v-else
     class="prepare"
     :data-unsaved="invalid || undefined"
-    title="训练准备"
+    :title="tx('训练准备')"
     @close="prepareOpen = false"
   >
     <div class="prepare-flow summary-strip">
       <strong :title="doc.name">{{ doc.name }}</strong>
-      <span v-if="runTarget">{{ preview ? '仅预览数据' : config }}</span>
+      <span v-if="runTarget">{{ preview ? tx('仅预览数据') : config }}</span>
       <button
         v-if="
           runTarget?.kind === 'train' &&
@@ -170,24 +171,24 @@ async function confirm() {
         @click="openChoices"
       >
         <WandSparkles :size="14" />
-        自动选参
+        {{ tx('自动选参') }}
       </button>
       <select
         v-if="tasks.length > 1"
-        aria-label="选择本次目标"
+        :aria-label="tx('选择本次目标')"
         :value="runTarget?.id || ''"
         @change="changeTarget"
       >
-        <option disabled value="">选择本次目标</option>
+        <option disabled value="">{{ tx('选择本次目标') }}</option>
         <option v-for="(t, i) in tasks" :key="t.id" :value="t.id">
-          {{ t.label || (targets.length ? '训练 ' : '预览 ') + (i + 1) }}
+          {{ t.label || (targets.length ? tx('训练 ') : tx('预览 ')) + (i + 1) }}
         </option>
       </select>
     </div>
     <div v-if="links.count" class="links-notice">
       <div>
-        <strong>当前工作流有 {{ links.count }} 项路径待绑定</strong>
-        <p>从本机资源库选择对应条目，或手动选择路径。重新匹配只补充同名资源，保留已选路径。</p>
+        <strong>{{ tx('当前工作流有 {0} 项路径待绑定', links.count) }}</strong>
+        <p>{{ tx('从本机资源库选择对应条目，或手动选择路径。重新匹配只补充同名资源，保留已选路径。') }}</p>
       </div>
       <button
         v-if="links.matchable"
@@ -195,28 +196,32 @@ async function confirm() {
         :disabled="matching || !canLink() || readonly"
         @click="rebind"
       >
-        {{ matching ? '匹配中…' : '重新匹配' }}
+        {{ matching ? tx('匹配中…') : tx('重新匹配') }}
       </button>
     </div>
     <div v-if="!runTarget" class="empty">
-      <h3>{{ tasks.length ? '先选择一个目标' : '还没有可执行的节点' }}</h3>
-      <p v-if="tasks.length">只检查所选目标和它连接的上游节点。不同分支分别提交。</p>
+      <h3>{{ tasks.length ? tx('先选择一个目标') : tx('还没有可执行的节点') }}</h3>
+      <p v-if="tasks.length">{{ tx('只检查所选目标和它连接的上游节点。不同分支分别提交。') }}</p>
       <template v-else>
         <p>
-          可以从模板开始，或回到画布，将训练模型和训练数据接入「训练任务」，再把右侧的「保存」连到「权重输出」。只看图片时，把「数据集处理」接到「预处理预览」。
+          {{
+            tx(
+              '可以从模板开始，或回到画布，将训练模型和训练数据接入「训练任务」，再把右侧的「保存」连到「权重输出」。只看图片时，把「数据集处理」接到「预处理预览」。',
+            )
+          }}
         </p>
         <button class="outline" @click="openStart">
           <Plus :size="15" />
-          从模板开始
+          {{ tx('从模板开始') }}
         </button>
       </template>
     </div>
     <template v-else>
       <div class="headline">
-        <h3>资源与输出</h3>
+        <h3>{{ tx('资源与输出') }}</h3>
         <span class="review-state" role="status" :class="{ alert: attention.length }">
           <component :is="attention.length ? AlertCircle : CircleCheck" :size="15" />
-          {{ attention.length ? attention.length + ' 项待核对' : '已填写，待引擎检查' }}
+          {{ attention.length ? tx('{0} 项待核对', attention.length) : tx('已填写，待引擎检查') }}
         </span>
       </div>
       <div
@@ -231,13 +236,13 @@ async function confirm() {
           <button
             type="button"
             class="node-link"
-            :title="'定位' + row.title + '的参数'"
+            :title="tx('定位{0}的参数', row.title)"
             @click="focusSetting(row.node.id, row.path)"
           >
             {{ row.title }}
             <ArrowUpRight :size="13" />
           </button>
-          <small v-if="users(doc, row.node.id).length > 1">多分支共享</small>
+          <small v-if="users(doc, row.node.id).length > 1">{{ tx('多分支共享') }}</small>
         </div>
         <SliderSetup v-if="row.node.kind === 'slider'" :node="row.node" />
         <PathPicker
@@ -254,10 +259,10 @@ async function confirm() {
           @click="showLibrary(row.node.kind === 'model' ? 'model' : 'dataset', row.node.id)"
         >
           <LibraryBig :size="15" />
-          {{ row.node.kind === 'model' ? '选模型' : '选数据集' }}
+          {{ row.node.kind === 'model' ? tx('选模型') : tx('选数据集') }}
         </button>
         <label v-if="row.node.kind === 'output'" class="output-name" @input="trackDraftInput">
-          输出名称
+          {{ tx('输出名称') }}
           <input
             :value="pendingNames[row.node.id] ?? row.node.params['output.name']"
             :placeholder="String(fieldsFor(row.node)['output.name']?.default ?? '')"
@@ -285,10 +290,10 @@ async function confirm() {
         </template>
       </div>
       <div class="headline">
-        <h3>{{ preview ? '数据设置' : '常用参数' }}</h3>
+        <h3>{{ preview ? tx('数据设置') : tx('常用参数') }}</h3>
         <button class="node-link" @click="focusSetting(runTarget.id)">
           <Settings2 :size="14" />
-          完整参数
+          {{ tx('完整参数') }}
         </button>
       </div>
       <QuickSettings v-model:invalid="invalid" />
@@ -299,8 +304,11 @@ async function confirm() {
         :invalid="invalid"
       />
       <p class="note">
-        修改会同步到工作流，可撤销。点击名称可定位参数。{{
-          preview ? '数据预览不会提交训练。' : '预检通过后需再次确认才会入队。'
+        {{
+          tx(
+            '修改会同步到工作流，可撤销。点击名称可定位参数。{0}',
+            preview ? tx('数据预览不会提交训练。') : tx('预检通过后需再次确认才会入队。'),
+          )
         }}
       </p>
     </template>
@@ -312,10 +320,10 @@ async function confirm() {
         @click="openBatch"
       >
         <LibraryBig :size="16" />
-        {{ pendingBatch ? '确认上次批量提交' : '批量训练' }}
+        {{ pendingBatch ? tx('确认上次批量提交') : tx('批量训练') }}
       </button>
       <button v-if="!canCheck" class="offline" @click="service">
-        {{ online ? '检查引擎版本' : '离线编辑 · 连接引擎' }}
+        {{ online ? tx('检查引擎版本') : tx('离线编辑 · 连接引擎') }}
       </button>
       <span class="grow" />
       <button class="outline" @click="prepareOpen = false">
@@ -323,7 +331,7 @@ async function confirm() {
       </button>
       <button class="primary" v-if="runTarget" :disabled="!canCheck || invalid" @click="confirm">
         <CircleCheck :size="16" />
-        {{ preview ? '预览数据' : '开始预检' }}
+        {{ preview ? tx('预览数据') : tx('开始预检') }}
       </button>
     </template>
   </Modal>

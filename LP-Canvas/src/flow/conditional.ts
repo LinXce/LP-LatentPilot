@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { captionAllowed, captionDependents } from './captions.ts'
 import { detachImages } from './datasetEdits.ts'
 import { sliderMode, sliderEnabled, sliderDependents } from './slider.ts'
@@ -274,7 +275,7 @@ export function computeConflicts(catalog: Catalog, params: Params) {
     const failed = Object.entries(rule.requires).some(
       ([key, value]) => (params[key] ?? catalog.fields[key]?.default) !== value,
     )
-    if (failed) reasons.set(mode, [...(reasons.get(mode) ?? []), rule.detail])
+    if (failed) reasons.set(mode, [...(reasons.get(mode) ?? []), tx(rule.detail)])
   }
   return reasons
 }

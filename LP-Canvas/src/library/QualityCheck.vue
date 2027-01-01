@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { Pause, Play, ScanSearch } from '@lucide/vue'
 import { api } from '../http'
@@ -19,7 +20,7 @@ onScopeDispose(() => {
   disposed = true
 })
 const label = computed(() =>
-  running.value ? (paused.value ? '正在暂停' : '暂停') : paused.value ? '继续' : '质量检查',
+  running.value ? (paused.value ? tx('正在暂停') : tx('暂停')) : paused.value ? tx('继续') : tx('质量检查'),
 )
 watch(
   () => done.value && !props.busy && !props.page.quality,
@@ -66,11 +67,11 @@ async function start() {
   <ParamSelect
     v-if="page.quality"
     class="quality-choice"
-    aria-label="按质量检查结果筛选"
+    :aria-label="tx('按质量检查结果筛选')"
     :value="state in issues ? state : 'all'"
     @change="emit('filter', ($event.target as HTMLSelectElement).value as Filter)"
   >
-    <option value="all">检查结果 · 全部</option>
+    <option value="all">{{ tx('检查结果 · 全部') }}</option>
     <option v-for="(label, issue) in issues" :key="issue" :value="issue">
       {{ label }} · {{ page.counts[issue] }}
     </option>
@@ -81,7 +82,7 @@ async function start() {
     class="outline quality-action"
     @click="start"
     :disabled="running && paused"
-    :title="error || '按目录检查重复图片、尺寸、可读性和标签文件。只读，可随时暂停。'"
+    :title="error || tx('按目录检查重复图片、尺寸、可读性和标签文件。只读，可随时暂停。')"
   >
     <component :is="running ? Pause : paused ? Play : ScanSearch" :size="15" />
     {{ label }}

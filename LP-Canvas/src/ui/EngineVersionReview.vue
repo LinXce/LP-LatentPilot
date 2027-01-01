@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import { CircleCheck, FileCheck2, Save } from '@lucide/vue'
 import { activePage } from '../flow/editor'
@@ -16,7 +17,7 @@ const error = ref('')
 
 function update() {
   if (locked.value || props.expired) return
-  if (!acceptCheckedEngine()) error.value = '当前预检已失效，请重新预检。'
+  if (!acceptCheckedEngine()) error.value = tx('当前预检已失效，请重新预检。')
 }
 async function save() {
   if (!engineReview.value?.updated || locked.value || !available.value) return
@@ -25,38 +26,38 @@ async function save() {
 }
 </script>
 <template>
-  <section v-if="engineReview" class="engine-review inset-panel" aria-label="工作流引擎版本">
+  <section v-if="engineReview" class="engine-review inset-panel" :aria-label="tx('工作流引擎版本')">
     <div class="version-note" aria-live="polite">
       <template v-if="engineReview.updated">
         <strong>
           <CircleCheck :size="15" />
-          已更新至 {{ engineReview.current }}
+          {{ tx('已更新至 {0}', engineReview.current) }}
         </strong>
-        <span v-if="saved">已保存到本地工作流。</span>
-        <span v-else>已更新草稿。保存会写入当前工作流的所有修改。</span>
+        <span v-if="saved">{{ tx('已保存到本地工作流。') }}</span>
+        <span v-else>{{ tx('已更新草稿。保存会写入当前工作流的所有修改。') }}</span>
       </template>
       <template v-else>
         <strong>
-          工作流 {{ engineReview.source }} ·
-          <span>本次预检 {{ engineReview.current }}</span>
+          {{ tx('工作流 {0} ·', engineReview.source) }}
+          <span>{{ tx('本次预检 {0}', engineReview.current) }}</span>
         </strong>
-        <span>仅更新工作流的引擎版本记录，保留已填写的参数。</span>
-        <span v-if="multiple">本次仅检查所选任务，版本记录适用于整个工作流。</span>
+        <span>{{ tx('仅更新工作流的引擎版本记录，保留已填写的参数。') }}</span>
+        <span v-if="multiple">{{ tx('本次仅检查所选任务，版本记录适用于整个工作流。') }}</span>
       </template>
       <span v-if="error" class="error" role="alert">{{ error }}</span>
     </div>
     <template v-if="!engineReview.updated">
       <button v-if="filtered !== undefined" @click="$emit('parameters', !filtered)">
-        {{ filtered ? '查看全部参数' : '查看引擎默认值' }}
+        {{ filtered ? tx('查看全部参数') : tx('查看引擎默认值') }}
       </button>
       <button class="outline" :disabled="expired || locked" @click="update">
         <FileCheck2 :size="15" />
-        更新版本记录
+        {{ tx('更新版本记录') }}
       </button>
     </template>
     <button v-else-if="available && !saved" class="outline" :disabled="locked" @click="save">
       <Save :size="15" />
-      {{ activePage.saving ? '正在保存…' : '保存工作流' }}
+      {{ activePage.saving ? tx('正在保存…') : tx('保存工作流') }}
     </button>
   </section>
 </template>

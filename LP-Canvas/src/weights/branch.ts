@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { users } from '../flow/branches.ts'
 import { before, modelChain } from '../flow/graph.ts'
 import { effective } from '../flow/modules.ts'
@@ -19,7 +20,7 @@ export function inspectionSource(w: Workflow, weights: Block): WeightSource {
     const model = capture(w, base, 'model')
     const dirs = model['model.search_dirs']
     if (model['model.root'] || model['model.transformer'] || (Array.isArray(dirs) && dirs.length)) {
-      return { ...source, model, reference: 'local', title: run?.label || base.label || '当前训练分支' }
+      return { ...source, model, reference: 'local', title: run?.label || base.label || tx('当前训练分支') }
     }
   } catch {
     // Incomplete component wiring must not block checking the file itself.

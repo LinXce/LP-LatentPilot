@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { highestMemory, stageMemory } from '../run/memory'
 import { bytes } from '../format'
@@ -13,11 +14,13 @@ const peak = computed(() => highestMemory(rows.value))
 const size = (n: number) => bytes(n * 1048576)
 </script>
 <template>
-  <section class="phase-memory" v-if="peak" aria-label="分阶段显存">
-    <strong v-if="expected">{{ source === 'history' ? '同配置' : '相近任务' }} · 分阶段预留峰值参考</strong>
-    <strong v-else>分阶段显存峰值 · 已分配 / 已保留</strong>
+  <section class="phase-memory" v-if="peak" :aria-label="tx('分阶段显存')">
+    <strong v-if="expected">
+      {{ tx('{0} · 分阶段预留峰值参考', source === 'history' ? tx('同配置') : tx('相近任务')) }}
+    </strong>
+    <strong v-else>{{ tx('分阶段显存峰值 · 已分配 / 已保留') }}</strong>
     <div class="peak-label">
-      已记录阶段中保留最高 · {{ peak.labels.join('、') }} {{ size(peak.reserved) }}
+      {{ tx('已记录阶段中保留最高 · {0} {1}', peak.labels.join(tx('、')), size(peak.reserved)) }}
     </div>
     <dl>
       <div v-for="row in rows" :key="row.key" :class="{ highest: row.reserved === peak.reserved }">
@@ -28,9 +31,13 @@ const size = (n: number) => bytes(n * 1048576)
         </dd>
       </div>
     </dl>
-    <small v-if="expected">仅列有匹配记录的阶段。不同显卡、分桶和缓存状态会改变实际峰值。</small>
+    <small v-if="expected">
+      {{ tx('仅列有匹配记录的阶段。不同显卡、分桶和缓存状态会改变实际峰值。') }}
+    </small>
     <small v-else>
-      已保留包含已分配。各阶段在不同时间或进程中运行，峰值不能相加。缓存完全命中时省略相应编码阶段。
+      {{
+        tx('已保留包含已分配。各阶段在不同时间或进程中运行，峰值不能相加。缓存完全命中时省略相应编码阶段。')
+      }}
     </small>
   </section>
 </template>

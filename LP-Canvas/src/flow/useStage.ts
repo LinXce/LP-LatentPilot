@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { useTemplateRef, computed, onMounted, onUnmounted, shallowRef, watch, ref } from 'vue'
 import { notify, specs } from '../client'
 import {
@@ -398,7 +399,7 @@ export function useStage(resume = false) {
   function place(kind: string, p?: Point) {
     const at = popup.value?.at ?? world(p ?? center())
     if (!specs.value[kind]) {
-      notify('找不到该节点')
+      notify(tx('找不到该节点'))
       return
     }
     const previous = doc.value.nodes.length

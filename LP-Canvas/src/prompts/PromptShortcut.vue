@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { BookMarked } from '@lucide/vue'
 import { defineAsyncComponent, ref } from 'vue'
 import { canUsePresets } from '../flow/presetActions'
@@ -20,9 +21,9 @@ function pick() {
     v-if="structured"
     class="shortcut"
     :disabled="locked || !canUsePresets"
-    aria-label="从提示词库选用"
+    :aria-label="tx('从提示词库选用')"
     aria-haspopup="dialog"
-    :title="canUsePresets ? '从提示词库选择，替换或追加' : '请连接支持节点预设的本机引擎'"
+    :title="canUsePresets ? tx('从提示词库选择，替换或追加') : tx('请连接支持节点预设的本机引擎')"
     @click="pick"
   >
     <BookMarked :size="15" />

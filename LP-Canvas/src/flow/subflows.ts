@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { detailHeight, height, width, type StageBlock } from './dimensions.ts'
 import { startField } from './startMode.ts'
 import type { Block, Pin, Point, Spec, Workflow, Socket } from './types.ts'
@@ -174,7 +175,7 @@ export function wrapNodes(
   compact = true,
 ) {
   if (ids.size < 2 || !name.trim() || name.trim().length > 120)
-    throw Error('请先选择多个节点并填写子工作流名称')
+    throw Error(tx('请先选择多个节点并填写子工作流名称'))
   return nodes.map((n) =>
     ids.has(n.id)
       ? { ...n, group, bundle: { name: name.trim(), fields: [...(fields[n.id] ?? [])], compact } }

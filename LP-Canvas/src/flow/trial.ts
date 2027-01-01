@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { blank, link, modelChain, newBlock, node, readWorkflow, upstream } from './graph.ts'
 import { outputNamePart } from './outputNames.ts'
 import { effective } from './modules.ts'
@@ -95,16 +96,16 @@ function addOutput(w: Workflow, kind: string, params: Params) {
 
 export function trialCopy(source: Workflow, target: string, options: TrialSettings) {
   const task = node(source, target)
-  if (task?.kind !== 'train' || task.version !== 1) throw Error('请先选择本次训练任务')
+  if (task?.kind !== 'train' || task.version !== 1) throw Error(tx('请先选择本次训练任务'))
   if (!Number.isSafeInteger(options.steps) || options.steps < 1 || options.steps > 4)
-    throw Error('每阶段试跑 1 到 4 步')
+    throw Error(tx('每阶段试跑 1 到 4 步'))
   const plan = trialPlan(source, target)
   if (plan.state && !options.withoutState)
-    throw Error('严格续训无法缩短原计划。请确认仅在副本中移除续训起点。')
+    throw Error(tx('严格续训无法缩短原计划。请确认仅在副本中移除续训起点。'))
   const inputs = branch(source, target)
   const output = inputs.filter((n) => n.kind === 'output')
-  if (output.length !== 1) throw Error('请先连接一个权重输出节点')
-  const w = blank(Array.from(source.name).slice(0, 64).join('') + ' · 试跑')
+  if (output.length !== 1) throw Error(tx('请先连接一个权重输出节点'))
+  const w = blank(tx('{0} · 试跑', Array.from(source.name).slice(0, 64).join('')))
   w.target = target
   w.engine = source.engine
   w.canvas = source.canvas
@@ -112,7 +113,7 @@ export function trialCopy(source: Workflow, target: string, options: TrialSettin
   const changed = new Set(['train', 'train_stage', 'optimizer', 'checkpoint', 'output'])
   for (const n of inputs) {
     if (exclude.has(n.kind)) continue
-    if (n.version !== 1) throw Error('请先核对当前分支的节点版本')
+    if (n.version !== 1) throw Error(tx('请先核对当前分支的节点版本'))
     const p = withValues(source, n)
     const copy: Block = {
       ...n,
@@ -129,7 +130,7 @@ export function trialCopy(source: Workflow, target: string, options: TrialSettin
   }
   if (options.sample) {
     const { prompt, width, height } = options.sample
-    if (!prompt.trim() || prompt.includes('\0')) throw Error('请填写一条采样提示词')
+    if (!prompt.trim() || prompt.includes('\0')) throw Error(tx('请填写一条采样提示词'))
     const params = { ...plan.params }
     // Some chat templates encode an empty negative prompt as zero tokens.
     // A positive-only trial can skip that pass and still exercise image decoding.

@@ -67,8 +67,14 @@ TEXT = {
     ".rst",
     ".ini",
 }
-# Limit binary artwork to the named UI asset, never generated samples or datasets.
+# Only reviewed artwork and documentation screenshots, never samples or datasets.
 CANVAS_ART = "LP-Canvas/public/inspector-idle.png"
+README_IMAGES = frozenset(
+    f"docs/assets/readme/{view}-{language}.png"
+    for view in ("canvas", "setup", "rank", "plan", "curve")
+    for language in ("zh", "en")
+)
+PNG_ASSETS = README_IMAGES | {CANVAS_ART}
 LAUNCHER = f"{SUITE}.exe"
 NATIVE_LAUNCHER = {
     "tools/launcher/" + source
@@ -152,7 +158,7 @@ def validate_path(name: str) -> None:
         name.casefold() == "agents.md"
         or ignored(leaf)
         or (
-            name != CANVAS_ART
+            name not in PNG_ASSETS
             and name not in NATIVE_LAUNCHER
             and name != INSTALLER_STUB
             and leaf not in PUBLIC_FILES
@@ -165,7 +171,7 @@ def validate_path(name: str) -> None:
 def validate_bytes(name: str, value: bytes) -> None:
     if len(value) > MAX_FILE or PRIVATE.search(value):
         raise ValueError(f"发现过大的文件或疑似密钥 {name}")
-    if name == CANVAS_ART:
+    if name in PNG_ASSETS:
         if not value.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") or not value.endswith(b"\0\0\0\0IEND\xaeB\x60\x82"):
             raise ValueError(f"无效的 PNG 插图 {name}")
         # ComfyUI can embed a workflow, prompts and machine-specific paths in text chunks.

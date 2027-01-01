@@ -1,19 +1,31 @@
+import { tx } from '../i18n/core.ts'
 import type { Block, Field, Params, Value } from './types.ts'
 
 export const intervals = [
   {
     kind: 'output',
-    title: '权重保存间隔',
+    get title() {
+      return tx('权重保存间隔')
+    },
     steps: 'training.save_every',
     epochs: 'training.save_every_epochs',
   },
   {
     kind: 'checkpoint',
-    title: '检查点保存间隔',
+    get title() {
+      return tx('检查点保存间隔')
+    },
     steps: 'training.checkpoint_every',
     epochs: 'training.checkpoint_every_epochs',
   },
-  { kind: 'sample', title: '采样间隔', steps: 'sample.every_steps', epochs: 'sample.every_epochs' },
+  {
+    kind: 'sample',
+    get title() {
+      return tx('采样间隔')
+    },
+    steps: 'sample.every_steps',
+    epochs: 'sample.every_epochs',
+  },
 ] as const
 type Interval = (typeof intervals)[number]
 export type IntervalMode = 'steps' | 'epochs' | 'both'
@@ -29,9 +41,9 @@ for (const pair of intervals) {
 }
 export const intervalFor = (key: string) => intervalByField.get(key)
 export function intervalSuffix(key: string, value: Value) {
-  if (value === -1) return '跟随'
-  if (value === 0) return '关闭'
-  return key === intervalFor(key)?.epochs ? '轮' : '步'
+  if (value === -1) return tx('跟随')
+  if (value === 0) return tx('关闭')
+  return key === intervalFor(key)?.epochs ? tx('轮') : tx('步')
 }
 
 export function intervalState(n: Block, fields: Fields, linked: Linked): IntervalState | undefined {

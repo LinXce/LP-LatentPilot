@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { defaultText, parameterValue, fieldExplanation, requirementNote } from '../flow/parameterInfo'
 import { isDuration } from '../flow/duration'
@@ -18,9 +19,9 @@ const text = computed(() => {
     base,
     current:
       held && !Number(value)
-        ? '独立目录（未按比例划分）'
-        : parameterValue(key, f, value, placeholder ?? '未填写'),
-    native: placeholder || resetValue !== f.default ? parameterValue(key, f, f.default, '无') : '',
+        ? tx('独立目录（未按比例划分）')
+        : parameterValue(key, f, value, placeholder ?? tx('未填写')),
+    native: placeholder || resetValue !== f.default ? parameterValue(key, f, f.default, tx('无')) : '',
     detail: fieldExplanation(key, f),
     note: requirementNote(key),
   }
@@ -29,23 +30,25 @@ const text = computed(() => {
 <template>
   <div class="detail parameter-info">
     <div class="requirement">
-      <strong :class="{ required: row.required }">{{ row.required ? '必填' : '选填' }}</strong>
+      <strong :class="{ required: row.required }">{{ row.required ? tx('必填') : tx('选填') }}</strong>
       <code>{{ row.key }}</code>
     </div>
     <dl>
-      <dt>默认值</dt>
+      <dt>{{ tx('默认值') }}</dt>
       <dd>{{ text.base }}</dd>
       <template v-if="text.native">
-        <dt>引擎默认值</dt>
-        <dd>{{ text.native }}{{ row.key === 'training.max_epochs' ? '（按步数训练）' : '' }}</dd>
+        <dt>{{ tx('引擎默认值') }}</dt>
+        <dd>{{ text.native }}{{ row.key === 'training.max_epochs' ? tx('（按步数训练）') : '' }}</dd>
       </template>
-      <dt>当前值</dt>
+      <dt>{{ tx('当前值') }}</dt>
       <dd>{{ text.current }}</dd>
     </dl>
     <div>{{ text.detail }}</div>
     <div v-if="text.note">{{ text.note }}</div>
-    <div v-if="isDuration(row.key) || isWarmup(row.key)">只提交选中方式的值，切回时恢复上次输入。</div>
-    <div v-if="!row.allowed">当前设置下此项不可用。</div>
+    <div v-if="isDuration(row.key) || isWarmup(row.key)">
+      {{ tx('只提交选中方式的值，切回时恢复上次输入。') }}
+    </div>
+    <div v-if="!row.allowed">{{ tx('当前设置下此项不可用。') }}</div>
   </div>
 </template>
 <style scoped>

@@ -1,24 +1,25 @@
+import { messageMap } from '../i18n/core.ts'
 import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue'
 import { api } from '../http'
 import type { Params } from '../flow/types'
 import { message } from './state'
 import { galleryPayload } from './subsets'
 
-export const filters = {
+export const filters = messageMap({
   all: '全部',
   paired: '有标签',
   missing: '缺标签',
   conflict: '同名冲突',
   fixed: '固定提示词',
-}
-export const issues = {
+})
+export const issues = messageMap({
   review: '需查看',
   unreadable: '图片异常',
   bad_caption: '标签异常',
   duplicate: '重复图片',
   small: '短边偏小',
   wide: '比例偏长',
-}
+})
 type Issue = keyof typeof issues
 export type Filter = keyof typeof filters | Issue
 export type Photo = {

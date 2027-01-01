@@ -1,3 +1,4 @@
+import { tx, messageMap } from '../../i18n/core.ts'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { snapshot, updateRoots } from '../../client'
 import { errorMessage } from '../../format'
@@ -5,11 +6,41 @@ import type { Item } from '../state'
 import { request, useOperation } from './access'
 
 const formats = [
-  { id: 'int8', name: 'INT8', note: '逐行缩放，保留原通道。适合常规训练。' },
-  { id: 'int8_convrot', name: 'INT8 ConvRot', note: '分组旋转，与 MOSS 高值通道分离互斥。' },
-  { id: 'fp8', name: 'FP8 E4M3', note: '本训练器逐行缩放，不支持 INT8 算子。' },
-  { id: 'w6a8', name: 'W6A8 ConvRot', note: '六位分组，比 INT8 更小。使用 BF16 加速。' },
-  { id: 'nvfp4', name: 'NVFP4', note: '实验 · 文件更小，精度损失较大。' },
+  {
+    id: 'int8',
+    name: 'INT8',
+    get note() {
+      return tx('逐行缩放，保留原通道。适合常规训练。')
+    },
+  },
+  {
+    id: 'int8_convrot',
+    name: 'INT8 ConvRot',
+    get note() {
+      return tx('分组旋转，与 MOSS 高值通道分离互斥。')
+    },
+  },
+  {
+    id: 'fp8',
+    name: 'FP8 E4M3',
+    get note() {
+      return tx('本训练器逐行缩放，不支持 INT8 算子。')
+    },
+  },
+  {
+    id: 'w6a8',
+    name: 'W6A8 ConvRot',
+    get note() {
+      return tx('六位分组，比 INT8 更小。使用 BF16 加速。')
+    },
+  },
+  {
+    id: 'nvfp4',
+    name: 'NVFP4',
+    get note() {
+      return tx('实验 · 文件更小，精度损失较大。')
+    },
+  },
 ] as const
 type Mode = (typeof formats)[number]['id']
 type Component = 'transformer' | 'text_encoder'
@@ -56,7 +87,7 @@ type Progress = {
   relative_rmse?: number
   samples?: number
 }
-export const phases: Record<string, string> = {
+export const phases: Record<string, string> = messageMap({
   starting: '正在准备本地底模',
   converting: '正在量化投影',
   verifying: '正在回读文件',
@@ -65,7 +96,7 @@ export const phases: Record<string, string> = {
   canceled: '已取消，原文件未变更',
   complete: '副本已保存',
   failed: '未完成量化',
-}
+})
 
 export function useQuantize(
   props: { item?: Item; index: number; showProgress: boolean },
@@ -90,10 +121,10 @@ export function useQuantize(
         .map((option) => ({
           ...option,
           note: {
-            int8: '逐行缩放，保留原通道。',
-            int8_convrot: '先按 256 通道旋转，再逐行缩放。',
-            fp8: 'FP8 存储，使用 BF16 编码文本。',
-            w6a8: '六位分组，使用 BF16 编码文本。',
+            int8: tx('逐行缩放，保留原通道。'),
+            int8_convrot: tx('先按 256 通道旋转，再逐行缩放。'),
+            fp8: tx('FP8 存储，使用 BF16 编码文本。'),
+            w6a8: tx('六位分组，使用 BF16 编码文本。'),
             nvfp4: option.note,
           }[option.id],
         }))
@@ -166,7 +197,7 @@ export function useQuantize(
             result.request.index !== body.index ||
             result.request.folder !== body.folder
           )
-            throw Error('预览与当前量化选项不一致，请重新核对')
+            throw Error(tx('预览与当前量化选项不一致，请重新核对'))
           if (!obsolete) plan.value = result
         } catch (e) {
           if (!obsolete) previewError.value = errorMessage(e)
@@ -237,7 +268,7 @@ export function useQuantize(
   function start() {
     const p = plan.value
     if (!p || !allowed.value) return
-    return run('正在核对底模', async () => {
+    return run(tx('正在核对底模'), async () => {
       try {
         await show(await request<Progress>('quantize', { ...p.request, proof: p.proof }))
       } catch (e) {
@@ -252,7 +283,7 @@ export function useQuantize(
   function cancel() {
     const job = progress.value?.job
     if (!job || !running.value) return
-    return run('正在取消', async () => {
+    return run(tx('正在取消'), async () => {
       window.clearTimeout(timer)
       generation++
       try {

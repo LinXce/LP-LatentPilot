@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import { Search } from '@lucide/vue'
 import type { Block } from '../flow/types'
@@ -46,7 +47,7 @@ const sources = computed(() => {
   <Modal
     v-else
     class="card-editor"
-    :title="title(node) + ' · ' + (single ? label(single.key) : '全部参数')"
+    :title="title(node) + ' · ' + (single ? label(single.key) : tx('全部参数'))"
     @close="$emit('close')"
   >
     <label v-if="!single && all.length > 5" class="filter">
@@ -54,25 +55,25 @@ const sources = computed(() => {
       <input
         type="search"
         v-model="needle"
-        aria-label="筛选节点参数"
-        placeholder="搜索参数或原生字段"
+        :aria-label="tx('筛选节点参数')"
+        :placeholder="tx('搜索参数或原生字段')"
         @keydown.esc="!$event.isComposing && needle && ($event.preventDefault(), (needle = ''))"
       />
     </label>
-    <p v-if="shared > 1" class="warning">修改会影响 {{ shared }} 个训练目标。</p>
+    <p v-if="shared > 1" class="warning">{{ tx('修改会影响 {0} 个训练目标。', shared) }}</p>
     <div v-if="!single && sources.length" class="source-links">
-      <span>由连接节点提供</span>
+      <span>{{ tx('由连接节点提供') }}</span>
       <button v-for="source in sources" :key="source.id" class="outline" @click="$emit('open', source.id)">
         {{ title(source) }}
       </button>
     </div>
     <AccelerationPanel v-if="!single && node.kind === 'runtime'" :node="node" />
     <ParameterFields :current="node" :fields="fields" prefix="card-" />
-    <p v-if="!fields.length">{{ needle ? '没有匹配的参数' : '此节点没有独立参数' }}</p>
+    <p v-if="!fields.length">{{ needle ? tx('没有匹配的参数') : tx('此节点没有独立参数') }}</p>
     <template #footer>
-      <span>{{ readonly ? '只读快照' : '修改后可在画布撤销' }}</span>
+      <span>{{ readonly ? tx('只读快照') : tx('修改后可在画布撤销') }}</span>
       <div class="grow" />
-      <button class="primary" @click="$emit('close')">完成</button>
+      <button class="primary" @click="$emit('close')">{{ tx('完成') }}</button>
     </template>
   </Modal>
 </template>

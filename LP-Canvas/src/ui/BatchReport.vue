@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import DataUsage from './DataUsage.vue'
 import type { Check } from '../flow/checkReport'
@@ -6,10 +7,10 @@ const props = defineProps<{ info: Check }>()
 const plan = computed(() => props.info.plan)
 const unit = computed(() =>
   props.info.dataset?.slider_mode === 'paired'
-    ? '对'
+    ? tx('对')
     : props.info.dataset?.slider_mode === 'text'
-      ? '份噪声'
-      : '张',
+      ? tx('份噪声')
+      : tx('张'),
 )
 const stats = computed(() => {
   const v = props.info.token_stats
@@ -20,12 +21,14 @@ const speed = ref(1)
 const remaining = computed(() => Math.max(0, (plan.value?.total_steps ?? 0) - (props.info.start_step ?? 0)))
 const estimate = computed(() => {
   if (!Number.isFinite(speed.value) || speed.value <= 0 || !Number.isFinite(remaining.value / speed.value))
-    return '请输入正数'
+    return tx('请输入正数')
   const sec = Math.ceil(remaining.value / speed.value)
   const h = Math.floor(sec / 3600),
     m = Math.floor((sec % 3600) / 60)
   return (
-    (h ? h + ' 小时 ' : '') + (m ? m + ' 分 ' : '') + (sec % 60 || (!m && !h) ? (sec % 60) + ' 秒' : '')
+    (h ? tx('{0} 小时 ', h) : '') +
+    (m ? tx('{0} 分 ', m) : '') +
+    (sec % 60 || (!m && !h) ? tx('{0} 秒', sec % 60) : '')
   )
 })
 </script>
@@ -33,13 +36,13 @@ const estimate = computed(() => {
   <section class="batch-report">
     <p class="note" v-if="info.plan_pending">{{ info.plan_pending }}</p>
     <details v-if="info.dataset?.resolutions?.length">
-      <summary>原始分辨率 · {{ info.dataset.resolution_count }} 种</summary>
+      <summary>{{ tx('原始分辨率 · {0} 种', info.dataset.resolution_count) }}</summary>
       <div class="res-list">
         <span v-for="s in info.dataset.resolutions" :key="s.width + '-' + s.height">
-          {{ s.width }} × {{ s.height }}　{{ s.files }} 张
+          {{ tx('{0} × {1}　{2} 张', s.width, s.height, s.files) }}
         </span>
       </div>
-      <p v-if="(info.dataset.resolution_count ?? 0) > 50">按文件数显示前 50 种分辨率。</p>
+      <p v-if="(info.dataset.resolution_count ?? 0) > 50">{{ tx('按文件数显示前 50 种分辨率。') }}</p>
     </details>
     <DataUsage
       v-if="plan?.by_source && info.dataset?.slider_mode !== 'text'"
@@ -52,65 +55,79 @@ const estimate = computed(() => {
     />
     <details v-if="stats" :open="detail" class="token-stats">
       <summary>
-        {{ info.dataset?.slider_mode === 'text' ? '提示词' : '文本标签' }} Token ·
+        {{ info.dataset?.slider_mode === 'text' ? tx('提示词') : tx('文本标签') }} Token ·
         <template v-if="stats.source_maximum != null">T5</template>
-        中位数 {{ stats.median }}　P95 {{ stats.p95 }}　最长 {{ stats.maximum }}
-        <template v-if="stats.source_maximum != null">· Qwen3 最长 {{ stats.source_maximum }}</template>
+        {{ tx('中位数 {0}　P95 {1}　最长 {2}', stats.median, stats.p95, stats.maximum) }}
+        <template v-if="stats.source_maximum != null">
+          {{ tx('· Qwen3 最长 {0}', stats.source_maximum) }}
+        </template>
       </summary>
       <p>
-        <template v-if="stats.source_maximum != null">T5 含结束符</template>
+        <template v-if="stats.source_maximum != null">{{ tx('T5 含结束符') }}</template>
         <template v-else-if="stats.template_suffix">
-          含 {{ stats.template_suffix }} 个模板后缀 Token，已排除系统前缀
+          {{ tx('含 {0} 个模板后缀 Token，已排除系统前缀', stats.template_suffix) }}
         </template>
-        <template v-else>含聊天模板</template>
-        · 最短 {{ stats.minimum }} · 平均 {{ stats.average }} · 上限
-        {{ stats.limit || '不限制' }}
-        <template v-if="stats.empty">· 空提示 {{ stats.empty }}</template>
+        <template v-else>{{ tx('含聊天模板') }}</template>
+        {{
+          tx('· 最短 {0} · 平均 {1} · 上限 {2}', stats.minimum, stats.average, stats.limit || tx('不限制'))
+        }}
+        <template v-if="stats.empty">{{ tx('· 空提示 {0}', stats.empty) }}</template>
       </p>
       <p v-if="stats.context_floor">
-        两套分词结果分别检查上限。下图统计 T5 的实际长度，每个样本的批次预算至少计入
-        {{ stats.context_floor }} 个文本 Token。
+        {{
+          tx(
+            '两套分词结果分别检查上限。下图统计 T5 的实际长度，每个样本的批次预算至少计入 {0} 个文本 Token。',
+            stats.context_floor,
+          )
+        }}
       </p>
       <div class="bar-row" v-for="b in stats.bins" :key="b.to">
         <span>{{ b.from }}–{{ b.to }}</span>
         <div><i :style="{ width: (100 * b.files) / stats.count + '%' }"></i></div>
-        <b>{{ b.files }} {{ info.dataset?.slider_mode === 'text' ? '条' : unit }}</b>
+        <b>{{ b.files }} {{ info.dataset?.slider_mode === 'text' ? tx('条') : unit }}</b>
       </div>
     </details>
     <p v-else-if="info.token_stats && 'unavailable' in info.token_stats" class="note">
       {{ info.token_stats.unavailable }}
     </p>
-    <p v-else-if="info.scope === 'statistics'">连接底模的本地分词器后可查看实际 Token 长度。</p>
+    <p v-else-if="info.scope === 'statistics'">{{ tx('连接底模的本地分词器后可查看实际 Token 长度。') }}</p>
     <template v-if="plan?.batch_counts?.length">
       <details class="batch-stats" :open="detail || !!plan.dropped || !!plan.peak_tokens">
         <summary>
-          每轮使用 {{ plan.examples }} 个样本 · 实际微批 {{ plan.batch_min
-          }}{{ plan.batch_min !== plan.batch_max ? '–' + plan.batch_max : '' }} {{ unit }}
+          {{
+            tx(
+              '每轮使用 {0} 个样本 · 实际微批 {1}{2} {3}',
+              plan.examples,
+              plan.batch_min,
+              plan.batch_min !== plan.batch_max ? '–' + plan.batch_max : '',
+              unit,
+            )
+          }}
         </summary>
         <p>
-          每轮共 {{ plan.batches }} 个微批
+          {{ tx('每轮共 {0} 个微批', plan.batches) }}
           <span v-if="info.scope !== 'statistics' && plan.exposure != null">
-            · 全程样本曝光 {{ plan.exposure_estimated ? '约 ' : '' }}{{ plan.exposure }} 次
+            {{ tx('· 全程样本曝光 {0}{1} 次', plan.exposure_estimated ? tx('约 ') : '', plan.exposure) }}
           </span>
-          <span v-if="plan.peak_tokens">· 单批图文最多 {{ plan.peak_tokens }} Token</span>
+          <span v-if="plan.peak_tokens">{{ tx('· 单批图文最多 {0} Token', plan.peak_tokens) }}</span>
         </p>
         <div v-for="b in plan.batch_counts" class="bar-row" :key="b.size">
-          <span>{{ b.size }} {{ unit }} / 批</span>
+          <span>{{ tx('{0} {1} / 批', b.size, unit) }}</span>
           <div><i :style="{ width: (100 * b.batches) / plan.batches + '%' }"></i></div>
-          <b>{{ b.batches }} 批</b>
+          <b>{{ tx('{0} 批', b.batches) }}</b>
         </div>
       </details>
       <p v-if="plan.dropped" class="note">
-        已启用丢弃尾批，每轮跳过 {{ plan.dropped }} 个样本。数量较少的桶可能完全不参与训练。
+        {{ tx('已启用丢弃尾批，每轮跳过 {0} 个样本。数量较少的桶可能完全不参与训练。', plan.dropped) }}
       </p>
       <div v-if="info.scope === 'plan_preview'" class="duration inset-panel">
         <label>
-          参考速度
-          <input aria-label="参考速度" type="number" min="0" step="any" v-model.number="speed" />
+          {{ tx('参考速度') }}
+          <input :aria-label="tx('参考速度')" type="number" min="0" step="any" v-model.number="speed" />
           it/s
         </label>
-        <strong>剩余 {{ remaining }} 步约 {{ estimate }}</strong>
-        <span>按每秒更新次数估算。默认以 1 it/s 试算，不含编码、保存、验证与采样开销。</span>
+        <strong>{{ tx('剩余 {0} 步约 {1}', remaining, estimate) }}</strong>
+        <span>{{ tx('按每秒更新次数估算。默认以 1 it/s 试算，不含编码、保存、验证与采样开销。') }}</span>
       </div>
     </template>
   </section>

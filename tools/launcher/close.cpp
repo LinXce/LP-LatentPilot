@@ -32,7 +32,7 @@ void warn(HWND window, const wchar_t* message) {
     editor::post(L"service-close-failed");
     if (IsIconic(window) || !IsWindowVisible(window)) ShowWindow(window, SW_RESTORE);
     InvalidateRect(window, nullptr, FALSE);
-    MessageBoxW(window, message, L"尚未退出 · LP-LatentPilot", MB_OK | MB_ICONWARNING);
+    MessageBoxW(window, message, uiText(L"尚未退出 · LP-LatentPilot", L"App still open · LP-LatentPilot"), MB_OK | MB_ICONWARNING);
     reset(window);
 }
 
@@ -43,14 +43,14 @@ void stop(HWND window) {
         return;
     }
     if (!queue.received) {
-        warn(window, L"无法确认原服务的状态。请检查连接后重试。");
+        warn(window, uiText(L"无法确认原服务的状态。请检查连接后重试。", L"Cannot verify the original service. Check your connection and try again."));
         return;
     }
     phase = Phase::Stopping;
     editor::post(queue.running ? L"service-closing:busy" : L"service-closing:idle");
     InvalidateRect(window, nullptr, FALSE);
     if (!summary::request(window, target, true, &queue))
-        warn(window, L"暂时无法请求退出，请稍后重试。");
+        warn(window, uiText(L"暂时无法请求退出，请稍后重试。", L"Cannot request shutdown right now. Try again shortly."));
 }
 
 void finish(HWND window, bool editorReady) {
@@ -85,25 +85,26 @@ void nativePrompt(HWND window, bool editorReady) {
     bool hidden = IsIconic(window) || !IsWindowVisible(window);
     std::wstring title, body;
     const bool detached = queue.replaced || queue.stopped;
-    const wchar_t* action = detached ? L"关闭失效窗口" : L"停止并退出";
+    const wchar_t* action = detached ? uiText(L"关闭失效窗口", L"Close disconnected window") : uiText(L"停止并退出", L"Stop and quit");
     if (detached) {
-        title = queue.replaced ? L"原来的服务已更换" : L"原来的服务已停止";
-        body = L"此窗口已失去连接。关闭它不会停止其他服务。";
+        title = queue.replaced ? uiText(L"原来的服务已更换", L"The original service has been replaced") : uiText(L"原来的服务已停止", L"The original service has stopped");
+        body = uiText(L"此窗口已失去连接。关闭它不会停止其他服务。", L"This window has disconnected. Closing it leaves other services running.");
     } else if (!queue.operationId.empty()) {
-        title = L"正在" + queue.operationName;
-        body = L"退出会停止当前操作，未完成的进度可能丢失。所有连接本机服务的窗口都会断开。";
+        title = uiText(L"正在", L"In progress · ") + queue.operationName;
+        body = uiText(L"退出会停止当前操作，未完成的进度可能丢失。所有连接本机服务的窗口都会断开。", L"Exiting stops the current operation. You may lose unsaved progress. All windows using the local service will disconnect.");
     } else {
-        title = L"还有 " + std::to_wstring(queue.active) + L" 个未完成的任务";
-        body = L"执行中 " + std::to_wstring(queue.active - queue.queued) + L" 个    ·    排队 " +
-               std::to_wstring(queue.queued) + L" 个";
-        if (queue.paused) body += L"    ·    队列已暂停";
+        const auto count = std::to_wstring(queue.active);
+        title = englishUI.load() ? L"Unfinished jobs · " + count : L"还有 " + count + L" 个未完成的任务";
+        body = uiText(L"执行中 ", L"Running ") + std::to_wstring(queue.active - queue.queued) + uiText(L" 个    ·    排队 ", L"    ·    Queued ") +
+               std::to_wstring(queue.queued) + uiText(L" 个", L"");
+        if (queue.paused) body += uiText(L"    ·    队列已暂停", L"    ·    Queue paused");
         if (!queue.names.empty()) body += L"\n" + queue.names;
-        if (queue.running) body += L"\n退出会请求正常停止训练，尽量保存检查点。";
-        if (queue.queued) body += L"\n排队任务会保留，下次启动后需手动恢复队列。";
-        body += L"\n所有连接本机服务的窗口都会断开。";
+        if (queue.running) body += uiText(L"\n退出会请求正常停止训练，尽量保存检查点。", L"\nExiting asks the trainer to stop safely and save a checkpoint if possible.");
+        if (queue.queued) body += uiText(L"\n排队任务会保留，下次启动后需手动恢复队列。", L"\nQueued jobs will be kept. Resume the queue manually when you reopen the app.");
+        body += uiText(L"\n所有连接本机服务的窗口都会断开。", L"\nAll windows using the local service will disconnect.");
     }
     TASKDIALOG_BUTTON buttons[] = {
-        {HideButton, L"最小化到托盘\n保留服务，双击托盘图标返回画布。"},
+        {HideButton, uiText(L"最小化到托盘\n保留服务，双击托盘图标返回画布。", L"Minimize to tray\nKeep the service running. Double-click the tray icon to return to the canvas.")},
         {AcceptButton, action},
     };
     TASKDIALOGCONFIG config{sizeof(config)};
@@ -112,7 +113,7 @@ void nativePrompt(HWND window, bool editorReady) {
     if (!hidden) config.dwFlags |= TDF_POSITION_RELATIVE_TO_WINDOW;
     config.hMainIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
     config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
-    config.pszWindowTitle = detached ? L"关闭失效窗口 · LP-LatentPilot" : L"退出应用和服务 · LP-LatentPilot";
+    config.pszWindowTitle = detached ? uiText(L"关闭失效窗口 · LP-LatentPilot", L"Close disconnected window · LP-LatentPilot") : uiText(L"退出应用和服务 · LP-LatentPilot", L"Quit app and service · LP-LatentPilot");
     config.pszMainInstruction = title.c_str();
     config.pszContent = body.c_str();
     config.cButtons = hidden || detached ? 1 : 2;
@@ -120,7 +121,7 @@ void nativePrompt(HWND window, bool editorReady) {
     config.nDefaultButton = IDCANCEL;
     int choice = IDCANCEL;
     if (FAILED(TaskDialogIndirect(&config, &choice, nullptr, nullptr))) {
-        auto question = title + L"\n\n" + body + L"\n\n确认" + action + L"吗？";
+        auto question = title + L"\n\n" + body + uiText(L"\n\n确认", L"\n\n") + action + uiText(L"吗？", L"?");
         choice = MessageBoxW(config.hwndParent, question.c_str(), config.pszWindowTitle,
             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES ? AcceptButton : IDCANCEL;
     }
@@ -140,7 +141,7 @@ void prompt(HWND window, bool editorReady) {
         return;
     }
     if (!queue.received && !queue.replaced && !queue.stopped) {
-        warn(window, L"暂时无法核对训练任务，窗口已保留。请检查本机服务后再试，或最小化到任务栏。");
+        warn(window, uiText(L"暂时无法核对训练任务，窗口已保留。请检查本机服务后再试，或最小化到任务栏。", L"Could not verify training jobs. This window will stay open. Check the service and try again, or minimize to the taskbar."));
         return;
     }
     if (queue.received && ((!queue.active && queue.operationId.empty()) || queue.closing)) {
@@ -175,7 +176,7 @@ void readQueue(HWND window) {
     phase = Phase::Reading;
     SetTimer(window, CloseTimeout, 6500, nullptr);
     if (!summary::request(window, target, true))
-        warn(window, L"暂时无法核对任务，请稍后再试。");
+        warn(window, uiText(L"暂时无法核对任务，请稍后再试。", L"Cannot check the job list right now. Try again shortly."));
 }
 }
 
@@ -203,14 +204,14 @@ void checked(HWND window, bool editorReady) {
         if (!summary::take(result, true)) return;
         if (result.stopped) {
             if (updating && !updates::restart(target)) {
-                warn(window, L"无法启动更新程序。请重新打开 LP-LatentPilot 后重试。");
+                warn(window, uiText(L"无法启动更新程序。请重新打开 LP-LatentPilot 后重试。", L"Could not start the updater. Reopen LP-LatentPilot and try again."));
                 return;
             }
             DestroyWindow(window);
         }
-        else if (result.replaced) warn(window, L"原服务已更换。当前窗口已保留，新的服务不受影响。");
+        else if (result.replaced) warn(window, uiText(L"原服务已更换。当前窗口已保留，新的服务不受影响。", L"The original service has changed. This window will stay open. The new service is unaffected."));
         else if (!result.problem.empty()) warn(window, result.problem.c_str());
-        else warn(window, L"未能确认本机服务已退出。窗口已保留，请查看任务状态后再试。");
+        else warn(window, uiText(L"未能确认本机服务已退出。窗口已保留，请查看任务状态后再试。", L"Could not confirm shutdown. This window will stay open. Check the job status and try again."));
         return;
     }
     if (phase != Phase::Reading || !summary::take(queue, true)) return;
@@ -254,8 +255,8 @@ void saved(HWND window, bool success) {
     phase = Phase::Unsaved;
     if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
     const wchar_t* question = queue.received ?
-        L"尚未确认草稿已保存。仍要丢弃未保存的编辑、停止本机服务并退出吗？" :
-        L"尚未确认草稿已保存。仍要丢弃未保存的编辑并关闭失效窗口吗？";
+        uiText(L"尚未确认草稿已保存。仍要丢弃未保存的编辑、停止本机服务并退出吗？", L"Your draft may be unsaved. Discard unsaved edits, stop the local service and exit?") :
+        uiText(L"尚未确认草稿已保存。仍要丢弃未保存的编辑并关闭失效窗口吗？", L"Your draft may be unsaved. Discard unsaved edits and close the disconnected window?");
     if (MessageBoxW(window, question, L"LP-LatentPilot",
                     MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
         stop(window);
@@ -294,7 +295,7 @@ void timeout(HWND window, bool editorReady) {
     if (phase == Phase::Checking) {
         readQueue(window);
     } else if (phase == Phase::Waiting) {
-        warn(window, L"当前操作未能及时完成，已取消退出。请核对保存或提交结果。");
+        warn(window, uiText(L"当前操作未能及时完成，已取消退出。请核对保存或提交结果。", L"The operation timed out. Exit canceled. Check whether the save or submission succeeded."));
     } else if (phase == Phase::Reading) {
         summary::discard(true);
         prompt(window, editorReady);

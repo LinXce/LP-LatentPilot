@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import type { Check } from './checkReport'
 import { requestCheck } from './checkRequest'
@@ -150,7 +151,7 @@ export function hasRejectedInput(target: string) {
       continue
     }
     jump(issue.node, issue.key)
-    notify(label(issue.key) + ' · ' + issueText(issue) + '，请修正或按 Esc 还原后再预检。')
+    notify(tx('{0} · {1}，请修正或按 Esc 还原后再预检。', label(issue.key), issueText(issue)))
     return true
   }
   return false
@@ -163,15 +164,15 @@ export async function preflight(
   if (readonly.value) return
   finishDraftInput()
   if (!online.value) {
-    notify('请先连接本机引擎')
+    notify(tx('请先连接本机引擎'))
     return
   }
   if (scope === 'preview' && !canPreview.value) {
-    notify('当前引擎不支持数据预览')
+    notify(tx('当前引擎不支持数据预览'))
     return
   }
   if (!target) {
-    notify('请先选择要执行的训练任务')
+    notify(tx('请先选择要执行的训练任务'))
     return
   }
   if (scope === 'train' && hasRejectedInput(target)) return
@@ -209,16 +210,16 @@ export async function preflight(
           state: 'failed',
           error: {
             node: incompatible.id,
-            message:
-              '当前引擎不支持' +
-              (incompatible.kind === 'checkpoint'
-                ? '独立续训检查点'
+            message: tx(
+              '当前引擎不支持{0}，请更新引擎后重新预检。',
+              incompatible.kind === 'checkpoint'
+                ? tx('独立续训检查点')
                 : 'output.export_ema' in incompatible.params
-                  ? '单独控制 EMA 导出'
+                  ? tx('单独控制 EMA 导出')
                   : 'sample.enabled' in incompatible.params
-                    ? '采样开关'
-                    : '逐张设置采样尺寸') +
-              '，请更新引擎后重新预检。',
+                    ? tx('采样开关')
+                    : tx('逐张设置采样尺寸'),
+            ),
           },
         }
         return
@@ -231,7 +232,7 @@ export async function preflight(
           id: '',
           scope,
           state: 'failed',
-          error: { message: mpUpgrade, node: unsupported.id, field: mpKey },
+          error: { message: mpUpgrade(), node: unsupported.id, field: mpKey },
         }
         return
       }

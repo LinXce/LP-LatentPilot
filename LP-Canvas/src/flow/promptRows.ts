@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import type { Field, PromptList, PromptRow, Value } from './types.ts'
 
 export const promptKey = 'sample.prompts'
@@ -24,7 +25,7 @@ export function promptTextAt(value: Value | undefined, index: number | undefined
 }
 export function promptError(row: string | PromptRow, fields: Record<string, Field>) {
   const text = typeof row === 'string' ? row : row.prompt
-  if (!text.trim() || text.includes('\0')) return '请填写提示词'
+  if (!text.trim() || text.includes('\0')) return tx('请填写提示词')
   if (typeof row === 'string') return
   for (const key of ['width', 'height'] as const) {
     const field = fields['sample.' + key]
@@ -32,15 +33,12 @@ export function promptError(row: string | PromptRow, fields: Record<string, Fiel
       max = field?.maximum ?? 2048,
       stride = field?.multiple_of ?? 16
     if (!Number.isSafeInteger(row[key]) || row[key] < min || row[key] > max || row[key] % stride)
-      return (
-        (key === 'width' ? '宽度' : '高度') +
-        '应在 ' +
-        min +
-        '–' +
-        max +
-        ' 之间，且为 ' +
-        stride +
-        ' 的倍数'
+      return tx(
+        '{0}应在 {1}–{2} 之间，且为 {3} 的倍数',
+        key === 'width' ? tx('宽度') : tx('高度'),
+        min,
+        max,
+        stride,
       )
   }
 }

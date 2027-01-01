@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiLocale, tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef, onBeforeUnmount, onMounted } from 'vue'
 import { ChevronRight, RefreshCw, Search, Images, X } from '@lucide/vue'
 import { api, snapshot } from '../client'
@@ -66,17 +67,31 @@ async function load(more = false) {
 onMounted(() => load())
 </script>
 <template>
-  <section class="trial-picker" :class="{ inline }" aria-label="选择采样任务">
+  <section class="trial-picker" :class="{ inline }" :aria-label="tx('选择采样任务')">
     <div class="picker-tools">
-      <strong>{{ inline ? '从记录复用' : '选择训练任务' }}</strong>
+      <strong>{{ inline ? tx('从记录复用') : tx('选择训练任务') }}</strong>
       <label class="filter">
         <Search :size="15" />
-        <input v-model="needle" placeholder="搜索任务名、底模或编号" aria-label="搜索已加载的采样任务" />
+        <input
+          v-model="needle"
+          :placeholder="tx('搜索任务名、底模或编号')"
+          :aria-label="tx('搜索已加载的采样任务')"
+        />
       </label>
-      <button :disabled="loading" title="刷新任务列表" aria-label="刷新采样任务" @click="load()">
+      <button
+        :disabled="loading"
+        :title="tx('刷新任务列表')"
+        :aria-label="tx('刷新采样任务')"
+        @click="load()"
+      >
         <RefreshCw :size="15" />
       </button>
-      <button v-if="inline" title="收起训练记录" aria-label="收起训练记录" @click="$emit('close')">
+      <button
+        v-if="inline"
+        :title="tx('收起训练记录')"
+        :aria-label="tx('收起训练记录')"
+        @click="$emit('close')"
+      >
         <X :size="16" />
       </button>
     </div>
@@ -84,9 +99,9 @@ onMounted(() => load())
       {{
         session.mode === 'single'
           ? compact
-            ? '沿用已结束任务的本地底模，选择一份权重试生成，或只看底模效果。'
-            : '选择已结束的任务，再选择一份导出的权重。当前引擎不支持单独使用底模采样。'
-          : '选择一个已结束的任务，按训练步数和强度对比权重，或查看历史矩阵。'
+            ? tx('沿用已结束任务的本地底模，选择一份权重试生成，或只看底模效果。')
+            : tx('选择已结束的任务，再选择一份导出的权重。当前引擎不支持单独使用底模采样。')
+          : tx('选择一个已结束的任务，按训练步数和强度对比权重，或查看历史矩阵。')
       }}
     </p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
@@ -106,11 +121,11 @@ onMounted(() => load())
           </small>
         </span>
         <span class="run-state" :class="{ missing: run.output_available === false }">
-          {{ run.output_available === false ? '输出不可用' : statuses[run.status] }}
+          {{ run.output_available === false ? tx('输出不可用') : statuses[run.status] }}
         </span>
         <time>
           {{
-            new Date(run.created * 1000).toLocaleString('zh-CN', {
+            new Date(run.created * 1000).toLocaleString(uiLocale(), {
               dateStyle: 'short',
               timeStyle: 'short',
               hour12: false,
@@ -125,22 +140,22 @@ onMounted(() => load())
       <strong>
         {{
           needle.trim()
-            ? '没有匹配的已加载任务'
+            ? tx('没有匹配的已加载任务')
             : next < total
-              ? '这一批任务尚无可选记录'
-              : '还没有可采样的训练任务'
+              ? tx('这一批任务尚无可选记录')
+              : tx('还没有可采样的训练任务')
         }}
       </strong>
       <span v-if="!needle.trim() && next >= total">
         {{
           inline
-            ? '可以直接从模型管理选择底模。'
-            : '完成一次训练后，可在这里使用该任务的本地底模和导出权重。'
+            ? tx('可以直接从模型管理选择底模。')
+            : tx('完成一次训练后，可在这里使用该任务的本地底模和导出权重。')
         }}
       </span>
     </div>
-    <p v-if="loading" role="status">正在读取训练记录…</p>
-    <button v-else-if="next < total" class="older" @click="load(true)">加载更早的任务</button>
+    <p v-if="loading" role="status">{{ tx('正在读取训练记录…') }}</p>
+    <button v-else-if="next < total" class="older" @click="load(true)">{{ tx('加载更早的任务') }}</button>
   </section>
 </template>
 <style scoped>

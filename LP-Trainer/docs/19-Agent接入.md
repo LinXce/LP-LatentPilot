@@ -1,5 +1,7 @@
 # 用自己的 Agent 编辑工作流和资源
 
+[English](../../LP-Canvas/docs/Agent.en.md)
+
 适用于 LP Agent 0.1.0、LP-Trainer 0.4.0.dev22、LP-Canvas 0.2.0-dev.28。桌面端、本地命令和 MCP 共用同一份资源库。用本机命令即可完成所有编辑，MCP 是可选入口。
 
 编辑训练工作流前先查询服务的节点目录。支持 `output_sink` 的服务从训练任务右侧的 `output` 端口连到保存节点的 `output` 输入。旧服务沿用相反方向。每个训练任务需要一个保存节点。旧工作流在新服务中仍可编辑，见[保存连线与兼容性](11-训练画布与节点.md#save-policy)。

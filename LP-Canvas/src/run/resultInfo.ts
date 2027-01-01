@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { finished, type Artifact, type Report, type Run } from './protocol.ts'
 
 export type Task = Pick<Run, 'status' | 'plan' | 'error'>
@@ -5,9 +6,9 @@ type Files = Pick<Report, 'checkpoints' | 'exports' | 'samples'>
 export function folderProblem(report?: Report) {
   switch (report?.file_check?.directory) {
     case 'unavailable':
-      return '输出目录不可用，请检查原路径或磁盘连接。'
+      return tx('输出目录不可用，请检查原路径或磁盘连接。')
     case 'unconfirmed':
-      return '无法确认这个目录属于本次训练，请核对原目录和 resolved.json。'
+      return tx('无法确认这个目录属于本次训练，请核对原目录和 resolved.json。')
     default:
       return ''
   }
@@ -18,12 +19,12 @@ export function fileProblem(report?: Report) {
   const folder = folderProblem(report)
   if (folder) return folder
   const counts = [
-    info.exports.length && info.exports.length + ' 份权重',
-    info.checkpoints.length && info.checkpoints.length + ' 个检查点',
-    info.samples && info.samples + ' 张样图',
-    info.documents.length && info.documents.length + ' 份配置文件',
+    info.exports.length && tx('{0} 份权重', info.exports.length),
+    info.checkpoints.length && tx('{0} 个检查点', info.checkpoints.length),
+    info.samples && tx('{0} 张样图', info.samples),
+    info.documents.length && tx('{0} 份配置文件', info.documents.length),
   ].filter(Boolean)
-  return counts.length ? counts.join('、') + ' 不可用，可能已移动或内容有变化。' : ''
+  return counts.length ? tx('{0} 不可用，可能已移动或内容有变化。', counts.join(tx('、'))) : ''
 }
 export function resultFiles(files: Files | null | undefined, total: number) {
   let weight: Artifact | undefined
@@ -50,39 +51,39 @@ export function runNotice(run: Task, report: Report | undefined, paused: boolean
   const status = run.status
   if (status === 'queued')
     return paused
-      ? '队列已暂停。点击「继续」恢复出队后，本任务会按顺序启动。'
-      : '等待引擎按队列顺序启动，无需重复提交。'
-  if (status === 'stopping') return '已请求停止。引擎会在安全边界尽量保存当前进度，请等待核验。'
-  if (status === 'verifying') return '正在核验输出文件，完成后可在「产物」中查看。'
-  if (status === 'canceled') return '已取消排队，没有开始训练。可从快照复制配置。'
+      ? tx('队列已暂停。点击「继续」恢复出队后，本任务会按顺序启动。')
+      : tx('等待引擎按队列顺序启动，无需重复提交。')
+  if (status === 'stopping') return tx('已请求停止。引擎会在安全边界尽量保存当前进度，请等待核验。')
+  if (status === 'verifying') return tx('正在核验输出文件，完成后可在「产物」中查看。')
+  if (status === 'canceled') return tx('已取消排队，没有开始训练。可从快照复制配置。')
   if (!finished(status)) return ''
   if (status === 'failed' || status === 'interrupted')
     return (
       run.error ||
       (status === 'failed'
-        ? '训练失败，请查看末尾日志和运行快照。'
-        : '任务中断，请先查看日志和已校验的产物。')
+        ? tx('训练失败，请查看末尾日志和运行快照。')
+        : tx('任务中断，请先查看日志和已校验的产物。'))
     )
-  if (!report) return '正在读取本次训练结果…'
+  if (!report) return tx('正在读取本次训练结果…')
   if (report.issues?.length) return report.issues[0]
   if (folderProblem(report)) return folderProblem(report)
   const { weight, resume } = resultFiles(report, run.plan.total_steps)
   const resumeHint =
     resume &&
     (report.file_check
-      ? '可从第 ' + resume.step + ' 步的检查点续训。'
-      : '训练结束时记录了第 ' + resume.step + ' 步的检查点，请到「产物」核对后续训。')
+      ? tx('可从第 {0} 步的检查点续训。', resume.step)
+      : tx('训练结束时记录了第 {0} 步的检查点，请到「产物」核对后续训。', resume.step))
   if (status === 'stopped' && report.metrics?.disk_guard)
-    return (
-      '输出盘接近预留值，训练已停止。' +
-      (paused ? '队列已暂停，请先腾出空间。' : '') +
-      (resumeHint || '请先检查输出盘空间。')
+    return tx(
+      '输出盘接近预留值，训练已停止。{0}{1}',
+      paused ? tx('队列已暂停，请先腾出空间。') : '',
+      resumeHint || tx('请先检查输出盘空间。'),
     )
   if (status === 'stopped')
-    return resumeHint ? '已停止。' + resumeHint : '已停止，没有可继续当前计划的完整保存点。'
+    return resumeHint ? tx('已停止。{0}', resumeHint) : tx('已停止，没有可继续当前计划的完整保存点。')
   if (report.metrics?.sample_errors)
-    return '训练已完成，采样失败 ' + report.metrics.sample_errors + ' 次。请查看日志。'
+    return tx('训练已完成，采样失败 {0} 次。请查看日志。', report.metrics.sample_errors)
   if (fileProblem(report)) return fileProblem(report)
-  if (weight) return '训练结束时已校验第 ' + weight.step + ' 步的' + (weight.ema ? ' EMA ' : '') + '权重'
-  return '训练已完成，未找到已校验的导出权重。'
+  if (weight) return tx('训练结束时已校验第 {0} 步的{1}权重', weight.step, weight.ema ? ' EMA ' : '')
+  return tx('训练已完成，未找到已校验的导出权重。')
 }

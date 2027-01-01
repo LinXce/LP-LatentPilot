@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { computed, ref, watch } from 'vue'
 import { Search, Blocks, BookmarkPlus, Check } from '@lucide/vue'
@@ -28,16 +29,17 @@ const editing =
   first.group &&
   nodes.every((n) => n.group === first.group && n.bundle) &&
   doc.value.nodes.filter((n) => n.group === first.group).length === nodes.length
-const title =
+const title = computed(() =>
   mode === 'wrap'
     ? editing
-      ? '编辑子工作流'
-      : '封装为子工作流'
+      ? tx('编辑子工作流')
+      : tx('封装为子工作流')
     : mode === 'save'
-      ? '保存为预设'
+      ? tx('保存为预设')
       : mode === 'apply'
-        ? '应用预设'
-        : '我的预设'
+        ? tx('应用预设')
+        : tx('我的预设'),
+)
 const name = ref(editing ? first.bundle!.name : !multiple && first?.label ? first.label : '')
 const filter = ref('')
 const error = ref('')
@@ -105,7 +107,7 @@ async function submit() {
         pins,
         editing ? first.bundle!.compact : true,
       )
-      if (!edit({ nodes: next })) throw Error('未能封装节点')
+      if (!edit({ nodes: next })) throw Error(tx('未能封装节点'))
       selected.value = ids
       selectionEdge.value = ''
     } else {
@@ -116,7 +118,7 @@ async function submit() {
           )
       const payload = fragment(doc.value, nodes, name.value, snapshot.value, pins, params)
       await api('/library/save', { kind: 'preset', name: payload.name, payload })
-      notify('已保存到「节点库 · 我的预设」')
+      notify(tx('已保存到「节点库 · 我的预设」'))
     }
     emit('close')
   } catch (e) {
@@ -142,25 +144,30 @@ async function submit() {
   >
     <section class="preset-main">
       <label class="preset-name">
-        {{ mode === 'wrap' ? '子工作流名称' : '预设名称' }}
+        {{ mode === 'wrap' ? tx('子工作流名称') : tx('预设名称') }}
         <input
           autofocus
           v-model="name"
           maxlength="120"
-          :placeholder="multiple ? '例如　我的训练策略' : '例如　' + attachedTitle(first) + ' · 常用'"
+          :placeholder="multiple ? tx('例如　我的训练策略') : tx('例如　{0} · 常用', attachedTitle(first))"
           @keydown.enter.prevent="!$event.isComposing && submit()"
         />
       </label>
-      <p v-if="mode === 'wrap'">保留 {{ nodes.length }} 个节点及原有连线。勾选折叠后要直接编辑的参数。</p>
-      <p v-else-if="multiple">
-        保存
-        {{ nodes.length }}
-        个节点的设置和内部连线。勾选常用参数，插入时在卡片上显示。路径、续训来源和隐藏草稿不随预设保存。
+      <p v-if="mode === 'wrap'">
+        {{ tx('保留 {0} 个节点及原有连线。勾选折叠后要直接编辑的参数。', nodes.length) }}
       </p>
-      <p v-else>只保存勾选的参数。路径、外部输入和隐藏草稿不带入其他工作流。</p>
+      <p v-else-if="multiple">
+        {{
+          tx(
+            '保存 {0} 个节点的设置和内部连线。勾选常用参数，插入时在卡片上显示。路径、续训来源和隐藏草稿不随预设保存。',
+            nodes.length,
+          )
+        }}
+      </p>
+      <p v-else>{{ tx('只保存勾选的参数。路径、外部输入和隐藏草稿不带入其他工作流。') }}</p>
       <label class="preset-filter search-field">
         <Search :size="15" />
-        <input v-model="filter" aria-label="筛选预设参数" placeholder="搜索参数名或节点" />
+        <input v-model="filter" :aria-label="tx('筛选预设参数')" :placeholder="tx('搜索参数名或节点')" />
       </label>
       <div class="preset-options">
         <section v-for="g in groups" :key="g.node.id">
@@ -168,33 +175,33 @@ async function submit() {
           <label class="preset-option" v-for="r in g.offered" :key="r.key" :title="r.key">
             <input type="checkbox" v-model="keys" :value="g.node.id + ':' + r.key" />
             <span>{{ label(r.key) }}</span>
-            <small v-if="r.implicit">默认</small>
-            <b>{{ display(r.value) || '未设置' }}</b>
+            <small v-if="r.implicit">{{ tx('默认') }}</small>
+            <b>{{ display(r.value) || tx('未设置') }}</b>
           </label>
         </section>
         <p v-if="!groups.length">
           {{
             filter
-              ? '没有匹配的参数'
+              ? tx('没有匹配的参数')
               : multiple
-                ? '可直接封装，展开后查看内部节点。'
-                : '这个节点没有可保存的独立参数。'
+                ? tx('可直接封装，展开后查看内部节点。')
+                : tx('这个节点没有可保存的独立参数。')
           }}
         </p>
       </div>
       <p v-if="error || missing" class="problem" role="alert">
-        {{ error || '工作流已更改，请重新打开。' }}
+        {{ error || tx('工作流已更改，请重新打开。') }}
       </p>
     </section>
     <template #footer>
-      <span class="count">{{ multiple ? '常用' : '已选' }} {{ keys.size }} 项</span>
+      <span class="count">{{ tx('{0} {1} 项', multiple ? tx('常用') : tx('已选'), keys.size) }}</span>
       <button
         class="primary"
         :disabled="busy || missing || !name.trim() || (!multiple && !keys.size)"
         @click="submit"
       >
         <component :is="mode === 'save' ? BookmarkPlus : editing ? Check : Blocks" :size="15" />
-        {{ mode === 'save' ? '保存预设' : editing ? '应用更改' : '封装节点' }}
+        {{ mode === 'save' ? tx('保存预设') : editing ? tx('应用更改') : tx('封装节点') }}
       </button>
     </template>
   </Modal>

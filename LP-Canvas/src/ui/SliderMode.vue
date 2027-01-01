@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { ArrowLeftRight } from '@lucide/vue'
 import { doc, patch, readonly } from '../flow/editor'
@@ -33,7 +34,7 @@ function swap() {
       <ModeButtons
         class="slider-mode"
         :compact="compact"
-        title="Slider LoRA 训练来源"
+        :title="tx('Slider LoRA 训练来源')"
         :choices="sliderChoices"
         :active="mode"
         :disabled="locked"
@@ -45,24 +46,24 @@ function swap() {
         class="swap"
         :disabled="!canSwap"
         @click="swap"
-        aria-label="交换正负两端"
-        title="交换正负两端，共用描述保持不变"
+        :aria-label="tx('交换正负两端')"
+        :title="tx('交换正负两端，共用描述保持不变')"
       >
         <ArrowLeftRight :size="15" aria-hidden="true" />
-        对调
+        {{ tx('对调') }}
       </button>
     </div>
     <template v-if="!compact">
-      <div class="direction-scale" aria-label="导出后使用的 LoRA 权重">
-        <span>−{{ strength }} 负向</span>
-        <span>0 底模</span>
-        <span>+{{ strength }} 正向</span>
+      <div class="direction-scale" :aria-label="tx('导出后使用的 LoRA 权重')">
+        <span>{{ tx('−{0} 负向', strength) }}</span>
+        <span>{{ tx('0 底模') }}</span>
+        <span>{{ tx('+{0} 正向', strength) }}</span>
       </div>
       <p class="detail">
         {{
           mode === 'paired'
-            ? '子目录与文件名相同、尺寸相同的图片会配成一对。中性提示词留空时读取同名 .txt。'
-            : '无需图片。保持主体和构图一致，只改要调节的属性。负向描述滑块的另一端。'
+            ? tx('子目录与文件名相同、尺寸相同的图片会配成一对。中性提示词留空时读取同名 .txt。')
+            : tx('无需图片。保持主体和构图一致，只改要调节的属性。负向描述滑块的另一端。')
         }}
       </p>
     </template>

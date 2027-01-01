@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { tx } from './i18n/core.ts'
+import { language } from './i18n/canvas.ts'
 import KeyHint from './ui/KeyHint.vue'
 import StatusMessages from './ui/StatusMessages.vue'
 import { design, motion, theme, temporaryPreferences } from './theme'
@@ -42,7 +44,7 @@ import NavRail from './ui/NavRail.vue'
 import PaneDivider from './ui/PaneDivider.vue'
 import { usePaneWidths } from './ui/usePaneWidths'
 import WindowControls from './ui/WindowControls.vue'
-import { isDesktop, monitorAppearance, drag, closePrompt, serviceClosing } from './desktop'
+import { isDesktop, monitorAppearance, monitorLanguage, drag, closePrompt, serviceClosing } from './desktop'
 import { exitStage, cancelExitWait } from './exitGate'
 import CloseDialog from './ui/CloseDialog.vue'
 import ExitProgress from './ui/ExitProgress.vue'
@@ -129,6 +131,7 @@ function showCanvas() {
   if (innerWidth < 900) inspector.value = false
 }
 if (isDesktop) {
+  watch(language, (value) => monitorLanguage(value, temporaryPreferences.value), { immediate: true })
   watch(
     [design, theme],
     ([style, mode]) => {
@@ -170,7 +173,8 @@ function openInspector() {
   hideLibrary()
 }
 const queueLabel = computed(
-  () => (paused.value ? '队列暂停' : '任务队列') + (activeCount.value ? ' · ' + activeCount.value : ''),
+  () =>
+    (paused.value ? tx('队列暂停') : tx('任务队列')) + (activeCount.value ? ' · ' + activeCount.value : ''),
 )
 function togglePanel() {
   panel.value = !panel.value
@@ -205,33 +209,33 @@ function togglePanel() {
         <template v-else>
           <WorkflowMenu v-if="!readonly" />
           <template v-if="readonly">
-            <span class="wide snapshot-label">只读快照 · {{ inspecting.slice(0, 7) }}</span>
-            <button class="outline" @click="leaveSnapshot">回到草稿</button>
+            <span class="wide snapshot-label">{{ tx('只读快照 · {0}', inspecting.slice(0, 7)) }}</span>
+            <button class="outline" @click="leaveSnapshot">{{ tx('回到草稿') }}</button>
             <button
-              aria-label="复制为新工作流"
-              title="复制为新工作流"
+              :aria-label="tx('复制为新工作流')"
+              :title="tx('复制为新工作流')"
               :disabled="creating || !online"
               @click="derive(inspecting)"
             >
               <CopyPlus />
-              <span class="wide">复制为新工作流</span>
+              <span class="wide">{{ tx('复制为新工作流') }}</span>
             </button>
           </template>
           <template v-else>
             <button
               class="quick-save"
-              title="保存当前工作流 (Ctrl S)"
-              aria-label="保存当前页签"
+              :title="tx('保存当前工作流 (Ctrl S)')"
+              :aria-label="tx('保存当前页签')"
               :disabled="activePage.saving"
               @click="saveWorkflow()"
             >
               <Save />
             </button>
             <i class="separator wide" />
-            <button class="wide" title="撤销 (Ctrl Z)" :disabled="!canUndo" @click="undo()">
+            <button class="wide" :title="tx('撤销 (Ctrl Z)')" :disabled="!canUndo" @click="undo()">
               <Undo2 />
             </button>
-            <button class="wide" title="重做 (Ctrl Y)" :disabled="!canRedo" @click="undo(false)">
+            <button class="wide" :title="tx('重做 (Ctrl Y)')" :disabled="!canRedo" @click="undo(false)">
               <Redo2 />
             </button>
             <WorkflowPages />
@@ -239,35 +243,35 @@ function togglePanel() {
           <div class="grow" />
           <ParamSelect
             :disabled="readonly"
-            aria-label="训练目标"
+            :aria-label="tx('训练目标')"
             v-if="targets.length > 1"
             class="choose-target"
-            :title="chosen?.label || '训练目标'"
+            :title="chosen?.label || tx('训练目标')"
             :value="doc.target"
             @change="selectTarget(($event.target as HTMLSelectElement).value)"
           >
-            <option value="" disabled>选择训练任务</option>
+            <option value="" disabled>{{ tx('选择训练任务') }}</option>
             <option v-for="(n, i) in targets" :key="n.id" :value="n.id">
-              {{ n.label || '训练 ' + (i + 1) }}
+              {{ n.label || tx('训练 {0}', i + 1) }}
             </option>
           </ParamSelect>
           <button
             type="button"
             v-if="!readonly"
             class="prepare-link"
-            aria-label="训练准备"
+            :aria-label="tx('训练准备')"
             aria-haspopup="dialog"
             :title="
               !runTarget
-                ? '选择训练目标或从模板开始'
+                ? tx('选择训练目标或从模板开始')
                 : attention.length
-                  ? '训练准备 · ' + attention.length + ' 项待核对'
-                  : '训练准备 · 核对目录和常用参数'
+                  ? tx('训练准备 · {0} 项待核对', attention.length)
+                  : tx('训练准备 · 核对目录和常用参数')
             "
             @click="prepareOpen = true"
           >
             <ListChecks />
-            <span>训练准备</span>
+            <span>{{ tx('训练准备') }}</span>
             <b v-if="runTarget && attention.length">{{ attention.length }}</b>
           </button>
           <button
@@ -279,27 +283,34 @@ function togglePanel() {
               (!!previewTarget && !canPreview)
             "
             :title="
-              previewTarget ? (canPreview ? '预览数据集' : '请连接支持数据预览的引擎') : '检查所选训练任务'
+              previewTarget
+                ? canPreview
+                  ? tx('预览数据集')
+                  : tx('请连接支持数据预览的引擎')
+                : tx('检查所选训练任务')
             "
             @click="reviewOrCheck"
           >
             <CircleCheck />
-            {{ previewTarget ? '预览数据' : '预检' }}
+            {{ previewTarget ? tx('预览数据') : tx('预检') }}
           </button>
           <button
             v-if="!readonly && targets.length"
             type="button"
             class="check-run"
-            aria-label="预检并运行"
+            :aria-label="tx('预检并运行')"
             :title="
-              '预检并运行 · ' +
-              (runBlocked || (paused ? '通过后加入已暂停的队列' : '通过后自动将所选训练任务加入队列'))
+              tx(
+                '预检并运行 · {0}',
+                runBlocked ||
+                  (paused ? tx('通过后加入已暂停的队列') : tx('通过后自动将所选训练任务加入队列')),
+              )
             "
             :disabled="!!runBlocked || showCheck"
             @click="$event.detail <= 1 && preflightAndRun()"
           >
             <Play fill="currentColor" aria-hidden="true" />
-            <span>预检并运行</span>
+            <span>{{ tx('预检并运行') }}</span>
           </button>
         </template>
         <WindowControls v-if="isDesktop" />
@@ -314,10 +325,20 @@ function togglePanel() {
             <div v-if="library || inspector" class="shade" @click="closeSides"></div>
             <main>
               <Canvas ref="board" :resume="resumeView" />
-              <button v-if="!library" title="打开节点库" class="hud expand-left" @click="openLibrary">
+              <button
+                v-if="!library"
+                :title="tx('打开节点库')"
+                class="hud expand-left"
+                @click="openLibrary"
+              >
                 <PanelLeft />
               </button>
-              <button v-if="!inspector" title="打开参数" class="hud expand-right" @click="openInspector">
+              <button
+                v-if="!inspector"
+                :title="tx('打开参数')"
+                class="hud expand-right"
+                @click="openInspector"
+              >
                 <PanelRight />
               </button>
             </main>
@@ -344,26 +365,26 @@ function togglePanel() {
             class="retry"
             v-if="pending && !busy"
             @click="enqueue(false, true)"
-            :title="'重试「' + pending.flow.name + '」的原提交，参数沿用提交时快照'"
+            :title="tx('重试「{0}」的原提交，参数沿用提交时快照', pending.flow.name)"
           >
             <RotateCw :size="14" />
-            重试提交
+            {{ tx('重试提交') }}
           </button>
           <QueueCue v-if="!pending" />
           <template v-if="!parameterMode">
             <span class="node-count">
               <Layers :size="14" />
-              {{ doc.nodes.length }} 个节点
+              {{ tx('{0} 个节点', doc.nodes.length) }}
             </span>
-            <span class="edge-count">{{ doc.edges.length }} 条连接</span>
+            <span class="edge-count">{{ tx('{0} 条连接', doc.edges.length) }}</span>
             <span class="wide selection-count">
               <template v-if="selectionEdge">
-                已选连接，按
+                {{ tx('已选连接，按') }}
                 <KeyHint keys="Delete" />
-                移除
+                {{ tx('移除') }}
               </template>
               <template v-else>
-                {{ selected.length ? '已选 ' + selected.length + ' 个节点' : '双击画布搜索节点' }}
+                {{ selected.length ? tx('已选 {0} 个节点', selected.length) : tx('双击画布搜索节点') }}
               </template>
             </span>
           </template>
@@ -375,26 +396,26 @@ function togglePanel() {
             :has-target="!!chosen"
             @review="preflight('train', doc.target, 'review')"
           />
-          <span v-if="draftInput && !readonly" class="wide save-state">正在编辑…</span>
+          <span v-if="draftInput && !readonly" class="wide save-state">{{ tx('正在编辑…') }}</span>
           <span v-else-if="saved && !readonly" class="wide save-state">
             <Check :size="13" />
             {{
               activePage.saving
-                ? '正在保存…'
+                ? tx('正在保存…')
                 : activePage.binding && !modified(activePage)
-                  ? '已保存到工作流库'
-                  : '草稿已缓存'
+                  ? tx('已保存到工作流库')
+                  : tx('草稿已缓存')
             }}
           </span>
           <DeviceMonitor v-if="!pageTitle" />
           <button
             class="connection"
-            :aria-label="connecting ? '连接中' : online ? '引擎已连接' : '离线编辑'"
-            :title="reason || '本机资源与服务'"
+            :aria-label="connecting ? tx('连接中') : online ? tx('引擎已连接') : tx('离线编辑')"
+            :title="tx(reason) || tx('本机资源与服务')"
             @click="showSettings('service')"
           >
             <i :class="{ lit: online }" />
-            <span>{{ connecting ? '连接中' : online ? '引擎已连接' : '离线编辑' }}</span>
+            <span>{{ connecting ? tx('连接中') : online ? tx('引擎已连接') : tx('离线编辑') }}</span>
           </button>
         </footer>
       </div>
@@ -425,13 +446,13 @@ function togglePanel() {
     <Modal
       v-else-if="exitStage === 'waiting'"
       class="exit-wait"
-      title="退出应用"
+      :title="tx('退出应用')"
       hide-minimize
       @close="cancelExitWait"
     >
-      <p role="status">正在等待当前操作完成，随后会重新核对训练队列。</p>
+      <p role="status">{{ tx('正在等待当前操作完成，随后会重新核对训练队列。') }}</p>
       <template #footer>
-        <button class="outline" autofocus @click="cancelExitWait">取消退出</button>
+        <button class="outline" autofocus @click="cancelExitWait">{{ tx('取消退出') }}</button>
       </template>
     </Modal>
   </div>

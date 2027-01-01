@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import { FolderOutput, CircleCheck } from '@lucide/vue'
 import { api } from '../http'
@@ -43,19 +44,19 @@ async function convert() {
 }
 </script>
 <template>
-  <Modal class="weight-convert" title="转换并另存权重" :close-locked="busy" @close="$emit('close')">
+  <Modal class="weight-convert" :title="tx('转换并另存权重')" :close-locked="busy" @close="$emit('close')">
     <div class="convert-fields">
       <strong>{{ report.filename }}</strong>
       <template v-if="result">
         <h4>
           <CircleCheck :size="16" />
-          已另存并核验 · {{ bytes(result.bytes) }}
+          {{ tx('已另存并核验 · {0}', bytes(result.bytes)) }}
         </h4>
         <code>{{ result.path }}</code>
         <small>SHA-256 · {{ result.sha256 }}</small>
       </template>
       <template v-else>
-        <label for="key-format">目标命名格式</label>
+        <label for="key-format">{{ tx('目标命名格式') }}</label>
         <ParamSelect
           id="key-format"
           :value="format"
@@ -65,20 +66,23 @@ async function convert() {
           <option v-for="k in formats" :key="k" :value="k">{{ formatName[k] }}</option>
         </ParamSelect>
         <p>
-          将改写
-          {{ report.conversions[format] }}
-          个张量名。矩阵、Alpha、精度和原文件都保持不变。训练层与配置仍需在使用时核对。
+          {{
+            tx(
+              '将改写 {0} 个张量名。矩阵、Alpha、精度和原文件都保持不变。训练层与配置仍需在使用时核对。',
+              report.conversions[format],
+            )
+          }}
         </p>
-        <label for="converted-dir">目标文件夹</label>
+        <label for="converted-dir">{{ tx('目标文件夹') }}</label>
         <PathPicker
           field="output.parent"
           control-id="converted-dir"
-          control-label="转换目标目录"
+          :control-label="tx('转换目标目录')"
           :value="destination"
           :disabled="busy"
           @change="destination = String($event ?? '')"
         />
-        <label for="converted-name">新文件名</label>
+        <label for="converted-name">{{ tx('新文件名') }}</label>
         <div class="filename">
           <input
             id="converted-name"
@@ -93,10 +97,10 @@ async function convert() {
       </template>
     </div>
     <template #footer>
-      <button :disabled="busy" @click="$emit('close')">{{ result ? '完成' : '返回' }}</button>
+      <button :disabled="busy" @click="$emit('close')">{{ result ? tx('完成') : tx('返回') }}</button>
       <button class="primary" v-if="!result" :disabled="!ready" @click="convert">
         <FolderOutput :size="15" />
-        {{ busy ? '正在写入并核验' : '确认另存' }}
+        {{ busy ? tx('正在写入并核验') : tx('确认另存') }}
       </button>
     </template>
   </Modal>

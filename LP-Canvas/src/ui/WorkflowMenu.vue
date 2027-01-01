@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import KeyHint from './KeyHint.vue'
 import { showLibrary } from '../library/state'
 import { motion } from '../theme'
@@ -36,7 +37,7 @@ const nameField = ref<HTMLInputElement>()
 const active = ref(false)
 function rename() {
   if (!nameField.value) return
-  const name = nameField.value.value.trim() || '未命名'
+  const name = nameField.value.value.trim() || tx('未命名')
   nameField.value.value = name
   if (name !== doc.value.name) edit({ name })
 }
@@ -64,7 +65,7 @@ async function loadFile(e: Event) {
     if (!file) return
     const before = doc.value
     const next = await importLocal(file)
-    if (before !== doc.value) throw Error('当前画布已更改，请重新选择工作流文件')
+    if (before !== doc.value) throw Error(tx('当前画布已更改，请重新选择工作流文件'))
     openPage(next)
   } catch (err) {
     notify(err)
@@ -115,103 +116,103 @@ function keydown(e: KeyboardEvent) {
     <button
       ref="trigger"
       class="flowname"
-      aria-label="工作流"
-      :title="doc.name + ' · 工作流菜单'"
+      :aria-label="tx('工作流')"
+      :title="tx('{0} · 工作流菜单', doc.name)"
       :aria-expanded="active"
       :aria-controls="active ? 'file-menu' : undefined"
       @click="active = !active"
     >
       <Workflow class="menu-icon" :size="17" />
-      <span>工作流</span>
+      <span>{{ tx('工作流') }}</span>
       <ChevronDown class="menu-arrow" :size="15" />
     </button>
     <Transition name="dismiss" :css="motion">
-      <div v-if="active" id="file-menu" class="file-menu" role="group" aria-label="工作流菜单">
+      <div v-if="active" id="file-menu" class="file-menu" role="group" :aria-label="tx('工作流菜单')">
         <div class="file-actions" @click="($event.target as Element).closest('button') && close()">
           <label>
-            工作流名称
+            {{ tx('工作流名称') }}
             <input ref="nameField" :value="doc.name" @change="rename" @keydown.enter="close" />
           </label>
           <button class="narrow-prepare" @click="prepareOpen = true">
             <ListChecks />
-            训练准备
+            {{ tx('训练准备') }}
           </button>
           <button @click="openPage(blank())">
             <FilePlus2 />
-            空白工作流
+            {{ tx('空白工作流') }}
           </button>
           <button
-            aria-label="打开工作流"
+            :aria-label="tx('打开工作流')"
             aria-haspopup="dialog"
             aria-keyshortcuts="Control+o Meta+o"
             @click="startOpen = 'local'"
           >
             <FolderOpen />
-            打开工作流
+            {{ tx('打开工作流') }}
             <KeyHint keys="Ctrl + O" />
           </button>
-          <button title="从 .lpflow.json 或 .json 文件导入画布" @click="picker?.click()">
+          <button :title="tx('从 .lpflow.json 或 .json 文件导入画布')" @click="picker?.click()">
             <FileUp />
-            导入工作流
+            {{ tx('导入工作流') }}
           </button>
           <button
             :disabled="!online || !snapshot.capabilities.features.includes('native')"
             @click="importDialog = true"
           >
             <FileInput />
-            导入原生配置
+            {{ tx('导入原生配置') }}
           </button>
           <button @click="showLibrary('workflow')">
             <LibraryBig />
-            工作流管理
+            {{ tx('工作流管理') }}
           </button>
           <button
             class="save"
-            aria-label="保存工作流"
+            :aria-label="tx('保存工作流')"
             aria-keyshortcuts="Control+s Meta+s"
             @click="saveWorkflow()"
             :disabled="activePage.saving"
           >
             <Save />
-            保存
+            {{ tx('保存') }}
             <KeyHint keys="Ctrl + S" />
           </button>
           <button
             class="save-as"
-            aria-label="另存为工作流"
+            :aria-label="tx('另存为工作流')"
             aria-keyshortcuts="Control+Shift+s Meta+Shift+s"
             @click="saveWorkflow(true)"
             :disabled="activePage.saving"
           >
             <CopyPlus />
-            另存为
+            {{ tx('另存为') }}
             <KeyHint keys="Ctrl + Shift + S" />
           </button>
           <button
             class="export-workflow"
-            aria-label="导出工作流"
-            title="用资源库名称替代本机路径。保留提示词，移除单图调整、任务编号和本机草稿"
+            :aria-label="tx('导出工作流')"
+            :title="tx('用资源库名称替代本机路径。保留提示词，移除单图调整、任务编号和本机草稿')"
             @click="exportWorkflow()"
           >
             <FileOutput />
-            导出工作流
-            <span class="mode-hint">跨设备</span>
+            {{ tx('导出工作流') }}
+            <span class="mode-hint">{{ tx('跨设备') }}</span>
           </button>
           <button
             class="local-workflow"
-            title="保留本机授权路径和单图调整，仅用于本机"
+            :title="tx('保留本机授权路径和单图调整，仅用于本机')"
             @click="exportWorkflow(true)"
           >
             <HardDrive />
-            导出本机副本
+            {{ tx('导出本机副本') }}
           </button>
           <button class="small-action" :disabled="!canUndo" @click="undo()">
             <Undo2 />
-            撤销
+            {{ tx('撤销') }}
           </button>
           <button class="small-action" :disabled="!canRedo" @click="undo(false)">
             <Redo2 />
-            重做
+            {{ tx('重做') }}
           </button>
         </div>
         <WorkflowPicker @opened="close" />

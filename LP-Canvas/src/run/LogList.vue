@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiLocale, tx } from '../i18n/core.ts'
 import { computed, watch, ref, shallowRef, nextTick, onScopeDispose } from 'vue'
 import { api } from '../http'
 import { notify } from '../notifications'
@@ -42,7 +43,7 @@ async function loadPage(cursor: string, seq?: number) {
     if (request !== loading.value || id !== target.value?.id) return
     if (seq && !data.events.some((e) => e.seq === seq)) {
       focus.value = undefined
-      notify('找不到该条训练事件')
+      notify(tx('找不到该条训练事件'))
       return
     }
     focus.value = seq
@@ -88,11 +89,11 @@ watch(
   <div class="log-lines" ref="area">
     <div class="log-nav">
       <button v-if="rows[0]?.seq > 1" :disabled="!!loading" @click="earlier">
-        前 {{ logPageSize }} 条
+        {{ tx('前 {0} 条', logPageSize) }}
       </button>
-      <button v-if="previous" @click="showLatest">返回最新</button>
+      <button v-if="previous" @click="showLatest">{{ tx('返回最新') }}</button>
     </div>
-    <div v-if="!rows.length && !loading" class="tip">暂无日志，收到新事件后会在此显示。</div>
+    <div v-if="!rows.length && !loading" class="tip">{{ tx('暂无日志，收到新事件后会在此显示。') }}</div>
     <div
       v-for="{ e, summary, lines, mark } in displayRows"
       :key="e.seq"
@@ -101,7 +102,7 @@ watch(
       :class="{ 'is-focus': focus === e.seq }"
     >
       <small>{{ e.seq }}</small>
-      <time>{{ new Date(e.time * 1000).toLocaleTimeString('zh-CN', { hour12: false }) }}</time>
+      <time>{{ new Date(e.time * 1000).toLocaleTimeString(uiLocale(), { hour12: false }) }}</time>
       <details v-if="summary">
         <summary>{{ summary }}</summary>
         <template v-if="lines?.length">
@@ -109,7 +110,7 @@ watch(
             <li v-for="line in lines" :key="line">{{ line }}</li>
           </ul>
           <details class="raw-event">
-            <summary>原始记录</summary>
+            <summary>{{ tx('原始记录') }}</summary>
             <span>{{ eventText(e) }}</span>
           </details>
         </template>
@@ -119,11 +120,11 @@ watch(
       <button
         v-if="mark"
         class="chart-link"
-        :title="'在曲线定位第 ' + mark.step + ' 步'"
+        :title="tx('在曲线定位第 {0} 步', mark.step)"
         @click="locateEvent('指标', mark, jump?.metric)"
       >
         <ChartLine :size="13" />
-        曲线
+        {{ tx('曲线') }}
       </button>
     </div>
     <p class="error task-error" v-if="!previous && target?.error">{{ target.error }}</p>

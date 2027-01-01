@@ -1,13 +1,14 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { diagnosis } from './diagnosis'
 const props = defineProps<{ stats: Record<string, number> }>()
 const diagnostic = computed(() => diagnosis(props.stats))
 </script>
 <template>
-  <section v-if="diagnostic" class="diagnostic step-diagnosis" aria-label="训练耗时诊断">
+  <section v-if="diagnostic" class="diagnostic step-diagnosis" :aria-label="tx('训练耗时诊断')">
     <strong>
-      单步耗时 · {{ stats.profile_cuda ? 'CUDA' : 'CPU' }} · {{ stats.profile_updates }} 步均值
+      {{ tx('单步耗时 · {0} · {1} 步均值', stats.profile_cuda ? 'CUDA' : 'CPU', stats.profile_updates) }}
     </strong>
     <div class="stage-cost" v-for="r in diagnostic.rows" :key="r.key">
       <span>{{ r.label }}</span>
@@ -16,7 +17,9 @@ const diagnostic = computed(() => diagnosis(props.stats))
       <small>{{ r.percent.toFixed(1) }}%</small>
     </div>
     <p>{{ diagnostic.tip }}</p>
-    <p v-if="stats.profile_cuda">按主计算流计时，包含等待。异步传输与计算重叠的部分只计一次。</p>
+    <p v-if="stats.profile_cuda">
+      {{ tx('按主计算流计时，包含等待。异步传输与计算重叠的部分只计一次。') }}
+    </p>
   </section>
 </template>
 <style scoped>

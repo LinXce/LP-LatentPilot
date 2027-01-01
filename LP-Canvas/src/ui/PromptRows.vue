@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { nextTick } from 'vue'
 import { ArrowDown, ArrowUp, ArrowLeftRight, Plus, Trash2 } from '@lucide/vue'
 import { useNodePrompts } from '../prompts/useNodePrompts'
@@ -62,7 +63,7 @@ async function add() {
   const list = rows.value.slice()
   const previous = images.value.at(-1)!
   if (!list.length || !previous.prompt.trim()) {
-    issue.value = '请先填写这一项的提示词。'
+    issue.value = tx('请先填写这一项的提示词。')
     document.getElementById(id(Math.max(0, list.length - 1)))?.focus()
     return
   }
@@ -94,13 +95,15 @@ function remove(i: number) {
       :disabled="locked"
       :apply="applyPrompts"
     />
-    <small v-if="upgrade" role="status">当前引擎不支持逐张设置尺寸。请更新引擎后编辑此列表。</small>
+    <small v-if="upgrade" role="status">
+      {{ tx('当前引擎不支持逐张设置尺寸。请更新引擎后编辑此列表。') }}
+    </small>
     <div v-for="(row, i) in images" :key="i" class="prompt-row inset-panel">
       <div class="prompt-heading">
-        <label :for="id(i)">提示词 {{ i + 1 }}</label>
+        <label :for="id(i)">{{ tx('提示词 {0}', i + 1) }}</label>
         <button
           v-if="rows.length > 1"
-          :aria-label="'上移提示词 ' + (i + 1)"
+          :aria-label="tx('上移提示词 {0}', i + 1)"
           :disabled="locked || !i"
           @click="move(i, i - 1)"
         >
@@ -108,22 +111,26 @@ function remove(i: number) {
         </button>
         <button
           v-if="rows.length > 1"
-          :aria-label="'下移提示词 ' + (i + 1)"
+          :aria-label="tx('下移提示词 {0}', i + 1)"
           :disabled="locked || i === rows.length - 1"
           @click="move(i, i + 1)"
         >
           <ArrowDown :size="14" />
         </button>
-        <button :aria-label="'移除提示词 ' + (i + 1)" :disabled="locked || !rows.length" @click="remove(i)">
+        <button
+          :aria-label="tx('移除提示词 {0}', i + 1)"
+          :disabled="locked || !rows.length"
+          @click="remove(i)"
+        >
           <Trash2 :size="14" />
         </button>
       </div>
       <textarea
         :id="id(i)"
-        :aria-label="'采样提示词 ' + (i + 1)"
+        :aria-label="tx('采样提示词 {0}', i + 1)"
         rows="3"
         :value="row.prompt"
-        placeholder="输入画面描述，每项生成一张图"
+        :placeholder="tx('输入画面描述，每项生成一张图')"
         :disabled="locked"
         @input="trackDraftInput"
         @change="update(i, { prompt: ($event.target as HTMLTextAreaElement).value })"
@@ -132,18 +139,18 @@ function remove(i: number) {
         <template v-for="axis in axes" :key="axis">
           <button
             v-if="axis === 'height'"
-            :aria-label="'交换图片 ' + (i + 1) + ' 宽高'"
-            title="交换宽高"
+            :aria-label="tx('交换图片 {0} 宽高', i + 1)"
+            :title="tx('交换宽高')"
             :disabled="locked || row.width === row.height"
             @click="update(i, { width: row.height, height: row.width })"
           >
             <ArrowLeftRight :size="14" />
           </button>
           <label>
-            {{ axis === 'width' ? '宽' : '高' }}
+            {{ axis === 'width' ? tx('宽') : tx('高') }}
             <input
               type="number"
-              :aria-label="'图片 ' + (i + 1) + (axis === 'width' ? ' 宽度' : ' 高度')"
+              :aria-label="tx('图片 {0}{1}', i + 1, axis === 'width' ? tx(' 宽度') : tx(' 高度'))"
               :value="row[axis]"
               :data-prompt-cell="i + axis"
               :aria-invalid="rejection(node, promptKey, { row: i, axis }) ? true : undefined"
@@ -158,12 +165,14 @@ function remove(i: number) {
           </label>
         </template>
       </div>
-      <small v-if="structured && typeof rows[i] === 'string'">沿用采样默认尺寸，修改宽高可单独指定。</small>
+      <small v-if="structured && typeof rows[i] === 'string'">
+        {{ tx('沿用采样默认尺寸，修改宽高可单独指定。') }}
+      </small>
     </div>
     <p v-if="issue" role="alert" class="error">{{ issue }}</p>
     <button v-if="!locked" class="outline" @click="add">
       <Plus :size="14" />
-      添加提示词
+      {{ tx('添加提示词') }}
     </button>
   </div>
 </template>

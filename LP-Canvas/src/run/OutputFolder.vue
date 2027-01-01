@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import { FolderOpen, FolderSearch } from '@lucide/vue'
 import { api, notify, online, snapshot } from '../client'
@@ -13,12 +14,13 @@ const busy = ref(false)
 const unavailable = computed(() => target.value?.id === props.run.id && !!folderProblem(data.value))
 const label = computed(() =>
   !props.item
-    ? '打开输出目录'
-    : '定位第 ' +
-      props.item.step +
-      ' 步' +
-      (props.item.ema ? ' EMA' : '') +
-      (props.checkpoint ? ' 续训检查点' : ' 权重文件'),
+    ? tx('打开输出目录')
+    : tx(
+        '定位第 {0} 步{1}{2}',
+        props.item.step,
+        props.item.ema ? ' EMA' : '',
+        props.checkpoint ? tx(' 续训检查点') : tx(' 权重文件'),
+      ),
 )
 async function open() {
   if (busy.value || !props.run.directory || (props.item && !props.item.id)) return
@@ -42,7 +44,7 @@ async function open() {
     @click="open"
   >
     <component :is="item ? FolderSearch : FolderOpen" :size="15" />
-    <span v-if="!compact">{{ item ? '定位文件' : '打开目录' }}</span>
+    <span v-if="!compact">{{ item ? tx('定位文件') : tx('打开目录') }}</span>
   </button>
 </template>
 <style scoped>

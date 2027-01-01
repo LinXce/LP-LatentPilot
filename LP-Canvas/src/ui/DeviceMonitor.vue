@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Activity, Cpu, MemoryStick, X } from '@lucide/vue'
 import { api, online, snapshot } from '../client'
@@ -68,67 +69,67 @@ watch(
   <div v-if="supported" class="device-summary" ref="root" @keydown.esc.stop.prevent="close">
     <button
       ref="trigger"
-      aria-label="设备监控"
+      :aria-label="tx('设备监控')"
       aria-haspopup="dialog"
       :aria-expanded="open"
-      title="设备监控 · 查看整机显存、功耗和内存"
+      :title="tx('设备监控 · 查看整机显存、功耗和内存')"
       @click="open = !open"
     >
       <Activity :size="15" />
-      <span v-if="gpu?.memory">显存 {{ gib(gpu.memory.used) }} GiB</span>
+      <span v-if="gpu?.memory">{{ tx('显存 {0} GiB', gib(gpu.memory.used)) }}</span>
       <span v-if="gpu?.watts != null" class="power">{{ Math.round(gpu.watts) }} W</span>
       <span v-if="sample?.memory" class="ram">
-        内存 {{ Math.round((sample.memory.used / sample.memory.total) * 100) }}%
+        {{ tx('内存 {0}%', Math.round((sample.memory.used / sample.memory.total) * 100)) }}
       </span>
     </button>
-    <section v-if="open" class="device-pop" role="dialog" aria-label="设备监控">
+    <section v-if="open" class="device-pop" role="dialog" :aria-label="tx('设备监控')">
       <header>
-        设备监控
-        <button aria-label="关闭设备监控" @click="close"><X :size="15" /></button>
+        {{ tx('设备监控') }}
+        <button :aria-label="tx('关闭设备监控')" @click="close"><X :size="15" /></button>
       </header>
       <template v-if="sample">
         <article v-for="card in sample.gpus" :key="card.index">
           <strong>
             <Cpu :size="15" />
-            GPU {{ card.index }} · {{ card.name || '显卡' }}
+            GPU {{ card.index }} · {{ card.name || tx('显卡') }}
           </strong>
           <div>
-            显存
+            {{ tx('显存') }}
             <b>{{ card.memory ? size(card.memory) : '—' }}</b>
           </div>
           <progress
             v-if="card.memory"
             :value="card.memory.used"
             :max="card.memory.total"
-            :aria-label="'GPU ' + card.index + ' 显存'"
+            :aria-label="tx('GPU {0} 显存', card.index)"
           />
           <div>
-            负载
+            {{ tx('负载') }}
             <b>{{ card.utilization ?? '—' }} %</b>
-            功耗
+            {{ tx('功耗') }}
             <b>{{ card.watts ?? '—' }} W</b>
-            温度
+            {{ tx('温度') }}
             <b>{{ card.temperature ?? '—' }} °C</b>
           </div>
         </article>
-        <p v-if="!sample.gpus.length">未读取到支持监控的 NVIDIA 显卡。</p>
+        <p v-if="!sample.gpus.length">{{ tx('未读取到支持监控的 NVIDIA 显卡。') }}</p>
         <article>
           <strong>
             <MemoryStick :size="15" />
-            系统内存
+            {{ tx('系统内存') }}
             <b>{{ sample.memory ? size(sample.memory) : '—' }}</b>
           </strong>
           <progress
             v-if="sample.memory"
             :value="sample.memory.used"
             :max="sample.memory.total"
-            aria-label="系统内存"
+            :aria-label="tx('系统内存')"
           />
           <p v-if="hostNotice" class="host-limit">{{ hostNotice }}</p>
         </article>
-        <p>显示整台设备的占用，包含其他程序。缺失读数以 — 显示。</p>
+        <p>{{ tx('显示整台设备的占用，包含其他程序。缺失读数以 — 显示。') }}</p>
       </template>
-      <p v-else>暂未读到设备信息，正在重试。</p>
+      <p v-else>{{ tx('暂未读到设备信息，正在重试。') }}</p>
     </section>
   </div>
 </template>

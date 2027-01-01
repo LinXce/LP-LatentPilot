@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import FrameGuide from './FrameGuide.vue'
 import type { PromptRow } from '../flow/types'
 defineProps<{ prompts: PromptRow[]; current: number; review?: boolean }>()
 </script>
 <template>
   <div class="plan-body" :class="{ review }">
-    <div class="plan-controls scroll" :aria-label="review ? '出图清单' : '生图参数'">
+    <div class="plan-controls scroll" :aria-label="review ? tx('出图清单') : tx('生图参数')">
       <slot />
     </div>
     <FrameGuide

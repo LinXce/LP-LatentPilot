@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { ChevronLeft, CircleCheck, ListPlus, X } from '@lucide/vue'
 import { snapshot, updateRoots } from '../client'
@@ -39,11 +40,11 @@ const complete = computed(
 const ready = computed(() => complete.value && !expired.value)
 const trouble = computed(() =>
   !output
-    ? '请先连接一个权重输出节点。'
+    ? tx('请先连接一个权重输出节点。')
     : !slots.length
       ? paired
-        ? '批量训练需要正负配对图片，请切换 Slider 的训练方式。'
-        : '请先接入一个用于训练的普通数据集节点。'
+        ? tx('批量训练需要正负配对图片，请切换 Slider 的训练方式。')
+        : tx('请先接入一个用于训练的普通数据集节点。')
       : '',
 )
 let controller: AbortController | undefined, timer: number | undefined
@@ -73,7 +74,8 @@ const slotTitle = (i: number) => {
   const n = slots[i]
   const ref = effective(source, n)['data.directory']
   return (
-    (n.label || (paired ? '配对图片' : '数据集 ' + (i + 1))) + (ref ? ' · ' + resolved(String(ref)) : '')
+    (n.label || (paired ? tx('配对图片') : tx('数据集 {0}', i + 1))) +
+    (ref ? ' · ' + resolved(String(ref)) : '')
   )
 }
 function markExpiry() {
@@ -101,20 +103,20 @@ async function inspect() {
     await updateRoots()
     for (const [i, pick] of picks.value.entries()) {
       if (ctrl.signal.aborted) return
-      rows.value[i] = { state: 'working', line: '预检中…' }
+      rows.value[i] = { state: 'working', line: tx('预检中…') }
       try {
         const plan = await checkBatchItem(source, slot.value, pick, i, ctrl.signal, (line) => {
           if (!ctrl.signal.aborted) rows.value[i].line = line
         })
         if (ctrl.signal.aborted) return
-        rows.value[i] = { state: 'ready', line: plan.examples + ' 个样本 · ' + plan.steps + ' 步', plan }
+        rows.value[i] = { state: 'ready', line: tx('{0} 个样本 · {1} 步', plan.examples, plan.steps), plan }
       } catch (e) {
         if (ctrl.signal.aborted) return
         rows.value[i] = { state: 'failed', line: errorMessage(e) }
       }
     }
     if (complete.value) markExpiry()
-    else issue.value = '部分任务未通过预检，整批尚未入队。请修正或移除失败项后重新预检。'
+    else issue.value = tx('部分任务未通过预检，整批尚未入队。请修正或移除失败项后重新预检。')
   } catch (e) {
     if (!ctrl.signal.aborted) issue.value = errorMessage(e)
   } finally {
@@ -139,24 +141,25 @@ async function send() {
 </script>
 
 <template>
-  <Modal title="批量训练" class="batch-training" :close-locked="sending" @close="emit('close')">
+  <Modal :title="tx('批量训练')" class="batch-training" :close-locked="sending" @close="emit('close')">
     <div v-if="pendingBatch" class="summary-strip batch-notice" role="status">
       {{
         sending
-          ? '正在确认 ' + pendingBatch.checks.length + ' 项训练…'
-          : '上次提交的 ' +
-            pendingBatch.checks.length +
-            ' 项任务尚未收到确认。请用原编号重试，已经入队的任务会返回原编号。'
+          ? tx('正在确认 {0} 项训练…', pendingBatch.checks.length)
+          : tx(
+              '上次提交的 {0} 项任务尚未收到确认。请用原编号重试，已经入队的任务会返回原编号。',
+              pendingBatch.checks.length,
+            )
       }}
     </div>
     <p v-else-if="trouble || changed" role="alert">
-      {{ changed ? '工作流或引擎已更改，请返回重新选择。' : trouble }}
+      {{ changed ? tx('工作流或引擎已更改，请返回重新选择。') : trouble }}
     </p>
     <template v-else>
       <div class="batch-target summary-strip">
         <strong>{{ source.name }}</strong>
         <label v-if="slots.length > 1">
-          替换节点
+          {{ tx('替换节点') }}
           <ParamSelect
             :value="slot"
             :disabled="checking"
@@ -168,49 +171,54 @@ async function send() {
         <span v-else>{{ slotTitle(0) }}</span>
       </div>
       <p>
-        每个{{
-          paired ? '配对组' : '数据集'
-        }}单独训练一次。只在任务副本中替换所选节点的资源和输出名称，保留训练参数与其他数据集。需要本地模型齐全。
+        {{
+          tx(
+            '每个{0}单独训练一次。只在任务副本中替换所选节点的资源和输出名称，保留训练参数与其他数据集。需要本地模型齐全。',
+            paired ? tx('配对组') : tx('数据集'),
+          )
+        }}
       </p>
       <div class="batch-grid">
         <BatchChoices :inert="checking" :paired="paired" :picks="picks" @choose="choose" />
-        <section aria-label="独立训练任务">
+        <section :aria-label="tx('独立训练任务')">
           <div class="batch-title">
-            <strong>独立训练任务</strong>
+            <strong>{{ tx('独立训练任务') }}</strong>
             <span>{{ picks.length }} / {{ maxBatchJobs }}</span>
           </div>
           <ol v-if="picks.length" aria-live="polite">
             <li v-for="(pick, i) in picks" :key="pick.id + ':' + pick.index">
               <div>
                 <strong>{{ pick.title }}</strong>
-                <small :title="rows[i]?.plan?.path">输出 · {{ preview[i] }}</small>
+                <small :title="rows[i]?.plan?.path">{{ tx('输出 · {0}', preview[i]) }}</small>
                 <span v-if="rows[i]" :class="rows[i].state">
                   <CircleCheck v-if="rows[i].state === 'ready'" :size="13" />
                   {{ rows[i].line }}
                 </span>
               </div>
-              <button :disabled="checking" :aria-label="'移除 ' + pick.title" @click="choose(pick)">
+              <button :disabled="checking" :aria-label="tx('移除 {0}', pick.title)" @click="choose(pick)">
                 <X :size="15" />
               </button>
             </li>
           </ol>
-          <p v-else class="batch-empty">从资源库选 2 到 {{ maxBatchJobs }} 项，按选择顺序加入队列。</p>
+          <p v-else class="batch-empty">
+            {{ tx('从资源库选 2 到 {0} 项，按选择顺序加入队列。', maxBatchJobs) }}
+          </p>
         </section>
       </div>
     </template>
     <p v-if="issue" class="error" role="alert">{{ issue }}</p>
-    <p v-else-if="expired" role="alert">预检已过期，请重新预检。</p>
+    <p v-else-if="expired" role="alert">{{ tx('预检已过期，请重新预检。') }}</p>
     <template #footer>
       <button class="outline" :disabled="sending" @click="emit('back')">
         <ChevronLeft :size="15" />
-        返回准备
+        {{ tx('返回准备') }}
       </button>
       <div class="grow" />
       <template v-if="!trouble || pendingBatch">
         <button v-if="pendingBatch" class="primary" :disabled="sending || !canSubmit" @click="send">
-          用原编号重试
+          {{ tx('用原编号重试') }}
         </button>
-        <button v-else-if="checking" class="outline" @click="clear">停止后续预检</button>
+        <button v-else-if="checking" class="outline" @click="clear">{{ tx('停止后续预检') }}</button>
         <button
           v-else-if="ready"
           class="primary"
@@ -218,7 +226,7 @@ async function send() {
           @click="send"
         >
           <ListPlus :size="16" />
-          全部入队 · {{ picks.length }} 项
+          {{ tx('全部入队 · {0} 项', picks.length) }}
         </button>
         <button
           v-else
@@ -227,7 +235,7 @@ async function send() {
           @click="inspect"
         >
           <CircleCheck :size="16" />
-          逐项预检
+          {{ tx('逐项预检') }}
         </button>
       </template>
     </template>

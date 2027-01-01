@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { cardSettings, detailRows } from '../flow/cardProperties'
 import { parameterSlot } from '../flow/parameterRows'
 import {
@@ -83,18 +84,17 @@ function showAllRows() {
   const fit = shownRows(n.value) !== count
   emit('resizeRows', n.value.id, fit ? count : count > detailRowLimit ? detailRowLimit : 0, true)
 }
-const toggleTitle = computed(
-  () =>
-    (full.value ? '收起' : '展开') +
-    '「' +
-    title.value +
-    '」的详细设置，共 ' +
-    fields.value.extra.length +
-    ' 项' +
-    (fields.value.changed ? '，已修改 ' + fields.value.changed + ' 项' : '') +
-    ((full.value ? scrollable.value : fields.value.extra.length > detailRowLimit)
-      ? '。可在节点内滚动查看'
-      : ''),
+const toggleTitle = computed(() =>
+  tx(
+    '{0}「{1}」的详细设置，共 {2} 项{3}{4}',
+    full.value ? tx('收起') : tx('展开'),
+    title.value,
+    fields.value.extra.length,
+    fields.value.changed ? tx('，已修改 {0} 项', fields.value.changed) : '',
+    (full.value ? scrollable.value : fields.value.extra.length > detailRowLimit)
+      ? tx('。可在节点内滚动查看')
+      : '',
+  ),
 )
 const editable = computed(
   () =>
@@ -137,7 +137,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
 <template>
   <article
     :data-node="n.id"
-    :title="compact ? '双击放大节点查看和编辑参数' : undefined"
+    :title="compact ? tx('双击放大节点查看和编辑参数') : undefined"
     :class="['block', n.kind, { chosen, active, compact, folded: n.folded }]"
     :style="{
       '--tint': color(n.kind),
@@ -164,8 +164,8 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
       <button
         v-if="!compact && editable"
         class="more-settings"
-        :title="'编辑「' + title + '」的全部参数'"
-        :aria-label="title + ' · 全部参数'"
+        :title="tx('编辑「{0}」的全部参数', title)"
+        :aria-label="tx('{0} · 全部参数', title)"
         @click="emit('editSettings', n.id)"
       >
         <Settings2 :size="15" />
@@ -173,8 +173,8 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
       <button
         v-if="modules.length && n.kind !== 'sample' && !compact && !readonly"
         class="split"
-        :title="expanded ? '合并组件' : '拆分组件'"
-        :aria-label="expanded ? '合并组件' : '拆分组件'"
+        :title="expanded ? tx('合并组件') : tx('拆分组件')"
+        :aria-label="expanded ? tx('合并组件') : tx('拆分组件')"
         @click="toggleParts(n, expanded)"
       >
         <component :is="expanded ? FoldHorizontal : UnfoldHorizontal" :size="15" />
@@ -190,7 +190,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
       </button>
       <button
         v-if="!compact"
-        aria-label="折叠或展开节点"
+        :aria-label="tx('折叠或展开节点')"
         :disabled="readonly"
         @click="patch(n.id, { folded: !n.folded })"
       >
@@ -215,13 +215,13 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
           ]"
           :title="
             training && side === 'out' && s.id === 'output'
-              ? '保存 · 设置写入位置、间隔和导出精度'
+              ? tx('保存 · 设置写入位置、间隔和导出精度')
               : training && side === 'out' && s.id === 'artifacts'
-                ? '产物 · 查看续训检查点与权重路径'
-                : s.label + (side === 'in' ? ' 输入' : ' 输出')
+                ? tx('产物 · 查看续训检查点与权重路径')
+                : s.label + (side === 'in' ? tx(' 输入') : tx(' 输出'))
           "
           :style="{ top: localSocketY(n, side, i, s.id) - 1 + 'px', '--wire': color(s.id) }"
-          :aria-label="title + ' ' + s.label + (side === 'in' ? ' 输入' : ' 输出')"
+          :aria-label="title + ' ' + s.label + (side === 'in' ? tx(' 输入') : tx(' 输出'))"
           :data-pin="s.id"
           :data-owner="n.id"
           :data-side="side"
@@ -258,10 +258,10 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
         </div>
         <div v-else-if="n.kind === 'comparison'" class="properties">
           <span class="prop">
-            {{ branchIndex(doc).incoming.get(n.id)?.length ?? 0 }} 个分支 · 指标与提交参数
+            {{ tx('{0} 个分支 · 指标与提交参数', branchIndex(doc).incoming.get(n.id)?.length ?? 0) }}
           </span>
           <button class="prop" @click="comparisonNode = n.id">
-            对比运行记录
+            {{ tx('对比运行记录') }}
             <ChevronsRight :size="15" />
           </button>
         </div>
@@ -269,7 +269,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
           <div class="sample-placeholder">
             <ScanEye :size="20" />
             <span>
-              {{ n.kind === 'statistics' ? '分辨率 · 重复图 · Token' : '微批 · 更新次数 · 用时' }}
+              {{ n.kind === 'statistics' ? tx('分辨率 · 重复图 · Token') : tx('微批 · 更新次数 · 用时') }}
             </span>
           </div>
           <button
@@ -277,14 +277,14 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
             :disabled="!online || readonly || !!warnings.length"
             @click="preflight(n.kind, n.id)"
           >
-            {{ n.kind === 'statistics' ? '统计数据集' : '预览训练计划' }}
+            {{ n.kind === 'statistics' ? tx('统计数据集') : tx('预览训练计划') }}
           </button>
         </div>
         <div v-else-if="n.kind === 'preview'" class="properties">
           <button
             v-if="preview?.examples?.length"
             class="sample-strip"
-            title="查看上次预览"
+            :title="tx('查看上次预览')"
             @click="reopenPreview(n.id)"
           >
             <img
@@ -299,19 +299,21 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
           </button>
           <div v-else class="sample-placeholder">
             <ScanEye :size="24" />
-            <span>{{ warnings.length ? '请先连接「数据集处理」' : '检查裁剪、翻转与文本标签' }}</span>
+            <span>
+              {{ warnings.length ? tx('请先连接「数据集处理」') : tx('检查裁剪、翻转与文本标签') }}
+            </span>
           </div>
           <button
             class="outline"
             :disabled="!canPreview || readonly || !!warnings.length"
             @click="preflight('preview', n.id)"
           >
-            {{ preview ? '刷新预览' : '预览处理结果' }}
+            {{ preview ? tx('刷新预览') : tx('预览处理结果') }}
           </button>
         </div>
         <Observation v-else-if="isObserver(n)" :node="n" />
         <div v-else-if="!editable" class="observe">
-          {{ spec && n.version === spec.version ? '等待运行数据' : '未知节点或版本' }}
+          {{ spec && n.version === spec.version ? tx('等待运行数据') : tx('未知节点或版本') }}
         </div>
         <button
           v-if="editable && fields.extra.length"
@@ -324,9 +326,9 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
           @click="emit('toggleDetails', n.id)"
         >
           <component :is="full ? ChevronUp : ChevronDown" :size="14" />
-          <span>{{ full ? '收起' : '展开' }}详细设置</span>
-          <span class="extra-count">· {{ fields.extra.length }} 项</span>
-          <small v-if="fields.changed">已改 {{ fields.changed }}</small>
+          <span>{{ tx('{0}详细设置', full ? tx('收起') : tx('展开')) }}</span>
+          <span class="extra-count">{{ tx('· {0} 项', fields.extra.length) }}</span>
+          <small v-if="fields.changed">{{ tx('已改 {0}', fields.changed) }}</small>
         </button>
         <div
           v-if="full && details.length"
@@ -335,7 +337,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
           :class="{ scrollable }"
           :tabindex="scrollable ? 0 : undefined"
           role="region"
-          :aria-label="title + '的详细设置'"
+          :aria-label="tx('{0}的详细设置', title)"
           @wheel="scrollDetails"
           @keydown.space.self.stop
           @keydown.delete.stop
@@ -358,7 +360,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
         </div>
         <button v-if="training" class="target" :disabled="readonly" @click="chooseTarget">
           <i :class="{ lit: doc.target === n.id }"></i>
-          {{ doc.target === n.id ? '当前训练目标' : '设为训练目标' }}
+          {{ doc.target === n.id ? tx('当前训练目标') : tx('设为训练目标') }}
           <ChevronsRight :size="15" />
         </button>
       </div>
@@ -366,7 +368,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
     <ResizeGrip
       v-if="resizable && !readonly && !compact && !n.folded && editable && fields.extra.length"
       side="bottom"
-      :label="'调整「' + title + '」详细设置行数'"
+      :label="tx('调整「{0}」详细设置行数', title)"
       :pitch="detailRowPitch"
       :min="0"
       :max="fields.extra.length"
@@ -378,7 +380,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
     <ResizeGrip
       v-if="resizable && !readonly && !compact && !n.folded"
       side="edge"
-      :label="'调整「' + title + '」节点宽度'"
+      :label="tx('调整「{0}」节点宽度', title)"
       :min="minCardWidth(n)"
       :max="maxCardWidth"
       :value="cardWidth(n)"
@@ -389,7 +391,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
     <ResizeGrip
       v-if="resizable && !n.folded && !readonly"
       side="corner"
-      :label="'缩放「' + title + '」节点'"
+      :label="tx('缩放「{0}」节点', title)"
       :min="minCardPercent"
       :max="maxCardPercent"
       :value="Math.round(cardScale(n) * 100)"

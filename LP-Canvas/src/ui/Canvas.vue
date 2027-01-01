@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch, nextTick, defineAsyncComponent, onUnmounted } from 'vue'
 import { presetRequest, setCompact } from '../flow/presetActions'
 import NodeMenu from './NodeMenu.vue'
@@ -224,7 +225,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
     ref="stage"
     tabindex="0"
     :class="{ linking: !!pin, 'animate-cards': animateCards }"
-    aria-label="工作流画布"
+    :aria-label="tx('工作流画布')"
     :style="background"
     @pointerover="hoverDataset"
     @pointerout="leaveDataset"
@@ -253,15 +254,15 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
           height: g.h + 70 + 'px',
         }"
       >
-        <button :data-cluster="g.key" title="拖动分组">
-          {{ g.name || '分组 ' + (i + 1) }} · {{ g.count }}
+        <button :data-cluster="g.key" :title="tx('拖动分组')">
+          {{ g.name || tx('分组 {0}', i + 1) }} · {{ g.count }}
         </button>
         <button
           v-if="g.name && !readonly"
           style="left: auto; right: 8px; color: var(--a)"
           @click="setCompact(g.key, true)"
         >
-          收起子工作流
+          {{ tx('收起子工作流') }}
         </button>
       </div>
       <svg class="wires" aria-hidden="true">
@@ -327,30 +328,45 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
     <BlankGraph v-if="!items.length" @add="menu()" />
     <DatasetCover v-if="cover" v-bind="cover" />
     <div class="hud tools">
-      <button aria-label="平移" title="平移" :class="{ picked: tool === 'pan' }" @click="tool = 'pan'">
+      <button
+        :aria-label="tx('平移')"
+        :title="tx('平移')"
+        :class="{ picked: tool === 'pan' }"
+        @click="tool = 'pan'"
+      >
         <Hand />
       </button>
       <button
-        aria-label="框选"
-        title="框选 (Shift)"
+        :aria-label="tx('框选')"
+        :title="tx('框选 (Shift)')"
         :class="{ picked: tool === 'select' }"
         @click="tool = 'select'"
       >
         <MousePointer2 />
       </button>
       <i />
-      <button aria-label="缩小" @click="zoomAt(0.83)"><Minus /></button>
-      <button title="恢复 100%" @click="zoomAt(1 / view.zoom)">{{ Math.round(view.zoom * 100) }}%</button>
-      <button aria-label="放大" @click="zoomAt(1.2)"><Plus /></button>
+      <button :aria-label="tx('缩小')" @click="zoomAt(0.83)"><Minus /></button>
+      <button :title="tx('恢复 100%')" @click="zoomAt(1 / view.zoom)">
+        {{ Math.round(view.zoom * 100) }}%
+      </button>
+      <button :aria-label="tx('放大')" @click="zoomAt(1.2)"><Plus /></button>
       <i />
-      <button title="适应视图 (F)" @click="fitAll"><Maximize /></button>
-      <button v-if="selected.length > 1 && !readonly" title="组成分组 (Ctrl G)" @click="groupSelection()">
+      <button :title="tx('适应视图 (F)')" @click="fitAll"><Maximize /></button>
+      <button
+        v-if="selected.length > 1 && !readonly"
+        :title="tx('组成分组 (Ctrl G)')"
+        @click="groupSelection()"
+      >
         <Group />
       </button>
-      <button v-if="grouped && !readonly" title="取消分组 (Ctrl Shift G)" @click="groupSelection(true)">
+      <button
+        v-if="grouped && !readonly"
+        :title="tx('取消分组 (Ctrl Shift G)')"
+        @click="groupSelection(true)"
+      >
         <Ungroup />
       </button>
-      <button :disabled="readonly" title="自动排布" @click="arrange"><LayoutDashboard /></button>
+      <button :disabled="readonly" :title="tx('自动排布')" @click="arrange"><LayoutDashboard /></button>
     </div>
     <OverviewMap v-if="minimap && items.length" :items="items" :picked="selectedIds" :size="size" />
     <div
@@ -359,7 +375,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
       class="port-menu pop"
       tabindex="-1"
       role="group"
-      aria-label="添加节点"
+      :aria-label="tx('添加节点')"
       :style="{
         left: popup.client.x + 'px',
         top: popup.client.y + 'px',
@@ -371,7 +387,12 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
     >
       <label class="filter">
         <Search :size="15" />
-        <input ref="query" v-model="needle" placeholder="搜索兼容节点" aria-label="搜索兼容节点" />
+        <input
+          ref="query"
+          v-model="needle"
+          :placeholder="tx('搜索兼容节点')"
+          :aria-label="tx('搜索兼容节点')"
+        />
       </label>
       <div class="node-results scroll">
         <section v-for="section in options" :key="section.name">
@@ -381,7 +402,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
           </h4>
           <NodeChoice v-for="k in section.kinds" :kind="k" :key="k" v-model="preview" @add="place" />
         </section>
-        <p v-if="!options.length">没有匹配的节点</p>
+        <p v-if="!options.length">{{ tx('没有匹配的节点') }}</p>
       </div>
     </div>
   </div>

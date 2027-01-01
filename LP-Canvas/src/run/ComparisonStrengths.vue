@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import type { SamplingDraft } from './samplingSession'
 const props = defineProps<{ draft: SamplingDraft }>()
 function applySlider() {
@@ -9,25 +10,25 @@ function applySlider() {
 <template>
   <div class="compare-strengths">
     <label class="strength">
-      权重强度
-      <input v-model="draft.strengths" aria-label="权重强度" placeholder="0.6, 1" />
+      {{ tx('权重强度') }}
+      <input v-model="draft.strengths" :aria-label="tx('权重强度')" placeholder="0.6, 1" />
     </label>
     <div class="options">
       <label>
         <input v-model="draft.baseline" type="checkbox" />
-        包含底模对照
+        {{ tx('包含底模对照') }}
       </label>
       <button
         type="button"
         class="outline slider-preset"
-        title="填入 −1 和 +1，并勾选底模对照。可继续修改强度。"
+        :title="tx('填入 −1 和 +1，并勾选底模对照。可继续修改强度。')"
         @click="applySlider"
       >
-        滑块三档
+        {{ tx('滑块三档') }}
         <span aria-hidden="true">−1 · 0 · +1</span>
       </button>
     </div>
-    <small>多档强度用逗号分开，同一提示词使用相同种子。</small>
+    <small>{{ tx('多档强度用逗号分开，同一提示词使用相同种子。') }}</small>
   </div>
 </template>
 <style scoped>

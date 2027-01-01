@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import type { Block, Workflow } from './types.ts'
 import type { Specs } from './modules.ts'
 import { branchIndex, users } from './branches.ts'
@@ -119,7 +120,7 @@ export function parameterSections(w: Workflow, specs: Specs, target: string, inc
       const indexInList =
         node.kind === 'subset' || node.kind === 'layer_group' ? (positions.get(node.id) ?? Infinity) : 0
       return [
-        { node, name, section: kind.section, rank: kind.rank, position: indexInList, inactive, shared },
+        { node, name, section: tx(kind.section), rank: kind.rank, position: indexInList, inactive, shared },
       ]
     })
     .sort((a, b) => a.rank - b.rank || a.position - b.position)

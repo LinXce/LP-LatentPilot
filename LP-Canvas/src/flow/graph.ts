@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { bindingIssue, providers, grouped, groupScope, withValues } from './valueLinks.ts'
 import { policies, validateOperatorRoutes } from './acceleration.ts'
 import { mpKey, resolutionKey } from './size.ts'
@@ -37,11 +38,11 @@ export const newBlock = (kind: string, x: number, y: number, params: Params = {}
         : params,
   ...(kind === 'runtime' ? { acceleration: 'auto' as const } : {}),
 })
-export function blank(name = '未命名工作流'): Workflow {
+export function blank(name = tx('未命名工作流')): Workflow {
   return { id: id(), format: 1, name, revision: 1, target: '', nodes: [], edges: [] }
 }
 export function example(): Workflow {
-  const w = blank('MOSS 单任务')
+  const w = blank(tx('MOSS 单任务'))
   w.target = 'train'
   w.nodes = [
     newBlock('model', 0, 0, { [modelKey]: 'moss_image_base' }, 'model'),
@@ -156,7 +157,7 @@ export function branchCatalog(w: Workflow, n: Block, snapshot: Snapshot = offlin
     const key = 'training.learning_rate'
     const field = catalog.fields[key]
     if (field) {
-      const rate = { ...field, default: 1, editorLabel: '学习率倍率' }
+      const rate = { ...field, default: 1, editorLabel: tx('学习率倍率') }
       const result = { ...catalog, fields: { ...catalog.fields, [key]: rate } }
       multiplierCatalogs.set(catalog, result)
       return result
@@ -170,13 +171,13 @@ export function valueInputIssue(w: Workflow, src: Block, dst: Block, specs: Reco
   return bindingIssue(w, src, dst, specs, fields)
 }
 export function connect(w: Workflow, a: Pin, b: Pin, specs: Record<string, Spec>): Link[] {
-  if (a.side === b.side) throw Error('请连接输出和输入端口')
+  if (a.side === b.side) throw Error(tx('请连接输出和输入端口'))
   const [from, to] = a.side === 'out' ? [a, b] : [b, a]
   const src = node(w, from.node),
     dst = node(w, to.node)
   const output = src && specs[src.kind]?.outputs.find((s) => s.id === from.id)
   const input = dst && specs[dst.kind]?.inputs.find((s) => s.id === to.id)
-  if (!output || !input || !input.types.includes(output.id)) throw Error('两个端口的数据类型不匹配')
+  if (!output || !input || !input.types.includes(output.id)) throw Error(tx('两个端口的数据类型不匹配'))
   if (
     to.id === 'subset' &&
     w.edges.some(
@@ -187,25 +188,25 @@ export function connect(w: Workflow, a: Pin, b: Pin, specs: Record<string, Spec>
         (src?.kind === 'slider' || node(w, e.source)?.kind === 'slider'),
     )
   )
-    throw Error('Slider LoRA 要单独连接，请先断开「数据集处理」的其他数据源')
+    throw Error(tx('Slider LoRA 要单独连接，请先断开「数据集处理」的其他数据源'))
   if (
     dst &&
     ((to.id === 'layers' && grouped(w, dst)) ||
       (to.id === 'group' &&
         (before(w, dst.id, 'layers') || groupScope.some((k) => providers(w, dst).has(k)))))
   )
-    throw Error('分组与独立训练范围不能共用，请把选择器连接到分层训练策略')
+    throw Error(tx('分组与独立训练范围不能共用，请把选择器连接到分层训练策略'))
   if (src && dst && to.id === 'value') {
     const issue = valueInputIssue(w, src, dst, specs)
     if (issue) throw Error(issue)
   }
   if (dst && specs[to.id]?.module?.fields.some((k) => providers(w, dst).has(k)))
-    throw Error('该参数已共享，请在参数面板执行拆分以保留连线')
+    throw Error(tx('该参数已共享，请在参数面板执行拆分以保留连线'))
   const edge = link(from.node, to.node, to.id, from.id)
   const save = isSinkLink(edge)
   if (upstream(w, save ? to.node : from.node).has(save ? from.node : to.node))
-    throw Error('不能形成循环连接')
-  if (w.edges.some((e) => edgeKey(e) === edgeKey(edge))) throw Error('这些端口已经相连')
+    throw Error(tx('不能形成循环连接'))
+  if (w.edges.some((e) => edgeKey(e) === edgeKey(edge))) throw Error(tx('这些端口已经相连'))
   // A task has exactly one policy. A policy can serve multiple tasks.
   if (save)
     return [
@@ -218,11 +219,11 @@ export function connect(w: Workflow, a: Pin, b: Pin, specs: Record<string, Spec>
   return edges
 }
 export function readWorkflow(raw: string): Workflow {
-  if (!fitsWorkflow(raw)) throw Error('工作流超过 2 MiB')
+  if (!fitsWorkflow(raw)) throw Error(tx('工作流超过 2 MiB'))
   const w: Workflow = JSON.parse(raw)
   const valid = (s: unknown) =>
     typeof s === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(s) && !Object.hasOwn(Object.prototype, s)
-  if (!w || w.format !== 1) throw Error('工作流格式不兼容，已保留当前草稿和原文件')
+  if (!w || w.format !== 1) throw Error(tx('工作流格式不兼容，已保留当前草稿和原文件'))
   if (
     !Array.isArray(w.nodes) ||
     !Array.isArray(w.edges) ||
@@ -232,7 +233,7 @@ export function readWorkflow(raw: string): Workflow {
     !Number.isSafeInteger(w.revision) ||
     typeof w.target !== 'string'
   )
-    throw Error('工作流格式或大小不正确')
+    throw Error(tx('工作流格式或大小不正确'))
   function paramsOk(p: Params) {
     return (
       p &&
@@ -272,12 +273,12 @@ export function readWorkflow(raw: string): Workflow {
     (w.note !== undefined && typeof w.note !== 'string') ||
     (w.canvas !== undefined && typeof w.canvas !== 'string')
   )
-    throw Error('工作流说明或版本不正确')
+    throw Error(tx('工作流说明或版本不正确'))
   if (
     (w.engine !== undefined && typeof w.engine !== 'string') ||
     (w.from_run !== undefined && !valid(w.from_run))
   )
-    throw Error('引擎版本或来源编号不正确')
+    throw Error(tx('引擎版本或来源编号不正确'))
   const ids = new Set<string>()
   for (const n of w.nodes) {
     if (
@@ -291,7 +292,7 @@ export function readWorkflow(raw: string): Workflow {
       Array.isArray(n.params) ||
       ![n.x, n.y].every((v) => Number.isFinite(v) && Math.abs(v) < 1e7)
     )
-      throw Error('节点数据异常或编号重复')
+      throw Error(tx('节点数据异常或编号重复'))
     const spec = offline.capabilities.nodes[n.kind]
     if (
       n.acceleration !== undefined &&
@@ -299,7 +300,7 @@ export function readWorkflow(raw: string): Workflow {
         typeof n.acceleration !== 'string' ||
         !Object.hasOwn(policies, n.acceleration))
     )
-      throw Error('无效的训练加速策略')
+      throw Error(tx('无效的训练加速策略'))
     if (n.bundle !== undefined) {
       const b = n.bundle
       if (
@@ -314,7 +315,7 @@ export function readWorkflow(raw: string): Workflow {
         b.fields.some((k) => typeof k !== 'string' || !/^[a-z][a-z0-9_.]{0,127}$/.test(k)) ||
         new Set(b.fields).size !== b.fields.length
       )
-        throw Error('子工作流名称、分组或常用参数无效')
+        throw Error(tx('子工作流名称、分组或常用参数无效'))
     }
     if (
       (n.label !== undefined && typeof n.label !== 'string') ||
@@ -331,7 +332,7 @@ export function readWorkflow(raw: string): Workflow {
         n.card_rows !== 'all' &&
         !(Number.isSafeInteger(n.card_rows) && n.card_rows > 0))
     )
-      throw Error('节点外观信息不完整')
+      throw Error(tx('节点外观信息不完整'))
     if (spec && spec.version === n.version) {
       if (
         !paramsOk(n.params) ||
@@ -342,8 +343,9 @@ export function readWorkflow(raw: string): Workflow {
             Array.isArray(n.drafts) ||
             !Object.entries(n.drafts).every(([k, p]) => valid(k) && paramsOk(p))))
       )
-        throw Error('节点参数或草稿格式不正确')
-      if (mpKey in n.params && resolutionKey in n.params) throw Error('同一节点的 MP 和分辨率只能设置一个')
+        throw Error(tx('节点参数或草稿格式不正确'))
+      if (mpKey in n.params && resolutionKey in n.params)
+        throw Error(tx('同一节点的 MP 和分辨率只能设置一个'))
       if (
         n.origin !== undefined &&
         (!n.origin ||
@@ -353,7 +355,7 @@ export function readWorkflow(raw: string): Workflow {
           !Number.isSafeInteger(n.origin.step) ||
           typeof n.origin.ema !== 'boolean')
       )
-        throw Error('恢复来源标记不完整')
+        throw Error(tx('恢复来源标记不完整'))
       if (
         (n.subset_defaults !== undefined && !paramsOk(n.subset_defaults)) ||
         (n.subset_keys !== undefined &&
@@ -364,21 +366,21 @@ export function readWorkflow(raw: string): Workflow {
               ([k, v]) => valid(k) && Array.isArray(v) && v.every((t) => typeof t === 'string'),
             )))
       )
-        throw Error('数据集参数不正确')
+        throw Error(tx('数据集参数不正确'))
       if (n.subset_list !== undefined && typeof n.subset_list !== 'boolean')
-        throw Error('数据集列表标记不正确')
+        throw Error(tx('数据集列表标记不正确'))
     }
     ids.add(n.id)
   }
   const links = new Set<string>()
   for (const e of w.edges) {
     if (!e || !ids.has(e.source) || !ids.has(e.target) || !valid(e.port) || !valid(e.out))
-      throw Error('连接引用了不存在的节点或端口')
+      throw Error(tx('连接引用了不存在的节点或端口'))
   }
   migrateSaveLinks(w)
   for (const e of w.edges) {
     const k = edgeKey(e)
-    if (links.has(k)) throw Error('存在重复连线')
+    if (links.has(k)) throw Error(tx('存在重复连线'))
     links.add(k)
   }
   if (

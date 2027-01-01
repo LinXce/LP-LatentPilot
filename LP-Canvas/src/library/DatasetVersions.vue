@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { ref, shallowRef, onScopeDispose } from 'vue'
 import { History } from '@lucide/vue'
 import { api } from '../http'
@@ -58,24 +59,24 @@ async function restore() {
   <details class="dataset-versions" @toggle="($event.target as HTMLDetailsElement).open && load()">
     <summary>
       <History :size="14" />
-      数据集版本 · 当前 v{{ revision }}
+      {{ tx('数据集版本 · 当前 v{0}', revision) }}
     </summary>
     <div v-if="items?.length">
-      <ParamSelect aria-label="历史数据集版本" :value="selected" :disabled="busy" @change="select">
+      <ParamSelect :aria-label="tx('历史数据集版本')" :value="selected" :disabled="busy" @change="select">
         <option v-for="item in items" :key="item.revision" :value="item.revision">
           v{{ item.revision }} · {{ new Date(item.updated).toLocaleString() }} · {{ item.name }}
         </option>
       </ParamSelect>
       <button type="button" class="outline" :disabled="busy" @click="restore">
-        {{ confirm ? '确认替换当前草稿' : '载入此版本' }}
+        {{ confirm ? tx('确认替换当前草稿') : tx('载入此版本') }}
       </button>
     </div>
     <p v-if="error" class="error">{{ error }}</p>
-    <small v-else-if="busy">正在读取…</small>
+    <small v-else-if="busy">{{ tx('正在读取…') }}</small>
     <small v-else-if="items?.length">
-      载入历史路径与调整规则。保存后产生新版本，已有工作流和源文件保持不变。
+      {{ tx('载入历史路径与调整规则。保存后产生新版本，已有工作流和源文件保持不变。') }}
     </small>
-    <small v-else>下一次保存时会记录当前配置。</small>
+    <small v-else>{{ tx('下一次保存时会记录当前配置。') }}</small>
   </details>
 </template>
 <style scoped>

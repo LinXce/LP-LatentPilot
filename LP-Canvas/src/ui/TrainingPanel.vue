@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import KeyHint from './KeyHint.vue'
 import { ref, computed, onMounted, onScopeDispose } from 'vue'
 import {
@@ -50,7 +51,8 @@ const input = ref<HTMLInputElement>()
 const root = ref<HTMLElement>()
 const title = computed(
   () =>
-    runTarget.value?.label || (runTarget.value ? specs.value[runTarget.value.kind]?.title : '当前工作流'),
+    runTarget.value?.label ||
+    (runTarget.value ? specs.value[runTarget.value.kind]?.title : tx('当前工作流')),
 )
 function clear() {
   search.value = ''
@@ -82,69 +84,69 @@ onMounted(() => {
 onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
 </script>
 <template>
-  <section class="training-panel" aria-label="训练面板" ref="root">
+  <section class="training-panel" :aria-label="tx('训练面板')" ref="root">
     <header class="settings-toolbar">
       <h2>
         <SlidersHorizontal :size="17" aria-hidden="true" />
-        训练面板
+        {{ tx('训练面板') }}
       </h2>
       <div class="form-search search-field">
         <Search :size="16" aria-hidden="true" />
         <input
           type="search"
-          placeholder="搜索节点、参数或原生字段"
+          :placeholder="tx('搜索节点、参数或原生字段')"
           v-model="search"
           ref="input"
-          aria-label="搜索训练参数"
+          :aria-label="tx('搜索训练参数')"
           aria-keyshortcuts="Control+f Meta+f"
           @keydown.esc="!$event.isComposing && search && ($event.preventDefault(), clear())"
         />
-        <button v-if="search" aria-label="清空参数搜索" @click="clear"><X :size="14" /></button>
+        <button v-if="search" :aria-label="tx('清空参数搜索')" @click="clear"><X :size="14" /></button>
         <KeyHint v-else keys="Ctrl + F" />
       </div>
-      <div class="form-modes" role="group" aria-label="显示参数">
+      <div class="form-modes" role="group" :aria-label="tx('显示参数')">
         <button
           v-for="item in modes"
           :key="item.id"
           :aria-pressed="(search.trim() ? 'all' : mode) === item.id"
-          :title="item.id === 'changed' ? '仅显示模板、导入或手动填写的显式设置' : undefined"
+          :title="item.id === 'changed' ? tx('仅显示模板、导入或手动填写的显式设置') : undefined"
           @click="chooseMode(item.id)"
         >
           {{ item.name }}
         </button>
       </div>
-      <span class="form-total" role="status">{{ count }} 项</span>
+      <span class="form-total" role="status">{{ tx('{0} 项', count) }}</span>
       <button class="outline simple-link" @click="emit('simple')">
         <ListFilter :size="15" />
-        简洁配置
+        {{ tx('简洁配置') }}
       </button>
       <button
         class="back-to-canvas outline"
-        aria-label="返回画布"
-        title="收起训练面板，返回画布"
+        :aria-label="tx('返回画布')"
+        :title="tx('收起训练面板，返回画布')"
         @click="emit('close')"
       >
         <Minimize2 :size="15" />
-        返回画布
+        {{ tx('返回画布') }}
       </button>
     </header>
     <div class="parameter-workspace">
-      <nav class="parameter-nav" ref="directory" aria-label="参数分组">
+      <nav class="parameter-nav" ref="directory" :aria-label="tx('参数分组')">
         <div class="form-scope">
           <ParamSelect
             v-if="hasOthers"
-            aria-label="参数范围"
+            :aria-label="tx('参数范围')"
             :value="String(includeOthers)"
             @change="includeOthers = ($event.target as HTMLSelectElement).value === 'true'"
           >
-            <option value="false">当前分支</option>
-            <option value="true">全部节点</option>
+            <option value="false">{{ tx('当前分支') }}</option>
+            <option value="true">{{ tx('全部节点') }}</option>
           </ParamSelect>
           <strong v-else :title="title">{{ title }}</strong>
           <ParamSelect
             v-if="filtered.length"
             class="jump-section"
-            aria-label="跳转参数分组"
+            :aria-label="tx('跳转参数分组')"
             :value="active"
             @change="locate(($event.target as HTMLSelectElement).value)"
           >
@@ -177,12 +179,12 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
           </template>
         </div>
         <div class="optional-settings" v-if="available.length">
-          <h3>可选配置</h3>
+          <h3>{{ tx('可选配置') }}</h3>
           <button
             v-for="kind in available"
             :key="kind"
-            :aria-label="'添加' + specs[kind].title"
-            :title="'新建「' + specs[kind].title + '」并连接到当前训练任务'"
+            :aria-label="tx('添加{0}', specs[kind].title)"
+            :title="tx('新建「{0}」并连接到当前训练任务', specs[kind].title)"
             @click="attach(kind)"
           >
             <Plus :size="15" />
@@ -217,14 +219,14 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
                   :style="{ color: color(entry.node.kind) }"
                 />
                 <h3>{{ entry.name }}</h3>
-                <span v-if="entry.inactive" class="inactive-note">不参与当前分支</span>
+                <span v-if="entry.inactive" class="inactive-note">{{ tx('不参与当前分支') }}</span>
                 <span
                   v-if="entry.shared > 1"
                   class="shared-note"
-                  title="此节点由多个目标共用，修改会影响这些目标"
+                  :title="tx('此节点由多个目标共用，修改会影响这些目标')"
                 >
                   <Share2 :size="13" />
-                  影响 {{ entry.shared }} 个目标
+                  {{ tx('影响 {0} 个目标', entry.shared) }}
                 </span>
                 <div class="grow" />
                 <ResourceActions :node="entry.node" />
@@ -232,11 +234,11 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
                   v-if="!search.trim() && mode === 'common' && entry.extra"
                   class="form-more"
                   :aria-expanded="entry.showAll"
-                  :aria-label="(entry.showAll ? '收起' : '展开') + entry.name + '的更多参数'"
+                  :aria-label="tx('{0}的更多参数', (entry.showAll ? tx('收起') : tx('展开')) + entry.name)"
                   @click="toggle(entry.node.id)"
                 >
-                  {{ entry.showAll ? '收起' : '展开' }}详细设置 · {{ entry.extra }} 项
-                  <small v-if="entry.extraChanged">已改 {{ entry.extraChanged }}</small>
+                  {{ tx('{0}详细设置 · {1} 项', entry.showAll ? tx('收起') : tx('展开'), entry.extra) }}
+                  <small v-if="entry.extraChanged">{{ tx('已改 {0}', entry.extraChanged) }}</small>
                   <component :is="entry.showAll ? ChevronUp : ChevronDown" :size="14" />
                 </button>
               </header>
@@ -247,7 +249,7 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
                   v-if="issue.field && entry.rows.some((row) => row.key === issue.field)"
                   @click="focusSetting(entry.node.id, issue.field)"
                 >
-                  定位参数
+                  {{ tx('定位参数') }}
                   <ChevronRight :size="13" />
                 </button>
               </p>
@@ -259,7 +261,7 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
                 />
               </div>
               <button v-if="!entry.visible.length" class="outline" @click="toggle(entry.node.id)">
-                查看本组参数
+                {{ tx('查看本组参数') }}
               </button>
             </section>
             <div v-if="!display.length" class="form-empty">
@@ -267,31 +269,31 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
               <strong>
                 {{
                   search.trim()
-                    ? '没有匹配的参数'
+                    ? tx('没有匹配的参数')
                     : mode === 'changed'
-                      ? '没有已修改的参数'
-                      : '当前范围没有可编辑的参数'
+                      ? tx('没有已修改的参数')
+                      : tx('当前范围没有可编辑的参数')
                 }}
               </strong>
               <button v-if="search.trim() || mode === 'changed'" class="outline" @click="chooseMode('all')">
-                查看全部参数
+                {{ tx('查看全部参数') }}
               </button>
               <button v-else-if="hasOthers && !includeOthers" class="outline" @click="includeOthers = true">
-                显示全部节点
+                {{ tx('显示全部节点') }}
               </button>
               <button v-else class="outline" @click="emit('close')">
                 <ArrowLeft :size="15" />
-                {{ doc.nodes.length ? '返回画布' : '返回画布添加节点' }}
+                {{ doc.nodes.length ? tx('返回画布') : tx('返回画布添加节点') }}
               </button>
             </div>
           </div>
         </div>
         <div v-if="pageCount > 1" class="parameter-pager">
-          <button aria-label="上一页参数" :disabled="page === 0" @click="page--">
+          <button :aria-label="tx('上一页参数')" :disabled="page === 0" @click="page--">
             <ChevronLeft :size="14" />
           </button>
-          <span>第 {{ page + 1 }} / {{ pageCount }} 页</span>
-          <button aria-label="下一页参数" :disabled="page >= pageCount - 1" @click="page++">
+          <span>{{ tx('第 {0} / {1} 页', page + 1, pageCount) }}</span>
+          <button :aria-label="tx('下一页参数')" :disabled="page >= pageCount - 1" @click="page++">
             <ChevronRight :size="14" />
           </button>
         </div>

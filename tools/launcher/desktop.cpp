@@ -14,11 +14,12 @@ unsigned minimizeId = 0;
 WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
 
 // A direct --monitor launch must not start a WebView just to read localStorage.
-// Cache only the resolved palette in the existing editor profile, on changes.
+// Cache the resolved palette and UI language in the existing editor profile, on changes.
 std::wstring paletteFile() {
     return launch.profile + L"\\lp-monitor.ini";
 }
-void loadPalette() {
+void loadPreferences() {
+    englishUI = GetPrivateProfileIntW(L"monitor", L"english", 0, paletteFile().c_str()) == 1;
     UINT palette = GetPrivateProfileIntW(L"monitor", L"palette", 0, paletteFile().c_str());
     if (palette > 3) return;
     minimal = (palette & 2) != 0;
@@ -82,7 +83,7 @@ void startEditor(HWND window) {
         else if (!IsZoomed(window)) position(window);
     }
     ready = wantEditor = false;
-    SetWindowTextW(window, L"正在打开画布 · LP-LatentPilot");
+    SetWindowTextW(window, uiText(L"正在打开画布 · LP-LatentPilot", L"Opening canvas · LP-LatentPilot"));
     InvalidateRect(window, nullptr, FALSE);
     SetTimer(window, Startup, 25000, nullptr);
     editor::open(window, launch, returning, restoreDraft);
@@ -178,7 +179,7 @@ void paint(HWND window) {
         FillRect(dc, &area, reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(0, 47, 167));
-        DrawTextW(dc, L"LP-LatentPilot  ·  正在打开画布", -1, &area, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+        DrawTextW(dc, uiText(L"LP-LatentPilot  ·  正在打开画布", L"LP-LatentPilot  ·  Opening canvas"), -1, &area, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
     }
     EndPaint(window, &ps);
 }
@@ -266,8 +267,15 @@ LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
             // A failed renderer cannot acknowledge or dismiss its close dialog.
             // Release that request and keep the native monitor usable.
             windowClose::cancelPrompt(window);
-            startMonitor(window, w ? L"画布无法使用。请检查前端构建和服务，点击返回画布重试。"
-                                   : L"请安装或修复 Microsoft Edge WebView2 运行时，再返回画布。");
+            startMonitor(window, w ? uiText(L"画布无法使用。请检查前端构建和服务，点击返回画布重试。", L"Canvas unavailable. Check the build and service, then click Back to canvas.")
+                                   : uiText(L"请安装或修复 Microsoft Edge WebView2 运行时，再返回画布。", L"Install or repair Microsoft Edge WebView2 Runtime, then return to the canvas."));
+        }
+        return 0;
+    case LanguageChanged:
+        if (!monitoring) {
+            const bool changed = englishUI.exchange(w != 0) != (w != 0);
+            if (changed && !l)
+                WritePrivateProfileStringW(L"monitor", L"english", w ? L"1" : L"0", paletteFile().c_str());
         }
         return 0;
     case AppearanceChanged:
@@ -315,7 +323,7 @@ int showWindow(const std::wstring& name, int show) {
     wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
     wc.lpszClassName = name.c_str();
     if (!RegisterClassExW(&wc)) return 1;
-    loadPalette();
+    loadPreferences();
     monitoring = launch.monitor;
     HWND window = CreateWindowExW(0, name.c_str(), Title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr, wc.hInstance, nullptr);
@@ -377,7 +385,6 @@ extern "C" int run_desktop(const wchar_t* description, int show) {
         }
         RoUninitialize();
     }
-    if (result) MessageBoxW(nullptr, L"无法打开独立窗口，请检查本机服务与启动器版本。\n"
-                             L"现有训练任务不受影响。", Title, MB_OK | MB_ICONERROR);
+    if (result) MessageBoxW(nullptr, uiText(L"无法打开独立窗口，请检查本机服务与启动器版本。\n现有训练任务不受影响。", L"Cannot open the desktop window. Check the local service and launcher version.\nExisting training jobs are unaffected."), Title, MB_OK | MB_ICONERROR);
     return result;
 }

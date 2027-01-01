@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, shallowRef, watch, type Ref } from 'vue'
 import { api, notify, online, snapshot } from '../client'
 import { readWorkflow } from './graph'
@@ -26,7 +27,7 @@ async function flush() {
       await api('/workflow-drafts', { key, flow }, false, AbortSignal.timeout(8000))
       warned = false
     } catch {
-      if (!warned) notify('未能写入恢复文件，本窗口仍使用本地草稿。请及时保存工作流。')
+      if (!warned) notify(tx('未能写入恢复文件，本窗口仍使用本地草稿。请及时保存工作流。'))
       warned = true
     }
   }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { api } from '../http'
 import type { Progress, GradientReport } from './protocol'
@@ -26,7 +27,7 @@ watch([point, open], async ([record, show], _, onCleanup) => {
     return
   }
   if (!seq) {
-    error.value = '此记录没有事件序号'
+    error.value = tx('此记录没有事件序号')
     return
   }
   if (recent.has(seq)) {
@@ -44,7 +45,8 @@ watch([point, open], async ([record, show], _, onCleanup) => {
     )
     if (cancel.signal.aborted) return
     const row = page.events[0]
-    if (row?.seq !== seq || row.step !== record.step || !row.gradients) throw Error('未找到对应的梯度记录')
+    if (row?.seq !== seq || row.step !== record.step || !row.gradients)
+      throw Error(tx('未找到对应的梯度记录'))
     if (recent.size >= 8) recent.delete(recent.keys().next().value!)
     recent.set(seq, row.gradients)
     data.value = row.gradients
@@ -60,30 +62,30 @@ const number = (value: number) => (value === 0 ? '0' : value.toPrecision(5))
     v-if="point"
     @toggle="open = ($event.target as HTMLDetailsElement).open"
   >
-    <summary>分层梯度 · 第 {{ point?.step }} 步 · {{ point.gradient_layers }} 组</summary>
+    <summary>{{ tx('分层梯度 · 第 {0} 步 · {1} 组', point?.step, point.gradient_layers) }}</summary>
     <template v-if="open">
       <div class="flex-row">
-        <select v-model="step" aria-label="梯度记录步">
-          <option :value="0">跟随最新记录</option>
-          <option v-for="p in reports" :value="p.step" :key="p.step">第 {{ p.step }} 步</option>
+        <select v-model="step" :aria-label="tx('梯度记录步')">
+          <option :value="0">{{ tx('跟随最新记录') }}</option>
+          <option v-for="p in reports" :value="p.step" :key="p.step">{{ tx('第 {0} 步', p.step) }}</option>
         </select>
-        <span>梯度取自裁剪前。变化量为更新后与更新前的权重 L2 范数之差。</span>
+        <span>{{ tx('梯度取自裁剪前。变化量为更新后与更新前的权重 L2 范数之差。') }}</span>
       </div>
       <p v-if="error" class="error">{{ error }}</p>
-      <p v-else-if="!data" role="status">正在读取第 {{ point.step }} 步…</p>
+      <p v-else-if="!data" role="status">{{ tx('正在读取第 {0} 步…', point.step) }}</p>
       <div v-else class="split-metrics">
         <table>
           <thead>
             <tr>
-              <th>训练层</th>
-              <th>梯度 L2</th>
-              <th>权重 L2</th>
-              <th>变化量</th>
+              <th>{{ tx('训练层') }}</th>
+              <th>{{ tx('梯度 L2') }}</th>
+              <th>{{ tx('权重 L2') }}</th>
+              <th>{{ tx('变化量') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="row in data.layers" :key="row.layer">
-              <td>{{ row.layer === -1 ? '共享调制' : row.layer }}</td>
+              <td>{{ row.layer === -1 ? tx('共享调制') : row.layer }}</td>
               <td>{{ number(row.grad) }}</td>
               <td>{{ number(row.weight) }}</td>
               <td>{{ row.change > 0 ? '+' : '' }}{{ number(row.change) }}</td>
@@ -94,10 +96,10 @@ const number = (value: number) => (value === 0 ? '0' : value.toPrecision(5))
           <table>
             <thead>
               <tr>
-                <th>LoRA Down 投影</th>
-                <th>通道</th>
-                <th>梯度 L2</th>
-                <th>相对 RMS</th>
+                <th>{{ tx('LoRA Down 投影') }}</th>
+                <th>{{ tx('通道') }}</th>
+                <th>{{ tx('梯度 L2') }}</th>
+                <th>{{ tx('相对 RMS') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -109,7 +111,7 @@ const number = (value: number) => (value === 0 ? '0' : value.toPrecision(5))
               </tr>
             </tbody>
           </table>
-          <p>每个投影取一个输入通道，按梯度范数与该投影各列梯度范数的均方根之比排序。</p>
+          <p>{{ tx('每个投影取一个输入通道，按梯度范数与该投影各列梯度范数的均方根之比排序。') }}</p>
         </section>
       </div>
     </template>

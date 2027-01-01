@@ -71,11 +71,11 @@ void loadTasks(HINTERNET host, const wstring& headers, Sample& sample) {
         }
     }
     if (queued != sample.queued) throw Conflict{};
-    if (!executing.empty()) sample.names = L"执行中  " + executing;
+    if (!executing.empty()) sample.names = uiText(L"执行中  ", L"Running  ·  ") + executing;
     if (!waiting.empty()) {
         if (!sample.names.empty()) sample.names += L"  ·  ";
-        sample.names += L"排队  " + waiting;
-        if (queued > 2) sample.names += L" 等 " + std::to_wstring(queued) + L" 项";
+        sample.names += uiText(L"排队  ", L"Queued  ·  ") + waiting;
+        if (queued > 2) sample.names += uiText(L" 等 ", L"  ·  Total ") + std::to_wstring(queued) + uiText(L" 项", L"");
     }
 }
 
@@ -130,7 +130,7 @@ Sample shutdown(HINTERNET host, const Launch& launch, const wstring& headers,
         }
         Sleep(attempt < 10 ? 100 : 500);
     } while (GetTickCount64() < deadline);
-    result.problem = L"服务仍在收尾，可能正在保存训练进度。没有强制结束进程，请稍后重试。";
+    result.problem = uiText(L"服务仍在收尾，可能正在保存训练进度。没有强制结束进程，请稍后重试。", L"The service may still be saving your progress. It is still running. Try again shortly.");
     return result;
 }
 }

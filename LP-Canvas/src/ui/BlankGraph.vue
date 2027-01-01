@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { classic } from '../theme'
 import WorkflowGlyph from './WorkflowGlyph.vue'
 import { startOpen } from './setup'
@@ -28,11 +29,11 @@ defineEmits<{ add: [] }>()
     <WorkflowGlyph v-else width="192" height="106" />
     <button v-if="!readonly" class="primary" @click="startOpen = 'templates'">
       <PanelsTopLeft :size="16" />
-      从模板开始
+      {{ tx('从模板开始') }}
     </button>
     <button v-if="!readonly" class="outline" @click="$emit('add')">
       <Plus :size="16" />
-      添加第一个节点
+      {{ tx('添加第一个节点') }}
     </button>
   </div>
 </template>

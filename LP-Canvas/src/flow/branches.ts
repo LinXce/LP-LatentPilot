@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import type { Block, Link, Workflow } from './types.ts'
 import { orientSaveLinks } from './outputLinks.ts'
 import { exceedsCapacity } from './workflowSize.ts'
@@ -74,7 +75,7 @@ export function isolate(w: Workflow, key: string, newId = () => crypto.randomUUI
   const { targets, consumers, dependencies } = branchIndex(w)
   const shared = (k: string) =>
     (targets.get(k)?.length ?? 0) > 1 && targets.get(k)!.some((t) => t.id === w.target)
-  if (!shared(key)) throw Error('请先选择共享此节点的训练目标')
+  if (!shared(key)) throw Error(tx('请先选择共享此节点的训练目标'))
   const copies = new Map<string, string>()
   const todo = [key]
   while (todo.length) {
@@ -104,6 +105,6 @@ export function isolate(w: Workflow, key: string, newId = () => crypto.randomUUI
     while (nodes.some((m) => Math.abs(m.x - next.x) < 252 && Math.abs(m.y - next.y) < 226)) next.y += 232
     nodes.push(next)
   }
-  if (exceedsCapacity(nodes.length, edges.length)) throw Error('拆分会超出工作流容量')
+  if (exceedsCapacity(nodes.length, edges.length)) throw Error(tx('拆分会超出工作流容量'))
   return { nodes, edges: orientSaveLinks({ nodes, edges }, 'canvas'), selected: copies.get(key)! }
 }

@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { policies, policyHints } from './acceleration.ts'
 import { branchCatalog, node, selection } from './graph.ts'
 import { display } from './labels.ts'
@@ -62,27 +63,27 @@ export function starterPlan(source: Workflow, snapshot: Snapshot, options: Start
     modes,
     direction: slider ? direction : undefined,
     directions,
-    duration: epochs ? epochs + ' 轮' : get('training.max_steps') + ' 步',
-    save: interval ? '每 ' + interval + ' 轮保存' : '每 ' + get('training.save_every') + ' 步保存',
+    duration: epochs ? tx('{0} 轮', epochs) : tx('{0} 步', get('training.max_steps')),
+    save: interval ? tx('每 {0} 轮保存', interval) : tx('每 {0} 步保存', get('training.save_every')),
     size: String(get('data.resolution')),
     scope:
       (Array.isArray(blocks) && blocks.length
-        ? '第 ' + ranges(blocks).replaceAll('-', '–') + ' 层'
-        : '全部层') +
+        ? tx('第 {0} 层', ranges(blocks).replaceAll('-', '–'))
+        : tx('全部层')) +
       '，' +
       display(get('lora.targets')),
     rank: 'Rank ' + get('lora.rank') + ' / Alpha ' + get('lora.alpha'),
     optimizer: display(get('training.optimizer')),
     rate: String(get('training.learning_rate')),
     warmup: ratio
-      ? '预热 ' + Number((ratio * 100).toFixed(2)) + '%'
+      ? tx('预热 {0}%', Number((ratio * 100).toFixed(2)))
       : warmup
-        ? '预热 ' + warmup + ' 步'
+        ? tx('预热 {0} 步', warmup)
         : '',
     compute:
       runtime.params['runtime.compute_mode'] || !policy
         ? display(get('runtime.compute_mode'))
-        : '由加速策略决定',
+        : tx('由加速策略决定'),
   } as const
 }
 export type StarterPlan = ReturnType<typeof starterPlan>

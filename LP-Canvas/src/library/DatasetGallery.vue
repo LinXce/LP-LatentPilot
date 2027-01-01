@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
 import {
   AlertTriangle,
@@ -29,7 +30,7 @@ const adjusted = computed(
   () =>
     new Map(
       changes.value.flatMap((v) =>
-        'image' in v ? [[v.image.toLowerCase(), v.exclude ? '已排除' : '已裁切'] as const] : [],
+        'image' in v ? [[v.image.toLowerCase(), Boolean(v.exclude)] as const] : [],
       ),
     ),
 )
@@ -94,15 +95,15 @@ watch(
 
 <template>
   <div class="dataset-gallery" :class="{ unbound: !params }">
-    <section v-if="params" class="gallery-list" aria-label="数据集图片" :aria-busy="busy">
+    <section v-if="params" class="gallery-list" :aria-label="tx('数据集图片')" :aria-busy="busy">
       <div class="gallery-tools">
         <label class="search-field">
           <Search :size="15" />
           <input
             type="search"
             v-model="query"
-            aria-label="搜索图片"
-            placeholder="搜索图片文件名或子目录"
+            :aria-label="tx('搜索图片')"
+            :placeholder="tx('搜索图片文件名或子目录')"
             :disabled="!page"
             maxlength="150"
             @keydown.esc="
@@ -124,8 +125,8 @@ watch(
         <button
           type="button"
           @click="refresh"
-          aria-label="刷新图片列表"
-          title="重新读取目录"
+          :aria-label="tx('刷新图片列表')"
+          :title="tx('重新读取目录')"
           :disabled="busy && !page"
         >
           <RefreshCw :size="16" />
@@ -135,9 +136,9 @@ watch(
         <span :title="folder" dir="rtl">
           <bdi>{{ folder }}</bdi>
         </span>
-        <small>{{ params['data.recursive'] ? '包含子目录' : '仅当前目录' }}</small>
+        <small>{{ params['data.recursive'] ? tx('包含子目录') : tx('仅当前目录') }}</small>
       </div>
-      <div class="gallery-filters" role="group" aria-label="按标签状态筛选" v-if="page">
+      <div class="gallery-filters" role="group" :aria-label="tx('按标签状态筛选')" v-if="page">
         <button
           type="button"
           v-for="key in visibleFilters"
@@ -154,28 +155,33 @@ watch(
           :aria-pressed="state === 'review'"
           @click="filter('review')"
         >
-          需查看
+          {{ tx('需查看') }}
           <span>{{ page.counts.review }}</span>
         </button>
       </div>
-      <p v-if="page?.skipped" class="gallery-warning">已跳过 {{ page.skipped }} 个无法访问的文件或目录</p>
+      <p v-if="page?.skipped" class="gallery-warning">
+        {{ tx('已跳过 {0} 个无法访问的文件或目录', page.skipped) }}
+      </p>
       <div v-if="error" class="gallery-empty" role="alert">
         <AlertTriangle />
         {{ error }}
-        <button type="button" class="outline" @click="refresh">重新读取</button>
+        <button type="button" class="outline" @click="refresh">{{ tx('重新读取') }}</button>
       </div>
       <div v-else-if="!page || !page.items.length" class="gallery-empty" role="status">
         <Images />
-        <span v-if="busy">正在读取图片列表…</span>
+        <span v-if="busy">{{ tx('正在读取图片列表…') }}</span>
         <template v-else-if="query || state !== 'all'">
-          <span>没有符合条件的图片</span>
-          <button type="button" class="outline" @click="clearFilters">清除筛选</button>
+          <span>{{ tx('没有符合条件的图片') }}</span>
+          <button type="button" class="outline" @click="clearFilters">{{ tx('清除筛选') }}</button>
         </template>
         <template v-else>
-          <strong>当前目录没有可预览的图片</strong>
+          <strong>{{ tx('当前目录没有可预览的图片') }}</strong>
           <span>
-            支持 JPG、PNG、WebP、BMP{{
-              params['data.recursive'] ? '' : '，可在数据集设置中开启「包含子目录」'
+            {{
+              tx(
+                '支持 JPG、PNG、WebP、BMP{0}',
+                params['data.recursive'] ? '' : tx('，可在数据集设置中开启「包含子目录」'),
+              )
             }}
           </span>
         </template>
@@ -186,7 +192,10 @@ watch(
           :key="photo.id"
           :data-photo="photo.id"
           class="gallery-tile"
-          :class="{ selected: i === index, excluded: adjusted.get(photo.name.toLowerCase()) === '已排除' }"
+          :class="{
+            selected: i === index,
+            excluded: adjusted.get(photo.name.toLowerCase()),
+          }"
         >
           <button
             class="gallery-select"
@@ -206,7 +215,7 @@ watch(
               />
               <ImageOff v-else-if="thumbs.get(photo.id)?.error" />
               <span v-if="adjusted.has(photo.name.toLowerCase())" class="gallery-flag">
-                {{ adjusted.get(photo.name.toLowerCase()) }}
+                {{ adjusted.get(photo.name.toLowerCase()) ? tx('已排除') : tx('已裁切') }}
               </span>
               <span
                 v-else-if="photo.state === 'missing' || photo.state === 'conflict'"
@@ -224,13 +233,13 @@ watch(
             <small v-if="thumbs.get(photo.id)?.url">
               {{ thumbs.get(photo.id)?.width }} × {{ thumbs.get(photo.id)?.height }}
             </small>
-            <small v-else>{{ thumbs.get(photo.id)?.error ? '无法预览' : '…' }}</small>
+            <small v-else>{{ thumbs.get(photo.id)?.error ? tx('无法预览') : '…' }}</small>
           </button>
           <button
             type="button"
             class="gallery-enlarge"
-            :aria-label="'查看大图 ' + photo.name"
-            title="查看大图"
+            :aria-label="tx('查看大图 {0}', photo.name)"
+            :title="tx('查看大图')"
             @click="open(i)"
           >
             <ZoomIn :size="16" />
@@ -238,8 +247,13 @@ watch(
         </div>
       </div>
       <div v-if="page && page.total > page.limit" class="gallery-pager">
-        <span>共 {{ page.total }} 张</span>
-        <button type="button" aria-label="图片上一页" :disabled="!page.offset || busy" @click="flip(-1)">
+        <span>{{ tx('共 {0} 张', page.total) }}</span>
+        <button
+          type="button"
+          :aria-label="tx('图片上一页')"
+          :disabled="!page.offset || busy"
+          @click="flip(-1)"
+        >
           <ChevronLeft :size="16" />
         </button>
         <span>
@@ -247,7 +261,7 @@ watch(
         </span>
         <button
           type="button"
-          aria-label="图片下一页"
+          :aria-label="tx('图片下一页')"
           :disabled="page.offset + page.limit >= page.total || busy"
           @click="flip(1)"
         >
@@ -255,7 +269,7 @@ watch(
         </button>
       </div>
     </section>
-    <aside class="gallery-detail" ref="detail" aria-label="图片详情">
+    <aside class="gallery-detail" ref="detail" :aria-label="tx('图片详情')">
       <template v-if="params && page && current && !error">
         <div class="gallery-file">
           <strong>{{ current.name }}</strong>
@@ -276,7 +290,7 @@ watch(
           v-else
           class="gallery-cover"
           type="button"
-          aria-label="放大所选图片"
+          :aria-label="tx('放大所选图片')"
           @click="viewer = true"
           :disabled="!currentThumb?.url"
         >
@@ -288,13 +302,19 @@ watch(
           <Images v-else :size="22" />
         </button>
         <div class="gallery-warning quality-notes" v-if="current.issues?.length">
-          <div v-if="current.issues.includes('unreadable')">图片无法读取或超出预览限制，请检查源文件。</div>
-          <div v-if="current.issues.includes('bad_caption')">标签文件无法读取、为空或格式异常。</div>
-          <div v-if="current.peer">
-            共 {{ current.peer.count }} 张文件内容相同，另一张是 {{ current.peer.name }}
+          <div v-if="current.issues.includes('unreadable')">
+            {{ tx('图片无法读取或超出预览限制，请检查源文件。') }}
           </div>
-          <div v-if="current.issues.includes('small')">短边小于 512 像素，请核对细节。</div>
-          <div v-if="current.issues.includes('wide')">长边超过短边的 3 倍，请留意训练裁剪。</div>
+          <div v-if="current.issues.includes('bad_caption')">
+            {{ tx('标签文件无法读取、为空或格式异常。') }}
+          </div>
+          <div v-if="current.peer">
+            {{ tx('共 {0} 张文件内容相同，另一张是 {1}', current.peer.count, current.peer.name) }}
+          </div>
+          <div v-if="current.issues.includes('small')">{{ tx('短边小于 512 像素，请核对细节。') }}</div>
+          <div v-if="current.issues.includes('wide')">
+            {{ tx('长边超过短边的 3 倍，请留意训练裁剪。') }}
+          </div>
         </div>
         <AdjustLabels
           v-if="draft"
@@ -316,21 +336,24 @@ watch(
         />
       </template>
       <p v-else-if="params && !$slots.default" role="status">
-        {{ busy ? '正在读取…' : '选择图片查看文本标签' }}
+        {{ busy ? tx('正在读取…') : tx('选择图片查看文本标签') }}
       </p>
       <details v-if="page?.quality" class="gallery-summary">
-        <summary>整个目录的检查统计</summary>
-        <div v-for="(size, i) in ['短边小于 512', '短边 512–1023', '短边 1024 及以上']" :key="i">
+        <summary>{{ tx('整个目录的检查统计') }}</summary>
+        <div
+          v-for="(size, i) in [tx('短边小于 512'), tx('短边 512–1023'), tx('短边 1024 及以上')]"
+          :key="i"
+        >
           <span>{{ size }}</span>
-          <span>{{ page.quality.sizes[i] }} 张</span>
+          <span>{{ tx('{0} 张', page.quality.sizes[i]) }}</span>
         </div>
-        <strong v-if="page.quality.tags.length">常见标签</strong>
+        <strong v-if="page.quality.tags.length">{{ tx('常见标签') }}</strong>
         <div v-for="[word, count] in page.quality.tags" :key="word">
           <span>{{ word }}</span>
-          <span>{{ count }} 张</span>
+          <span>{{ tx('{0} 张', count) }}</span>
         </div>
-        <small v-if="page.quality.limited">部分超长标签或超出统计上限的词未计入。</small>
-        <small>仅统计可读图片的尺寸。检查提示供参考，不会修改或排除素材。</small>
+        <small v-if="page.quality.limited">{{ tx('部分超长标签或超出统计上限的词未计入。') }}</small>
+        <small>{{ tx('仅统计可读图片的尺寸。检查提示供参考，不会修改或排除素材。') }}</small>
       </details>
       <slot />
     </aside>

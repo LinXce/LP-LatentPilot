@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch, onScopeDispose, defineAsyncComponent } from 'vue'
 import {
   Box,
@@ -74,9 +75,27 @@ const ModelDownload = defineAsyncComponent(() => import('./models/ModelDownload.
 const ModelQuantize = defineAsyncComponent(() => import('./models/ModelQuantize.vue'))
 const versionsFor = ref(opened.value?.versions)
 const tabs = [
-  { id: 'model', label: '模型', icon: Box },
-  { id: 'dataset', label: '数据集', icon: Database },
-  { id: 'workflow', label: '工作流', icon: Workflow },
+  {
+    id: 'model',
+    get label() {
+      return tx('模型')
+    },
+    icon: Box,
+  },
+  {
+    id: 'dataset',
+    get label() {
+      return tx('数据集')
+    },
+    icon: Database,
+  },
+  {
+    id: 'workflow',
+    get label() {
+      return tx('工作流')
+    },
+    icon: Workflow,
+  },
 ] as const
 const kind = ref<Kind>(opened.value?.kind ?? 'model')
 const inline = !!opened.value?.page
@@ -144,7 +163,7 @@ const modelsVisible = () =>
   !!modelPage.value && !tool.value && !form.value && !removing.value && !pending.value
 async function completed(item: { name: string; id: string }) {
   await load(offset.value, active.value || item.id, true)
-  notice.value = '模型已就绪 · ' + item.name
+  notice.value = tx('模型已就绪 · {0}', item.name)
 }
 const { label: transferLabel, follow } = useModelActivity(modelsVisible, completed)
 const { label: packingLabel, follow: followPacking } = useModelActivity(
@@ -201,17 +220,17 @@ const shownAccess = computed(
 const action = computed(() =>
   paired.value
     ? host.value
-      ? '填入正负目录'
-      : '新建 Slider LoRA'
+      ? tx('填入正负目录')
+      : tx('新建 Slider LoRA')
     : !host.value
-      ? '添加到画布'
+      ? tx('添加到画布')
       : append.value
-        ? '添加数据集'
+        ? tx('添加数据集')
         : kind.value === 'model'
-          ? '填入模型路径'
+          ? tx('填入模型路径')
           : directoryOnly.value
-            ? '填入数据目录'
-            : '应用目录与标签',
+            ? tx('填入数据目录')
+            : tx('应用目录与标签'),
 )
 const canCapture = computed(
   () =>
@@ -243,7 +262,7 @@ async function saved(key: string) {
   tool.value = undefined
   form.value = undefined
   await reload(key)
-  if (row.value?.id === key) notice.value = '已保存到本机资源库'
+  if (row.value?.id === key) notice.value = tx('已保存到本机资源库')
 }
 watch([kind, query, active], () => {
   notice.value = ''
@@ -258,61 +277,63 @@ watch(
 async function agentChanged(key: string, revision: number) {
   await load(offset.value, key, true)
   if (row.value?.id === key && row.value.revision >= revision)
-    notice.value = '已刷新到第 ' + row.value.revision + ' 版，当前画布保持原样'
+    notice.value = tx('已刷新到第 {0} 版，当前画布保持原样', row.value.revision)
 }
 async function remove() {
   if (await removeItem()) {
     await load(offset.value)
-    notice.value = '条目已移除'
+    notice.value = tx('条目已移除')
   }
 }
 </script>
 <template>
   <Modal
     :inline="inline"
-    :title="inline ? title + '管理' : '资源库'"
+    :title="inline ? tx('{0}管理', title) : tx('资源库')"
     class="resource-window"
     :class="{ 'with-gallery': kind === 'dataset' && canPreviewDataset }"
     @close="close"
   >
-    <template #heading><span class="shelf-tag">本机</span></template>
+    <template #heading>
+      <span class="shelf-tag">{{ tx('本机') }}</span>
+    </template>
     <div v-if="tool" class="model-tool-title">
       <button class="outline" :disabled="toolBusy" @click="tool = undefined">
         <ArrowLeft :size="16" />
-        返回模型库
+        {{ tx('返回模型库') }}
       </button>
       <h2>
         {{
           {
-            comfy: '导入 ComfyUI 模型',
-            scan: '扫描本地模型',
-            repair: '修复模型路径',
-            download: '下载模型',
-            quantize: '创建量化副本',
+            comfy: tx('导入 ComfyUI 模型'),
+            scan: tx('扫描本地模型'),
+            repair: tx('修复模型路径'),
+            download: tx('下载模型'),
+            quantize: tx('创建量化副本'),
           }[tool]
         }}
       </h2>
     </div>
     <div v-else class="shelf-head" :class="{ 'model-head': modelPage }" :inert="pending">
       <span v-if="inline" class="shelf-caption">
-        本机{{ title }}
+        {{ tx('本机{0}', title) }}
         <b>{{ total }}</b>
       </span>
-      <MenuTabs v-else id="shelf" v-model="kind" label="资源类型" :items="tabs" />
+      <MenuTabs v-else id="shelf" v-model="kind" :label="tx('资源类型')" :items="tabs" />
       <div class="actions" v-if="available">
         <button
           v-if="kind === 'model' && canInspect"
           @click="inspectWeights({ model: choice?.payload as Params | undefined, title: choice?.name })"
-          title="检查已有的 LoRA 或 LoKr 权重"
+          :title="tx('检查已有的 LoRA 或 LoKr 权重')"
         >
           <FileSearch />
-          检查权重
+          {{ tx('检查权重') }}
         </button>
         <template v-if="workflow">
           <input ref="file" hidden type="file" accept=".json" @change="importFile" />
           <button @click="file?.click()">
             <FileUp />
-            导入文件
+            {{ tx('导入文件') }}
           </button>
         </template>
         <button
@@ -320,16 +341,16 @@ async function remove() {
           @click="create(true)"
           :title="
             append
-              ? '读取已连接到「数据集处理」的所有数据集'
-              : '读取下方选中的' + (kind === 'model' ? '底模' : '数据集') + '节点'
+              ? tx('读取已连接到「数据集处理」的所有数据集')
+              : tx('读取下方选中的{0}节点', kind === 'model' ? tx('底模') : tx('数据集'))
           "
         >
           <Save />
-          {{ append ? '保存所连数据集' : '从节点保存' }}
+          {{ append ? tx('保存所连数据集') : tx('从节点保存') }}
         </button>
         <button v-if="kind === 'dataset' && supportsPairs" @click="create(false, true)">
           <ImagePlus />
-          新建配对图片
+          {{ tx('新建配对图片') }}
         </button>
         <template v-if="modelPage">
           <button v-if="canQuantize && packingLabel" class="outline" @click="quantize(true)">
@@ -338,40 +359,42 @@ async function remove() {
           </button>
           <button @click="tool = 'repair'">
             <FolderSync />
-            修复路径
+            {{ tx('修复路径') }}
           </button>
-          <button class="outline" aria-label="下载模型" @click="downloadModel()">
+          <button class="outline" :aria-label="tx('下载模型')" @click="downloadModel()">
             <Download />
-            下载模型
+            {{ tx('下载模型') }}
             <span class="model-transfer" v-if="transferLabel">{{ transferLabel }}</span>
           </button>
         </template>
         <button v-else-if="!pairsOnly" class="primary" @click="create()">
           <Plus />
-          {{ workflow ? (activePage.binding ? '另存为副本' : '保存当前工作流') : '新建' + title }}
+          {{
+            workflow ? (activePage.binding ? tx('另存为副本') : tx('保存当前工作流')) : tx('新建{0}', title)
+          }}
         </button>
       </div>
     </div>
-    <nav class="model-entry" aria-label="接入本地模型" v-if="modelPage && !tool" :inert="pending">
-      <button @click="tool = 'comfy'" aria-label="导入 ComfyUI 模型">
+    <nav class="model-entry" :aria-label="tx('接入本地模型')" v-if="modelPage && !tool" :inert="pending">
+      <button @click="tool = 'comfy'" :aria-label="tx('导入 ComfyUI 模型')">
         <FolderInput />
         <span>
-          <strong>导入 ComfyUI 模型</strong>
-          <small>识别整合包和外部路径配置</small>
+          <strong>{{ tx('导入 ComfyUI 模型') }}</strong>
+          <small>{{ tx('识别整合包和外部路径配置') }}</small>
         </span>
       </button>
-      <button @click="tool = 'scan'" aria-label="扫描本地模型">
+      <button @click="tool = 'scan'" :aria-label="tx('扫描本地模型')">
         <FolderSearch />
         <span>
-          <strong>扫描本地模型</strong>
-          <small>多目录匹配底模与分件</small>
+          <strong>{{ tx('扫描本地模型') }}</strong>
+          <small>{{ tx('多目录匹配底模与分件') }}</small>
         </span>
       </button>
-      <button @click="create()" aria-label="手动添加模型">
+      <button @click="create()" :aria-label="tx('手动添加模型')">
         <FolderPlus />
         <span>
-          <strong>手动添加模型</strong>
-          <small>指定权重、分词器和搜索目录</small>
+          <strong>{{ tx('手动添加模型') }}</strong>
+          <small>{{ tx('指定权重、分词器和搜索目录') }}</small>
         </span>
       </button>
     </nav>
@@ -401,26 +424,33 @@ async function remove() {
       @done="imported"
     />
     <p v-if="available && !workflow && !supportsSets" class="shelf-warn shelf-compat" role="status">
-      当前服务仅支持单组。请在任务结束后从「设置 → 资源与服务」退出旧服务，重新打开启动器即可使用多路径。
+      {{
+        tx(
+          '当前服务仅支持单组。请在任务结束后从「设置 → 资源与服务」退出旧服务，重新打开启动器即可使用多路径。',
+        )
+      }}
     </p>
     <section
       v-if="!tool"
       id="shelf-panel"
       class="shelf-body"
       :role="inline ? 'region' : 'tabpanel'"
-      :aria-label="inline ? title + '资源' : undefined"
+      :aria-label="inline ? tx('{0}资源', title) : undefined"
       :aria-labelledby="inline ? undefined : 'shelf-' + kind"
       :inert="pending"
     >
       <div class="shelf-offline" v-if="!available">
-        <strong>{{ online ? '当前引擎未提供资源库' : '请先连接本机引擎' }}</strong>
+        <strong>{{ online ? tx('当前引擎未提供资源库') : tx('请先连接本机引擎') }}</strong>
         <p>
-          模型、数据集和命名工作流保存在 LP-Trainer
-          的本机服务目录。离线时可以导入或导出工作流文件，也可以打开最近草稿。
+          {{
+            tx(
+              '模型、数据集和命名工作流保存在 LP-Trainer 的本机服务目录。离线时可以导入或导出工作流文件，也可以打开最近草稿。',
+            )
+          }}
         </p>
         <button class="outline" :disabled="connecting" @click="reconnect">
           <RefreshCw />
-          重新连接
+          {{ tx('重新连接') }}
         </button>
       </div>
       <template v-else>
@@ -442,7 +472,7 @@ async function remove() {
         <div ref="side" class="shelf-detail" :aria-busy="loading">
           <p v-if="error" class="error" role="alert">{{ error }}</p>
           <p v-else-if="notice" role="status">{{ notice }}</p>
-          <p v-if="loading" role="status">正在读取{{ title }}…</p>
+          <p v-if="loading" role="status">{{ tx('正在读取{0}…', title) }}</p>
           <template v-else-if="row">
             <AgentReference
               :row="row"
@@ -452,10 +482,10 @@ async function remove() {
             />
             <div class="shelf-meta">
               <span>
-                更新于
+                {{ tx('更新于') }}
                 <time>{{ dateLabel.format(row.updated) }}</time>
                 <span v-if="canOrder" class="shelf-access">
-                  {{ shownAccess ? '访问于 ' + dateLabel.format(shownAccess) : '尚未访问' }}
+                  {{ shownAccess ? tx('访问于 {0}', dateLabel.format(shownAccess)) : tx('尚未访问') }}
                 </span>
               </span>
               <div class="actions">
@@ -466,38 +496,38 @@ async function remove() {
                   @click="versionsFor = versionsFor === row.id ? undefined : row.id"
                 >
                   <History />
-                  {{ versionsFor === row.id ? '返回预览' : '版本管理' }}
+                  {{ versionsFor === row.id ? tx('返回预览') : tx('版本管理') }}
                 </button>
                 <button
                   v-if="canQuantize"
                   class="outline"
                   :disabled="pending || !choice || !!choice.issues.length"
-                  title="压缩所选路径组的底模主干，保留原文件"
+                  :title="tx('压缩所选路径组的底模主干，保留原文件')"
                   @click="quantize()"
                 >
                   <Shrink />
-                  量化副本
+                  {{ tx('量化副本') }}
                 </button>
                 <button @click="revise(row, 'edit', choiceIndex)">
                   <Pencil />
-                  {{ workflow ? '重命名' : '编辑' }}
+                  {{ workflow ? tx('重命名') : tx('编辑') }}
                 </button>
                 <button @click="revise(row, 'copy', choiceIndex)" :disabled="workflow && !graph">
                   <Copy />
-                  复制
+                  {{ tx('复制') }}
                 </button>
                 <button
                   v-if="workflow"
                   @click="exported(row)"
-                  title="导出跨设备副本，用同名资源替代本机路径，移除单图调整"
+                  :title="tx('导出跨设备副本，用同名资源替代本机路径，移除单图调整')"
                   :disabled="!graph"
                 >
                   <FileOutput />
-                  导出
+                  {{ tx('导出') }}
                 </button>
                 <button class="danger" @click="removing = row">
                   <Trash2 />
-                  移除
+                  {{ tx('移除') }}
                 </button>
               </div>
             </div>
@@ -509,13 +539,13 @@ async function remove() {
                 :graph="graph"
               />
               <WorkflowPreview v-else-if="graph" :graph="graph" />
-              <p class="error" v-else>当前画布无法读取此工作流，原件已保留。</p>
+              <p class="error" v-else>{{ tx('当前画布无法读取此工作流，原件已保留。') }}</p>
               <p v-if="unknown" class="shelf-warn">
-                包含当前引擎不支持的节点，打开后请检查连线和节点版本。
+                {{ tx('包含当前引擎不支持的节点，打开后请检查连线和节点版本。') }}
               </p>
             </template>
             <template v-else-if="paired && row.collection">
-              <p v-if="row.issues.length" class="error">目录失效，请编辑并重新选择两端图片。</p>
+              <p v-if="row.issues.length" class="error">{{ tx('目录失效，请编辑并重新选择两端图片。') }}</p>
               <PairGallery v-else :key="row.id + ':' + row.revision" :group="row.collection" />
             </template>
             <template v-else-if="choice">
@@ -524,7 +554,7 @@ async function remove() {
                 <p
                   v-if="
                     row.collection.entries[0]?.name &&
-                    row.collection.entries[0].name !== '数据集 1' &&
+                    row.collection.entries[0].name !== tx('数据集 1') &&
                     row.collection.entries[0].name !== row.name
                   "
                   class="shelf-effect"
@@ -534,20 +564,28 @@ async function remove() {
               </template>
               <CollectionPicker v-else-if="row.collection" v-model="choiceIndex" :row="row" />
               <p v-if="empty" class="shelf-effect">
-                「接入整组」会先填入空白的「数据集」节点，再把其余数据集按顺序接到「数据集处理」，可一次撤销。
+                {{
+                  tx(
+                    '「接入整组」会先填入空白的「数据集」节点，再把其余数据集按顺序接到「数据集处理」，可一次撤销。',
+                  )
+                }}
               </p>
               <p v-else-if="host && !choice.issues.length" class="shelf-effect">
                 <template v-if="row.kind === 'model'">
-                  将替换目标的全部模型路径。未指定的分件恢复自动查找，离线和下载设置保持不变。
+                  {{ tx('将替换目标的全部模型路径。未指定的分件恢复自动查找，离线和下载设置保持不变。') }}
                 </template>
                 <template v-else-if="append">
-                  将新建「数据集」节点，并追加到「数据集处理」的输入末尾，保留现有顺序。
+                  {{ tx('将新建「数据集」节点，并追加到「数据集处理」的输入末尾，保留现有顺序。') }}
                 </template>
                 <template v-else-if="directoryOnly">
-                  只更换图片目录，保留子目录、文本标签和训练设置。切换目录会清除旧图片的裁切、排除和独立蒙版。
+                  {{
+                    tx(
+                      '只更换图片目录，保留子目录、文本标签和训练设置。切换目录会清除旧图片的裁切、排除和独立蒙版。',
+                    )
+                  }}
                 </template>
                 <template v-else>
-                  更新目录、独立蒙版、图片调整和文本标签，保留节点的训练和验证设置。
+                  {{ tx('更新目录、独立蒙版、图片调整和文本标签，保留节点的训练和验证设置。') }}
                 </template>
               </p>
               <component
@@ -569,22 +607,27 @@ async function remove() {
             </template>
           </template>
           <section class="model-guide" v-else-if="modelPage && !query && !error">
-            <h2>接入第一套底模</h2>
-            <p>已有 ComfyUI 时，选择整合包最外层即可。导入只保存路径，不会复制权重。</p>
+            <h2>{{ tx('接入第一套底模') }}</h2>
+            <p>{{ tx('已有 ComfyUI 时，选择整合包最外层即可。导入只保存路径，不会复制权重。') }}</p>
             <dl>
-              <dt>主模型 DiT</dt>
-              <dd>选择 MOSS-Image Base / SFT、Anima 或 Krea 2 的权重。</dd>
-              <dt>文本编码器</dt>
-              <dd>把文本标签转换为模型能理解的特征。</dd>
+              <dt>{{ tx('主模型 DiT') }}</dt>
+              <dd>{{ tx('选择 MOSS-Image Base / SFT、Anima 或 Krea 2 的权重。') }}</dd>
+              <dt>{{ tx('文本编码器') }}</dt>
+              <dd>{{ tx('把文本标签转换为模型能理解的特征。') }}</dd>
               <dt>VAE</dt>
-              <dd>负责图像和潜空间之间的转换。</dd>
-              <dt>分词器</dt>
-              <dd>通常随 ComfyUI 或底模一起安装，选择根目录更容易找到。</dd>
+              <dd>{{ tx('负责图像和潜空间之间的转换。') }}</dd>
+              <dt>{{ tx('分词器') }}</dt>
+              <dd>{{ tx('通常随 ComfyUI 或底模一起安装，选择根目录更容易找到。') }}</dd>
             </dl>
             <p>
-              分件不齐时，可在扫描结果里只下载缺少的部分。添加后，{{
-                host ? '在下方选择目标节点并点「填入模型路径」' : '点击「添加到画布」创建底模节点'
-              }}。
+              {{
+                tx(
+                  '分件不齐时，可在扫描结果里只下载缺少的部分。添加后，{0}。',
+                  host
+                    ? tx('在下方选择目标节点并点「填入模型路径」')
+                    : tx('点击「添加到画布」创建底模节点'),
+                )
+              }}
             </p>
           </section>
           <div class="shelf-empty" v-else-if="!error">
@@ -592,27 +635,27 @@ async function remove() {
             <h2>
               {{
                 query
-                  ? '没有匹配的资源'
+                  ? tx('没有匹配的资源')
                   : workflow
-                    ? '保存常用工作流'
+                    ? tx('保存常用工作流')
                     : kind === 'model'
-                      ? '为模型绑定本机路径'
-                      : '管理图片与文本标签'
+                      ? tx('为模型绑定本机路径')
+                      : tx('管理图片与文本标签')
               }}
             </h2>
             <p v-if="!query">
               {{
                 workflow
-                  ? '保存当前画布，之后可从「打开工作流」继续编辑。'
+                  ? tx('保存当前画布，之后可从「打开工作流」继续编辑。')
                   : kind === 'model'
                     ? supportsSets
-                      ? '为底模添加完整管线或分件路径。同一底模可保存多套路径。'
-                      : '选择底模类型和本地管线，或单独指定分件。'
+                      ? tx('为底模添加完整管线或分件路径。同一底模可保存多套路径。')
+                      : tx('选择底模类型和本地管线，或单独指定分件。')
                     : pairsOnly
-                      ? '选择正负方向的图片目录，按相对子目录与文件名配对。'
+                      ? tx('选择正负方向的图片目录，按相对子目录与文件名配对。')
                       : supportsSets
-                        ? '添加图片目录和文本标签，再在工作流中设置训练和验证选项。'
-                        : '保存图片目录和文本标签等设置。'
+                        ? tx('添加图片目录和文本标签，再在工作流中设置训练和验证选项。')
+                        : tx('保存图片目录和文本标签等设置。')
               }}
             </p>
             <button
@@ -621,9 +664,9 @@ async function remove() {
               @click="create(false, pairsOnly)"
             >
               <Plus :size="16" />
-              {{ workflow ? '保存此画布' : pairsOnly ? '创建图片对' : '创建' + title + '条目' }}
+              {{ workflow ? tx('保存此画布') : pairsOnly ? tx('创建图片对') : tx('创建{0}条目', title) }}
             </button>
-            <button v-if="query" class="outline" @click="query = ''">清除搜索</button>
+            <button v-if="query" class="outline" @click="query = ''">{{ tx('清除搜索') }}</button>
           </div>
         </div>
       </template>
@@ -632,30 +675,37 @@ async function remove() {
       <template v-if="!workflow">
         <div class="shelf-target">
           <div class="target-choice">
-            目标节点
-            <select aria-label="目标节点" v-model="target" :disabled="pending">
+            {{ tx('目标节点') }}
+            <select :aria-label="tx('目标节点')" v-model="target" :disabled="pending">
               <option v-for="t in targets" :key="t.id" :value="t.id">{{ t.name }}</option>
               <option value="">
-                新建{{ paired ? 'Slider LoRA' : kind === 'model' ? '底模组件' : '数据集' }}节点
+                {{
+                  tx(
+                    '新建{0}节点',
+                    paired ? 'Slider LoRA' : kind === 'model' ? tx('底模组件') : tx('数据集'),
+                  )
+                }}
               </option>
             </select>
           </div>
-          <span v-if="shared > 1" class="shelf-warn">影响 {{ shared }} 个训练目标</span>
+          <span v-if="shared > 1" class="shelf-warn">{{ tx('影响 {0} 个训练目标', shared) }}</span>
           <label v-if="host?.kind === 'subset'">
             <input type="checkbox" v-model="directoryOnly" :disabled="pending" />
-            只替换目录
+            {{ tx('只替换目录') }}
           </label>
-          <span v-if="different" class="shelf-warn">会切换到 {{ different }} 并恢复相应的底模草稿</span>
+          <span v-if="different" class="shelf-warn">
+            {{ tx('会切换到 {0} 并恢复相应的底模草稿', different) }}
+          </span>
         </div>
         <button
           v-if="inline && kind === 'model' && snapshot.capabilities.features.includes('local_sampling')"
           class="outline"
           :disabled="pending || !choice || !!choice.issues.length"
-          title="在生图采样中使用当前底模和路径组"
+          :title="tx('在生图采样中使用当前底模和路径组')"
           @click="row && $emit('sample', row, choiceIndex)"
         >
           <ImagePlus :size="15" />
-          用此模型采样
+          {{ tx('用此模型采样') }}
         </button>
         <button
           v-if="multiData && row && !paired"
@@ -663,17 +713,17 @@ async function remove() {
           :disabled="pending || !!row.issues.length"
           :title="
             row.issues.length
-              ? '请先修复失效的数据集'
+              ? tx('请先修复失效的数据集')
               : empty
-                ? '填入空白节点并连接其余数据集'
+                ? tx('填入空白节点并连接其余数据集')
                 : append
-                  ? '追加到「数据集处理」的输入末尾，可一次撤销'
-                  : '新建「数据集处理」并连接全部数据集，保留现有节点'
+                  ? tx('追加到「数据集处理」的输入末尾，可一次撤销')
+                  : tx('新建「数据集处理」并连接全部数据集，保留现有节点')
           "
           @click="apply(row, false, choiceIndex, true)"
         >
           <Plus :size="16" />
-          {{ empty ? '接入整组' : append ? '添加全部数据集' : '新建整组数据集' }}
+          {{ empty ? tx('接入整组') : append ? tx('添加全部数据集') : tx('新建整组数据集') }}
         </button>
         <button
           class="primary"
@@ -690,7 +740,7 @@ async function remove() {
         </button>
       </template>
       <template v-else>
-        <span class="shelf-current" :title="doc.name">当前画布　{{ doc.name }}</span>
+        <span class="shelf-current" :title="doc.name">{{ tx('当前画布　{0}', doc.name) }}</span>
         <div class="grow" />
         <button
           v-if="versionsFor !== row?.id"
@@ -698,32 +748,36 @@ async function remove() {
           class="outline"
           @click="row && revise(row, 'update')"
         >
-          用当前画布更新
+          {{ tx('用当前画布更新') }}
         </button>
         <button class="primary" :disabled="pending || !graph" @click="row && apply(row, false)">
           <FolderInput />
-          打开工作流
+          {{ tx('打开工作流') }}
         </button>
       </template>
     </template>
     <EntryForm v-if="form" :initial="form" @close="form = undefined" @saved="saved($event.id)" />
     <Modal
       v-if="removing"
-      title="移除库中条目"
+      :title="tx('移除库中条目')"
       class="shelf-confirm"
       @close="!pending && (removing = undefined)"
     >
       <p v-if="removing.kind === 'workflow' && removing.info.file">
-        确认移除「{{ removing.name }}」及其工作流文件？文件将备份到
-        backups/workflows，当前画布和历史任务会保留。
-        <strong v-if="canVersion">手动保存的工作流版本也会移除。</strong>
+        {{
+          tx(
+            '确认移除「{0}」及其工作流文件？文件将备份到 backups/workflows，当前画布和历史任务会保留。',
+            removing.name,
+          )
+        }}
+        <strong v-if="canVersion">{{ tx('手动保存的工作流版本也会移除。') }}</strong>
       </p>
       <p v-else>
-        确认从资源库移除「{{ removing.name }}」？本机模型文件、图片、当前画布和历史任务均会保留。
+        {{ tx('确认从资源库移除「{0}」？本机模型文件、图片、当前画布和历史任务均会保留。', removing.name) }}
       </p>
       <template #footer>
-        <button :disabled="pending" @click="removing = undefined">取消</button>
-        <button class="danger" :disabled="pending" @click="remove">确认移除</button>
+        <button :disabled="pending" @click="removing = undefined">{{ tx('取消') }}</button>
+        <button class="danger" :disabled="pending" @click="remove">{{ tx('确认移除') }}</button>
       </template>
     </Modal>
   </Modal>

@@ -7,23 +7,24 @@ namespace tray {
 namespace {
 constexpr UINT Icon = 1;
 bool attached = false;
-std::wstring hint = L"LP-LatentPilot · 双击返回画布";
+std::wstring hint;
 NOTIFYICONDATAW info(HWND window) {
     NOTIFYICONDATAW data{sizeof(data)};
     data.hWnd = window;
     data.uID = Icon;
     data.uFlags = NIF_TIP | NIF_SHOWTIP;
-    wcsncpy_s(data.szTip, hint.c_str(), _TRUNCATE);
+    const auto* tip = hint.empty() ? uiText(L"LP-LatentPilot · 双击返回画布", L"LP-LatentPilot · Double-click to return to the canvas") : hint.c_str();
+    wcsncpy_s(data.szTip, tip, _TRUNCATE);
     return data;
 }
 
 void menu(HWND window) {
     HMENU popup = CreatePopupMenu();
     if (!popup) return;
-    AppendMenuW(popup, MF_STRING, 1, L"返回画布");
-    AppendMenuW(popup, MF_STRING, 2, L"显示轻量监视");
+    AppendMenuW(popup, MF_STRING, 1, uiText(L"返回画布", L"Back to canvas"));
+    AppendMenuW(popup, MF_STRING, 2, uiText(L"显示轻量监视", L"Show compact monitor"));
     AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(popup, MF_STRING, 3, L"退出 LP-LatentPilot");
+    AppendMenuW(popup, MF_STRING, 3, uiText(L"退出 LP-LatentPilot", L"Exit LP-LatentPilot"));
     SetMenuDefaultItem(popup, 1, FALSE);
     POINT pt;
     GetCursorPos(&pt);
@@ -55,7 +56,7 @@ void remove(HWND window) {
     auto data = info(window);
     Shell_NotifyIconW(NIM_DELETE, &data);
     attached = false;
-    hint = L"LP-LatentPilot · 双击返回画布";
+    hint.clear();
 }
 
 bool taskbarRestarted(UINT message) {
@@ -68,8 +69,8 @@ bool taskbarRestarted(UINT message) {
 void update(HWND window, const Sample& sample) {
     if (!attached) return;
     std::wstring next = L"LP-LatentPilot";
-    if (sample.replaced) next += L" · 服务已更换，请重新启动";
-    else if (!sample.received) next += L" · 连接中断";
+    if (sample.replaced) next += uiText(L" · 服务已更换，请重新启动", L" · Service changed. Restart the app.");
+    else if (!sample.received) next += uiText(L" · 连接中断", L" · Disconnected");
     else {
         next += L" · " + sample.stage;
         if (!sample.percentText.empty()) next += L" " + sample.percentText;

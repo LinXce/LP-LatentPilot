@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
 import { estimateLoRA, parseLayers, ranges } from '../flow/layers'
 import { notify } from '../notifications'
@@ -86,7 +87,7 @@ function choose(ids: number[], keepAnchor = false) {
   if (props.disabled) return
   if (!keepAnchor) anchor = undefined
   if (!ids.length) {
-    notify('请保留至少一层。空列表在引擎中代表全部层。')
+    notify(tx('请保留至少一层。空列表在引擎中代表全部层。'))
     return
   }
   emit(
@@ -116,28 +117,30 @@ function apply(e: Event) {
     <input
       :id="controlId || 'in-' + field"
       :value="ranges(ids)"
-      :placeholder="'全部层，例 0-5,12,20-' + (layout.depth - 1)"
+      :placeholder="tx('全部层，例 0-5,12,20-{0}', layout.depth - 1)"
       :disabled="disabled"
       @change="apply"
     />
     <div class="layer-actions">
-      <button :disabled="disabled" @click="selectAll">全选</button>
+      <button :disabled="disabled" @click="selectAll">{{ tx('全选') }}</button>
       <button
         :disabled="disabled || active.length === layout.depth"
         @click="choose(layerIds.filter((i) => !active.includes(i)))"
       >
-        反选
+        {{ tx('反选') }}
       </button>
       <button v-if="layout.depth > 10" :disabled="disabled" @click="choose(layerIds.slice(10))">
         10–{{ layout.depth - 1 }}
       </button>
-      <span>{{ active.length }} / {{ layout.depth }} 层</span>
+      <span>{{ tx('{0} / {1} 层', active.length, layout.depth) }}</span>
     </div>
-    <p v-if="invalid" class="warning">当前底模只支持 0–{{ layout.depth - 1 }} 层，请重新选择。</p>
+    <p v-if="invalid" class="warning">
+      {{ tx('当前底模只支持 0–{0} 层，请重新选择。', layout.depth - 1) }}
+    </p>
     <div
       class="layer-grid"
       role="group"
-      aria-label="训练层"
+      :aria-label="tx('训练层')"
       @pointermove="move"
       @pointerup="finish"
       @pointercancel="gesture = undefined"
@@ -147,7 +150,7 @@ function apply(e: Event) {
         v-for="i in layerIds"
         :key="i"
         :data-layer="i"
-        :aria-label="'第 ' + i + ' 层'"
+        :aria-label="tx('第 {0} 层', i)"
         :aria-pressed="active.includes(i)"
         :disabled="disabled"
         @pointerdown="start($event, i)"
@@ -156,14 +159,14 @@ function apply(e: Event) {
         {{ i }}
       </button>
     </div>
-    <span class="layer-tip" v-if="!disabled">拖动或按住 Shift 连选，单击可增减一层。</span>
+    <span class="layer-tip" v-if="!disabled">{{ tx('拖动或按住 Shift 连选，单击可增减一层。') }}</span>
     <div
       v-if="!invalid && names.every((n) => layout.targets.all.includes(n))"
       class="layer-result"
       aria-live="polite"
     >
-      {{ active.length * names.length }} 个投影
-      <template v-if="count != null">· 这些投影约 {{ count.toLocaleString() }} 个参数</template>
+      {{ tx('{0} 个投影', active.length * names.length) }}
+      <template v-if="count != null">{{ tx('· 这些投影约 {0} 个参数', count.toLocaleString()) }}</template>
     </div>
   </div>
 </template>

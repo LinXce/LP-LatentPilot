@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { onMounted, onBeforeUnmount, shallowRef, computed, defineAsyncComponent, watch } from 'vue'
 import {
   Pause,
@@ -144,7 +145,7 @@ onMounted(() => {
         !lockedDialogs.value
       )
         return false
-      if (legacy) notify('操作正在提交，请稍后再关闭窗口')
+      if (legacy) notify(tx('操作正在提交，请稍后再关闭窗口'))
       return true
     },
   )
@@ -206,9 +207,9 @@ function openMonitor() {
 const mismatch = computed(() => {
   const row = target.value
   if (!row) return ''
-  if (row.workflow !== doc.value.id) return '其他工作流'
-  if (row.target !== doc.value.target) return '其他训练分支'
-  if (inspecting.value && inspecting.value !== row.id) return '其他运行记录'
+  if (row.workflow !== doc.value.id) return tx('其他工作流')
+  if (row.target !== doc.value.target) return tx('其他训练分支')
+  if (inspecting.value && inspecting.value !== row.id) return tx('其他运行记录')
   return ''
 })
 function prepare() {
@@ -233,13 +234,13 @@ const tabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对�
       v-if="panel && editorVisible"
       ref="monitorPanel"
       class="run-panel"
-      aria-label="训练监视器"
+      :aria-label="tx('训练监视器')"
       :style="heightStyle"
     >
       <ResizeGrip
         v-if="!expanded && max > min"
         side="top"
-        label="调整训练监视器高度"
+        :label="tx('调整训练监视器高度')"
         :min="min"
         :max="max"
         :value="height"
@@ -248,19 +249,19 @@ const tabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对�
         @reset="saveHeight(0)"
       />
       <div class="queue-head">
-        <strong>任务队列</strong>
-        <small :title="'未完成 ' + activeCount + ' 项，共 ' + total + ' 项'">{{ total }}</small>
+        <strong>{{ tx('任务队列') }}</strong>
+        <small :title="tx('未完成 {0} 项，共 {1} 项', activeCount, total)">{{ total }}</small>
         <div class="grow" />
         <button
           :disabled="actionPending || !online || lost"
-          :title="paused ? '继续出队' : '暂停出队，不影响当前训练'"
+          :title="paused ? tx('继续出队') : tx('暂停出队，不影响当前训练')"
           @click="$event.detail <= 1 && pause()"
           @keydown="$event.repeat && ['Enter', ' '].includes($event.key) && $event.preventDefault()"
         >
           <component :is="paused ? Play : Pause" :size="14" />
-          {{ paused ? '继续' : '暂停' }}
+          {{ paused ? tx('继续') : tx('暂停') }}
         </button>
-        <button title="刷新任务" @click="refresh(true)"><RefreshCw :size="14" /></button>
+        <button :title="tx('刷新任务')" @click="refresh(true)"><RefreshCw :size="14" /></button>
       </div>
       <RunList @remove="removal = $event" />
       <div class="run-head">
@@ -269,24 +270,24 @@ const tabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对�
             v-for="t in tabs"
             :key="t"
             :class="{ selected: tab === t }"
-            :title="t === '快照' ? '复用部分参数、查看与导出训练工作流' : undefined"
+            :title="t === '快照' ? tx('复用部分参数、查看与导出训练工作流') : undefined"
             @click="tab = t"
           >
-            {{ t }}
+            {{ tx(t) }}
           </button>
         </div>
         <div class="grow" />
-        <span v-if="lost || !online" class="warning">连接中断，正在重试</span>
+        <span v-if="lost || !online" class="warning">{{ tx('连接中断，正在重试') }}</span>
         <button
           v-if="trialSource"
           class="outline trial-action"
-          aria-label="权重对比 · 当前任务"
-          title="在生图采样中对比本任务的导出权重"
+          :aria-label="tx('权重对比 · 当前任务')"
+          :title="tx('在生图采样中对比本任务的导出权重')"
           :disabled="lost || !online"
           @click="emit('trials', trialSource)"
         >
           <Images :size="15" />
-          <span>权重对比</span>
+          <span>{{ tx('权重对比') }}</span>
         </button>
         <button
           v-if="target && needsRecovery"
@@ -295,7 +296,7 @@ const tabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对�
           @click="recovery = target.id"
         >
           <ListChecks :size="14" />
-          恢复建议
+          {{ tx('恢复建议') }}
         </button>
         <button
           v-if="
@@ -309,7 +310,7 @@ const tabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对�
           @click="controlling = target.id"
         >
           <SlidersHorizontal :size="14" />
-          {{ target.live?.paused ? '训练已暂停' : '训练控制' }}
+          {{ target.live?.paused ? tx('训练已暂停') : tx('训练控制') }}
         </button>
         <button
           v-if="target && ['queued', 'starting', 'running'].includes(target.status)"
@@ -318,29 +319,29 @@ const tabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对�
           @click="confirming = target"
         >
           <component :is="target.status === 'queued' ? X : Square" :size="13" />
-          {{ target.status === 'queued' ? '取消排队' : '正常停止' }}
+          {{ target.status === 'queued' ? tx('取消排队') : tx('正常停止') }}
         </button>
         <button
           v-if="online && !readonly && snapshot.capabilities.features.includes('monitor')"
           class="light-monitor"
           :disabled="busy || actionPending || loadingGraph || lost"
-          aria-label="轻量监视"
-          title="轻量监视 · 释放画布，只显示训练摘要，返回可继续编辑"
+          :aria-label="tx('轻量监视')"
+          :title="tx('轻量监视 · 释放画布，只显示训练摘要，返回可继续编辑')"
           @click="openMonitor"
         >
           <Gauge :size="15" />
-          <span>轻量监视</span>
+          <span>{{ tx('轻量监视') }}</span>
         </button>
         <button
           class="resize-monitor"
           :aria-pressed="expanded"
-          :aria-label="expanded ? '还原监视器' : '展开监视器'"
-          :title="expanded ? '还原监视器 · Esc' : '展开监视器'"
+          :aria-label="expanded ? tx('还原监视器') : tx('展开监视器')"
+          :title="expanded ? tx('还原监视器 · Esc') : tx('展开监视器')"
           @click="expanded = !expanded"
         >
           <component :is="expanded ? Minimize2 : Maximize2" :size="15" />
         </button>
-        <button title="收起监视器" @click="panel = false"><ChevronDown :size="17" /></button>
+        <button :title="tx('收起监视器')" @click="panel = false"><ChevronDown :size="17" /></button>
       </div>
       <div class="run-body" v-if="target" :data-status="target.status" :data-current="target.id">
         <RunMeta
@@ -353,7 +354,7 @@ const tabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对�
         <div
           class="run-meter"
           role="progressbar"
-          aria-label="训练更新进度"
+          :aria-label="tx('训练更新进度')"
           :aria-valuenow="Math.floor(percent(target))"
           :aria-valuetext="stageText(target) + ' · ' + Math.floor(percent(target)) + '%'"
         >
@@ -368,13 +369,15 @@ const tabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对�
         <History v-else />
       </div>
       <div v-else class="tip empty-queue">
-        <template v-if="lost || !online">连接恢复后会重新读取队列，已提交的任务由本机引擎管理。</template>
-        <template v-else-if="runs.length || locating">正在读取任务…</template>
+        <template v-if="lost || !online">
+          {{ tx('连接恢复后会重新读取队列，已提交的任务由本机引擎管理。') }}
+        </template>
+        <template v-else-if="runs.length || locating">{{ tx('正在读取任务…') }}</template>
         <template v-else>
-          <span>从当前画布核对模型、数据和输出，预检通过后再排队。</span>
+          <span>{{ tx('从当前画布核对模型、数据和输出，预检通过后再排队。') }}</span>
           <button v-if="!readonly" class="outline" @click="prepare">
             <ListChecks :size="15" />
-            打开训练准备
+            {{ tx('打开训练准备') }}
           </button>
         </template>
       </div>
@@ -384,11 +387,15 @@ const tabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对�
         @close="removal = undefined"
         @removed="removed"
       />
-      <Modal v-if="switching" title="切换到轻量监视" @close="switching = false">
-        <p>训练会继续，所有页签的草稿将缓存在本机。返回时可以接着编辑，各页签的撤销和重做记录会清空。</p>
+      <Modal v-if="switching" :title="tx('切换到轻量监视')" @close="switching = false">
+        <p>
+          {{
+            tx('训练会继续，所有页签的草稿将缓存在本机。返回时可以接着编辑，各页签的撤销和重做记录会清空。')
+          }}
+        </p>
         <template #footer>
-          <button @click="switching = false">留在画布</button>
-          <button class="primary" @click="openMonitor">保存草稿并切换</button>
+          <button @click="switching = false">{{ tx('留在画布') }}</button>
+          <button class="primary" @click="openMonitor">{{ tx('保存草稿并切换') }}</button>
         </template>
       </Modal>
       <ControlDialog v-if="confirming" :requested="confirming" @close="confirming = undefined" />

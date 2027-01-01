@@ -334,6 +334,12 @@
   bottom: 45px;
   gap: 5px;
 }
+.train-meta:lang(en) {
+  grid-template-columns: minmax(0, 1fr) minmax(66px, 26%);
+}
+.train-meta:lang(en) .card-setting label {
+  font-size: 11px;
+}
 .train-meta .card-setting label {
   font-size: 12px;
   max-width: 60%;

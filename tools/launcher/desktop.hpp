@@ -4,8 +4,16 @@
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
+#include <atomic>
 #include <string>
 #include <vector>
+
+// Also read by the isolated queue and shutdown workers. All labels are
+// static literals. Never use a translated string as a state or identifier.
+inline std::atomic_bool englishUI{false};
+inline const wchar_t* uiText(const wchar_t* zh, const wchar_t* en) {
+    return englishUI.load(std::memory_order_relaxed) ? en : zh;
+}
 
 struct Launch {
     unsigned short port;
@@ -17,7 +25,7 @@ struct Launch {
 enum : UINT {
     Wake = WM_APP + 1, EditorReady, EditorFailed, OpenMonitor, SampleReady = WM_APP + 7,
     TrayEvent, MinimizeToTray, Parked, FrameCommand, CloseCounts, CloseChoice, AppearanceChanged,
-    UpdateResult
+    UpdateResult, LanguageChanged
 };
 enum : UINT_PTR { Refresh = 1, Suspend, CloseTimeout, Startup };
 enum : int { ReturnButton = 100, RefreshButton, MinButton, MaxButton, CloseButton };
@@ -37,7 +45,7 @@ struct Sample {
     bool stopped = false;
     std::vector<std::wstring> ids;
     std::wstring names, problem;
-    bool showTrainingHint = false;
+    bool showTrainingHint = false, failed = false, idle = false;
     double percent = 0;
     std::wstring name, model, stage, queue, step, epoch, speed, loss, eta, percentText, time;
 };

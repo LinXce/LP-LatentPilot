@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { computed, ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { File, Folder, FolderOpen, FolderPlus, ArrowUp, ArrowDown, Search, Plus, X } from '@lucide/vue'
@@ -98,7 +99,7 @@ async function begin(index = -1) {
   err.value = ''
   reset()
   if (!online.value) {
-    err.value = '请先连接 LP-Trainer 选择本机目录'
+    err.value = tx('请先连接 LP-Trainer 选择本机目录')
     return
   }
   busy.value = true
@@ -162,7 +163,7 @@ function returnFocus(index: number) {
 function use(value: string) {
   if (!open.value || props.disabled) return
   if (multi.value && values.value.some((v, i) => v === value && i !== editing.value)) {
-    err.value = '已添加这个目录'
+    err.value = tx('已添加这个目录')
     return
   }
   const index = editing.value < 0 ? values.value.length : editing.value
@@ -190,34 +191,40 @@ function drop(v: string) {
           :id="i ? undefined : controlId || 'in-' + field"
           :disabled="disabled"
           :title="resolved(v)"
-          :aria-label="controlLabel ? '更换' + controlLabel + ' · ' + resolved(v) : undefined"
+          :aria-label="controlLabel ? tx('更换{0} · {1}', controlLabel, resolved(v)) : undefined"
           @click="begin(i)"
         >
           <Folder :size="14" />
           <span dir="rtl">{{ resolved(v) }}</span>
         </button>
-        <button :disabled="disabled" title="解除本字段绑定" @click="drop(v)"><X :size="13" /></button>
+        <button :disabled="disabled" :title="tx('解除本字段绑定')" @click="drop(v)">
+          <X :size="13" />
+        </button>
       </div>
       <button
         v-if="multi || !values.length"
         :id="values.length ? undefined : controlId || 'in-' + field"
         class="choose-path"
-        :aria-label="controlLabel ? '选择' + controlLabel : undefined"
+        :aria-label="controlLabel ? tx('选择{0}', controlLabel) : undefined"
         :disabled="disabled"
         @click="begin()"
       >
         <component :is="multi ? Plus : FolderOpen" :size="15" />
-        {{ multi ? '添加目录' : suffix(field) ? '选择本地资源' : '选择本地目录' }}
+        {{ multi ? tx('添加目录') : suffix(field) ? tx('选择本地资源') : tx('选择本地目录') }}
       </button>
     </template>
     <Modal
       v-if="open"
-      :title="includeModels ? '选择 LoRA / LoKr 权重' : '选择' + roles[role] + '资源'"
+      :title="includeModels ? tx('选择 LoRA / LoKr 权重') : tx('选择{0}资源', roles[role])"
       class="paths"
       @close="dismiss"
     >
       <div v-if="current" class="path-crumb">
-        <button title="返回上级" :disabled="busy" @click="go(current.split('/').slice(0, -1).join('/'))">
+        <button
+          :title="tx('返回上级')"
+          :disabled="busy"
+          @click="go(current.split('/').slice(0, -1).join('/'))"
+        >
           <ArrowUp :size="16" />
         </button>
         <span>{{ resolved(current) }}</span>
@@ -226,31 +233,43 @@ function drop(v: string) {
         <button
           class="bound-location"
           v-if="existingDirectory"
-          title="定位当前绑定的目录"
+          :title="tx('定位当前绑定的目录')"
           :disabled="busy || !online"
           @click="go(existingDirectory)"
         >
           <FolderOpen :size="15" />
-          <span>当前{{ multi ? '待替换的目录' : '绑定' }}　{{ resolved(existing!) }}</span>
+          <span>
+            {{ tx('当前{0}　{1}', multi ? tx('待替换的目录') : tx('绑定'), resolved(existing!)) }}
+          </span>
         </button>
-        <p v-if="includeModels">从已授权的模型、恢复来源或训练输出目录选择 .safetensors 文件。</p>
+        <p v-if="includeModels">
+          {{ tx('从已授权的模型、恢复来源或训练输出目录选择 .safetensors 文件。') }}
+        </p>
         <p v-else>
-          从已授权的{{ roles[role] }}目录选择。{{ multi && existing ? '选中后仅替换这一项。' : '' }}
+          {{
+            tx(
+              '从已授权的{0}目录选择。{1}',
+              roles[role],
+              multi && existing ? tx('选中后仅替换这一项。') : '',
+            )
+          }}
         </p>
       </template>
       <div v-if="canPaste && !current" class="flex-row paste-path">
         <input
-          aria-label="已授权的绝对路径"
+          :aria-label="tx('已授权的绝对路径')"
           v-model="absolute"
-          placeholder="粘贴已授权目录内的完整路径"
+          :placeholder="tx('粘贴已授权目录内的完整路径')"
           @keydown.enter="!$event.isComposing && bindPath()"
         />
         <button class="outline" :disabled="!absolute.trim() || busy || !online" @click="bindPath">
-          使用路径
+          {{ tx('使用路径') }}
         </button>
       </div>
       <p v-if="err" role="alert" class="error">{{ err }}</p>
-      <p v-if="busy" role="status">正在读取{{ includeModels ? '权重' : roles[role] }}目录…</p>
+      <p v-if="busy" role="status">
+        {{ tx('正在读取{0}目录…', includeModels ? tx('权重') : roles[role]) }}
+      </p>
       <div v-if="current">
         <div class="path-tools" v-if="extended || count > 8">
           <label class="search-field">
@@ -260,19 +279,19 @@ function drop(v: string) {
               maxlength="120"
               :disabled="busy"
               v-model="filter"
-              :aria-label="extended ? '搜索当前目录' : '筛选本页'"
-              :placeholder="extended ? '搜索当前目录的全部页' : '筛选本页'"
+              :aria-label="extended ? tx('搜索当前目录') : tx('筛选本页')"
+              :placeholder="extended ? tx('搜索当前目录的全部页') : tx('筛选本页')"
               @keydown.esc="!$event.isComposing && filter && ($event.preventDefault(), (filter = ''))"
             />
           </label>
           <button
             v-if="extended"
-            aria-label="按文件名首字母排序"
-            :title="direction === 'asc' ? 'A 到 Z，点击倒序' : 'Z 到 A，点击正序'"
+            :aria-label="tx('按文件名首字母排序')"
+            :title="direction === 'asc' ? tx('A 到 Z，点击倒序') : tx('Z 到 A，点击正序')"
             :disabled="busy"
             @click="reverse"
           >
-            首字母
+            {{ tx('首字母') }}
             <component :is="direction === 'asc' ? ArrowUp : ArrowDown" :size="14" />
           </button>
         </div>
@@ -286,27 +305,29 @@ function drop(v: string) {
             <component :is="e.folder ? Folder : File" :size="16" />
             <span>{{ e.name }}</span>
           </button>
-          <p v-if="filtering" role="status">正在搜索…</p>
+          <p v-if="filtering" role="status">{{ tx('正在搜索…') }}</p>
           <p v-else-if="!shown.length && filter.trim()">
-            没有匹配项。
-            <button @click="filter = ''">清除筛选</button>
+            {{ tx('没有匹配项。') }}
+            <button @click="filter = ''">{{ tx('清除筛选') }}</button>
           </p>
           <p v-else-if="!shown.length && !err">
             {{
-              acceptsDirectory(field) ? '没有更多子目录或可选文件，可选用当前目录。' : '此处没有可选文件。'
+              acceptsDirectory(field)
+                ? tx('没有更多子目录或可选文件，可选用当前目录。')
+                : tx('此处没有可选文件。')
             }}
           </p>
         </div>
         <div v-if="count > pageSize" class="flex-row">
           <button :disabled="!offset || busy || filtering" @click="go(current, offset - pageSize)">
-            上一页
+            {{ tx('上一页') }}
           </button>
           <span>{{ offset + 1 }} – {{ Math.min(offset + pageSize, count) }} / {{ count }}</span>
           <button
             :disabled="offset + pageSize >= count || busy || filtering"
             @click="go(current, offset + pageSize)"
           >
-            下一页
+            {{ tx('下一页') }}
           </button>
         </div>
       </div>
@@ -315,27 +336,33 @@ function drop(v: string) {
           <div class="root-choice">
             <button
               class="browse"
-              :title="'浏览 ' + r.path"
+              :title="tx('浏览 {0}', r.path)"
               :disabled="busy || !r.available || !online"
               @click="go(r.ref)"
             >
               <Folder :size="16" />
-              <span>{{ r.path }}{{ !r.available ? '（不可用）' : '' }}</span>
+              <span>{{ r.path }}{{ !r.available ? tx('（不可用）') : '' }}</span>
             </button>
             <button
               v-if="acceptsDirectory(field)"
               class="outline use-root"
-              :title="'选用 ' + r.path"
+              :title="tx('选用 {0}', r.path)"
               :disabled="busy || !r.available || !online"
               @click="use(r.ref)"
             >
-              选用
+              {{ tx('选用') }}
             </button>
           </div>
         </AuthorizedRoots>
         <p v-if="!list.length && !err">
-          还没有授权{{ roles[role] }}目录。{{
-            snapshot.capabilities.picker ? '请点击下方的添加目录。' : '可通过启动参数 --' + role + ' 指定。'
+          {{
+            tx(
+              '还没有授权{0}目录。{1}',
+              roles[role],
+              snapshot.capabilities.picker
+                ? tx('请点击下方的添加目录。')
+                : tx('可通过启动参数 --{0} 指定。', role),
+            )
           }}
         </p>
       </div>
@@ -347,17 +374,17 @@ function drop(v: string) {
           @click="pick"
         >
           <FolderPlus :size="16" />
-          添加目录
+          {{ tx('添加目录') }}
         </button>
         <div class="grow" />
-        <button @click="dismiss">取消</button>
+        <button @click="dismiss">{{ tx('取消') }}</button>
         <button
           v-if="acceptsDirectory(field)"
           class="primary"
           :disabled="!current || busy || !online"
           @click="use(current)"
         >
-          选用当前目录
+          {{ tx('选用当前目录') }}
         </button>
       </template>
     </Modal>

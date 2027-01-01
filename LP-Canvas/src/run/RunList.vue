@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uiLocale, tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef, watch } from 'vue'
 import {
   ChevronLeft,
@@ -90,8 +91,8 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
 </script>
 <template>
   <div class="queue-body" :class="{ filtered, selecting }" @keydown="shortcut">
-    <nav v-if="managed" class="queue-filters" aria-label="任务筛选">
-      <button v-for="v in modes" :key="v" :aria-pressed="mode === v" @click="mode = v">{{ v }}</button>
+    <nav v-if="managed" class="queue-filters" :aria-label="tx('任务筛选')">
+      <button v-for="v in modes" :key="v" :aria-pressed="mode === v" @click="mode = v">{{ tx(v) }}</button>
     </nav>
     <QueueOrder v-if="mode === '排队'" />
     <template v-else>
@@ -100,10 +101,10 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
           <Search :size="14" />
           <input
             v-model="query"
-            aria-label="搜索训练记录"
+            :aria-label="tx('搜索训练记录')"
             type="search"
             maxlength="120"
-            placeholder="名称、底模、编号或备注"
+            :placeholder="tx('名称、底模、编号或备注')"
           />
         </label>
         <button
@@ -111,29 +112,31 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
           type="button"
           :aria-pressed="selecting"
           :disabled="!online || lost"
-          :title="selecting ? '退出多选' : '批量选择已结束的训练记录'"
+          :title="selecting ? tx('退出多选') : tx('批量选择已结束的训练记录')"
           @click="selecting ? end() : (selecting = true)"
         >
           <ListChecks :size="15" />
-          {{ selecting ? '取消' : '多选' }}
+          {{ selecting ? tx('取消') : tx('多选') }}
         </button>
       </div>
       <div v-if="selecting" class="history-actions">
         <button
           role="checkbox"
           :aria-checked="complete ? true : chosen.size ? 'mixed' : false"
-          aria-label="全选筛选结果"
-          :title="removable ? '跨页选择 ' + removable + ' 条已结束记录 (Ctrl+A)' : '没有可删除的已结束记录'"
+          :aria-label="tx('全选筛选结果')"
+          :title="
+            removable ? tx('跨页选择 {0} 条已结束记录 (Ctrl+A)', removable) : tx('没有可删除的已结束记录')
+          "
           :disabled="locked || !removable"
           @click="selectAll"
         >
           <component :is="complete ? SquareCheck : chosen.size ? SquareMinus : Square" :size="15" />
-          {{ reading ? '读取中' : '全选' }}
+          {{ reading ? tx('读取中') : tx('全选') }}
         </button>
-        <output aria-live="polite">已选 {{ chosen.size }}</output>
+        <output aria-live="polite">{{ tx('已选 {0}', chosen.size) }}</output>
         <button class="delete-selection" :disabled="locked || !chosen.size" @click="review">
           <Trash2 :size="14" />
-          删除
+          {{ tx('删除') }}
         </button>
       </div>
       <div class="scroll" :key="mode + start">
@@ -144,7 +147,7 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
           @click="locateRun('head')"
         >
           <LocateFixed :size="14" />
-          定位队首任务
+          {{ tx('定位队首任务') }}
         </button>
         <button
           v-for="r in list"
@@ -155,7 +158,7 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
           :role="selecting ? 'checkbox' : undefined"
           :aria-checked="selecting ? chosen.has(r.id) : undefined"
           :disabled="selecting && (!finished(r.status) || locked)"
-          :title="selecting && !finished(r.status) ? '只能删除已结束的记录' : undefined"
+          :title="selecting && !finished(r.status) ? tx('只能删除已结束的记录') : undefined"
           @click="selecting ? toggle(r) : observe(r.id)"
         >
           <component
@@ -170,7 +173,7 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
               fill="currentColor"
               class="star"
               :size="13"
-              aria-label="已收藏"
+              :aria-label="tx('已收藏')"
             />
             <b :title="r.name">{{ r.name }}</b>
             <small :class="r.status">{{ statuses[r.status] }}</small>
@@ -179,7 +182,7 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
             <small>{{ display(r.adapter) }} · {{ r.id.slice(0, 7) }}</small>
             <small>
               {{
-                new Date(r.created * 1000).toLocaleString('zh-CN', {
+                new Date(r.created * 1000).toLocaleString(uiLocale(), {
                   month: 'numeric',
                   day: 'numeric',
                   hour: '2-digit',
@@ -197,26 +200,26 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
         <p v-else-if="!list.length" class="tip">
           {{
             lost || !online
-              ? '等待服务连接'
+              ? tx('等待服务连接')
               : filtered && !history
-                ? '正在读取…'
+                ? tx('正在读取…')
                 : filtered && query
-                  ? '未找到匹配的记录'
+                  ? tx('未找到匹配的记录')
                   : mode === '收藏'
-                    ? '点击任务名旁的 ☆ 收藏任务'
+                    ? tx('点击任务名旁的 ☆ 收藏任务')
                     : mode === '历史'
-                      ? '还没有结束的训练'
-                      : '暂无任务'
+                      ? tx('还没有结束的训练')
+                      : tx('暂无任务')
           }}
         </p>
       </div>
       <div v-if="count > queuePageSize" class="flex-row pager">
-        <button title="上一页" :disabled="!start" @click="turn(start - queuePageSize)">
+        <button :title="tx('上一页')" :disabled="!start" @click="turn(start - queuePageSize)">
           <ChevronLeft :size="15" />
         </button>
         <small>{{ 1 + start / queuePageSize }} / {{ Math.ceil(count / queuePageSize) }}</small>
         <button
-          title="下一页"
+          :title="tx('下一页')"
           :disabled="start + queuePageSize >= count"
           @click="turn(start + queuePageSize)"
         >

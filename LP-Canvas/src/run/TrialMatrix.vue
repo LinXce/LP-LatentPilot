@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { FolderOutput } from '@lucide/vue'
 import type { Artifact } from './protocol'
@@ -17,10 +18,10 @@ defineEmits<{ transfer: [file: Artifact] }>()
 defineSlots<{ cell(props: { index: number | undefined }): unknown }>()
 const text = computed(() => props.sample.prompts[props.matrix.prompt])
 const facts = computed(() => [
-  ['种子', props.sample.seed + props.matrix.prompt],
-  ['尺寸', text.value.width + ' × ' + text.value.height],
-  ['采样步数', props.sample.steps],
-  ['引导系数', props.sample.guidance],
+  [tx('种子'), props.sample.seed + props.matrix.prompt],
+  [tx('尺寸'), text.value.width + ' × ' + text.value.height],
+  [tx('采样步数'), props.sample.steps],
+  [tx('引导系数'), props.sample.guidance],
 ])
 </script>
 <template>
@@ -36,14 +37,14 @@ const facts = computed(() => [
     <aside>
       <div v-if="matrix.baseline" class="reference">
         <div class="ref-heading">
-          <strong>底模对照</strong>
+          <strong>{{ tx('底模对照') }}</strong>
           <span>× 0</span>
         </div>
         <div class="ref-image"><slot name="cell" :index="matrix.reference" /></div>
       </div>
       <div class="conditions">
         <div class="prompt-line">
-          <strong>提示词 {{ matrix.prompt + 1 }}</strong>
+          <strong>{{ tx('提示词 {0}', matrix.prompt + 1) }}</strong>
           <span class="prompt-text" :title="text.prompt">{{ text.prompt }}</span>
         </div>
         <dl>
@@ -59,14 +60,14 @@ const facts = computed(() => [
       class="matrix-scroll"
       tabindex="0"
       role="region"
-      :aria-label="'提示词 ' + (matrix.prompt + 1) + ' 的权重对比'"
+      :aria-label="tx('提示词 {0} 的权重对比', matrix.prompt + 1)"
     >
-      <table class="trial-matrix" aria-label="权重与强度矩阵">
+      <table class="trial-matrix" :aria-label="tx('权重与强度矩阵')">
         <thead>
           <tr>
-            <th scope="col">{{ source ? '本地权重' : '训练权重' }}</th>
+            <th scope="col">{{ source ? tx('本地权重') : tx('训练权重') }}</th>
             <th v-for="strength in matrix.strengths" :key="strength" scope="col" :data-strength="strength">
-              {{ strength === 0 ? '底模对照' : '强度' }}
+              {{ strength === 0 ? tx('底模对照') : tx('强度') }}
               <b>× {{ strength }}</b>
             </th>
           </tr>
@@ -88,22 +89,24 @@ const facts = computed(() => [
                 </span>
               </span>
               <span v-else class="weight-label" :title="row.file?.path">
-                <strong>{{ row.file ? '第 ' + row.file.step + ' 步' : '历史权重 ' + row.ordinal }}</strong>
+                <strong>
+                  {{ row.file ? tx('第 {0} 步', row.file.step) : tx('历史权重 {0}', row.ordinal) }}
+                </strong>
                 <span v-if="row.file" class="method" :class="{ ema: row.file.ema }">
-                  {{ row.file.ema ? 'EMA' : '普通' }}
+                  {{ row.file.ema ? 'EMA' : tx('普通') }}
                 </span>
               </span>
               <button
                 v-if="canCopy && row.file && !starred && !missing?.includes(row.file)"
                 class="transfer"
-                title="复制该权重到 ComfyUI 目录"
+                :title="tx('复制该权重到 ComfyUI 目录')"
                 :aria-label="
-                  '复制第 ' + row.file.step + ' 步' + (row.file.ema ? ' EMA' : '普通') + '权重到 ComfyUI'
+                  tx('复制第 {0} 步{1}权重到 ComfyUI', row.file.step, row.file.ema ? ' EMA' : tx('普通'))
                 "
                 @click="$emit('transfer', row.file)"
               >
                 <FolderOutput :size="14" />
-                复制权重
+                {{ tx('复制权重') }}
               </button>
             </th>
             <td

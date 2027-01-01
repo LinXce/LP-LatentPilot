@@ -1,25 +1,38 @@
+import { tx, messageMap } from '../i18n/core.ts'
 import { branchIndex } from './branches.ts'
 import { updateMode } from './conditional.ts'
 import { providers } from './valueLinks.ts'
 import type { Block, Params, Spec, Workflow } from './types.ts'
 
 export const policies = {
-  auto: '智能自动',
-  speed: '速度优先',
-  memory: '显存优先',
-  precision: '精度优先',
-  compatible: '兼容优先',
-  custom: '自定义',
+  get auto() {
+    return tx('智能自动')
+  },
+  get speed() {
+    return tx('速度优先')
+  },
+  get memory() {
+    return tx('显存优先')
+  },
+  get precision() {
+    return tx('精度优先')
+  },
+  get compatible() {
+    return tx('兼容优先')
+  },
+  get custom() {
+    return tx('自定义')
+  },
 } as const
 export type Policy = keyof typeof policies
-export const policyHints: Record<Policy, string> = {
+export const policyHints: Record<Policy, string> = messageMap({
   auto: '按显卡、底模和预算匹配本机测速。速度损失不超过 2% 时优先节省显存。',
   speed: '梯度重算设为自动时先尝试免重算，预算不足时复用部分激活。保留手动选择。',
   memory: '减少预取和缓存，按底模尝试卸载激活与前馈分块。保留批次和分辨率。',
   precision: '优先用 BF16 计算，避开额外的激活量化。保留底模存储和适配器精度。',
   compatible: '优先沿用原有算子，适合排查加速兼容性问题。',
   custom: '直接使用手动设置与引擎默认值。已连接的算子可单独调整。',
-}
+})
 export interface MemorySaving {
   reference: string
   saved_mib: number
@@ -33,17 +46,13 @@ export function explainSaving(saving: MemorySaving) {
     const n = Number(((v - 1) * 100).toFixed(1))
     return (n > 0 ? '+' : '') + n + '%'
   }
-  const ref = saving.reference === 'current' ? '当前方案' : '速度方案'
-  return (
-    '同组对比' +
-    ref +
-    '，已保留显存峰值少 ' +
-    Math.round(saving.saved_mib) +
-    ' MiB，平均速度 ' +
-    percent(saving.rate_ratio) +
-    '，中位速度 ' +
-    percent(saving.median_ratio) +
-    '。'
+  const ref = saving.reference === 'current' ? tx('当前方案') : tx('速度方案')
+  return tx(
+    '同组对比{0}，已保留显存峰值少 {1} MiB，平均速度 {2}，中位速度 {3}。',
+    ref,
+    Math.round(saving.saved_mib),
+    percent(saving.rate_ratio),
+    percent(saving.median_ratio),
   )
 }
 
@@ -182,7 +191,7 @@ export function validateOperatorRoutes(w: Workflow, specs: Record<string, Spec>)
     if (host.kind !== 'runtime') continue
     for (const e of branchIndex(w).incoming.get(host.id) ?? []) {
       if (routeConflict(w, host, e.port, specs[e.port]?.module?.fields ?? []))
-        throw Error('「' + specs[e.port].title + '」已有连线，请仅保留一条算子路径')
+        throw Error(tx('「{0}」已有连线，请仅保留一条算子路径', tx(specs[e.port].title)))
     }
   }
 }

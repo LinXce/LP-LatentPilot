@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { dataSearchTerm } from './dataNames.ts'
 import { searchKey, vramCapacity as capacity } from './nodeSearch.ts'
 import type { MossVariant, Template } from './trainingTemplates.ts'
@@ -26,8 +27,8 @@ export function previousPlacement(items: Entry[], query: string) {
 export function templateHint(items: Entry[], query: string) {
   const setting = previousPlacement(items, query)
   if (!setting) return ''
-  if (setting === 'low') return '创建后在「训练加速」开启「极低显存模式」。'
-  return '创建后在「训练加速 → 显存档位」选择 ' + setting.slice(1) + ' GB。'
+  if (setting === 'low') return tx('创建后在「训练加速」开启「极低显存模式」。')
+  return tx('创建后在「训练加速 → 显存档位」选择 {0} GB。', setting.slice(1))
 }
 
 export function filterTemplates<T extends Entry>(items: T[], query: string) {

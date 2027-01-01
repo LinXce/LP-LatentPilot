@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { ref } from 'vue'
 import { api, notify, snapshot } from '../client'
 import { leaveSnapshot, readSnapshot, openPage, selected, doc, inspecting } from '../flow/editor'
@@ -41,7 +42,7 @@ export async function inspectRun(run: string) {
   try {
     const info = await requestSnapshot(run)
     if (target.value?.id !== run || !panel.value) return
-    if (doc.value !== previous) throw Error('画布已更改，请重新选择快照')
+    if (doc.value !== previous) throw Error(tx('画布已更改，请重新选择快照'))
     viewGraph(run, info, true)
   } catch (e) {
     notify(e)
@@ -82,31 +83,31 @@ export async function derive(
       (target.value?.id !== run || !panel.value)
     )
       return
-    if (doc.value !== was) throw Error('画布已更改，请重新选择来源')
+    if (doc.value !== was) throw Error(tx('画布已更改，请重新选择来源'))
     leaveSnapshot()
-    if (!openPage(flow)) throw Error('无法打开新草稿，请先退出只读画布。')
+    if (!openPage(flow)) throw Error(tx('无法打开新草稿，请先退出只读画布。'))
     panel.value = false
     const start = flow.edges.find((e) => e.target === flow.target && e.port === 'initial')
     if (mode !== 'copy' && start) selected.value = [start.source]
     if (focus) selected.value = [focus]
     const message =
       mode === 'extend'
-        ? '已创建追加训练草稿，请核对预检中的学习率和总步数'
+        ? tx('已创建追加训练草稿，请核对预检中的学习率和总步数')
         : mode === 'state'
-          ? '已创建续训草稿，保留原总步数'
+          ? tx('已创建续训草稿，保留原总步数')
           : mode === 'weights'
             ? result.replaced_initialization
-              ? '已用权重替代本分支的 SVD 初始化和校准，将从第 0 步训练'
-              : '已导入权重，将从第 0 步重新训练'
-            : '已复制为新工作流'
+              ? tx('已用权重替代本分支的 SVD 初始化和校准，将从第 0 步训练')
+              : tx('已导入权重，将从第 0 步重新训练')
+            : tx('已复制为新工作流')
     notify(
       result.version_changed
-        ? message +
-            '。请核对原引擎 ' +
-            flow.engine +
-            ' 与 ' +
-            snapshot.value.capabilities.engine_version +
-            ' 的默认值差异'
+        ? tx(
+            '{0}。请核对原引擎 {1} 与 {2} 的默认值差异',
+            message,
+            flow.engine,
+            snapshot.value.capabilities.engine_version,
+          )
         : message,
     )
     if (recovery?.inspect) await preflight('train', flow.target, 'inspect')

@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { enabled } from './conditional.ts'
 import { durationKey, durationKeys } from './duration.ts'
 import { warmupKey, warmupKeys } from './warmup.ts'
@@ -40,7 +41,7 @@ const runtime = [
 export function branchHosts(w: Workflow) {
   const active = upstream(w)
   const task = branchIndex(w).byId.get(w.target)
-  if (task?.kind !== 'train') throw Error('请先在工作流中选择一个训练目标')
+  if (task?.kind !== 'train') throw Error(tx('请先在工作流中选择一个训练目标'))
   const byKind = (kind: string) => w.nodes.filter((n) => active.has(n.id) && n.kind === kind)
   const host = (kind: string): Block | undefined => {
     if (kind === 'adapter') return modelChain(w, w.target).adapter
@@ -57,11 +58,11 @@ export function reuseSettings(source: Workflow, record: RunSnapshot, dest: Workf
   const [base, method] = selection(source, from.task)
   const [newBase, newMethod] = selection(dest, to.task)
   const fields = schema.catalogs[newBase + '/' + newMethod]?.fields
-  if (!fields) throw Error('当前训练目标的底模或算法暂不受支持')
+  if (!fields) throw Error(tx('当前训练目标的底模或算法暂不受支持'))
   const family = (id: string) =>
     schema.capabilities.components.base_models?.find((m) => m.id === id)?.architecture ?? id
-  const algorithm = method !== newMethod ? '微调算法不同' : undefined
-  const architecture = family(base) !== family(newBase) ? '底模架构不同' : undefined
+  const algorithm = method !== newMethod ? tx('微调算法不同') : undefined
+  const architecture = family(base) !== family(newBase) ? tx('底模架构不同') : undefined
   const groups = from.byKind('layer_group').length || to.byKind('layer_group').length
   const staged = from.byKind('train_stage').length || to.byKind('train_stage').length
   const resumed = to.byKind('state').length
@@ -89,19 +90,19 @@ export function reuseSettings(source: Workflow, record: RunSnapshot, dest: Workf
     reason?: string,
     note?: string,
   ) {
-    if (resumed && id !== 'prompts' && id !== 'output') reason = '完整续训需要保留原训练配置'
+    if (resumed && id !== 'prompts' && id !== 'output') reason = tx('完整续训需要保留原训练配置')
     options.push({ id, title, host, values, reason, note })
   }
   const common =
     algorithm ||
-    (weights ? '已绑定初始化权重，需保持结构一致' : groups ? '分层训练策略需要逐组核对' : undefined)
+    (weights ? tx('已绑定初始化权重，需保持结构一致') : groups ? tx('分层训练策略需要逐组核对') : undefined)
   const layers = recorded(
     ['blocks', 'targets', 'projections'].map((k) => method + '.' + k),
     'adapter',
   )
   add(
     'layers',
-    '训练层与投影',
+    tx('训练层与投影'),
     'adapter',
     {
       ...layers,
@@ -109,7 +110,7 @@ export function reuseSettings(source: Workflow, record: RunSnapshot, dest: Workf
         ? { [method + '.projections']: undefined }
         : {}),
     },
-    common || architecture || (staged ? '分阶段训练单独指定了训练层' : undefined),
+    common || architecture || (staged ? tx('分阶段训练单独指定了训练层') : undefined),
   )
   const ranks = recorded(
     [method + '.rank', method + '.alpha', method === 'lora' ? 'lora.block_ranks' : 'lokr.factor'],
@@ -120,7 +121,7 @@ export function reuseSettings(source: Workflow, record: RunSnapshot, dest: Workf
   const fullMatrix = method === 'lokr' && ranks['lokr.rank'] === 0
   add(
     'rank',
-    'Rank 与 Alpha',
+    tx('Rank 与 Alpha'),
     'adapter',
     fullMatrix ? { ...ranks, 'lokr.alpha': undefined, 'lokr.rank_dropout': undefined } : ranks,
     common ||
@@ -148,25 +149,26 @@ export function reuseSettings(source: Workflow, record: RunSnapshot, dest: Workf
     const warmup = warmupKey(lr)
     for (const key of warmupKeys) if (key !== warmup) learning[key] = undefined
   }
-  const stageReason = staged ? '每个训练阶段有独立的学习率与时长' : undefined
+  const stageReason = staged ? tx('每个训练阶段有独立的学习率与时长') : undefined
   if (switchRate)
     add(
       'optimizer',
-      '优化器与学习率',
+      tx('优化器与学习率'),
       'optimizer',
       { ...optionsForOptimizer, ...learning },
-      stageReason || (learning['training.learning_rate'] == null ? '旧快照缺少对应的学习率' : undefined),
-      'Prodigy 使用学习率倍率，切换时需同步复用学习率。',
+      stageReason ||
+        (learning['training.learning_rate'] == null ? tx('旧快照缺少对应的学习率') : undefined),
+      tx('Prodigy 使用学习率倍率，切换时需同步复用学习率。'),
     )
   else {
     add(
       'optimizer',
-      '优化器',
+      tx('优化器'),
       'optimizer',
       optionsForOptimizer,
-      optim['training.optimizer'] ? undefined : '此快照没有记录优化器',
+      optim['training.optimizer'] ? undefined : tx('此快照没有记录优化器'),
     )
-    add('lr', '学习率与预热', 'optimizer', learning, stageReason)
+    add('lr', tx('学习率与预热'), 'optimizer', learning, stageReason)
   }
   const strategy = from.host('runtime')
   if (strategy) {
@@ -175,20 +177,20 @@ export function reuseSettings(source: Workflow, record: RunSnapshot, dest: Workf
     for (const key of runtime) if (fields[key]) choices[key] = raw[key]
     add(
       'runtime',
-      '训练加速与算子',
+      tx('训练加速与算子'),
       'runtime',
       choices,
       algorithm || architecture,
-      '保留当前设备、预算和缓存路径。自动项将在本机重新预检。',
+      tx('保留当前设备、预算和缓存路径。自动项将在本机重新预检。'),
     )
   }
-  add('batch', '批次与梯度累积', 'train', recorded(batch, 'train'))
+  add('batch', tx('批次与梯度累积'), 'train', recorded(batch, 'train'))
   const duration = recorded(durationKeys, 'train')
   const unit = durationKey(duration)
   if (unit in duration)
     add(
       'duration',
-      '训练步数或轮次',
+      tx('训练步数或轮次'),
       'train',
       Object.fromEntries(durationKeys.map((k) => [k, k === unit ? duration[k] : undefined])),
       stageReason,
@@ -214,7 +216,7 @@ export function reuseSettings(source: Workflow, record: RunSnapshot, dest: Workf
     if (list.length)
       add(
         'prompts',
-        '采样提示词',
+        tx('采样提示词'),
         'sample',
         {
           'sample.prompts': list,
@@ -222,7 +224,7 @@ export function reuseSettings(source: Workflow, record: RunSnapshot, dest: Workf
           ...(values['sample.seed'] != null ? { 'sample.seed': values['sample.seed'] } : {}),
         },
         undefined,
-        '包含提示词、每张图的尺寸和种子。保持当前采样开关与频率。',
+        tx('包含提示词、每张图的尺寸和种子。保持当前采样开关与频率。'),
       )
   }
   // Use only portable paths in the submitted workflow, never absolute paths
@@ -235,22 +237,22 @@ export function reuseSettings(source: Workflow, record: RunSnapshot, dest: Workf
       p && (p['data.mask_directory'] || (Array.isArray(p['data.edits']) && p['data.edits'].length))
     add(
       'dataset',
-      '数据集目录',
+      tx('数据集目录'),
       'subset',
       { 'data.directory': data },
-      !p ? '仅支持单个普通数据集' : unsafe ? '当前数据集绑定了蒙版或逐图编辑' : undefined,
-      '只换目录，保留标签和处理选项。',
+      !p ? tx('仅支持单个普通数据集') : unsafe ? tx('当前数据集绑定了蒙版或逐图编辑') : undefined,
+      tx('只换目录，保留标签和处理选项。'),
     )
   }
   const output = explicit('output')['output.parent']
   if (output)
     add(
       'output',
-      '输出位置',
+      tx('输出位置'),
       'output',
       { 'output.parent': output },
       undefined,
-      '保留当前输出名称和保存频率。',
+      tx('保留当前输出名称和保存频率。'),
     )
   return options
 }

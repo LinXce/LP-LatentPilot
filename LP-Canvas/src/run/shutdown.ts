@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { pinSession } from '../http'
 import type { History, Run } from './protocol'
 
@@ -6,7 +7,7 @@ export async function reviewShutdown() {
   const path = '/runs?active=true&limit=100'
   const jobs: Pick<Run, 'id' | 'name' | 'status'>[] = []
   const seen = new Set<string>()
-  const changed = '活动任务已变化，请重新检查退出清单'
+  const changed = tx('活动任务已变化，请重新检查退出清单')
   let page = await request<History>(path)
   const { total, paused, operation } = page
   if (operation && (total || !/^[a-f0-9]{32}$/.test(operation.id) || !operation.name)) throw Error(changed)

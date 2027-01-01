@@ -1,5 +1,7 @@
 # Anima Base 训练指南
 
+[English](../../LP-Canvas/docs/Anima.en.md)
+
 从 [Anima 示例](../examples/config.anima.toml) 开始。底模 ID 为 `anima`，适配器可选 `lora` 和 `lokr`。当前支持 Anima Base v1.0 的原生拆分权重、单帧图像和单卡训练。训练、采样和导出都在 LP-Trainer 内运行，无需启动 ComfyUI 或其他训练器。
 
 ## 先检查本机文件

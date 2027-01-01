@@ -1,3 +1,4 @@
+import { tx, messageMap } from '../i18n/core.ts'
 import { compactPoint, metricWindowSize } from './traces.ts'
 import type { Plan } from '../flow/checkReport'
 import type { Workflow, Params } from '../flow/types'
@@ -16,7 +17,7 @@ export type Status =
   | 'canceled'
   | 'stopped'
   | 'interrupted'
-export const statuses: Record<Status, string> = {
+export const statuses: Record<Status, string> = messageMap({
   queued: '排队中',
   starting: '启动中',
   running: '运行中',
@@ -27,16 +28,16 @@ export const statuses: Record<Status, string> = {
   canceled: '已取消',
   stopped: '已停止',
   interrupted: '已中断',
-}
+})
 export const finished = (s: Status) =>
   ['succeeded', 'failed', 'canceled', 'stopped', 'interrupted'].includes(s)
-export const stages: Record<string, string> = {
+export const stages: Record<string, string> = messageMap({
   prepare: '准备模型与数据',
   'cache-latents': '图像缓存',
   'cache-text': '文本缓存',
   train: '训练',
   verify: '核验产物',
-}
+})
 export interface GradientReport {
   layers: { layer: number; grad: number; weight: number; change: number }[]
   channels: { projection: string; channel: number; norm: number; ratio: number }[]
@@ -248,7 +249,7 @@ export function duration(n?: number) {
     h = Math.floor(seconds / 3600),
     m = Math.floor(seconds / 60) % 60,
     s = seconds % 60
-  return (h ? h + '时 ' : '') + (h || m ? m + '分 ' : '') + s + '秒'
+  return tx('{0}秒', (h ? tx('{0}时 ', h) : '') + (h || m ? tx('{0}分 ', m) : '') + s)
 }
 export function updateRate(stats: Record<string, number>) {
   const updates = stats.updated,
@@ -269,20 +270,32 @@ export function percent(r: StepView & { plan: Pick<Plan, 'total_steps'> }) {
   const total = r.plan.total_steps
   return total > 0 ? Math.min(100, Math.max(0, (100 * currentStep(r)) / total)) : 0
 }
-export function stageText(r: Pick<Run, 'stage' | 'status' | 'activity' | 'live'>) {
-  if (r.status !== 'running') return statuses[r.status]
+type StageView = Pick<Run, 'stage' | 'status' | 'activity' | 'live'>
+function activityText(r: StageView) {
   const a = r.activity
-  if (a?.event === 'training_paused' || (r.live?.paused && !r.live.pending)) return '训练已暂停'
-  if (a?.event === 'calibrating') return '通道校准 ' + a.completed + ' / ' + a.total
-  if (a?.event === 'model_loading') return '加载底模投影 ' + a.completed + ' / ' + a.total
-  if (a?.event === 'initializing') return 'SVD 初始化 ' + a.completed + ' / ' + a.total
-  if (a?.event === 'validating') return '第 ' + a.step + ' 步验证 ' + a.completed + ' / ' + a.total
-  if (a?.event === 'saving') return '正在保存第 ' + a.step + ' 步'
-  if (a?.event === 'sample_progress') return '采样 ' + a.iteration + ' / ' + a.iterations
-  if (a?.event === 'download') return a.file ? '补齐 ' + a.file : '补齐模型'
+  if (a?.event === 'training_paused' || (r.live?.paused && !r.live.pending)) return tx('训练已暂停')
+  if (a?.event === 'calibrating') return tx('通道校准 {0} / {1}', a.completed, a.total)
+  if (a?.event === 'model_loading') return tx('加载底模投影 {0} / {1}', a.completed, a.total)
+  if (a?.event === 'initializing') return tx('SVD 初始化 {0} / {1}', a.completed, a.total)
+  if (a?.event === 'validating') return tx('第 {0} 步验证 {1} / {2}', a.step, a.completed, a.total)
+  if (a?.event === 'saving') return tx('正在保存第 {0} 步', a.step)
+  if (a?.event === 'sample_progress') return tx('采样 {0} / {1}', a.iteration, a.iterations)
+  if (a?.event === 'download') return a.file ? tx('补齐 {0}', a.file) : tx('补齐模型')
   if (a?.event === 'cache' && (r.stage === 'cache-latents' || r.stage === 'cache-text'))
     return stages[r.stage] + ' ' + a.items + ' / ' + a.total
-  return stages[r.stage] || statuses[r.status]
+}
+
+// Whether to show the optimizer rate is a property of the event, not its label.
+export function stagePhase(r: StageView) {
+  if (r.status !== 'running') return { text: statuses[r.status], training: false }
+  const activity = activityText(r)
+  return {
+    text: activity || stages[r.stage] || statuses[r.status],
+    training: r.stage === 'train' && activity === undefined,
+  }
+}
+export function stageText(r: StageView) {
+  return stagePhase(r).text
 }
 export function applyEvents(run: Run, rows: EventRow[], points: Progress[]) {
   const next = { ...run }

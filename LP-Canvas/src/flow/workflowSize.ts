@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import type { Workflow } from './types.ts'
 
 export const workflowBytes = 2 * 1024 * 1024
@@ -23,6 +24,6 @@ export function encodeWorkflow(w: Workflow, pretty = false) {
     if (fitsWorkflow(formatted)) return formatted
   }
   const raw = JSON.stringify(w)
-  if (!fitsWorkflow(raw)) throw new RangeError('工作流超过 2 MiB，请精简或拆分后再保存')
+  if (!fitsWorkflow(raw)) throw new RangeError(tx('工作流超过 2 MiB，请精简或拆分后再保存'))
   return raw
 }

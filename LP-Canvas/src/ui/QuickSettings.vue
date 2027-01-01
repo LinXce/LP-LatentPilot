@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import ParamSelect from './ParamSelect.vue'
 import KeyHint from './KeyHint.vue'
 import { computed, ref, watch, nextTick } from 'vue'
@@ -106,7 +107,7 @@ function update(item: Setting, e: Event, typing = false) {
     drafts.value[item.slot] = el.value
   }
   try {
-    if (el.validity.badInput || !el.value.trim()) throw Error('请填写有效值')
+    if (el.validity.badInput || !el.value.trim()) throw Error(tx('请填写有效值'))
     const v = parsed(el.value, item.field, item.key)
     delete errors.value[item.slot]
     if (!typing) {
@@ -115,7 +116,7 @@ function update(item: Setting, e: Event, typing = false) {
       else clearRejection(node, item.key)
     }
   } catch (error) {
-    errors.value[item.slot] = error instanceof Error ? error.message : '请检查参数'
+    errors.value[item.slot] = error instanceof Error ? error.message : tx('请检查参数')
   }
   invalid.value = Object.keys(errors.value).length > 0
 }
@@ -140,14 +141,16 @@ function reset(item: Setting, e: KeyboardEvent) {
       <button
         v-if="item.node"
         class="field-link"
-        :title="item.shared ? '此参数已共享，前往来源节点修改' : '前往节点查看完整参数'"
+        :title="item.shared ? tx('此参数已共享，前往来源节点修改') : tx('前往节点查看完整参数')"
         @click="focusSetting(item.node.id, item.key)"
       >
-        {{ item.stage ? '第 ' + item.stage + ' 段' : isDuration(item.key) ? '训练总量' : label(item.key) }}
-        <small v-if="item.shared">共享</small>
+        {{
+          item.stage ? tx('第 {0} 段', item.stage) : isDuration(item.key) ? tx('训练总量') : label(item.key)
+        }}
+        <small v-if="item.shared">{{ tx('共享') }}</small>
         <ArrowUpRight :size="13" />
       </button>
-      <span v-else>{{ label(item.key) }} · 默认</span>
+      <span v-else>{{ tx('{0} · 默认', label(item.key)) }}</span>
       <div class="setting-input" :class="{ 'size-control': isSize(item.key) || isDuration(item.key) }">
         <ParameterMode
           v-if="item.node && (isSize(item.key) || isDuration(item.key))"
@@ -184,9 +187,9 @@ function reset(item: Setting, e: KeyboardEvent) {
         />
       </div>
       <small v-if="errors[item.slot]" class="error" role="alert">
-        {{ errors[item.slot] }}，按
+        {{ tx('{0}，按', errors[item.slot]) }}
         <KeyHint keys="Esc" />
-        还原
+        {{ tx('还原') }}
       </small>
       <SizeNote
         v-else-if="item.node && isSize(item.key)"
@@ -197,7 +200,7 @@ function reset(item: Setting, e: KeyboardEvent) {
   </div>
   <button v-if="canAttach" class="attach" @click="attach">
     <Plus :size="15" />
-    添加并连接训练加速
+    {{ tx('添加并连接训练加速') }}
   </button>
 </template>
 <style scoped>

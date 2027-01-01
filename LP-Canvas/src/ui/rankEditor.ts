@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, shallowRef, watch } from 'vue'
 import { snapshot } from '../client'
 import { notify } from '../notifications'
@@ -25,7 +26,7 @@ export function showRanks(host: Block, disabled: boolean) {
   request.value = { id: host.id, disabled }
   if (!rankEditor.value) {
     closeRanks()
-    notify('请先检查训练范围、分组是否冲突及自定义投影。若更换过底模，请核对分层 Rank 的层数。')
+    notify(tx('请先检查训练范围、分组是否冲突及自定义投影。若更换过底模，请核对分层 Rank 的层数。'))
   }
 }
 export function applyRanks(table: number[]) {

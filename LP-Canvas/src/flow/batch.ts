@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { outputNamePart } from './outputNames.ts'
 import type { Block, Params, Workflow } from './types.ts'
 import type { DirectoryKey } from '../library/subsets.ts'
@@ -49,18 +50,19 @@ export function batchCopy(
   directory: DirectoryKey,
 ) {
   const { slots, paired, output } = batchBranch(source)
-  if (!slots.some((n) => n.id === host)) throw Error('请选择当前训练任务中的数据集节点')
-  if (!output) throw Error('请先为本次训练连接一个权重输出节点')
-  if (providers(source, output).has('output.name')) throw Error('输出名称由共享参数控制，请先断开对应连线')
+  if (!slots.some((n) => n.id === host)) throw Error(tx('请选择当前训练任务中的数据集节点'))
+  if (!output) throw Error(tx('请先为本次训练连接一个权重输出节点'))
+  if (providers(source, output).has('output.name'))
+    throw Error(tx('输出名称由共享参数控制，请先断开对应连线'))
   if (
     item.kind !== 'dataset' ||
     item.id !== selection.id ||
     item.revision !== selection.revision ||
     !!item.collection?.paired !== paired
   )
-    throw Error('数据集已更改，请重新选择')
+    throw Error(tx('数据集已更改，请重新选择'))
   const entry = paired ? item : selectedItem(item, selection.index)
-  if (entry.issues.length) throw Error(entry.issues[0].message || '请重新选择有效的数据目录')
+  if (entry.issues.length) throw Error(entry.issues[0].message || tx('请重新选择有效的数据目录'))
   const changed = paired
     ? applyPair(source, item.collection!, host)
     : applyPreset(source, 'dataset', datasetResource(entry.payload as Params), host, false, directory)

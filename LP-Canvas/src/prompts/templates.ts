@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { blank, newBlock } from '../flow/graph.ts'
 import { promptError, promptKey, promptList } from '../flow/promptRows.ts'
 import type { Field, PromptRow, Workflow } from '../flow/types.ts'
@@ -44,11 +45,11 @@ export function templateBody(name: string, set: PromptSet, edit?: PromptEdit) {
 }
 
 export function promptProblem(set: PromptSet, fields: Record<string, Field>) {
-  if (set.negative?.includes('\0')) return '负向提示词含有无效字符'
-  if (!set.rows.length && !set.negative?.trim()) return '至少填写一条正向或负向提示词'
+  if (set.negative?.includes('\0')) return tx('负向提示词含有无效字符')
+  if (!set.rows.length && !set.negative?.trim()) return tx('至少填写一条正向或负向提示词')
   for (let i = 0; i < set.rows.length; i++) {
     const error = promptError(set.rows[i], fields)
-    if (error) return '第 ' + (i + 1) + ' 条提示词 · ' + error
+    if (error) return tx('第 {0} 条提示词 · {1}', i + 1, error)
   }
 }
 

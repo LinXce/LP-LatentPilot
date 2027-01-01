@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { offline, selection } from './graph.ts'
 import type { Block, Snapshot, Workflow, ProjectionSchema } from './types.ts'
 
@@ -21,12 +22,12 @@ export function parseLayers(value: string, depth = standard.depth) {
   const result = new Set<number>()
   for (const token of input.split(/[,，\s]+/)) {
     const matched = /^(\d+)(?:[-–](\d+))?$/.exec(token)
-    if (!matched) throw Error('请用层号或区间，例如 0-5,12')
+    if (!matched) throw Error(tx('请用层号或区间，例如 0-5,12'))
     const first = Number(matched[1]),
       last = Number(matched[2] ?? first)
-    if (last >= depth || first > last) throw Error('层号为 0 到 ' + (depth - 1) + '，区间需从小到大')
+    if (last >= depth || first > last) throw Error(tx('层号为 0 到 {0}，区间需从小到大', depth - 1))
     for (let i = first; i <= last; i++) {
-      if (result.has(i)) throw Error('层号重复 ' + i)
+      if (result.has(i)) throw Error(tx('层号重复 {0}', i))
       result.add(i)
     }
   }

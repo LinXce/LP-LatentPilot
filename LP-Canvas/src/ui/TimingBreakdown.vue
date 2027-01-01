@@ -1,20 +1,24 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import type { Timeline } from '../flow/tuning'
 
 const props = defineProps<{ value: Timeline; compare?: Timeline }>()
-const segments = [
-  ['准备与读取', ['prepare', 'data']],
-  ['前向', ['forward']],
-  ['反向', ['backward']],
-  ['优化器', ['clip', 'optimizer', 'paged_update']],
-  ['EMA 与收尾', ['ema', 'finish']],
-] as const
+const segments = computed(
+  () =>
+    [
+      [tx('准备与读取'), ['prepare', 'data']],
+      [tx('前向'), ['forward']],
+      [tx('反向'), ['backward']],
+      [tx('优化器'), ['clip', 'optimizer', 'paged_update']],
+      [tx('EMA 与收尾'), ['ema', 'finish']],
+    ] as const,
+)
 function total(t: Timeline, keys: readonly string[]) {
   return keys.reduce((sum, k) => sum + (t.mean_ms[k] ?? 0), 0)
 }
 const rows = computed(() =>
-  segments
+  segments.value
     .map(([label, keys]) => {
       const ms = total(props.value, keys)
       const before = props.compare && total(props.compare, keys)
@@ -26,10 +30,15 @@ const longest = computed(() => Math.max(0.001, ...rows.value.map((r) => r.ms)))
 </script>
 <template>
   <div class="breakdown" v-if="value.updates && !value.truncated">
-    <strong>单步耗时</strong>
+    <strong>{{ tx('单步耗时') }}</strong>
     <small>
-      {{ value.clock === 'cuda' ? 'GPU 主计算流' : 'CPU' }} · {{ value.updates }} 次更新均值{{
-        compare ? ' · 末列为相对首组的变化' : ''
+      {{
+        tx(
+          '{0} · {1} 次更新均值{2}',
+          value.clock === 'cuda' ? tx('GPU 主计算流') : 'CPU',
+          value.updates,
+          compare ? tx(' · 末列为相对首组的变化') : '',
+        )
       }}
     </small>
     <div v-for="row in rows" :key="row.label" class="phase-row">
@@ -40,9 +49,11 @@ const longest = computed(() => Math.max(0.001, ...rows.value.map((r) => r.ms)))
         {{ row.delta >= 0.005 ? '+' : '' }}{{ Math.abs(row.delta) < 0.005 ? '0.00' : row.delta.toFixed(2) }}
       </span>
     </div>
-    <small>读取含等待数据的时间。异步传输可与计算重叠，不额外叠加。多分桶按实测更新平均。</small>
+    <small>
+      {{ tx('读取含等待数据的时间。异步传输可与计算重叠，不额外叠加。多分桶按实测更新平均。') }}
+    </small>
   </div>
-  <p v-else>计时窗口不完整，本次只显示整步速度。</p>
+  <p v-else>{{ tx('计时窗口不完整，本次只显示整步速度。') }}</p>
 </template>
 <style scoped>
 .breakdown {

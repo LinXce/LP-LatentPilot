@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { api } from '../http'
 import { waitForVisibility } from '../visibility'
@@ -65,7 +66,7 @@ export function useCurveHistory(
           )
           if (stop.signal.aborted || !events.length) break
           const cursor = events[0].seq
-          if (!cursor || cursor >= before) throw Error('曲线分页没有前进')
+          if (!cursor || cursor >= before) throw Error(tx('曲线分页没有前进'))
           before = cursor
           pages.push(events)
           if (events.length < metricWindowSize) break

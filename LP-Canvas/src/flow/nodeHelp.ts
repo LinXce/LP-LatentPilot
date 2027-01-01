@@ -1,6 +1,7 @@
+import { messageMap } from '../i18n/core.ts'
 // One short answer to “what does this add?”. Socket names come from the
 // connected service so older catalogs never advertise unavailable ports.
-export const purpose: Record<string, string> = {
+export const purpose: Record<string, string> = messageMap({
   model: '选择底模版本，绑定本机管线或独立分件。',
   new_lora: '设置新 LoRA 的秩、初始化方式和训练范围。',
   adapter: '把底模与 LoRA 或 LoKr 微调参数组合成训练模型。',
@@ -56,4 +57,4 @@ export const purpose: Record<string, string> = {
   comparison: '对照实验的参数、训练损失和验证结果。',
   gallery: '查看训练中保存的采样图。',
   artifacts: '查看训练产生的权重和保存点。',
-}
+})

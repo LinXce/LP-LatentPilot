@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { CircleAlert, CircleCheck, Clock, ArrowRight } from '@lucide/vue'
 import { snapshot } from '../client'
@@ -20,7 +21,7 @@ const issue = computed(
       )),
 )
 const message = computed(() => {
-  if (lost.value && !ended.value) return '连接中断，任务状态待确认。恢复后会重新读取进度。'
+  if (lost.value && !ended.value) return tx('连接中断，任务状态待确认。恢复后会重新读取进度。')
   if (ended.value && !props.run.error && error.value) return error.value
   if (
     ended.value &&
@@ -28,7 +29,7 @@ const message = computed(() => {
     loading.value &&
     (!data.value || data.value.integrity === 'pending')
   )
-    return '正在读取本次训练结果…'
+    return tx('正在读取本次训练结果…')
   return runNotice(props.run, data.value, paused.value)
 })
 const attachments = computed(() => resultFiles(data.value, props.run.plan.total_steps))
@@ -48,8 +49,8 @@ const history = computed(() => snapshot.value.capabilities.features.includes('hi
     />
     <span>{{ message }}</span>
     <div v-if="ended" class="run-choices">
-      <button v-if="issue" @click="tab = '日志'">查看日志</button>
-      <button v-if="data?.samples?.length" @click="tab = '样图'">查看样图</button>
+      <button v-if="issue" @click="tab = '日志'">{{ tx('查看日志') }}</button>
+      <button v-if="data?.samples?.length" @click="tab = '样图'">{{ tx('查看样图') }}</button>
       <button
         v-if="
           history &&
@@ -57,10 +58,10 @@ const history = computed(() => snapshot.value.capabilities.features.includes('hi
         "
         @click="tab = '快照'"
       >
-        查看快照
+        {{ tx('查看快照') }}
       </button>
       <button class="outline" v-if="inspectOutput" @click="tab = '产物'" :disabled="loading && !data">
-        {{ run.status !== 'succeeded' && attachments.resume ? '查看保存点' : '查看产物' }}
+        {{ run.status !== 'succeeded' && attachments.resume ? tx('查看保存点') : tx('查看产物') }}
         <ArrowRight :size="14" />
       </button>
     </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef, watch, defineAsyncComponent } from 'vue'
 import { Pin, Search } from '@lucide/vue'
 import { comparisonIssues, parameterRows, summary, type Experiment } from './experiments'
@@ -87,11 +88,11 @@ const rows = computed(() => {
 const name = (item: Experiment) => item.row.name + ' · ' + item.row.id.slice(0, 7)
 </script>
 <template>
-  <section ref="comparison" class="scroll run-compare" aria-label="训练记录对比">
+  <section ref="comparison" class="scroll run-compare" :aria-label="tx('训练记录对比')">
     <header>
       <strong>
         <Pin :size="14" />
-        A · {{ baseline ? name(baseline) : '待选择' }}
+        A · {{ baseline ? name(baseline) : tx('待选择') }}
       </strong>
       <span v-if="other">B · {{ name(other) }}</span>
       <button
@@ -100,12 +101,14 @@ const name = (item: Experiment) => item.row.name + ' · ' + item.row.id.slice(0,
         :aria-expanded="reuse === baseline"
         @click="toggleReuse(baseline)"
       >
-        复用 A 参数
+        {{ tx('复用 A 参数') }}
       </button>
       <button v-if="other" class="outline" :aria-expanded="reuse === other" @click="toggleReuse(other)">
-        复用 B 参数
+        {{ tx('复用 B 参数') }}
       </button>
-      <button v-if="other && baseline" class="outline" @click="baseline = current">将当前任务设为 A</button>
+      <button v-if="other && baseline" class="outline" @click="baseline = current">
+        {{ tx('将当前任务设为 A') }}
+      </button>
     </header>
     <ReusePanel
       v-if="reuse"
@@ -116,19 +119,19 @@ const name = (item: Experiment) => item.row.name + ' · ' + item.row.id.slice(0,
     />
     <p v-if="error" class="error">
       {{ error }}
-      <button @click="revision++">重新读取</button>
+      <button @click="revision++">{{ tx('重新读取') }}</button>
     </p>
-    <p v-else-if="!ready">请从左侧历史或收藏中选择已结束且未取消的训练。</p>
-    <p v-else-if="!current">正在读取任务快照…</p>
+    <p v-else-if="!ready">{{ tx('请从左侧历史或收藏中选择已结束且未取消的训练。') }}</p>
+    <p v-else-if="!current">{{ tx('正在读取任务快照…') }}</p>
     <p v-else-if="!pair">
-      已固定当前记录为 A。点击左侧另一条已结束的训练作为 B，查看吞吐、显存和生效参数差异。
+      {{ tx('已固定当前记录为 A。点击左侧另一条已结束的训练作为 B，查看吞吐、显存和生效参数差异。') }}
     </p>
     <template v-else>
       <p v-if="pair.issues.length" class="warning">{{ pair.issues.join('。') }}。</p>
       <table>
         <thead>
           <tr>
-            <th>训练指标</th>
+            <th>{{ tx('训练指标') }}</th>
             <th>A</th>
             <th>B</th>
           </tr>
@@ -141,22 +144,27 @@ const name = (item: Experiment) => item.row.name + ' · ' + item.row.id.slice(0,
           </tr>
         </tbody>
       </table>
-      <p>均速和吞吐按实际更新用时计算，保存和采样单独计时。缺失的测量显示为 —。</p>
+      <p>{{ tx('均速和吞吐按实际更新用时计算，保存和采样单独计时。缺失的测量显示为 —。') }}</p>
       <div class="compare-settings">
-        <strong>生效参数 · {{ pair.differences }} 项差异</strong>
+        <strong>{{ tx('生效参数 · {0} 项差异', pair.differences) }}</strong>
         <label>
           <input type="checkbox" v-model="showAll" />
-          显示相同参数
+          {{ tx('显示相同参数') }}
         </label>
         <label>
           <Search :size="14" />
-          <input type="search" v-model="search" aria-label="搜索对比参数" placeholder="参数名或值" />
+          <input
+            type="search"
+            v-model="search"
+            :aria-label="tx('搜索对比参数')"
+            :placeholder="tx('参数名或值')"
+          />
         </label>
       </div>
       <table v-if="rows?.length" class="compare-fields">
         <thead>
           <tr>
-            <th>参数</th>
+            <th>{{ tx('参数') }}</th>
             <th>A</th>
             <th>B</th>
           </tr>
@@ -172,7 +180,7 @@ const name = (item: Experiment) => item.row.name + ' · ' + item.row.id.slice(0,
           </tr>
         </tbody>
       </table>
-      <p v-else>{{ search ? '没有匹配的参数' : '两次训练的参数相同。' }}</p>
+      <p v-else>{{ search ? tx('没有匹配的参数') : tx('两次训练的参数相同。') }}</p>
     </template>
   </section>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, useId, watch } from 'vue'
 import { Minus, Plus, Maximize, SkipForward } from '@lucide/vue'
 import type { Progress } from './protocol'
@@ -298,7 +299,7 @@ function cursor(e: PointerEvent) {
         @hover="hoverEvent = $event"
         @zoom="apply"
       />
-      <span v-if="!small && !chart" class="empty-window">此区间没有记录该指标</span>
+      <span v-if="!small && !chart" class="empty-window">{{ tx('此区间没有记录该指标') }}</span>
       <div v-if="axis" class="range">
         <span
           v-for="tick in axis.ticks"
@@ -311,7 +312,7 @@ function cursor(e: PointerEvent) {
         </span>
       </div>
       <div v-if="!small" class="steps">
-        <span>步 {{ view.start }}</span>
+        <span>{{ tx('步 {0}', view.start) }}</span>
         <span>{{ view.end }}</span>
       </div>
       <div v-if="anchor && !small" class="readout">
@@ -322,11 +323,17 @@ function cursor(e: PointerEvent) {
         >
           <template v-for="(p, i) in selected" :key="i">
             <span v-if="p" :class="{ 'second-value': i === 1 }">
-              {{ overlay ? (i ? 'B · ' : 'A · ') : '' }}步 {{ p.step }} ·
-              {{ p.value.toPrecision(axis?.digits ?? 6) }}
+              {{
+                tx(
+                  '{0}步 {1} · {2}',
+                  overlay ? (i ? 'B · ' : 'A · ') : '',
+                  p.step,
+                  p.value.toPrecision(axis?.digits ?? 6),
+                )
+              }}
             </span>
           </template>
-          <span v-if="matches && !selected[0]">步 {{ matches.step }} · 该步没有此指标</span>
+          <span v-if="matches && !selected[0]">{{ tx('步 {0} · 该步没有此指标', matches.step) }}</span>
           <small v-if="matches" class="near-events">
             {{ matches.items.map((item) => item.label).join(' · ') }}
           </small>
@@ -336,50 +343,52 @@ function cursor(e: PointerEvent) {
     <span v-else class="no-data">
       {{
         metric === 'validation_loss'
-          ? '尚无验证记录'
+          ? tx('尚无验证记录')
           : (metric === 'allocated_mib' || metric === 'reserved_mib') && points.length
-            ? '此任务没有逐步显存记录'
+            ? tx('此任务没有逐步显存记录')
             : points.length
-              ? '此区间没有记录该指标'
-              : '等待训练更新'
+              ? tx('此区间没有记录该指标')
+              : tx('等待训练更新')
       }}
     </span>
     <div
       v-if="!small && range && view"
       class="axis-controls"
-      title="滚轮缩放，拖动或按住 Shift 滚动平移，双击恢复全程"
+      :title="tx('滚轮缩放，拖动或按住 Shift 滚动平移，双击恢复全程')"
     >
-      <button aria-label="缩小横坐标" :disabled="!zoom" @click="scale(1.5)"><Minus :size="14" /></button>
+      <button :aria-label="tx('缩小横坐标')" :disabled="!zoom" @click="scale(1.5)">
+        <Minus :size="14" />
+      </button>
       <input
-        aria-label="平移曲线"
+        :aria-label="tx('平移曲线')"
         type="range"
         :min="range.start"
         :max="range.end - span"
         :disabled="!zoom"
         :value="view.start"
-        :aria-valuetext="'第 ' + view.start + ' 到 ' + view.end + ' 步'"
+        :aria-valuetext="tx('第 {0} 到 {1} 步', view.start, view.end)"
         @input="pan(($event.target as HTMLInputElement).valueAsNumber)"
       />
-      <button aria-label="放大横坐标" :disabled="span <= 1" @click="scale(0.65)">
+      <button :aria-label="tx('放大横坐标')" :disabled="span <= 1" @click="scale(0.65)">
         <Plus :size="14" />
       </button>
       <button
-        aria-label="跟随最新记录"
+        :aria-label="tx('跟随最新记录')"
         :disabled="!zoom"
         :aria-pressed="pinned && !!zoom"
         @click="pan(range.end - span)"
       >
         <SkipForward :size="13" />
-        最新
+        {{ tx('最新') }}
       </button>
-      <button aria-label="显示全部记录" :disabled="!zoom" @click="fit">
+      <button :aria-label="tx('显示全部记录')" :disabled="!zoom" @click="fit">
         <Maximize :size="13" />
-        全程
+        {{ tx('全程') }}
       </button>
     </div>
     <div v-if="!small && (loading || failed)" class="loading-history" role="status">
-      <template v-if="loading">读取较早的记录…</template>
-      <button v-else @click="retryHistory">部分记录未加载 · 重试</button>
+      <template v-if="loading">{{ tx('读取较早的记录…') }}</template>
+      <button v-else @click="retryHistory">{{ tx('部分记录未加载 · 重试') }}</button>
     </div>
   </div>
 </template>

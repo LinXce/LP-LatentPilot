@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { FolderOpen, History, RefreshCw } from '@lucide/vue'
 import { connecting, online, reconnect } from '../client'
@@ -138,25 +139,25 @@ defineExpose({ canOpen, open, saveCurrent: () => create(), pending })
 <template>
   <div class="local-workflows" :class="{ quick }" :aria-busy="pending" :inert="pending">
     <div class="local-index">
-      <div v-if="!quick" class="locations" role="group" aria-label="本地工作流来源">
+      <div v-if="!quick" class="locations" role="group" :aria-label="tx('本地工作流来源')">
         <button :aria-pressed="!drafts" :disabled="!available" @click="history = false">
           <FolderOpen :size="15" />
-          已保存
+          {{ tx('已保存') }}
         </button>
         <button :aria-pressed="drafts" @click="history = true">
           <History :size="15" />
-          最近草稿
+          {{ tx('最近草稿') }}
         </button>
       </div>
       <template v-if="drafts">
         <input
           type="search"
           v-model="draftQuery"
-          placeholder="搜索最近草稿"
-          aria-label="搜索最近草稿"
+          :placeholder="tx('搜索最近草稿')"
+          :aria-label="tx('搜索最近草稿')"
           @keydown.enter="!$event.isComposing && draftQuery.trim() && open()"
         />
-        <div class="draft-list scroll" aria-label="最近草稿列表">
+        <div class="draft-list scroll" :aria-label="tx('最近草稿列表')">
           <button
             v-for="item in matches"
             :key="item.key"
@@ -168,7 +169,7 @@ defineExpose({ canOpen, open, saveCurrent: () => create(), pending })
             <strong>{{ item.name }}</strong>
             <time>{{ dateLabel.format(item.updated) }}</time>
           </button>
-          <p v-if="!matches.length">{{ draftQuery.trim() ? '没有匹配的草稿' : '暂无最近草稿' }}</p>
+          <p v-if="!matches.length">{{ draftQuery.trim() ? tx('没有匹配的草稿') : tx('暂无最近草稿') }}</p>
         </div>
       </template>
       <ShelfIndex
@@ -191,38 +192,38 @@ defineExpose({ canOpen, open, saveCurrent: () => create(), pending })
         @refresh="load(offset, active, !quick)"
       />
       <div v-if="!available" class="status">
-        {{ online ? '当前引擎未提供工作流库。' : '连接本机引擎后可查看已保存的工作流。' }}
+        {{ online ? tx('当前引擎未提供工作流库。') : tx('连接本机引擎后可查看已保存的工作流。') }}
         <button class="outline" :disabled="connecting" @click="reconnect">
           <RefreshCw :size="14" />
-          重新连接
+          {{ tx('重新连接') }}
         </button>
       </div>
       <p v-if="quick && error" role="alert" class="error">{{ error }}</p>
     </div>
-    <section v-if="!quick" class="local-preview" aria-label="工作流预览">
+    <section v-if="!quick" class="local-preview" :aria-label="tx('工作流预览')">
       <p v-if="drafts ? draftError : error" class="error" role="alert">{{ drafts ? draftError : error }}</p>
       <p v-else-if="drafts ? current?.key.startsWith('file:') && !recovery : loading" role="status">
-        正在读取工作流…
+        {{ tx('正在读取工作流…') }}
       </p>
       <template v-else-if="preview">
         <h3>{{ preview.name }}</h3>
-        <small v-if="drafts">最近草稿 · {{ dateLabel.format(current.updated) }}</small>
-        <small v-else-if="selected">本机已保存 · {{ dateLabel.format(selected.updated) }}</small>
+        <small v-if="drafts">{{ tx('最近草稿 · {0}', dateLabel.format(current.updated)) }}</small>
+        <small v-else-if="selected">{{ tx('本机已保存 · {0}', dateLabel.format(selected.updated)) }}</small>
         <small v-if="!drafts && selected?.info.file" class="file-name" :title="String(selected.info.file)">
           {{ selected.info.file }}
         </small>
-        <WorkflowPreview :graph="preview" show-parts label="待打开工作流的节点与连线" />
+        <WorkflowPreview :graph="preview" show-parts :label="tx('待打开工作流的节点与连线')" />
       </template>
       <p v-else-if="drafts ? current : selected" role="alert" class="error">
-        无法读取此工作流，请重新选择。当前画布已保留。
+        {{ tx('无法读取此工作流，请重新选择。当前画布已保留。') }}
       </p>
       <div v-else class="notice">
         <FolderOpen :size="32" />
-        <template v-if="drafts">切换工作流后，可以在这里找回上一份草稿。</template>
-        <template v-else-if="query.trim()">换个名称或拼音首字母试试。</template>
+        <template v-if="drafts">{{ tx('切换工作流后，可以在这里找回上一份草稿。') }}</template>
+        <template v-else-if="query.trim()">{{ tx('换个名称或拼音首字母试试。') }}</template>
         <template v-else>
-          <strong>保存或导入工作流</strong>
-          点下方「保存当前画布」，或在「导入工作流」中选择本地文件。
+          <strong>{{ tx('保存或导入工作流') }}</strong>
+          {{ tx('点下方「保存当前画布」，或在「导入工作流」中选择本地文件。') }}
         </template>
       </div>
     </section>

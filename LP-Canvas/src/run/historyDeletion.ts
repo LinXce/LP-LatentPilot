@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { api, notify, online, snapshot } from '../client'
 import type { PinnedRequest } from '../http'
@@ -46,7 +47,7 @@ export async function reviewDeletion(
     result.starred < 0 ||
     result.starred > result.ids.length
   )
-    throw Error('未收到完整的删除清单，请刷新重试。')
+    throw Error(tx('未收到完整的删除清单，请刷新重试。'))
   return result
 }
 

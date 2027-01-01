@@ -1,0 +1,73 @@
+# LP-LatentPilot · Install and update on Windows
+
+[简体中文](../../docs/Windows安装.md) · [User guide](User-Guide.en.md) · [Node reference](Node-Reference.en.md)
+
+Use the Windows x64 installer for a first installation. Launch the trainer from its installed directory thereafter. Models, datasets, workflows and training history are separate. The size estimates below describe the 0.5.0 distribution. Check your wizard for the exact versions and download sizes. The connection status in the bottom bar shows the running version.
+
+| File | When to use it |
+| --- | --- |
+| `LP-LatentPilot-Install.exe` | First install or upgrade of an older offline distribution. The example installer is about 17.6 MiB. |
+| Installed `LP-LatentPilot.exe` | Double-click to start. Hold Shift while opening it for setup and repair. Keep its folder together. |
+| `LP-LatentPilot-…-r…-Update.zip` | Select under Settings → Software update. The example application update is about 2.3 MiB and excludes Python and training dependencies. |
+| Older `…-Windows-x64.zip` | A complete offline distribution. Keep the original ZIP intact to reuse it. |
+
+Use a trusted build. Compare the supplied `.sha256` with `Get-FileHash -Algorithm SHA256` in PowerShell. This checks file integrity. Verify where the files came from separately. Check redistribution rights for included artwork and dependencies before sharing a build.
+
+## First installation
+
+1. Run the installer. Select a dedicated, writable empty directory such as `D:\LP-LatentPilot`. Check the location and continue. Allow at least 12 GiB plus space for models, caches, results and any previous runtime backup.
+2. Choose a dependency source. Online installation needs about 1.88 GiB for the example build. You can pause and resume by reopening the installed launcher. Offline installation imports compatible dependencies from an existing full Windows ZIP. An offline failure does not start an online download.
+3. The installer includes private Python 3.12 and a prebuilt canvas. It stages and verifies files and checks the engine and service. You do not need system Python, Node.js or PATH changes. The desktop uses WebView2 Runtime. The example PyTorch 2.13.0+cu130 build needs a compatible NVIDIA GPU and driver.
+4. Leave storage blank to keep `user`, `workflows`, `output` and `cache` under the project. Alternatively, choose a dedicated empty external folder for the first setup. Existing workspaces are retained.
+5. Model setup is optional. Select the outer ComfyUI distribution or its root to include tokenizers. Selecting only `models` excludes sibling tokenizer directories. For Krea 2 you can also select Qwen3-VL-4B-Instruct. Scanning neither downloads nor copies weights. Choose only the models you want to register. Access is granted per selected folder. Matching configurations are reused. The same name with a different configuration creates a separate entry.
+6. Open the matching starter workflow, bind model and dataset, review export location and run **Preflight**. Setup checks paths, configuration and weight headers. Training preflight checks file contents as well. If multiple variants share a weight file, confirm the actual variant.
+
+Use [Models](Node-Reference.en.md#models) to import external ComfyUI paths, scan several folders or download missing components. Check precision, remaining bytes and available space. The default download location is `models/`. Repair paths after moving a disk.
+
+Online installation uses only pinned files, 52 in the reference distribution. It checks size and SHA-256, tries configured mirrors before official sources, resumes verified segments when possible and redownloads failed files. A successful runtime switch clears used downloads.
+
+Move the entire installation, including `local/installer`, `local/runtime` and workspace pointers. The standalone installer and original offline ZIP can be stored separately after installation.
+
+## Update inside the trainer
+
+1. Press `Ctrl + ,` and open Software update. Select a trusted local `…-Update.zip`. Keep it compressed. The trainer does not check remote versions on startup or during training.
+2. Check the current version, target revision, notes and size. Package revisions such as `r1` and `r2` are independent of the engine and canvas versions. The updater rejects older or identical revisions.
+3. Prepare the update to verify and stage it. Unchanged dependencies reuse the existing runtime. A changed environment requires separate confirmation to download. You may install the staged files later.
+4. Finish all active and queued work. Choose Install and restart and confirm. The app saves drafts, checks the queue again, exits the service cleanly, replaces managed files and reopens the same workspace. A paused queue can still contain pending jobs. Updates never request a training stop on their own.
+5. Verify the revision. Previous changed files are under `local/update-backup-…`. Failed installs try to restore the prior version. After interruption reopen the launcher, or use the installer against the original root if the launcher is unavailable. Back up local modifications first. Modified or conflicting unmanaged files can block replacement.
+
+If an old distribution lacks the update page, exit its app and service normally. Select the original installation containing `suite.json` in the lightweight installer, verify the version and update. Compatible environments are reused. The updater excludes source checkouts and unrelated nonempty folders. Application updates require an installed desktop distribution.
+
+## Use a complete offline distribution
+
+Extract a full Windows ZIP to a new writable directory. Open the launcher and choose the bundled offline dependencies. After installation follow the older-distribution upgrade procedure above for in-app updates.
+
+## Check and repair
+
+- Click the connection status to inspect environment versions. Regular checks do not train. CUDA checks and full file verification require explicit actions.
+- Exit the trainer first. Hold Shift when opening the launcher or run `.\LP-LatentPilot.exe --setup`. Wait for any services or CLI tasks sharing the environment. Reinstallation keeps the prior runtime in `local/runtime-backup-…` and leaves `LP-Trainer/.venv` alone.
+- Export diagnostics to a new JSON file. The summary excludes model paths, prompts, logs, user directories and training data.
+- When moving, copy the installation with `local` and the workspace. Rebind external paths if needed. If a custom storage drive changes, use Shift during launch and choose the folder containing the original `.latentpilot-home.json`. Retain that identifier and `local/workspace.json`. The launcher avoids creating an empty workspace for an invalid path.
+- Reopen the installer to resume an interrupted first setup. After successful installation a regular double-click opens the desktop.
+
+## Command line
+
+`--deploy` alone places the application. Add `--online` to fetch dependencies, or `--offline-zip` with an absolute path to the full ZIP.
+
+```powershell
+$installer = Start-Process -FilePath .\LP-LatentPilot-Install.exe -ArgumentList '--deploy "D:\LP-LatentPilot" --online' -WindowStyle Hidden -Wait -PassThru
+$installer.ExitCode
+```
+
+Run these checks from the installation root. The environment will report as unprepared before the first installation.
+
+```powershell
+$bootstrap = '.\local\installer\python\python.exe'
+& $bootstrap -I -B -X utf8 tools/setup.py --check
+& $bootstrap -I -B -X utf8 tools/setup.py --check --files --cuda
+& .\local\runtime\python.exe -I -B -X utf8 -m lp_trainer doctor
+```
+
+For `--check --report` use an absolute path to a new JSON file. Explicit installation uses `--install --source online` or `--install --source offline` for a complete offline bundle. Stop the service first. Before the first service run, `--storage` selects an empty workspace. A service-level `--home` overrides storage for that process.
+
+The hashes in `suite.json` cover the application and bootstrap files. Run only complete files from trusted builds.

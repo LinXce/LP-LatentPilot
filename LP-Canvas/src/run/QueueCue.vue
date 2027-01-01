@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, watch, shallowRef } from 'vue'
 import { ArrowUpRight, CircleAlert, CircleCheck, Pause } from '@lucide/vue'
 import {
@@ -47,17 +48,17 @@ const summary = computed<{
   detail?: string
   percent?: number
 }>(() => {
-  if (unavailable.value) return { phase: '状态待确认', detail: '检查连接' }
+  if (unavailable.value) return { phase: tx('状态待确认'), detail: tx('检查连接') }
   if (reachedEnd.value)
     return {
-      phase: tracked.value ? resultLine(result.value) : '队列已空 · 最近结束',
+      phase: tracked.value ? resultLine(result.value) : tx('队列已空 · 最近结束'),
       name: tracked.value?.name,
     }
   const row = chosen.value
   if (row && !finished(row.status) && row.status !== 'queued')
     return { ...runningLine(row), name: row.name }
-  if (paused.value && !executing.value) return { phase: '等待恢复出队', detail: '查看队列' }
-  return { phase: executing.value ? '执行中' : '等待执行', detail: '查看队列' }
+  if (paused.value && !executing.value) return { phase: tx('等待恢复出队'), detail: tx('查看队列') }
+  return { phase: executing.value ? tx('执行中') : tx('等待执行'), detail: tx('查看队列') }
 })
 const caption = computed(() =>
   [summary.value.name, summary.value.phase, summary.value.steps, summary.value.detail]

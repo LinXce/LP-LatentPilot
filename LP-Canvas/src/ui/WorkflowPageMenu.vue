@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { CopyPlus, FolderOpen, SquarePen, History } from '@lucide/vue'
 import { api, notify, snapshot } from '../client'
@@ -102,7 +103,7 @@ onBeforeUnmount(() => {
   <div
     ref="root"
     role="menu"
-    :aria-label="'工作流操作 · ' + page.flow.name"
+    :aria-label="tx('工作流操作 · {0}', page.flow.name)"
     class="pop workflow-page-menu"
     @keydown.stop="keydown"
     @contextmenu.prevent
@@ -110,27 +111,27 @@ onBeforeUnmount(() => {
     <button
       type="button"
       role="menuitem"
-      aria-label="重命名"
+      :aria-label="tx('重命名')"
       aria-keyshortcuts="F2"
       :disabled="page.saving"
       @click="rename"
     >
       <SquarePen :size="16" />
-      重命名
+      {{ tx('重命名') }}
       <KeyHint keys="F2" />
     </button>
     <button
       type="button"
       role="menuitem"
-      aria-label="另存为"
+      :aria-label="tx('另存为')"
       aria-haspopup="dialog"
       aria-keyshortcuts="Control+Shift+s Meta+Shift+s"
-      :title="available ? '将此页签另存为独立副本' : '请先连接本机工作流库'"
+      :title="available ? tx('将此页签另存为独立副本') : tx('请先连接本机工作流库')"
       :disabled="!available || page.saving"
       @click="save(true)"
     >
       <CopyPlus :size="16" />
-      另存为
+      {{ tx('另存为') }}
       <KeyHint keys="Ctrl + Shift + S" />
     </button>
     <button
@@ -138,11 +139,11 @@ onBeforeUnmount(() => {
       type="button"
       role="menuitem"
       :disabled="!page.binding || page.saving"
-      :title="page.binding ? '保存草稿版本、比较参数或回退' : '请先将此工作流保存到本机'"
+      :title="page.binding ? tx('保存草稿版本、比较参数或回退') : tx('请先将此工作流保存到本机')"
       @click="versions"
     >
       <History :size="16" />
-      版本管理
+      {{ tx('版本管理') }}
     </button>
     <div role="separator" />
     <button
@@ -151,17 +152,17 @@ onBeforeUnmount(() => {
       :disabled="!folderAvailable"
       :title="
         !supportsFolder
-          ? '需要连接支持文件定位的本机引擎'
+          ? tx('需要连接支持文件定位的本机引擎')
           : !page.binding
-            ? '请先保存此工作流，再定位文件'
+            ? tx('请先保存此工作流，再定位文件')
             : page.saving
-              ? '正在保存工作流'
-              : '在资源管理器中选中此页签已保存的 .lpflow.json 文件'
+              ? tx('正在保存工作流')
+              : tx('在资源管理器中选中此页签已保存的 .lpflow.json 文件')
       "
       @click="openFolder"
     >
       <FolderOpen :size="16" />
-      打开本地文件夹
+      {{ tx('打开本地文件夹') }}
     </button>
   </div>
 </template>

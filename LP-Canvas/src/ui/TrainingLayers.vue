@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef } from 'vue'
 import { ranges } from '../flow/layers'
 import { layerMatrix, type LayerReport, type LayerRange } from '../flow/trainingReport'
@@ -14,12 +15,12 @@ const swatch = (id: number) => colors[(id + colors.length - 1) % colors.length]
 const fmt = (n: number) => String(+n.toPrecision(6))
 const groupName = (g: LayerRange) =>
   !g.index
-    ? '共享调制层'
+    ? tx('共享调制层')
     : g.block_ratio != null
-      ? '分组 ' + g.group_index + ' · 层倍率 × ' + g.block_ratio
+      ? tx('分组 {0} · 层倍率 × {1}', g.group_index, g.block_ratio)
       : props.plan.ranges.length > 1
-        ? '分组 ' + (g.group_index ?? g.index)
-        : '训练层'
+        ? tx('分组 {0}', g.group_index ?? g.index)
+        : tx('训练层')
 function active(layer: number, name: string) {
   const stage = props.plan.stage
   return (
@@ -35,13 +36,13 @@ function trainedInStage(g: LayerRange) {
   )
 }
 const describe = (cell: Cell) => {
-  const fields = ['第 ' + cell.layer + ' 层', cell.name]
+  const fields = [tx('第 {0} 层', cell.layer), cell.name]
   if (cell.group && cell.projection) {
-    fields.push(groupName(cell.group), cell.projection.trainable.toLocaleString() + ' 个参数')
-    if (cell.projection.factor) fields.push('分解因子 ' + cell.projection.factor)
-    if (!active(cell.layer, cell.name)) fields.push('本段冻结')
-    else fields.push('学习率 ' + fmt(cell.group.next_lr))
-  } else fields.push('冻结')
+    fields.push(groupName(cell.group), tx('{0} 个参数', cell.projection.trainable.toLocaleString()))
+    if (cell.projection.factor) fields.push(tx('分解因子 {0}', cell.projection.factor))
+    if (!active(cell.layer, cell.name)) fields.push(tx('本段冻结'))
+    else fields.push(tx('学习率 {0}', fmt(cell.group.next_lr)))
+  } else fields.push(tx('冻结'))
   return fields.join(' · ')
 }
 function pick(cell: Cell) {
@@ -68,19 +69,25 @@ function move(event: KeyboardEvent, cell: Cell) {
 <template>
   <details class="layer-map" :open="open" @toggle="open = ($event.target as HTMLDetailsElement).open">
     <summary>
-      训练范围 · {{ matrix.count }} / {{ plan.depth }} 层 ·
-      {{ plan.method === 'lokr' ? 'LoKr' : plan.dora_lr_ratio ? 'DoRA' : 'LoRA' }}
-      <span v-if="plan.up_lr_ratio !== 1">+ 上投影 × {{ plan.up_lr_ratio }}</span>
+      {{
+        tx(
+          '训练范围 · {0} / {1} 层 · {2}',
+          matrix.count,
+          plan.depth,
+          plan.method === 'lokr' ? 'LoKr' : plan.dora_lr_ratio ? 'DoRA' : 'LoRA',
+        )
+      }}
+      <span v-if="plan.up_lr_ratio !== 1">{{ tx('+ 上投影 × {0}', plan.up_lr_ratio) }}</span>
     </summary>
     <div v-if="open" class="map-body">
       <p v-if="plan.stage">
-        第 {{ plan.next_step }} 步属于第 {{ plan.stage.index }} 段。浅色表示此段冻结的已选投影。
+        {{ tx('第 {0} 步属于第 {1} 段。浅色表示此段冻结的已选投影。', plan.next_step, plan.stage.index) }}
       </p>
       <div class="matrix-wrap">
-        <table aria-label="训练层与投影">
+        <table :aria-label="tx('训练层与投影')">
           <thead>
             <tr>
-              <th scope="col">投影 / 层</th>
+              <th scope="col">{{ tx('投影 / 层') }}</th>
               <th v-for="(_, i) in plan.depth" :key="i" scope="col">
                 <span :class="{ hidden: i % 5 !== 0 && plan.depth > 16 }">{{ i }}</span>
               </th>
@@ -113,11 +120,15 @@ function move(event: KeyboardEvent, cell: Cell) {
       </div>
       <p class="caption" aria-live="polite">
         <template v-if="selected">{{ describe(selected) }}</template>
-        <template v-else-if="highlighted === 0">共享调制层独立于各层投影，参与全部时间步的调制。</template>
-        <template v-else-if="highlighted != null">已突出所选训练范围，再点一次显示全部。</template>
+        <template v-else-if="highlighted === 0">
+          {{ tx('共享调制层独立于各层投影，参与全部时间步的调制。') }}
+        </template>
+        <template v-else-if="highlighted != null">
+          {{ tx('已突出所选训练范围，再点一次显示全部。') }}
+        </template>
         <template v-else>
-          彩色方格参与训练。点格子查看参数，方向键移动。
-          <template v-if="plan.ranges.length > 1">点分组可单独突出对应范围。</template>
+          {{ tx('彩色方格参与训练。点格子查看参数，方向键移动。') }}
+          <template v-if="plan.ranges.length > 1">{{ tx('点分组可单独突出对应范围。') }}</template>
         </template>
       </p>
       <div class="ranges">
@@ -134,25 +145,40 @@ function move(event: KeyboardEvent, cell: Cell) {
           <span class="part">
             <strong>
               {{ groupName(g) }}
-              <template v-if="g.blocks.length">· 第 {{ ranges(g.blocks) }} 层</template>
+              <template v-if="g.blocks.length">{{ tx('· 第 {0} 层', ranges(g.blocks)) }}</template>
             </strong>
-            <span>{{ g.trainable.toLocaleString() }} 个参数</span>
+            <span>{{ tx('{0} 个参数', g.trainable.toLocaleString()) }}</span>
           </span>
           <span class="part">
             <span>
-              {{ g.rank ? 'Rank ' + g.rank + ' · Alpha ' + fmt(g.alpha) : '完整第二矩阵' }} · 缩放
-              {{ fmt(g.scale) }}
+              {{
+                tx(
+                  '{0} · 缩放 {1}',
+                  g.rank ? 'Rank ' + g.rank + ' · Alpha ' + fmt(g.alpha) : tx('完整第二矩阵'),
+                  fmt(g.scale),
+                )
+              }}
             </span>
-            <span>基础学习率 {{ fmt(g.learning_rate) }}</span>
+            <span>{{ tx('基础学习率 {0}', fmt(g.learning_rate)) }}</span>
           </span>
-          <span v-if="!trainedInStage(g)" class="rates">第 {{ plan.next_step }} 步 · 本段冻结</span>
+          <span v-if="!trainedInStage(g)" class="rates">
+            {{ tx('第 {0} 步 · 本段冻结', plan.next_step) }}
+          </span>
           <span v-else class="rates">
-            第 {{ plan.next_step }} 步 · {{ plan.up_lr_ratio !== 1 ? '下投影' : '学习率' }}
-            {{ fmt(g.next_lr) }}
+            {{
+              tx(
+                '第 {0} 步 · {1} {2}',
+                plan.next_step,
+                plan.up_lr_ratio !== 1 ? tx('下投影') : tx('学习率'),
+                fmt(g.next_lr),
+              )
+            }}
             <template v-if="plan.up_lr_ratio !== 1">
-              · 上投影 {{ fmt(g.next_lr * plan.up_lr_ratio) }}
+              {{ tx('· 上投影 {0}', fmt(g.next_lr * plan.up_lr_ratio)) }}
             </template>
-            <template v-if="plan.dora_lr_ratio">· 幅度 {{ fmt(g.next_lr * plan.dora_lr_ratio) }}</template>
+            <template v-if="plan.dora_lr_ratio">
+              {{ tx('· 幅度 {0}', fmt(g.next_lr * plan.dora_lr_ratio)) }}
+            </template>
           </span>
         </button>
       </div>

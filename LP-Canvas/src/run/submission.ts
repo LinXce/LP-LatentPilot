@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef } from 'vue'
 import { api, notify, snapshot } from '../client'
 import { definitiveRejection } from '../http'
@@ -58,7 +59,7 @@ function readPending() {
   } catch {
     // The session may be read-only.
   }
-  notify('无法恢复上次提交记录，请先核对任务队列，避免重复训练。')
+  notify(tx('无法恢复上次提交记录，请先核对任务队列，避免重复训练。'))
   return null
 }
 function remember(req: RunRequest | null) {
@@ -83,20 +84,20 @@ async function requestRun(body: RunRequest, retry: boolean) {
       row.target !== body.target ||
       ((receipt || row.request_id !== undefined) && row.request_id !== body.request_id)
     )
-      throw Error('任务回执与当前提交不匹配')
+      throw Error(tx('任务回执与当前提交不匹配'))
     return row
   } catch (e) {
     if (definitiveRejection(e)) {
       remember(null)
       issue.value = e.message
-    } else issue.value = '提交结果未知。可用原编号重试，避免重复训练。'
+    } else issue.value = tx('提交结果未知。可用原编号重试，避免重复训练。')
     if (retry) notify(issue.value)
   }
 }
 export async function enqueue(approved = false, retry = false) {
   if (busy.value) return
   if (!canSubmit.value) {
-    notify('服务缺少任务控制或事件接口，无法提交训练')
+    notify(tx('服务缺少任务控制或事件接口，无法提交训练'))
     return
   }
   const flow = checkedFlow.value
@@ -135,7 +136,7 @@ export async function enqueue(approved = false, retry = false) {
     dismiss()
     await followSubmission(row)
   } catch {
-    notify('任务已入队，暂时无法显示进度。请在任务队列刷新。')
+    notify(tx('任务已入队，暂时无法显示进度。请在任务队列刷新。'))
   } finally {
     busy.value = false
   }

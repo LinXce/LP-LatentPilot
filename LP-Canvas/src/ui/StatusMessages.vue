@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
 import { CircleCheck, Info, TriangleAlert, X } from '@lucide/vue'
 import { connecting, online, snapshot, toast } from '../client'
@@ -10,19 +11,24 @@ const emit = defineEmits<{ review: [] }>()
 const current = computed(() => snapshot.value.capabilities.engine_version)
 const versions = computed(() =>
   props.source && props.source !== current.value
-    ? `来源引擎 ${props.source} · ${online.value ? '当前引擎' : '离线目录'} ${current.value}`
+    ? tx(
+        '来源引擎 {0} · {1} {2}',
+        props.source,
+        online.value ? tx('当前引擎') : tx('离线目录'),
+        current.value,
+      )
     : '',
 )
-const impact = '未指定的参数使用当前引擎的默认值，可能与原来不同。'
+const impact = computed(() => tx('未指定的参数使用当前引擎的默认值，可能与原来不同。'))
 const unavailable = computed(() => {
-  if (props.readonly) return '历史快照只读。选择「复制为新工作流」后可预检并更新版本记录。'
+  if (props.readonly) return tx('历史快照只读。选择「复制为新工作流」后可预检并更新版本记录。')
   if (!online.value || connecting.value || !snapshot.value.capabilities.features.includes('checks'))
-    return '连接支持预检的本机引擎后，可核对默认值并更新版本记录。'
-  if (!props.hasTarget) return '先选择一个训练任务，再预检并更新版本记录。'
+    return tx('连接支持预检的本机引擎后，可核对默认值并更新版本记录。')
+  if (!props.hasTarget) return tx('先选择一个训练任务，再预检并更新版本记录。')
   return ''
 })
 const guidance = computed(
-  () => unavailable.value || '「预检」通过后，在「生效参数」核对「引擎默认」项，再更新版本记录。',
+  () => unavailable.value || tx('「预检」通过后，在「生效参数」核对「引擎默认」项，再更新版本记录。'),
 )
 const root = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
@@ -31,7 +37,7 @@ const opened = ref(false)
 const reading = ref('')
 const message = computed(() => toast.value || reading.value)
 const hint = computed(() =>
-  [versions.value && [versions.value, impact, guidance.value].join('\n'), message.value]
+  [versions.value && [versions.value, impact.value, guidance.value].join('\n'), message.value]
     .filter(Boolean)
     .join('\n'),
 )
@@ -86,8 +92,8 @@ watch(toast, (value) => {
       <span v-if="versions" class="compat-message">
         <TriangleAlert :size="14" />
         <span class="warning-label">
-          <span>参数默认值可能不同</span>
-          <span v-if="!unavailable" class="warning-action">，请先预检</span>
+          <span>{{ tx('参数默认值可能不同') }}</span>
+          <span v-if="!unavailable" class="warning-action">{{ tx('，请先预检') }}</span>
         </span>
       </span>
       <span v-if="message" class="toast" role="status">
@@ -95,14 +101,20 @@ watch(toast, (value) => {
         <span class="status-text">{{ message }}</span>
       </span>
     </button>
-    <button v-if="message" class="clear-message" aria-label="关闭消息" title="关闭消息" @click="dismiss">
+    <button
+      v-if="message"
+      class="clear-message"
+      :aria-label="tx('关闭消息')"
+      :title="tx('关闭消息')"
+      @click="dismiss"
+    >
       <X :size="14" />
     </button>
     <Transition name="feedback" :css="motion">
-      <section v-if="opened" class="message-details" aria-label="状态栏消息">
+      <section v-if="opened" class="message-details" :aria-label="tx('状态栏消息')">
         <header>
-          <strong>状态栏消息</strong>
-          <button aria-label="收起消息" @click="collapse">
+          <strong>{{ tx('状态栏消息') }}</strong>
+          <button :aria-label="tx('收起消息')" @click="collapse">
             <X :size="15" />
           </button>
         </header>
@@ -115,7 +127,7 @@ watch(toast, (value) => {
             {{ guidance }}
             <button v-if="!unavailable" class="outline review-defaults" @click="review">
               <CircleCheck :size="15" />
-              预检并核对默认值
+              {{ tx('预检并核对默认值') }}
             </button>
           </span>
         </p>

@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { branchIndex, users } from './branches.ts'
 import { effective } from './modules.ts'
 import { estimateLoRA, modelProfile } from './layers.ts'
@@ -71,7 +72,7 @@ export function layerPlan(
             return {
               count: 0,
               parameters: 0,
-              conflict: '第 ' + prev + ' 组和第 ' + (i + 1) + ' 组重复选择第 ' + layer + ' 层的 ' + name,
+              conflict: tx('第 {0} 组和第 {1} 组重复选择第 {2} 层的 {3}', prev, i + 1, layer, name),
             }
           owner.set(key, i + 1)
         }

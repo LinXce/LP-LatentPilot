@@ -1,5 +1,7 @@
 # 08　MOSS 的 LoKr 训练
 
+[English](../../LP-Canvas/docs/LoKr.en.md)
+
 [使用示例](../examples/config.lokr.toml) · [选择算法](07-微调算法与保存点.md) · [开发和复查](../experiments/0.1.0开发与复查.md)
 
 Base 和 SFT 共用这套 LoKr 实现。原有配置省略算法时仍选择 LoRA。切换到 LoKr 时，将算法字段放入 `[lokr]`，移除 `[lora]`，可以直接使用下面的选项。

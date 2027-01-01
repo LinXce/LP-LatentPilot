@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, onMounted, onScopeDispose, ref, shallowRef } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import { api } from '../http'
@@ -109,21 +110,21 @@ onScopeDispose(() => {
 </script>
 
 <template>
-  <section class="pair-gallery" aria-label="配对图片预览">
+  <section class="pair-gallery" :aria-label="tx('配对图片预览')">
     <p v-if="group.note">{{ group.note }}</p>
     <p v-if="group.caption">
-      <strong>共用文本标签</strong>
-      　{{ group.caption }}（只填入空的中性提示词）
+      <strong>{{ tx('共用文本标签') }}</strong>
+      {{ tx('　{0}（只填入空的中性提示词）', group.caption) }}
     </p>
     <div class="pair-bar">
-      <strong>{{ data?.pairs ?? '…' }} 对同名</strong>
+      <strong>{{ tx('{0} 对同名', data?.pairs ?? '…') }}</strong>
       <span v-if="data" :class="{ problem: data.missing || data.conflicts }">
-        缺配 {{ data.missing }} · 重名 {{ data.conflicts }}
+        {{ tx('缺配 {0} · 重名 {1}', data.missing, data.conflicts) }}
       </span>
       <button
         class="outline"
-        title="重新扫描"
-        aria-label="重新扫描配对图片"
+        :title="tx('重新扫描')"
+        :aria-label="tx('重新扫描配对图片')"
         :disabled="busy"
         @click="load(0, true)"
       >
@@ -132,60 +133,60 @@ onScopeDispose(() => {
     </div>
     <p class="error" v-if="error" role="alert">{{ error }}</p>
     <template v-if="data">
-      <p class="problem" v-if="data.skipped">{{ data.skipped }} 个条目无法读取</p>
+      <p class="problem" v-if="data.skipped">{{ tx('{0} 个条目无法读取', data.skipped) }}</p>
       <form class="pair-bar" @submit.prevent="load()">
         <input
           type="search"
           v-model="query"
           maxlength="150"
-          placeholder="搜索相对文件名"
-          aria-label="搜索配对图片"
+          :placeholder="tx('搜索相对文件名')"
+          :aria-label="tx('搜索配对图片')"
         />
-        <button class="outline">查找</button>
+        <button class="outline">{{ tx('查找') }}</button>
         <label>
           <input type="checkbox" v-model="issues" @change="load()" />
-          仅缺配和重名
+          {{ tx('仅缺配和重名') }}
         </label>
       </form>
       <div class="pair-columns">
         <div v-for="(path, i) in paths" :key="i">
-          <strong>{{ i ? '正向 +1' : '负向 −1' }}</strong>
+          <strong>{{ i ? tx('正向 +1') : tx('负向 −1') }}</strong>
           <div class="folder" :title="resolved(path)">{{ resolved(path) }}</div>
           <div class="photo" @pointermove="pan" @pointerleave="origin = '50% 50%'">
-            <span v-if="!pair">无匹配结果</span>
-            <span v-else-if="pair.conflict">同名冲突</span>
-            <span v-else-if="pair.sides[i] == null">此侧缺图</span>
+            <span v-if="!pair">{{ tx('无匹配结果') }}</span>
+            <span v-else-if="pair.conflict">{{ tx('同名冲突') }}</span>
+            <span v-else-if="pair.sides[i] == null">{{ tx('此侧缺图') }}</span>
             <img
               v-else-if="images[i]?.url"
-              :alt="pair.name + (i ? ' 正向' : ' 负向')"
+              :alt="pair.name + (i ? tx(' 正向') : tx(' 负向'))"
               :src="
                 zoom > 1 ? '/api/v1' + sourceOf(data.keys[i], pair.sides[i]!) + '/large' : images[i]?.url
               "
-              @error="images[i] = { error: '无法读取预览，请刷新配对图片' }"
+              @error="images[i] = { error: tx('无法读取预览，请刷新配对图片') }"
               :style="{ transform: 'scale(' + zoom + ')', transformOrigin: origin }"
             />
-            <span v-else>{{ images[i]?.error || '加载中…' }}</span>
+            <span v-else>{{ images[i]?.error || tx('加载中…') }}</span>
           </div>
           <small v-if="images[i]?.url">{{ images[i]?.width }} × {{ images[i]?.height }}</small>
         </div>
       </div>
-      <p v-if="mismatch" class="problem">两端原图尺寸不一致，请先对齐。</p>
+      <p v-if="mismatch" class="problem">{{ tx('两端原图尺寸不一致，请先对齐。') }}</p>
       <div class="pair-bar" v-if="pair">
         <strong>{{ pair.name }}</strong>
         <label>
-          同步放大
+          {{ tx('同步放大') }}
           <input v-model.number="zoom" type="range" min="1" max="4" step=".25" />
           {{ zoom }}×
         </label>
       </div>
       <div class="pair-list">
         <button v-for="(p, i) in data.items" :key="p.name" :aria-pressed="index === i" @click="select(i)">
-          {{ p.name }}{{ p.conflict ? ' · 重名' : p.sides.includes(null) ? ' · 缺配' : '' }}
+          {{ p.name }}{{ p.conflict ? tx(' · 重名') : p.sides.includes(null) ? tx(' · 缺配') : '' }}
         </button>
       </div>
       <div class="pair-bar" v-if="data.total > 12">
         <button class="outline" :disabled="busy || !data.offset" @click="load(data.offset - 12)">
-          上一页
+          {{ tx('上一页') }}
         </button>
         <span>{{ data.offset + 1 }}–{{ data.offset + data.items.length }} / {{ data.total }}</span>
         <button
@@ -193,10 +194,10 @@ onScopeDispose(() => {
           :disabled="busy || data.offset + 12 >= data.total"
           @click="load(data.offset + 12)"
         >
-          下一页
+          {{ tx('下一页') }}
         </button>
       </div>
-      <small>同名统计仅检查文件名。预检还会检查全部配对的尺寸、内容和标签。</small>
+      <small>{{ tx('同名统计仅检查文件名。预检还会检查全部配对的尺寸、内容和标签。') }}</small>
     </template>
   </section>
 </template>

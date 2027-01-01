@@ -1,6 +1,7 @@
+import { tx, messageMap } from '../i18n/core.ts'
 import type { Progress } from './protocol.ts'
 
-export const metrics = {
+export const metrics = messageMap({
   loss: '损失曲线',
   validation_loss: '验证损失',
   grad_norm: '梯度范数',
@@ -9,11 +10,11 @@ export const metrics = {
   images_per_sec: '图片吞吐（张/s）',
   allocated_mib: '已分配显存（MiB）',
   reserved_mib: '已保留显存（MiB）',
-}
+})
 export type Metric = keyof typeof metrics
 export function metricLabels(mode?: Progress['slider_mode']) {
   if (!mode) return metrics
-  return { ...metrics, images_per_sec: mode === 'paired' ? '配对吞吐（对/s）' : '噪声样本（份/s）' }
+  return { ...metrics, images_per_sec: mode === 'paired' ? tx('配对吞吐（对/s）') : tx('噪声样本（份/s）') }
 }
 export const width = 680,
   height = 129,

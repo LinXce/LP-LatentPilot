@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref, defineAsyncComponent } from 'vue'
 import { Copy, Star, FolderOutput } from '@lucide/vue'
 import TrialMatrix from './TrialMatrix.vue'
@@ -120,9 +121,9 @@ async function copy(i?: number) {
     : props.view.directory
   try {
     await navigator.clipboard.writeText(value)
-    notify(item ? '已复制提示词、尺寸、种子、权重路径和强度' : '已复制图片目录')
+    notify(item ? tx('已复制提示词、尺寸、种子、权重路径和强度') : tx('已复制图片目录'))
   } catch {
-    notify('剪贴板不可用')
+    notify(tx('剪贴板不可用'))
   }
 }
 </script>
@@ -149,26 +150,28 @@ async function copy(i?: number) {
           review
           pending
         />
-        <span v-else role="status">未生成样图</span>
+        <span v-else role="status">{{ tx('未生成样图') }}</span>
       </div>
       <aside class="sample-info">
         <strong>{{ variantLabel(files, view.variants[0], view.plan.assets, view.source) }}</strong>
-        <p>{{ sample.prompts[0].width }} × {{ sample.prompts[0].height }} · 种子 {{ sample.seed }}</p>
-        <p>采样 {{ sample.steps }} 步 · 引导 {{ sample.guidance }}</p>
-        <h4>正向提示词</h4>
+        <p>
+          {{ tx('{0} × {1} · 种子 {2}', sample.prompts[0].width, sample.prompts[0].height, sample.seed) }}
+        </p>
+        <p>{{ tx('采样 {0} 步 · 引导 {1}', sample.steps, sample.guidance) }}</p>
+        <h4>{{ tx('正向提示词') }}</h4>
         <p class="caption">{{ sample.prompts[0].prompt }}</p>
         <template v-if="sample.guidance > 1 && sample.negative_prompt">
-          <h4>负向提示词</h4>
+          <h4>{{ tx('负向提示词') }}</h4>
           <p class="caption">{{ sample.negative_prompt }}</p>
         </template>
         <div v-if="view.images.length" class="trial-row">
           <button class="outline" @click="copy(0)">
             <Copy :size="14" />
-            复制生成参数
+            {{ tx('复制生成参数') }}
           </button>
           <button class="outline" @click="copy()" :title="view.directory">
             <Copy :size="14" />
-            复制图片目录
+            {{ tx('复制图片目录') }}
           </button>
           <button
             v-if="canCopy && asset(0) && !missing?.includes(asset(0)!)"
@@ -176,7 +179,7 @@ async function copy(i?: number) {
             @click="transfer = asset(0)"
           >
             <FolderOutput :size="14" />
-            复制到 ComfyUI
+            {{ tx('复制到 ComfyUI') }}
           </button>
         </div>
       </aside>
@@ -191,37 +194,37 @@ async function copy(i?: number) {
             :aria-pressed="!onlyStars && activePrompt === n"
             @click="selectPrompt(n)"
           >
-            提示词 {{ n + 1 }}
+            {{ tx('提示词 {0}', n + 1) }}
           </button>
         </template>
         <ParamSelect
           v-else
           :value="onlyStars ? '' : String(activePrompt)"
-          aria-label="切换对比提示词"
+          :aria-label="tx('切换对比提示词')"
           @change="selectPrompt(Number(($event.target as HTMLSelectElement).value))"
         >
-          <option v-if="onlyStars" disabled value="">选择提示词</option>
+          <option v-if="onlyStars" disabled value="">{{ tx('选择提示词') }}</option>
           <option v-for="(p, n) in sample.prompts" :value="n" :key="n">
-            提示词 {{ n + 1 }} · {{ p.prompt.slice(0, 80) }}
+            {{ tx('提示词 {0} · {1}', n + 1, p.prompt.slice(0, 80)) }}
           </option>
         </ParamSelect>
         <button v-if="!busy" class="outline" :aria-pressed="onlyStars" @click="onlyStars = !onlyStars">
           <Star :size="14" />
-          已标记 {{ view.favorites.length }}
+          {{ tx('已标记 {0}', view.favorites.length) }}
         </button>
         <button class="directory" @click="copy()" :title="view.directory">
           <Copy :size="14" />
-          对比图目录
+          {{ tx('对比图目录') }}
         </button>
       </div>
-      <p v-if="onlyStars && !matrices.length">点击样图右上角的星号，可将喜欢的结果留在这里。</p>
+      <p v-if="onlyStars && !matrices.length">{{ tx('点击样图右上角的星号，可将喜欢的结果留在这里。') }}</p>
       <div v-if="onlyStars && favorites.length" class="saved-weights">
-        <strong>已标记的权重 · {{ favorites.length }}</strong>
+        <strong>{{ tx('已标记的权重 · {0}', favorites.length) }}</strong>
         <div v-for="file in favorites" :key="file.id" class="trial-row">
           <span>{{ fileLabel(file) }}</span>
           <button v-if="canCopy && !missing?.includes(file)" class="outline" @click="transfer = file">
             <FolderOutput :size="14" />
-            复制到 ComfyUI
+            {{ tx('复制到 ComfyUI') }}
           </button>
         </div>
       </div>
@@ -249,7 +252,9 @@ async function copy(i?: number) {
             @star="star(index)"
             @copy="copy(index)"
           />
-          <div v-else class="missing">{{ onlyStars ? '未标记' : busy ? '待生成' : '未生成' }}</div>
+          <div v-else class="missing">
+            {{ onlyStars ? tx('未标记') : busy ? tx('待生成') : tx('未生成') }}
+          </div>
         </template>
       </TrialMatrix>
     </template>
@@ -263,7 +268,7 @@ async function copy(i?: number) {
         <strong>{{ label(selected) }}</strong>
         <ParamSelect
           :value="other ?? ''"
-          aria-label="右侧对比权重"
+          :aria-label="tx('右侧对比权重')"
           @change="
             other =
               ($event.target as HTMLSelectElement).value === ''
@@ -271,11 +276,11 @@ async function copy(i?: number) {
                 : Number(($event.target as HTMLSelectElement).value)
           "
         >
-          <option value="">选择同种子样图对比</option>
+          <option value="">{{ tx('选择同种子样图对比') }}</option>
           <option v-for="item in comparisons" :key="item.i" :value="item.i">{{ label(item.i) }}</option>
         </ParamSelect>
         <button class="outline" @click="side = !side" :disabled="other == null">
-          {{ side ? '滑动对比' : '并排对比' }}
+          {{ side ? tx('滑动对比') : tx('并排对比') }}
         </button>
       </div>
       <ImageComparison
@@ -286,8 +291,15 @@ async function copy(i?: number) {
         :side="side"
       />
       <p class="caption">
-        {{ sample.prompts[view.images[selected].prompt].prompt }} · 种子 {{ view.images[selected].seed }} ·
-        {{ view.images[selected].width }} × {{ view.images[selected].height }}
+        {{
+          tx(
+            '{0} · 种子 {1} · {2} × {3}',
+            sample.prompts[view.images[selected].prompt].prompt,
+            view.images[selected].seed,
+            view.images[selected].width,
+            view.images[selected].height,
+          )
+        }}
       </p>
     </Modal>
     <CopyWeight v-if="transfer" :run="view.run" :file="transfer" @close="transfer = undefined" />

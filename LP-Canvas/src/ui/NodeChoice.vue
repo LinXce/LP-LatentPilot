@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import { Plus } from '@lucide/vue'
 import { specs } from '../client'
@@ -19,11 +20,14 @@ const connections = computed(() => {
   const { inputs, outputs, module } = spec.value
   const required = inputs.filter((p) => p.required)
   const rows: { label: string; names: string[] }[] = []
-  if (required.length) rows.push({ label: '必接', names: required.map((p) => p.label) })
-  else if (inputs.length) rows.push({ label: '输入', names: inputs.map((p) => p.label) })
-  if (outputs.length) rows.push({ label: '输出', names: outputs.map((p) => p.label) })
+  if (required.length) rows.push({ label: tx('必接'), names: required.map((p) => p.label) })
+  else if (inputs.length) rows.push({ label: tx('输入'), names: inputs.map((p) => p.label) })
+  if (outputs.length) rows.push({ label: tx('输出'), names: outputs.map((p) => p.label) })
   if (module && specs.value[module.host])
-    rows.push({ label: '接入', names: (module.hosts ?? [module.host]).map((k) => specs.value[k].title) })
+    rows.push({
+      label: tx('接入'),
+      names: (module.hosts ?? [module.host]).map((k) => specs.value[k].title),
+    })
   return rows
 })
 
@@ -56,7 +60,7 @@ watch(expanded, async (show) => {
         :aria-expanded="expanded"
         :aria-controls="expanded ? info : undefined"
         :aria-describedby="expanded ? info : undefined"
-        :title="library && !readonly ? '点击查看用途，拖到画布添加' : '查看节点用途和接口'"
+        :title="library && !readonly ? tx('点击查看用途，拖到画布添加') : tx('查看节点用途和接口')"
         :draggable="library && !readonly"
         @dragstart="drag"
         @click="preview = expanded ? '' : kind"
@@ -72,8 +76,8 @@ watch(expanded, async (show) => {
         type="button"
         class="choice-add"
         :disabled="readonly"
-        :title="readonly ? '只读快照，无法添加节点' : '添加' + title"
-        :aria-label="'添加' + title"
+        :title="readonly ? tx('只读快照，无法添加节点') : tx('添加{0}', title)"
+        :aria-label="tx('添加{0}', title)"
         @click="add"
       >
         <Plus :size="16" aria-hidden="true" />

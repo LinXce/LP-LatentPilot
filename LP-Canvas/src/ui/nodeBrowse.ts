@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { computed, ref, watch, type Ref } from 'vue'
 import { nodeSearch } from '../flow/nodeSearch'
 import { groups } from '../flow/visual'
@@ -14,7 +15,7 @@ export function nodeSections(query: string, accept?: (kind: string) => boolean) 
   const sections = groups
     .map(({ name, kinds }) => ({ name, kinds: kinds.filter((k) => remaining.delete(k)) }))
     .filter((g) => g.kinds.length)
-  if (remaining.size) sections.push({ name: '其他节点', kinds: [...remaining] })
+  if (remaining.size) sections.push({ name: tx('其他节点'), kinds: [...remaining] })
   return sections
 }
 

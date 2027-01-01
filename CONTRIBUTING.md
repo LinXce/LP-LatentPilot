@@ -85,6 +85,7 @@ try {
 python -B tools\launcher\build.py
 python -B tools\launcher\check.py
 python -B tools\launcher\check_desktop.py
+python -B tools\launcher\check_language.py
 python -B tools\launcher\check_close_idle.py
 python -B tools\launcher\check_close_operation.py
 python -B tools\launcher\check_close.py
@@ -95,6 +96,7 @@ python -B tools\launcher\measure.py --gpu-ui
 ```
 
 - `check.py` 使用 `--no-open --no-picker` 核对启动、复用、冲突、失效记录和脚本兼容性。`check_desktop.py` 在单独的 Windows 桌面上检查原生窗口、唤回、任务栏最小化、编辑器切换和关闭。两者使用临时端口和测试目录，退出请求只发往已确认归属的空闲测试服务。
+- `check_language.py` 在独立 Windows 桌面核对画布、退出提醒、轻量监视和重启后的语言。只创建暂停排队的合成任务，验证取消与退出，不执行训练。
 - `check_close_idle.py` 在独立 Windows 桌面验证标题栏 ×、Alt+F4、未保存输入、暂停队列和托盘。只创建暂停的排队任务，不执行训练。可用 `--cycles 6` 重复取消退出，用 `--minimized-seconds 60` 检查 WebView 挂起恢复。
 - `check_close_operation.py` 在独立 Windows 桌面用合成小模型启动 CPU 量化。验证关闭时提示、取消后继续、确认后服务释放以及已完成的副本保留。它只写入测试目录，不执行训练。
 - `check_close.py` 在独立 Windows 桌面通过 Windows PowerShell 与 UI Automation 操作生产窗口，覆盖画布、原生监视、托盘的关闭提醒和渲染异常回退。用隔离的 CPU 任务核对最小化后的进度、关闭前的任务清单、服务端口释放、保存点核验与重启后的队列状态，无需操作用户桌面或打开浏览器调试端口。构建还会用 Windows SDK 的 `mt.exe` 核对通用控件清单，校验通过才替换 EXE。详见[桌面退出联调](LP-Canvas/docs/联调与复查.md#close21)。
@@ -147,14 +149,27 @@ python -I -B -X utf8 tools/build_linux.py
 
 固定清单在 `tools/linux/wheels.json`。同步引擎依赖时，核对 Linux CPython 3.12、manylinux 2.28、x86_64 的完整传递依赖与官方 wheel 摘要。核对 CUDA PyTorch 和 Triton 版本。运行 `python -B -m unittest discover -s tests -p test_linux_installer.py`，再按 [Linux 安装指南](docs/Linux安装.md)用普通用户做安装、重开、路径迁移、目录授权及空闲退出检查。没有 GPU 的测试机只能验证 `--prepare` 预装和服务流程，驱动检查与训练需在 NVIDIA 机器另验。
 
+## 维护项目首页
+
+同步更新[中文首页](README.md)和[英文首页](README.en.md)的版本、安装步骤、模板默认值和手册链接。界面截图放在 `docs/assets/readme/`，按场景配对保存为 `*-zh.png` 和 `*-en.png`。在独立工作区使用示例路径和数据，避免截入个人目录、真实任务和未获授权的素材。图表使用模拟数据时在图旁说明。
+
+新增截图时同步维护 `tools/suite_files.py` 的 `README_IMAGES`。运行 `python -B -m unittest discover -s tests -p test_handbook_links.py` 核对两种语言的图片、链接和安装目录中的文档入口。
+
 ## 持续维护用户节点手册
 
-统一维护 [LP-Canvas/docs/用户节点手册.md](LP-Canvas/docs/用户节点手册.md)，该文件随画布静态包和源码包分发。节点、端口、模板、参数、校验或操作方式变动时，同步检查手册。生成区内容来自画布内置的各组引擎目录和实际控件名称。底模或算法扩展时按照最新兼容矩阵核对。交互示例、模型文件要求、跨字段规则和排错建议由维护者复核。
+同步维护[中文节点手册](LP-Canvas/docs/用户节点手册.md)和[英文节点手册](LP-Canvas/docs/Node-Reference.en.md)。节点、端口、模板、参数、校验或操作方式变动时，同步检查手册。生成区内容来自画布内置的各组引擎目录和实际控件名称。底模或算法扩展时按照最新兼容矩阵核对。交互示例、模型文件要求、跨字段规则和排错建议由维护者复核。
 
 - 改引擎字段时先按下方命令导出目录。只改画布时可直接运行 `npm --prefix .\LP-Canvas run docs:nodes`。生产构建也会先同步，内容相同则不写文件。
 - 按节点库顺序添加三级标题和用途，标题中的斜线分隔符写成「与」。把手写说明放在标题下、节点编号行之前。新增节点时照已有章节写编号行和「返回节点索引」链接。同步程序更新两者之间的内容（含首尾）、节点索引和附录参数表。使用 Markdown 标题链接，正文不放生成标记、引用定义或 HTML。删除或改名时检查旧链接。新增模板也要补充模板速查表。
 - 修改手册后运行 `npm --prefix .\LP-Canvas run docs:nodes`，同步维护 `LP-Canvas/tools/node-manual.sha256.txt`。该文件用于离线核对版本、目录、字段名和手册内容，不需要手动编辑。
-- `npm --prefix .\LP-Canvas run docs:nodes -- --check` 和 `npm --prefix .\LP-Canvas test` 只核对手册。总项目 `check` 另核对版本、目录与字段名称来源，`check --live` 再与后端实时目录比对。保持一份手册，历史版本随源码快照存档。
+- 用 `npm --prefix .\LP-Canvas run docs:nodes -- --check` 只读核对两份手册。总项目 `check` 另核对版本、目录、字段名和翻译来源，`check --live` 再与后端实时目录比对。历史版本随源码快照存档。
+
+### 界面翻译和离线阅读
+
+- 界面中文原文作为 `tx` 的键，英文按功能放在 [LP-Canvas/src/i18n/en](LP-Canvas/src/i18n/en) 的 JSON 中。保留所有 `{0}`、`{1}` 插值位置，可按语序重排。轻量监视独立加载 `monitor.json`，所需通用词也放在那里。一个键只定义一次。脚本模块中的固定文案用 `messageMap`、响应式计算或读取属性，避免启动时锁定语言。
+- 语言只影响显示。状态、端口、参数名与枚举值用稳定标识符。用户名称、提示词、路径、原始日志和导出值保留原样。引擎错误在显示时匹配已知模板。新模板要测试中文文件名、占位符和未知错误透传。
+- 在 `LP-Canvas` 目录运行 `node --import tsx --test tests/localization.test.ts tests/translationCoverage.test.ts tests/node-manual.test.ts`。页面改动构建后，按上文设置 `LP_PYTHON`，运行 `npm run test:e2e -- check-language`。该场景使用独立服务和浏览器配置，只模拟监视进度，不启动训练。
+- [使用指南](LP-Canvas/docs/功能与使用指南.md)和[英文指南](LP-Canvas/docs/User-Guide.en.md)以及各专题按相同顺序和标题层级组织，Markdown 页首互链。生成离线手册时按标题匹配章节，按原生字段名匹配参数。用支持 `markdown-it-py` 和 `lxml` 的文档环境，在套件根目录执行 `python -B -X utf8 tools/handbook/render.py`，生成的单文件 HTML 位于 `local/`。这两个依赖仅用于制作手册，阅读时无需安装。生成后可在 `LP-Canvas` 目录运行 `node tools/check-handbook.mjs`，离线验证两种语言下的搜索结果和参数定位。
 
 参数、组件或引擎版本变动后，先同步原生 `schema.json` 和画布内置目录。两份文件都包含引擎版本，单独升版也要同步。
 

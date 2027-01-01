@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { engineMessage } from '../i18n/engine.ts'
+import { tx, messageMap } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import { FileBox, History, RefreshCw, Copy, FileSearch } from '@lucide/vue'
 import { available as canInspect, inspectWeights } from '../weights/state'
@@ -13,7 +15,7 @@ import { finished } from './protocol'
 import { fullWeightPath, resultFiles, fileProblem, folderProblem } from './resultInfo'
 import FileAvailability from './FileAvailability.vue'
 import OutputFolder from './OutputFolder.vue'
-const purposes: Record<string, string> = {
+const purposes: Record<string, string> = messageMap({
   manual: '手动保存',
   timer: '定时保存',
   stop: '停止保存',
@@ -21,7 +23,7 @@ const purposes: Record<string, string> = {
   disk: '空间保护',
   validation: '验证中断',
   scheduled: '按计划保存',
-}
+})
 const latest = computed(() => resultFiles(data.value, target.value?.plan.total_steps ?? 0))
 const weight = computed(() => latest.value.weight)
 const extension = ref<{ run: string; asset: string; step: number; per: number }>()
@@ -31,16 +33,16 @@ const extra = computed(() => rounds.value * (byEpoch.value ? (extension.value?.p
 const resume = computed(() => (target.value?.status !== 'succeeded' ? latest.value.resume : undefined))
 const weightPath = computed(() => fullWeightPath(target.value?.directory ?? '', weight.value?.path ?? ''))
 const sections = computed(() => [
-  { title: '导出权重', icon: FileBox, items: data.value?.exports ?? [], state: false },
-  { title: '续训检查点', icon: History, items: data.value?.checkpoints ?? [], state: true },
+  { title: tx('导出权重'), icon: FileBox, items: data.value?.exports ?? [], state: false },
+  { title: tx('续训检查点'), icon: History, items: data.value?.checkpoints ?? [], state: true },
 ])
 async function copy(path: string, label: string) {
   if (!path) return
   try {
     await navigator.clipboard.writeText(path)
-    notify(label + '已复制')
+    notify(tx('{0}已复制', label))
   } catch {
-    notify('请手动复制路径')
+    notify(tx('请手动复制路径'))
   }
 }
 </script>
@@ -48,52 +50,60 @@ async function copy(path: string, label: string) {
   <div class="artifacts scroll" v-if="target">
     <div class="flex-row directory">
       <span>
-        {{ target.directory || (finished(target.status) ? '未分配输出目录' : '等待分配输出目录') }}
+        {{ target.directory || (finished(target.status) ? tx('未分配输出目录') : tx('等待分配输出目录')) }}
       </span>
       <OutputFolder :run="target" />
-      <button v-if="target.directory" title="复制输出目录" @click="copy(target.directory, '输出目录')">
-        {{ folderProblem(data) ? '复制原路径' : '复制路径' }}
+      <button
+        v-if="target.directory"
+        :title="tx('复制输出目录')"
+        @click="copy(target.directory, tx('输出目录'))"
+      >
+        {{ folderProblem(data) ? tx('复制原路径') : tx('复制路径') }}
       </button>
-      <button :disabled="loading" title="刷新产物" @click="loadAssets"><RefreshCw :size="14" /></button>
+      <button :disabled="loading" :title="tx('刷新产物')" @click="loadAssets">
+        <RefreshCw :size="14" />
+      </button>
     </div>
     <div v-if="!folderProblem(data)" class="task-documents">
-      <button @click="tab = '快照'" title="查看提交时的工作流和生效参数">工作流与参数</button>
+      <button @click="tab = '快照'" :title="tx('查看提交时的工作流和生效参数')">
+        {{ tx('工作流与参数') }}
+      </button>
       <span v-for="name in data?.documents" :key="name">{{ name }}</span>
     </div>
     <FileAvailability />
     <p v-if="error" class="error">{{ error }}</p>
-    <p v-else-if="loading && !data" role="status">正在读取产物…</p>
+    <p v-else-if="loading && !data" role="status">{{ tx('正在读取产物…') }}</p>
     <p v-else-if="target.status === 'canceled'">
-      任务在排队时已取消，未生成训练文件。可点「工作流与参数」导出提交时的内容。
+      {{ tx('任务在排队时已取消，未生成训练文件。可点「工作流与参数」导出提交时的内容。') }}
     </p>
     <template v-else-if="finished(target.status) && data">
       <div v-if="resume" class="recent-result recovery">
         <History :size="17" />
         <div>
-          <strong>可续训 · 第 {{ resume.step }} 步</strong>
-          <span>保留原计划，从第 {{ resume.step + 1 }} 步继续。新草稿需要重新预检。</span>
+          <strong>{{ tx('可续训 · 第 {0} 步', resume.step) }}</strong>
+          <span>{{ tx('保留原计划，从第 {0} 步继续。新草稿需要重新预检。', resume.step + 1) }}</span>
         </div>
         <button
           class="outline"
           :disabled="!online || creating"
           @click="derive(target.id, 'state', resume.id)"
         >
-          创建续训草稿
+          {{ tx('创建续训草稿') }}
         </button>
       </div>
       <div v-if="weight" class="recent-result weight">
         <FileBox :size="18" />
         <div>
-          <strong>最新{{ weight.ema ? ' EMA' : '' }}权重 · 第 {{ weight.step }} 步</strong>
+          <strong>{{ tx('最新{0}权重 · 第 {1} 步', weight.ema ? ' EMA' : '', weight.step) }}</strong>
           <span :title="weightPath || weight.path">
             {{ weight.path.split('/').at(-1) }} · {{ bytes(weight.bytes) }}
           </span>
         </div>
         <div class="result-links">
           <OutputFolder :run="target" :item="weight" />
-          <button v-if="weightPath" @click="copy(weightPath, '权重路径')" :title="weightPath">
+          <button v-if="weightPath" @click="copy(weightPath, tx('权重路径'))" :title="weightPath">
             <Copy :size="14" />
-            复制权重路径
+            {{ tx('复制权重路径') }}
           </button>
         </div>
       </div>
@@ -108,52 +118,56 @@ async function copy(path: string, label: string) {
         "
       >
         <template v-if="target.status === 'stopped' && !target.progress && !data.documents?.length">
-          任务在首次更新前停止，输出目录可能为空。可点「工作流与参数」导出提交时的内容。
+          {{ tx('任务在首次更新前停止，输出目录可能为空。可点「工作流与参数」导出提交时的内容。') }}
         </template>
-        <template v-else>本次没有已校验的权重或保存点。可在日志中核对停止位置和保存过程。</template>
+        <template v-else>
+          {{ tx('本次没有已校验的权重或保存点。可在日志中核对停止位置和保存过程。') }}
+        </template>
       </p>
     </template>
-    <p v-if="!finished(target.status)">训练结束或正常停止后核验保存点与权重，采样图可在运行中查看。</p>
+    <p v-if="!finished(target.status)">
+      {{ tx('训练结束或正常停止后核验保存点与权重，采样图可在运行中查看。') }}
+    </p>
     <template v-if="data">
-      <p v-for="m in data.issues" :key="m" class="error">{{ m }}</p>
-      <p v-for="m in data.warnings" :key="m" class="warning">{{ m }}</p>
+      <p v-for="m in data.issues" :key="m" class="error">{{ engineMessage(m) }}</p>
+      <p v-for="m in data.warnings" :key="m" class="warning">{{ engineMessage(m) }}</p>
       <p v-if="data.metrics?.sample_errors" class="warning">
-        采样失败 {{ data.metrics.sample_errors }} 次，请查看日志。
+        {{ tx('采样失败 {0} 次，请查看日志。', data.metrics.sample_errors) }}
       </p>
       <div v-for="group in folderProblem(data) ? [] : sections" :key="group.title" class="artifact-group">
         <h4>
           <component :is="group.icon" :size="15" />
           {{ group.title }} · {{ group.items.length }}
           <small v-if="group.state && data.retired_count">
-            已按策略清理 {{ data.retired_count }} 个自动检查点
+            {{ tx('已按策略清理 {0} 个自动检查点', data.retired_count) }}
           </small>
         </h4>
         <div v-for="item in group.items" :key="item.path" class="artifact-item">
-          <span>第 {{ item.step }} 步</span>
+          <span>{{ tx('第 {0} 步', item.step) }}</span>
           <span class="path" :title="item.path">{{ item.path.split('/').at(-1) }}</span>
           <small>
             {{
               item.ema
                 ? 'EMA'
                 : item.inspect_only
-                  ? '仅查看'
+                  ? tx('仅查看')
                   : group.state
-                    ? (purposes[item.purpose ?? ''] ?? '完整状态')
-                    : '普通权重'
+                    ? (purposes[item.purpose ?? ''] ?? tx('完整状态'))
+                    : tx('普通权重')
             }}
           </small>
           <small v-if="!group.state && item.bytes">{{ bytes(item.bytes) }}</small>
           <small class="digest" :title="item.sha256">{{ item.sha256?.slice(0, 10) }}</small>
           <button
             v-if="!group.state && item.id && canInspect"
-            :title="'检查权重 · ' + item.path"
-            :aria-label="'检查第 ' + item.step + ' 步' + (item.ema ? ' EMA' : '') + ' 权重'"
+            :title="tx('检查权重 · {0}', item.path)"
+            :aria-label="tx('检查第 {0} 步{1} 权重', item.step, item.ema ? ' EMA' : '')"
             @click="
               inspectWeights({ run: target.id, asset: item.id, filename: item.path.split('/').at(-1) })
             "
           >
             <FileSearch :size="14" />
-            检查
+            {{ tx('检查') }}
           </button>
 
           <button
@@ -175,7 +189,7 @@ async function copy(path: string, label: string) {
               }
             "
           >
-            追加训练
+            {{ tx('追加训练') }}
           </button>
           <button
             v-else-if="item.id && !item.inspect_only"
@@ -185,45 +199,57 @@ async function copy(path: string, label: string) {
             {{
               group.state
                 ? item.step >= target.plan.total_steps
-                  ? '已达目标'
-                  : '从此续训'
-                : '用此权重初始化'
+                  ? tx('已达目标')
+                  : tx('从此续训')
+                : tx('用此权重初始化')
             }}
           </button>
           <OutputFolder :run="target" :item="item" :checkpoint="group.state" compact />
           <button
             v-if="!group.state && item.id && fullWeightPath(target.directory ?? '', item.path)"
-            :title="'复制权重路径 · ' + item.path"
-            :aria-label="'复制第 ' + item.step + ' 步' + (item.ema ? ' EMA' : '') + ' 权重路径'"
-            @click="copy(fullWeightPath(target.directory ?? '', item.path), '权重路径')"
+            :title="tx('复制权重路径 · {0}', item.path)"
+            :aria-label="tx('复制第 {0} 步{1} 权重路径', item.step, item.ema ? ' EMA' : '')"
+            @click="copy(fullWeightPath(target.directory ?? '', item.path), tx('权重路径'))"
           >
             <Copy :size="14" />
           </button>
         </div>
       </div>
     </template>
-    <Modal v-if="extension" title="追加训练" @close="extension = undefined">
-      <p>从第 {{ extension.step }} 步的完整检查点开始，保留优化器、数据顺序、随机状态和已有 EMA。</p>
+    <Modal v-if="extension" :title="tx('追加训练')" @close="extension = undefined">
+      <p>
+        {{ tx('从第 {0} 步的完整检查点开始，保留优化器、数据顺序、随机状态和已有 EMA。', extension.step) }}
+      </p>
       <div class="flex-row extension-amount">
         <ModeButtons
-          title="追加训练单位"
+          :title="tx('追加训练单位')"
           :active="byEpoch ? 'epochs' : 'steps'"
           :choices="[
-            { key: 'epochs', label: '轮次' },
-            { key: 'steps', label: '步数' },
+            { key: 'epochs', label: tx('轮次') },
+            { key: 'steps', label: tx('步数') },
           ]"
           @choose="byEpoch = $event === 'epochs'"
         />
-        <input type="number" min="1" aria-label="追加数量" v-model.number="rounds" style="width: 8em" />
+        <input
+          type="number"
+          min="1"
+          :aria-label="tx('追加数量')"
+          v-model.number="rounds"
+          style="width: 8em"
+        />
       </div>
       <p v-if="Number.isSafeInteger(extra) && extra > 0">
-        追加 {{ extra }} 步，目标 {{ extension.step + extra }} 步。每轮 {{ extension.per }} 步。
+        {{ tx('追加 {0} 步，目标 {1} 步。每轮 {2} 步。', extra, extension.step + extra, extension.per) }}
       </p>
       <p class="warning">
-        下一步按新总步数计算学习率与 EMA 窗口，学习率可能回升。旧任务保持原样，创建草稿后需要重新预检。
+        {{
+          tx(
+            '下一步按新总步数计算学习率与 EMA 窗口，学习率可能回升。旧任务保持原样，创建草稿后需要重新预检。',
+          )
+        }}
       </p>
       <template #footer>
-        <button @click="extension = undefined">返回</button>
+        <button @click="extension = undefined">{{ tx('返回') }}</button>
         <button
           class="primary"
           :disabled="
@@ -235,7 +261,7 @@ async function copy(path: string, label: string) {
           "
           @click="derive(extension.run, 'extend', extension.asset, extra)"
         >
-          创建追加训练草稿
+          {{ tx('创建追加训练草稿') }}
         </button>
       </template>
     </Modal>

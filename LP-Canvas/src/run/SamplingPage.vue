@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tx } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import { Image, Grid2x2, RefreshCw, History } from '@lucide/vue'
 import { online, reconnect, connecting, snapshot } from '../client'
@@ -20,8 +21,20 @@ function shortcut(run?: SamplingRun) {
   selectRun(props.session, run)
 }
 const tabs = [
-  { id: 'single', label: '单图采样', icon: Image },
-  { id: 'compare', label: '权重对比', icon: Grid2x2 },
+  {
+    id: 'single',
+    get label() {
+      return tx('单图采样')
+    },
+    icon: Image,
+  },
+  {
+    id: 'compare',
+    get label() {
+      return tx('权重对比')
+    },
+    icon: Grid2x2,
+  },
 ] as const
 const locked = ref(false),
   running = ref(false)
@@ -35,22 +48,22 @@ const supported = computed(
 )
 </script>
 <template>
-  <section class="workspace-page sampling-page" aria-label="生图采样">
+  <section class="workspace-page sampling-page" :aria-label="tx('生图采样')">
     <div class="sampling-toolbar">
       <MenuTabs
         id="sampling"
         v-model="session.mode"
         :items="tabs"
         :disabled="locked && supported"
-        label="采样方式"
+        :label="tx('采样方式')"
       />
       <span v-if="supported" class="device" :class="{ waiting: activeCount }">
         {{
           running
-            ? '正在生成，训练设备使用中'
+            ? tx('正在生成，训练设备使用中')
             : activeCount
-              ? '训练队列有任务，空闲后可生成'
-              : '确认生成后才使用训练设备'
+              ? tx('训练队列有任务，空闲后可生成')
+              : tx('确认生成后才使用训练设备')
         }}
       </span>
       <div id="local-records"></div>
@@ -62,23 +75,23 @@ const supported = computed(
         @click="picker = !picker"
       >
         <History :size="15" />
-        训练记录
+        {{ tx('训练记录') }}
       </button>
     </div>
     <div id="sampling-panel" role="tabpanel" :aria-labelledby="'sampling-' + session.mode">
       <div v-if="!supported" class="offline-sampling">
         <Image :size="30" />
-        <strong>{{ online ? '当前引擎不支持生图采样' : '未连接本机引擎' }}</strong>
+        <strong>{{ online ? tx('当前引擎不支持生图采样') : tx('未连接本机引擎') }}</strong>
         <p>
           {{
             online
-              ? '请使用支持权重对比的 LP-Trainer。'
-              : '连接后可从模型管理选择底模，也可以复用训练记录。'
+              ? tx('请使用支持权重对比的 LP-Trainer。')
+              : tx('连接后可从模型管理选择底模，也可以复用训练记录。')
           }}
         </p>
         <button v-if="!online" class="outline" :disabled="connecting" @click="reconnect()">
           <RefreshCw :size="15" />
-          重新连接
+          {{ tx('重新连接') }}
         </button>
       </div>
       <template v-else>

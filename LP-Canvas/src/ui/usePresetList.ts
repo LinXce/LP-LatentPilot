@@ -1,3 +1,4 @@
+import { tx } from '../i18n/core.ts'
 import { ref, shallowRef, watch, onBeforeUnmount, type Ref } from 'vue'
 import { api, specs } from '../client'
 import { errorMessage } from '../format'
@@ -93,11 +94,11 @@ export function usePresetList(target?: string, enabled: Ref<boolean> = ref(true)
       const entry = await api<Item & { kind: string; payload: Workflow }>('/library/' + item.id)
       if (token !== entryToken) return
       if (entry.kind !== 'preset' || entry.revision !== item.revision)
-        throw Error('预设已更改，请刷新后再试')
+        throw Error(tx('预设已更改，请刷新后再试'))
       const w = readWorkflow(JSON.stringify(entry.payload))
       if (!w.nodes.length || w.nodes.some((n) => specs.value[n.kind]?.version !== n.version))
-        throw Error('请更新不兼容的节点版本')
-      if (target && (w.nodes.length !== 1 || w.nodes[0].kind !== target)) throw Error('节点类型不匹配')
+        throw Error(tx('请更新不兼容的节点版本'))
+      if (target && (w.nodes.length !== 1 || w.nodes[0].kind !== target)) throw Error(tx('节点类型不匹配'))
       flow.value = w
     } catch (e) {
       if (token === entryToken) error.value = errorMessage(e)
