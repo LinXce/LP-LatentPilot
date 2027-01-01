@@ -15,6 +15,8 @@ LABELS = dict(zip(ROLES, ("模型", "数据集", "训练输出", "缓存", "配�
 
 
 def path_role(key):
+    if key in ("lora.channel_stats", "lora.channel_mean"):
+        return ("models",)
     if key in ("model.cache_dir", "runtime.cache_dir"):
         return ("cache",)
     return {"data": ("data",), "model": ("models",), "output": ("output",), "resume": ("restore", "output")}[

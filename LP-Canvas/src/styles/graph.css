@@ -309,12 +309,12 @@
   font-size: 13px;
   text-align: center;
 }
-.block.folded:is(.model, .train, .dataset, .subset, .runtime) .pin.in,
+.block.folded:is(.model, .train, .dataset, .subset, .runtime, .new_lora) .pin.in,
 .block.train.folded .pin.out {
   pointer-events: none;
   height: 5px;
 }
-.block.folded:is(.model, .train, .dataset, .subset, .runtime) .pin.in::before,
+.block.folded:is(.model, .train, .dataset, .subset, .runtime, .new_lora) .pin.in::before,
 .block.train.folded .pin.out::before {
   width: 7px;
   height: 5px;

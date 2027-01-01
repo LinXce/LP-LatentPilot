@@ -55,10 +55,17 @@ def train(run):
         run.emit("stopped", stage="train", saved=False)
         return 130
     session, adapter = run.selection.build(run, device, tokens=reader.max_training_tokens)
+    prepare = getattr(adapter, "prepare", None)
+    if prepare and not any(cfg["resume"].values()):
+        prepare(reader, session, device)
+        if run.stopping():
+            run.emit("stopped", stage="train", saved=False)
+            return 130
     params = adapter.params
     mode = cfg["runtime"].get("compute_mode", "deterministic")
     accelerated = mode != "deterministic" and device.type == "cuda"
-    optimizer = make_optimizer(params.values(), args, fused=accelerated)
+    parameter_groups = getattr(adapter, "optimizer_groups", None) or params.values()
+    optimizer = make_optimizer(parameter_groups, args, fused=accelerated)
     average = Average(args, target, device)
     step, epoch, offset = 0, 0, 0
     if cfg["resume"]["state"]:
@@ -124,7 +131,8 @@ def train(run):
         start = time.perf_counter()
         group = batches[offset:offset + accumulation]
         lr = learning_rate(args, step + 1, target)
-        optimizer.param_groups[0]["lr"] = lr
+        for group_options in optimizer.param_groups:
+            group_options["lr"] = lr * group_options.get("lr_scale", 1.)
         with training_math(accelerated):
             loss, norm, count = update(session, params, optimizer, args, reader, group, device, generator)
         average.update(params)

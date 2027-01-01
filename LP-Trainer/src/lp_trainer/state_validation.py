@@ -22,6 +22,22 @@ def validate_cursor(state):
     if (type(lr) not in (int, float) or not math.isfinite(lr) or lr < 0
             or not isinstance(state.get("schedule"), str)):
         raise UserError("保存点的优化器或学习率无效")
+    if "optimizer_groups" in state or "lr_scale" in group:
+        groups = state.get("optimizer_groups")
+        if not isinstance(groups, list) or not groups:
+            raise UserError("保存点缺少优化器分组")
+        seen = set()
+        for entry in groups:
+            if (not isinstance(entry, dict) or not isinstance(entry.get("params"), list)
+                    or not entry["params"] or not all(isinstance(p, str) for p in entry["params"])
+                    or any(type(entry.get(k)) not in (int, float) or not math.isfinite(entry[k])
+                           or entry[k] < 0 for k in ("lr_scale", "lr"))
+                    or entry["lr_scale"] == 0 or len(set(entry["params"])) != len(entry["params"])
+                    or seen.intersection(entry["params"])):
+                raise UserError("保存点的优化器分组无效")
+            seen.update(entry["params"])
+        if seen != set(params) or group != {k: v for k, v in groups[0].items() if k != "params"}:
+            raise UserError("保存点的优化器分组与参数清单不一致")
     if (not isinstance(state.get("device"), str)
             or not re.fullmatch(r"cpu|cuda(?::[0-9]+)?", state["device"])
             or not isinstance(state.get("hardware"), str) or not state["hardware"]):

@@ -1,3 +1,4 @@
+import { checkBinding, providers, grouped, groupScope } from './valueLinks.ts'
 import { branchIndex, targetFor } from './branches.ts'
 import data from '../catalog.json' with { type: 'json' }
 import type { Block, Link, Params, Pin, Snapshot, Spec, Workflow } from './types.ts'
@@ -72,10 +73,12 @@ export function upstream(w: Workflow, target = w.target): Set<string> {
 }
 export function selection(w: Workflow, focus?: Block) {
   let adapter = before(w, targetFor(w, focus), 'adapted')
-  if (focus?.kind === 'adapter') adapter = focus
+  if (focus?.kind === 'adapter' || focus?.kind === 'new_lora') adapter = focus
   const model = focus?.kind === 'model' ? focus : before(w, adapter?.id ?? '', 'base')
   const base = model?.params[modelKey],
-    method = adapter?.params[adapterKey]
+    method = ['layers', 'new_lora', 'lora_init', 'layer_group', 'calibration'].includes(focus?.kind ?? '')
+      ? 'lora'
+      : adapter?.params[adapterKey]
   return [typeof base === 'string' ? base : 'moss_image_base', typeof method === 'string' ? method : 'lora']
 }
 export function connect(w: Workflow, a: Pin, b: Pin, specs: Record<string, Spec>): Link[] {
@@ -86,6 +89,19 @@ export function connect(w: Workflow, a: Pin, b: Pin, specs: Record<string, Spec>
   const output = src && specs[src.kind]?.outputs.find((s) => s.id === from.id)
   const input = dst && specs[dst.kind]?.inputs.find((s) => s.id === to.id)
   if (!output || !input || !input.types.includes(output.id)) throw Error('两个端口的数据类型不匹配')
+  if (
+    dst &&
+    ((to.id === 'layers' && grouped(w, dst)) ||
+      (to.id === 'group' &&
+        (before(w, dst.id, 'layers') || groupScope.some((k) => providers(w, dst).has(k)))))
+  )
+    throw Error('分组与独立训练范围不能共用，请把选择器连接到分层训练策略')
+  if (src && dst && to.id === 'value') {
+    const fields = offline.catalogs[selection(w, dst).join('/')]?.fields ?? {}
+    checkBinding(w, src, dst, specs, fields)
+  }
+  if (dst && specs[to.id]?.module?.fields.some((k) => providers(w, dst).has(k)))
+    throw Error('该参数已共享，请在参数面板执行拆分以保留连线')
   if (upstream(w, from.node).has(to.node)) throw Error('不能形成循环连接')
   const edge = link(from.node, to.node, to.id, from.id)
   if (w.edges.some((e) => edgeKey(e) === edgeKey(edge))) throw Error('这些端口已经相连')

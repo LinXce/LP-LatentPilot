@@ -4,7 +4,7 @@ from importlib.metadata import version
 
 from ...data.tokens import token_limit_key, valid_token_count
 from ...files import UserError
-from ...models.moss_layout import projections
+from .policy import resolve_layout
 from ..base import BaseModel, CacheKeys, Requirement, Support
 from . import settings
 
@@ -20,7 +20,7 @@ _FAST_REQUIREMENTS = tuple(
 
 class MossImage(BaseModel):
     support = tuple(Support(
-        method, storage=("native", "int8", "fp8"), objective="flow_matching", sampler="euler",
+        method, optimizers=("adamw", "lion", "muon"), storage=("native", "int8", "fp8"), objective="flow_matching", sampler="euler",
         requirements=(
             *_FAST_REQUIREMENTS,
             Requirement("sample.decode_device", "cuda", "runtime.device", "cuda",
@@ -70,7 +70,7 @@ class MossImage(BaseModel):
             from .memory import validate_int8
 
             validate_int8(parts["transformer"], cfg["runtime"]["base_storage"])
-        return projections(dit, options["targets"], options["blocks"])
+        return resolve_layout(dit, options, cfg.get("training", {}).get("learning_rate", 1e-4))
 
     def estimate(self, cfg, parts, samples, trainable, tokens):
         from .memory import estimate

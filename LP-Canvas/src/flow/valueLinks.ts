@@ -1,0 +1,64 @@
+import type { Block, Field, Spec, Workflow, Params } from './types.ts'
+import { branchIndex } from './branches.ts'
+
+export function grouped(w: Workflow, host: Block) {
+  return (
+    host.kind === 'new_lora' &&
+    !!branchIndex(w)
+      .incoming.get(host.id)
+      ?.some((e) => e.port === 'group')
+  )
+}
+export const groupScope = ['lora.targets', 'lora.blocks', 'lora.projections']
+export function shareable(key: string, f: Field) {
+  return (
+    !f.path &&
+    !['data.subsets', 'lora.groups', 'model.search_dirs', 'output.name'].includes(key) &&
+    !/^(components|model|resume)\./.test(key)
+  )
+}
+export function acceptsField(kind: string, key: string, owner: string, spec?: Spec) {
+  if (spec?.fields) return spec.fields.includes(key)
+  if (spec?.module)
+    return (
+      spec.module.fields.includes(key) &&
+      (spec.module.host === owner || (spec.module.host === 'new_lora' && key.startsWith('lora.')))
+    )
+  if (kind === 'new_lora') return owner === 'adapter' && key.startsWith('lora.')
+  return kind === 'value' || owner === kind
+}
+export function providers(w: Workflow, host: Block) {
+  const { incoming, byId } = branchIndex(w)
+  const sources = new Map<string, Block>()
+  for (const e of incoming.get(host.id) ?? []) {
+    if (e.port !== 'value' || e.out !== 'value') continue
+    const src = byId.get(e.source)
+    if (src?.kind === 'value' && Object.keys(src.params).length === 1)
+      sources.set(Object.keys(src.params)[0], src)
+  }
+  return sources
+}
+export function withValues(w: Workflow, host: Block) {
+  const fields = providers(w, host)
+  if (!fields.size) return host.params
+  const p: Params = { ...host.params }
+  for (const [key, n] of fields) p[key] = n.params[key]
+  return p
+}
+export function checkBinding(
+  w: Workflow,
+  src: Block,
+  dst: Block,
+  specs: Record<string, Spec>,
+  fields: Record<string, Field>,
+) {
+  const keys = Object.keys(src.params),
+    k = keys[0],
+    f = fields[k]
+  if (keys.length !== 1 || !f || !shareable(k, f) || !acceptsField(dst.kind, k, f.owner, specs[dst.kind]))
+    throw Error('请选择可以接收此参数的节点')
+  if (grouped(w, dst) && groupScope.includes(k)) throw Error('请将训练范围接到分层训练策略')
+  if (providers(w, dst).has(k)) throw Error(k + ' 已接入共享参数')
+  for (const edge of branchIndex(w).incoming.get(dst.id) ?? [])
+    if (specs[edge.port]?.module?.fields.includes(k)) throw Error('请将共享参数接入已拆分的组件')
+}

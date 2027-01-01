@@ -19,6 +19,8 @@ const checks = [
   'check-branches',
   'check-workspace',
   'check-modules',
+  'check-lora',
+  'check-groups',
   'check-dense',
   'check-layout',
   'check-file',
@@ -32,7 +34,13 @@ const suite = pick.length ? pick : checks
 await mkdir('local', { recursive: true })
 if (suite.some((name) => name !== 'check-file') && !process.env.LP_PYTHON)
   throw Error('Set LP_PYTHON to a service interpreter')
-if (!pick.length || suite.includes('check-logpages') || suite.includes('check-modules')) {
+if (
+  !pick.length ||
+  suite.includes('check-logpages') ||
+  suite.includes('check-modules') ||
+  suite.includes('check-groups') ||
+  suite.includes('check-lora')
+) {
   if (!process.env.LP_FIXTURE) throw Error('Set LP_FIXTURE to a tiny CPU fixture directory')
   const cfg = await readFile(resolve(process.env.LP_FIXTURE, 'run.toml'), 'utf8')
   if (!cfg.includes('device = "cpu"') || !cfg.includes('parent = "runs"'))

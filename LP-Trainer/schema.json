@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.3.1.dev2",
+  "engine_version": "0.4.0.dev3",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -61,7 +61,8 @@
           ],
           "training.optimizer": [
             "adamw",
-            "lion"
+            "lion",
+            "muon"
           ],
           "training.schedule": [
             "constant",
@@ -157,7 +158,8 @@
           ],
           "training.optimizer": [
             "adamw",
-            "lion"
+            "lion",
+            "muon"
           ],
           "training.schedule": [
             "constant",
@@ -253,7 +255,8 @@
           ],
           "training.optimizer": [
             "adamw",
-            "lion"
+            "lion",
+            "muon"
           ],
           "training.schedule": [
             "constant",
@@ -349,7 +352,8 @@
           ],
           "training.optimizer": [
             "adamw",
-            "lion"
+            "lion",
+            "muon"
           ],
           "training.schedule": [
             "constant",
@@ -447,7 +451,8 @@
       ],
       "training.optimizer": [
         "adamw",
-        "lion"
+        "lion",
+        "muon"
       ],
       "training.schedule": [
         "constant",
@@ -817,7 +822,8 @@
       "detail": "优化器，Lion 仅保留一组动量",
       "choices": [
         "adamw",
-        "lion"
+        "lion",
+        "muon"
       ],
       "minimum": null,
       "maximum": null,
@@ -825,6 +831,97 @@
       "required": false,
       "multiple_of": null,
       "type": "str"
+    },
+    "training.beta1": {
+      "default": 0.9,
+      "detail": "AdamW 与 Lion 的第一动量系数",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 0.99999999,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "training.beta2": {
+      "default": -1.0,
+      "detail": "第二动量系数，-1 自动采用 AdamW 0.999 或 Lion 0.99",
+      "choices": [],
+      "minimum": -1,
+      "maximum": 0.99999999,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "training.eps": {
+      "default": 0.0,
+      "detail": "数值稳定项，0 使用 AdamW 1e-8 或 Muon 1e-7",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 1,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "training.momentum": {
+      "default": 0.95,
+      "detail": "Muon 动量",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 0.99999999,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "training.nesterov": {
+      "default": true,
+      "detail": "Muon 使用 Nesterov 动量",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "training.ns_steps": {
+      "default": 5,
+      "detail": "Muon 的 Newton–Schulz 迭代次数",
+      "choices": [],
+      "minimum": 1,
+      "maximum": 99,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "training.adjust_lr_fn": {
+      "default": "match_rms_adamw",
+      "detail": "Muon 按矩阵形状缩放更新",
+      "choices": [
+        "match_rms_adamw",
+        "original"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "training.muon_batch": {
+      "default": true,
+      "detail": "Muon 将同形状的矩阵分组更新，关闭时逐矩阵更新",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
     },
     "training.schedule": {
       "default": "constant",
@@ -923,7 +1020,7 @@
     },
     "training.batch_size": {
       "default": 1,
-      "detail": "每个分桶的微批大小，尾批保留",
+      "detail": "Batch Size，每个分桶的微批大小，尾批保留",
       "choices": [],
       "minimum": 1,
       "maximum": 64,
@@ -1210,6 +1307,146 @@
       "multiple_of": null,
       "type": "str"
     },
+    "lora.down_init": {
+      "default": "kaiming",
+      "detail": "新建时的降维矩阵初始化。去均值 SVD 会排除校准的输入均值方向",
+      "choices": [
+        "kaiming",
+        "weight_svd",
+        "weight_svd_nodc"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "lora.svd_solver": {
+      "default": "auto",
+      "detail": "自动对小矩阵做完整分解，对大矩阵采用近似子空间迭代",
+      "choices": [
+        "auto",
+        "exact",
+        "randomized"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "lora.svd_slice": {
+      "default": 0,
+      "detail": "从第几段奇异向量开始，0 从首段开始",
+      "choices": [],
+      "minimum": 0,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "lora.svd_slice_count": {
+      "default": 0,
+      "detail": "0 为连续切片，正数为交错步幅，须大于切片序号",
+      "choices": [],
+      "minimum": 0,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "lora.svd_drop_loud": {
+      "default": 0,
+      "detail": "初始化时排除每个投影平均绝对激活最大的若干输入通道，0 关闭",
+      "choices": [],
+      "minimum": 0,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "lora.calibration_samples": {
+      "default": 8,
+      "detail": "自动校准最多使用的本地图文样本数，固定种子抽样",
+      "choices": [],
+      "minimum": 1,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "lora.channel_stats": {
+      "default": "",
+      "detail": "可选的逐投影平均绝对激活 safetensors，留空自动校准",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": true,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "lora.channel_mean": {
+      "default": "",
+      "detail": "可选的逐投影输入均值 safetensors，留空自动校准",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": true,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "lora.groups": {
+      "default": [],
+      "detail": "有序训练分组，只训练所列投影，每个投影只能出现一次",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "list"
+    },
+    "lora.up_lr_ratio": {
+      "default": 1.0,
+      "detail": "LoRA+ 上投影与下投影的学习率之比，1 保持相同",
+      "choices": [],
+      "minimum": 1e-06,
+      "maximum": 1000,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "lora.mod_rank": {
+      "default": 0,
+      "detail": "共享时间调制层的 LoRA 秩，0 不训练该层",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 256,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "lora.mod_alpha": {
+      "default": 0.0,
+      "detail": "调制层 Alpha，0 沿用主 Alpha 并按秩比的平方根调整",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 4096,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
     "lora.rank": {
       "default": 16,
       "detail": "目标投影的低秩维度",
@@ -1250,7 +1487,8 @@
         "all",
         "attention",
         "ffn",
-        "qv"
+        "qv",
+        "custom"
       ],
       "minimum": null,
       "maximum": null,
@@ -1258,6 +1496,17 @@
       "required": false,
       "multiple_of": null,
       "type": "str"
+    },
+    "lora.projections": {
+      "default": [],
+      "detail": "自定义投影，选 q、k、v、o、ffn_up_gate、ffn_down，至少一项且不重复",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "list"
     },
     "lora.blocks": {
       "default": [],

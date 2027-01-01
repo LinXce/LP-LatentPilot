@@ -1,4 +1,11 @@
 <script setup lang="ts">
+import LayerPicker from './LayerPicker.vue'
+import SharedInputs from './SharedInputs.vue'
+import ProjectionPicker from './ProjectionPicker.vue'
+import { fallback, inheritedKeys, selectionValues } from '../flow/groupValues'
+import { grouped, groupScope, providers } from '../flow/valueLinks'
+import { promote, promotable } from '../flow/promote'
+import { Cable } from '@lucide/vue'
 import Modal from './Modal.vue'
 import ModuleInputs from './ModuleInputs.vue'
 import PixelGlyph from './PixelGlyph.vue'
@@ -107,12 +114,17 @@ const bound = computed(
   () =>
     new Set(
       current.value
-        ? parts(doc.value, current.value, specs.value).flatMap((p) => (p.source ? p.fields : []))
+        ? [
+            ...providers(doc.value, current.value).keys(),
+            ...(grouped(doc.value, current.value) ? groupScope : []),
+            ...parts(doc.value, current.value, specs.value).flatMap((p) => (p.source ? p.fields : [])),
+          ]
         : [],
     ),
 )
 const moduleHost = computed(() => {
   const kind = current.value && specs.value[current.value.kind]?.module?.host
+  if (current.value?.kind === 'layers') return '新建 LoRA 或分层训练策略'
   return kind && specs.value[kind]?.title
 })
 const connectedHosts = computed(() =>
@@ -124,11 +136,13 @@ const fields = computed(() => {
   const n = current.value
   if (!n) return []
   if (n.version !== specs.value[n.kind]?.version) return []
+  const values = effective(doc.value, n, specs.value)
   const common = (quick[n.kind] ?? []).map((k) => shortKey(n, k))
   return Object.entries(fieldsFor(n))
     .filter(
       ([k, f]) =>
         acceptsField(n.kind, k, f.owner, specs.value[n.kind]) &&
+        (n.kind !== 'value' || Object.hasOwn(n.params, k)) &&
         !bound.value.has(k) &&
         !['output.directory', 'data.subsets'].includes(k),
     )
@@ -136,9 +150,11 @@ const fields = computed(() => {
       key: k,
       f,
       modified: k in n.params,
-      value: n.params[k] ?? f.default,
+      value: n.params[k] ?? (n.kind === 'layer_group' && inheritedKeys.includes(k) ? '' : f.default),
+      placeholder:
+        n.kind === 'layer_group' && inheritedKeys.includes(k) ? fallback(doc.value, n, k) : undefined,
       allowed:
-        enabled(k, n.params) &&
+        (n.kind === 'value' || enabled(k, values)) &&
         (k !== 'sample.use_ema' ||
           !affected.value.length ||
           affected.value.some((t) => Number(effective(doc.value, t)['training.ema_window'] ?? 0) > 0)),
@@ -147,6 +163,7 @@ const fields = computed(() => {
     .filter((o) => (o.key + label(o.key) + o.f.detail).toLowerCase().includes(needle.value.toLowerCase()))
     .sort((a, b) => a.order - b.order)
 })
+const layerParams = computed(() => (current.value ? selectionValues(doc.value, current.value) : {}))
 const askReset = ref(false)
 const cleared = computed(() =>
   Object.keys(current.value?.params || {}).filter(
@@ -160,6 +177,12 @@ const cleared = computed(() =>
 )
 function reset() {
   const n = current.value!
+  if (n.kind === 'value') {
+    const key = Object.keys(n.params)[0]
+    setField(n, key)
+    askReset.value = false
+    return
+  }
   const keep = Object.entries(n.params).filter(([k]) => !cleared.value.includes(k))
   const hidden = Object.entries(n.inactive ?? {}).filter(([k]) => bound.value.has(k))
   patch(n.id, {
@@ -204,6 +227,13 @@ function duplicateSelection() {
         <input v-model="needle" placeholder="搜索参数 / 原生字段" />
       </label>
       <div class="scroll" :key="current.id">
+        <SharedInputs :host="current" />
+        <p class="tip" v-if="current.kind === 'layer_group'">
+          未填的 Rank 和 Alpha 沿用「新建 LoRA」，学习率跟随各任务的优化器。同一层的同一投影只能分给一组。
+        </p>
+        <p class="tip" v-if="grouped(doc, current)">
+          仅训练各分组选择的范围。断开所有分组后恢复本节点的训练范围。
+        </p>
         <ModuleInputs :host="current" />
         <p v-if="moduleHost" class="module-note">
           <template v-if="connectedHosts">
@@ -280,7 +310,17 @@ function duplicateSelection() {
             :id="'field-' + o.key"
             :class="['field', { blocked: !o.allowed, boolean: o.f.type === 'bool' }]"
           >
-            <div class="field-head">
+            <div
+              class="field-head"
+              @contextmenu="
+                (e) => {
+                  if (o.allowed && promotable(current!, o.key, o.f)) {
+                    e.preventDefault()
+                    promote(current!, o.key, o.f)
+                  }
+                }
+              "
+            >
               <label :for="'in-' + o.key">{{ label(o.key) }}</label>
               <button
                 :title="o.f.detail"
@@ -288,6 +328,15 @@ function duplicateSelection() {
                 @click="help = help === o.key ? '' : o.key"
               >
                 <CircleHelp :size="14" />
+              </button>
+              <button
+                v-if="promotable(current, o.key, o.f)"
+                :disabled="readonly || !o.allowed"
+                :aria-label="label(o.key) + ' 转为输入'"
+                title="转为共享参数输入"
+                @click="promote(current, o.key, o.f)"
+              >
+                <Cable :size="14" />
               </button>
               <button
                 v-if="o.modified"
@@ -357,6 +406,20 @@ function duplicateSelection() {
                 :disabled="readonly"
                 @change="setField(current!, o.key, $event)"
               />
+              <LayerPicker
+                v-else-if="o.key.endsWith('.blocks')"
+                :params="layerParams"
+                :ids="o.value as number[]"
+                :field="o.key"
+                :disabled="readonly || !o.allowed"
+                @change="(v) => setField(current!, o.key, v)"
+              />
+              <ProjectionPicker
+                v-else-if="o.key.endsWith('.projections')"
+                :values="o.value as string[]"
+                :disabled="readonly || !o.allowed"
+                @change="(v) => setField(current!, o.key, v)"
+              />
               <textarea
                 v-else-if="o.f.type === 'list'"
                 :id="'in-' + o.key"
@@ -372,6 +435,7 @@ function duplicateSelection() {
                 :value="o.value"
                 :disabled="readonly || !o.allowed"
                 :type="o.f.type === 'str' ? 'text' : 'number'"
+                :placeholder="o.placeholder"
                 step="any"
                 @change="commitField(current!, o.key, $event)"
               />

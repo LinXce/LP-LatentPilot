@@ -111,7 +111,7 @@ watchPostEffect(() => {
       for (let i = 0; i < slots.length; i++) {
         ctx.fillStyle = color(slots[i].id)
         ctx.beginPath()
-        ctx.rect(n.x + (side === 'in' ? 0 : w) - 6, n.y + socketY(n, side, i) - 6, 12, 12)
+        ctx.rect(n.x + (side === 'in' ? 0 : w) - 6, n.y + socketY(n, side, i, slots[i].id) - 6, 12, 12)
         ctx.fill()
       }
     }

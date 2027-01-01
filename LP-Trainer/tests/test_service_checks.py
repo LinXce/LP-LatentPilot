@@ -117,13 +117,15 @@ class ServiceChecks(unittest.TestCase):
                 raw["data"].update(flip=True, caption_format="fixed", fixed_caption="test", buckets=True)
                 raw["training"].update(
                     loss="huber", huber_delta=0.3, weighting="none", timestep="uniform",
-                    ema_window=0.1, schedule="cosine", warmup_steps=1,
+                    ema_window=0.1, schedule="cosine", warmup_steps=1, batch_size=1,
                 )
                 raw["runtime"].update(cache_dir="cache/enc", ram_cache_mib=120)
                 raw["sample"] = dict(prompts=["sky"], negative_prompt="text", at_end=True)
                 w = import_native(self.roots, tomli_w.dumps(raw), self.base)
                 before = self.compile(w)
                 for kind, part in MODULES.items():
+                    if part.host=="new_lora":
+                        continue  # Dedicated LoRA creation is checked separately.
                     host = "set0" if part.host == "subset" else part.host
                     self.assertTrue(self.expand(w, host, kind), kind)
                 after = self.compile(w)
@@ -134,6 +136,77 @@ class ServiceChecks(unittest.TestCase):
                 model = compile_branch(self.roots, w, "model", "model")
                 self.assertEqual(model.sources["model.transformer"], "dit")
                 self.assertEqual(model.cfg["model"], after.cfg["model"])
+
+    def test_native_groups_share_inputs_round_trip_and_reject_overlap(self):
+        raw = copy.deepcopy(self.raw)
+        raw["lora"] = dict(rank=4, alpha=4., up_lr_ratio=2., mod_rank=2, groups=[
+            dict(targets="attention", blocks=[1], learning_rate=0.00003),
+            dict(targets="ffn", blocks=[0, 1], rank=2, alpha=5.)
+        ])
+        flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        nodes = blocks(flow)
+        self.assertEqual(nodes["adapter"]["kind"], "new_lora")
+        self.assertEqual(nodes["group0"]["kind"], "layer_group")
+        a = self.compile(flow)
+        self.expand(flow, "group0", "layers")
+        flow["nodes"].append(dict(id="v", kind="value", version=1,
+                                  params={"lora.rank": nodes["group1"]["params"].pop("lora.rank")}))
+        flow["edges"].append(dict(source="v", out="value", target="group1", port="value"))
+        b = self.compile(flow)
+        self.assertEqual(a.cfg, b.cfg)
+        self.assertEqual(b.sources["lora.groups.1.rank"], "v")
+        self.assertEqual(b.sources["lora.groups.0.targets"], "layers")
+        self.assertEqual(a.cfg, self.compile(import_native(self.roots, b.native)).cfg)
+        report, _ = inspect_branch(self.roots, b, "train")
+        groups = report["estimates"]["groups"]
+        self.assertEqual([(g["index"], g["targets"], g["rank"]) for g in groups],
+                         [(1, 4, 4), (2, 4, 2), (0, 1, 2)])
+        self.assertEqual(groups[0]["learning_rate"], 0.00003)
+        self.assertEqual(groups[1]["learning_rate"], a.cfg["training"]["learning_rate"])
+        self.assertEqual(sum(g["trainable"] for g in groups), report["estimates"]["trainable"])
+        nodes["group1"]["params"]["lora.targets"] = "qv"
+        with self.assertRaisesRegex(Problem, "第 1 和第 2 组重复选择第 1 层的 q"):
+            self.compile(flow)
+        nodes["group1"]["params"]["lora.targets"] = "ffn"
+        nodes["adapter"]["params"]["lora.blocks"] = []
+        with self.assertRaisesRegex(Problem, "独立训练范围"):
+            self.compile(flow)
+        nodes["adapter"]["params"] = {"lora.groups": []}
+        with self.assertRaisesRegex(Problem, "不能设置"):
+            self.compile(flow)
+
+    def test_layer_scope_and_shared_batch(self):
+        flow = self.flow
+        nodes = blocks(flow)
+        a = nodes["adapter"]
+        a["kind"] = "new_lora"
+        a["params"].pop("components.adapter", None)
+        self.expand(flow, "adapter", "layers").update({
+            "lora.targets": "custom", "lora.projections": ["v", "ffn_down"], "lora.blocks": [1],
+        })
+        self.expand(flow, "train", "batch")
+        flow["nodes"].append(dict(id="shared", kind="value", version=1, params={"training.batch_size": 2}))
+        flow["edges"].append(dict(source="shared", out="value", target="batch", port="value"))
+        result = self.compile()
+        self.assertEqual(result.sources["training.batch_size"], "shared")
+        self.assertEqual(result.cfg["training"]["batch_size"], 2)
+        self.assertEqual(self.compile(import_native(self.roots, result.native)).cfg, result.cfg)
+        selection = REGISTRY.resolve(result.cfg)
+        layout = selection.layout(result.cfg, {"transformer": {"config": dict(num_layers=2, dim=32, ffn_dim=48)}})
+        self.assertEqual(list(layout), ["layers.1.proj.v", "layers.1.proj.ffn_down"])
+        for option in ([], ["v", "v"], ["unknown"]):
+            bad = copy.deepcopy(flow)
+            blocks(bad)["layers"]["params"]["lora.projections"] = option
+            with self.assertRaisesRegex(Problem, "projections"):
+                self.compile(bad)
+        nodes["train"]["params"]["training.batch_size"] = 3
+        with self.assertRaisesRegex(Problem, "重复设置"):
+            self.compile()
+        del nodes["train"]["params"]["training.batch_size"]
+        for value in ({"lora.rank": 1}, {"training.batch_size": 0}, {}, {"model.root": "@dir"}):
+            blocks(flow)["shared"]["params"] = value
+            with self.assertRaises(Problem):
+                self.compile()
 
     def test_modules_reject_conflicting_fields_and_wrong_owners(self):
         params = self.expand(self.flow, "train", "loss")

@@ -34,7 +34,8 @@ import {
 } from '@lucide/vue'
 import type { Block, Point, Spec, Pin, Workflow as Graph, View } from './types'
 export const groups = [
-  { name: '模型与数据', kinds: ['model', 'adapter', 'subset', 'dataset'] },
+  { name: '模型与数据', kinds: ['model', 'new_lora', 'adapter', 'subset', 'dataset'] },
+  { name: '参数与范围', kinds: ['layers', 'layer_group', 'lora_init', 'calibration', 'batch', 'value'] },
   { name: '训练配置', kinds: ['train', 'optimizer', 'runtime', 'sample', 'output'] },
   { name: '模型分件', kinds: ['dit', 'text_encoder', 'tokenizer', 'vae'] },
   { name: '数据处理', kinds: ['caption', 'augment', 'buckets', 'preview'] },
@@ -60,6 +61,13 @@ export const icons: Record<string, Component> = {
   prompts: TextQuote,
   model: Box,
   adapter: Layers3,
+  new_lora: Layers3,
+  layers: Frame,
+  layer_group: GitBranch,
+  lora_init: Spline,
+  calibration: Activity,
+  batch: Boxes,
+  value: Binary,
   subset: FolderOpen,
   dataset: Database,
   optimizer: SlidersHorizontal,
@@ -76,9 +84,9 @@ export const icons: Record<string, Component> = {
 }
 const palette = [
   ['model base dit text_encoder tokenizer vae', '#5140af', '#b5a8ff'],
-  ['adapter adapted', '#6932a7', '#d3a6ff'],
+  ['adapter adapted new_lora group layer_group layers lora_init calibration', '#6932a7', '#d3a6ff'],
   ['subset dataset data caption augment buckets preview', '#006497', '#82d3ff'],
-  ['optimizer runtime cache precision schedule', '#985316', '#f6bc80'],
+  ['optimizer runtime cache precision schedule batch value', '#985316', '#f6bc80'],
   ['output artifacts', '#926000', '#ffd16b'],
   ['sample prompts gallery previews', '#ae3562', '#ffabba'],
   ['noise loss ema metrics chart', '#006862', '#71d9ce'],
@@ -94,31 +102,39 @@ export const width = (n: Block) => (n.kind === 'train' ? 270 : 236)
 export const height = (n: Block) =>
   n.folded
     ? 48
-    : n.kind === 'train'
-      ? 398
-      : n.kind === 'preview'
-        ? 210
-        : ['dit', 'text_encoder', 'tokenizer', 'vae'].includes(n.kind)
+    : n.kind === 'new_lora'
+      ? 244
+      : n.kind === 'layer_group' || n.kind === 'layers'
+        ? 208
+        : n.kind === 'value'
           ? 136
-          : [
-                'model',
-                'subset',
-                'optimizer',
-                'runtime',
-                'sample',
-                'output',
-                'precision',
-                'schedule',
-                'noise',
-                'loss',
-                'caption',
-                'prompts',
-              ].includes(n.kind)
-            ? 208
-            : 176
-export const socketY = (n: Block, side: 'in' | 'out', index: number) => {
+          : n.kind === 'train'
+            ? 420
+            : n.kind === 'preview'
+              ? 210
+              : ['dit', 'text_encoder', 'tokenizer', 'vae'].includes(n.kind)
+                ? 136
+                : [
+                      'model',
+                      'subset',
+                      'optimizer',
+                      'runtime',
+                      'sample',
+                      'output',
+                      'precision',
+                      'schedule',
+                      'noise',
+                      'loss',
+                      'caption',
+                      'prompts',
+                    ].includes(n.kind)
+                  ? 208
+                  : 176
+export const socketY = (n: Block, side: 'in' | 'out', index: number, id?: string) => {
+  if (id === 'value' && side === 'in') return n.folded ? 3 : 23
   if (n.folded) {
     if (n.kind === 'train') return 6 + index * 4
+    if (side === 'in' && n.kind === 'new_lora') return 10 + index * 8
     if (side === 'in' && n.kind === 'model') return 9 + index * 10
     if (side === 'in' && ['dataset', 'subset', 'runtime'].includes(n.kind)) return 16 + index * 16
     return 24
@@ -140,6 +156,7 @@ export function pinAt(n: Block, spec: Spec, pin: Pin): Point {
           0,
           sockets.findIndex((p) => p.id === pin.id),
         ),
+        pin.id,
       ),
   }
 }
@@ -224,6 +241,11 @@ function singleRun(w: Graph): Block[] | undefined {
   put('model', extra ? spacing : 0, 0)
   put('adapter', extra ? 2 * spacing : spacing, 0)
   put('dataset', spacing, 235)
+  // Keep the batch input in the open space between the model and the lower strategy lane.
+  if (byKind.has('batch')) {
+    if (extra >= 2) put('batch', (shift + Math.min(extra, 3)) * spacing, 234)
+    else put('batch', 0, extra ? 0 : -210)
+  }
   put('train', trainX, Math.min(265, 115 + extra * 60))
   sets.forEach((n, i) => places.set(n.id, { x: 0, y: 235 + i * 238 }))
   lower.forEach((kind, i) =>
@@ -242,10 +264,14 @@ function singleRun(w: Graph): Block[] | undefined {
 export function layout(w: Graph): Block[] {
   const one = singleRun(w)
   if (one) return one
+  const withGroups = w.nodes.some((n) => n.kind === 'layer_group')
   const order = [
-    'dit text_encoder tokenizer vae caption augment',
-    'model subset buckets schedule precision cache prompts',
-    'adapter dataset output optimizer runtime sample state weights noise loss ema',
+    'value',
+    'dit text_encoder tokenizer vae caption augment' + (withGroups ? ' layers' : ''),
+    'model lora_init calibration ' +
+      (withGroups ? 'layer_group' : 'layers') +
+      ' subset buckets schedule precision cache prompts',
+    'new_lora adapter dataset output optimizer runtime sample state weights noise loss ema batch',
     'train preview',
     'gallery artifacts chart',
   ]

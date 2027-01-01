@@ -6,7 +6,7 @@ from ..files import UserError
 from ..models.quant import FrozenProjection
 
 
-def attach_projections(model, layout, build):
+def attach_projections(model, layout, build, *, named=False):
     if not layout:
         raise UserError("未找到训练层")
     projections = {}
@@ -15,11 +15,12 @@ def attach_projections(model, layout, build):
             base = model.get_submodule(path)
         except AttributeError as exc:
             raise UserError(f"目标投影不存在 {path}") from exc
+        allow_bias = getattr(layout, "overrides", {}).get(path, {}).get("modulation", False)
         if (not isinstance(base, (nn.Linear, FrozenProjection))
-                or base.bias is not None or (base.in_features, base.out_features) != dimensions):
+                or (base.bias is not None and not allow_bias) or (base.in_features, base.out_features) != dimensions):
             raise UserError(f"重复注入或投影类型与维度不匹配 {path}")
         projections[path] = base
-    targets = {path: build(base)
+    targets = {path: build(path, base) if named else build(base)
                for path, base in projections.items()}
     model.requires_grad_(False)
     for path, layer in targets.items():

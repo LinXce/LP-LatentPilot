@@ -60,6 +60,7 @@ export interface Socket {
   many: boolean
 }
 export interface Spec {
+  fields?: string[]
   module?: { host: string; fields: string[] }
   title: string
   version: number

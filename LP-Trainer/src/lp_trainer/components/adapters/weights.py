@@ -12,7 +12,10 @@ class ProjectionExport:
 
     names: dict[str, str]
     shapes: dict[str, dict[str, tuple[int, int]]]
-    alpha: float
+    alpha: float | dict[str, float]
+
+    def alpha_for(self, prefix):
+        return self.alpha[prefix] if isinstance(self.alpha, dict) else self.alpha
 
     def check(self, path):
         check_tensors(path, self.shapes, self.alpha)
@@ -47,10 +50,11 @@ def check_tensors(path, shapes, alpha):
                         or file.get_slice(key).get_dtype() not in ("F16", "BF16", "F32", "F64")):
                     raise UserError(f"resume.weights 缺键、精度、维度或秩不匹配 {key}")
                 available.remove(key)
+            value = alpha[prefix] if isinstance(alpha, dict) else alpha
             scalar = prefix + ".alpha"
             if (scalar not in available or file.get_slice(scalar).get_shape() not in ([], [1])
                     or file.get_slice(scalar).get_dtype() not in ("F32", "F64")
-                    or not math.isclose(file.get_tensor(scalar).item(), alpha, rel_tol=1e-7)):
+                    or not math.isclose(file.get_tensor(scalar).item(), value, rel_tol=1e-7)):
                 raise UserError(f"resume.weights 缺少兼容的 {scalar}")
             available.remove(scalar)
         if available:

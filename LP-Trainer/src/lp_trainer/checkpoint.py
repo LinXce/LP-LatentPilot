@@ -10,7 +10,7 @@ from .plan import learning_rate, training_plan
 from .state_validation import validate_payloads
 
 STATE_VERSION = 2
-SLOTS = {"adamw": ("step", "exp_avg", "exp_avg_sq"), "lion": ("step", "exp_avg")}
+SLOTS = {"muon": ("momentum_buffer",), "adamw": ("step", "exp_avg", "exp_avg_sq"), "lion": ("step", "exp_avg")}
 
 
 def payloads(kind, ema):
@@ -81,6 +81,20 @@ def _cpu(tensor):
     return value
 
 
+def _group_settings(optimizer, params, expected_lr=None):
+    """Save exact parameter membership when using per-projection learning rates."""
+    if len(optimizer.param_groups) == 1 and "lr_scale" not in optimizer.param_groups[0]:
+        return None
+    names = {id(param): name for name, param in params.items()}
+    groups = []
+    for group in optimizer.param_groups:
+        entry = {**group, "params": [names[id(p)] for p in group["params"]]}
+        if expected_lr is not None:
+            entry["lr"] = expected_lr * entry["lr_scale"]
+        groups.append(entry)
+    return groups
+
+
 def save(run, params, optimizer, generator, device, step, epoch, offset, average):
     import torch
 
@@ -108,6 +122,8 @@ def save(run, params, optimizer, generator, device, step, epoch, offset, average
         if device.type == "cuda" else "cpu",
     }
 
+    if groups := _group_settings(optimizer, params):
+        state["optimizer_groups"] = groups
     _save_tensors(partial / names[1], {k: _cpu(p) for k, p in params.items()})
     slots = {f"{name}.{slot}": _cpu(optimizer.state[p][slot])
              for name, p in params.items() for slot in SLOTS[kind]}
@@ -147,11 +163,14 @@ def restore(source, run, params, optimizer, generator, device, average):
     if state["step"] >= target:
         raise UserError("已达到更新目标，请使用 resume.weights 开始新任务")
     group = {k: v for k, v in optimizer.param_groups[0].items() if k != "params"}
-    group["lr"] = learning_rate(args, state["step"], target)
+    base_lr = learning_rate(args, state["step"], target)
+    group["lr"] = base_lr * group.get("lr_scale", 1.)
+    groups = _group_settings(optimizer, params, base_lr)
     hardware = torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"
     if (list(params) != state["params"] or state["device"] != str(device)
             or state["hardware"] != hardware or state["schedule"] != args["schedule"]
             or state["optimizer_name"] != kind or state["ema"] != average.enabled
+            or fingerprint(groups) != fingerprint(state.get("optimizer_groups"))
             or fingerprint(group) != fingerprint(state["optimizer"])):
         raise UserError("设备、参数顺序或优化器配置不匹配")
     restore_parameters(load_file(source / names[1]), params)

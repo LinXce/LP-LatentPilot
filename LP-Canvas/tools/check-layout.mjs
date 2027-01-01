@@ -37,6 +37,8 @@ await withPage(async (page) => {
     ['MOSS 分件训练', 'components'],
     ['数据处理与预览', 'preview'],
     ['MOSS 损失与时间步', 'strategy'],
+    ['新建 LoRA · 分层训练', 'new-lora'],
+    ['分组 LoRA · ATTN 与 FFN', 'groups'],
   ]) {
     await page.locator('.flowname').click()
     await page.locator('.file-menu').getByText(name, { exact: true }).click()

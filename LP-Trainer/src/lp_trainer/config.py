@@ -38,7 +38,16 @@ COMMON_FIELDS = {
     "data.buckets": Field(True, "按宽高比选择分桶，关闭时取正方形中心裁切"),
     "data.max_tokens": Field(0, "含聊天模板的 token 上限，0 不限制。设置正整数后超限报错，不截断", minimum=0),
     "training.precision": Field("bf16", "模型计算精度，CPU 测试可用 fp32", ("bf16", "fp32")),
-    "training.optimizer": Field("adamw", "优化器，Lion 仅保留一组动量", ("adamw", "lion")),
+    "training.optimizer": Field("adamw", "优化器，Lion 仅保留一组动量", ("adamw", "lion", "muon")),
+    "training.beta1": Field(0.9, "AdamW 与 Lion 的第一动量系数", (), 0, 0.99999999),
+    "training.beta2": Field(-1.0, "第二动量系数，-1 自动采用 AdamW 0.999 或 Lion 0.99", (), -1, 0.99999999),
+    "training.eps": Field(0.0, "数值稳定项，0 使用 AdamW 1e-8 或 Muon 1e-7", (), 0, 1),
+    "training.momentum": Field(0.95, "Muon 动量", (), 0, 0.99999999),
+    "training.nesterov": Field(True, "Muon 使用 Nesterov 动量"),
+    "training.ns_steps": Field(5, "Muon 的 Newton–Schulz 迭代次数", (), 1, 99),
+    "training.adjust_lr_fn": Field("match_rms_adamw", "Muon 按矩阵形状缩放更新",
+                                   ("match_rms_adamw", "original")),
+    "training.muon_batch": Field(True, "Muon 将同形状的矩阵分组更新，关闭时逐矩阵更新"),
     "training.schedule": Field("constant", "学习率曲线", ("constant", "linear", "cosine")),
     "training.warmup_steps": Field(0, "线性预热更新次数", (), 0, 100000000),
     "training.min_lr_ratio": Field(0.0, "线性或余弦衰减的最低学习率比例", (), 0, 1),
@@ -47,7 +56,7 @@ COMMON_FIELDS = {
     "training.learning_rate": Field(0.0001, "每次更新的学习率", (), 1e-12, 1.0),
     "training.weight_decay": Field(0.01, "解耦权重衰减", (), 0, 1),
     "training.max_grad_norm": Field(1.0, "梯度范数上限，0 表示不裁剪", (), 0, 1000),
-    "training.batch_size": Field(1, "每个分桶的微批大小，尾批保留", (), 1, 64),
+    "training.batch_size": Field(1, "Batch Size，每个分桶的微批大小，尾批保留", (), 1, 64),
     "training.gradient_accumulation_steps": Field(1, "每次更新的微批数，轮末可不足", (), 1, 65536),
     "training.gradient_checkpointing": Field(True, "反向时重算模型模块以节省显存"),
     "training.max_steps": Field(100, "包含续训已完成步数的全程更新目标", (), 1, 100000000),
@@ -156,6 +165,18 @@ def _validate_sample(sample):
 
 def _validate_training(config, items):
     train = config["training"]
+    if config.get("lora", {}).get("down_init", "kaiming") != "kaiming" and config["resume"]["weights"]:
+        raise UserError("resume.weights 已提供初始权重，请移除 SVD 初始化设置")
+    if train["beta2"] < 0 and train["beta2"] != -1:
+        raise UserError("training.beta2 请选择 -1 或非负系数")
+    if 0 < train["eps"] < 1e-30:
+        raise UserError("training.eps 过小，请设为 0 或至少 1e-30")
+    kind = train["optimizer"]
+    prohibited = (("beta1", "beta2") if kind == "muon" else
+                  ("momentum", "nesterov", "ns_steps", "adjust_lr_fn", "muon_batch"))
+    for k in (*prohibited, *(("eps",) if kind == "lion" else ())):
+        if train[k] != COMMON_FIELDS["training." + k].default:
+            raise UserError(f"training.{k} 不用于 {kind} 优化器")
     if train["max_epochs"] and "training.max_steps" in items:
         raise UserError("training.max_epochs 与显式 max_steps 只能选择一个")
     if train["schedule"] == "constant" and train["min_lr_ratio"]:

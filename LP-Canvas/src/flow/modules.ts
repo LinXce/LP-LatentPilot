@@ -1,14 +1,14 @@
 import { branchIndex } from './branches.ts'
 import { link, newBlock, offline } from './graph.ts'
 import { height, width } from './visual.ts'
+import { grouped, groupScope } from './valueLinks.ts'
 import type { Block, Params, Spec, Workflow } from './types.ts'
 
 export type Specs = Record<string, Spec>
 const bundled = offline.capabilities.nodes
 
-export function acceptsField(kind: string, key: string, owner: string, spec?: Spec) {
-  return spec?.module ? spec.module.host === owner && spec.module.fields.includes(key) : owner === kind
-}
+export { acceptsField } from './valueLinks.ts'
+import { providers, withValues } from './valueLinks.ts'
 
 export function parts(w: Workflow, host: Block, specs: Specs = bundled) {
   const spec = specs[host.kind]
@@ -18,7 +18,13 @@ export function parts(w: Workflow, host: Block, specs: Specs = bundled) {
   return spec.inputs.flatMap((pin) => {
     const kind = pin.id
     const part = specs[kind]?.module
-    if (!pin.module || !part || part.host !== host.kind) return []
+    if (
+      !pin.module ||
+      !part ||
+      (part.host !== host.kind && !(host.kind === 'layer_group' && kind === 'layers'))
+    )
+      return []
+    if (kind === 'layers' && grouped(w, host)) return []
     const matches = edges?.filter((e) => e.port === kind)
     const edge = matches?.[0]
     const source = edge && byId.get(edge.source)
@@ -36,19 +42,25 @@ export function parts(w: Workflow, host: Block, specs: Specs = bundled) {
 // field in the engine request, even when that source uses an implicit default.
 export function inlineParams(w: Workflow, host: Block, specs: Specs = bundled) {
   const bound = parts(w, host, specs).filter((p) => p.source)
-  if (!bound.length) return host.params
+  const reused = providers(w, host)
+  if (!bound.length && !reused.size && !grouped(w, host)) return host.params
   const result = { ...host.params }
+  if (grouped(w, host)) for (const key of groupScope) delete result[key]
+  for (const key of reused.keys()) delete result[key]
   for (const part of bound) for (const key of part.fields) delete result[key]
   return result
 }
 
 export function effective(w: Workflow, host: Block, specs: Specs = bundled) {
   const linked = parts(w, host, specs).filter((p) => p.source)
-  if (!linked.length) return host.params
-  const result = { ...host.params }
+  const values = withValues(w, host)
+  if (!linked.length && !grouped(w, host)) return values
+  const result = { ...values }
+  if (grouped(w, host)) for (const key of groupScope) delete result[key]
   for (const { source, fields } of linked) {
+    const child = withValues(w, source!)
     for (const key of fields) {
-      if (key in source!.params) result[key] = source!.params[key]
+      if (key in child) result[key] = child[key]
       else delete result[key]
     }
   }
@@ -83,6 +95,13 @@ export function expandParts(w: Workflow, host: Block, specs: Specs, only?: strin
     }
     y = child.y + height(child) + 30
     nodes.push(child)
+    const shared = providers(w, host)
+    for (const k of fields) {
+      const src = shared.get(k)
+      if (!src) continue
+      const i = edges.findIndex((e) => e.source === src.id && e.target === host.id && e.port === 'value')
+      if (i !== -1) edges[i] = { ...edges[i], target: child.id }
+    }
     edges.push(link(child.id, host.id, kind))
   }
   return { nodes, edges }
@@ -98,7 +117,7 @@ export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string
   const { outgoing, incoming } = branchIndex(w)
   for (const { kind, fields, source } of selected) {
     const child = source!
-    if (incoming.has(child.id)) throw Error('组件含有额外输入，请先检查连线')
+    if (incoming.has(child.id)) throw Error('组件接有共享参数，请先断开共享参数连线再合并')
     if (Object.keys(child.params).some((k) => !fields.includes(k)))
       throw Error('组件含有无法合并的参数，请检查工作流')
     for (const k of fields) {

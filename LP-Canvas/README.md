@@ -1,6 +1,6 @@
-# LP-Canvas 0.1.1-dev.2
+# LP-Canvas 0.2.0-dev.3
 
-面向 MOSS 训练的本地节点编辑器。可独立编辑工作流，接入 **LP-Trainer 0.3.1.dev2** 后支持预处理预览、预检、训练、监视、对照和恢复。两端通过本机 API v1 通信。工作流格式 1，原生配置 `schema_version = 1`。
+面向 MOSS 训练的本地节点编辑器。可独立编辑工作流，接入 **LP-Trainer 0.4.0.dev3** 后支持预处理预览、预检、训练、监视、对照和恢复。两端通过本机 API v1 通信。工作流格式 1，原生配置 `schema_version = 1`。
 
 **[用户节点手册](docs/用户节点手册.md)** · [节点索引](docs/用户节点手册.md#nodes) · [第一次训练](docs/用户节点手册.md#start) · [参数联动](docs/用户节点手册.md#rules) · [常见问题](docs/用户节点手册.md#questions)
 

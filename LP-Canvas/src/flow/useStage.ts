@@ -157,7 +157,7 @@ export function useStage() {
       if (!side) continue
       const spec = specs.value[n.kind]
       const slots = (side === 'in' ? spec?.inputs : spec?.outputs) ?? []
-      const s = slots.find((_, i) => Math.abs(p.y - n.y - socketY(n, side, i)) < 13)
+      const s = slots.find((slot, i) => Math.abs(p.y - n.y - socketY(n, side, i, slot.id)) < 13)
       if (s) return { node: n.id, side, id: s.id }
     }
   }

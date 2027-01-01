@@ -205,6 +205,61 @@ function strategyTemplate() {
   return { ...w, nodes: layout(w) }
 }
 
+function newLoRA() {
+  const w = example()
+  w.name = '新建 LoRA · 分层训练'
+  const adapter = w.nodes.find((n) => n.kind === 'adapter')!
+  adapter.kind = 'new_lora'
+  adapter.params = { 'lora.rank': 32, 'lora.alpha': 128 }
+  w.nodes.push(
+    newBlock(
+      'layers',
+      0,
+      0,
+      { 'lora.blocks': Array.from({ length: 32 }, (_, i) => i + 10), 'lora.targets': 'attention' },
+      'layers',
+    ),
+    newBlock(
+      'batch',
+      0,
+      0,
+      { 'training.batch_size': 1, 'training.gradient_accumulation_steps': 1 },
+      'batch',
+    ),
+  )
+  w.edges.push(link('layers', adapter.id, 'layers'), link('batch', 'train', 'batch'))
+  return { ...w, nodes: layout(w) }
+}
+
+function groupedLoRA() {
+  const w = example()
+  w.name = '分组 LoRA · ATTN 与 FFN'
+  const adapter = w.nodes.find((n) => n.kind === 'adapter')!
+  adapter.kind = 'new_lora'
+  adapter.params = { 'lora.rank': 16, 'lora.alpha': 32, 'lora.up_lr_ratio': 2 }
+  for (const [key, title, rank, rate] of [
+    ['attention', '注意力 · ATTN', 16, 0.00003],
+    ['ffn', '前馈 · FFN', 8, 0.00002],
+  ] as const) {
+    const n = newBlock(
+      'layer_group',
+      0,
+      0,
+      {
+        'lora.targets': key,
+        'lora.rank': rank,
+        'lora.alpha': rank * 2,
+        'training.learning_rate': rate,
+      },
+      key,
+    )
+    n.label = title
+    w.nodes.push(n)
+    w.edges.push(link(n.id, adapter.id, 'group'))
+  }
+  return { ...w, nodes: layout(w) }
+}
+
 export const templates: { title: string; create: () => Workflow; requires?: string }[] = [
   { title: 'MOSS 单任务', create: example },
   { title: 'MOSS 16 GB · 1024', create: preset },
@@ -214,6 +269,8 @@ export const templates: { title: string; create: () => Workflow; requires?: stri
   { title: 'MOSS 分件训练', create: componentTemplate, requires: 'modules' },
   { title: '数据处理与预览', create: previewTemplate, requires: 'preview' },
   { title: 'MOSS 损失与时间步', create: strategyTemplate, requires: 'modules' },
+  { title: '新建 LoRA · 分层训练', create: newLoRA, requires: 'lora_design' },
+  { title: '分组 LoRA · ATTN 与 FFN', create: groupedLoRA, requires: 'layer_groups' },
 ]
 export function availableTemplates(features: string[]) {
   return templates.filter((t) => !t.requires || features.includes(t.requires))

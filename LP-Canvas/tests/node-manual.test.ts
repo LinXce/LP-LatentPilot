@@ -18,7 +18,14 @@ const sections = new Map(
 const specs = offline.capabilities.nodes
 const catalogs = Object.values(offline.catalogs)
 const keys = new Set(catalogs.flatMap((c) => Object.keys(c.fields)))
-const hidden = ['schema_version', 'variant', 'architecture', 'data.subsets', 'output.directory']
+const hidden = [
+  'schema_version',
+  'variant',
+  'architecture',
+  'data.subsets',
+  'lora.groups',
+  'output.directory',
+]
 const record = (k: string) => '| `' + k + '` |'
 
 test('handbook is current and covers every editable and managed key exactly once', () => {

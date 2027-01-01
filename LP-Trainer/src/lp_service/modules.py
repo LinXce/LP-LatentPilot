@@ -12,6 +12,18 @@ class Module:
 
 
 MODULES = {
+    "lora_init": Module("new_lora", "LoRA 初始化", "初始化", (
+        "lora.down_init", "lora.svd_solver", "lora.svd_slice", "lora.svd_slice_count",
+    )),
+    "calibration": Module("new_lora", "通道校准", "校准", (
+        "lora.svd_drop_loud", "lora.channel_stats", "lora.channel_mean", "lora.calibration_samples",
+    )),
+    "layers": Module("new_lora", "训练层选择器", "训练范围", (
+        "lora.blocks", "lora.targets", "lora.projections",
+    )),
+    "batch": Module("train", "训练批次", "批次", (
+        "training.batch_size", "training.gradient_accumulation_steps",
+    )),
     "dit": Module("model", "DiT 加载器", "DiT", ("model.transformer",)),
     "text_encoder": Module("model", "文本编码器", "文本编码器", ("model.text_encoder",)),
     "tokenizer": Module("model", "分词器", "分词器", ("model.tokenizer",)),

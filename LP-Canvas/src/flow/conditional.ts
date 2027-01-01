@@ -2,6 +2,23 @@ import type { Catalog, Params, Value } from './types.ts'
 const stepKey = 'training.max_steps',
   epochsKey = 'training.max_epochs'
 export function enabled(key: string, p: Params) {
+  if (key === 'lora.mod_alpha') return Number(p['lora.mod_rank']) > 0
+  const muon = p['training.optimizer'] === 'muon'
+  if (['training.beta1', 'training.beta2'].includes(key)) return !muon
+  if (
+    [
+      'training.momentum',
+      'training.nesterov',
+      'training.ns_steps',
+      'training.adjust_lr_fn',
+      'training.muon_batch',
+    ].includes(key)
+  )
+    return muon
+  if (key === 'training.eps') return p['training.optimizer'] !== 'lion'
+  if (['lora.svd_solver', 'lora.svd_slice', 'lora.svd_slice_count'].includes(key))
+    return ['weight_svd', 'weight_svd_nodc'].includes(String(p['lora.down_init']))
+  if (key.endsWith('.projections')) return p[key.split('.')[0] + '.targets'] === 'custom'
   if (key === 'training.huber_delta') return p['training.loss'] === 'huber'
   if (key === stepKey) return !(Number(p[epochsKey]) > 0)
   if (key === 'training.min_lr_ratio')
@@ -11,6 +28,8 @@ export function enabled(key: string, p: Params) {
   return true
 }
 const dependents: Record<string, string> = {
+  'lora.targets': 'lora.projections',
+  'lokr.targets': 'lokr.projections',
   'training.loss': 'training.huber_delta',
   'training.schedule': 'training.min_lr_ratio',
   'data.caption_format': 'data.fixed_caption',
@@ -24,8 +43,18 @@ export function updateMode(values: Params, draft: Params | undefined, key: strin
   if (value === undefined || value === '') delete params[key]
   else params[key] = value
   delete inactive[key]
-  const dependent = dependents[key]
-  if (dependent) {
+  const dependentKeys =
+    key === 'training.optimizer'
+      ? ['beta1', 'beta2', 'eps', 'momentum', 'nesterov', 'ns_steps', 'adjust_lr_fn', 'muon_batch'].map(
+          (k) => 'training.' + k,
+        )
+      : key === 'lora.down_init'
+        ? ['lora.svd_solver', 'lora.svd_slice', 'lora.svd_slice_count']
+        : key === 'lora.mod_rank'
+          ? ['lora.mod_alpha']
+          : [dependents[key]]
+  for (const dependent of dependentKeys) {
+    if (!dependent) continue
     if (!enabled(dependent, params) && dependent in params) {
       inactive[dependent] = params[dependent]
       delete params[dependent]

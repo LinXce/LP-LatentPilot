@@ -1,4 +1,5 @@
 import type { Block, Field, Spec, Workflow } from './types.ts'
+import { providers, shareable, grouped, groupScope } from './valueLinks.ts'
 import { branchIndex, users } from './branches.ts'
 import { acceptsField, effective, parts } from './modules.ts'
 
@@ -17,6 +18,21 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   if (attached.some((e) => !spec.inputs.some((p) => p.id === e.port)))
     items.push({ message: '未知输入端口' })
   const p = effective(w, n)
+  if (n.kind === 'value' && Object.keys(n.params).length !== 1)
+    items.push({ message: '请选择一个共享参数' })
+  if (n.kind === 'value' && Object.keys(n.params).some((k) => !fields[k] || !shareable(k, fields[k])))
+    items.push({ message: '此参数不能共享' })
+  if (['adapter', 'layers', 'new_lora', 'layer_group'].includes(n.kind)) {
+    const a = String(p['components.adapter'] ?? 'lora')
+    if (p[a + '.targets'] === 'custom' && !p[a + '.projections']?.toString())
+      items.push({ field: a + '.projections', message: '自定义目标至少选择一个投影' })
+  }
+  if (
+    ['new_lora', 'adapter'].includes(n.kind) &&
+    (!p['lora.down_init'] || p['lora.down_init'] === 'kaiming') &&
+    (Number(p['lora.svd_drop_loud']) > 0 || p['lora.channel_mean'] || p['lora.channel_stats'])
+  )
+    items.push({ field: 'lora.down_init', message: '使用通道校准时请选择 SVD 初始化' })
   function missing(field: string, message: string) {
     if (!p[field]) items.push({ field, message })
   }
@@ -54,7 +70,11 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   if (p['lokr.factor'] === 1) items.push({ field: 'lokr.factor', message: 'LoKr 分解因子不能为 1' })
   if (p['lokr.rank'] === 0 && p['lokr.alpha'])
     items.push({ field: 'lokr.alpha', message: '完整第二矩阵需要 Alpha 为 0' })
-  const bound = new Set(parts(w, n).flatMap((p) => (p.source ? p.fields : [])))
+  const bound = new Set([
+    ...providers(w, n).keys(),
+    ...(grouped(w, n) ? groupScope : []),
+    ...parts(w, n).flatMap((p) => (p.source ? p.fields : [])),
+  ])
   for (const [key, value] of Object.entries(n.params)) {
     if (bound.has(key)) continue
     const f = fields[key]

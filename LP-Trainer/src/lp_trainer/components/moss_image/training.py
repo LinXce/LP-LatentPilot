@@ -41,7 +41,8 @@ class MossSession:
         model.activation_offload = runtime["activation_offload"]
         self.model = model
         if kernels is not None:
-            first = min(cfg[run.adapter.id]["blocks"], default=0)
+            from .policy import first_adapted
+            first = first_adapted(cfg[run.adapter.id])
             model.uncheckpointed_prefix = first + keep
             model.retain_attention = retain
             for layer in model.layers:

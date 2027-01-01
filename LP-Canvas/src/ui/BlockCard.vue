@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { grouped, groupScope } from '../flow/valueLinks'
+import { fallback, inheritedKeys } from '../flow/groupValues'
 import { hints } from '../flow/hints'
 import { computed } from 'vue'
 import Observation from '../run/Observation.vue'
@@ -14,6 +16,8 @@ import {
   ScanEye,
 } from '@lucide/vue'
 import { specs, roots } from '../client'
+import { ranges } from '../flow/layers'
+import { providers } from '../flow/valueLinks'
 import { parts } from '../flow/modules'
 import { toggleParts } from '../flow/moduleActions'
 import { canPreview, preflight, previewFor, reopenPreview } from '../flow/preflight'
@@ -37,28 +41,46 @@ const preview = computed(() => (n.value.kind === 'preview' ? previewFor(n.value.
 const modules = computed(() => parts(doc.value, n.value, specs.value))
 const expanded = computed(() => modules.value.every((p) => p.source))
 const connected = computed(() => new Set(modules.value.filter((p) => p.source).map((p) => p.kind)))
-const ownerFor = (key: string) =>
-  modules.value.find((p) => p.source && p.fields.includes(key))?.source ?? n.value
+const shared = computed(() => providers(doc.value, n.value))
+const ownerFor = (key: string) => {
+  const owner = modules.value.find((p) => p.source && p.fields.includes(key))?.source ?? n.value
+  return (owner === n.value ? shared.value : providers(doc.value, owner)).get(key) ?? owner
+}
 const warnings = computed(() => hints(doc.value, n.value, spec.value, fieldsFor(n.value)))
 const rows = computed(() => {
   if (spec.value?.version !== n.value.version) return []
   const fields = fieldsFor(n.value)
   const keys =
-    n.value.kind === 'caption' && n.value.params['data.caption_format'] === 'fixed'
-      ? ['data.caption_format', 'data.fixed_caption', 'data.prefix']
-      : (quick[n.value.kind] ?? [])
+    n.value.kind === 'value'
+      ? Object.keys(n.value.params)
+      : n.value.kind === 'caption' && n.value.params['data.caption_format'] === 'fixed'
+        ? ['data.caption_format', 'data.fixed_caption', 'data.prefix']
+        : (quick[n.value.kind] ?? [])
   return keys
+    .filter((k) => !grouped(doc.value, n.value) || !groupScope.includes(k))
     .map((k) => {
       const key = shortKey(n.value, k),
         field = fields[key],
-        v = ownerFor(key).params[key] ?? field?.default
+        v =
+          ownerFor(key).params[key] ??
+          (n.value.kind === 'layer_group' && inheritedKeys.includes(key)
+            ? fallback(doc.value, n.value, key)
+            : field?.default)
       const path = !!field?.path
       const text =
         path && v ? (roots.value.find((x) => x.ref === v)?.name ?? String(v).split('/').at(-1)) : display(v)
-      const short = key === 'runtime.compute_mode' && v === 'fast_int8' ? 'INT8 加速' : text
+      const short =
+        key.endsWith('.blocks') && Array.isArray(v)
+          ? ranges(v as number[]) || '全部层'
+          : key === 'runtime.compute_mode' && v === 'fast_int8'
+            ? 'INT8 加速'
+            : text
       return { key, field, v, path, text, short }
     })
-    .filter((row) => row.field && enabled(row.key, ownerFor(row.key).params))
+    .filter(
+      (row) =>
+        row.field && (ownerFor(row.key).kind === 'value' || enabled(row.key, ownerFor(row.key).params)),
+    )
 })
 function openField(key: string) {
   jump(ownerFor(key).id, key)
@@ -120,19 +142,19 @@ function chooseTarget() {
           'pin',
           side,
           {
-            part: s.module,
-            plugged: connected.has(s.id),
+            part: s.module || (s.id === 'value' && side === 'in'),
+            plugged: s.id === 'value' ? shared.size > 0 : connected.has(s.id),
             suggested: wireTypes?.side === side && s.types.some((t) => wireTypes?.types.includes(t)),
           },
         ]"
         :title="s.label + (side === 'in' ? ' 输入' : ' 输出')"
-        :style="{ top: socketY(n, side, i) + 'px', '--wire': color(s.id) }"
+        :style="{ top: socketY(n, side, i, s.id) + 'px', '--wire': color(s.id) }"
         :aria-label="title + ' ' + s.label + (side === 'in' ? ' 输入' : ' 输出')"
         :data-pin="s.id"
         :data-owner="n.id"
         :data-side="side"
       >
-        <span v-if="!compact && !n.folded">
+        <span v-if="!compact && !n.folded && (s.id !== 'value' || side !== 'in')">
           {{ s.label }}
           <b v-if="side === 'in' && s.required">*</b>
         </span>
@@ -156,7 +178,12 @@ function chooseTarget() {
         <template v-for="r in rows.slice(0, height(n) >= 208 ? 3 : 2)" :key="r.key">
           <InlineField
             v-if="
-              spec?.module && (r.field.choices.length || r.field.type === 'int' || r.field.type === 'float')
+              (spec?.module ||
+                n.kind === 'value' ||
+                n.kind === 'new_lora' ||
+                (n.kind === 'layer_group' && (r.field.choices.length || r.key in n.params))) &&
+              ownerFor(r.key) === n &&
+              (r.field.choices.length || r.field.type === 'int' || r.field.type === 'float')
             "
             :node="n"
             :name="r.key"

@@ -13,9 +13,9 @@ from .projections import attach_projections, parameters
 class LoRALinear(nn.Module):
     export_names = {"down": "lora_down.weight", "up": "lora_up.weight"}
 
-    def __init__(self, base, rank, alpha, device, dropout):
+    def __init__(self, base, rank, alpha, device, dropout, *, allow_bias=False):
         super().__init__()
-        if base.bias is not None or rank > min(base.in_features, base.out_features):
+        if (base.bias is not None and not allow_bias) or rank > min(base.in_features, base.out_features):
             raise UserError("LoRA 秩超过目标投影维度或目标含偏置")
         self.base = base.requires_grad_(False)
         self.down = nn.Parameter(torch.empty(rank, base.in_features, device=device, dtype=torch.float32))
@@ -52,13 +52,41 @@ class LoRABinding:
     def __init__(self, run, backbone, layout, device):
         self.run = run
         args = run.cfg[run.adapter.id]
-        self.targets = attach(backbone, layout, args["rank"], args["alpha"], device, args["dropout"])
+        self.overrides = getattr(layout, "overrides", {})
+
+        def build(name, base):
+            policy = self.overrides.get(name, args)
+            return LoRALinear(base, policy["rank"], policy["alpha"], device, args["dropout"],
+                              allow_bias=policy.get("modulation", False))
+
+        self.targets = attach_projections(backbone, layout, build, named=True)
         if run.cfg["runtime"].get("compute_mode", "deterministic") != "deterministic":
             for projection in self.targets.values():
                 projection.fused_add = True
         self.params = parameters(self.targets)
+        self.optimizer_groups = None
+        ratio = args.get("up_lr_ratio", 1.)
+        if self.overrides or ratio != 1.:
+            base_lr = run.cfg["training"]["learning_rate"]
+            groups = {}
+            for name, param in self.params.items():
+                target, side = name.rsplit(".", 1)
+                rate = self.overrides.get(target, {}).get("learning_rate", base_lr)
+                scale = (rate / base_lr) * (ratio if side == "up" else 1.)
+                groups.setdefault(scale, []).append(param)
+            if set(groups) != {1.}:
+                self.optimizer_groups = [{"params": tensors, "lr_scale": scale}
+                                         for scale, tensors in groups.items()]
         self.layer_count = len(self.targets)
         self.preserve_rng = bool(args["dropout"])
+
+    def prepare(self, reader, session, device):
+        if self.run.cfg["lora"].get("down_init", "kaiming") != "kaiming":
+            from .svd import initialize_svd
+
+            targets = {name: layer for name, layer in self.targets.items()
+                       if not self.overrides.get(name, {}).get("modulation")}
+            initialize_svd(self.run, reader, session, targets, device)
 
     def initialize(self, path):
         from .lora_weights import initialize_weights

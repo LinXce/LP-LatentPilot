@@ -57,7 +57,18 @@ export interface Check {
   plan?: Plan
   models?: ModelInfo
   dataset?: Dataset
-  estimates?: { trainable: number; estimated_device_bytes: number }
+  estimates?: {
+    trainable: number
+    estimated_device_bytes: number
+    groups?: {
+      index: number
+      targets: number
+      rank: number
+      alpha: number
+      learning_rate: number
+      trainable: number
+    }[]
+  }
   targets?: number
   preview?: string
   signature?: string

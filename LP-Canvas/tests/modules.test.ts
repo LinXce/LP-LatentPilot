@@ -22,14 +22,14 @@ test('every optional module is exposed and has disjoint fields under the correct
     if (!s.module) continue
     assert.ok(specs[s.module.host].inputs.some((p) => p.id === kind && p.module && !p.required))
     for (const key of s.module.fields) {
-      assert.equal(fields[key].owner, s.module.host)
+      assert.equal(fields[key].owner, s.module.host === 'new_lora' ? 'adapter' : s.module.host)
       assert.ok(!seen.has(key))
       seen.add(key)
     }
   }
-  assert.equal(Object.values(specs).filter((s) => s.module).length, 14)
+  assert.equal(Object.values(specs).filter((s) => s.module).length, 18)
   assert.equal(availableTemplates([]).length, 5)
-  assert.equal(availableTemplates(offline.capabilities.features).length, 8)
+  assert.equal(availableTemplates(offline.capabilities.features).length, 10)
 })
 
 test('all compact inputs split into editable nodes and restore without discarded values or exports of drafts', () => {
@@ -47,7 +47,7 @@ test('all compact inputs split into editable nodes and restore without discarded
   assert.deepEqual(base, original)
   const sent = exchange(expanded, version)
   assert.deepEqual(readWorkflow(JSON.stringify(sent)), sent)
-  assert.equal(expanded.nodes.length, base.nodes.length + 14)
+  assert.equal(expanded.nodes.length, base.nodes.length + 15)
   for (const n of sent.nodes) {
     assert.ok(!n.inactive && !n.drafts)
     for (const p of parts(sent, n)) {

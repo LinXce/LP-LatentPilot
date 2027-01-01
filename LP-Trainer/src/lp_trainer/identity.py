@@ -25,6 +25,17 @@ def environment():
                                              "pillow", "safetensors", "numpy")}
 
 
+OPTIONAL_DEFAULTS = {
+    "lora": {"groups": [], "up_lr_ratio": 1., "mod_rank": 0, "mod_alpha": 0.,
+             "projections": [], "down_init": "kaiming", "svd_solver": "auto", "svd_slice": 0,
+             "svd_slice_count": 0, "svd_drop_loud": 0, "channel_mean": "", "channel_stats": "",
+             "calibration_samples": 8},
+    "training": {"beta1": 0.9, "beta2": -1., "eps": 0., "momentum": 0.95, "nesterov": True,
+                 "ns_steps": 5, "adjust_lr_fn": "match_rms_adamw", "muon_batch": True},
+    "lokr": {"projections": []},
+}
+
+
 def settings_digest(cfg):
     # Actual model contents are verified separately. Acquisition and reporting
     # preferences must not prevent an offline resume of an unchanged training run.
@@ -43,6 +54,11 @@ def settings_digest(cfg):
         settings["runtime"].pop("compute_mode")
     settings["training"] = {k: v for k, v in cfg["training"].items()
                             if k not in ("save_every", "save_every_epochs")}
+    # New opt-in fields do not invalidate checkpoints from older builds when at their defaults.
+    for section, defaults in OPTIONAL_DEFAULTS.items():
+        if section in settings:
+            settings[section] = {k: v for k, v in settings[section].items()
+                                 if k not in defaults or v != defaults[k]}
     return fingerprint(settings)
 
 

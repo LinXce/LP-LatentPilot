@@ -28,6 +28,7 @@ const internal: Record<string, string> = {
   schema_version: '格式版本',
   architecture: '旧版架构',
   variant: '旧版变体',
+  'lora.groups': '分层训练策略列表（仅 LoRA）',
   'data.subsets': '有序子集列表',
   'output.directory': '本次运行目录',
 }
@@ -105,6 +106,7 @@ function constraint(key: string, f: Field) {
   if (f.required && f.choices.length === 1) return '必填，固定为 ' + code(f.choices[0])
   if (f.choices.length) return f.choices.map(option).join('、')
   const parts: string[] = [f.path ? '路径' : typeNames[f.type]]
+  if (key.endsWith('.projections')) return '投影名列表，不重复'
   if (key.endsWith('.blocks')) return '整数列表，0–41，不重复'
   if (key === 'model.search_dirs') return '目录列表'
   if (key === 'output.name') return '文件名，1–120 字符'
@@ -138,7 +140,7 @@ function connection(kind: string) {
       p.label +
       '」接 ' +
       sources.map(([k]) => nodeLink(k)).join(' 或 ') +
-      (p.many ? '（可接多个，顺序生效）' : '')
+      (p.many ? (p.id === 'value' ? '（每个字段一个来源）' : '（可接多个，顺序生效）') : '')
     )
   }
   const lines: string[] = []
@@ -148,6 +150,10 @@ function connection(kind: string) {
       lines.push((required ? '- **必接输入**　' : '- **可选输入**　') + pins.map(incoming).join('，'))
   }
   for (const out of outputs) {
+    if (out.id === 'value') {
+      lines.push('- **输出「参数值」** → 含同名字段的「共享参数」输入')
+      continue
+    }
     const sinks = entries.flatMap(([k, n]) =>
       n.inputs.filter((p) => p.types.includes(out.id)).map((p) => nodeLink(k) + ' 的「' + p.label + '」'),
     )
@@ -158,7 +164,10 @@ function connection(kind: string) {
 
 function nodeInfo(kind: string) {
   const spec = nodes[kind]
-  const all = spec.module?.fields ?? editable.filter((k) => fields[k].owner === kind)
+  const all =
+    spec.fields ??
+    spec.module?.fields ??
+    editable.filter((k) => (kind === 'new_lora' ? k.startsWith('lora.') : fields[k].owner === kind))
   const direct = all.filter((k) => !providers.has(k) || providers.get(k) === kind)
   const common = quick[kind] ?? []
   const rank = (key: string) => {
@@ -216,6 +225,12 @@ function nodeInfo(kind: string) {
       )
       if (params.length) result.push('**' + display(name) + ' 参数**', parameterTable(params))
     }
+  } else if (kind === 'layer_group') {
+    result.push(
+      '训练范围见[训练层选择器](#node-layers)。本组可覆盖[秩和缩放](#node-adapter)及[学习率](#node-optimizer)，留空时继承对应组件的值。',
+    )
+  } else if (kind === 'new_lora') {
+    result.push('秩、缩放、丢弃率、LoRA+ 和调制层与[微调算法的 LoRA 参数](#node-adapter)相同。')
   } else if (direct.length) {
     if (groups.length) result.push('**保留在本节点的参数**')
     result.push(parameterTable(direct))
@@ -260,7 +275,7 @@ function validateCatalog() {
     const host = nodes[kind].module!.host
     if (
       !visible(key) ||
-      fields[key]?.owner !== host ||
+      fields[key]?.owner !== (host === 'new_lora' ? 'adapter' : host) ||
       !nodes[host]?.inputs.some((p) => p.module && p.id === kind)
     )
       throw Error('组件字段或端口不匹配 ' + key)
@@ -276,7 +291,7 @@ function validateCatalog() {
       throw Error('请按底模或算法分别说明字段限制 ' + k)
     if (
       set.length !== combinations.length &&
-      (fields[k].owner !== 'adapter' ||
+      ((fields[k].owner !== 'adapter' && k !== 'lora.groups') ||
         !combinations.every((c) => !!c.fields[k] === set.some((s) => s.adapter === c.adapter)))
     )
       throw Error('请说明此参数适用的模型组合 ' + k)

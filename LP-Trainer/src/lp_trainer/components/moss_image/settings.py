@@ -3,14 +3,15 @@
 import math
 
 from ...files import UserError
-from ...models.moss_layout import TARGETS
+from ...models.moss_layout import TARGETS, selected_projections
 from ..base import Field
 
 JOINT_BLOCKS = 42
 FAST_MODES = ("fast_bf16", "fast_int8")
 
 PROJECTION_FIELDS = {
-    "targets": Field("all", "参与适配的联合块投影", tuple(TARGETS)),
+    "targets": Field("all", "参与适配的联合块投影", (*TARGETS, "custom")),
+    "projections": Field([], "自定义投影，选 q、k、v、o、ffn_up_gate、ffn_down，至少一项且不重复"),
     "blocks": Field([], "参与适配的联合块编号，从 0 开始，空列表表示全部"),
 }
 
@@ -58,6 +59,12 @@ def validate(cfg, explicit):
     if train["loss"] != "huber" and "training.huber_delta" in explicit:
         raise UserError("huber_delta 仅在 Huber 损失下生效")
     method = cfg["components"]["adapter"]
+    selected_projections(cfg[method]["targets"], cfg[method].get("projections", ()))
+    from .policy import validate_groups
+    validate_groups(cfg[method], JOINT_BLOCKS)
+    if groups := cfg[method].get("groups"):
+        cfg[method]["groups"] = [{k: float(v) if k in ("alpha", "learning_rate") else v
+                                  for k, v in group.items()} for group in groups]
     blocks = cfg[method]["blocks"]
     if any(type(i) is not int or not 0 <= i < JOINT_BLOCKS for i in blocks) or len(set(blocks)) != len(blocks):
         raise UserError(f"{method}.blocks 需要不重复的整数层号 0 到 {JOINT_BLOCKS - 1}")

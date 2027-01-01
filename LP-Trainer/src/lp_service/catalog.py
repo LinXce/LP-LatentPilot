@@ -12,6 +12,9 @@ from .modules import MODULES
 NAMES = {
     "model": "底模组件",
     "adapter": "微调算法",
+    "new_lora": "新建 LoRA",
+    "layer_group": "分层训练策略",
+    "value": "参数值",
     "subset": "数据子集",
     "dataset": "数据集",
     "optimizer": "优化器与学习率",
@@ -29,6 +32,9 @@ NAMES = {
 OUTPUTS = {
     "model": ("base", "底模"),
     "adapter": ("adapted", "训练模型"),
+    "new_lora": ("adapted", "训练模型"),
+    "layer_group": ("group", "分组"),
+    "value": ("value", "参数值"),
     "subset": ("subset", "子集"),
     "dataset": ("data", "数据集"),
     "optimizer": ("optimizer", "更新策略"),
@@ -45,6 +51,7 @@ OBSERVERS = {
 }
 OPTIM = {
     "optimizer",
+    "beta1", "beta2", "eps", "momentum", "nesterov", "ns_steps", "adjust_lr_fn", "muon_batch",
     "learning_rate",
     "weight_decay",
     "max_grad_norm",
@@ -69,6 +76,7 @@ SPECIAL = {"schema_version", "architecture", "variant"}
 ROOT_FIELDS = {
     "components.base_model": "model",
     "components.adapter": "adapter",
+    "lora.groups": "protocol",
     "resume.state": "state",
     "resume.weights": "weights",
 }
@@ -105,7 +113,8 @@ def nodes():
     result = {key: dict(title=title, version=1, inputs=[], outputs=[]) for key, title in NAMES.items()}
     for key, spec in OUTPUTS.items():
         result[key]["outputs"] = [socket(*spec)]
-    result["adapter"]["inputs"] = [socket("base", "底模")]
+    for kind in ("new_lora", "adapter"):
+        result[kind]["inputs"] = [socket("base", "底模")]
     result["dataset"]["inputs"] = [socket("subset", "数据子集", many=True)]
     result["train"]["inputs"] = [
         socket("adapted", "训练模型"),
@@ -126,6 +135,14 @@ def nodes():
             module={"host": part.host, "fields": part.fields},
         )
         result[part.host]["inputs"].append(dict(socket(kind, part.label, optional=True), module=True))
+    result["layer_group"]["inputs"].append(dict(socket("layers", "训练范围", optional=True), module=True))
+    result["layer_group"]["fields"] = [*MODULES["layers"].fields, "lora.rank", "lora.alpha",
+                                      "training.learning_rate"]
+    result["new_lora"]["inputs"].append(socket("group", "分组", many=True, optional=True))
+    for kind, item in result.items():
+        if kind not in {"value", "model", "state", "weights", "preview", "dit", "text_encoder",
+                        "tokenizer", "vae", *OBSERVERS}:
+            item["inputs"].append(socket("value", "共享参数", many=True, optional=True))
     return result
 
 
@@ -157,9 +174,27 @@ def capabilities():
             "diagnostics",
             "modules",
             "preview",
+            "lora_design",
+            "layer_groups",
         ],
         limits={"nodes": 1000, "edges": 4000},
     )
+
+
+def accepts(kind, key, field):
+    part = MODULES.get(kind)
+    if part:
+        return key in part.fields
+    if kind == "layer_group":
+        return key in NODES["layer_group"]["fields"]
+    if kind == "new_lora":
+        return field["owner"] == "adapter" and key.startswith("lora.")
+    return field["owner"] == kind
+
+
+def shareable(key, field):
+    return (not field["path"] and key not in {"data.subsets", "lora.groups", "model.search_dirs", "output.name"}
+            and not key.startswith(("components.", "model.", "resume.")))
 
 
 @lru_cache(maxsize=16)
@@ -172,7 +207,9 @@ def _catalog(base_model, adapter):
     assigned = set()
     for part in MODULES.values():
         for key in part.fields:
-            if key in assigned or meta["fields"][key]["owner"] != part.host:
+            if part.host == "new_lora" and adapter != "lora":
+                continue
+            if key in assigned or not accepts(part.host, key, meta["fields"][key]):
                 raise ValueError(f"组件参数归属错误 {key}")
             assigned.add(key)
     return meta

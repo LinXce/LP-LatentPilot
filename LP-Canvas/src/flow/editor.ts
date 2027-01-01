@@ -192,7 +192,7 @@ export function add(kind: string, at: Point, origin?: Pin) {
   const block =
     host && slot
       ? makePart(slot.source ?? host, kind, slot.fields, position.x, position.y)
-      : newBlock(kind, position.x, position.y)
+      : newBlock(kind, position.x, position.y, kind === 'value' ? { 'training.batch_size': 1 } : {})
   const next = { ...doc.value, nodes: [...doc.value.nodes, block] }
   if (origin) {
     const side = origin.side === 'in' ? 'out' : 'in'

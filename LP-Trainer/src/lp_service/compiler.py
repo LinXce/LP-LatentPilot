@@ -12,6 +12,7 @@ from lp_trainer.files import UserError, fingerprint
 from .errors import Problem, require
 from .graph import Branch
 from .modules import MODULES
+from .catalog import accepts, shareable
 from .resources import path_role
 
 
@@ -50,12 +51,11 @@ def _bind(roots, key, value, field):
 
 def _block(n, fields, roots, sources):
     values = {}
-    part = MODULES.get(n["kind"])
     for key, value in n["params"].items():
         field = fields.get(key)
         detail = dict(node=n["id"], field=key)
         require(
-            field and (key in part.fields if part else field["owner"] == n["kind"])
+            field and accepts(n["kind"], key, field)
             and key not in ("output.directory", "data.subsets"),
             f"该节点不能设置 {key}",
             **detail,
@@ -74,8 +74,37 @@ def _block(n, fields, roots, sources):
 def _assemble(branch, host, roots, sources):
     """Resolve optional modules per recipient, including ordered, shared subsets."""
     values = {}
+    owned = set(host["params"])
+    groups = []
+    for edge in branch.incoming[host["id"]]:
+        source = branch.index[edge["source"]]
+        part = MODULES.get(source["kind"])
+        if part:
+            owned.update(part.fields)
     for edge in branch.incoming[host["id"]]:
         src = branch.index[edge["source"]]
+        if src["kind"] == "layer_group":
+            origins = {}
+            settings = _assemble(branch, src, roots, origins)
+            idx = len(groups)
+            groups.append({key.split(".", 1)[1]: v for key, v in settings.items()})
+            sources["lora.groups"] = host["id"]
+            sources[f"lora.groups.{idx}"] = src["id"]
+            for key, origin in origins.items():
+                sources[f"lora.groups.{idx}." + key.split(".", 1)[1]] = origin
+            continue
+        if src["kind"] == "value":
+            detail = dict(node=src["id"], port="value")
+            require(len(src["params"]) == 1, "参数值节点只能提供一个参数", **detail)
+            key, value = next(iter(src["params"].items()))
+            field = branch.fields.get(key)
+            require(field and shareable(key, field) and accepts(host["kind"], key, field),
+                    f"当前节点无法接收 {key}", field=key, **detail)
+            require(key not in owned, f"{key} 重复设置，请保留一个参数来源", field=key, **detail)
+            owned.add(key)
+            values.update(_block(dict(id=src["id"], kind=host["kind"], params={key: value}),
+                                 branch.fields, roots, sources))
+            continue
         part = MODULES.get(src["kind"])
         if not part:
             continue
@@ -86,7 +115,11 @@ def _assemble(branch, host, roots, sources):
                 key not in host["params"], f"{key} 已由「{part.title}」提供，请移除重复设置",
                 node=host["id"], field=key, port=edge["port"],
             )
-        values.update(_block(src, branch.fields, roots, sources))
+        values.update(_assemble(branch, src, roots, sources))
+    if groups:
+        require(not (set(MODULES["layers"].fields) & owned),
+                "分组与独立训练范围不能共用，请把选择器连接到分层训练策略", node=host["id"], port="group")
+        values["lora.groups"] = groups
     values.update(_block(host, branch.fields, roots, sources))
     return values
 
@@ -155,6 +188,13 @@ def _field_node(branch, host, key):
 
 
 def located(branch, message, sources):
+    if message.startswith("lora.groups "):
+        import re
+        indices = re.findall(r"第 (\d+) 组", message)
+        if indices:
+            node = sources.get("lora.groups." + str(int(indices[-1]) - 1))
+            if node:
+                return Problem(message, node=node)
     names = sorted(branch.fields, key=len, reverse=True)
     key = next((k for k in names if k in message), "")
     if not key:
@@ -183,7 +223,7 @@ def compile_branch(roots, flow, target, scope="train"):
     flat, sources = {}, {}
     for key in branch.order:
         n = branch.index[key]
-        if n["kind"] == "subset" or n["kind"] in MODULES:
+        if n["kind"] in ("subset", "value", "layer_group") or n["kind"] in MODULES:
             continue
         params = _assemble(branch, n, roots, sources)
         if n["kind"] in ("state", "weights"):

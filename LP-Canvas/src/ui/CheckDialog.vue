@@ -247,6 +247,12 @@ function saveNative() {
             {{ info.targets }} 个目标投影 · {{ info.estimates.trainable.toLocaleString() }} 个可训练参数 ·
             预估设备内存 {{ bytes(info.estimates.estimated_device_bytes) }}（含预留）
           </p>
+          <p v-for="g in info.estimates.groups" :key="g.index" class="group-estimate">
+            <strong>{{ g.index ? '分组 ' + g.index : '调制层' }}</strong>
+            · {{ g.targets }} 个投影 · {{ g.trainable.toLocaleString() }} 个参数
+            <br />
+            Rank {{ g.rank }} · Alpha {{ +g.alpha.toPrecision(6) }} · 基础学习率 {{ g.learning_rate }}
+          </p>
         </template>
         <div v-if="info.preview">
           <h4>输出目录预览</h4>

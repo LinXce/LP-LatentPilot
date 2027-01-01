@@ -63,7 +63,10 @@ class Selection:
 
     def estimate(self, cfg, parts, samples, layout, *, tokens=None):
         count = self.adapter.parameter_count(cfg[self.adapter.id], layout)
-        return self.model.estimate(cfg, parts, samples, count, tokens)
+        result = self.model.estimate(cfg, parts, samples, count, tokens)
+        if groups := getattr(layout, "groups", None):
+            result["groups"] = groups
+        return result
 
     def build(self, run, device, *, tokens=None):
         """The model owns computation, the adapter owns the ordered trainable state."""

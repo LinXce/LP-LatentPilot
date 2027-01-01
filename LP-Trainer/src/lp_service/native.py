@@ -15,6 +15,8 @@ from .resources import path_role
 POSITIONS = {
     "model": (0, 0),
     "adapter": (334, 0),
+    "new_lora": (334, -50),
+    "layer_group": (0, -248),
     "subset": (0, 242),
     "dataset": (334, 242),
     "output": (334, 453),
@@ -25,7 +27,8 @@ POSITIONS = {
     "weights": (666, 484),
     "state": (666, 484),
 }
-DEST = {"model": "adapter", "subset": "dataset", "dataset": "train", "adapter": "train"}
+DEST = {"model": "adapter", "subset": "dataset", "dataset": "train", "adapter": "train",
+        "layer_group": "adapter"}
 
 
 def _ref(roots, key, value, base):
@@ -52,7 +55,7 @@ def _split(raw, base, roots, fields):
             key = section + "." + sub
             require(key in fields, f"不支持的配置项 {key}", field=key)
             spec = fields[key]
-            if key == "data.subsets":
+            if key in ("data.subsets", "lora.groups"):
                 continue
             require(
                 key != "output.directory",
@@ -99,13 +102,18 @@ def import_native(roots, content, base_ref=None):
     selected = REGISTRY.resolve(raw, base=base or roots.home)
     fields = catalog(selected.model.id, selected.adapter.id)["fields"]
     grouped, subsets, defaults = _split(raw, base, roots, fields)
+    groups = raw.get("lora", {}).get("groups", [])
+    require(isinstance(groups, list), "lora.groups 必须是列表")
+    if groups:
+        from lp_trainer.components.moss_image.policy import validate_groups
+        validate_groups(raw["lora"])
     require(not ("state" in grouped and "weights" in grouped), "两种恢复来源不能同时使用")
     grouped.setdefault("model", {})["components.base_model"] = selected.model.id
     grouped.setdefault("adapter", {})["components.adapter"] = selected.adapter.id
     for key in ("dataset", "train", "output"):
         grouped.setdefault(key, {})
     items = subsets or [grouped.pop("subset", {})]
-    require(len(items) <= 950, "数据子集过多")
+    require(len(items) <= 950 and len(items) + len(groups) + len(grouped) <= 1000, "数据子集或分组过多")
     blocks, edges = [], []
 
     def place(kind, params, key, offset=0):
@@ -121,7 +129,12 @@ def import_native(roots, content, base_ref=None):
 
     for kind, params in grouped.items():
         offset = max(0, len(items) - 2) * 238 if kind in ("optimizer", "runtime", "sample") else 0
-        block = place(kind, params, kind, offset)
+        if groups and kind == "adapter":
+            for k in ("components.adapter", "lora.blocks", "lora.targets", "lora.projections"):
+                params.pop(k, None)
+            block = place("new_lora", params, kind, offset)
+        else:
+            block = place(kind, params, kind, offset)
         if kind == "dataset" and subsets:
             block.update(
                 subset_list=True,
@@ -130,6 +143,10 @@ def import_native(roots, content, base_ref=None):
             )
     for i, item in enumerate(items):
         place("subset", item, f"set{i}", 238 * i)
+    for i, group in enumerate(groups):
+        params = {("training." if key == "learning_rate" else "lora.") + key: value
+                  for key, value in group.items()}
+        place("layer_group", params, f"group{i}", -248 * i)
     name = grouped["output"].get("output.name", "导入的训练")
     return dict(
         format=1, id=uuid.uuid4().hex, name=name, target="train", revision=1, nodes=blocks, edges=edges

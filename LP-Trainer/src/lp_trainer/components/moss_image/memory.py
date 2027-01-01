@@ -125,7 +125,8 @@ def retention(plan, cfg, dit, free, need, *, fused):
         return False, 0, 0
     method = cfg["components"]["adapter"]
     opts = cfg[method]
-    depth = dit["num_layers"] - min(opts["blocks"], default=0)
+    from .policy import first_adapted, max_rank
+    depth = dit["num_layers"] - first_adapted(opts)
     rows = plan["microbatch_token_rows"]
     width = dit["dim"]
     # BF16 output and FP32 log-sum-exp. Account for the maximum training bucket.
@@ -137,12 +138,12 @@ def retention(plan, cfg, dit, free, need, *, fused):
         return False, 0, 0
     keep = 0
     reserved = attention * depth
-    if (fused and method == "lora" and opts["rank"] <= 64 and not opts["dropout"]
+    if (fused and method == "lora" and max_rank(opts) <= 64 and not opts["dropout"]
             and width == 3072 and dit["ffn_dim"] == 8192 and dit["num_heads"] == 24):
         # The saved block input and attention output are already budgeted.
         # Allow nine more hidden states, the packed gate plus its output and
         # six rank-sized adapter activations. Native gates save more tensors.
-        extra = rows * 2 * (9 * width + 3 * dit["ffn_dim"] + 6 * opts["rank"])
+        extra = rows * 2 * (9 * width + 3 * dit["ffn_dim"] + 6 * max_rank(opts))
         keep = min(depth, (spare - reserved) // extra)
         reserved += keep * extra
     return True, keep, reserved

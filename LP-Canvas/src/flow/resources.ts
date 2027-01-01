@@ -8,6 +8,7 @@ export const roles: Record<string, string> = {
   imports: '配置文件',
 }
 export function roleFor(key: string) {
+  if (key.startsWith('lora.channel_')) return 'models'
   if (key.endsWith('.cache_dir')) return 'cache'
   const [group] = key.split('.')
   return group === 'model' ? 'models' : group === 'resume' ? 'restore' : group
@@ -22,10 +23,19 @@ export function resolved(value: string) {
   )
 }
 export function suffix(key: string) {
-  if (['model.transformer', 'model.vae', 'model.text_encoder', 'resume.weights'].includes(key))
+  if (
+    [
+      'model.transformer',
+      'model.vae',
+      'model.text_encoder',
+      'resume.weights',
+      'lora.channel_stats',
+      'lora.channel_mean',
+    ].includes(key)
+  )
     return '.safetensors'
   return key === 'data.tag_csv' ? '.csv' : ''
 }
 export function acceptsDirectory(key: string) {
-  return !['data.tag_csv', 'resume.weights'].includes(key)
+  return !['data.tag_csv', 'resume.weights', 'lora.channel_stats', 'lora.channel_mean'].includes(key)
 }

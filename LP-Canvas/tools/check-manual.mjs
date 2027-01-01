@@ -29,6 +29,7 @@ await withPage(async (page, server) => {
   // Add one instance of every node without binding any user directories.
   // The compact nodes and the unconnected modules must show the same defaults.
   for (const { base_model, adapter } of cap.components.compatibility) {
+    const lora = await api('/catalog?' + new URLSearchParams({ base_model, adapter: 'lora' }))
     const cat = await api('/catalog?' + new URLSearchParams({ base_model, adapter }))
     const w = example()
     for (const kind of kinds)
@@ -50,6 +51,8 @@ await withPage(async (page, server) => {
     let controls = 0
     for (const kind of kinds) {
       const spec = cap.nodes[kind]
+      const scoped =
+        ['new_lora', 'layer_group'].includes(kind) || spec.module?.host === 'new_lora' ? lora : cat
       await page
         .locator('[data-node="' + kind + '"] header strong')
         .first()
@@ -67,17 +70,28 @@ await withPage(async (page, server) => {
           }
         }),
       )
-      const expected = Object.entries(cat.fields)
+      const expected = Object.entries(scoped.fields)
         .filter(
           ([key, f]) =>
-            !hidden.has(key) && (spec.module ? spec.module.fields.includes(key) : f.owner === kind),
+            !hidden.has(key) &&
+            (kind === 'new_lora'
+              ? key.startsWith('lora.')
+              : spec.fields
+                ? spec.fields.includes(key)
+                : spec.module
+                  ? spec.module.fields.includes(key)
+                  : f.owner === kind),
         )
         .map((x) => x[0])
       assert.deepEqual(lines.map((l) => l.key).sort(), expected.sort(), kind)
       for (const { key, name, value, choices } of lines) {
         assert.equal(name, label(key))
+        if (kind === 'layer_group' && ['lora.rank', 'lora.alpha', 'training.learning_rate'].includes(key)) {
+          assert.equal(value, '', key)
+          continue
+        }
         assert.equal(rows.get(key)?.name, name, key)
-        const f = cat.fields[key]
+        const f = scoped.fields[key]
         assert.equal(
           value,
           Array.isArray(f.default) ? f.default.join('\n') : String(f.default),

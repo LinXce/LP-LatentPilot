@@ -24,10 +24,13 @@ await withPage(async (page, server) => {
   const caps = await api('/capabilities')
   // A previous engine advertises only its original compact nodes and sockets.
   const legacy = structuredClone(caps)
-  legacy.features = legacy.features.filter((f) => !['control', 'modules', 'preview'].includes(f))
+  legacy.features = legacy.features.filter(
+    (f) => !['control', 'modules', 'preview', 'lora_design', 'layer_groups'].includes(f),
+  )
   for (const [kind, spec] of Object.entries(legacy.nodes)) {
-    if (spec.module || kind === 'preview') delete legacy.nodes[kind]
-    else spec.inputs = spec.inputs.filter((p) => !p.module)
+    if (spec.module || ['new_lora', 'layer_group', 'preview', 'value'].includes(kind))
+      delete legacy.nodes[kind]
+    else spec.inputs = spec.inputs.filter((p) => !p.module && p.id !== 'value')
   }
   await page.route('**/api/v1/capabilities', (r) => r.fulfill({ json: legacy }))
   await page.waitForTimeout(450)

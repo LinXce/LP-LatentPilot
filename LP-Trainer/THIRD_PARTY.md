@@ -8,6 +8,10 @@
 - `models/profiles/*.json` 是上述版本共用的三个架构配置文件，取自 Base 的 `transformer/config.json`、`text_encoder/config.json` 和 `vae/config.json`，按组件改名，保留原始内容。`models/catalog.json` 记录来自官方仓库的版本、文件名、字节数及内容摘要。引擎包不含模型权重和分词器词表。
 - 缺件补齐只获取清单中的运行资源。用户仍需遵守所选权重、分词器和数据的使用条款。
 
+## 初始化与更新策略
+
+对照 [Anima LoRA 固定版本的 MOSS 参数](https://github.com/sorryhyun/anima_lora/blob/e99db8903dcafa8b45dcb0c765b40b1cf66f2d62/library/moss/requests.py)和[初始化约定](https://github.com/sorryhyun/anima_lora/blob/e99db8903dcafa8b45dcb0c765b40b1cf66f2d62/library/lines/adapters.py)，使用 PyTorch 的矩阵运算实现 SVD 切片、输入均值投影和高激活列排除。自动校准在用户本机进行，使用 LP 自己的样本选择和固定噪声分层，不分发上游的校准数据。Muon 逐矩阵模式调用 PyTorch，按形状分组的实现采用相同的动量、正交化系数和更新缩放，限制单组矩阵总元素数，以控制临时内存。
+
 ## 依赖与行为对照
 
 - PyTorch 提供张量、自动微分、SDPA、梯度重算和 AdamW。Transformers 提供 Qwen3.5 文本模型和 Qwen2 分词器。Diffusers 提供 AutoencoderKLFlux2。Pillow、NumPy 和 Safetensors 用于图像处理和张量存储。实测版本见[Windows 依赖清单](requirements-win-cu130.txt)。

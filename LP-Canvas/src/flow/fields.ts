@@ -5,7 +5,13 @@ import { adapterKey, modelKey, selection } from './graph'
 import { doc, patch } from './editor'
 import { snapshot, notify } from '../client'
 export function catalogFor(n: Block) {
-  const [model, adapter] = selection(doc.value, n)
+  const [model, method] = selection(doc.value, n)
+  const adapter =
+    n.kind === 'value' && Object.keys(n.params)[0]?.startsWith('lokr.')
+      ? 'lokr'
+      : n.kind === 'value' && Object.keys(n.params)[0]?.startsWith('lora.')
+        ? 'lora'
+        : method
   const catalogs = snapshot.value.catalogs
   return catalogs[model + '/' + adapter] ?? Object.values(catalogs)[0]
 }
@@ -20,6 +26,12 @@ export function shortKey(n: Block, key: string) {
 }
 export function setField(n: Block, key: string, value?: Value) {
   const params = { ...n.params }
+  if (n.kind === 'value') {
+    const f = fieldsFor(n)[key]
+    if (!f) return
+    patch(n.id, { params: { [key]: value ?? f.default } })
+    return
+  }
   if (key === adapterKey || key === modelKey) {
     const base = key === adapterKey ? 'lora' : 'moss_image_base'
     const prev = String(params[key] ?? base),
@@ -64,7 +76,11 @@ export function commitField(n: Block, key: string, e: Event) {
     setField(n, key, v)
   } catch (err) {
     notify(err)
-    const v = n.params[key] ?? f.default
+    const v =
+      n.params[key] ??
+      (n.kind === 'layer_group' && ['lora.rank', 'lora.alpha', 'training.learning_rate'].includes(key)
+        ? ''
+        : f.default)
     input.value = Array.isArray(v) ? v.join('\n') : String(v)
   }
 }

@@ -38,9 +38,21 @@ class Lion(torch.optim.Optimizer):
 
 def make_optimizer(parameters, args, *, fused=False):
     kw = {"lr": args["learning_rate"], "weight_decay": args["weight_decay"]}
-    if args["optimizer"] == "lion":
+    kind = args["optimizer"]
+    if kind == "muon":
+        from .muon import MatrixMuon
+        cls = MatrixMuon if args.get("muon_batch", True) else torch.optim.Muon
+        return cls(parameters, **kw, eps=args.get("eps") or 1e-7,
+                   momentum=args.get("momentum", 0.95), nesterov=args.get("nesterov", True),
+                   ns_steps=args.get("ns_steps", 5),
+                   adjust_lr_fn=args.get("adjust_lr_fn", "match_rms_adamw"))
+    beta2 = args.get("beta2", -1)
+    if beta2 == -1:
+        beta2 = 0.99 if kind == "lion" else 0.999
+    kw["betas"] = (args.get("beta1", 0.9), beta2)
+    if kind == "lion":
         return Lion(parameters, **kw)
-    return torch.optim.AdamW(parameters, **kw, foreach=False, fused=fused)
+    return torch.optim.AdamW(parameters, **kw, eps=args.get("eps") or 1e-8, foreach=False, fused=fused)
 
 
 class Average:
