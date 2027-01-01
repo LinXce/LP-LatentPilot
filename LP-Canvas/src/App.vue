@@ -3,7 +3,7 @@ import { tx } from './i18n/core.ts'
 import { language } from './i18n/canvas.ts'
 import KeyHint from './ui/KeyHint.vue'
 import StatusMessages from './ui/StatusMessages.vue'
-import { design, motion, theme, temporaryPreferences } from './theme'
+import { design, theme, temporaryPreferences } from './theme'
 import ComparisonDialog from './run/ComparisonDialog.vue'
 import { comparisonNode } from './run/state'
 import { computed, ref, watch, onMounted, defineAsyncComponent } from 'vue'
@@ -20,8 +20,6 @@ import {
   Save,
   Undo2,
   Redo2,
-  PanelLeft,
-  PanelRight,
   CircleCheck,
   Play,
   ArrowLeft,
@@ -34,6 +32,7 @@ import {
 import { exportText } from './flow/editor'
 import ExportDialog from './ui/ExportDialog.vue'
 import RunPanel from './run/RunPanel.vue'
+import { useRunSession } from './run/useRunSession'
 import DeviceMonitor from './ui/DeviceMonitor.vue'
 import { panel, expanded, activeCount, paused } from './run/state'
 import { pending, busy, enqueue } from './run/submission'
@@ -41,7 +40,6 @@ import QueueCue from './run/QueueCue.vue'
 import ResourceLibrary from './library/ResourceLibrary.vue'
 import { opened, resourcePage, pageBusy } from './library/state'
 import NavRail from './ui/NavRail.vue'
-import PaneDivider from './ui/PaneDivider.vue'
 import { usePaneWidths } from './ui/usePaneWidths'
 import WindowControls from './ui/WindowControls.vue'
 import { isDesktop, monitorAppearance, monitorLanguage, drag, closePrompt, serviceClosing } from './desktop'
@@ -76,13 +74,9 @@ import {
 } from './ui/setup'
 import StartWorkflow from './ui/StartWorkflow.vue'
 import PrepareDialog from './ui/PrepareDialog.vue'
-import Canvas from './ui/Canvas.vue'
-import TrainingPanel from './ui/TrainingPanel.vue'
-import SimpleConfig from './ui/SimpleConfig.vue'
+import WorkflowEditor from './ui/WorkflowEditor.vue'
 import ParamSelect from './ui/ParamSelect.vue'
 import { finishDraftInput } from './flow/draftInput'
-import Library from './ui/Library.vue'
-import Inspector from './ui/Inspector.vue'
 import {
   doc,
   focus,
@@ -91,7 +85,6 @@ import {
   canRedo,
   undo,
   activePage,
-  library,
   inspector,
   parameterMode,
   editorView,
@@ -117,7 +110,7 @@ const {
   leaveTools,
   back,
 } = useWorkspace()
-const board = ref<InstanceType<typeof Canvas>>()
+const board = ref<InstanceType<typeof WorkflowEditor>>()
 const resumeView = ref(false)
 function openParameters(mode: 'panel' | 'simple' = 'panel') {
   finishDraftInput()
@@ -148,31 +141,13 @@ watch(focus, ({ fit, id }) => {
   if (id) expanded.value = false
   if (parameterMode.value && fit) resumeView.value = false
 })
-function hideLibrary() {
-  if (innerWidth < 900) library.value = false
-}
-function place(k: string) {
-  board.value?.place(k)
-  hideLibrary()
-}
+const { switching, openMonitor, confirmMonitor } = useRunSession()
 onMounted(() => {
   checkRestoredPages()
   reconnect()
 })
 const paneStyle = usePaneWidths()
 useWorkspaceKeys({ board, pageTitle, showCanvas, showSettings, back })
-function closeSides() {
-  library.value = false
-  inspector.value = false
-}
-function openLibrary() {
-  library.value = true
-  if (innerWidth < 900) inspector.value = false
-}
-function openInspector() {
-  inspector.value = true
-  hideLibrary()
-}
 const queueLabel = computed(
   () =>
     (paused.value ? tx('队列暂停') : tx('任务队列')) + (activeCount.value ? ' · ' + activeCount.value : ''),
@@ -317,39 +292,15 @@ function togglePanel() {
         <WindowControls v-if="isDesktop" />
       </header>
       <div class="editing-deck" :class="{ 'focus-run': expanded }" :inert="!!pageTitle">
-        <div id="workflow-editor" class="workspace" :key="activePage.key" :inert="expanded">
-          <SimpleConfig v-if="editorView === 'simple'" @full="openParameters()" @close="showCanvas" />
-          <TrainingPanel v-else-if="parameterMode" @simple="openParameters('simple')" @close="showCanvas" />
-          <template v-else>
-            <Transition name="dismiss" :css="motion"><Library v-if="library" @place="place" /></Transition>
-            <PaneDivider v-if="library" pane="library" />
-            <div v-if="library || inspector" class="shade" @click="closeSides"></div>
-            <main>
-              <Canvas ref="board" :resume="resumeView" />
-              <button
-                v-if="!library"
-                :title="tx('打开节点库')"
-                class="hud expand-left"
-                @click="openLibrary"
-              >
-                <PanelLeft />
-              </button>
-              <button
-                v-if="!inspector"
-                :title="tx('打开参数')"
-                class="hud expand-right"
-                @click="openInspector"
-              >
-                <PanelRight />
-              </button>
-            </main>
-            <Transition name="dismiss" :css="motion">
-              <Inspector v-if="inspector" @expand="openParameters()" />
-            </Transition>
-            <PaneDivider v-if="inspector" pane="inspector" />
-          </template>
-        </div>
-        <RunPanel @trials="showSampling" />
+        <WorkflowEditor
+          :key="activePage.key"
+          ref="board"
+          :inert="expanded"
+          :resume="resumeView"
+          @parameters="openParameters"
+          @close="showCanvas"
+        />
+        <RunPanel @trials="showSampling" @monitor="openMonitor" />
         <footer class="bar">
           <button
             class="panel-toggle"
@@ -442,6 +393,17 @@ function togglePanel() {
     <CheckDialog v-if="showCheck" />
     <TuningDialog v-if="tuningNode" :node="tuningNode" @close="closeTuning" />
     <ComparisonDialog v-if="comparisonNode" />
+    <Modal v-if="switching" :title="tx('切换到轻量监视')" @close="switching = false">
+      <p>
+        {{
+          tx('训练会继续，所有页签的草稿将缓存在本机。返回时可以接着编辑，各页签的撤销和重做记录会清空。')
+        }}
+      </p>
+      <template #footer>
+        <button @click="switching = false">{{ tx('留在画布') }}</button>
+        <button class="primary" @click="confirmMonitor">{{ tx('保存草稿并切换') }}</button>
+      </template>
+    </Modal>
     <ExitProgress v-if="serviceClosing" :busy="serviceClosing === 'busy'" />
     <CloseDialog v-else-if="closePrompt" :key="closePrompt.id" :prompt="closePrompt" />
     <Modal

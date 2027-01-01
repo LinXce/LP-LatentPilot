@@ -7,6 +7,7 @@
 }
 .editing-deck {
   grid-area: 2/1;
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -14,6 +15,7 @@
 }
 .editing-deck[inert] {
   visibility: hidden;
+  content-visibility: hidden;
 }
 .workspace-page {
   grid-area: 2 / 1;
@@ -54,7 +56,9 @@
   flex: none;
   position: relative;
   z-index: 16;
-  transition: width var(--rail-duration, 0.21s) var(--ease);
+  /* Allocate the final workspace width once. Only the rail slides over
+     the reserved area, so large forms do not reflow on every frame. */
+  background: var(--panel);
 }
 .nav-anchor.narrow,
 .nav-anchor.folded {
@@ -75,7 +79,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   transition:
-    width var(--rail-duration, 0.21s) var(--ease),
+    width var(--rail-duration, 165ms) var(--ease),
     box-shadow 0.21s var(--ease);
 }
 .folded .nav-rail {
@@ -156,11 +160,13 @@
 }
 .nav-rail .rail-link {
   position: relative;
+  isolation: isolate;
   padding: 0 var(--icon-x);
   height: var(--row-height);
   font-size: 14px;
   color: var(--muted);
   font-weight: 500;
+  transition-property: box-shadow, opacity;
 }
 .rail-link b {
   margin-left: auto;
@@ -227,17 +233,17 @@
   pointer-events: none;
   z-index: -1;
   position: absolute;
-  inset: 8px var(--gutter) auto;
+  inset: 0;
   background: var(--selection-bg);
   border-radius: var(--radius);
-  height: var(--row-height);
-  transform: translateY(
-    calc(
-      var(--row) * (var(--row-height) + var(--row-space)) + var(--section) *
-        (var(--label-height) + var(--row-space))
-    )
-  );
-  transition: transform 0.24s var(--ease);
+  /* The highlight belongs to the selected button. It never crosses other
+     labels, even if the menu is collapsed, scrolled or rapidly switched. */
+  animation: rail-select var(--reveal);
+}
+@keyframes rail-select {
+  from {
+    transform: translateX(-4px);
+  }
 }
 .nav-tail {
   padding: 8px var(--gutter);
@@ -339,7 +345,6 @@
 @media (max-width: 1100px) {
   .nav-anchor {
     width: var(--rail-slim);
-    transition: none;
   }
 }
 @media (max-width: 899px) {

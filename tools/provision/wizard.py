@@ -10,21 +10,33 @@ from lp_service.paths import workspace
 from lp_trainer import __version__
 from lp_trainer.files import plain_path
 
-from . import actions
+from . import actions, language
 from .install import install
-from .window import BLUE, FONT, GOOD, INK, MUTED, PAPER, SOFT, Window, button, folder, line, panel
+from .language import Text, diagnostic, show
+from .window import BLUE, FONT, GOOD, INK, MUTED, PAPER, SOFT, Window, button, caption, folder, line, panel
 
 _SOURCES = {"offline": "使用随包离线依赖", "local": "从项目 .venv 复制固定依赖",
-            "online": "联网下载训练依赖（约 1.88 GiB，镜像优先，支持断点续传）",
+            "online": "联网下载训练依赖（优先镜像，支持续传）",
             "archive": "使用已有的 Windows 离线整合包 ZIP"}
 _PARTS = {"transformer": "主模型", "text_encoder": "文本编码器", "vae": "VAE", "tokenizer": "分词器"}
 
 
 class Wizard(Window):
+    def toggle_language(self):
+        super().toggle_language()
+        if self.busy or not (self.project / "suite.json").is_file():
+            return
+        if self.pending.is_file() or getattr(self, "step", 0) == 3:
+            try:
+                language.remember(self.project)
+            except (ValueError, OSError):
+                self.warn("当前语言已切换，未能保存。请检查项目目录的写入权限。")
+
     def __init__(self, root, project):
         super().__init__(root)
         self.project = project
         self.source = tk.StringVar(root)
+        self.official = tk.BooleanVar(root, False)
         self.location = tk.StringVar(root)
         self.directory = tk.StringVar(root)
         self.encoder = tk.StringVar(root)
@@ -44,24 +56,27 @@ class Wizard(Window):
         data = self.env
         ready = data["state"] == "ready"
         self.show(0, "运行环境已就绪" if ready else "配置训练环境",
-                  f"引擎 {__version__}    ·    Windows x64    ·    安装位置在项目内，不更改系统 Python。")
+                  Text("引擎 {0}    ·    Windows x64    ·    安装位置在项目内，不更改系统 Python。", __version__))
         info = panel(self.body)
         cards = "、".join(f"{g['name']}  {g['memory_mib']/1024:.1f} GiB" for g in data["gpus"])
         line(info, cards or "没有识别到 NVIDIA 显卡，仍可离线编辑工作流。", bold=True)
-        browser = "WebView2 " + data["webview"] if data["webview"] else "未检测到 WebView2，请检查运行时"
-        line(info, f"内存 {data['ram_mib']/1024:.1f} GiB    ·    项目盘可用 {data['space_gib']} GiB    ·    {browser}",
+        browser = "WebView2 " + data["webview"] if data["webview"] else Text("未检测到 WebView2，请检查运行时")
+        line(info, Text("内存 {0} GiB    ·    项目盘可用 {1} GiB    ·    {2}",
+                        f"{data['ram_mib']/1024:.1f}", data["space_gib"], browser),
              color=MUTED, size=13)
         if env := data.get("environment"):
             lock = env.get("lock") or {}
             count, changes = lock.get("count", 0), len(lock.get("differences", []))
-            text = f"固定依赖已匹配 {count-changes} / {count}" if count else "未找到版本清单"
-            line(info, f"Python {env['python']}    ·    运行引擎 {env['engine_version']}    ·    {text}", color=MUTED)
+            text = Text("固定依赖已匹配 {0} / {1}", count-changes, count) if count else Text("未找到版本清单")
+            line(info, Text("Python {0}    ·    运行引擎 {1}    ·    {2}",
+                            env["python"], env["engine_version"], text), color=MUTED)
             if data.get("files"):
-                line(info, f"已核验 {data['files']['checked']:,} 个运行环境文件。", color=GOOD)
+                line(info, Text("已核验 {0} 个运行环境文件。", f"{data['files']['checked']:,}"), color=GOOD)
             if gpu := env.get("cuda"):
                 line(info, "CUDA 可用" if gpu.get("available") else "CUDA 不可用，请检查显卡与驱动。", color=BLUE)
             if env.get("errors"):
-                line(info, "  ·  ".join(env["errors"][:3]), color=INK, size=13)
+                for error in env["errors"][:3]:
+                    line(info, diagnostic(error), color=INK, size=13)
         if data["storage"] == "missing":
             line(self.body, "无法找到原工作区。请接回存储设备，或重新选择含原标识的目录。")
             self.next("重新定位", self.storage)
@@ -72,11 +87,29 @@ class Wizard(Window):
             line(self.body, "修复或重建独立环境" if ready else "选择安装来源", bold=True)
             sources = data["sources"]
             default = next((v for v in sources if v != "online"), "")
-            self.source.set(default)
+            if self.source.get() not in [*sources, "archive"]:
+                self.source.set(default)
+            official = tk.Checkbutton(self.body, variable=self.official, bg=PAPER, activebackground=SOFT,
+                                      selectcolor=PAPER, fg=INK, font=(FONT, -13), cursor="hand2")
+            caption(official, "仅使用官方源")
+
+            def selected():
+                official.configure(state="normal" if self.source.get() == "online" else "disabled")
+
             for key in [*sources, "archive"]:
-                tk.Radiobutton(self.body, text=_SOURCES[key], value=key, variable=self.source,
-                               bg=PAPER, activebackground=SOFT, selectcolor=PAPER, fg=INK,
-                               font=(FONT, -14), cursor="hand2").pack(anchor="w", pady=2)
+                option = tk.Radiobutton(self.body, value=key, variable=self.source, command=selected,
+                                        bg=PAPER, activebackground=SOFT, selectcolor=PAPER, fg=INK,
+                                        font=(FONT, -14), cursor="hand2")
+                caption(option, _SOURCES[key]).pack(anchor="w", pady=2)
+                if key == "online":
+                    official.pack(anchor="w", padx=22)
+                    selected()
+                    if usage := data.get("download"):
+                        line(self.body, Text("{0} 项依赖共 {1} GiB，预计还需下载 {2} MiB。安装时重新校验缓存。",
+                                             usage["count"], f"{usage['bytes']/2**30:.2f}",
+                                             f"{usage['remaining']/2**20:,.1f}"), color=MUTED, size=13)
+            if "online" not in sources:
+                line(self.body, "下载清单或缓存异常，可使用离线包，或检查安装目录后重试。", color=MUTED, size=13)
             line(self.body, "安装依赖不会下载底模。修复保留原环境备份、模型、工作流和训练记录。", color=MUTED, size=13)
             if ready:
                 self.next("继续", self.storage)
@@ -94,7 +127,7 @@ class Wizard(Window):
 
     def export(self):
         target = filedialog.asksaveasfilename(
-            parent=self.root, title="导出诊断 · 请使用新文件名", defaultextension=".json",
+            parent=self.root, title=show("导出诊断 · 请使用新文件名"), defaultextension=".json",
             initialfile=time.strftime("LP-diagnostics-%Y%m%d-%H%M%S.json"), filetypes=[("JSON", "*.json")])
         if not target:
             return
@@ -106,7 +139,7 @@ class Wizard(Window):
             self.warn(exc)
         else:
             self.warn("")
-            messagebox.showinfo("本机诊断", "已保存环境摘要，未包含用户名、路径、提示词或日志。", parent=self.root)
+            messagebox.showinfo(show("本机诊断"), show("已保存环境摘要，未包含用户名、路径、提示词或日志。"), parent=self.root)
 
     def replace(self):
         source = self.source.get()
@@ -114,19 +147,21 @@ class Wizard(Window):
         if not source:
             self.warn("请选择安装来源。联网安装需要手动勾选。")
             return
+        mirrors = not self.official.get()
         if source == "online" and not messagebox.askokcancel(
-                "确认联网", "优先从阿里云、南大和清华镜像下载，失败时回退到 PyTorch 和 PyPI 官方源。"
-                "安装前核对固定版本及 SHA-256，不下载底模。继续吗？",
+                show("确认联网"), show("优先从阿里云、南大和清华镜像下载，失败时回退到 PyTorch 和 PyPI 官方源。"
+                                  if mirrors else "仅从 PyTorch 和 PyPI 官方源下载。")
+                + "\n" + show("安装前核对固定版本及 SHA-256，不下载底模。继续吗？"),
                 parent=self.root, default="cancel"):
             return
         if source == "archive":
-            name = filedialog.askopenfilename(parent=self.root, title="选择可信的 Windows 离线整合包",
-                                              filetypes=[("Windows 离线整合包", "*.zip")])
+            name = filedialog.askopenfilename(parent=self.root, title=show("选择可信的 Windows 离线整合包"),
+                                              filetypes=[(show("Windows 离线整合包"), "*.zip")])
             if not name:
                 return
             archive = Path(name)
         if self.env["state"] == "ready" and not messagebox.askokcancel(
-                "确认重新安装", "将创建新的独立环境。已安装的独立环境改名备份，原开发环境保留。继续吗？",
+                show("确认重新安装"), show("将创建新的独立环境。已安装的独立环境改名备份，原开发环境保留。继续吗？"),
                 parent=self.root, default="cancel"):
             return
 
@@ -134,7 +169,9 @@ class Wizard(Window):
             if self.env["state"] == "missing":
                 self.pending.parent.mkdir(exist_ok=True)
                 self.pending.touch(exist_ok=True)
-            result = install(self.project, source, notice, archive=archive)
+            if (self.project / "suite.json").is_file():
+                language.remember(self.project)
+            result = install(self.project, source, notice, archive=archive, use_mirrors=mirrors)
             return result["previous"], actions.inspect(self.project)
 
         def done(result):
@@ -216,18 +253,22 @@ class Wizard(Window):
                 tick = tk.BooleanVar(self.root, False)
                 if ready:
                     self.choices[item["id"]] = (tick, item["proof"])
-                    detail = f"已找到 {item['files']} 个文件"
+                    detail = Text("已找到 {0} 个文件", item["files"])
                     if item.get("shared_weights"):
-                        detail += " · 与其他版本共用权重，请按实际版本选择"
+                        detail = Text("{0} · 与其他版本共用权重，请按实际版本选择", detail)
                 elif item.get("error"):
-                    detail = item["error"][:100]
+                    detail = diagnostic(item["error"][:100])
                 else:
-                    parts = "、".join(_PARTS.get(k, k) for k in item.get("parts", []))
-                    detail = "缺少" + (parts or "模型组件") + f"（{item['missing']} 个文件）"
-                tk.Checkbutton(box, text=item["name"] + "    ·    " + detail, variable=tick,
-                               state="normal" if ready else "disabled", font=(FONT, -14), bg=SOFT,
-                               fg=GOOD, disabledforeground=MUTED, selectcolor=PAPER, activebackground=SOFT,
-                               justify="left", anchor="w", wraplength=654).pack(fill="x", pady=1)
+                    items = [Text(_PARTS[k]) if k in _PARTS else k for k in item.get("parts", [])]
+                    parts = items[0] if items else Text("模型组件")
+                    for other in items[1:]:
+                        parts = Text("{0}、{1}", parts, other)
+                    detail = Text("缺少{0}（{1} 个文件）", parts, item["missing"])
+                item_box = tk.Checkbutton(box, variable=tick,
+                                          state="normal" if ready else "disabled", font=(FONT, -14), bg=SOFT,
+                                          fg=GOOD, disabledforeground=MUTED, selectcolor=PAPER, activebackground=SOFT,
+                                          justify="left", anchor="w", wraplength=654)
+                caption(item_box, Text("{0}    ·    {1}", item["name"], detail)).pack(fill="x", pady=1)
             if self.choices:
                 def confirm():
                     chosen = {k: digest for k, (tick, digest) in self.choices.items() if tick.get()}
@@ -257,11 +298,11 @@ class Wizard(Window):
         self.show(3, "可以开始训练了", "进入画布后新建工作流，按底模和训练用途选择模板，绑定数据集并预检。")
         info = panel(self.body)
         line(info, "LP-Trainer " + self.env.get("environment", {}).get("engine_version", __version__), bold=True)
-        line(info, "存储位置    " + str(home if self.env["storage"] == "custom" else self.project))
+        line(info, Text("存储位置    {0}", home if self.env["storage"] == "custom" else self.project))
         if self.previous:
-            line(info, "原运行环境已备份到 local/" + self.previous, color=MUTED)
+            line(info, Text("原运行环境已备份到 local/{0}", self.previous), color=MUTED)
         for item in self.imported:
-            line(info, item["name"] + ("    已添加" if item["created"] else "    已登记，保留原记录"), color=GOOD)
+            line(info, Text("{0}    已添加" if item["created"] else "{0}    已登记，保留原记录", item["name"]), color=GOOD)
         if not self.imported:
             line(info, "可在「模型管理」中添加本地模型。", color=MUTED)
         self.back("关闭", self.close)
@@ -271,8 +312,10 @@ class Wizard(Window):
             self.warn("尚未构建 Windows 启动器，请使用源码启动方式。")
         else:
             try:
+                if (self.project / "suite.json").is_file():
+                    language.remember(self.project)
                 self.pending.unlink(missing_ok=True)
-            except OSError:
+            except (OSError, ValueError):
                 self.warn("无法写入完成标记，请核对项目目录的写入权限。")
                 self.back("重试", self.finish)
                 return

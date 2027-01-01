@@ -9,6 +9,7 @@ from lp_trainer.files import UserError, plain_path, read_json, sha256, write_jso
 
 from . import release
 from .inventory import checked
+from .language import Text
 
 PENDING = "local/update-pending.json"
 _GROUPS = {"local/installer", "local/runtime"}
@@ -35,7 +36,7 @@ def _revert(project, backup, changes, groups):
         if actual == old:
             continue
         if actual != new:
-            raise UserError(f"更新期间有文件被其他程序改动，请核对备份 {backup.name} 中的 {name}")
+            raise UserError(Text("更新期间有文件被其他程序改动，请核对备份 {0} 中的 {1}", backup.name, name))
         if old is None:
             dest.unlink()
         else:

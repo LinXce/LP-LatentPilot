@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { blank, link, newBlock } from '../src/flow/graph.ts'
-import { fixture, http, loadNative } from './flows.mjs'
+import { fixture, http, legacyCatalog, loadNative } from './flows.mjs'
 import { withPage } from './with-engine.mjs'
 
 const opts = await fixture()
@@ -127,12 +127,7 @@ await withPage(async (page, server) => {
 
   // Keep the MP value intact when an older service is reused. Never translate
   // its budget or post an unknown field. A manual switch still works.
-  await page.route('**/api/v1/catalog?*', async (route) => {
-    const response = await route.fetch()
-    const body = await response.json()
-    delete body.fields['data.megapixels']
-    await route.fulfill({ response, json: body })
-  })
+  const restoreCatalog = await legacyCatalog(page, 'data.megapixels')
   let posts = 0
   page.on('request', (req) => {
     if (req.method() === 'POST' && req.url().endsWith('/checks')) posts++
@@ -155,7 +150,7 @@ await withPage(async (page, server) => {
   await bySide(inspector)
   await preview(/1008 × 496/)
   assert.equal(posts, 1)
-  await page.unroute('**/api/v1/catalog?*')
+  await restoreCatalog()
   await page.reload()
   await page.locator('.connection i.lit').waitFor()
   console.log('PASS older service preserves MP, blocks accidental changes, accepts manual resolution')

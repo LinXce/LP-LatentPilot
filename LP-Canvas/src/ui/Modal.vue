@@ -14,6 +14,30 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ close: [] }>()
 const layer = ref<HTMLDialogElement>()
+// When a drag crosses the dialog edge Chromium sends the click to the
+// common ancestor (the dialog). Only a tap wholly on the backdrop dismisses.
+let pressed: PointerEvent | undefined
+function onBackdrop(event: MouseEvent) {
+  const dialog = layer.value
+  if (props.inline || props.closeLocked || !dialog || event.target !== dialog) return false
+  const box = dialog.getBoundingClientRect()
+  return (
+    event.clientX < box.left ||
+    event.clientX >= box.right ||
+    event.clientY < box.top ||
+    event.clientY >= box.bottom
+  )
+}
+function startPress(event: PointerEvent) {
+  pressed = event.isPrimary && event.button === 0 && onBackdrop(event) ? event : undefined
+}
+function dismiss(event: MouseEvent) {
+  const from = pressed
+  pressed = undefined
+  if (!from || event.detail !== 1 || !onBackdrop(event)) return
+  if (event instanceof PointerEvent && from.pointerId !== event.pointerId) return
+  if (Math.hypot(event.clientX - from.clientX, event.clientY - from.clientY) <= 6) emit('close')
+}
 if (isDesktop)
   watch(
     () => props.closeLocked && !props.inline && !props.hideMinimize,
@@ -44,7 +68,9 @@ onBeforeUnmount(() => {
     :aria-busy="closeLocked || undefined"
     @cancel.prevent="!closeLocked && emit('close')"
     @keydown="!inline && $event.stopPropagation()"
-    @click.self="!inline && !closeLocked && $event.detail <= 1 && emit('close')"
+    @pointerdown.capture="startPress"
+    @pointercancel="pressed = undefined"
+    @click.self="dismiss"
   >
     <header v-if="!inline">
       <strong>{{ title }}</strong>

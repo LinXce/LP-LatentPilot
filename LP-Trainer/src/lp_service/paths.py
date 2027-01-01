@@ -14,6 +14,28 @@ def is_suite(folder: Path) -> bool:
     return (folder / "LP-Trainer" / "pyproject.toml").is_file() and (folder / "LP-Canvas").is_dir()
 
 
+def installation_language(project: Path | None) -> str | None:
+    """Optional bootstrap preference. Ignore missing, invalid and unrelated local files."""
+    if project is None:
+        return None
+    try:
+        path = plain_path(project / "local/setup-language.json")
+        if path.is_file() and path.stat().st_size <= 128:
+            info = read_json(path)
+            if set(info) == {"locale"} and info["locale"] in ("en", "zh-CN"):
+                return info["locale"]
+    except (ValueError, OSError):
+        pass
+    return None
+
+
+def canvas_english(folder: Path) -> bool:
+    """The first-run preference belongs only to this suite's bundled canvas."""
+    project = folder.parent.parent
+    return (folder == project / "LP-Canvas/dist" and is_suite(project)
+            and installation_language(project) == "en")
+
+
 def suite_root() -> Path | None:
     # Editable source, a wheel in the suite venv, or the isolated MCP bridge.
     # Never infer a workspace from the shell's current working directory.

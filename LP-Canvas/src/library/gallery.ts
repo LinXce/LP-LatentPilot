@@ -124,7 +124,7 @@ export function useGallery(settings: () => Params | undefined) {
   function flip(step: number, last = false) {
     if (!page.value || busy.value) return
     const offset = page.value.offset + step * page.value.limit
-    if (offset >= 0 && offset < page.value.total) void load(offset, last)
+    if (offset >= 0 && offset < page.value.total) return load(offset, last)
   }
   function step(by: -1 | 1) {
     if (busy.value || !current.value) return
@@ -156,7 +156,19 @@ export function useGallery(settings: () => Params | undefined) {
 // rows immediately. Drain the few reads already sent: cancelling them cannot
 // stop Pillow, and abruptly closing local HTTP sockets can reset Windows I/O.
 const readers = new Set<() => void>()
-let inFlight = 0
+const pending = new Map<string, Promise<Thumb>>()
+function thumbnail(url: string) {
+  const prior = pending.get(url)
+  if (prior) return prior
+  if (pending.size >= 3) return
+  const request = api<Thumb>(url).catch((e): Thumb => ({ error: message(e) }))
+  pending.set(url, request)
+  void request.finally(() => {
+    pending.delete(url)
+    for (const read of readers) read()
+  })
+  return request
+}
 export function useThumbnails(
   grid: Ref<HTMLElement | undefined>,
   page: Ref<Page | undefined>,
@@ -178,26 +190,18 @@ export function useThumbnails(
       const visible = new Set<number>()
       const loading = new Set<number>()
       function pump() {
-        if (!readers.has(pump) || !data) return
+        if (!readers.has(pump) || !data || data !== page.value) return
         const priority = selected.value?.id
-        const ids = priority === undefined ? visible : [priority, ...visible]
+        const ids = priority === undefined || !retained.has(priority) ? visible : [priority, ...visible]
         for (const id of ids) {
-          if (inFlight >= 3) break
           if (thumbs.has(id) || loading.has(id)) continue
+          const request = thumbnail(sourceOf(data.key, id) + '/thumb')
+          if (!request) continue
           loading.add(id)
-          inFlight++
-          api<Thumb>(sourceOf(data.key, id) + '/thumb')
-            .then((result) => {
-              if (readers.has(pump)) thumbs.set(id, result)
-            })
-            .catch((e) => {
-              if (readers.has(pump)) thumbs.set(id, { error: message(e) })
-            })
-            .finally(() => {
-              loading.delete(id)
-              inFlight--
-              for (const read of readers) read()
-            })
+          void request.then((result) => {
+            loading.delete(id)
+            if (readers.has(pump) && page.value === data) thumbs.set(id, result)
+          })
         }
       }
       const observer = new IntersectionObserver(

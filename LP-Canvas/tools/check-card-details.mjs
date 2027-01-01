@@ -190,7 +190,9 @@ await withPage(async (page, server) => {
   const summary = await dialog.locator('.submit-summary').innerText()
   for (const text of [
     'Alpha 6',
-    '模型 FP32',
+    '底模文件 FP32',
+    '加载后 FP32',
+    '计算 FP32',
     '微调 BF16',
     '导出 FP16',
     '预热 1 步 / 25%',

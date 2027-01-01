@@ -113,6 +113,21 @@ await withPage(
     await index.getByText('没有匹配的数据集').waitFor()
     await click('清空数据集搜索')
     await selected('青山 10')
+    // A long list can be scanned from the keyboard without opening each
+    // gallery or marking the previewed rows as visited.
+    await search.focus()
+    const focused = () => index.locator('button:focus strong').innerText()
+    await page.keyboard.press('ArrowDown')
+    assert.equal(await focused(), '青山 10')
+    await page.keyboard.press('ArrowUp')
+    assert.ok(await search.evaluate((el) => document.activeElement === el))
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    assert.equal(await focused(), '白云 53')
+    assert.equal(await index.locator('[aria-current=true] strong').innerText(), '青山 10')
+    assert.equal((await api('/library/' + last.id)).accessed, null)
     // Artificially hold a visit so a rapid sort cannot overtake it.
     let resume
     const gate = new Promise((r) => {
@@ -127,7 +142,7 @@ await withPage(
       { times: 1 },
     )
     const started = page.waitForRequest('**/api/v1/library/visit')
-    await index.getByText('白云 53', { exact: true }).click()
+    await page.keyboard.press('Enter')
     await started
     await click('按访问时间排序')
     resume()

@@ -1,26 +1,20 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
-import {
-  AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
-  ImageOff,
-  Images,
-  RefreshCw,
-  Search,
-  ZoomIn,
-} from '@lucide/vue'
+import { AlertTriangle, ChevronLeft, ChevronRight, Images, RefreshCw, Search, ZoomIn } from '@lucide/vue'
 import { resolved } from '../flow/resources'
 import type { Params } from '../flow/types'
 import { snapshot } from '../client'
-import { filters, issues, useGallery, useThumbnails, sourceOf } from './gallery'
+import { filters, useGallery, useThumbnails, sourceOf } from './gallery'
 import AdjustImage from './AdjustImage.vue'
 import AdjustLabels from './AdjustLabels.vue'
 import { editsOf, type DatasetEdit } from '../flow/datasetEdits'
 import QualityCheck from './QualityCheck.vue'
 import GalleryCaption from './GalleryCaption.vue'
 import GalleryViewer from './GalleryViewer.vue'
+import GalleryTile from './GalleryTile.vue'
+import { useGalleryKeys } from './galleryKeys'
+import { useFindShortcut } from '../ui/useFindShortcut'
 import './gallery.css'
 
 const props = defineProps<{ params?: Params; draft?: DatasetEdit[]; defaults?: Record<string, unknown> }>()
@@ -30,7 +24,7 @@ const adjusted = computed(
   () =>
     new Map(
       changes.value.flatMap((v) =>
-        'image' in v ? [[v.image.toLowerCase(), Boolean(v.exclude)] as const] : [],
+        'image' in v ? [[v.image.toLowerCase(), v.exclude ? 'exclude' : 'crop'] as const] : [],
       ),
     ),
 )
@@ -51,6 +45,9 @@ const {
   checked,
 } = useGallery(() => props.params)
 const grid = ref<HTMLElement>()
+const search = ref<HTMLInputElement>()
+useFindShortcut(search, () => !!search.value?.closest('.dataset-gallery')?.contains(document.activeElement))
+const { navigate, closeViewer } = useGalleryKeys({ grid, page, index, busy, viewer, flip })
 const detail = ref<HTMLElement>()
 const thumbs = useThumbnails(grid, page, current)
 const currentThumb = computed(() => (current.value ? thumbs.get(current.value.id) : undefined))
@@ -102,6 +99,8 @@ watch(
           <input
             type="search"
             v-model="query"
+            ref="search"
+            aria-keyshortcuts="Control+f Meta+f"
             :aria-label="tx('搜索图片')"
             :placeholder="tx('搜索图片文件名或子目录')"
             :disabled="!page"
@@ -186,65 +185,17 @@ watch(
           </span>
         </template>
       </div>
-      <div class="gallery-grid" v-else ref="grid">
-        <div
+      <div class="gallery-grid" v-else ref="grid" tabindex="-1" @keydown="navigate">
+        <GalleryTile
           v-for="(photo, i) in page.items"
           :key="photo.id"
-          :data-photo="photo.id"
-          class="gallery-tile"
-          :class="{
-            selected: i === index,
-            excluded: adjusted.get(photo.name.toLowerCase()),
-          }"
-        >
-          <button
-            class="gallery-select"
-            type="button"
-            :aria-pressed="i === index"
-            :aria-label="photo.name"
-            :title="photo.name"
-            @click="index = i"
-            @dblclick="open(i)"
-          >
-            <span class="gallery-thumb">
-              <img
-                v-if="thumbs.get(photo.id)?.url"
-                :src="thumbs.get(photo.id)?.url"
-                alt=""
-                draggable="false"
-              />
-              <ImageOff v-else-if="thumbs.get(photo.id)?.error" />
-              <span v-if="adjusted.has(photo.name.toLowerCase())" class="gallery-flag">
-                {{ adjusted.get(photo.name.toLowerCase()) ? tx('已排除') : tx('已裁切') }}
-              </span>
-              <span
-                v-else-if="photo.state === 'missing' || photo.state === 'conflict'"
-                class="gallery-flag"
-              >
-                {{ filters[photo.state] }}
-              </span>
-              <span v-else-if="photo.issues?.length" class="gallery-flag">
-                {{ issues[photo.issues[0]] }}
-              </span>
-            </span>
-            <span class="gallery-filename" dir="rtl">
-              <bdi>{{ photo.name }}</bdi>
-            </span>
-            <small v-if="thumbs.get(photo.id)?.url">
-              {{ thumbs.get(photo.id)?.width }} × {{ thumbs.get(photo.id)?.height }}
-            </small>
-            <small v-else>{{ thumbs.get(photo.id)?.error ? tx('无法预览') : '…' }}</small>
-          </button>
-          <button
-            type="button"
-            class="gallery-enlarge"
-            :aria-label="tx('查看大图 {0}', photo.name)"
-            :title="tx('查看大图')"
-            @click="open(i)"
-          >
-            <ZoomIn :size="16" />
-          </button>
-        </div>
+          :photo="photo"
+          :selected="i === index"
+          :edit="adjusted.get(photo.name.toLowerCase())"
+          :thumbs="thumbs"
+          @select="index = i"
+          @open="open(i)"
+        />
       </div>
       <div v-if="page && page.total > page.limit" class="gallery-pager">
         <span>{{ tx('共 {0} 张', page.total) }}</span>
@@ -332,7 +283,7 @@ watch(
           :total="page.total"
           :busy="busy"
           @step="step"
-          @close="viewer = false"
+          @close="closeViewer"
         />
       </template>
       <p v-else-if="params && !$slots.default" role="status">

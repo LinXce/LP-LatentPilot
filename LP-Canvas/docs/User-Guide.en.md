@@ -2,13 +2,13 @@
 
 Train LoRA, DoRA, LoKr, LoHa or BOFT from local images and captions, then use the exported weights in ComfyUI. For a first run, follow [From images to your first weights](#from-images-to-your-first-weights). To change an existing workflow, use the [quick reference](#quick-reference).
 
-This guide covers LP-Canvas 0.4.60 and LP-Trainer 0.6.54 on a single GPU. Click the connection status in the bottom bar to check the engine version. The connected engine and preflight report determine which settings are available.
+This guide covers LP-Canvas 0.4.63 and LP-Trainer 0.6.57 on a single GPU. Click the connection status in the bottom bar to check the engine version. The connected engine and preflight report determine which settings are available.
 
 [简体中文](功能与使用指南.md) · [Node reference](Node-Reference.en.md) · [Engine and CLI](Trainer.en.md)
 
 **Change language**　In the offline handbook, use **English** or **简体中文** in the top bar to keep your place in a section or parameter table. The handbook and the trainer remember their language settings separately.
 
-In the trainer, press `Ctrl + ,` to open Settings → Appearance. In the first row, **界面语言 / Language**, choose **English** or **简体中文**. The change takes effect immediately. The first launch uses Simplified Chinese. The desktop app or browser saves your choice locally. If storage is blocked, the choice lasts for this page only. Workflow names, file paths, prompts and training values stay as entered.
+In the trainer, press `Ctrl + ,` to open Settings → Appearance. In the first row, **界面语言 / Language**, choose **English** or **简体中文**. The change takes effect immediately. New installations start in the language selected during setup. Source builds and the offline editor start in Simplified Chinese. A saved choice in your desktop or browser profile takes priority. If storage is blocked, the choice lasts for this page only. Workflow names, file paths, prompts and training values stay as entered.
 
 ## Quick reference
 
@@ -123,6 +123,8 @@ The gallery shows originals. [Preview preprocessing](Node-Reference.en.md#previe
 | **Canvas** in the sidebar | Work with branches, connections and shared components. A name opens help. Click **+** or drag to add. Expand details on the card to edit in place. |
 
 All three edit one workflow. Use `Enter` to confirm an input or `Esc` to cancel. Click **?** to see its default. For a delegated field, follow the source label. If several targets share a node, select a target and choose **Copy for this branch** first.
+
+**Find a setting quickly.** In the parameter sidebar or training panel, press `Ctrl + F` and type a label or field name. In the search box, press `Enter` to jump to the first match or `Esc` to clear the search and return to your previous position. When a resource list, History or Favorites has focus, `Ctrl + F` searches that list. Press `↓` to browse the results and `Enter` to open the focused item.
 
 | Purpose | Minimum wiring |
 | --- | --- |

@@ -185,8 +185,7 @@ def _checked(emit, title, build, fallback):
 def enable(model, device, mode, emit):
     if mode not in ("forward", "full") or device.type != "cuda" or torch.version.hip:
         return None
-    if device.index is None:
-        device = torch.device("cuda", torch.cuda.current_device())
+    device = hardware.indexed_device(device)
     capability = torch.cuda.get_device_capability(device)
     layers = [m for m in model.modules() if _eligible(m)]
     if not layers or not hardware.fp8_gemm(capability):

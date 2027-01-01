@@ -11,13 +11,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from build_portable import ROOT, pack
+from build_portable import ROOT, pack, payload
 from launcher.icon import icon
 from provision import bundle, online, release, update_zip
 from provision.inventory import platform_check
 
 from lp_trainer import __version__
-from lp_trainer.files import UserError, plain_path, sha256
+from lp_trainer.files import UserError, fingerprint, plain_path, sha256
+from suite_files import digest
 from lp_trainer.pins import pins
 
 NAME = release.PRODUCT + "-Install.exe"
@@ -51,31 +52,72 @@ def compile_installer(work, payload, output, revision):
                    cwd=work, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
 
 
-def make_update(payload, output, notes):
+def app_manifest(prepared, lock, revision, notes, notes_en):
+    files, canvas = prepared
+    meta = {"product": release.PRODUCT, "trainer": __version__, "canvas": canvas, "revision": revision,
+            "lock": fingerprint(lock), "offline": False, "notes": notes.strip(),
+            "sha256": {name: digest(data) for name, data in sorted(files.items())}}
+    if notes_en.strip():
+        meta["notes_en"] = notes_en.strip()
+    release.manifest(meta)
+    update_zip.notes(meta)
+    return meta
+
+
+def make_update(files, meta, output):
     output.mkdir()
-    prefix = release.PRODUCT + "/"
-    with zipfile.ZipFile(payload) as kit:
-        meta = release.manifest(json.loads(kit.read(prefix + release.MANIFEST)), kit=True)
-        meta["sha256"] = {k: v for k, v in meta["sha256"].items() if not k.startswith(release.KIT)}
-        meta["notes"] = notes.strip()
-        release.manifest(meta)
-        file = output / f"{release.PRODUCT}-{meta['trainer']}-r{meta['revision']}-Update.zip"
-        with zipfile.ZipFile(file, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=8) as archive:
-            for name in sorted(meta["sha256"]):
-                archive.writestr(name, kit.read(prefix + name))
-            archive.writestr(release.MANIFEST, json.dumps(meta, ensure_ascii=False, indent=2))
+    file = output / f"{release.PRODUCT}-{meta['trainer']}-r{meta['revision']}-Update.zip"
+    # A program-only update never needs to assemble or open an installer.
+    with zipfile.ZipFile(file, "x") as archive:
+        for name in sorted(files):
+            archive.writestr(zipfile.ZipInfo(name), files[name], compress_type=zipfile.ZIP_DEFLATED, compresslevel=8)
+        archive.writestr(zipfile.ZipInfo(release.MANIFEST), json.dumps(meta, ensure_ascii=False, indent=2),
+                         compress_type=zipfile.ZIP_DEFLATED, compresslevel=8)
     info = update_zip.index(file)
     file.with_suffix(".zip.sha256").write_text(f"{info['sha256']}  {file.name}\n", encoding="utf-8")
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         update_zip.extract(file, info, Path(tmp) / "app")
-    return info
+    print(f"{info['file']}  {info['bytes']:,} bytes")
 
 
-def build(dest, revision, notes):
-    platform_check()
-    if not 1 <= revision < 2**31:
-        raise UserError("需要一个递增的正整数修订号")
-    online.packages(pins(ROOT / "LP-Trainer"))
+def make_installer(work, prepared, revision, product):
+    kit = bundle.prepare(work / "kit", ROOT / "LP-Trainer", offline=False)
+    archive = work / "kit.zip"
+    pack(archive, kit, offline=False, revision=revision, prepared=prepared)
+    program = product / NAME
+    compile_installer(work, archive, program, revision)
+    (product / (NAME + ".sha256")).write_text(f"{sha256(program)}  {NAME}\n", encoding="utf-8")
+    print(f"{NAME}  {program.stat().st_size:,} bytes")
+
+
+def build(dest, revision, notes, notes_en, *, target, check_only):
+    if target not in ("installer", "update", "both") or not 1 <= revision < 2**31:
+        raise UserError("请选择目标和递增的正整数修订号")
+    if target != "update":
+        platform_check()
+    lock = pins(ROOT / "LP-Trainer")
+    rows = online.packages(lock)
+    prepared = payload()
+    files, canvas = prepared
+    bootstrap = {}
+    meta = app_manifest(prepared, lock, revision, notes, notes_en)
+    if target != "installer":
+        update_zip.check_sizes({name: len(value) for name, value in files.items()} |
+                               {release.MANIFEST: len(json.dumps(meta, ensure_ascii=False, indent=2).encode())})
+    if target != "update":
+        compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+        if not compiler.is_file():
+            raise UserError("未找到 .NET Framework x64 编译器")
+        if check_only:
+            from provision.inventory import python_index, validate_index
+            python_files = python_index(Path(sys.base_prefix))
+            bootstrap = {"bootstrap_python_files": len(python_files),
+                         "bootstrap_python_bytes": validate_index(python_files, limit=256 << 20)}
+    if check_only:
+        return {"target": target, "trainer": __version__, "canvas": canvas, "revision": revision,
+                "files": len(files), "application_bytes": sum(map(len, files.values())),
+                "wheels": len(rows), "full_runtime_download_bytes": sum(row["bytes"] for row in rows.values()),
+                "includes_training_runtime": False, **bootstrap}
     dest = plain_path(dest)
     if dest.exists():
         raise UserError("构建目录已存在，请使用新的 --output 目录或递增修订号")
@@ -84,24 +126,32 @@ def build(dest, revision, notes):
         work = plain_path(Path(temp))
         product = work / "release"
         product.mkdir()
-        kit = bundle.prepare(work / "kit", ROOT / "LP-Trainer", offline=False)
-        payload = work / "kit.zip"
-        pack(payload, kit, offline=False, revision=revision)
-        info = make_update(payload, product / "updates", notes)
-        program = product / NAME
-        compile_installer(work, payload, program, revision)
-        (product / (NAME + ".sha256")).write_text(f"{sha256(program)}  {NAME}\n", encoding="utf-8")
-        print(f"{NAME}  {program.stat().st_size:,} bytes")
-        print(f"{info['file']}  {info['bytes']:,} bytes")
+        if target in ("update", "both"):
+            make_update(files, meta, product / "updates")
+        if target in ("installer", "both"):
+            make_installer(work, prepared, revision, product)
         product.rename(dest)
     print(dest)
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--check", action="store_true", help="仅检查输入，不出包")
+    parser.add_argument("--target", choices=("installer", "update", "both"), help="选择需要的产物")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--revision", type=int, default=release.REVISION)
-    parser.add_argument("--notes", default="支持在「设置 → 软件更新」中选择更新包、核对版本和重启安装。")
-    args = parser.parse_args()
-    base = ROOT / "local/packages" / f"Windows-{__version__}-r{args.revision}"
-    build(args.output or base, args.revision, args.notes)
+    parser.add_argument("--notes", default="")
+    parser.add_argument("--notes-en", default="")
+    args = parser.parse_args(argv)
+    if not args.target and not args.check:
+        parser.error("请显式指定 --target installer、update 或 both。只检查请用 --check。")
+    suffix = "-" + args.target if args.target in ("installer", "update") else ""
+    base = ROOT / "local/packages" / f"Windows-{__version__}-r{args.revision}{suffix}"
+    result = build(args.output or base, args.revision, args.notes, args.notes_en,
+                   target=args.target or "both", check_only=args.check)
+    if args.check:
+        print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()

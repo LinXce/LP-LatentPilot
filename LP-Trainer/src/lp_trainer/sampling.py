@@ -11,6 +11,7 @@ from PIL import Image, PngImagePlugin
 from . import __version__
 from .components.memory import device_space
 from .files import UserError, atomic_file
+from .kernels.hardware import indexed_device
 from .models.encoders import Images
 from .plan import preview_due as due  # noqa: F401 - compatibility for preview callers
 
@@ -31,7 +32,7 @@ def isolated(model, device):
     """Even VAE initialization and failed previews must leave training RNGs untouched."""
     python = random.getstate()
     modes = [(m, m.training) for m in model.modules()]
-    devices = [torch.cuda.current_device()] if device.type == "cuda" else []
+    devices = [indexed_device(device).index] if device.type == "cuda" else []
     try:
         with torch.random.fork_rng(devices=devices), torch.inference_mode():
             model.eval()

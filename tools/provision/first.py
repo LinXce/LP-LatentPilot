@@ -9,8 +9,9 @@ from pathlib import Path
 
 from lp_trainer.files import UserError, plain_path
 
-from . import deploy, release, switch
-from .window import BLUE, GOOD, MUTED, Window, folder, line, panel
+from . import deploy, language, release, switch
+from .language import Text, diagnostic, show
+from .window import BLUE, GOOD, MUTED, PAPER, Window, caption, folder, line, panel
 
 
 class Destination(Window):
@@ -19,6 +20,7 @@ class Destination(Window):
         self.source = source
         self.info = release.read(source)
         self.path = tk.StringVar(root, str(home))
+        self.official = tk.BooleanVar(root, False)
         self.next_setup = None
         self.choose()
 
@@ -43,7 +45,7 @@ class Destination(Window):
         except (OSError, ValueError) as exc:
             self.warn(exc)
             return
-        self.show(1, "确认安装位置", str(target))
+        self.show(1, "确认安装位置", Text("{0}", target))
         details = panel(self.body)
         self.back("更换目录", self.choose)
         if interrupted:
@@ -52,8 +54,8 @@ class Destination(Window):
                                                       lambda _: self.review(), self.choose))
             return
         if current:
-            line(details, "已安装    " + release.describe(current))
-        line(details, "安装包    " + release.describe(self.info), bold=True, color=BLUE)
+            line(details, Text("已安装    {0}", release.describe(current)))
+        line(details, Text("安装包    {0}", release.describe(self.info)), bold=True, color=BLUE)
         if current and not newer and (target / release.KIT).is_dir():
             line(self.body, "现有版本与安装包一致。可继续配置或修复运行环境。")
             self.next("打开安装向导", lambda: self.continue_setup(target))
@@ -62,7 +64,9 @@ class Destination(Window):
         if not current:
             line(self.body, "本步只安装程序。下一步选择训练依赖的安装方式和工作区位置。")
         elif changed:
-            line(self.body, "需要联网准备新版训练依赖，镜像优先，失败时回退官方源。原程序和环境将先备份。")
+            line(self.body, "需要联网准备新版训练依赖，默认优先使用镜像。原程序和环境将先备份。")
+            caption(tk.Checkbutton(self.body, variable=self.official, bg=PAPER),
+                    "仅使用官方源").pack(anchor="w")
         else:
             line(self.body, "保留现有训练环境。请先退出桌面和本机服务。", color=GOOD)
         label = ("联网升级" if changed else "恢复安装组件" if current and not newer
@@ -74,12 +78,17 @@ class Destination(Window):
                 self.continue_setup(target)
                 return
             self.show(1, "程序已更新", release.describe(self.info))
-            line(panel(self.body), str(target), color=BLUE)
+            line(panel(self.body), Text("{0}", target), color=BLUE)
             self.back("关闭", self.close)
             self.next("打开训练器", lambda: self.launch(target))
 
-        self.next(label, lambda: self.work(label, lambda notify: deploy.from_installer(
-            self.source, target, notify, online=changed), done, self.choose))
+        def apply():
+            mirrors = not self.official.get()
+            self.work(label, lambda notify: deploy.from_installer(
+                self.source, target, notify, online=changed, use_mirrors=mirrors), done, self.choose,
+                pause_downloads=changed)
+
+        self.next(label, apply)
 
     def continue_setup(self, target):
         self.next_setup = target
@@ -93,20 +102,25 @@ class Destination(Window):
 
 
 def start(source, argv):
-    parser = argparse.ArgumentParser(prog="LP-LatentPilot-Install.exe", allow_abbrev=False)
-    parser.add_argument("installer", type=Path)
-    parser.add_argument("--deploy", type=Path, help="安装程序到空目录，或升级已有的安装目录")
+    parser = language.parser(argv, prog="LP-LatentPilot-Install.exe")
+    # The .NET host supplies its own location. It is not a CLI argument for users.
+    parser.add_argument("installer", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--deploy", type=Path, help=show("安装程序到空目录，或升级已有的安装目录"))
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--online", action="store_true", help="确认联网安装固定训练依赖")
-    mode.add_argument("--offline-zip", type=Path, help="复用旧版完整离线 ZIP 中的训练依赖")
-    mode.add_argument("--recover", action="store_true", help="还原被中断的更新")
+    mode.add_argument("--online", action="store_true", help=show("确认联网安装固定训练依赖"))
+    mode.add_argument("--offline-zip", type=Path, help=show("复用旧版完整离线 ZIP 中的训练依赖"))
+    mode.add_argument("--recover", action="store_true", help=show("还原被中断的更新"))
+    parser.add_argument("--official", action="store_true", help=show("仅使用官方源"))
     args = parser.parse_args(argv)
+    if args.official and not args.online:
+        parser.error(show("--official 需要 --online"))
     if args.deploy:
         if args.recover:
             result = {"restored": deploy.restore(args.deploy)}
         else:
-            result = deploy.from_installer(source, args.deploy, lambda msg: print(msg, file=sys.stderr, flush=True),
-                                           online=args.online, archive=args.offline_zip)
+            result = deploy.from_installer(source, args.deploy, lambda msg: print(
+                show(diagnostic(msg)), file=sys.stderr, flush=True),
+                online=args.online, archive=args.offline_zip, use_mirrors=not args.official)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     if args.recover or args.online or args.offline_zip:

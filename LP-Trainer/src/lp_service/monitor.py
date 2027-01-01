@@ -2,11 +2,10 @@
 
 import json
 
-from .store import LIVE
-from .run_management import ORDER, completions, latest
+from .measurements import COMPACT_RUN
+from .run_management import ORDER, RUNNING, completions, latest
 
-_FIELDS = "name,base_model,adapter,status,stage,updated,start_step,progress,activity,plan"
-_RUNNING = ",".join("?" for _ in LIVE)
+_FIELDS = f"name,base_model,adapter,status,stage,updated,start_step,{COMPACT_RUN},plan"
 _PROGRESS = ("epoch", "step", "loss", "it_per_sec", "eta_seconds")
 _ACTIVITY = ("event", "completed", "total", "items", "step", "iteration", "iterations")
 
@@ -23,7 +22,7 @@ def _current(db, running, queued):
     if running:
         row = db.execute(
             f"SELECT {_FIELDS},(SELECT info FROM live_controls WHERE run=runs.id) AS live "
-            f"FROM runs WHERE status IN ({_RUNNING}) ORDER BY rowid LIMIT 1", LIVE
+            f"FROM runs WHERE {RUNNING} ORDER BY rowid LIMIT 1"
         ).fetchone()
     elif queued:
         row = db.execute(
@@ -55,7 +54,7 @@ def _current(db, running, queued):
 def summary(store, counts=False, workflow=None, notices=None):
     with store.connection() as db:
         db.execute("BEGIN")
-        running = db.execute(f"SELECT count(*) FROM runs WHERE status IN ({_RUNNING})", LIVE).fetchone()[0]
+        running = db.execute(f"SELECT count(*) FROM runs WHERE {RUNNING}").fetchone()[0]
         queued = db.execute("SELECT count(*) FROM runs WHERE status='queued'").fetchone()[0]
         state = {
             "active": running + queued,

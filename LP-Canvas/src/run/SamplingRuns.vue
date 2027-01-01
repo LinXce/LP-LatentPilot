@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { uiLocale, tx } from '../i18n/core.ts'
+import { dateFormatter, tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef, onBeforeUnmount, onMounted } from 'vue'
 import { ChevronRight, RefreshCw, Search, Images, X } from '@lucide/vue'
 import { api, snapshot } from '../client'
+import { useSearchList } from '../ui/useSearchList'
 import { display } from '../flow/labels'
 import { finished, statuses, type Run } from './protocol'
 import type { SamplingRun, SamplingSession } from './samplingSession'
@@ -14,9 +15,11 @@ const needle = computed({
     props.session.search = v
   },
 })
+const { navigate } = useSearchList(needle)
 type Row = SamplingRun & Pick<Run, 'created' | 'status'> & { output_available?: boolean }
 const compact = computed(() => snapshot.value.capabilities.features.includes('sampling_inputs'))
 const records = shallowRef<Row[]>([])
+const date = dateFormatter({ dateStyle: 'short', timeStyle: 'short', hour12: false })
 const next = ref(0),
   total = ref(0),
   error = ref(''),
@@ -67,13 +70,15 @@ async function load(more = false) {
 onMounted(() => load())
 </script>
 <template>
-  <section class="trial-picker" :class="{ inline }" :aria-label="tx('选择采样任务')">
+  <section class="trial-picker" :class="{ inline }" :aria-label="tx('选择采样任务')" @keydown="navigate">
     <div class="picker-tools">
       <strong>{{ inline ? tx('从记录复用') : tx('选择训练任务') }}</strong>
       <label class="filter">
         <Search :size="15" />
         <input
+          ref="searchField"
           v-model="needle"
+          aria-keyshortcuts="Control+f Meta+f"
           :placeholder="tx('搜索任务名、底模或编号')"
           :aria-label="tx('搜索已加载的采样任务')"
         />
@@ -105,7 +110,7 @@ onMounted(() => load())
       }}
     </p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <div v-if="filtered.length" class="trial-runs scroll">
+    <div ref="resultsList" v-if="filtered.length" class="trial-runs scroll">
       <button
         v-for="run in filtered"
         :key="run.id"
@@ -123,15 +128,7 @@ onMounted(() => load())
         <span class="run-state" :class="{ missing: run.output_available === false }">
           {{ run.output_available === false ? tx('输出不可用') : statuses[run.status] }}
         </span>
-        <time>
-          {{
-            new Date(run.created * 1000).toLocaleString(uiLocale(), {
-              dateStyle: 'short',
-              timeStyle: 'short',
-              hour12: false,
-            })
-          }}
-        </time>
+        <time>{{ date.format(run.created * 1000) }}</time>
         <ChevronRight :size="16" />
       </button>
     </div>

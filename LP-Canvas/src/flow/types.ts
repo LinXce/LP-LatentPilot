@@ -115,6 +115,7 @@ export interface Capabilities {
   api: number
   workflow: number
   engine_version: string
+  catalog_revisions?: Record<string, string>
   nodes: Record<string, Spec>
   components: { base_models?: ModelInfo[]; compatibility: { base_model: string; adapter: string }[] }
   features: string[]

@@ -16,6 +16,10 @@
 .stage:active {
   cursor: grabbing;
 }
+.stage.selecting,
+.stage.linking {
+  cursor: crosshair;
+}
 .surface,
 .wires {
   position: absolute;
@@ -30,11 +34,17 @@
 .surface.zooming {
   will-change: transform;
 }
+/* Isolate the stationary icon list only during direct canvas interaction.
+   Opacity leaves text, fixed positioning and the pane's hit area unchanged. */
+.library.isolated {
+  will-change: opacity;
+}
 .wires path {
   stroke-width: 2.25;
   fill: none;
   stroke-linecap: round;
-  opacity: 0.86;
+  /* Tint only the stroke. Group opacity would create a paint effect for every edge. */
+  stroke-opacity: 0.86;
 }
 .wires path.hit {
   stroke: transparent;
@@ -43,17 +53,17 @@
   cursor: pointer;
 }
 .wires path.faint {
-  opacity: 0.4;
+  stroke-opacity: 0.4;
 }
 .wires g.picked path:first-child,
 .wires g:hover path:first-child {
   stroke-width: 4;
-  opacity: 1;
+  stroke-opacity: 1;
 }
 .wires .wire-preview path {
   pointer-events: none;
   vector-effect: non-scaling-stroke;
-  opacity: 1;
+  stroke-opacity: 1;
 }
 .wires path.wire-halo {
   stroke: var(--surface);
@@ -307,6 +317,12 @@
   > :is([data-param='data.buckets'], [data-param='data.bucket_step'])
   .prop {
   padding-inline: 5px;
+}
+.block:is(.dataset, .buckets)
+  .properties
+  > :is([data-param='data.buckets'], [data-param='data.bucket_step'])
+  .prop
+  > :is(label, span) {
   font-size: 12px;
 }
 /* Keep the three-row adapter footprint when LoRA+ is available. */
@@ -614,7 +630,7 @@
 .card-detail > * {
   pointer-events: auto;
 }
-.card-detail-leave-active > * {
+.card-detail[inert] > * {
   pointer-events: none;
 }
 .block > header .more-settings {
@@ -634,21 +650,6 @@
 }
 .animate-cards .block:not(.compact) .pin span {
   transition-delay: 55ms;
-}
-.card-detail-enter-active {
-  transition:
-    opacity 150ms 55ms,
-    transform 190ms 35ms var(--ease);
-}
-.card-detail-leave-active {
-  transition:
-    opacity 105ms ease,
-    transform 125ms ease;
-}
-.card-detail-enter-from,
-.card-detail-leave-to {
-  opacity: 0;
-  transform: translateY(6px);
 }
 .marquee {
   position: absolute;
@@ -705,6 +706,11 @@ button.hud:hover:not(:disabled) {
   cursor: crosshair;
 }
 .stage .port-menu {
+  --picker-width: 248px;
+  --picker-height: 366px;
+  width: var(--picker-width);
+  left: clamp(4px, var(--picker-x), 100% - var(--picker-width) - 4px);
+  top: clamp(4px, var(--picker-y), 100% - var(--picker-height) - 4px);
   max-width: calc(100% - 8px);
   max-height: min(var(--picker-height), 100% - 8px);
   display: flex;

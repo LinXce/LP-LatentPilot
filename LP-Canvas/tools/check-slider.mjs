@@ -225,9 +225,24 @@ await withPage(async (page, server) => {
     .locator('.pair-gallery .photo')
     .first()
     .hover({ position: { x: 50, y: 50 } })
-  const origins = await photos.evaluateAll((els) => els.map((el) => el.style.transformOrigin))
-  assert.equal(origins[0], origins[1])
-  assert.notEqual(origins[0], '50% 50%')
+  await page.waitForFunction(() =>
+    document.querySelector('.pair-columns').style.getPropertyValue('--pair-origin'),
+  )
+  const origins = await photos.evaluateAll((els) =>
+    els.map((el) => {
+      const [x, y] = getComputedStyle(el).transformOrigin.split(' ').map(parseFloat)
+      return [x / el.clientWidth, y / el.clientHeight]
+    }),
+  )
+  assert.ok(
+    Math.abs(origins[0][0] - origins[1][0]) < 0.001 && Math.abs(origins[0][1] - origins[1][1]) < 0.001,
+  )
+  assert.ok(Math.abs(origins[0][0] - 0.5) > 0.01)
+  await scale.hover()
+  assert.equal(
+    await photos.first().evaluate((el) => getComputedStyle(el).getPropertyValue('--pair-origin')),
+    '',
+  )
   await scale.press('ArrowLeft')
   await page.setViewportSize({ width: 680, height: 780 })
   assert.equal(

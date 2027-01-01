@@ -12,7 +12,7 @@ from fastapi import Query, Request
 from . import dataset_history, workflow_shell, workflow_versions
 from . import library_content as content
 from .errors import Problem, require
-from .library_order import normalized, prepare, projection, selection
+from .library_order import COLUMNS, PAGE_SIZE, normalized, page, prepare, projection, selection
 from .library_sets import pack, path_issues
 from .presets import prompt_filter
 from .store import dump
@@ -27,8 +27,6 @@ CREATE TABLE IF NOT EXISTS library (
 CREATE INDEX IF NOT EXISTS by_library_kind ON library(kind,updated DESC);
 """
 _TYPES = ("model", "dataset", "workflow", "preset")
-_COLUMNS = "id,kind,name,revision,updated,accessed,info,substr(name_key,1,1) AS initial"
-_PAGE = 50
 
 
 def can_open_folder():
@@ -83,35 +81,14 @@ class Library:
 
     def listing(self, kind, q="", offset=0, *, sort="updated", direction="", focus="", node_kind="", paired=False):
         require(kind in _TYPES, "不支持的资源类型")
-        search_prompts = kind == "preset" and node_kind == "prompts" and q.strip()
-        where, args, order = selection(kind, "" if search_prompts else q, sort, direction)
-        if paired:
-            require(kind == "dataset", "配对筛选仅适用于数据集")
-            where += " AND json_extract(info,'$.paired')=1"
-        if node_kind:
-            require(kind == "preset", "节点筛选仅适用于预设")
-            where += " AND json_extract(info,'$.node_kind')=?"
-            args.append(node_kind)
+        query = selection(kind, q, sort, direction, paired=paired, node_kind=node_kind)
         if kind == "workflow":
             self.workflows.refresh_listing(q, offset)
         with self.store.connection() as db:
-            if search_prompts:
-                db.create_function("prompt_matches", 2, prompt_filter(q), deterministic=True)
-                where += " AND prompt_matches(search_terms,payload)"
             db.execute("BEGIN")
-            count = db.execute(f"SELECT count(*) FROM library WHERE {where}", args).fetchone()[0]
-            # A renamed or newly saved item can land anywhere in alphabetical order.
-            # Find its page within this same read transaction, without fetching payloads.
-            if focus and count > _PAGE:
-                rank = db.execute(
-                    f"SELECT pos FROM (SELECT id,row_number() OVER (ORDER BY {order})-1 AS pos "
-                    f"FROM library WHERE {where}) WHERE id=?", (*args, focus),
-                ).fetchone()
-                if rank:
-                    offset = rank["pos"] // _PAGE * _PAGE
-            rows = db.execute(f"SELECT {_COLUMNS} FROM library WHERE {where} "
-                              f"ORDER BY {order} LIMIT ? OFFSET ?", (*args, _PAGE, offset)).fetchall()
-        return {"items": [_record(row) for row in rows], "total": count, "limit": _PAGE, "offset": offset}
+            match = prompt_filter(q) if node_kind == "prompts" and q.strip() else None
+            rows, count, offset = page(db, query, offset, focus, prompt_match=match)
+        return {"items": [_record(row) for row in rows], "total": count, "limit": PAGE_SIZE, "offset": offset}
 
     def visit(self, body):
         # An explicit user action only. Auto-preview and preflight GETs remain read-only.
@@ -127,7 +104,7 @@ class Library:
             if refresh:
                 self.workflows.sync(force=key)
             with self.store.connection() as db:
-                row = db.execute(f"SELECT {_COLUMNS},payload,file_path,file_hash FROM library WHERE id=?",
+                row = db.execute(f"SELECT {COLUMNS},payload,file_path,file_hash FROM library WHERE id=?",
                                  (key,)).fetchone()
             item = _record(row)
             del item["file_path"], item["file_hash"]
@@ -201,7 +178,7 @@ class Library:
                 else:
                     db.execute("INSERT INTO library(name,normalized,revision,updated,info,payload,"
                                "name_key,search_terms,index_revision,id,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?)", values)
-                row = db.execute(f"SELECT {_COLUMNS} FROM library WHERE id=?", (key,)).fetchone()
+                row = db.execute(f"SELECT {COLUMNS} FROM library WHERE id=?", (key,)).fetchone()
         except sqlite3.IntegrityError as exc:
             raise Problem("已有同名条目，请换一个名称或在原条目中编辑", status=409, code="duplicate") from exc
         return _record(row)

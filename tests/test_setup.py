@@ -103,6 +103,49 @@ class Provision(unittest.TestCase):
             (self.kit / bundle.ARCHIVE).unlink()
             bootstrap.main(["--install"])
 
+    def test_portable_check_reads_but_never_stages_and_streaming_pack_refuses_corruption(self):
+        (self.kit / "python").mkdir()
+        (self.kit / "python" / inventory.PTH).write_bytes(inventory.BOOT_PATH.encode("ascii"))
+        (self.kit / "python/python.exe").write_bytes(b"fake")
+        write_json(self.kit / bundle.INDEX, self.index)
+        archive = self.kit / bundle.ARCHIVE
+        with zipfile.ZipFile(archive, "x") as sample:
+            sample.writestr("name/dep.py", self.data)
+        meta = {"format": 1, "target": "cp312-win-amd64", "lock": fingerprint(self.lock),
+                "python": {"python.exe": row(b"fake")}, "index": sha256(self.kit / bundle.INDEX),
+                "archive": sha256(archive)}
+        write_json(self.kit / bundle.MANIFEST, meta)
+        self.enterContext(patch.object(build_portable, "platform_check"))
+        self.enterContext(patch.object(build_portable, "pins", return_value=self.lock))
+        self.enterContext(patch.object(build_portable.online, "packages"))
+        self.enterContext(patch.object(build_portable, "payload", return_value=({"README.md": b"fixture"}, "0.3.7")))
+        self.enterContext(patch.object(bundle, "prepare", side_effect=AssertionError("no runtime build")))
+        with patch.object(build_portable, "pack", side_effect=AssertionError("no outputs")):
+            result = build_portable.check_inputs(kit=self.kit)
+            self.assertEqual(result["dependency_bytes"], len(self.data))
+            self.assertEqual(result["bootstrap_python_bytes"], 4)
+            self.assertEqual(build_portable.check_inputs(kit=self.kit, offline=False)["dependency_bytes"], 0)
+
+        def fake_bytes():
+            # In-memory format fixture only, no application, executable or output file.
+            data = io.BytesIO()
+            build_portable.pack(data, self.kit)
+            return data.getvalue()
+
+        sample = fake_bytes()
+        self.assertEqual(fake_bytes(), sample)
+        with zipfile.ZipFile(io.BytesIO(sample)) as files:
+            raw = files.read("LP-LatentPilot/local/installer/dependencies.zip")
+            self.assertEqual(raw, archive.read_bytes())
+        archive.write_bytes(archive.read_bytes()[::-1])
+        with self.assertRaisesRegex(UserError, "离线依赖包校验失败"):
+            build_portable.check_inputs(kit=self.kit)
+        with self.assertRaisesRegex(UserError, "文件校验不通过"):
+            fake_bytes()
+        (self.kit / "python/python.exe").write_bytes(b"bad!")
+        with self.assertRaisesRegex(UserError, "文件校验不通过"):
+            build_portable.check_inputs(kit=self.kit, offline=False)
+
     def test_replace_failure_restores_the_original_environment(self):
         self.managed()
         with self.assertRaises(OSError):
@@ -138,24 +181,32 @@ class Provision(unittest.TestCase):
         wheels.mkdir(parents=True)
         (wheels / "pip-test.whl").touch()
         lock = pins(ROOT / "LP-Trainer")
+        records = {k: dict(r, bytes=1) for k, r in online.packages(lock).items()}
+
+        def write_fixture(url, file, *_args, **_kwargs):
+            file.write_bytes(b"x")
+            return file
+
         with patch.object(sys, "base_prefix", str(self.work)), \
                 patch.dict(os.environ, PIP_INDEX_URL="private", PYTHONPATH="private"), \
-                patch.object(online, "fetch", side_effect=lambda url, file, *_args, **_kwargs: file) as fetch, \
+                patch.object(online, "fetch", side_effect=write_fixture) as fetch, \
                 patch.object(online.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
-            online.download(lock, self.work, lambda _: None)
+            online.download(lock, self.work, lambda _: None, manifest=records)
         run.assert_called_once()
-        records = online.packages(lock)
         self.assertTrue(all(call.kwargs["use_mirrors"] for call in fetch.call_args_list))
         self.assertEqual({k: row["version"] for k, row in records.items()}, lock)
         self.assertEqual({(r["url"], r["name"], r["bytes"], r["sha256"]) for r in records.values()},
                          {(a.args[0], a.args[1].name, *a.args[2:4]) for a in fetch.call_args_list})
         args = run.call_args.args[0]
-        for flag in ("--isolated", "--no-index", "--only-binary=:all:", "--no-deps"):
+        for flag in ("--isolated", "--no-index", "--only-binary=:all:", "--no-deps", "--require-hashes"):
             self.assertIn(flag, args)
         self.assertNotIn("PIP_INDEX_URL", run.call_args.kwargs["env"])
         self.assertNotIn("PYTHONPATH", run.call_args.kwargs["env"])
-        self.assertEqual({Path(arg).name for arg in args if arg.endswith(".whl") and not arg.endswith("pip-test.whl")},
-                         {row["name"] for row in records.values()})
+        self.assertEqual([arg for arg in args if arg.endswith(".whl")], [str(wheels / "pip-test.whl")])
+        requirements = Path(args[args.index("-r") + 1])
+        self.assertEqual(requirements.read_text(encoding="ascii").splitlines(),
+                         [f"{(self.work / 'downloads' / r['name']).as_uri()} --hash=sha256:{r['sha256']}"
+                          for _, r in sorted(records.items())])
 
     def test_export_is_exclusive_and_display_omits_unsafe_messages(self):
         path = self.work / "report.json"
@@ -166,6 +217,67 @@ class Provision(unittest.TestCase):
         self.assertEqual(path.read_bytes(), old)
         for value in ("path /users/private", "me@example.org", "private\nline"):
             self.assertNotIn(value, environment._message(value))
+
+    def test_only_verified_private_wheel_entries_are_moved(self):
+        staging = self.work / "pip"
+        source = staging / "name/dep.py"
+        source.parent.mkdir(parents=True)
+        extra = staging / "ignored.pth"
+        extra.write_text("unlisted")
+        for bad in (b"", b"x" * len(self.data)):
+            source.write_bytes(bad)
+            with self.assertRaises(UserError):
+                inventory.copy_files(staging, self.runtime, self.index, from_scratch=True)
+            self.assertEqual(source.read_bytes(), bad)
+        source.write_bytes(self.data)
+        duplicate = self.work / "another"
+        duplicate.hardlink_to(source)
+        with self.assertRaises(UserError):
+            inventory.copy_files(staging, self.runtime, self.index, from_scratch=True)
+        duplicate.unlink()
+        dest = self.runtime / "name/dep.py"
+        dest.write_bytes(b"keep")
+        with self.assertRaises(UserError):
+            inventory.copy_files(staging, self.runtime, self.index, from_scratch=True)
+        self.assertEqual(dest.read_bytes(), b"keep")
+        dest.unlink()
+        inventory.copy_files(staging, self.runtime, self.index, from_scratch=True)
+        self.assertEqual(dest.read_bytes(), self.data)
+        self.assertFalse(source.exists())
+        self.assertTrue(extra.exists())
+        self.assertFalse((self.runtime / extra.name).exists())
+
+    def test_rename_denied_falls_back_to_an_exclusive_verified_copy(self):
+        staging = self.work / "pip"
+        source = staging / "name/dep.py"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(self.data)
+        with patch.object(Path, "rename", side_effect=PermissionError):
+            inventory.copy_files(staging, self.runtime, self.index, from_scratch=True)
+        self.assertEqual((self.runtime / "name/dep.py").read_bytes(), self.data)
+        self.assertEqual(source.read_bytes(), self.data)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows embedded pip")
+    def test_real_pip_rechecks_the_cache_just_before_installing(self):
+        pip, = (Path(sys.base_prefix) / "Lib/ensurepip/_bundled").glob("pip-*.whl")
+        scratch = self.work / "中文 安装 #100% {0}"
+        cache = scratch / "downloads"
+        cache.mkdir(parents=True)
+        wheel = cache / pip.name
+        data = pip.read_bytes()
+        wheel.write_bytes(data)
+        lock = {"pip": pip.name.split("-")[1]}
+        rows = {"pip": dict(name=pip.name, version=lock["pip"], bytes=len(data), sha256=sha256(wheel),
+                            url=f"https://files.pythonhosted.org/packages/{pip.name}")}
+        with patch("provision.downloads.request", side_effect=AssertionError("network is disabled")):
+            site = online.download(lock, scratch, lambda _: None, manifest=rows)
+        self.assertIn("pip/__init__.py", inventory.wheel_index(site, lock))
+        wheel.write_bytes(b"x" + data[1:])
+        second = self.work / "second"
+        second.mkdir()
+        with patch.object(online, "fetch", return_value=wheel), self.assertRaisesRegex(UserError, "固定依赖安装失败"):
+            online.download(lock, second, lambda _: None, manifest=rows, cache=cache)
+        self.assertFalse((second / "packages/pip/__init__.py").exists())
 
     def test_local_storage_and_maintenance_fail_closed(self):
         location = self.work / "存储"

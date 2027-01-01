@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 import torch
 
-from ..kernels.hardware import native_bf16
+from ..kernels.hardware import indexed_device, native_bf16
 from .nvrtc import compile_kernel
 from .quant import FrozenProjection, unpack_w4, unpack_w6
 
@@ -207,8 +207,7 @@ def enable(model, device, runtime, emit, *, scope):
         try:
             if not native_bf16(torch.cuda.get_device_capability(device)):
                 return 0
-            if device.index is None:
-                device = torch.device("cuda", torch.cuda.current_device())
+            device = indexed_device(device)
             decoders[bits] = program(device) if bits == 4 else program(device, bits)
         except torch.cuda.OutOfMemoryError:
             raise

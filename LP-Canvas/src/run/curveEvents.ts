@@ -1,6 +1,6 @@
 import { tx, messageMap } from '../i18n/core.ts'
 import { engineMessage } from '../i18n/engine.ts'
-import { stepX, width, margin, type Interval } from './curves.ts'
+import { lowerBound, stepX, width, margin, type Interval } from './curves.ts'
 
 export const categories = {
   export: {
@@ -130,22 +130,14 @@ export function groupMarkers(events: Marker[], hidden: ReadonlySet<Category>): S
 
 export function eventClusters(groups: StepEvents[], view: Interval, pixels: number) {
   const clusters: { x: number; first: StepEvents; end: number; count: number }[] = []
-  function lowerBound(step: number, lo = 0, hi = groups.length) {
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1
-      if (groups[mid].step < step) lo = mid + 1
-      else hi = mid
-    }
-    return lo
-  }
   // Pan and live updates only visit drawable markers, even when an event
   // was recorded on every step of a long run.
   const gap = (23 * width * (view.end - view.start)) / ((width - 2 * margin) * Math.max(64, pixels))
-  const stop = lowerBound(view.end + 1)
-  for (let i = lowerBound(view.start); i < stop;) {
+  const stop = lowerBound(groups, view.end + 1)
+  for (let i = lowerBound(groups, view.start); i < stop;) {
     const first = groups[i]
     const x = stepX(first.step, view)
-    const next = lowerBound(first.step + gap, i + 1, stop)
+    const next = lowerBound(groups, first.step + gap, i + 1, stop)
     clusters.push({ x, first, end: groups[next - 1].step, count: next - i })
     i = next
   }

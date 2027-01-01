@@ -28,12 +28,24 @@ await withPage(async (page, api) => {
   const request = async (expected) =>
     page.waitForFunction((v) => window.updatesQA.requests.at(-1) === v, expected)
   const send = async (e) => page.evaluate((data) => window.updatesQA.send(data), e)
+  const setLanguage = async (value) => {
+    await page.evaluate((newValue) => {
+      const key = 'lp.canvas.language'
+      localStorage.setItem(key, newValue)
+      dispatchEvent(new StorageEvent('storage', { key, newValue }))
+    }, value)
+    await page.locator('html[lang="' + value + '"]').waitFor()
+  }
   assert.equal(
     await page.evaluate(() => window.updatesQA.requests.filter((m) => m.startsWith('update-')).length),
     0,
   )
   await settings()
   await request('update-status')
+  await setLanguage('en')
+  await view.getByText('Reading installation details…').waitFor()
+  await setLanguage('zh-CN')
+  await view.getByText('读取安装信息…').waitFor()
   const current = { revision: 1, canvas: '0.3.0', trainer: '0.5.0' }
   await send({ state: 'idle', current })
   await button('选择更新包').click()
@@ -48,6 +60,7 @@ await withPage(async (page, api) => {
     token,
     release: { ...current, revision: 2 },
     notes: '支持在训练器内选择本地更新包。',
+    notes_en: 'Choose a local update in the trainer.',
     dependencies: false,
     bytes: 2438123,
   }
@@ -62,8 +75,18 @@ await withPage(async (page, api) => {
   await send({ ...data, state: 'available' })
   await button('准备更新').click()
   await request('update-stage:' + token)
-  await send({ state: 'progress', message: '核对更新文件' })
+  await send({ state: 'progress', message: '核对更新文件', message_en: 'Verifying 中文 {0}' })
   assert.match(await view.innerText(), /核对更新文件/)
+  await setLanguage('en')
+  await view.getByText(data.notes_en, { exact: true }).waitFor()
+  await view.getByText('Verifying 中文 {0}', { exact: true }).waitFor()
+  await setLanguage('zh-CN')
+  await view.getByText(data.notes, { exact: true }).waitFor()
+  assert.match(await view.innerText(), /核对更新文件/)
+  assert.deepEqual(
+    await page.evaluate(() => window.updatesQA.requests.filter((m) => m.startsWith('update-stage:'))),
+    ['update-stage:' + token],
+  )
   await send({ ...data, state: 'ready' })
   await button('安装并重启').click()
   await button('稍后再说').click()
@@ -102,6 +125,9 @@ await withPage(async (page, api) => {
   )
   await button('确认重启').click()
   await view.getByText(/队列已变化/).waitFor()
+  await setLanguage('en')
+  await view.getByText('Queue changed. Restart after all jobs finish.').waitFor()
+  await setLanguage('zh-CN')
   assert.equal(
     await page.evaluate(() => window.updatesQA.requests.some((m) => m.startsWith('update-restart'))),
     false,

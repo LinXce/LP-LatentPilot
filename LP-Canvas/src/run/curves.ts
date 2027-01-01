@@ -55,15 +55,37 @@ export function zoomAt(full: Interval, view: Interval, scale: number, anchor: nu
     scale < 1 ? Math.min(span - 1, Math.round(span * scale)) : Math.max(span + 1, Math.round(span * scale))
   return windowAt(full, view.start + (span - change) * anchor, change)
 }
-function lowerBound(rows: Reading[], step: number) {
-  let lo = 0,
-    hi = rows.length
+// Events and metric samples share step order, but can be sparse or repeated.
+export function lowerBound(rows: readonly { step: number }[], step: number, lo = 0, hi = rows.length) {
   while (lo < hi) {
     const mid = (lo + hi) >>> 1
     if (rows[mid].step < step) lo = mid + 1
     else hi = mid
   }
   return lo
+}
+
+export function wheelWindow(
+  full: Interval,
+  view: Interval,
+  event: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'clientX' | 'shiftKey'>,
+  rect: Pick<DOMRect, 'left' | 'width'>,
+) {
+  if (!rect.width) return
+  const { deltaX, deltaY, clientX, shiftKey } = event
+  const span = view.end - view.start
+  const zoomed = view.start !== full.start || view.end !== full.end
+  if (shiftKey || Math.abs(deltaX) > Math.abs(deltaY)) {
+    const delta = deltaX || deltaY
+    if (!zoomed || !delta) return
+    const offset = Math.sign(delta) * Math.max(1, (span * Math.abs(delta)) / rect.width)
+    return windowAt(full, view.start + offset, span)
+  }
+  // Let the parent scroll normally at the zoom limits.
+  if (!deltaY || (deltaY > 0 && !zoomed) || (deltaY < 0 && span <= 1)) return
+  const x = ((clientX - rect.left) / rect.width) * width
+  const anchor = Math.min(1, Math.max(0, (x - margin) / (width - 2 * margin)))
+  return zoomAt(full, view, deltaY < 0 ? 0.75 : 4 / 3, anchor)
 }
 // Keep both local extremes in chronological order. The full-resolution
 // source stays available for zoom and exact cursor inspection.

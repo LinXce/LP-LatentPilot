@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 await withPage(async (page) => {
   const key = 'lp.canvas.workflow.v1'
   await page.waitForTimeout(540)
-  await page.evaluate((k) => {
+  const hidden = await page.evaluate((k) => {
     const w = JSON.parse(localStorage.getItem(k))
     const nodes = [],
       edges = []
@@ -17,6 +17,10 @@ await withPage(async (page) => {
         })),
       )
       edges.push(...w.edges.map((e) => ({ ...e, source: e.source + j, target: e.target + j })))
+    }
+    for (const n of nodes.filter((n) => ['model2', 'adapter2'].includes(n.id))) {
+      n.group = 'test-pair'
+      n.bundle = { name: 'Pair', compact: true, fields: [] }
     }
     nodes.push({
       id: 'total',
@@ -37,6 +41,8 @@ await withPage(async (page) => {
         target: 'train0',
       }),
     )
+    const folded = nodes.find((n) => n.id === 'adapter2')
+    return { x: folded.x + 42, y: folded.y + 48 }
   }, key)
   await page.reload()
   const tiny = (id) => page.locator('.tiny-hit[data-node="' + id + '"]')
@@ -48,6 +54,30 @@ await withPage(async (page) => {
     await page.mouse.up()
   }
   await page.locator('.raster').waitFor()
+  await page.locator('.bundle[data-cluster="test-pair"]').waitFor()
+  assert.equal(await tiny('adapter2').count(), 0)
+  // A proxy owns the group. Hidden members must not leave pixels behind a
+  // different hit target, even if they are inside the raster's overscan.
+  const alpha = await page.locator('.raster').evaluate((canvas, point) => {
+    const box = canvas.getBoundingClientRect()
+    const origin = canvas.parentElement.getBoundingClientRect()
+    const zoom = new DOMMatrix(canvas.parentElement.style.transform).a
+    const ctx = canvas.getContext('2d')
+    const read = (x, y) =>
+      ctx.getImageData(
+        ((x - box.left) * canvas.width) / box.width,
+        ((y - box.top) * canvas.height) / box.height,
+        1,
+        1,
+      ).data[3]
+    const control = document.querySelector('.tiny-hit[data-node="adapter1"]').getBoundingClientRect()
+    return [
+      read(origin.left + point.x * zoom, origin.top + point.y * zoom),
+      read(control.left + 8, control.top + 9),
+    ]
+  }, hidden)
+  assert.equal(alpha[0], 0)
+  assert.ok(alpha[1] > 0)
   await page.screenshot({ path: 'local/dense.png' })
   // The raster buffer outlives the settings page. A style change must repaint
   // existing pixels without requiring hover, pan or a new workflow.
@@ -150,6 +180,47 @@ await withPage(async (page) => {
   await verifyRaster(true)
   await page.setViewportSize({ width: 1920, height: 1200 })
   await verifyRaster(false)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const crossing = await page.locator('.stage').evaluate(async (stage) => {
+    const surface = stage.querySelector('.surface')
+    const frame = () => new Promise(requestAnimationFrame)
+    const scale = () => new DOMMatrix(surface.style.transform).a
+    const initial = scale()
+    const box = stage.getBoundingClientRect()
+    async function zoom(to) {
+      stage.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: Math.log(scale() / to) / 0.009,
+          ctrlKey: true,
+          clientX: box.x + 42,
+          clientY: box.y + 36,
+          cancelable: true,
+        }),
+      )
+      await frame()
+    }
+    await zoom(0.4)
+    await zoom(0.49)
+    const selected = stage.querySelectorAll('.block.compact.chosen').length
+    await zoom(0.41)
+    await frame()
+    const interrupted = stage.querySelectorAll('.block:not(.compact)').length
+    await zoom(0.49)
+    await frame()
+    await frame()
+    const active = [...stage.querySelectorAll('.block:not(.folded)')]
+    const missing = active.filter((n) => n.querySelectorAll('.card-detail:not([inert])').length !== 1)
+    await zoom(0.4)
+    await zoom(initial)
+    return { selected, interrupted, count: active.length, missing: missing.map((n) => n.dataset.node) }
+  })
+  assert.ok(crossing.count > 24, JSON.stringify(crossing))
+  assert.equal(crossing.selected, 0)
+  assert.equal(crossing.interrupted, 0)
+  assert.deepEqual(crossing.missing, [])
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await verifyRaster(false)
+  console.log('PASS rapid overview reversals, selected card priority and complete fields within two frames')
   await page.setViewportSize({ width: 1440, height: 900 })
   await verifyRaster(true)
   await tiny('model0').focus()

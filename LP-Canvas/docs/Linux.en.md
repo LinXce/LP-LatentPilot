@@ -21,6 +21,8 @@ sh ./LP-LatentPilot-0.5.0-linux-x86_64.run
 ~/LP-LatentPilot/LP-LatentPilot
 ```
 
+The bilingual installer follows your system locale. Use `--lang en` or `--lang zh-CN` to set the installation language and the initial canvas language. A saved browser preference takes priority. Online setup estimates the remaining download from the local cache and checks each pinned SHA-256 value again before installing.
+
 The default is `~/LP-LatentPilot`. For another disk, use `--prefix "/mnt/ssd/LP-LatentPilot"` with a new or empty folder. Existing nonempty directories remain intact. The installer checks the driver and verifies the runtime before placing the project in the target directory.
 
 On a desktop, the installer adds an application menu entry for the current user. Chromium or Chrome opens an app window with GPU acceleration disabled by default. The system browser is a fallback. You can also visit `http://127.0.0.1:7357/`. Folder pickers prefer Zenity or use Tk under X11 or XWayland. Revealing a file needs FileManager1 and gdbus.
@@ -32,6 +34,7 @@ Import ComfyUI models, scan folders or add a base model manually. Create a datas
 | Option | Effect |
 | --- | --- |
 | `--help` | Show installation options. |
+| `--lang en` or `--lang zh-CN` | Select the language for setup and first launch. Also works with `--verify` or `--help`. |
 | `--verify` | Verify embedded SHA-256 values without installing or downloading. Use the separate checksum for the whole installer. |
 | `--official` | Skip mirrors and use PyTorch and PyPI directly. The default tries mirrors first. |
 | `--wheel-dir /mnt/wheels` | Only use pinned files in this folder. Missing files, size or hash mismatches stop installation. The directory is read-only. |

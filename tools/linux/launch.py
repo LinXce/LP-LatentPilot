@@ -1,6 +1,5 @@
 """Linux entry point. Bind all lifecycle requests to the verified local instance."""
 
-import argparse
 import http.client
 import json
 import os
@@ -11,11 +10,15 @@ import sys
 import time
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+
+from provision import language
+from provision.language import Text, show
 from lp_service import launcher
 from lp_trainer.files import UserError, atomic_file, lock_held, plain_path
 from lp_trainer.pins import using_runtime
 
-ROOT = Path(__file__).resolve().parents[2]
 NAME = "LP-LatentPilot"
 MARKER = "X-LatentPilot-Launcher=1"
 
@@ -36,11 +39,12 @@ def shortcut(root):
         program = program.replace(char, "\\" + char)
     program = program.replace("\\", "\\\\")
     icon = str(root / "LP-Canvas/dist/mark.svg").replace("\\", "\\\\")
-    text = (f"[Desktop Entry]\nType=Application\nName={NAME}\nComment=LoRA 训练工作流\n"
+    text = (f"[Desktop Entry]\nType=Application\nName={NAME}\nComment=LoRA training workflows\n"
+            "Comment[zh_CN]=LoRA 训练工作流\n"
             f'Exec="{program}"\nIcon={icon}\nTerminal=false\nCategories=Graphics;\n{MARKER}\n')
     with atomic_file(dest) as tmp:
         tmp.write_text(text, encoding="utf8")
-    print(f"已创建应用菜单快捷方式  {dest}")
+    print(show(Text("已创建应用菜单快捷方式  {0}", dest)))
 
 
 def stop_idle(args, instance):
@@ -63,7 +67,7 @@ def stop_idle(args, instance):
         conn.close()
     for _ in range(100):
         if not lock_held(args.home / "service.lock"):
-            print("服务已停止")
+            print(show("服务已停止"))
             return
         time.sleep(0.1)
     raise UserError("已请求正常关闭，服务仍在退出。请稍后通过 --status 检查。")
@@ -93,30 +97,30 @@ def open_canvas(url, args):
     if opener:
         subprocess.Popen([opener, url], start_new_session=True)
     else:
-        print("请使用支持现代网页的浏览器打开上述本机地址。")
+        print(show("请使用支持现代网页的浏览器打开上述本机地址。"))
 
 
 def main(argv):
-    cli = argparse.ArgumentParser(prog=NAME, allow_abbrev=False)
+    cli = language.parser(argv, prog=NAME, project=ROOT)
     action = cli.add_mutually_exclusive_group()
-    action.add_argument("--status", action="store_true", help="核对本机服务")
-    action.add_argument("--stop", action="store_true", help="关闭空闲的本机服务")
-    action.add_argument("--diagnose", action="store_true", help="检查 CUDA 和已安装依赖")
-    action.add_argument("--shortcut", action="store_true", help="创建或修复当前用户的应用菜单入口")
-    action.add_argument("--serve", action="store_true", help="前台运行，支持 --models、--data 等目录授权")
+    action.add_argument("--status", action="store_true", help=show("核对本机服务"))
+    action.add_argument("--stop", action="store_true", help=show("关闭空闲的本机服务"))
+    action.add_argument("--diagnose", action="store_true", help=show("检查 CUDA 和已安装依赖"))
+    action.add_argument("--shortcut", action="store_true", help=show("创建或修复当前用户的应用菜单入口"))
+    action.add_argument("--serve", action="store_true", help=show("前台运行，支持 --models、--data 等目录授权"))
     cli.add_argument("--port", type=int, default=7357)
     cli.add_argument("--home", type=launcher.directory)
-    cli.add_argument("--no-picker", action="store_true", help="禁用本机目录选择")
-    cli.add_argument("--no-open", action="store_true", help="只启动后台服务")
-    cli.add_argument("--monitor", action="store_true", help="打开轻量监视页")
-    cli.add_argument("--browser", action="store_true", help="用默认浏览器打开")
-    cli.add_argument("--gpu-ui", action="store_true", help="允许独立画布窗口使用 GPU")
+    cli.add_argument("--no-picker", action="store_true", help=show("禁用本机目录选择"))
+    cli.add_argument("--no-open", action="store_true", help=show("只启动后台服务"))
+    cli.add_argument("--monitor", action="store_true", help=show("打开轻量监视页"))
+    cli.add_argument("--browser", action="store_true", help=show("用默认浏览器打开"))
+    cli.add_argument("--gpu-ui", action="store_true", help=show("允许独立画布窗口使用 GPU"))
     roles = ("models", "data", "output", "cache", "imports", "restore")
     for role in roles:
         cli.add_argument("--" + role, action="append", default=[], metavar="DIR")
     args = cli.parse_args(argv)
     if not 1 <= args.port <= 65535:
-        cli.error("端口必须在 1 到 65535 之间")
+        cli.error(show("端口必须在 1 到 65535 之间"))
     if args.shortcut:
         shortcut(ROOT)
         return 0
@@ -132,9 +136,9 @@ def main(argv):
     args.home = args.home or launcher.default_home()
     grants = any(getattr(args, role) for role in roles)
     if any(not path.strip() for role in roles for path in getattr(args, role)):
-        cli.error("授权目录不能为空")
+        cli.error(show("授权目录不能为空"))
     if grants and not args.serve:
-        cli.error("目录授权需要与 --serve 一起使用")
+        cli.error(show("目录授权需要与 --serve 一起使用"))
     if args.serve:
         from lp_service.options import serve
 
@@ -142,26 +146,26 @@ def main(argv):
         args.open = False
         for role in roles:
             setattr(args, role, list(map(Path, getattr(args, role))))
-        print(f"前台运行  http://127.0.0.1:{args.port}/", flush=True)
+        print(show(Text("前台运行  http://127.0.0.1:{0}/", args.port)), flush=True)
         return serve(args)
     if args.status or args.stop:
         instance = launcher.ready(args)
         if not instance:
             if lock_held(args.home / "service.lock"):
                 raise UserError("无法核对服务身份，请检查端口和服务启动日志")
-            print("服务未运行")
+            print(show("服务未运行"))
             return 0 if args.stop else 3
         if args.stop:
             stop_idle(args, instance)
         else:
-            print(f"服务运行中  http://127.0.0.1:{args.port}/")
+            print(show(Text("服务运行中  http://127.0.0.1:{0}/", args.port)))
         return 0
     url, existing, _ = launcher.ensure(args)
     if args.monitor:
         url += "monitor.html"
-    print(("已连接" if existing else "已启动") + f"  {url}")
+    print(show("已连接" if existing else "已启动") + f"  {url}")
     command = [str(ROOT / NAME), "--stop", "--port", str(args.port), "--home", str(args.home)]
-    print("关闭画布后，空闲时可停止服务  " + shlex.join(command), flush=True)
+    print(show(Text("关闭画布后，空闲时可停止服务  {0}", shlex.join(command))), flush=True)
     open_canvas(url, args)
     return 0
 
@@ -171,4 +175,4 @@ if __name__ == "__main__":
         with using_runtime():
             sys.exit(main(sys.argv[1:]))
     except (OSError, ValueError, http.client.HTTPException) as exc:
-        sys.exit(str(exc))
+        sys.exit(show(language.diagnostic(exc)))

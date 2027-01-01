@@ -375,6 +375,28 @@ await withPage(async (page, server) => {
         root.querySelector('.workflow-page:last-child').getBoundingClientRect().right,
     )
     assert.ok(Math.abs(gap - 3) < 1, 'Unexpected gap after ' + i + ' tabs: ' + gap)
+    if (i === 4) {
+      await page.setViewportSize({ width: 820, height: 740 })
+      await tabs.locator('.page-scroll').first().waitFor()
+      await active.press('Home')
+      await page.waitForFunction(() => document.querySelector('.page-list').scrollLeft === 0)
+      const movement = await tabs.locator('.page-list').evaluate((list) => {
+        const wheel = (init) => list.dispatchEvent(new WheelEvent('wheel', { ...init, cancelable: true }))
+        wheel({ deltaX: 45, deltaY: -1 })
+        const horizontal = list.scrollLeft
+        wheel({ deltaMode: 1, deltaY: 2 })
+        const lines = list.scrollLeft
+        wheel({ deltaY: -30, ctrlKey: true })
+        return [horizontal, lines, list.scrollLeft]
+      })
+      assert.deepEqual(movement, [45, 77, 77])
+      await active.press('End')
+      await page.setViewportSize({ width: 960, height: 740 })
+      await tabs.locator('.page-scroll').first().waitFor({ state: 'detached' })
+      assert.equal(await tabs.locator('.page-list').evaluate((el) => el.scrollLeft), 0)
+      await page.setViewportSize({ width: 1920, height: 960 })
+      console.log('PASS horizontal trackpad movement and overflow arrows release their own width')
+    }
   }
   for (const width of [1140, 960, 420, 320]) {
     await page.setViewportSize({ width, height: 740 })

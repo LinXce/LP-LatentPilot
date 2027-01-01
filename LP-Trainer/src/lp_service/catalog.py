@@ -6,6 +6,7 @@ from lp_trainer import __version__
 from lp_trainer.components.base import Field
 from lp_trainer.components.registry import REGISTRY
 from lp_trainer.config import SUBSET_FIELDS, schema
+from lp_trainer.files import fingerprint
 from lp_trainer.models.packing import FORMATS as PACKING_FORMATS
 from lp_trainer.models.packing import TEXT_FORMATS as TEXT_PACKING_FORMATS
 from lp_trainer.phases import SCOPE, TRAINING
@@ -324,7 +325,7 @@ def shareable(key, field):
             and not key.startswith(("components.", "model.", "resume.")))
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=len(REGISTRY.matrix))
 def _catalog(base_model, adapter):
     meta = schema(base_model, adapter)
     if set(meta["subset_fields"]) != SUBSET:
@@ -349,10 +350,20 @@ def catalog(base_model, adapter):
     return _catalog(base_model, adapter)
 
 
+def _catalogs():
+    return {f"{model}/{adapter}": catalog(model, adapter) for model, adapter in REGISTRY.matrix}
+
+
+@lru_cache(maxsize=1)
+def _catalog_revisions():
+    # One process has one immutable component registry. A version number alone
+    # cannot distinguish local edits to field defaults or compatibility rules.
+    return {key: fingerprint(meta) for key, meta in _catalogs().items()}
+
+
+def canvas_capabilities():
+    return {**capabilities(), "catalog_revisions": _catalog_revisions().copy()}
+
+
 def snapshot():
-    return {
-        "capabilities": capabilities(),
-        "catalogs": {
-            f"{model}/{algorithm}": catalog(model, algorithm) for model, algorithm in REGISTRY.matrix
-        },
-    }
+    return {"capabilities": canvas_capabilities(), "catalogs": _catalogs()}

@@ -7,7 +7,7 @@ from ..models.nvrtc import compile_kernel
 from ..muon_precision import dequantize, quantize
 from ..optimizer_spec import muon_blocks
 from . import muon_source
-from .hardware import native_bf16
+from .hardware import indexed_device, native_bf16
 from .validation import Dispatch
 
 
@@ -158,7 +158,7 @@ class Plan:
 def build(device, emit, *, auto=True, options=None):
     if device.type != "cuda" or torch.version.hip or not native_bf16(torch.cuda.get_device_capability(device)):
         return None
-    device = torch.device("cuda", torch.cuda.current_device()) if device.index is None else device
+    device = indexed_device(device)
     int8 = (options or {}).get("muon_momentum_precision") == "int8"
     fp32 = (options or {}).get("muon_orthogonalization_precision") == "fp32"
     try:

@@ -131,6 +131,32 @@
 }
 .inspector .filter {
   margin-bottom: 8px;
+  min-height: 34px;
+}
+.inspector .filter input::-webkit-search-cancel-button {
+  display: none;
+}
+.inspector .filter [role='status'] {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.inspector .filter button {
+  color: var(--a);
+  flex: none;
+  padding: 5px;
+  margin-inline-end: -4px;
+}
+.inspector-context {
+  display: contents;
+}
+/* Only filtered results use explicit scroll restoration. Normal edits keep
+   the current field anchored when validation hints appear above it. */
+.inspector .filtering > .inspector-context {
+  display: none;
+}
+.inspector .filtering {
+  overflow-anchor: none;
 }
 .section-name {
   padding-top: 8px;

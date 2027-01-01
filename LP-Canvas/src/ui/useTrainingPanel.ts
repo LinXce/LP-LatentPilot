@@ -1,12 +1,12 @@
 import { tx } from '../i18n/core.ts'
-import { computed, nextTick, ref, watch, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { current, doc, focus } from '../flow/editor'
-import { focusParameter } from '../flow/fieldIssues'
-import { matchingRows, modifiedRows, optionalParameter, changedParameter } from '../flow/parameterRows'
+import { useSectionNavigation } from './useSectionNavigation'
+import { modifiedRows, parameterSearch } from '../flow/parameterSearch'
+import { optionalParameter, changedParameter } from '../flow/parameterRows'
 import { hasSettings } from '../flow/parameterSections'
 import { specs } from '../client'
-import { useBranchSettings, visibleSectionIndex } from './useBranchSettings'
-import { motion } from '../theme'
+import { useBranchSettings } from './useBranchSettings'
 
 export const modes = [
   {
@@ -29,141 +29,99 @@ export const modes = [
   },
 ] as const
 type Mode = (typeof modes)[number]['id']
-const pageSize = 18
+type Section = ReturnType<typeof useBranchSettings>['sections']['value'][number]
+export type PanelSection = Section & {
+  visible: Section['rows']
+  extra: number
+  extraChanged: number
+  showAll: boolean
+}
+
+function projectSection(section: Section) {
+  const extra = section.rows.filter(optionalParameter)
+  return {
+    ...section,
+    common: section.rows.filter((row) => !optionalParameter(row)),
+    extra: extra.length,
+    extraChanged: extra.filter(changedParameter).length,
+  }
+}
 export function useTrainingPanel() {
   const search = ref(''),
     mode = ref<Mode>('common')
-  const panel = useTemplateRef<HTMLElement>('panel'),
-    directory = useTemplateRef<HTMLElement>('directory'),
-    active = ref(''),
-    page = ref(0)
   const expanded = ref(new Set<string>())
   const { target, sections, available, includeOthers, hasOthers, attachSetting } = useBranchSettings()
   async function attach(kind: string) {
     const n = attachSetting(kind)
     if (!n) return
-    search.value = ''
+    leaveSearch()
     if (mode.value === 'changed') mode.value = 'common'
     await nextTick()
     await locate(n.id, '', true)
   }
-  const filtered = computed(() => {
+
+  const groups = computed(() => sections.value.map(projectSection))
+  const filtered = computed<PanelSection[]>((previous) => {
     const q = search.value.trim().toLowerCase()
-    return sections.value.flatMap((section) => {
-      const { node, rows } = section
+    const match = q ? parameterSearch(q) : undefined
+    const result: PanelSection[] = []
+    for (const group of groups.value) {
+      const { node, rows } = group
       const showAll = expanded.value.has(node.id)
-      const found = q
-        ? section.name.toLowerCase().includes(q) || specs.value[node.kind].title.toLowerCase().includes(q)
-          ? rows
-          : matchingRows(rows, q)
-        : mode.value === 'changed'
-          ? modifiedRows(rows)
-          : mode.value === 'all' || showAll
-            ? rows
-            : rows.filter((r) => !optionalParameter(r))
-      if (!found.length && (q || mode.value === 'changed')) return []
-      return [
-        {
-          ...section,
-          visible: found,
-          extra: rows.filter(optionalParameter).length,
-          extraChanged: rows.filter((r) => optionalParameter(r) && changedParameter(r)).length,
-          showAll,
-        },
-      ]
-    })
+      let visible = rows
+      if (match) {
+        if (
+          !group.name.toLowerCase().includes(q) &&
+          !specs.value[node.kind].title.toLowerCase().includes(q)
+        )
+          visible = match(rows)
+      } else if (mode.value === 'changed') visible = modifiedRows(rows)
+      else if (mode.value === 'common' && !showAll) visible = group.common
+      if (!visible.length && (match || mode.value === 'changed')) continue
+      // Typing the next character often leaves every field of a section
+      // unchanged. Preserve its identity so inputs and help stay in place.
+      const prior = previous?.[result.length]
+      if (
+        prior &&
+        prior.rows === rows &&
+        prior.showAll === showAll &&
+        prior.visible.length === visible.length &&
+        visible.every((row, i) => row === prior.visible[i])
+      )
+        result.push(prior)
+      else result.push({ ...group, visible, showAll })
+    }
+    return previous?.length === result.length && result.every((row, i) => row === previous[i])
+      ? previous
+      : result
   })
-  const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)))
-  const display = computed(() => filtered.value.slice(page.value * pageSize, (page.value + 1) * pageSize))
+  const { active, page, pageCount, display, reset, leaveSearch, scroll, resumeTracking, locate } =
+    useSectionNavigation(filtered, search, mode, includeOthers)
   const count = computed(() => filtered.value.reduce((total, r) => total + r.visible.length, 0))
-  // Several short sections may share the same scroll limit. Keep the link
-  // the user picked highlighted until they start scrolling themselves.
-  let directed = false
-  function resumeTracking() {
-    directed = false
-  }
-  function resetPosition() {
-    resumeTracking()
-    active.value = display.value[0]?.node.id ?? ''
-    if (panel.value) panel.value.scrollTop = 0
-  }
-  function reset() {
-    page.value = 0
-    resetPosition()
-    if (directory.value) directory.value.scrollTop = 0
-  }
   function toggle(id: string) {
     if (expanded.value.has(id)) expanded.value.delete(id)
     else expanded.value.add(id)
   }
-  async function locate(id: string, key = '', instant = false) {
-    const index = filtered.value.findIndex((row) => row.node.id === id)
-    if (index < 0) return
-    const to = Math.floor(index / pageSize)
-    const switching = page.value !== to
-    page.value = to
-    await nextTick()
-    const root = panel.value,
-      card = root?.querySelectorAll<HTMLElement>('.training-section')[index % pageSize]
-    if (!root || !card) return
-    const control = key
-      ? [...card.querySelectorAll<HTMLElement>('[data-parameter]')].find(
-          (item) => item.dataset.parameter === key,
-        )
-      : undefined
-    const item = control ?? card
-    const top = root.scrollTop + item.getBoundingClientRect().top - root.getBoundingClientRect().top - 13
-    directed = true
-    root.scrollTo({ top, behavior: motion.value && !switching && !instant ? 'smooth' : 'instant' })
-    active.value = id
-    if (control) focusParameter(control, id, key)
-  }
-  function scroll() {
-    if (directed) return
-    const root = panel.value
-    if (!root || root.scrollHeight <= root.clientHeight) return
-    const index = visibleSectionIndex(root, '.training-section')
-    const id = display.value[index]?.node.id
-    if (id) active.value = id
-  }
-  watch(pageCount, (pages) => {
-    if (page.value >= pages) page.value = pages - 1
-  })
-  watch([mode, search, includeOthers], reset, { flush: 'post' })
-  watch(page, resetPosition, { flush: 'post' })
   watch(
     () => [doc.value.id, target.value] as const,
     ([id, task], [prior, oldTask]) => {
       if (id === prior && task === oldTask) return
       includeOthers.value = false
-      search.value = ''
       expanded.value.clear()
       reset()
     },
   )
-  watch(
-    display,
-    () => {
-      if (!display.value.some((e) => e.node.id === active.value))
-        active.value = display.value[0]?.node.id ?? ''
-    },
-    { immediate: true },
-  )
-  watch(
-    active,
-    () => directory.value?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' }),
-    { flush: 'post' },
-  )
   // Parameter links from preparation, checks or resource insertion must not
   // vanish when there is no mounted graph to handle the focus request.
-  watch(focus, async ({ id, field: key, details }) => {
+  watch(focus, async (request) => {
+    const { id, field: key, details } = request
     if (!id) return
-    search.value = ''
+    leaveSearch()
     if (!sections.value.some((row) => row.node.id === id)) includeOthers.value = true
     if (details) expanded.value.add(id)
     if (key || mode.value === 'changed') mode.value = 'all'
     await nextTick()
-    await locate(id, key, true)
+    if (request === focus.value) await locate(id, key, true)
   })
   async function initial() {
     const n = current.value
@@ -182,6 +140,7 @@ export function useTrainingPanel() {
     page,
     filtered,
     pageCount,
+    leaveSearch,
     display,
     count,
     toggle,

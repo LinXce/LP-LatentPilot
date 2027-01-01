@@ -355,9 +355,13 @@ await withPage(async (page, server) => {
     if (width === 360) await page.screenshot({ path: 'local/menu-mobile.png' })
     await press('Escape')
     await settings.click()
-    await checkBounds(
-      '.settings-page,.settings-panel,.settings-page .menu-tabs,.designs button,.themes button',
-    )
+    await checkBounds('.settings-page,.settings-panel,.settings-page .menu-tabs')
+    // Short windows scroll inside the appearance panel. Check each row after
+    // revealing it, including the last theme which used to start below the fold.
+    for (const row of ['.designs', '.themes']) {
+      await page.locator(row).scrollIntoViewIfNeeded()
+      await checkBounds(row + ' button')
+    }
     await tab('资源与服务').click()
     await checkBounds('.settings-page,.settings-panel')
     await press('Escape')

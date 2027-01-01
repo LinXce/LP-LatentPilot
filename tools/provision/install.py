@@ -25,6 +25,7 @@ from lp_trainer.files import (
 from lp_trainer.pins import MANAGED, managed, pins, runtime_busy
 
 from . import bundle
+from .language import Text
 from .inventory import (
     PTH,
     RUNTIME_PATH,
@@ -32,9 +33,8 @@ from .inventory import (
     copy_files,
     platform_check,
     python_index,
-    reader,
-    transfer,
     validate_index,
+    verify_files,
     wheel_index,
 )
 
@@ -109,13 +109,11 @@ def verify_runtime(folder, notify=None):
     if file.stat().st_size > 40 << 20 or sha256(file) != record.get("content"):
         raise UserError("运行环境文件清单已改变，请重新安装")
     rows = read_json(file)
-    size = validate_index(rows)
-    file_at = reader(folder)
-    for i, (name, rec) in enumerate(rows.items()):
-        if notify and i % 500 == 0:
-            notify(f"核验已安装文件 {i:,} / {len(rows):,}")
-        with file_at(name).open("rb") as src:
-            transfer(src, None, rec, name)
+
+    def progress(done, total):
+        notify(Text("核验已安装文件 {0} / {1}", f"{done:,}", f"{total:,}"))
+
+    size = verify_files(folder, rows, progress if notify else None)
     return {"checked": len(rows), "bytes": size}
 
 
@@ -132,7 +130,8 @@ def _write_index(stage, boot, wheels, lock, source, engine=__version__):
                replace=False)
 
 
-def _populate(project, stage, source, notify, *, archive=None, cache=None, engine=__version__):
+def _populate(project, stage, source, notify, *, archive=None, cache=None, engine=__version__, use_mirrors=True):
+    receipt = {}
     trainer = project / "LP-Trainer"
     lock = pins(trainer)
     kit = plain_path(project / "local/installer")
@@ -164,12 +163,14 @@ def _populate(project, stage, source, notify, *, archive=None, cache=None, engin
         from .online import download
 
         with tempfile.TemporaryDirectory(dir=stage.parent, prefix="wheels-") as scratch:
-            site = download(lock, Path(scratch), notify, cache=cache,
-                            manifest=project / "tools/provision/windows-wheels.json")
+            site = download(lock, Path(scratch), notify, cache=cache, use_mirrors=use_mirrors,
+                            manifest=project / "tools/provision/windows-wheels.json", receipt=receipt)
+            if site != Path(scratch) / "packages":
+                raise UserError("无法核验安装临时目录")
             wheels = wheel_index(site, lock)
             validate_index(wheels)
             notify("校验下载的固定依赖")
-            copy_files(site, stage / SITE, wheels)
+            copy_files(site, stage / SITE, wheels, from_scratch=True)
     else:
         raise UserError("未知安装来源")
     _write_index(stage, boot, wheels, lock, source, engine)
@@ -178,6 +179,7 @@ def _populate(project, stage, source, notify, *, archive=None, cache=None, engin
     if (not result.get("ok") or result.get("engine_version") != engine
             or not (result.get("lock") or {}).get("managed")):
         raise UserError("试运行环境与当前源码不匹配，保留原安装")
+    return receipt
 
 
 def _switch(stage, target):
@@ -198,7 +200,7 @@ def _switch(stage, target):
     return backup
 
 
-def install(project, source, notify=print, *, archive=None, cache=None, engine=__version__):
+def install(project, source, notify=print, *, archive=None, cache=None, engine=__version__, use_mirrors=True):
     project = plain_path(project)
     platform_check()
     if source not in available(project) and not (source == "archive" and archive):
@@ -216,12 +218,12 @@ def install(project, source, notify=print, *, archive=None, cache=None, engine=_
             stage = plain_path(Path(work))
             if stage.parent != local:
                 raise UserError("无法核验安装临时目录")
-            _populate(project, stage, source, notify, archive=archive, cache=cache, engine=engine)
+            receipt = _populate(project, stage, source, notify, archive=archive, cache=cache, engine=engine,
+                                use_mirrors=use_mirrors)
             notify("切换至已校验的运行环境")
             backup = _switch(stage, target)
         if source == "online":
             from .online import clear_downloads
 
-            clear_downloads(cache, pins(project / "LP-Trainer"), notify,
-                            manifest=project / "tools/provision/windows-wheels.json")
+            clear_downloads(cache, receipt, notify)
         return {"engine": engine, "source": source, "previous": backup.name if backup else None}

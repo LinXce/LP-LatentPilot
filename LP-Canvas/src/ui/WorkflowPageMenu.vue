@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import { CopyPlus, FolderOpen, SquarePen, History } from '@lucide/vue'
 import { api, notify, snapshot } from '../client'
 import type { Page } from '../flow/pages'
 import { available, canVersion, opened } from '../library/state'
 import { saveWorkflow } from '../library/workflowSave'
 import KeyHint from './KeyHint.vue'
-import { dismissOutside } from './menuDismiss'
+import { useContextMenu } from './useContextMenu'
 
 const props = defineProps<{ page: Page; anchor: HTMLElement }>()
 const emit = defineEmits<{ close: []; rename: [page: Page] }>()
-const root = ref<HTMLElement>()
+
 const supportsFolder = computed(
   () =>
     available.value &&
@@ -20,12 +20,8 @@ const supportsFolder = computed(
 )
 const folderAvailable = computed(() => supportsFolder.value && props.page.binding && !props.page.saving)
 const dismiss = () => emit('close')
-let cleanup: (() => void) | undefined
+const { close, navigate } = useContextMenu(() => props.anchor, dismiss)
 
-function close() {
-  dismiss()
-  props.anchor.focus({ preventScroll: true })
-}
 function rename() {
   if (props.page.saving) return
   dismiss()
@@ -61,47 +57,17 @@ function keydown(e: KeyboardEvent) {
     }
     return
   }
-  if (e.key === 'Escape' || e.key === 'Tab') {
-    e.preventDefault()
-    close()
-  } else if (e.key === 'F2') {
+  if (e.key === 'F2') {
     e.preventDefault()
     rename()
-  } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
-    e.preventDefault()
-    const items = [...root.value!.querySelectorAll<HTMLButtonElement>('button:enabled')]
-    const index = items.indexOf(e.target as HTMLButtonElement)
-    const step = e.key === 'ArrowUp' ? -1 : 1
-    const next =
-      e.key === 'Home'
-        ? 0
-        : e.key === 'End'
-          ? items.length - 1
-          : (index + step + items.length) % items.length
-    items[next]?.focus()
-  }
+  } else navigate(e)
 }
-onMounted(() => {
-  const el = root.value!
-  const tab = props.anchor.getBoundingClientRect()
-  const fit = (at: number, limit: number) => Math.max(6, Math.min(at, limit - 6))
-  el.style.left = fit(tab.left, innerWidth - el.offsetWidth) + 'px'
-  el.style.top = fit(tab.bottom + 5, innerHeight - el.offsetHeight) + 'px'
-  el.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true })
-  cleanup = dismissOutside(root, dismiss)
-  window.addEventListener('blur', dismiss)
-  window.addEventListener('resize', dismiss)
-})
-onBeforeUnmount(() => {
-  cleanup?.()
-  window.removeEventListener('blur', dismiss)
-  window.removeEventListener('resize', dismiss)
-})
 </script>
 
 <template>
   <div
-    ref="root"
+    ref="menuRoot"
+    tabindex="-1"
     role="menu"
     :aria-label="tx('工作流操作 · {0}', page.flow.name)"
     class="pop workflow-page-menu"

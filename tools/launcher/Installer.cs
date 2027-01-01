@@ -4,6 +4,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -11,6 +12,8 @@ using System.Windows.Forms;
 
 internal static class Installer {
     private const string Product = "LP-LatentPilot";
+    private static bool english = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName != "zh";
+    private static string Text(string zh, string en) { return english ? en : zh; }
 
     private static void Log(Stream stream, string message) {
         byte[] bytes = Encoding.UTF8.GetBytes(message);
@@ -35,7 +38,8 @@ internal static class Installer {
         using (var data = Assembly.GetExecutingAssembly().GetManifestResourceStream("suite.zip")) {
             using (var sha = SHA256.Create()) {
                 if (BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "") != Payload.SHA256)
-                    throw new InvalidDataException("安装内容校验失败，请重新获取完整的安装文件。");
+                    throw new InvalidDataException(Text("安装内容校验失败，请重新获取完整的安装文件。",
+                        "Setup verification failed. Obtain a complete installer and try again."));
             }
             data.Position = 0;
             string prefix = root + Path.DirectorySeparatorChar;
@@ -48,12 +52,13 @@ internal static class Installer {
                     if (!name.StartsWith(Product + "/", StringComparison.Ordinal) ||
                         name.Contains("\\") || name.Contains(":") || name.Contains("../") ||
                         !dest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("安装路径无效。");
+                        throw new InvalidDataException(Text("安装路径无效。", "Invalid installation path."));
                     Directory.CreateDirectory(Path.GetDirectoryName(dest));
                     using (var source = item.Open())
                     using (var file = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
                         source.CopyTo(file);
-                        if (file.Length != item.Length) throw new InvalidDataException("安装文件长度不符。");
+                        if (file.Length != item.Length) throw new InvalidDataException(
+                            Text("安装文件长度不符。", "Unexpected installation file size."));
                     }
                     if ((++count % 40) == 0) {
                         progress.Value = count;
@@ -66,6 +71,13 @@ internal static class Installer {
 
     [STAThread]
     private static int Main(string[] args) {
+        bool graphical = true;
+        for (int i = 0; i < args.Length; i++) {
+            string value = args[i] == "--lang" && i + 1 < args.Length ? args[++i] :
+                args[i].StartsWith("--lang=", StringComparison.Ordinal) ? args[i].Substring(7) : "";
+            if (value == "en" || value == "zh-CN") english = value == "en";
+            else graphical = false;
+        }
         string temp = Path.GetFullPath(Path.GetTempPath());
         string work = Path.Combine(temp, "LP-Install-" + Guid.NewGuid().ToString("N"));
         bool owned = false;
@@ -74,14 +86,14 @@ internal static class Installer {
             Directory.CreateDirectory(work);
             owned = true;
             using (var notice = new Form()) {
-                notice.Text = "LP-LatentPilot · 正在准备安装";
+                notice.Text = Text("LP-LatentPilot · 正在准备安装", "LP-LatentPilot · Preparing setup");
                 notice.StartPosition = FormStartPosition.CenterScreen;
                 notice.ClientSize = new System.Drawing.Size(380, 44);
                 notice.FormBorderStyle = FormBorderStyle.FixedDialog;
                 notice.ControlBox = false;
                 var progress = new ProgressBar { Left = 16, Top = 14, Width = 348, Height = 14 };
                 notice.Controls.Add(progress);
-                if (args.Length == 0) notice.Show();
+                if (graphical) notice.Show();
                 Extract(work, progress);
             }
             string app = Path.Combine(work, Product);
@@ -103,7 +115,7 @@ internal static class Installer {
                 // CLI deployments can take a while. Forward progress as it arrives even if
                 // the calling terminal has redirected the two output streams independently.
                 string error = "";
-                if (args.Length != 0) {
+                if (!graphical) {
                     var sink = Console.OpenStandardError();
                     string line;
                     while ((line = process.StandardError.ReadLine()) != null) {
@@ -114,14 +126,14 @@ internal static class Installer {
                     error = process.StandardError.ReadToEnd();
                 }
                 process.WaitForExit();
-                if (args.Length != 0) {
+                if (!graphical) {
                     Log(Console.OpenStandardOutput(), output.Result);
                 } else if (process.ExitCode != 0)
                     MessageBox.Show(error, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return process.ExitCode;
             }
         } catch (Exception ex) {
-            if (args.Length == 0)
+            if (graphical)
                 MessageBox.Show(ex.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
             else Log(Console.OpenStandardError(), ex.Message + "\n");
             return 1;

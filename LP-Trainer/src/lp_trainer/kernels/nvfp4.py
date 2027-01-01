@@ -169,11 +169,11 @@ class Plan:
 
 def build(device):
     """Fail before training if an explicitly requested numerical mode is unavailable."""
-    from .hardware import nvfp4_backward
+    from .hardware import indexed_device, nvfp4_backward
 
     if device.type != "cuda" or torch.version.hip or not nvfp4_backward(torch.cuda.get_device_capability(device)):
         raise UserError("NVFP4 反向需要支持原生四位计算的 NVIDIA Blackwell 显卡，请关闭 NVFP4 反向")
-    device = torch.device("cuda", torch.cuda.current_device() if device.index is None else device.index)
+    device = indexed_device(device)
     if not callable(getattr(F, "scaled_mm", None)):
         raise UserError("当前 PyTorch 没有 scaled_mm，请关闭 NVFP4 反向或安装支持 NVFP4 的 CUDA 版本")
     try:

@@ -1,6 +1,8 @@
 // Use the real service catalog and local UI. Only /monitor gets a synthetic
 // progress response, so switching languages never queues work or needs a model.
 import assert from 'node:assert/strict'
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, resolve } from 'node:path'
 import { withPage } from './with-engine.mjs'
 
 await withPage(async (page, server) => {
@@ -139,3 +141,41 @@ await withPage(async (page, server) => {
   assert.deepEqual(errors, [])
   console.log('PASS English preflight failure and recovery advice, no jobs submitted')
 })
+
+// A private installation, not the current user's suite. Exercise the actual
+// HTML served on first launch and precedence of an explicit editor preference.
+const local = await realpath('local')
+const suite = await mkdtemp(resolve(local, 'qa-lang-'))
+try {
+  const canvas = resolve(suite, 'LP-Canvas/dist')
+  await cp(resolve(process.env.LP_CANVAS_DIST || 'dist'), canvas, { recursive: true })
+  await mkdir(resolve(suite, 'LP-Trainer'))
+  await writeFile(resolve(suite, 'LP-Trainer/pyproject.toml'), '')
+  await mkdir(resolve(suite, 'local'))
+  await writeFile(resolve(suite, 'local/setup-language.json'), '{"locale":"en"}')
+  await withPage(
+    async (page, server) => {
+      await page.locator('html[lang="en"]').waitFor()
+      await page.getByRole('button', { name: 'Preflight', exact: true }).waitFor()
+      const monitor = await page.context().newPage()
+      await monitor.goto(server.url + '/monitor.html')
+      await monitor.locator('html[lang="en"]').waitFor()
+      await page.keyboard.press('Control+,')
+      await page.getByRole('button', { name: '简体中文', exact: true }).click()
+      await monitor.locator('html[lang="zh-CN"]').waitFor()
+      await page.reload()
+      await page.locator('.connection i.lit').waitFor()
+      await page.locator('html[lang="zh-CN"]').waitFor()
+      await page.getByRole('button', { name: '预检', exact: true }).waitFor()
+      await monitor.close()
+      console.log('PASS installer language on first launch, explicit user preference after restart')
+    },
+    { home: resolve(suite, 'home'), canvas },
+  )
+} finally {
+  const target = await realpath(suite)
+  assert.equal(dirname(target), local)
+  assert.equal(basename(target), basename(suite))
+  assert.match(basename(target), /^qa-lang-[A-Za-z0-9]{6}$/)
+  await rm(target, { recursive: true, force: true, maxRetries: 3 })
+}

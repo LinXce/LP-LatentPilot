@@ -2,7 +2,7 @@
 
 [简体中文](../../LP-Trainer/README.md) · [User guide](User-Guide.en.md) · [Node reference](Node-Reference.en.md)
 
-LP-Trainer 0.6.54 supports single-device LoRA, DoRA, LoKr, LoHa and BOFT on MOSS-Image Base and SFT, Anima Base and Krea 2 RAW. Use the canvas for interactive training or run native TOML directly. Examples below use PowerShell from `LP-Trainer`. Replace sample paths with your own.
+LP-Trainer 0.6.57 supports single-device LoRA, DoRA, LoKr, LoHa and BOFT on MOSS-Image Base and SFT, Anima Base and Krea 2 RAW. Use the canvas for interactive training or run native TOML directly. Examples below use PowerShell from `LP-Trainer`. Replace sample paths with your own.
 
 MOSS defaults to Muon, Anima and Krea 2 to AdamW. For other choices and 8-bit state, see [Optimizer & LR](Node-Reference.en.md#optimizer-and-lr). Muon normally keeps FP32 momentum and uses BF16 orthogonalization.
 

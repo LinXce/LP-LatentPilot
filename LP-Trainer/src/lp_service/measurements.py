@@ -14,6 +14,34 @@ INDEXES = "\n".join(
     f"CREATE INDEX IF NOT EXISTS measured_{name} ON events(run,seq) WHERE {condition};"
     for name, condition in _CONDITIONS.items()
 )
+# The chart needs no layer details. Compact logs and metric windows still
+# expose the layer count, so a user can open a single report by sequence.
+CURVE_DATA = f"""CASE WHEN {_CONDITIONS["gradients"]}
+                 THEN json_remove(data,'$.gradients') ELSE data END"""
+
+
+def _compact_column(column, condition):
+    # Only fixed schema identifiers are used here. A large layer report should
+    # never cross into Python when a reader only needs the layer count.
+    return f"""CASE WHEN {condition} AND json_type({column},'$.gradients.layers')='array'
+               THEN json_set(json_remove({column},'$.gradients'), '$.gradient_layers',
+                             json_array_length({column},'$.gradients.layers'))
+               ELSE {column} END"""
+
+
+COMPACT_DATA = _compact_column("data", _CONDITIONS["gradients"])
+
+
+def _run_column(column):
+    # Progress omits the event key. Activity may instead describe a save,
+    # sample or future event whose payload must be passed through unchanged.
+    condition = f"""instr({column}, '"gradients"') > 0 AND
+                    (json_type({column},'$.event') IS NULL OR json_extract({column},'$.event')='progress')"""
+    return f"{_compact_column(column, condition)} AS {column}"
+
+
+COMPACT_PROGRESS = _run_column("progress")
+COMPACT_RUN = COMPACT_PROGRESS + ", " + _run_column("activity")
 
 
 def compact(row):
@@ -36,32 +64,32 @@ def curve(rows):
 # Merge sparse index ranges in sequence order. Do not scan every update or
 # deserialize per-layer gradients to find a few events on a long run.
 _MARKER_KINDS = ("export", "checkpoint", "sample", "sample_error", "activation_policy", "residency", "live")
-_MARKER_SELECT = "SELECT seq,kind,data FROM events INDEXED BY {} WHERE run=:key AND seq>:low AND seq<:high AND {}"
+_MARKER_SELECT = (f"SELECT seq,kind,{CURVE_DATA} FROM events INDEXED BY "
+                  "{} WHERE run=:key AND seq>:low AND seq<:high AND {}")
 _MARKER_QUERY = " UNION ALL ".join([
     *(_MARKER_SELECT.format("by_kind", f"kind='{kind}'") for kind in _MARKER_KINDS),
     _MARKER_SELECT.format("measured_validation", _CONDITIONS["validation"]),
 ])
 
 
-def markers(store, key, after, before, limit):
+def markers(db, key, after, before, limit):
     """The same sparse records as the live stream, without paths, prompts or gradients."""
     query = _MARKER_QUERY + (" ORDER BY seq DESC" if before else " ORDER BY seq ASC") + " LIMIT :count"
     args = dict(key=key, low=after, high=before or 2**53, count=limit)
     rows = []
-    with store.connection() as db:
-        for seq, kind, raw in db.execute(query, args):
-            data = json.loads(raw)
-            row = {"seq": seq, "event": kind}
-            for k in ("step", "validation_loss", "ema", "purpose", "index"):
-                if k in data:
-                    row[k] = data[k]
-            if kind in ("activation_policy", "residency", "live"):
-                row["message"] = str(data.get("message", ""))[:240]
-            if kind == "live":
-                info = data.get("live") or {}
-                row["live"] = {k: info[k] for k in ("step", "pending") if k in info}
-            # Retain the cursor even for setup messages without a measured step.
-            rows.append(row)
+    for seq, kind, raw in db.execute(query, args):
+        data = json.loads(raw)
+        row = {"seq": seq, "event": kind}
+        for k in ("step", "validation_loss", "ema", "purpose", "index"):
+            if k in data:
+                row[k] = data[k]
+        if kind in ("activation_policy", "residency", "live"):
+            row["message"] = str(data.get("message", ""))[:240]
+        if kind == "live":
+            info = data.get("live") or {}
+            row["live"] = {k: info[k] for k in ("step", "pending") if k in info}
+        # Retain the cursor even for setup messages without a measured step.
+        rows.append(row)
     if before:
         rows.reverse()
     return rows
@@ -117,31 +145,30 @@ def performance(store, key, through):
     return sorted(rows, key=lambda row: row["seq"])
 
 
-def earlier(store, key, rows, limit):
+def earlier(db, key, rows, limit):
     if not rows or len(rows) < limit:
         return {}
     boundary = rows[0]["seq"]
     extra = {}
-    with store.connection() as db:
-        for name, condition in _CONDITIONS.items():
-            tag = "gradient_layers" if name == "gradients" else "validation_loss"
-            count = limit - sum(tag in row for row in rows)
-            if count <= 0:
+    for name, condition in _CONDITIONS.items():
+        tag = "gradient_layers" if name == "gradients" else "validation_loss"
+        count = limit - sum(tag in row for row in rows)
+        if count <= 0:
+            continue
+        # Store compact metadata only for the preceding steps. No gradients
+        # need to cross the local API until someone expands a layer table.
+        found = []
+        for seq, raw in db.execute(
+            f"SELECT seq,{COMPACT_DATA} FROM events INDEXED BY measured_{name} "
+            f"WHERE run=? AND seq<? AND {condition} ORDER BY seq DESC LIMIT ?",
+            (key, boundary, count),
+        ):
+            point = compact(json.loads(raw))
+            if tag not in point:
                 continue
-            # Store compact metadata only for the preceding steps. No gradients
-            # need to cross the local API until someone expands a layer table.
-            found = []
-            for seq, raw in db.execute(
-                f"SELECT seq, data FROM events INDEXED BY measured_{name} "
-                f"WHERE run=? AND seq<? AND {condition} ORDER BY seq DESC LIMIT ?",
-                (key, boundary, count),
-            ):
-                point = compact(json.loads(raw))
-                if tag not in point:
-                    continue
-                if name == "gradients":
-                    point = {k: point[k] for k in ("step", tag)}
-                found.append({"seq": seq, **point})
-            if found:
-                extra[name] = found[::-1]
+            if name == "gradients":
+                point = {k: point[k] for k in ("step", tag)}
+            found.append({"seq": seq, **point})
+        if found:
+            extra[name] = found[::-1]
     return extra

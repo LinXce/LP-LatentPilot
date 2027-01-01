@@ -159,6 +159,13 @@ await withPage(
       assert.equal((await api('/queue/plan')).waiting[0].id, id)
     }
     await expectFirst(ids[3])
+    const handle = btn('拖动排序 队列 2', order)
+    await handle.focus()
+    await page.keyboard.press('Alt+ArrowDown')
+    await expectFirst(ids[2])
+    assert.ok(await handle.evaluate((node) => node === document.activeElement))
+    await page.keyboard.press('Alt+ArrowUp')
+    await expectFirst(ids[3])
     await btn('拖动排序 队列 3', order).dragTo(order.locator('.waiting').first())
     await expectFirst(ids[4])
     await shot('queue-order')

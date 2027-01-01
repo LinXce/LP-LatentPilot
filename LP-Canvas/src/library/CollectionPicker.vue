@@ -1,19 +1,14 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { Check, AlertTriangle, Star } from '@lucide/vue'
-import { resolved } from '../flow/resources'
 import { display } from '../flow/labels'
 import type { Item } from './state'
-import { representative, type Entry } from './collections'
+import type { Entry } from './collections'
 import { snapshot } from '../client'
-import { useChoiceFilter, useChoiceList } from './choiceList'
 import GroupFilter from './GroupFilter.vue'
 const props = defineProps<{ row: Item }>()
 const selected = defineModel<number>({ required: true })
-const list = ref<HTMLElement>()
-const { query, choices } = useChoiceFilter(() => props.row.collection?.entries ?? [])
-useChoiceList(list, selected, () => choices.value)
 const invalid = computed(() => new Set(props.row.issues.map((issue) => issue.index)))
 const model = computed(() => props.row.kind === 'model')
 const fields = computed(() => Object.values(snapshot.value.catalogs)[0].fields)
@@ -36,9 +31,6 @@ function summary(entry: Entry) {
     ),
   )
 }
-function sample(entry: Entry) {
-  return resolved(representative(entry.params))
-}
 </script>
 <template>
   <template v-if="row.collection">
@@ -53,26 +45,19 @@ function sample(entry: Entry) {
       </span>
     </div>
     <GroupFilter
-      v-model="query"
+      v-slot="{ choices }"
       :model="model"
-      :count="choices.length"
-      :total="row.collection.entries.length"
-      :hidden-selection="
-        choices.some((r) => r.i === selected) ? '' : row.collection.entries[selected]?.name
-      "
-    />
-    <div
-      ref="list"
+      :entries="row.collection.entries"
+      :selected="selected"
       class="collection-choices"
-      role="group"
       :aria-label="model ? tx('选择路径组') : tx('选择数据集')"
     >
       <button
-        v-for="{ entry, i } in choices"
+        v-for="{ entry, i, path } in choices"
         :key="i"
         :aria-pressed="i === selected"
         :aria-label="(model ? tx('选择路径组 ') : tx('选择数据集 ')) + entry.name"
-        :title="sample(entry)"
+        :title="path"
         @click="selected = i"
       >
         <i><Check v-if="i === selected" :size="14" /></i>
@@ -85,13 +70,13 @@ function sample(entry: Entry) {
             fill="currentColor"
           />
           <small>{{ summary(entry) }}</small>
-          <span class="choice-path" dir="rtl">{{ sample(entry) }}</span>
+          <span class="choice-path" dir="rtl">{{ path }}</span>
         </span>
         <span v-if="invalid.has(i)" class="choice-issue">
           <AlertTriangle :size="14" />
           {{ tx('失效') }}
         </span>
       </button>
-    </div>
+    </GroupFilter>
   </template>
 </template>

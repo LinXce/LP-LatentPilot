@@ -39,6 +39,7 @@ import {
   tab,
   syncQueue,
   clearObservation,
+  hasEventWindow,
   receiveEvents,
   type RunLabel,
 } from './state'
@@ -155,6 +156,7 @@ export async function refresh(force = false) {
         queuePageSize +
         '&offset=' +
         offset +
+        '&compact=true' +
         (snapshot.value.capabilities.features.includes('queue_management') ? '&managed=true' : '') +
         noticeQuery(),
       undefined,
@@ -237,20 +239,22 @@ export async function observe(id: string, open = false) {
   try {
     const row = await api<Run>(path, undefined, true, signal)
     if (turn !== generation) return
-    const [log, history] = await Promise.all([
-      api<EventPage>(
-        path + '/events?compact=true&limit=' + logPageSize + '&before=' + (row.seq + 1),
-        undefined,
-        true,
-        signal,
-      ),
-      readMetrics(row, signal),
-    ])
-    if (turn !== generation) return
+    if (!hasEventWindow(row)) {
+      const [log, history] = await Promise.all([
+        api<EventPage>(
+          path + '/events?compact=true&limit=' + logPageSize + '&before=' + (row.seq + 1),
+          undefined,
+          true,
+          signal,
+        ),
+        readMetrics(row, signal),
+      ])
+      if (turn !== generation) return
+      points.value = history.points
+      traces.value = history.traces
+      logs.value = log.events
+    }
     target.value = row
-    points.value = history.points
-    traces.value = history.traces
-    logs.value = log.events
     rememberKey(row)
     lost.value = false
     awaitingReport = !finished(row.status)

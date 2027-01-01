@@ -4,11 +4,9 @@ import { computed, ref, nextTick } from 'vue'
 import { ChevronUp, ChevronDown, Plus, Copy, Trash2, Star, Folder, Box } from '@lucide/vue'
 import { label } from '../flow/labels'
 import { modelKey } from '../flow/catalog'
-import { resolved } from '../flow/resources'
 import { snapshot } from '../client'
 import {
   changeOrder,
-  representative,
   modifyEntry,
   cleaned,
   type CollectionError,
@@ -17,7 +15,6 @@ import {
   type Entry,
 } from './collections'
 import type { PresetKind } from './bindings'
-import { useChoiceFilter, useChoiceList } from './choiceList'
 import GroupFilter from './GroupFilter.vue'
 import Inventory from './Inventory.vue'
 import PresetForm from './PresetForm.vue'
@@ -34,9 +31,7 @@ const model = props.kind === 'model'
 const title = computed(() => (model ? tx('路径组') : tx('数据集')))
 const row = computed(() => group.value.entries[index.value])
 const data = computed(() => cleaned(props.kind, row.value.params))
-const list = ref<HTMLElement>()
-const { query, choices } = useChoiceFilter(() => group.value.entries)
-useChoiceList(list, index, () => choices.value)
+const query = ref('')
 const nickname = ref<HTMLInputElement>()
 const panel = ref<HTMLElement>()
 async function reveal({ index: i, field }: Pick<CollectionError, 'index' | 'field'>) {
@@ -70,10 +65,6 @@ function alter(operation: Operation) {
   select(result.current)
   if (operation === 'add' || operation === 'copy') void nextTick(() => nickname.value?.select())
 }
-function hint(entry: Entry) {
-  const path = representative(entry.params)
-  return path ? resolved(path) : tx('等待绑定')
-}
 </script>
 <template>
   <div class="group-editor" :class="{ single: !expanded }">
@@ -95,29 +86,30 @@ function hint(entry: Entry) {
         </button>
       </div>
       <GroupFilter
+        v-slot="{ choices }"
         v-model="query"
         :model="model"
-        :count="choices.length"
-        :total="group.entries.length"
-        :hidden-selection="choices.some((r) => r.i === index) ? '' : row.name || tx('未命名')"
-      />
-      <div ref="list" class="group-list" :aria-label="tx('{0}列表', title)">
+        :entries="group.entries"
+        :selected="index"
+        class="group-list"
+        :aria-label="tx('{0}列表', title)"
+      >
         <button
-          v-for="{ entry, i } in choices"
+          v-for="{ entry, i, path } in choices"
           :key="i"
           :aria-pressed="i === index"
           :aria-label="tx('编辑{0} {1}', title, i + 1)"
-          :title="hint(entry)"
+          :title="path || tx('等待绑定')"
           @click="select(i)"
         >
           <component :is="model ? Box : Folder" :size="17" />
           <span>
             <strong>{{ entry.name || tx('未命名') }}</strong>
-            <small>{{ hint(entry).split(/[/\\]/).at(-1) }}</small>
+            <small>{{ path ? path.split(/[/\\]/).at(-1) : tx('等待绑定') }}</small>
           </span>
           <Star v-if="i === group.primary" :size="14" :aria-label="tx('默认')" fill="currentColor" />
         </button>
-      </div>
+      </GroupFilter>
       <div class="entry-field note">
         <span>{{ tx('备注') }}</span>
         <textarea
@@ -151,10 +143,17 @@ function hint(entry: Entry) {
             <Star :size="15" :fill="index === group.primary ? 'currentColor' : 'none'" />
             {{ index === group.primary ? tx('默认') : tx('设为默认') }}
           </button>
-          <button :title="tx('上移')" :aria-label="tx('上移')" :disabled="index === 0" @click="alter('up')">
+          <button
+            class="move-up"
+            :title="tx('上移')"
+            :aria-label="tx('上移')"
+            :disabled="index === 0"
+            @click="alter('up')"
+          >
             <ChevronUp :size="16" />
           </button>
           <button
+            class="move-down"
             :title="tx('下移')"
             :aria-label="tx('下移')"
             :disabled="index === group.entries.length - 1"

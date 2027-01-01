@@ -58,9 +58,9 @@ class Updates(unittest.TestCase):
         return {**self.base, "revision": revision,
                 "sha256": {k: hashlib.sha256(v).hexdigest() for k, v in table.items()}}
 
-    def archive(self, table, revision=2, lock=None):
+    def archive(self, table, revision=2, lock=None, **fields):
         with zipfile.ZipFile(self.package, "w") as out:
-            meta = self.meta(table, revision)
+            meta = {**self.meta(table, revision), **fields}
             if lock:
                 meta["lock"] = lock
             out.writestr("suite.json", json.dumps(meta))
@@ -78,6 +78,27 @@ class Updates(unittest.TestCase):
         release.verify(self.app, release.read(self.app))
         self.assertFalse((self.app / "tools/provision/new.py").exists())
         self.assertFalse((self.app / switch.PENDING).exists())
+
+    def test_bilingual_release_notes_survive_status_stage_and_whitespace(self):
+        notes = {"notes": "新版", "notes_en": "Changes {0} 中文"}
+        self.archive(self.new, notes=" 新版 ", notes_en="Changes {0} 中文\n")
+        offer = updates.run(self.app, "local", selected=self.package)
+        ready = updates.run(self.app, "stage", token=offer["token"])
+        for item in (offer, ready, updates.run(self.app, "status")):
+            self.assertEqual(update_zip.notes(item), notes)
+        self.assert_previous()
+
+    def test_invalid_notes_or_unlisted_file_rejected_before_staging(self):
+        for fields in ({"notes": "x" * 1201}, {"notes_en": None}, {"notes_en": "x" * 1201}):
+            self.archive(self.new, **fields)
+            with self.assertRaisesRegex(UserError, "更新说明"):
+                update_zip.index(self.package)
+        self.archive(self.new)
+        with zipfile.ZipFile(self.package, "a") as package:
+            package.writestr("unlisted.txt", "not application data")
+        with self.assertRaisesRegex(UserError, "清单"):
+            update_zip.index(self.package)
+        self.assert_previous()
 
     def test_local_apply_has_no_network_and_keeps_workspace_and_unknown_files(self):
         paths = ["user/settings.json", "output/result.safetensors", "workflows/a.lpflow.json", "cache/a",

@@ -8,14 +8,16 @@ Use the Windows x64 installer for a first installation. Launch the trainer from 
 | --- | --- |
 | `LP-LatentPilot-Install.exe` | First install or upgrade of an older offline distribution. The example installer is about 17.6 MiB. |
 | Installed `LP-LatentPilot.exe` | Double-click to start. Hold Shift while opening it for setup and repair. Keep its folder together. |
-| `LP-LatentPilot-…-r…-Update.zip` | Select under Settings → Software update. The example application update is about 2.3 MiB and excludes Python and training dependencies. |
+| `LP-LatentPilot-…-r…-Update.zip` | Select under Settings → Updates. The example application update is about 2.3 MiB and excludes Python and training dependencies. |
 | Older `…-Windows-x64.zip` | A complete offline distribution. Keep the original ZIP intact to reuse it. |
 
 Use a trusted build. Compare the supplied `.sha256` with `Get-FileHash -Algorithm SHA256` in PowerShell. This checks file integrity. Verify where the files came from separately. Check redistribution rights for included artwork and dependencies before sharing a build.
 
 ## First installation
 
-1. Run the installer. Select a dedicated, writable empty directory such as `D:\LP-LatentPilot`. Check the location and continue. Allow at least 12 GiB plus space for models, caches, results and any previous runtime backup.
+**Language**　The bilingual installer follows the Windows display language. Select **English** or **简体中文** in the top right, or pass `--lang en` or `--lang zh-CN`. Switching keeps your folder, source and selected models. Setup stores the initial preference in `local/setup-language.json`. A saved editor preference takes priority in the canvas and monitor. With older installers, press `Ctrl + ,` in the app and choose **外观 → 界面语言 / Language → English**.
+
+1. Run the installer. Select a dedicated, writable empty directory such as `D:\LP-LatentPilot`. Click **Check folder**, review the location and click **Install and continue**. Allow at least 12 GiB plus space for models, caches, results and any previous runtime backup.
 2. Choose a dependency source. Online installation needs about 1.88 GiB for the example build. You can pause and resume by reopening the installed launcher. Offline installation imports compatible dependencies from an existing full Windows ZIP. An offline failure does not start an online download.
 3. The installer includes private Python 3.12 and a prebuilt canvas. It stages and verifies files and checks the engine and service. You do not need system Python, Node.js or PATH changes. The desktop uses WebView2 Runtime. The example PyTorch 2.13.0+cu130 build needs a compatible NVIDIA GPU and driver.
 4. Leave storage blank to keep `user`, `workflows`, `output` and `cache` under the project. Alternatively, choose a dedicated empty external folder for the first setup. Existing workspaces are retained.
@@ -24,16 +26,20 @@ Use a trusted build. Compare the supplied `.sha256` with `Get-FileHash -Algorith
 
 Use [Models](Node-Reference.en.md#models) to import external ComfyUI paths, scan several folders or download missing components. Check precision, remaining bytes and available space. The default download location is `models/`. Repair paths after moving a disk.
 
-Online installation uses only pinned files, 52 in the reference distribution. It checks size and SHA-256, tries configured mirrors before official sources, resumes verified segments when possible and redownloads failed files. A successful runtime switch clears used downloads.
+Online setup uses pinned files, 52 in the reference distribution. It estimates the remaining download from complete and partial files. Even when the estimate is 0 MiB, setup checks the files and may need to download damaged ones again.
+
+Setup tries mirrors first. To skip them, select **Use official sources only** or add `--official` to the installer’s `--deploy PATH --online` command. Setup downloads up to three small files at once. If a resumed download from the official source fails verification, setup retries once from byte zero. pip checks the local SHA-256 values again before installation. After activation, setup clears the files it used and leaves changed or unrelated files in place.
 
 Move the entire installation, including `local/installer`, `local/runtime` and workspace pointers. The standalone installer and original offline ZIP can be stored separately after installation.
 
 ## Update inside the trainer
 
-1. Press `Ctrl + ,` and open Software update. Select a trusted local `…-Update.zip`. Keep it compressed. The trainer does not check remote versions on startup or during training.
+Release notes follow the interface language when both versions are supplied. If the package includes only one translation, the app shows that text.
+
+1. Press `Ctrl + ,` and open **Updates**. Click **Select update ZIP** and choose a trusted local `…-Update.zip`. Keep it compressed. The trainer does not check remote versions on startup or during training.
 2. Check the current version, target revision, notes and size. Package revisions such as `r1` and `r2` are independent of the engine and canvas versions. The updater rejects older or identical revisions.
-3. Prepare the update to verify and stage it. Unchanged dependencies reuse the existing runtime. A changed environment requires separate confirmation to download. You may install the staged files later.
-4. Finish all active and queued work. Choose Install and restart and confirm. The app saves drafts, checks the queue again, exits the service cleanly, replaces managed files and reopens the same workspace. A paused queue can still contain pending jobs. Updates never request a training stop on their own.
+3. Click **Prepare update** to verify and stage it. If the dependencies have changed, review the notice before choosing **Download & prepare environment**. Otherwise the trainer reuses the existing runtime. You may install the staged files later.
+4. Finish all active and queued work. Choose **Install & restart**, then **Confirm restart**. The app saves drafts, checks the queue again, exits the service cleanly, replaces managed files and reopens the same workspace. A paused queue can still contain pending jobs. Updates never request a training stop on their own.
 5. Verify the revision. Previous changed files are under `local/update-backup-…`. Failed installs try to restore the prior version. After interruption reopen the launcher, or use the installer against the original root if the launcher is unavailable. Back up local modifications first. Modified or conflicting unmanaged files can block replacement.
 
 If an old distribution lacks the update page, exit its app and service normally. Select the original installation containing `suite.json` in the lightweight installer, verify the version and update. Compatible environments are reused. The updater excludes source checkouts and unrelated nonempty folders. Application updates require an installed desktop distribution.

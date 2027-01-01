@@ -1,21 +1,20 @@
 """Local-v1 task routes. SSE cursors and paged history use the same sequence."""
 
-import asyncio
 import json
 import logging
 import sqlite3
 import threading
-import time
 
 from fastapi import Query, Request
-from fastapi.responses import StreamingResponse
 
 from . import measurements, monitor, run_management
 from .assets import task_detail
-from .errors import Problem, require
+from .errors import require
+from .event_history import read_page
+from .event_stream import stream_response
 from .live import register as register_live
 from .sampling_history import available
-from .store import FINAL, dump
+from .store import FINAL
 from .submission import submit, submit_batch
 from .timeline import timeline
 
@@ -53,11 +52,13 @@ def register(app, checks, scheduler):
         workflow: str | None = Query(None, min_length=1, max_length=96),
         target: str | None = Query(None, min_length=1, max_length=96),
         sampling: bool = False, managed: bool = False, starred: bool = False, history: bool = False,
+        compact: bool = False,
         search: str = Query("", max_length=120), notices: int | None = Query(None, ge=-1, le=2**53 - 1),
     ):
         require(target is None or workflow is not None, "指定训练分支时须同时选择工作流")
         result = store.page(limit, offset, active=active, workflow=workflow, target=target, sampling=sampling,
-                            starred=starred, history=history, search=search.strip(), notices=notices, managed=managed)
+                            starred=starred, history=history, search=search.strip(), notices=notices,
+                            managed=managed, compact=compact)
         if sampling:
             for row in result["runs"]:
                 row["output_available"] = available(row)
@@ -179,50 +180,9 @@ def register(app, checks, scheduler):
         curve: bool = False,
         markers: bool = False,
     ):
-        seq, _ = store.cursor(key)
-        if markers:
-            require(not (metrics or curve), "曲线事件和指标需要分别查询")
-            return {"seq": seq, "events": measurements.markers(store, key, after, before, limit)}
-        rows = store.events(key, after, limit, before=before, metrics=metrics, compact=compact)
-        result = {"seq": seq, "events": rows}
-        if curve and metrics:
-            result["events"] = measurements.curve(rows)
-        elif compact and metrics and before:
-            result["previous"] = measurements.earlier(store, key, rows, limit)
-        return result
+        return read_page(store, key, after, limit, before=before, metrics=metrics, compact=compact,
+                         curve=curve, markers=markers).body
 
     @app.get(root + "/{key}/stream")
     async def live(request: Request, key: str, after: int = Query(0, ge=0, le=2**53)):
-        await asyncio.to_thread(store.cursor, key)
-        header = request.headers.get("last-event-id", "")
-        cursor = max(after, int(header)) if header.isdecimal() and len(header) < 16 else after
-
-        async def poll():
-            last = time.monotonic()
-            seen = cursor
-            while not scheduler.closed.is_set() and not await request.is_disconnected():
-                try:
-                    seq, current = await asyncio.to_thread(store.cursor, key)
-                except Problem as exc:
-                    if exc.status != 404:
-                        raise
-                    yield "event: done\ndata: {}\n\n"
-                    return
-                items = await asyncio.to_thread(store.events, key, seen, 200) if seq > seen else []
-                if items:
-                    seen = items[-1]["seq"]
-                    yield f"id: {seen}\ndata: {dump(items)}\n\n"
-                    last = time.monotonic()
-                    continue
-                if store.closing and current == "queued":
-                    yield "event: closing\ndata: {}\n\n"
-                    return
-                if current in FINAL:
-                    yield "event: done\ndata: {}\n\n"
-                    return
-                if time.monotonic() - last >= 10:
-                    yield ": connected\n\n"
-                    last = time.monotonic()
-                await asyncio.sleep(0.35)
-
-        return StreamingResponse(poll(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
+        return await stream_response(request, scheduler, key, after)

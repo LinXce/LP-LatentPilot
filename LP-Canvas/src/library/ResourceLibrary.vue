@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
-import { computed, ref, watch, onScopeDispose, defineAsyncComponent } from 'vue'
+import { computed, ref, watch, onScopeDispose, shallowRef } from 'vue'
 import {
   Box,
   Database,
@@ -22,21 +22,15 @@ import {
   Shrink,
   FolderSearch,
   FolderSync,
-  ArrowLeft,
   FolderPlus,
 } from '@lucide/vue'
 import Modal from '../ui/Modal.vue'
 import MenuTabs from '../ui/MenuTabs.vue'
-import { online, reconnect, connecting, specs, snapshot } from '../client'
+import { online, reconnect, connecting, snapshot } from '../client'
 import { activePage, doc } from '../flow/editor'
-import { display } from '../flow/labels'
-import { modelKey, readWorkflow } from '../flow/graph'
+import { readWorkflow } from '../flow/graph'
 import type { Params } from '../flow/types'
 import { available as canInspect, inspectWeights } from '../weights/state'
-import { emptySlot } from './subsets'
-import { effective } from '../flow/modules'
-import { selectedItem } from './collections'
-import CollectionPicker from './CollectionPicker.vue'
 import {
   available,
   supportsSets,
@@ -56,9 +50,9 @@ import ShelfIndex from './ShelfIndex.vue'
 import { useTargets } from './targets'
 import { useActions } from './actions'
 import EntryForm from './EntryForm.vue'
-import WorkflowPreview from './WorkflowPreview.vue'
-import PresetPreview from './PresetPreview.vue'
-import Inventory from './Inventory.vue'
+import ModelTools from './models/ModelTools.vue'
+import ResourcePreview from './ResourcePreview.vue'
+import ResourceEmpty from './ResourceEmpty.vue'
 import AgentReference from './AgentReference.vue'
 import './styles.css'
 import './collections.css'
@@ -66,13 +60,6 @@ import './models/access.css'
 import { useModelActivity, type ModelTool, type ScannedModel } from './models/access'
 
 defineEmits<{ sample: [row: Item, group: number] }>()
-const DatasetGallery = defineAsyncComponent(() => import('./DatasetGallery.vue'))
-const PairGallery = defineAsyncComponent(() => import('./PairGallery.vue'))
-const WorkflowVersions = defineAsyncComponent(() => import('./WorkflowVersions.vue'))
-const ModelScan = defineAsyncComponent(() => import('./models/ModelScan.vue'))
-const ModelRepair = defineAsyncComponent(() => import('./models/ModelRepair.vue'))
-const ModelDownload = defineAsyncComponent(() => import('./models/ModelDownload.vue'))
-const ModelQuantize = defineAsyncComponent(() => import('./models/ModelQuantize.vue'))
 const versionsFor = ref(opened.value?.versions)
 const tabs = [
   {
@@ -105,10 +92,9 @@ const modelPage = computed(
     available.value &&
     kind.value === 'model' &&
     supportsSets.value &&
-    snapshot.value.capabilities.model_manager,
+    !!snapshot.value.capabilities.model_manager,
 )
-const tool = ref<ModelTool>()
-const downloadPreset = ref<ScannedModel>()
+const tool = shallowRef<ModelTool>()
 const toolBusy = ref(false)
 watch(modelPage, (value) => {
   if (!value) tool.value = undefined
@@ -135,10 +121,24 @@ const {
 watch(row, (item) => {
   if (item && item.id !== versionsFor.value) versionsFor.value = undefined
 })
-const paired = computed(
-  () => pairsOnly.value || (kind.value === 'dataset' && !!row.value?.collection?.paired),
-)
-const { host, target, targets, directoryOnly, shared, append } = useTargets(kind, paired)
+
+const {
+  host,
+  target,
+  targets,
+  directoryOnly,
+  shared,
+  append,
+  paired,
+  choice,
+  choiceIndex,
+  multiData,
+  empty,
+  trainsHoldout,
+  different,
+  action,
+  effect,
+} = useTargets(kind, row, pairsOnly)
 const { form, removing, pending, create, revise, importFile, exported, workflow, apply, removeItem } =
   useActions(kind, host, error)
 if (inline) {
@@ -171,34 +171,10 @@ const { label: packingLabel, follow: followPacking } = useModelActivity(
   completed,
   'quantize',
 )
-const showPackingProgress = ref(false)
+
 function quantize(progress = false) {
-  showPackingProgress.value = progress
-  tool.value = 'quantize'
+  tool.value = { id: 'quantize', progress }
 }
-const choiceIndex = ref(0)
-watch(
-  row,
-  (item) => {
-    choiceIndex.value = item?.collection?.primary ?? 0
-  },
-  { flush: 'sync' },
-)
-const choice = computed(() => row.value && selectedItem(row.value, choiceIndex.value))
-const gallery = computed(() => canPreviewDataset.value && choice.value?.kind === 'dataset')
-const multiData = computed(
-  () => row.value?.kind === 'dataset' && (row.value.collection?.entries.length ?? 0) > 1,
-)
-const slot = computed(() => emptySlot(doc.value, host.value))
-const empty = computed(() => multiData.value && slot.value)
-const trainsHoldout = computed(
-  () =>
-    choice.value?.kind === 'dataset' &&
-    (choice.value.payload as Params)['data.validation_only'] === true &&
-    host.value?.kind === 'subset' &&
-    (directoryOnly.value || !slot.value) &&
-    !effective(doc.value, host.value)['data.validation_only'],
-)
 const graph = computed(() => {
   if (row.value?.kind !== 'workflow') return
   try {
@@ -207,30 +183,9 @@ const graph = computed(() => {
     return
   }
 })
-const unknown = computed(() => graph.value?.nodes.some((n) => specs.value[n.kind]?.version !== n.version))
-const different = computed(() => {
-  if (row.value?.kind !== 'model' || !host.value) return
-  const next = (row.value.payload as Params)[modelKey]
-  return next !== (host.value.params[modelKey] ?? 'moss_image_base') ? display(next) : ''
-})
 const title = computed(() => titles[kind.value])
 const shownAccess = computed(
   () => list.value.find((item) => item.id === row.value?.id)?.accessed ?? row.value?.accessed,
-)
-const action = computed(() =>
-  paired.value
-    ? host.value
-      ? tx('填入正负目录')
-      : tx('新建 Slider LoRA')
-    : !host.value
-      ? tx('添加到画布')
-      : append.value
-        ? tx('添加数据集')
-        : kind.value === 'model'
-          ? tx('填入模型路径')
-          : directoryOnly.value
-            ? tx('填入数据目录')
-            : tx('应用目录与标签'),
 )
 const canCapture = computed(
   () =>
@@ -245,8 +200,8 @@ function close() {
   else opened.value = undefined
 }
 async function imported(message: string, key = '') {
-  if (tool.value === 'download') follow()
-  if (tool.value === 'quantize') followPacking()
+  if (tool.value?.id === 'download') follow()
+  if (tool.value?.id === 'quantize') followPacking()
   tool.value = undefined
   await reload(key)
   notice.value = message
@@ -255,8 +210,7 @@ function editModel(item: ScannedModel) {
   form.value = { kind: 'model', name: item.name, payload: { ...item.params } }
 }
 function downloadModel(item?: ScannedModel) {
-  downloadPreset.value = item
-  tool.value = 'download'
+  tool.value = { id: 'download', initial: item }
 }
 async function saved(key: string) {
   tool.value = undefined
@@ -297,23 +251,21 @@ async function remove() {
     <template #heading>
       <span class="shelf-tag">{{ tx('本机') }}</span>
     </template>
-    <div v-if="tool" class="model-tool-title">
-      <button class="outline" :disabled="toolBusy" @click="tool = undefined">
-        <ArrowLeft :size="16" />
-        {{ tx('返回模型库') }}
-      </button>
-      <h2>
-        {{
-          {
-            comfy: tx('导入 ComfyUI 模型'),
-            scan: tx('扫描本地模型'),
-            repair: tx('修复模型路径'),
-            download: tx('下载模型'),
-            quantize: tx('创建量化副本'),
-          }[tool]
-        }}
-      </h2>
-    </div>
+
+    <ModelTools
+      v-if="tool"
+      :tool="tool"
+      :busy="toolBusy"
+      :row="row"
+      :index="choiceIndex"
+      @close="close"
+      @done="imported"
+      @edit="editModel"
+      @download="downloadModel"
+      @busy="toolBusy = $event"
+      @follow="follow"
+      @follow-packing="followPacking"
+    />
     <div v-else class="shelf-head" :class="{ 'model-head': modelPage }" :inert="pending">
       <span v-if="inline" class="shelf-caption">
         {{ tx('本机{0}', title) }}
@@ -357,7 +309,7 @@ async function remove() {
             <Shrink />
             {{ packingLabel }}
           </button>
-          <button @click="tool = 'repair'">
+          <button @click="tool = { id: 'repair' }">
             <FolderSync />
             {{ tx('修复路径') }}
           </button>
@@ -376,14 +328,14 @@ async function remove() {
       </div>
     </div>
     <nav class="model-entry" :aria-label="tx('接入本地模型')" v-if="modelPage && !tool" :inert="pending">
-      <button @click="tool = 'comfy'" :aria-label="tx('导入 ComfyUI 模型')">
+      <button @click="tool = { id: 'comfy' }" :aria-label="tx('导入 ComfyUI 模型')">
         <FolderInput />
         <span>
           <strong>{{ tx('导入 ComfyUI 模型') }}</strong>
           <small>{{ tx('识别整合包和外部路径配置') }}</small>
         </span>
       </button>
-      <button @click="tool = 'scan'" :aria-label="tx('扫描本地模型')">
+      <button @click="tool = { id: 'scan' }" :aria-label="tx('扫描本地模型')">
         <FolderSearch />
         <span>
           <strong>{{ tx('扫描本地模型') }}</strong>
@@ -398,31 +350,6 @@ async function remove() {
         </span>
       </button>
     </nav>
-    <ModelScan
-      v-if="tool === 'comfy' || tool === 'scan'"
-      :comfy="tool === 'comfy'"
-      @busy="toolBusy = $event"
-      @done="imported"
-      @edit="editModel"
-      @download="downloadModel"
-    />
-    <ModelRepair v-else-if="tool === 'repair'" @busy="toolBusy = $event" @done="imported" />
-    <ModelQuantize
-      v-else-if="tool === 'quantize'"
-      :item="row"
-      :index="choiceIndex"
-      :show-progress="showPackingProgress"
-      @busy="toolBusy = $event"
-      @follow="followPacking"
-      @done="imported"
-    />
-    <ModelDownload
-      v-else-if="tool === 'download'"
-      :initial="downloadPreset"
-      @follow="follow"
-      @busy="toolBusy = $event"
-      @done="imported"
-    />
     <p v-if="available && !workflow && !supportsSets" class="shelf-warn shelf-compat" role="status">
       {{
         tx(
@@ -531,143 +458,29 @@ async function remove() {
                 </button>
               </div>
             </div>
-            <template v-if="row.kind === 'workflow'">
-              <WorkflowVersions
-                v-if="canVersion && graph && versionsFor === row.id"
-                :key="row.id + ':' + row.revision"
-                :row="row"
-                :graph="graph"
-              />
-              <WorkflowPreview v-else-if="graph" :graph="graph" />
-              <p class="error" v-else>{{ tx('当前画布无法读取此工作流，原件已保留。') }}</p>
-              <p v-if="unknown" class="shelf-warn">
-                {{ tx('包含当前引擎不支持的节点，打开后请检查连线和节点版本。') }}
-              </p>
-            </template>
-            <template v-else-if="paired && row.collection">
-              <p v-if="row.issues.length" class="error">{{ tx('目录失效，请编辑并重新选择两端图片。') }}</p>
-              <PairGallery v-else :key="row.id + ':' + row.revision" :group="row.collection" />
-            </template>
-            <template v-else-if="choice">
-              <template v-if="gallery && row.collection && !multiData">
-                <p v-if="row.collection.note" class="resource-note">{{ row.collection.note }}</p>
-                <p
-                  v-if="
-                    row.collection.entries[0]?.name &&
-                    row.collection.entries[0].name !== tx('数据集 1') &&
-                    row.collection.entries[0].name !== row.name
-                  "
-                  class="shelf-effect"
-                >
-                  {{ row.collection.entries[0].name }}
-                </p>
-              </template>
-              <CollectionPicker v-else-if="row.collection" v-model="choiceIndex" :row="row" />
-              <p v-if="empty" class="shelf-effect">
-                {{
-                  tx(
-                    '「接入整组」会先填入空白的「数据集」节点，再把其余数据集按顺序接到「数据集处理」，可一次撤销。',
-                  )
-                }}
-              </p>
-              <p v-else-if="host && !choice.issues.length" class="shelf-effect">
-                <template v-if="row.kind === 'model'">
-                  {{ tx('将替换目标的全部模型路径。未指定的分件恢复自动查找，离线和下载设置保持不变。') }}
-                </template>
-                <template v-else-if="append">
-                  {{ tx('将新建「数据集」节点，并追加到「数据集处理」的输入末尾，保留现有顺序。') }}
-                </template>
-                <template v-else-if="directoryOnly">
-                  {{
-                    tx(
-                      '只更换图片目录，保留子目录、文本标签和训练设置。切换目录会清除旧图片的裁切、排除和独立蒙版。',
-                    )
-                  }}
-                </template>
-                <template v-else>
-                  {{ tx('更新目录、独立蒙版、图片调整和文本标签，保留节点的训练和验证设置。') }}
-                </template>
-              </p>
-              <component
-                :is="gallery ? DatasetGallery : 'div'"
-                v-bind="
-                  gallery ? { params: choice.issues.length ? undefined : (choice.payload as Params) } : {}
-                "
-              >
-                <PresetPreview :row="choice" :key="choiceIndex" :trains-holdout="trainsHoldout" />
-                <Inventory
-                  v-if="!choice.issues.length || (row.collection?.entries.length ?? 0) > 1"
-                  :kind="row.kind"
-                  :payload="choice.payload as Params"
-                  :row="row"
-                  :index="choiceIndex"
-                  @select="choiceIndex = $event"
-                />
-              </component>
-            </template>
+
+            <ResourcePreview
+              v-if="choice"
+              v-model="choiceIndex"
+              :row="row"
+              :choice="choice"
+              :graph="graph"
+              :show-versions="canVersion && versionsFor === row.id"
+              :paired="paired"
+              :effect="effect"
+              :trains-holdout="trainsHoldout"
+            />
           </template>
-          <section class="model-guide" v-else-if="modelPage && !query && !error">
-            <h2>{{ tx('接入第一套底模') }}</h2>
-            <p>{{ tx('已有 ComfyUI 时，选择整合包最外层即可。导入只保存路径，不会复制权重。') }}</p>
-            <dl>
-              <dt>{{ tx('主模型 DiT') }}</dt>
-              <dd>{{ tx('选择 MOSS-Image Base / SFT、Anima 或 Krea 2 的权重。') }}</dd>
-              <dt>{{ tx('文本编码器') }}</dt>
-              <dd>{{ tx('把文本标签转换为模型能理解的特征。') }}</dd>
-              <dt>VAE</dt>
-              <dd>{{ tx('负责图像和潜空间之间的转换。') }}</dd>
-              <dt>{{ tx('分词器') }}</dt>
-              <dd>{{ tx('通常随 ComfyUI 或底模一起安装，选择根目录更容易找到。') }}</dd>
-            </dl>
-            <p>
-              {{
-                tx(
-                  '分件不齐时，可在扫描结果里只下载缺少的部分。添加后，{0}。',
-                  host
-                    ? tx('在下方选择目标节点并点「填入模型路径」')
-                    : tx('点击「添加到画布」创建底模节点'),
-                )
-              }}
-            </p>
-          </section>
-          <div class="shelf-empty" v-else-if="!error">
-            <component :is="tabs.find((t) => t.id === kind)?.icon" />
-            <h2>
-              {{
-                query
-                  ? tx('没有匹配的资源')
-                  : workflow
-                    ? tx('保存常用工作流')
-                    : kind === 'model'
-                      ? tx('为模型绑定本机路径')
-                      : tx('管理图片与文本标签')
-              }}
-            </h2>
-            <p v-if="!query">
-              {{
-                workflow
-                  ? tx('保存当前画布，之后可从「打开工作流」继续编辑。')
-                  : kind === 'model'
-                    ? supportsSets
-                      ? tx('为底模添加完整管线或分件路径。同一底模可保存多套路径。')
-                      : tx('选择底模类型和本地管线，或单独指定分件。')
-                    : pairsOnly
-                      ? tx('选择正负方向的图片目录，按相对子目录与文件名配对。')
-                      : supportsSets
-                        ? tx('添加图片目录和文本标签，再在工作流中设置训练和验证选项。')
-                        : tx('保存图片目录和文本标签等设置。')
-              }}
-            </p>
-            <button
-              v-if="!query && !modelPage"
-              class="outline empty-action"
-              @click="create(false, pairsOnly)"
-            >
-              <Plus :size="16" />
-              {{ workflow ? tx('保存此画布') : pairsOnly ? tx('创建图片对') : tx('创建{0}条目', title) }}
-            </button>
-            <button v-if="query" class="outline" @click="query = ''">{{ tx('清除搜索') }}</button>
-          </div>
+          <ResourceEmpty
+            v-else-if="!error"
+            :kind="kind"
+            :model-page="modelPage"
+            :has-target="!!host"
+            :filtered="!!query"
+            :pairs-only="pairsOnly"
+            @create="create(false, pairsOnly)"
+            @clear="query = ''"
+          />
         </div>
       </template>
     </section>

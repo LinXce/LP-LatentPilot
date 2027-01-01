@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
-import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { tabIndex } from './menuNavigation'
+import { nextTick, ref, shallowRef, watch } from 'vue'
+import { usePageStrip } from './usePageStrip'
 import { Plus, Workflow, X, ChevronLeft, ChevronRight, LoaderCircle } from '@lucide/vue'
 import { activePage, pages, switchPage, edit } from '../flow/editor'
 import { draftInput, trackDraftInput } from '../flow/draftInput'
@@ -9,9 +11,6 @@ import { requestClose } from '../library/workflowSave'
 import { startOpen } from './setup'
 import WorkflowPageMenu from './WorkflowPageMenu.vue'
 
-const list = ref<HTMLElement>()
-const previous = ref(false),
-  more = ref(false)
 const rename = ref<HTMLInputElement[]>()
 const editing = ref('')
 const draftName = ref('')
@@ -19,30 +18,9 @@ function unsaved(page: Page) {
   return modified(page) || (page === activePage.value && !!draftInput.value)
 }
 const menu = shallowRef<{ page: Page; anchor: HTMLElement }>()
-function overflow() {
-  const el = list.value
-  if (!el) return
-  previous.value = el.scrollLeft > 1
-  more.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
-}
-function reveal(focus = false) {
-  const button = list.value?.querySelector<HTMLButtonElement>('[aria-selected=true]')
-  if (focus) button?.focus({ preventScroll: true })
-  button?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  overflow()
-}
-function slide(direction: number) {
-  list.value?.scrollBy({ left: direction * Math.max(136, list.value.clientWidth * 0.7) })
-}
-function scroll(e: WheelEvent) {
-  if (e.ctrlKey || e.metaKey || !list.value || (!previous.value && !more.value)) return
-  // A delayed scroll event from revealing a narrow tab can arrive after
-  // its menu opened. Only a new user scroll should dismiss it.
+const { previous, more, overflow, reveal, slide, scroll } = usePageStrip(() => {
   menu.value = undefined
-  if (!e.deltaY) return
-  e.preventDefault()
-  list.value.scrollLeft += e.deltaY
-}
+})
 function openMenu(page: Page, e: MouseEvent | KeyboardEvent) {
   const anchor = (e.currentTarget as HTMLElement)
     .closest('.workflow-page')
@@ -82,42 +60,29 @@ function keydown(e: KeyboardEvent, index: number) {
     openMenu(pages.value[index], e)
     return
   }
-  const count = pages.value.length
-  let next: number
   switch (e.key) {
-    case 'ArrowRight':
-      next = (index + 1) % count
-      break
-    case 'ArrowLeft':
-      next = (index + count - 1) % count
-      break
-    case 'Home':
-      next = 0
-      break
-    case 'End':
-      next = count - 1
-      break
     case 'F2':
       e.preventDefault()
       beginRename(pages.value[index])
       return
-    case 'Delete':
+    case 'Delete': {
       e.preventDefault()
-      requestClose(pages.value[index])
+      if (e.repeat) return
+      const page = pages.value[index]
+      requestClose(page)
+      if (!pages.value.includes(page))
+        nextTick(() => {
+          if (document.activeElement === document.body) reveal(true)
+        })
       return
-    default:
-      return
+    }
   }
+  const next = tabIndex(e.key, index, pages.value.length)
+  if (next === undefined) return
   e.preventDefault()
   switchPage(pages.value[next])
   nextTick(() => reveal(true))
 }
-const observer = new ResizeObserver(() => reveal())
-onMounted(() => {
-  observer.observe(list.value!)
-  reveal()
-})
-onBeforeUnmount(() => observer.disconnect())
 watch(
   [activePage, pages, () => activePage.value.flow.name],
   () => {

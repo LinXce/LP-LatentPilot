@@ -2,7 +2,7 @@ import { tx } from '../i18n/core.ts'
 import { projectionPairs } from './methods.ts'
 import { algorithmField, algorithmView, doraKey, magnitudeKey } from './adapterMode'
 import { adapterKey } from './catalog'
-import { canFollowPolicy, mayPlanBF16 } from './acceleration'
+import { canFollowPolicy, mayPlanBF16, policyChoice } from './acceleration'
 import {
   autoCheckpointKey,
   checkpointKey,
@@ -19,15 +19,13 @@ import { users } from './branches'
 import { fallback, inherits } from './groupValues'
 import { computeConflicts, muonPrecisionKeys, placementKeys } from './conditional'
 import { enabled, fieldsFor, shortKey } from './fields'
-import { activeUnit, unitSearch } from './parameterUnits'
+import { activeUnit } from './parameterUnits'
 import { intervalFor, intervalState, intervalKeys, intervalVisible, type IntervalState } from './intervals'
 import { requiredParameter, editorDefault } from './parameterInfo'
 import { acceptsField, effective, parts } from './modules'
 import { grouped, groupScope, providers, providedKeys } from './valueLinks'
 import { budgetKey } from './vramPresets'
-import { matchesMuonMomentum, matchesOptimizer, matchesVramTier } from './nodeSearch'
-import { dataSearchTerm } from './dataNames'
-import { quick, label, rawLabel } from './labels'
+import { quick } from './labels'
 import { doc } from './editor'
 import { specs, snapshot } from '../client'
 import type { Block, Catalog, Field, Params, Spec } from './types'
@@ -181,6 +179,7 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
         (key !== 'output.dora_format' || n.kind !== 'output' || hasDoRA(n))
       const preset = resetOverride(key)
       const checkpoint = hasCheckpointMode(n, key, fields)
+      const policy = policyChoice(n, key, w)
       const value =
         algorithm?.value ??
         (key === 'output.export_ema' && !available
@@ -189,6 +188,8 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
       return {
         key,
         f,
+        policy,
+        autoSelect: checkpoint || (key === 'runtime.adaptive_cache' && !!policy),
         interval: interval?.primary === key ? interval : undefined,
         secondInterval: interval?.mode === 'both' && key === interval.epochs ? interval : undefined,
         resetValue:
@@ -279,58 +280,4 @@ export function changedParameter(row: ParameterRow) {
 
 export function optionalParameter(row: ParameterRow) {
   return row.order === 99 && (!row.required || row.followsTarget)
-}
-
-// Keep both halves of a compound control reachable when filtering. A custom
-// projection cannot be enabled without its target selector and vice versa.
-function filterRows(rows: ParameterRow[], test: (row: ParameterRow) => boolean) {
-  const found = new Set(rows.filter(test))
-  const interval = rows.some((row) => (row.interval || row.secondInterval) && found.has(row))
-  for (const [i, row] of rows.entries()) {
-    if (!row.followsTarget) continue
-    const parent = rows[i - 1]
-    if (parent && (found.has(parent) || found.has(row))) {
-      found.add(parent)
-      found.add(row)
-    }
-  }
-  return rows.filter((row) => (interval && (row.interval || row.secondInterval)) || found.has(row))
-}
-export function modifiedRows(rows: ParameterRow[]) {
-  return filterRows(rows, (row) => row.modified)
-}
-
-export function matchingRows(rows: ParameterRow[], query: string) {
-  const search = dataSearchTerm(query.toLowerCase().trim())
-  if (!search) return rows
-  return filterRows(
-    rows,
-    ({ key, f, interval }) =>
-      (interval &&
-        [
-          interval.title,
-          label(interval.steps),
-          label(interval.epochs),
-          interval.steps,
-          interval.epochs,
-          tx('步数 轮次 同时'),
-        ]
-          .join(' ')
-          .toLowerCase()
-          .includes(search)) ||
-      (key === 'training.optimizer' && matchesOptimizer(search, f.choices)) ||
-      ((key === adapterKey || key === doraKey) &&
-        [doraKey, 'LoRA+', ...f.choices].some((v) => String(v).toLowerCase().includes(search))) ||
-      (key === 'training.muon_momentum_precision' && matchesMuonMomentum(search)) ||
-      (key === budgetKey && matchesVramTier(search)) ||
-      (key === 'data.validation_only' &&
-        tx('数据集用途 参与训练 仅用于验证').toLowerCase().includes(search)) ||
-      (key === 'data.validation_split' &&
-        tx('验证集来源 验证集比例 按比例 独立目录').toLowerCase().includes(search)) ||
-      unitSearch(key, search) ||
-      [key, rawLabel(key), f.editorLabel ?? label(key), f.detail, tx(f.detail)]
-        .join(' ')
-        .toLowerCase()
-        .includes(search),
-  )
 }

@@ -11,6 +11,7 @@ from ..models.int8_sources import QUANTIZE16
 from ..models.nvrtc import compile_kernel
 from ..models.quant import FrozenProjection
 from ..models.residual import has_hooks
+from .hardware import indexed_device
 
 # Each CTA owns one token. Read both halves once. Keep the activation's BF16
 # rounding before optional ConvRot, and the rotated BF16 rounding before INT8.
@@ -145,9 +146,7 @@ def enable(model, device, emit):
     targets = [b for b in model.layers if _eligible(b.proj["ffn_down"], b.kernels)]
     if not targets:
         return None
-    device = torch.device(device)
-    if device.type == "cuda" and device.index is None:
-        device = torch.device("cuda", torch.cuda.current_device())
+    device = indexed_device(torch.device(device))
     try:
         kernel = _compile(device)
         if _matches(kernel, targets, device):

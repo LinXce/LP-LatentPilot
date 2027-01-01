@@ -82,6 +82,24 @@ await withPage(async (page, server) => {
   await exact('我的预设').click()
   await page.locator('.preset-detail h5').first().waitFor()
   await shot('library')
+  const filter = page.getByLabel('搜索预设', { exact: true })
+  await page.keyboard.press('Control+f')
+  assert.ok(await filter.evaluate((el) => el === document.activeElement))
+  await filter.fill('步数和批次')
+  await page.locator('.preset-detail h4').filter({ hasText: '步数和批次' }).waitFor()
+  await filter.press('Escape')
+  assert.equal(await filter.inputValue(), '')
+  await page.locator('.preset-items button').nth(1).waitFor()
+  await filter.press('ArrowDown')
+  await page.keyboard.press('End')
+  assert.ok(
+    await page
+      .locator('.preset-items button')
+      .last()
+      .evaluate((el) => el === document.activeElement),
+  )
+  await page.keyboard.press('Enter')
+  await page.locator('.preset-items button[aria-pressed=true]').waitFor()
   await page.keyboard.press('Escape')
 
   const a = await bucket.boundingBox(),

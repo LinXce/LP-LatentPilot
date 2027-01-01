@@ -84,6 +84,29 @@ class LinuxDistribution(unittest.TestCase):
             installer.check_driver()
             self.assertIn("2 张显卡", notice.call_args.args[0])
 
+    def test_python_reuse_is_offline_and_pinned_to_the_current_lock(self):
+        runtime = b"verified archive"
+        record = json.loads((ROOT / "tools/linux/wheels.json").read_bytes())["python"]
+        record.update(size=len(runtime), digest="sha256:" + hashlib.sha256(runtime).hexdigest())
+        original = self.work / "old.run"
+        header = (ROOT / "tools/linux/header.sh").read_bytes()
+        raw = build_linux.installer(header, {"never-used.txt": b"ignored"}, runtime)
+        original.write_bytes(raw)
+        with patch("urllib.request.urlopen", side_effect=AssertionError("network")), \
+                patch("subprocess.run", side_effect=AssertionError("execution")):
+            self.assertEqual(build_linux.python_archive(original, record), runtime)
+            self.assertEqual(list(self.work.iterdir()), [original])
+            self.assertEqual(original.read_bytes(), raw)
+            original.write_bytes(build_linux.installer(header, {}, runtime[::-1]))
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                build_linux.python_archive(original, record)
+            original.write_bytes(raw[:-8])
+            with self.assertRaisesRegex(ValueError, "校验失败"):
+                build_linux.python_archive(original, record)
+            original.write_bytes(b"invalid")
+            with self.assertRaisesRegex(ValueError, "无法识别"):
+                build_linux.python_archive(original, record)
+
     def test_wheel_directory_requires_explicit_hash_and_exact_size(self):
         row = {"name": "test+cu130.whl", "bytes": 4, "sha256": "0" * 64}
         directory = self.work / "新 路径"
@@ -130,11 +153,19 @@ class LinuxDistribution(unittest.TestCase):
         wheel = self.work / "test.whl"
         wheel.write_bytes(b"data")
         rows = {"test": {"name": wheel.name, "bytes": 4, "sha256": hashlib.sha256(b"data").hexdigest()}}
-        for name, ready, prepare in (("valid", True, False), ("reject", False, False), ("preload", False, True)):
+        for name, ready, prepare in (("valid", True, False), ("reject", False, False), ("preload", False, True),
+                                     ("wrong-engine", True, True)):
             report = {"ok": ready, "cuda": {"available": ready, "cuda": "13.0", "name": "test"}, "errors": []}
+            verify = {"ok": True, "lock": {"managed": True},
+                      "engine_version": "old" if name == "wrong-engine" else installer.__version__}
             stage = self.work / name
             with (patch.object(installer, "ROOT", app), patch.object(installer, "notify"),
-                  patch.object(installer, "run", return_value=json.dumps(report)) as run):
+                  patch.object(installer, "run", side_effect=["", "", json.dumps(verify), json.dumps(report)]) as run):
+                if name == "wrong-engine":
+                    with self.assertRaisesRegex(UserError, "依赖检查"):
+                        installer.provision(stage, self.work, {"test": "1.0"}, rows, prepare)
+                    self.assertEqual(run.call_count, 3)
+                    continue
                 if ready or prepare:
                     installer.provision(stage, self.work, {"test": "1.0"}, rows, prepare)
                 else:

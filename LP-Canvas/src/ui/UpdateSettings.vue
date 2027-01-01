@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tx } from '../i18n/core.ts'
+import { tx, uiLocale } from '../i18n/core.ts'
 import { engineMessage } from '../i18n/engine.ts'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { Check, FolderOpen, RotateCw, PackageCheck, LoaderCircle } from '@lucide/vue'
@@ -8,17 +8,26 @@ import { online, snapshot } from '../client'
 import { activeCount, actionPending, lost, reviewingUpdate } from '../run/state'
 import { reviewShutdown } from '../run/shutdown'
 import { errorMessage } from '../format'
-import { readUpdate, type UpdateState } from './updateState'
+import { readUpdate, updateNotes, type UpdateMessage, type UpdateState } from './updateState'
 
 const version = __CANVAS_VERSION__
 const info = shallowRef<UpdateState>()
 const source = ref(false)
-const pending = ref('')
-const warning = ref('')
+// Keep native text pairs or a local label resolver alive across language changes.
+type Label = UpdateMessage | (() => string)
+const pending = shallowRef<Label>()
+const warning = shallowRef<Label>()
+const useEnglish = computed(() => uiLocale() === 'en-US')
 const confirming = ref(false)
 const available = computed(() =>
   info.value?.state === 'available' || info.value?.state === 'ready' ? info.value : undefined,
 )
+const notes = computed(() => (available.value ? updateNotes(available.value, useEnglish.value) : ''))
+function displayMessage(label: Label) {
+  if (typeof label === 'function') return label()
+  const { message, message_en } = label
+  return useEnglish.value && message_en ? message_en : engineMessage(message)
+}
 watch(available, (item) => {
   reviewingUpdate.value = item?.state === 'ready' || !!item?.dependencies
 })
@@ -33,17 +42,17 @@ const blocked = computed(() =>
 )
 let dispose: (() => void) | undefined
 let timeout: ReturnType<typeof setTimeout> | undefined
-function wait(label: string, nativeDialog = false) {
+function wait(label: Label, nativeDialog = false) {
   clearTimeout(timeout)
   pending.value = label
+  warning.value = undefined
   if (!nativeDialog)
     timeout = setTimeout(() => {
-      pending.value = ''
-      warning.value = tx('未收到更新程序的响应，请稍后重新打开此页。')
+      pending.value = undefined
+      warning.value = () => tx('未收到更新程序的响应，请稍后重新打开此页。')
     }, 180000)
 }
-function send(action: UpdateRequest, label: string) {
-  warning.value = ''
+function send(action: UpdateRequest, label: () => string) {
   confirming.value = false
   wait(label, action === 'update-local')
   requestUpdate(action)
@@ -51,47 +60,56 @@ function send(action: UpdateRequest, label: string) {
 function receive(raw: string) {
   const event = readUpdate(raw)
   clearTimeout(timeout)
-  if (event?.state === 'progress') return wait(event.message)
-  pending.value = ''
+  if (event?.state === 'progress') {
+    wait(event)
+    return
+  }
+  pending.value = undefined
   if (!event || event.state === 'error') {
-    warning.value = event?.message || tx('无法读取版本信息，请重新检查。')
+    warning.value = event?.message ? event : () => tx('无法读取版本信息，请重新检查。')
     return
   }
   if (event.state === 'source') source.value = true
   if ('current' in event) {
     info.value = event
-    warning.value = event.message || ''
+    warning.value = event.message ? { message: event.message, message_en: event.message_en } : undefined
   }
 }
 async function restart() {
   const candidate = available.value
   if (candidate?.state !== 'ready' || blocked.value || pending.value) return
-  warning.value = ''
-  wait(tx('核对本机任务队列…'))
+  wait(() => tx('核对本机任务队列…'))
   try {
     const queue = await reviewShutdown()
-    if (queue.operation) throw Error(tx('正在{0}，请在结束后再重启。', tx(queue.operation.name)))
-    if (queue.jobs.length || blocked.value) throw Error(tx('队列已变化，任务结束后再重启。'))
     if (!dispose) return
-    send(`update-restart:${candidate.token}`, tx('核验更新并保存草稿…'))
+    const operation = queue.operation
+    if (operation || queue.jobs.length || blocked.value) {
+      clearTimeout(timeout)
+      pending.value = undefined
+      warning.value = operation
+        ? () => tx('正在{0}，请在结束后再重启。', tx(operation.name))
+        : () => tx('队列已变化，任务结束后再重启。')
+      return
+    }
+    send(`update-restart:${candidate.token}`, () => tx('核验更新并保存草稿…'))
   } catch (error) {
     clearTimeout(timeout)
-    pending.value = ''
-    warning.value = errorMessage(error)
+    pending.value = undefined
+    warning.value = { message: errorMessage(error) }
   }
 }
 function prepare() {
   const candidate = available.value
   if (!candidate || candidate.state !== 'available') return
-  send(`update-stage:${candidate.token}`, tx('准备并校验更新…'))
+  send(`update-stage:${candidate.token}`, () => tx('准备并校验更新…'))
 }
 function selectPackage() {
-  send('update-local', tx('选择本地文件…'))
+  send('update-local', () => tx('选择本地文件…'))
 }
 onMounted(() => {
   if (!isDesktop) return
   dispose = onUpdate(receive)
-  send('update-status', tx('读取安装信息…'))
+  send('update-status', () => tx('读取安装信息…'))
 })
 onUnmounted(() => {
   reviewingUpdate.value = false
@@ -143,7 +161,7 @@ onUnmounted(() => {
         }}
         <span>{{ (available.bytes / 1048576).toFixed(1) }} MiB</span>
       </h3>
-      <p v-if="available.notes" class="notes">{{ available.notes }}</p>
+      <p v-if="notes" class="notes">{{ notes }}</p>
       <p v-if="available.dependencies">
         {{
           available.state === 'ready'
@@ -187,9 +205,9 @@ onUnmounted(() => {
     <div role="status" aria-live="polite">
       <p v-if="pending" class="working">
         <LoaderCircle :size="16" />
-        {{ engineMessage(pending) }}
+        {{ displayMessage(pending) }}
       </p>
-      <p v-if="warning" class="error">{{ engineMessage(warning) }}</p>
+      <p v-if="warning" class="error">{{ displayMessage(warning) }}</p>
     </div>
     <footer v-if="info && !confirming">
       <div>

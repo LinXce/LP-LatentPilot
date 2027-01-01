@@ -19,7 +19,8 @@ std::wstring paletteFile() {
     return launch.profile + L"\\lp-monitor.ini";
 }
 void loadPreferences() {
-    englishUI = GetPrivateProfileIntW(L"monitor", L"english", 0, paletteFile().c_str()) == 1;
+    englishUI = GetPrivateProfileIntW(L"monitor", L"english", launch.initialEnglish ? 1 : 0,
+                                      paletteFile().c_str()) == 1;
     UINT palette = GetPrivateProfileIntW(L"monitor", L"palette", 0, paletteFile().c_str());
     if (palette > 3) return;
     minimal = (palette & 2) != 0;

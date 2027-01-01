@@ -11,8 +11,9 @@ from lp_service.devices import Monitor
 from lp_service.paths import choose_workspace, local_directory, workspace
 from lp_trainer import __version__
 from lp_trainer.files import UserError, exclusive_lock, lock_held, plain_path, write_json
-from lp_trainer.pins import runtime_busy
+from lp_trainer.pins import pins, runtime_busy
 
+from . import online
 from .install import available, child, maintenance, runtime, verify_runtime
 
 
@@ -46,6 +47,12 @@ def inspect(project, *, cuda=False):
     result = {"engine": __version__, "system": sys.platform, "python": platform.python_version(),
               "webview": webview(), "canvas": (project / "LP-Canvas/dist/index.html").is_file(),
               "sources": available(project), "space_gib": int(shutil.disk_usage(project).free / 2**30)}
+    try:
+        rows = online.packages(pins(project / "LP-Trainer"), project / "tools/provision/windows-wheels.json")
+        result["download"] = online.estimate(rows, project / "local/setup-downloads")
+    except (OSError, ValueError):
+        # A broken online cache or lock must not disable an independent offline repair.
+        result["sources"].remove("online")
     monitor = Monitor()
     try:
         host = monitor.sample()

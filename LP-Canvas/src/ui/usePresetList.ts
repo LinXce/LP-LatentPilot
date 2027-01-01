@@ -4,6 +4,7 @@ import { api, specs } from '../client'
 import { errorMessage } from '../format'
 import { readWorkflow } from '../flow/graph'
 import type { Workflow } from '../flow/types'
+import { useSearchList } from './useSearchList'
 
 interface Item {
   id: string
@@ -31,11 +32,15 @@ export function usePresetList(target?: string, enabled: Ref<boolean> = ref(true)
     loading = ref(false),
     busy = ref(false),
     confirming = ref(false)
-  let listToken = 0,
-    entryToken = 0,
-    timer = 0
+  let listRequest: AbortController | undefined
+  let entryRequest: AbortController | undefined
+  let timer = 0
+  let disposed = false
+  function read<T>(path: string, request: AbortController) {
+    return api<T>(path, undefined, true, AbortSignal.any([request.signal, AbortSignal.timeout(15000)]))
+  }
   function reset() {
-    ++entryToken
+    entryRequest?.abort()
     error.value = ''
     chosen.value = undefined
     flow.value = undefined
@@ -43,8 +48,9 @@ export function usePresetList(target?: string, enabled: Ref<boolean> = ref(true)
   }
   async function page(offset = 0, focus = '') {
     window.clearTimeout(timer)
-    if (!enabled.value) return
-    const token = ++listToken
+    if (!enabled.value || disposed) return
+    listRequest?.abort()
+    const request = (listRequest = new AbortController())
     reset()
     loading.value = true
     try {
@@ -56,43 +62,54 @@ export function usePresetList(target?: string, enabled: Ref<boolean> = ref(true)
         sort: sort.value,
         offset: String(offset),
       })
-      const data = await api<Results>('/library?' + query)
-      if (token !== listToken) return
-      if (!data.items.length && offset && data.total) return void page(Math.max(0, offset - data.limit))
+      const data = await read<Results>('/library?' + query, request)
+      if (request.signal.aborted) return
+      if (!data.items.length && offset && data.total) {
+        const last = Math.floor((data.total - 1) / data.limit) * data.limit
+        return void page(Math.max(0, Math.min(offset - data.limit, last)))
+      }
       result.value = data
       if (data.items.length) void choose(data.items.find((item) => item.id === focus) ?? data.items[0])
     } catch (e) {
-      if (token === listToken) {
+      if (!request.signal.aborted) {
         result.value = undefined
         error.value = errorMessage(e)
       }
     } finally {
-      if (token === listToken) loading.value = false
+      if (!request.signal.aborted) loading.value = false
     }
   }
   watch(
     [search, sort, kind],
     () => {
       window.clearTimeout(timer)
-      ++listToken
+      listRequest?.abort()
       reset()
-      loading.value = true
+      loading.value = enabled.value
+      if (!loading.value) return
       timer = window.setTimeout(() => void page(), 160)
     },
     { flush: 'sync' },
   )
   onBeforeUnmount(() => {
+    disposed = true
     window.clearTimeout(timer)
-    ++listToken
-    ++entryToken
+    listRequest?.abort()
+    entryRequest?.abort()
   })
   async function choose(item: Item) {
+    // Re-selecting a preview must keep the user's checkbox and negative
+    // prompt choices. Explicit refresh goes through page() and resets first.
+    if (chosen.value === item && !error.value) {
+      confirming.value = false
+      return
+    }
     reset()
-    const token = ++entryToken
+    const request = (entryRequest = new AbortController())
     chosen.value = item
     try {
-      const entry = await api<Item & { kind: string; payload: Workflow }>('/library/' + item.id)
-      if (token !== entryToken) return
+      const entry = await read<Item & { kind: string; payload: Workflow }>('/library/' + item.id, request)
+      if (request.signal.aborted) return
       if (entry.kind !== 'preset' || entry.revision !== item.revision)
         throw Error(tx('预设已更改，请刷新后再试'))
       const w = readWorkflow(JSON.stringify(entry.payload))
@@ -101,7 +118,7 @@ export function usePresetList(target?: string, enabled: Ref<boolean> = ref(true)
       if (target && (w.nodes.length !== 1 || w.nodes[0].kind !== target)) throw Error(tx('节点类型不匹配'))
       flow.value = w
     } catch (e) {
-      if (token === entryToken) error.value = errorMessage(e)
+      if (!request.signal.aborted) error.value = errorMessage(e)
     }
   }
   const binding = (item: Item) => ({ id: item.id, revision: item.revision })
@@ -127,7 +144,7 @@ export function usePresetList(target?: string, enabled: Ref<boolean> = ref(true)
     (available) => {
       if (available) void page()
       else {
-        ++listToken
+        listRequest?.abort()
         window.clearTimeout(timer)
         result.value = undefined
         loading.value = false
@@ -140,7 +157,9 @@ export function usePresetList(target?: string, enabled: Ref<boolean> = ref(true)
     search.value = ''
     void page(0, id)
   }
+  const { navigate } = useSearchList(search, chosen)
   return {
+    navigate,
     search,
     sort,
     kind,

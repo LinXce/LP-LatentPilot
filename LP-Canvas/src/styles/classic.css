@@ -9,7 +9,7 @@
   height: 24px;
   flex: none;
 }
-:where([data-design='classic']) .nav-rail {
+:where([data-design='classic']) :is(.nav-anchor, .nav-rail) {
   background: var(--surface);
 }
 :where([data-design='classic']) .brand img {
@@ -67,7 +67,7 @@
     var(--klein);
 }
 :where([data-design='classic']) .folded .rail-highlight::after,
-:where([data-design='classic']) .nav-rail nav:has(.rail-link[aria-current] b) .rail-highlight::after {
+:where([data-design='classic']) .rail-highlight:has(~ b)::after {
   background: var(--klein);
 }
 

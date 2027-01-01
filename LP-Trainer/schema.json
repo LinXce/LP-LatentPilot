@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.6.54",
+  "engine_version": "0.6.57",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",

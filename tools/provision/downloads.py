@@ -214,16 +214,27 @@ def fetch(url: str, dest: Path, size: int, digest: str, notify, *, use_mirrors=F
             # A missing or unreachable mirror should not delay all remaining wheels.
             if failed is not None:
                 failed.add(host)
-    select(endpoint(url).hostname)
+    official = endpoint(url).hostname
+    select(official)
+    restarted = False
     for attempt in range(3):
         try:
+            resumed = partial.exists() and partial.stat().st_size > 0
             actual = _receive(url, partial, size, notify)
             if actual != digest:
                 partial.unlink(missing_ok=True)
+                # A bad cached prefix can poison an otherwise correct official suffix.
+                # Retry from byte zero once, never reuse an unverified composite.
+                if resumed and not restarted and attempt < 2:
+                    restarted = True
+                    select(official)
+                    continue
                 raise UserError("下载文件的 SHA-256 校验失败，已丢弃异常内容。请重试或使用离线包。")
             os.replace(partial, dest)
             return dest
         except (OSError, http.client.HTTPException) as exc:
+            if isinstance(exc, (PermissionError, FileNotFoundError, FileExistsError)):
+                raise
             if isinstance(exc, urllib.error.HTTPError):
                 exc.close()
                 if exc.code == 416:

@@ -23,6 +23,19 @@ from lp_trainer.sampling import due, sigmas
 from tests.fixtures import DIT, tiny_pipeline
 
 
+class PreviewDeviceTests(unittest.TestCase):
+    def test_random_state_is_forked_on_the_requested_device(self):
+        model = torch.nn.Identity()
+        with (patch("torch.random.fork_rng") as fork,
+              patch("torch.cuda.current_device", return_value=2) as current):
+            for name, expected in (("cpu", []), ("cuda:0", [0]), ("cuda", [2])):
+                with self.subTest(device=name), sampling.isolated(model, torch.device(name)):
+                    fork.assert_called_with(devices=expected)
+                    self.assertFalse(model.training)
+                self.assertTrue(model.training)
+            current.assert_called_once_with()
+
+
 class PreviewTests(unittest.TestCase):
     def setUp(self):
         torch.set_num_threads(1)

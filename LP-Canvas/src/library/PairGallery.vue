@@ -2,6 +2,7 @@
 import { tx } from '../i18n/core.ts'
 import { computed, onMounted, onScopeDispose, ref, shallowRef } from 'vue'
 import { RefreshCw } from '@lucide/vue'
+import { frameTask } from '../frame'
 import { api } from '../http'
 import { resolved } from '../flow/resources'
 import type { Collection } from './collections'
@@ -28,14 +29,14 @@ const data = shallowRef<Result>(),
   busy = ref(false)
 const index = ref(0),
   zoom = ref(1),
-  origin = ref('50% 50%')
+  columns = ref<HTMLElement>()
 const images = ref<(Thumb | undefined)[]>([])
 const pair = computed(() => data.value?.items[index.value])
 let scan: AbortController | undefined, decode: AbortController | undefined
 function select(i: number) {
   index.value = i
   images.value = []
-  origin.value = '50% 50%'
+  center()
   decode?.abort()
   const current = (decode = new AbortController())
   const row = pair.value,
@@ -92,11 +93,21 @@ async function load(offset = 0, refresh = false) {
     if (!current.signal.aborted) busy.value = false
   }
 }
+// Keep the pair synchronized without repainting the file list on each move.
+const hover = frameTask<{ host: HTMLElement; x: number; y: number }>(({ host, x, y }) => {
+  if (zoom.value === 1 || !columns.value) return
+  const rect = host.getBoundingClientRect()
+  if (!rect.width || !rect.height) return
+  const left = ((x - rect.left) / rect.width) * 100
+  const top = ((y - rect.top) / rect.height) * 100
+  columns.value.style.setProperty('--pair-origin', left + '% ' + top + '%')
+})
 function pan(e: PointerEvent) {
-  if (zoom.value === 1) return
-  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-  origin.value =
-    ((e.clientX - rect.left) / rect.width) * 100 + '% ' + ((e.clientY - rect.top) / rect.height) * 100 + '%'
+  if (zoom.value > 1) hover.schedule({ host: e.currentTarget as HTMLElement, x: e.clientX, y: e.clientY })
+}
+function center() {
+  hover.cancel()
+  columns.value?.style.removeProperty('--pair-origin')
 }
 const mismatch = computed(() => {
   const [a, b] = images.value
@@ -104,6 +115,7 @@ const mismatch = computed(() => {
 })
 onMounted(() => load())
 onScopeDispose(() => {
+  hover.cancel()
   scan?.abort()
   decode?.abort()
 })
@@ -148,11 +160,11 @@ onScopeDispose(() => {
           {{ tx('仅缺配和重名') }}
         </label>
       </form>
-      <div class="pair-columns">
+      <div ref="columns" class="pair-columns">
         <div v-for="(path, i) in paths" :key="i">
           <strong>{{ i ? tx('正向 +1') : tx('负向 −1') }}</strong>
           <div class="folder" :title="resolved(path)">{{ resolved(path) }}</div>
-          <div class="photo" @pointermove="pan" @pointerleave="origin = '50% 50%'">
+          <div class="photo" @pointermove="pan" @pointerleave="center">
             <span v-if="!pair">{{ tx('无匹配结果') }}</span>
             <span v-else-if="pair.conflict">{{ tx('同名冲突') }}</span>
             <span v-else-if="pair.sides[i] == null">{{ tx('此侧缺图') }}</span>
@@ -163,7 +175,7 @@ onScopeDispose(() => {
                 zoom > 1 ? '/api/v1' + sourceOf(data.keys[i], pair.sides[i]!) + '/large' : images[i]?.url
               "
               @error="images[i] = { error: tx('无法读取预览，请刷新配对图片') }"
-              :style="{ transform: 'scale(' + zoom + ')', transformOrigin: origin }"
+              :style="{ transform: 'scale(' + zoom + ')' }"
             />
             <span v-else>{{ images[i]?.error || tx('加载中…') }}</span>
           </div>
@@ -263,6 +275,7 @@ small,
 }
 .photo img {
   position: absolute;
+  transform-origin: var(--pair-origin, 50% 50%);
   width: 100%;
   height: 100%;
   object-fit: contain;

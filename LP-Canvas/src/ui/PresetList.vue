@@ -25,6 +25,7 @@ const emit = defineEmits<{ close: [] }>()
 
 const {
   search,
+  navigate,
   sort,
   kind,
   result,
@@ -109,12 +110,15 @@ function use() {
     :close-locked="busy"
     @close="emit('close')"
   >
-    <section class="preset-main">
+    <section class="preset-main" @keydown="navigate">
       <div class="preset-tools">
         <label class="preset-filter search-field">
           <Search :size="15" />
           <input
+            ref="searchField"
             v-model="search"
+            :disabled="busy"
+            aria-keyshortcuts="Control+f Meta+f"
             maxlength="120"
             :placeholder="tx('搜索名称或节点')"
             :aria-label="tx('搜索预设')"
@@ -123,6 +127,7 @@ function use() {
         <ParamSelect
           v-if="!target"
           :value="kind"
+          :disabled="busy"
           :aria-label="tx('预设类别')"
           @change="kind = ($event.target as HTMLSelectElement).value"
         >
@@ -132,6 +137,7 @@ function use() {
         </ParamSelect>
         <ParamSelect
           :value="sort"
+          :disabled="busy"
           :aria-label="tx('预设排序')"
           @change="sort = ($event.target as HTMLSelectElement).value"
         >
@@ -147,7 +153,7 @@ function use() {
         <p>{{ tx('右键单个节点保存参数，或框选多个节点保存子工作流。') }}</p>
       </div>
       <div v-else class="preset-split">
-        <div class="preset-items" :aria-label="tx('预设列表')">
+        <div ref="resultsList" class="preset-items" :aria-label="tx('预设列表')">
           <button
             v-for="item in result.items"
             :key="item.id"
@@ -183,7 +189,13 @@ function use() {
               class="preset-option"
               :title="k + ' · ' + JSON.stringify(v)"
             >
-              <input v-if="target" type="checkbox" v-model="wanted" :value="k" :disabled="bound.has(k)" />
+              <input
+                v-if="target"
+                type="checkbox"
+                v-model="wanted"
+                :value="k"
+                :disabled="busy || bound.has(k)"
+              />
               <span>{{ label(k) }}</span>
               <small v-if="target && bound.has(k)">{{ tx('由连线提供') }}</small>
               <b>{{ display(v) || tx('未设置') }}</b>
@@ -210,7 +222,7 @@ function use() {
       </div>
       <p v-if="error || stale" role="alert" class="problem">
         {{ error || tx('当前工作流已更改，请重新打开。') }}
-        <button @click="page()">{{ tx('刷新') }}</button>
+        <button :disabled="busy" @click="page()">{{ tx('刷新') }}</button>
       </p>
     </section>
     <template #footer>
@@ -218,7 +230,7 @@ function use() {
         <Trash2 :size="15" />
         {{ confirming ? tx('确认删除预设') : tx('删除预设') }}
       </button>
-      <button v-if="confirming" @click="confirming = false">{{ tx('保留') }}</button>
+      <button v-if="confirming" :disabled="busy" @click="confirming = false">{{ tx('保留') }}</button>
       <span class="grow" />
       <button
         class="primary"

@@ -3,7 +3,11 @@
 export type Locale = 'zh-CN' | 'en'
 export type Messages = Readonly<Record<string, string>>
 export const localeKey = 'lp.canvas.language'
-export const readLocale = (value: string | null): Locale => (value === 'en' ? 'en' : 'zh-CN')
+// Read once, before the reactive editor/monitor changes <html lang>.
+const initial: Locale =
+  typeof document !== 'undefined' && document.documentElement?.lang === 'en' ? 'en' : 'zh-CN'
+export const readLocale = (value: string | null): Locale =>
+  value === 'en' || value === 'zh-CN' ? value : initial
 
 let language = (): Locale => 'zh-CN'
 let english: Messages = {}

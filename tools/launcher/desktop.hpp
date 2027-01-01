@@ -18,7 +18,7 @@ inline const wchar_t* uiText(const wchar_t* zh, const wchar_t* en) {
 struct Launch {
     unsigned short port;
     std::wstring origin, instance, profile;
-    bool monitor, gpuUI, noPicker;
+    bool monitor, gpuUI, noPicker, initialEnglish;
 };
 
 // Only fixed messages cross the window boundary. No pointers, filenames or commands.

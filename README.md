@@ -22,7 +22,7 @@
 - **[Windows x64](docs/Windows安装.md)**　首次双击 `LP-LatentPilot-Install.exe`，按向导安装依赖。以后打开安装目录中的 `LP-LatentPilot.exe`。
 - **[Linux x86_64](docs/Linux安装.md)**　以普通用户身份执行 `sh ./实际文件名.run`，把文件名替换为你收到的安装包名。安装后默认运行 `~/LP-LatentPilot/LP-LatentPilot`。
 
-按 `Ctrl + ,` 打开 **设置 → 外观 → 界面语言**，可随时切换简体中文和 English。离线手册的语言按钮在顶栏，阅读偏好单独保存。
+新版安装器可选简体中文或 English，首次打开画布时沿用安装语言。按 `Ctrl + ,` 打开 **设置 → 外观 → 界面语言**，可随时切换。离线手册的语言按钮在顶栏，阅读偏好单独保存。
 
 1. **接入底模。** 在「模型管理」导入 ComfyUI 模型、扫描本地目录或手动添加。先核对底模版本和组件，缺件时可选择[下载或修复路径](LP-Canvas/docs/功能与使用指南.md#选对底模和组件)。
 2. **添加数据。** 在「数据集管理」选择图片目录。例如将 `001.png` 和 `001.txt` 放在同一目录，用「检查图片与文本标签」确认配对。整组图片共用一句描述时可选「固定提示词」。
@@ -117,10 +117,10 @@ npm --prefix .\LP-Canvas run build
 
 | 组件 | 版本 | 职责 |
 | --- | --- | --- |
-| [LP-Canvas](LP-Canvas/README.md) | 0.4.60 | 画布、简洁配置、训练面板与任务监视。[55 类节点，232 个可配置参数](LP-Canvas/docs/用户节点手册.md#节点索引)。 |
-| [LP-Trainer](LP-Trainer/README.md) | 0.6.54 | 本机训练引擎、命令行和 API。支持原生 TOML 独立运行。 |
+| [LP-Canvas](LP-Canvas/README.md) | 0.4.63 | 画布、简洁配置、训练面板与任务监视。[55 类节点，232 个可配置参数](LP-Canvas/docs/用户节点手册.md#节点索引)。 |
+| [LP-Trainer](LP-Trainer/README.md) | 0.6.57 | 本机训练引擎、命令行和 API。支持原生 TOML 独立运行。 |
 
-引擎 **v0.6.54** · 本地 API v1 · 工作流格式 1 · 配置格式 1。安装包版本可能与源码不同，以底栏连接信息为准。
+引擎 **v0.6.57** · 本地 API v1 · 工作流格式 1 · 配置格式 1。安装包版本可能与源码不同，以底栏连接信息为准。
 
 - **使用与排错**　[常见问题](LP-Canvas/docs/功能与使用指南.md#常见问题) · [诊断与恢复](LP-Trainer/docs/09-诊断与故障恢复.md) · [训练性能分析](LP-Canvas/docs/用户节点手册.md#训练性能分析)
 - **底模指南**　[MOSS](LP-Trainer/docs/05-MOSS训练指南.md) · [Anima](LP-Trainer/docs/17-Anima.md) · [Krea 2](LP-Trainer/docs/18-Krea2.md)

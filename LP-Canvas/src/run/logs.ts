@@ -1,8 +1,15 @@
 import { engineMessage } from '../i18n/engine.ts'
-import { tx, messageMap } from '../i18n/core.ts'
+import { dateFormatter, tx, messageMap } from '../i18n/core.ts'
 import { display } from '../flow/labels.ts'
 import { rotationStatus } from './operatorEvents.ts'
 import { speed, stages, statuses, type EventRow } from './protocol'
+
+const clock = dateFormatter({ timeStyle: 'medium', hourCycle: 'h23' })
+export function eventTime(seconds: number) {
+  const date = new Date(seconds * 1000)
+  return Number.isFinite(date.getTime()) ? clock.format(date) : '—'
+}
+
 const kinds: Record<string, string> = messageMap({
   training: '开始训练',
   prepared: '输入已就绪',

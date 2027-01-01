@@ -2,6 +2,7 @@
 
 import time
 from collections import Counter
+from functools import lru_cache
 
 from lp_trainer.data.layout import normalize, tag_names
 from lp_trainer.data.samples import validate_layout
@@ -13,6 +14,12 @@ ISSUES = ("unreadable", "bad_caption", "duplicate", "small", "wide")
 FILTERS = ("review", *ISSUES)
 _BITS = {key: 1 << i for i, key in enumerate(ISSUES)}
 _BATCH = 24
+
+
+@lru_cache(maxsize=1 << len(ISSUES))
+def _issue_names(bits):
+    """Only the bit mask is shared. No per-image names, paths or session data."""
+    return ("review", *(key for key, flag in _BITS.items() if bits & flag))
 
 
 class Quality:
@@ -108,7 +115,7 @@ class Quality:
         bits = self.flags[i]
         if not bits:
             return ("review",) if state in ("missing", "conflict") else ()
-        return ("review", *(key for key, flag in _BITS.items() if bits & flag))
+        return _issue_names(bits)
 
     def peer(self, i, entries):
         group = self.groups.get(i)

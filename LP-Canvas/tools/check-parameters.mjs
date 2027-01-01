@@ -49,25 +49,42 @@ await withPage(async (page, server) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.locator('.animate-cards').waitFor()
   await page.evaluate(() => {
-    window.transitions = []
-    document.addEventListener('transitionrun', (e) => {
-      if (e.target.matches('.adapter > header,.adapter .card-detail'))
-        window.transitions.push([e.target.tagName, e.propertyName].join(':'))
-    })
+    // The header uses CSS and the detail uses Web Animations. Observe the
+    // rendered fade in both directions, including the non-interactive exit.
+    const state = (window.cardMotion = { header: false, entering: false, leaving: false })
+    const sample = () => {
+      const card = document.querySelector('.adapter.block')
+      const heading = card?.querySelector('header')
+      if (heading?.getAnimations().some((a) => a.transitionProperty === 'transform')) state.header = true
+      const detail = card?.querySelector('.card-detail')
+      if (detail) {
+        const alpha = Number(getComputedStyle(detail).opacity)
+        if (alpha > 0 && alpha < 1) {
+          if (detail.inert) state.leaving = true
+          else if (state.leaving) state.entering = true
+        }
+      }
+      if (!state.entering) requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
   })
   for (let i = 0; i < 4; i++) await button('缩小').click()
-  await page.locator('.adapter.compact .card-detail').waitFor({ state: 'detached' })
-  await page.waitForFunction(
-    () => window.transitions.includes('HEADER:transform') && window.transitions.includes('DIV:opacity'),
-  )
+  await page.locator('.adapter.compact').waitFor()
+  await page.locator('.adapter .card-detail').waitFor({ state: 'detached' })
+  assert.ok(await page.evaluate(() => window.cardMotion.header && window.cardMotion.leaving))
   assert.equal((await card('adapter').locator('.pin').count()) > 0, true)
   assert.equal(await rank.count(), 0)
-  await page.evaluate(() => (window.transitions.length = 0))
   await card('adapter').locator('header strong').dblclick()
   await rank.waitFor()
-  await page.waitForFunction(() => window.transitions.includes('DIV:opacity'))
+  await page.waitForFunction(() => window.cardMotion.entering)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.locator('.animate-cards').waitFor({ state: 'detached' })
+  assert.equal(
+    await card('adapter')
+      .locator('.card-detail')
+      .evaluate((el) => getComputedStyle(el).opacity),
+    '1',
+  )
   await fit()
   assert.equal(await xy('adapter'), start)
   // Plain values can be edited with the inspector closed, including Esc/invalid rollback.
@@ -188,7 +205,7 @@ await withPage(async (page, server) => {
   assert.equal(await field('sample.prompts').count(), 1)
   await back()
   await fit()
-  await option('prompts', 'sample.prompts', 'button').click()
+  await option('prompts', 'sample.prompts', 'button.prop').click()
   await fill(dialog.getByLabel('采样提示词 1', { exact: true }), 'blue')
   await fill(dialog.getByLabel('图片 1 宽度'), '768')
   await fill(dialog.getByLabel('图片 1 高度'), '1024')
@@ -196,7 +213,7 @@ await withPage(async (page, server) => {
   await fill(dialog.getByLabel('采样提示词 2', { exact: true }), 'red')
   await button('交换图片 2 宽高', dialog).click()
   await button('完成', dialog).click()
-  assert.match(await option('prompts', 'sample.prompts', 'button').innerText(), /2 项/)
+  assert.match(await option('prompts', 'sample.prompts', 'button.prop').innerText(), /2 项/)
   const previousZoom = await zoom.innerText()
   await open()
   assert.deepEqual(

@@ -8,7 +8,7 @@ from pathlib import Path
 from lp_trainer.files import UserError, empty_directory, plain_path, read_json, sha256, write_json
 from lp_trainer.pins import managed
 
-from . import install, release, switch
+from . import install, language, release, switch
 from .inventory import checked, platform_check, relative
 
 
@@ -60,6 +60,7 @@ def fresh(source, target, notify):
         _copy(source, stage, info, kit=True)
         write_json(stage / release.MANIFEST, info, replace=False)
         (stage / "local/setup-pending").touch(exist_ok=False)
+        language.remember(stage)
         if target.exists():
             if not empty_directory(target):
                 raise UserError("目录已有内容，未覆盖")
@@ -97,7 +98,8 @@ def _validate(target, info, has_runtime):
             raise UserError("新版本与运行环境不匹配")
 
 
-def _upgrade(target, source, current, incoming, notify, *, online=False, archive=None, prepared=None):
+def _upgrade(target, source, current, incoming, notify, *, online=False, archive=None, prepared=None,
+             use_mirrors=True):
     """Use the existing interpreter for in-app updates. Swap a new runtime only after verification."""
     if not release.compare(current, incoming):
         return {"current": True, "revision": current["revision"]}
@@ -143,7 +145,8 @@ def _upgrade(target, source, current, incoming, notify, *, online=False, archive
             groups.append("local/installer")
             if installed:
                 install.install(staged, "archive" if archive else "online", notify, archive=archive,
-                                cache=target / "local/setup-downloads", engine=incoming["trainer"])
+                                cache=target / "local/setup-downloads", engine=incoming["trainer"],
+                                use_mirrors=use_mirrors)
                 groups.append("local/runtime")
         else:
             # Keep the old bootstrap (including any original full offline ZIP) and runtime in place.
@@ -156,7 +159,7 @@ def _upgrade(target, source, current, incoming, notify, *, online=False, archive
     return {**result, "reused": installed and not replacing}
 
 
-def from_installer(source, target, notify, *, online=False, archive=None):
+def from_installer(source, target, notify, *, online=False, archive=None, use_mirrors=True):
     platform_check()
     target = location(target)
     incoming = release.read(source)
@@ -169,11 +172,13 @@ def from_installer(source, target, notify, *, online=False, archive=None):
             release.compare(current, incoming)
             if not plain_path(target / release.KIT).exists() and current["lock"] == incoming["lock"]:
                 current = _restore_bootstrap(source, target, current, incoming, notify)
-            result = _upgrade(target, source, current, incoming, notify, online=online, archive=archive)
+            result = _upgrade(target, source, current, incoming, notify, online=online, archive=archive,
+                              use_mirrors=use_mirrors)
     else:
         result = fresh(source, target, notify)
     if (online or archive) and not managed(target / "local/runtime"):
-        result["runtime"] = install.install(target, "archive" if archive else "online", notify, archive=archive)
+        result["runtime"] = install.install(target, "archive" if archive else "online", notify, archive=archive,
+                                            use_mirrors=use_mirrors)
     return result
 
 

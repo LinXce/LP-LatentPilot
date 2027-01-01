@@ -37,7 +37,11 @@ watch(
     rows.value = []
     emit('change')
     try {
-      const query = new URLSearchParams({ limit: String(limit), offset: String(index * limit) })
+      const query = new URLSearchParams({
+        limit: String(limit),
+        offset: String(index * limit),
+        compact: 'true',
+      })
       if (branch) {
         query.set('workflow', props.workflow)
         query.set('target', branch)

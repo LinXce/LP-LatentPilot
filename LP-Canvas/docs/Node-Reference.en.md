@@ -2,7 +2,7 @@
 
 [简体中文](用户节点手册.md) · [User guide](User-Guide.en.md) · [Node index](#node-index)
 
-**Change language**　Use the top bar in the offline handbook or the language link above in Markdown. In the trainer, press `Ctrl + ,`, open Appearance and select **English** or **简体中文** under **界面语言 / Language**. The canvas, form editors and compact monitor use the same preference. The names you enter, prompts, paths, native keys and submitted snapshots retain their original values. System dialogs, raw logs and unrecognized service messages can use the original language.
+**Change language**　Use the top bar in the offline handbook or the language link above in Markdown. In the trainer, press `Ctrl + ,`, open Appearance and select **English** or **简体中文** under **界面语言 / Language**. The canvas, form editors and compact monitor share the language selected during setup until you choose a different one in the app. Your saved desktop or browser preference takes priority. The names you enter, prompts, paths, native keys and submitted snapshots retain their original values. System dialogs, raw logs and unrecognized service messages can use the original language.
 
 Search by label or by native key, such as `training.learning_rate`. The latter is identical in both editions.
 
@@ -18,7 +18,7 @@ Search by label or by native key, such as `training.learning_rate`. The latter i
 
 ## Node index
 
-For **LP-Canvas 0.4.60** and **LP-Trainer 0.6.54**. Workflow format 1, local API v1.
+For **LP-Canvas 0.4.63** and **LP-Trainer 0.6.57**. Workflow format 1, local API v1.
 
 **55 node types** in 9 groups. There are 3 model families with 3 starter workflows each and 13 additional examples. The 16 model and adapter combinations expose **232 configurable fields** plus 7 managed fields. The 31 components reuse 106 existing fields.
 
@@ -102,6 +102,12 @@ Use this view for common single-branch edits. Return to Canvas to switch or conn
 
 ### Edit on the canvas or in the training panel
 
+Press `Ctrl + F` in the parameter sidebar or training panel. Search for a label or a field name such as `training.batch_size`. In the search box, press `Enter` to jump to the first matching field or `Esc` to clear the search and return to your previous position. While composing text, Enter confirms the input method's suggestion.
+
+The training panel lists every matching group in the directory and counts all matching fields. Large searches show up to 18 groups per page, normally within 128 fields. A node stays on one page. Click a directory entry to jump straight to its page. Clear the search to return to your original group and page.
+
+When you zoom in, selected nodes and nodes near the center show details first. Pinch with two fingers to zoom and lift one finger to continue panning. The canvas respects the system setting for reduced motion.
+
 Click a card title to select it. Edit numeric fields, choices and toggles directly on the card. Use **Expand details** for additional rows, the sliders button to see all parameters for one node, or the expand button in the Node parameters header to open the Training panel. In a narrow sidebar, look for **Parameters** and an expand icon or **Panel**. Fields can be grouped into optional components. Search `Ctrl + F` by visible name or key. Explicit template and import values also count as changes.
 
 | Setting | Modes | Meaning |
@@ -163,6 +169,8 @@ Right-click a node and save chosen settings as a preset. For a group, select its
 Open the preflight overview and look at the training plan. Read exports, checkpoints, validation and sampling as separate event sequences. Inspect first and final events as well as periodic intervals. A scheduled event and a final event of the same kind at one step count once. Recheck the timeline after changing batches or duration.
 
 ### Reorder jobs and manage history
+
+With focus in History or Favorites, press `Ctrl + F` to search, then `↓` to enter the results. Use `↑` and `↓` to move the focus and `Enter` to open a job. Browsing results leaves the queue order intact. Resource lists and the prompt library use the same keys. Collections with more than six model path groups or datasets show a filter above the list. With focus inside the group, press `Ctrl + F` to search by name or path. Moving with the arrow keys keeps the current selection until you press `Enter`.
 
 Pause the queue before reorganizing later jobs if needed. The active run keeps going. In Queued, drag a waiting job or use Alt + ↑ / ↓. Resume the queue after checking the order. An estimated start depends on preceding jobs and known preparation or postprocessing times.
 
@@ -389,6 +397,8 @@ Keep regularization off on the primary dataset. Add a second dataset and select 
 Select an authorized root or choose a local folder using the picker. Select the intended model group or dataset entry and apply to the target. Look for shared-branch warnings. Verify every active source in preflight. Choosing a different library entry or changing a linked folder after preflight requires a new check.
 
 #### Dataset gallery
+
+Focus a thumbnail and use the arrow keys to select an image. Left and right can cross pages. `Home` and `End` select the first and last items on this page. Use `Page Up` and `Page Down` to switch pages. Press `Enter` to open the large preview, then zoom with the wheel or a pinch and drag to pan. Press `Esc` to return focus to the current thumbnail, even after changing pages.
 
 Hover over a linked dataset card to see a thumbnail when available. Open the gallery to inspect original images, paths and captions. Refresh after files move. The preprocessing preview shows crops, effective dimensions and processed captions. Sampling generates new images using the model and is a separate operation.
 

@@ -1,8 +1,25 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { eventClusters, groupMarkers, marker, type EventRecord } from '../src/run/curveEvents.ts'
-import { geometry, series, stepX, width, margin } from '../src/run/curves.ts'
+import { geometry, series, stepX, width, margin, wheelWindow, zoomAt } from '../src/run/curves.ts'
 import type { Progress } from '../src/run/protocol.ts'
+
+test('curve wheel input preserves each anchor and leaves exhausted axes to the parent', () => {
+  const full = { start: 101, end: 8101 }
+  const rect = { left: 30, width: width * 2 }
+  const left = { deltaX: 0, deltaY: -80, shiftKey: false, clientX: 30 }
+  const right = { ...left, clientX: 30 + rect.width }
+  const zoomed = wheelWindow(full, full, left, rect)!
+  assert.deepEqual(zoomed, zoomAt(full, full, 0.75, 0))
+  assert.deepEqual(wheelWindow(full, zoomed, right, rect), zoomAt(full, zoomed, 0.75, 1))
+  const shift = wheelWindow(full, zoomed, { ...left, shiftKey: true, deltaY: rect.width / 4 }, rect)
+  assert.deepEqual(shift, { start: 1601, end: 7601 })
+  assert.deepEqual(wheelWindow(full, zoomed, { ...left, deltaX: rect.width / 4 }, rect), shift)
+  assert.equal(wheelWindow(full, full, { ...left, deltaY: 10 }, rect), undefined)
+  assert.equal(wheelWindow(full, full, { ...left, shiftKey: true }, rect), undefined)
+  assert.equal(wheelWindow(full, { start: 101, end: 102 }, left, rect), undefined)
+  assert.equal(wheelWindow(full, full, left, { ...rect, width: 0 }), undefined)
+})
 
 test('only actual completion, measured validation, and acknowledged controls mark a step', () => {
   const rows: EventRecord[] = [

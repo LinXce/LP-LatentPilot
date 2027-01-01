@@ -70,6 +70,35 @@ async function resumeParameterPanel(browser, url) {
     assert.equal(await dirty.count(), 0)
     await page.keyboard.press('Control+y')
     assert.equal(await dirty.count(), 1)
+    // Another launch can request the lightweight monitor while the editor
+    // is covered by Settings. Ask now and keep the original page on cancel.
+    await page.locator('.settings-trigger').click()
+    const stay = page.getByRole('button', { name: '留在画布', exact: true })
+    await send('monitor')
+    await stay.waitFor({ timeout: 2000 })
+    await send('monitor')
+    assert.equal(await stay.count(), 1)
+    await stay.click()
+    assert.equal(await page.locator('dialog[open]').count(), 0)
+    assert.equal(await page.locator('.return-board').count(), 1)
+    await page.locator('.return-board').click()
+    assert.equal(await page.locator('.run-panel').count(), 0)
+    assert.equal(await batch.inputValue(), '7')
+    assert.ok(!(await page.evaluate(() => window.closeTests.messages)).includes('monitor-light'))
+    console.log('PASS external monitor request visible over Settings and cancel keeps current editor')
+    await page.locator('.settings-trigger').click()
+    await send('monitor')
+    const confirm = page.getByRole('button', { name: '保存草稿并切换', exact: true })
+    await confirm.evaluate((button) => {
+      button.click()
+      button.click()
+    })
+    await response('monitor-light')
+    assert.equal(
+      await page.evaluate(() => window.closeTests.messages.filter((m) => m === 'monitor-light').length),
+      1,
+    )
+    await page.locator('.return-board').click()
     await checkPageStrip(page)
     console.log(
       'PASS desktop bridge commits a focused panel field and restores panel and undo after parking',

@@ -158,11 +158,40 @@ def transfer(src, dest, record, name):
         raise UserError(f"文件校验不通过 {name}")
 
 
-def copy_files(source, target, index):
+def verify_files(folder, rows, progress=None):
+    """Verify an existing runtime or an offline build input without copying it."""
+    size = validate_index(rows)
+    file_at = reader(folder)
+    for i, (name, rec) in enumerate(rows.items()):
+        if progress and i % 500 == 0:
+            progress(i, len(rows))
+        with file_at(name).open("rb") as src:
+            transfer(src, None, rec, name)
+    return size
+
+
+def copy_files(source, target, index, *, from_scratch=False):
     file = reader(source)
+    folders = set()
     for name, rec in index.items():
         path = file(name)
         dest = target / name
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.parent not in folders:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            folders.add(dest.parent)
+        if from_scratch:
+            # Only for a private pip --target directory on the same volume.
+            # Move just the verified RECORD entries, never an entire site-packages.
+            stat_info = path.stat()
+            if (stat_info.st_nlink != 1 or stat_info.st_size != rec[0] or sha256(path) != rec[1]
+                    or dest.exists()):
+                raise UserError(f"文件校验不通过 {name}")
+            try:
+                path.rename(dest)
+                continue
+            except PermissionError:
+                # A scanner can temporarily deny a rename while still allowing
+                # reads. Retain exclusive creation and full verification below.
+                pass
         with path.open("rb") as src, dest.open("xb") as out:
             transfer(src, out, rec, name)

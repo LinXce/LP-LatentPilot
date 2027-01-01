@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
-import { onMounted, onBeforeUnmount, shallowRef, computed, defineAsyncComponent, watch } from 'vue'
+import { shallowRef, computed, defineAsyncComponent, watch } from 'vue'
 import {
   Pause,
   Play,
@@ -16,31 +16,14 @@ import {
   Images,
 } from '@lucide/vue'
 import { isTrialWeight } from './trialPlan'
-import {
-  current,
-  doc,
-  inspector,
-  inspecting,
-  leaveSnapshot,
-  readonly,
-  pages,
-  saveBeforeNavigation,
-  saveBeforeClose,
-  saveToTray,
-  restoredSession,
-} from '../flow/editor'
+import { doc, inspecting, leaveSnapshot, readonly } from '../flow/editor'
 import { motion } from '../theme'
 import { prepareOpen } from '../ui/setup'
 import { locating } from './locate'
-import { pageBusy } from '../library/state'
-import { forgetParkedHistory } from '../flow/trayHistory'
-import { connectDesktop, showLightMonitor } from '../desktop'
-import { lockedDialogs } from '../exitGate'
 import { inspectRun, loadingGraph } from './history'
-import Modal from '../ui/Modal.vue'
 import ControlDialog from './ControlDialog.vue'
 import LiveDialog from './LiveDialog.vue'
-import { online, snapshot, notify } from '../client'
+import { online, snapshot } from '../client'
 import {
   activeCount,
   editorVisible,
@@ -49,19 +32,20 @@ import {
   paused,
   total,
   runs,
+  runTabs as tabs,
   target,
   tab,
   lost,
   actionPending,
 } from './state'
-import { monitor, pause, refresh, forgetDeleted } from './monitor'
-import { pending, busy } from './submission'
+import { pause, refresh, forgetDeleted } from './monitor'
+import { busy } from './submission'
 import { type Run, stageText, percent, finished } from './protocol'
 import History from './History.vue'
 import Gallery from './Gallery.vue'
 import Artifacts from './Artifacts.vue'
 import RunMeta, { forgetNotes } from './RunMeta.vue'
-import { isObserver, keepObservations, forgetObservations } from './observers'
+import { keepObservations, forgetObservations } from './observers'
 import { oneRecord, type HistoryRemoval } from './historyDeletion'
 import DeleteHistoryDialog from './DeleteHistoryDialog.vue'
 import { followAssets, data as results, error as artifactError } from './assets'
@@ -72,7 +56,7 @@ import LogList from './LogList.vue'
 import ResizeGrip from '../ui/ResizeGrip.vue'
 import { useMonitorHeight } from './monitorHeight'
 const monitorPanel = shallowRef<HTMLElement>()
-const emit = defineEmits<{ trials: [run: Run] }>()
+const emit = defineEmits<{ trials: [run: Run]; monitor: [] }>()
 const trialSource = computed(() => {
   const run = target.value,
     files = results.value?.exports
@@ -96,64 +80,6 @@ const {
 } = useMonitorHeight(monitorPanel)
 followAssets()
 keepObservations()
-let stop: () => void
-let disconnect: (() => void) | undefined
-onMounted(() => {
-  if (restoredSession) {
-    panel.value = restoredSession.panel
-    if (tabs.includes(restoredSession.tab)) tab.value = restoredSession.tab
-  }
-  stop = monitor({
-    workflowId: () => doc.value.id,
-    hasObservers: () => doc.value.nodes.some(isObserver),
-    showLabels: () => inspector.value && !readonly.value && current.value?.kind === 'train',
-  })
-  disconnect = connectDesktop(
-    saveBeforeClose,
-    () => {
-      // A second EXE can request the monitor before the first catalog fetch.
-      // The launcher has independently verified the service for this request.
-      if (
-        readonly.value ||
-        busy.value ||
-        actionPending.value ||
-        loadingGraph.value ||
-        switching.value ||
-        document.querySelector('dialog[open]') ||
-        (online.value && !snapshot.value.capabilities.features.includes('monitor'))
-      )
-        return
-      panel.value = true
-      openMonitor()
-    },
-    () =>
-      !busy.value &&
-      !actionPending.value &&
-      !loadingGraph.value &&
-      !pending.value &&
-      !pageBusy.value &&
-      !switching.value &&
-      !document.querySelector('dialog[open]') &&
-      saveToTray(panel.value, tab.value),
-    forgetParkedHistory,
-    (legacy) => {
-      if (
-        !busy.value &&
-        !actionPending.value &&
-        !pageBusy.value &&
-        !pages.value.some((page) => page.saving) &&
-        !lockedDialogs.value
-      )
-        return false
-      if (legacy) notify(tx('操作正在提交，请稍后再关闭窗口'))
-      return true
-    },
-  )
-})
-onBeforeUnmount(() => {
-  stop?.()
-  disconnect?.()
-})
 const confirming = shallowRef<Run>()
 const removal = shallowRef<HistoryRemoval>()
 function removed(keys: string[], revision: number) {
@@ -178,7 +104,6 @@ watch(
       if (!panel.value) removal.value = undefined
       controlling.value = undefined
       confirming.value = undefined
-      switching.value = false
     }
   },
 )
@@ -195,15 +120,6 @@ const needsRecovery = computed(() => {
       results.value?.metrics?.sample_errors)
   )
 })
-const switching = shallowRef(false)
-function openMonitor() {
-  if (!switching.value && pages.value.some((p) => p.undo.length || p.redo.length)) {
-    switching.value = true
-    return
-  }
-  switching.value = false
-  if (saveBeforeNavigation()) showLightMonitor()
-}
 const mismatch = computed(() => {
   const row = target.value
   if (!row) return ''
@@ -226,14 +142,27 @@ const baseline = shallowRef<Experiment>()
 watch([panel, tab], ([shown, active]) => {
   if (!shown || active !== '对比') baseline.value = undefined
 })
-const tabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对比']
+// Give the editor its final size immediately. The departing panel stays
+// anchored to the real status bar, including wrapped text on small screens.
+function dismissPanel(element: Element) {
+  if (!(element instanceof HTMLElement)) return
+  const footer = element.parentElement?.querySelector<HTMLElement>(':scope > .bar')
+  if (footer && !element.closest('[inert]')) {
+    if (element.contains(document.activeElement))
+      footer.querySelector<HTMLButtonElement>('.panel-toggle')?.focus({ preventScroll: true })
+    if (motion.value) element.style.setProperty('--monitor-bottom', footer.offsetHeight + 'px')
+  }
+  element.inert = true
+}
 </script>
 <template>
-  <Transition name="dismiss" :css="motion">
+  <Transition name="dismiss" :css="motion" @before-leave="dismissPanel">
     <section
       v-if="panel && editorVisible"
       ref="monitorPanel"
       class="run-panel"
+      :class="{ full: expanded }"
+      data-find-scope
       :aria-label="tx('训练监视器')"
       :style="heightStyle"
     >
@@ -327,7 +256,7 @@ const tabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对�
           :disabled="busy || actionPending || loadingGraph || lost"
           :aria-label="tx('轻量监视')"
           :title="tx('轻量监视 · 释放画布，只显示训练摘要，返回可继续编辑')"
-          @click="openMonitor"
+          @click="$emit('monitor')"
         >
           <Gauge :size="15" />
           <span>{{ tx('轻量监视') }}</span>
@@ -387,17 +316,6 @@ const tabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对�
         @close="removal = undefined"
         @removed="removed"
       />
-      <Modal v-if="switching" :title="tx('切换到轻量监视')" @close="switching = false">
-        <p>
-          {{
-            tx('训练会继续，所有页签的草稿将缓存在本机。返回时可以接着编辑，各页签的撤销和重做记录会清空。')
-          }}
-        </p>
-        <template #footer>
-          <button @click="switching = false">{{ tx('留在画布') }}</button>
-          <button class="primary" @click="openMonitor">{{ tx('保存草稿并切换') }}</button>
-        </template>
-      </Modal>
       <ControlDialog v-if="confirming" :requested="confirming" @close="confirming = undefined" />
       <LiveDialog v-if="controlling" :run-id="controlling" @close="controlling = undefined" />
       <RecoveryDialog

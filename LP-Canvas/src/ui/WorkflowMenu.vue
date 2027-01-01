@@ -29,6 +29,7 @@ import { importDialog } from '../flow/preflight'
 import WorkflowPicker from './WorkflowPicker.vue'
 import { prepareOpen, startOpen } from './setup'
 import { dismissOutside } from './menuDismiss'
+import { moveMenuFocus } from './menuNavigation'
 
 const root = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
@@ -96,19 +97,8 @@ function keydown(e: KeyboardEvent) {
     e.preventDefault()
     if (nameField.value) nameField.value.value = doc.value.name
     close()
-  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    const options = [
-      ...root.value!.querySelectorAll<HTMLElement>(
-        '.file-menu input,.file-menu button:enabled:not([tabindex="-1"])',
-      ),
-    ].filter((el) => el.getClientRects().length > 0)
-    if (!options.length) return
-    e.preventDefault()
-    const index = options.indexOf(e.target as HTMLElement)
-    const delta = e.key === 'ArrowDown' ? 1 : -1
-    const next = (Math.max(index, delta === 1 ? -1 : 0) + delta + options.length) % options.length
-    options[next].focus()
-  }
+  } else if (root.value)
+    moveMenuFocus(e, root.value, '.file-menu input,.file-menu button:enabled:not([tabindex="-1"])')
 }
 </script>
 <template>

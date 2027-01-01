@@ -4,7 +4,10 @@ import { api, updateRoots } from '../../client'
 import { errorMessage } from '../../format'
 import type { Params } from '../../flow/types'
 
-export type ModelTool = 'scan' | 'comfy' | 'repair' | 'download' | 'quantize'
+export type ModelTool =
+  | { id: 'scan' | 'comfy' | 'repair' }
+  | { id: 'download'; initial?: ScannedModel }
+  | { id: 'quantize'; progress: boolean }
 export const partNames = messageMap({
   transformer: '主模型 DiT',
   text_encoder: '文本编码器',
@@ -102,7 +105,7 @@ export function useModelActivity(
           }
           if (!disposed) follow()
         } catch {
-          label.value = ''
+          if (!disposed) label.value = ''
         }
       }
       void check()

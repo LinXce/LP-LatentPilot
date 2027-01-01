@@ -1,6 +1,6 @@
 {
   "name": "lp-canvas",
-  "version": "0.4.60",
+  "version": "0.4.63",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -18,7 +18,8 @@
     "test:dev": "node tools/check-dev.mjs",
     "format:check": "prettier --check \"src/**/*.{vue,ts,css}\" \"tests/*.ts\" \"tools/*.{mjs,ts}\" \"tools/benchmark/*.{js,css}\" vite.config.ts",
     "preview": "vite preview --host 127.0.0.1",
-    "benchmark": "node tools/benchmark.mjs"
+    "benchmark": "node tools/benchmark.mjs",
+    "measure:gestures": "node tools/measure-gestures.mjs"
   },
   "dependencies": {
     "@lucide/vue": "1.94.0",

@@ -7,7 +7,6 @@ import io
 import json
 import os
 import re
-import shutil
 import sys
 import tarfile
 import tempfile
@@ -16,10 +15,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from suite_files import PRIVATE, ROOT, SUITE, collect, is_link
+from suite_files import ROOT, SUITE, collect, is_link
 
 sys.path.insert(0, str(ROOT / "LP-Trainer/src"))
 
+from build_assets import canvas
 from lp_trainer import __version__
 from lp_trainer.files import plain_path, sha256
 from lp_trainer.pins import linux_packages, pins
@@ -39,59 +39,84 @@ REQUIRED = {
     )),
     "LP-Trainer/src/lp_trainer/__main__.py", "LP-Trainer/src/lp_service/api.py",
     "tools/linux/installer.py", "tools/linux/launch.py", "tools/linux/wheels.json", "tools/linux/THIRD_PARTY.txt",
-    *("tools/provision/" + module + ".py" for module in ("__init__", "online", "downloads", "inventory")),
+    *("tools/provision/" + module + ".py" for module in (
+        "__init__", "online", "downloads", "inventory", "language", "english")),
 }
 
 
-def python_archive(path, record):
-    name = record["name"]
-    url = record["browser_download_url"]
-    if (not re.fullmatch(r"cpython-3\.12\.\d+\+\d{8}-x86_64-unknown-linux-gnu-install_only_stripped\.tar\.gz", name)
+def archive_location(path, record):
+    if not isinstance(record, dict):
+        raise ValueError("Python 运行时清单无效")
+    name = record.get("name")
+    url = record.get("browser_download_url")
+    if (not isinstance(name, str)
+            or not re.fullmatch(r"cpython-3\.12\.\d+\+\d{8}-x86_64-unknown-linux-gnu-install_only_stripped\.tar\.gz", name)
             or url != "https://github.com/astral-sh/python-build-standalone/releases/download/"
             + name.split("+")[1][:8] + "/" + name.replace("+", "%2B")
-            or not 0 < record["size"] < 80 << 20):
+            or type(record.get("size")) is not int or not 0 < record["size"] < 80 << 20
+            or not re.fullmatch(r"sha256:[a-f0-9]{64}", str(record.get("digest")))):
         raise ValueError("Python 运行时清单无效")
-    file = plain_path(path or ROOT / "local/linux-build" / name)
+    return plain_path(path or ROOT / "local/linux-build" / name)
+
+
+def python_archive(path, record):
+    file = archive_location(path, record)
     if not path and not file.exists():
         file.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=file.parent) as tmp:
-            part = Path(tmp) / name
-            with urllib.request.urlopen(url, timeout=60) as stream, part.open("xb") as out:
-                shutil.copyfileobj(stream, out)
-            verify_archive(part, record)
+            part = Path(tmp) / record["name"]
+            with urllib.request.urlopen(record["browser_download_url"], timeout=60) as stream:
+                data = stream.read(record["size"] + 1)
+            verify_python_bytes(data, record)
+            part.write_bytes(data)
             os.replace(part, file)
-    verify_archive(file, record)
-    return file
+            return data
+    return verify_archive(file, record)
+
+
+def verify_python_bytes(data, record):
+    if len(data) != record["size"] or "sha256:" + hashlib.sha256(data).hexdigest() != record["digest"]:
+        raise ValueError("CPython 大小或 SHA-256 不匹配")
+    return data
+
+
+def _embedded_python(file, size):
+    """Read only a regular runtime member. Never execute or extract the supplied app."""
+    limit = 128 << 20
+    if not 0 < file.stat().st_size <= limit:
+        raise ValueError("Linux 安装文件大小异常")
+    with file.open("rb") as source:
+        head = source.read(64 << 10)
+        match = re.search(rb"(?m)^tail -c \+(\d{10}) -- ", head)
+        offset = int(match[1]) - 1 if match else 0
+        if not 0 < offset <= len(head) or not head[:offset].endswith(b"exit 0\n"):
+            raise ValueError("无法识别 Linux 安装文件")
+        source.seek(offset)
+        digest = hashlib.file_digest(source, "sha256").hexdigest().encode()
+        if digest not in head[:offset]:
+            raise ValueError("Linux 安装文件内容校验失败")
+        source.seek(offset)
+        with gzip.GzipFile(fileobj=source) as payload:
+            data = payload.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Linux 安装文件解压大小超出限制")
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
+        matches = [item for item in archive if item.name == "python.tar.gz"]
+        if (len(matches) != 1 or matches[0].type != tarfile.REGTYPE or matches[0].issparse()
+                or matches[0].size != size):
+            raise ValueError("未找到唯一且大小匹配的 CPython 归档")
+        with archive.extractfile(matches[0]) as runtime:
+            return runtime.read(size + 1)
 
 
 def verify_archive(file, record):
-    if file.stat().st_size != record["size"] or "sha256:" + sha256(file) != record["digest"]:
-        raise ValueError("CPython 大小或 SHA-256 不匹配")
-
-
-def canvas():
-    directory = plain_path(ROOT / "LP-Canvas/dist")
-    names = {"index.html", "monitor.html", "mark.svg", "inspector-idle.png"}
-    for page in ("index.html", "monitor.html"):
-        html = plain_path(directory / page).read_text(encoding="utf8")
-        assets = re.findall(r'<script [^>]*src="\./(assets/[\w-]+\.js)"', html)
-        if len(assets) != 1:
-            raise ValueError(f"请重新构建画布并检查 {page} 的资源")
-        names.add(assets[0])
-    files = {}
-    for name in sorted(names):
-        source = plain_path(directory / name)
-        if not source.is_file() or source.stat().st_size > 12 << 20:
-            raise ValueError(f"画布文件异常 {name}")
-        raw = source.read_bytes()
-        if not raw or PRIVATE.search(raw):
-            raise ValueError(f"画布文件为空或包含敏感信息 {name}")
-        files["LP-Canvas/dist/" + name] = raw
-    newest = max(p.stat().st_mtime_ns for p in (ROOT / "LP-Canvas/src").rglob("*")
-                 if p.is_file() and not is_link(p))
-    if newest > (directory / "index.html").stat().st_mtime_ns:
-        raise ValueError("请先运行 npm --prefix LP-Canvas run build")
-    return files
+    if file.suffix.lower() == ".run":
+        data = _embedded_python(file, record["size"])
+    else:
+        with file.open("rb") as source:
+            data = source.read(record["size"] + 1)
+    # The current source lock is authoritative even if an old installer is self-consistent.
+    return verify_python_bytes(data, record)
 
 
 def application(sources):
@@ -142,7 +167,7 @@ def installer(header, files, python):
     return stub.replace(b"@@OFFSET@@", offset) + body
 
 
-def build(out, python=None):
+def plan(python=None, *, check_only=False):
     rows = linux_packages(ROOT / "LP-Trainer")
     lock = {key: row["version"] for key, row in rows.items()}
     packages(lock, rows)
@@ -150,17 +175,32 @@ def build(out, python=None):
         if key != "colorama" and lock.get(key) != version:
             raise ValueError(f"请同步 Linux 依赖 {key} {version}")
     sources = collect()
-    files = application(sources) | canvas()
+    assets, version = canvas(sources)
+    files = application(sources) | assets
     record = json.loads(files["tools/linux/wheels.json"])["python"]
-    archive = python_archive(python, record)
-    blob = installer(sources["tools/linux/header.sh"], files, archive.read_bytes())
-    digest = hashlib.sha256(blob).hexdigest()
+    if check_only:
+        cached = archive_location(python, record)
+        if python or cached.exists():
+            verify_archive(cached, record)
+        return {"target": "linux-x86_64", "trainer": __version__, "canvas": version,
+                "files": len(files), "application_bytes": sum(map(len, files.values())),
+                "wheels": len(rows), "full_runtime_download_bytes": sum(row["bytes"] for row in rows.values()),
+                "includes_training_runtime": False, "bootstrap_python_archive_bytes": record["size"],
+                "python": "verified" if cached.is_file() else "download required at build time"}
+    return sources["tools/linux/header.sh"], files, record
+
+
+def build(out, python=None):
     out = plain_path(out)
-    out.mkdir(parents=True, exist_ok=True)
     final = out / INSTALLER
     checksum = out / (INSTALLER + ".sha256")
     if any(f.exists() or is_link(f) for f in (final, checksum)):
         raise ValueError("目标文件已存在，请另选输出目录")
+    header, files, record = plan(python)
+    archive = python_archive(python, record)
+    blob = installer(header, files, archive)
+    digest = hashlib.sha256(blob).hexdigest()
+    out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         stage = Path(tmp) / INSTALLER
         stage.write_bytes(blob)
@@ -175,7 +215,11 @@ def build(out, python=None):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--python-archive", type=Path, help="已下载的 CPython tar.gz，必须与锁定哈希一致")
+    cli.add_argument("--python-archive", type=Path, help="复用已有 CPython tar.gz 或旧版 .run 中与当前摘要相符的 Python")
     cli.add_argument("--out", type=Path, default=ROOT / f"local/packages/Linux-{__version__}-x86_64")
+    cli.add_argument("--check", action="store_true", help="只核对画布、源码和依赖，不联网、不生成安装包")
     args = cli.parse_args()
-    build(args.out, args.python_archive)
+    if args.check:
+        print(json.dumps(plan(args.python_archive, check_only=True), indent=2))
+    else:
+        build(args.out, args.python_archive)

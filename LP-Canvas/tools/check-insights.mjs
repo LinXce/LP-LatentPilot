@@ -208,6 +208,46 @@ await withPage(
     assert.ok(pages.length >= 2)
     for (const q of pages)
       for (const [key, value] of Object.entries(spec.curve)) assert.equal(q.get(key), String(value))
+    const burst = await svg.evaluate(async (plot) => {
+      const original = plot.getBoundingClientRect
+      const box = plot.getBoundingClientRect()
+      let reads = 0
+      plot.getBoundingClientRect = () => {
+        reads++
+        return original.call(plot)
+      }
+      try {
+        const init = { bubbles: true, cancelable: true, clientX: box.x + box.width / 2 }
+        for (let i = 0; i < 4; i++) {
+          plot.dispatchEvent(new WheelEvent('wheel', { ...init, deltaY: -100 }))
+          await Promise.resolve()
+        }
+        await new Promise(requestAnimationFrame)
+        const wheel = reads
+        reads = 0
+        for (let i = 0; i < 8; i++)
+          plot.dispatchEvent(new PointerEvent('pointermove', { ...init, clientX: box.x + i }))
+        await new Promise(requestAnimationFrame)
+        const move = reads
+        plot.dispatchEvent(new PointerEvent('pointermove', init))
+        plot.dispatchEvent(new PointerEvent('pointerleave'))
+        await new Promise(requestAnimationFrame)
+        return { wheel, move }
+      } finally {
+        delete plot.getBoundingClientRect
+      }
+    })
+    assert.deepEqual(burst, { wheel: 1, move: 1 })
+    const [left, right] = (await steps.locator('span').allTextContents()).map((t) =>
+      Number(t.replace('步 ', '')),
+    )
+    assert.equal(
+      right - left,
+      [1, 2, 3, 4].reduce((length) => Math.round(length * 0.75), 2599),
+    )
+    assert.equal(await plot.locator('.readout').count(), 0)
+    await btn('显示全部记录').click()
+    await svg.scrollIntoViewIfNeeded()
     const rect = await svg.boundingBox()
     await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
     // The pointer reads from the original series even when fewer points are drawn.
@@ -236,6 +276,10 @@ await withPage(
     await page.mouse.move(rect.x + rect.width * 0.7, rect.y + rect.height / 2, { steps: 6 })
     await page.mouse.up()
     assert.notEqual(await steps.innerText(), middle)
+    await page.mouse.down()
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+    await page.mouse.up()
+    assert.equal(await el('.spark.panning').count(), 0)
     await btn('跟随最新记录').click()
     assert.equal(await steps.locator('span').last().textContent(), '2600')
     await page.getByLabel('平移曲线').press('Home')
@@ -274,6 +318,24 @@ await withPage(
     assert.equal(await height(), before + 1)
     await grip.dblclick()
     assert.equal(await height(), before)
+    // Exercise two keys in one frame, before ResizeObserver can update the grip.
+    const quick = await grip.evaluate(async (el) => {
+      function press(key) {
+        el.dispatchEvent(
+          new KeyboardEvent('keydown', { key, shiftKey: true, bubbles: true, cancelable: true }),
+        )
+      }
+      press('End')
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      press('Home')
+      await Promise.resolve()
+      const reset = Number(el.getAttribute('aria-valuenow'))
+      press('ArrowUp')
+      await Promise.resolve()
+      return [reset, el.parentElement.offsetHeight, Number(el.getAttribute('aria-valuenow'))]
+    })
+    assert.deepEqual(quick, [before, before + 1, before + 1])
+    await grip.press('Home')
     console.log(
       'PASS 2600 updates, older peaks, zoom, pan, follow, sparse validation, fit and double-click reset',
     )

@@ -62,3 +62,79 @@ test('a temporary wire follows a pointer without refreshing the shared sockets',
   p.pin.value = undefined
   assert.equal(p.trace.value, '')
 })
+
+test('the visible sets stay stable between boundaries but track replacements and reordering', () => {
+  const p = project()
+  const cards = p.visible.value
+  const wires = p.wires.value
+  p.view.value = { x: 0.5, y: -1, zoom: 1.001 }
+  assert.equal(p.visible.value, cards)
+  assert.equal(p.wires.value, wires)
+  p.size.value = { w: 1590, h: 899 }
+  assert.equal(p.visible.value, cards)
+  assert.equal(p.wires.value, wires)
+  const replacement = { ...cards[0], x: cards[0].x + 2 }
+  p.staging.value = new Map([[replacement.id, replacement]])
+  assert.notEqual(p.visible.value, cards)
+  assert.equal(p.visible.value[0], replacement)
+  p.staging.value = new Map()
+  p.displayed.value = [...p.displayed.value].reverse()
+  assert.deepEqual(p.visible.value, [...cards].reverse())
+  p.view.value = { x: -380, y: 0, zoom: 1 }
+  const fewer = p.visible.value
+  assert.ok(fewer.length > 0 && fewer.length < cards.length)
+  p.view.value = { x: -380.01, y: 0, zoom: 1 }
+  assert.equal(p.visible.value, fewer)
+  p.view.value = { x: 0, y: 0, zoom: 1 }
+  assert.deepEqual(p.visible.value, [...cards].reverse())
+})
+
+test('a compact bundle is rendered only once and cannot leave its members in the raster', () => {
+  const p = project()
+  const pair = p.displayed.value.slice(0, 2)
+  const grouped = p.displayed.value.map((n) =>
+    pair.includes(n)
+      ? {
+          ...n,
+          group: 'pair',
+          bundle: { name: 'Pair', compact: true, fields: [] },
+        }
+      : n,
+  )
+  p.displayed.value = grouped
+  assert.equal(p.visibleBundles.value.length, 1)
+  const layer = p.rasterItems.value
+  assert.deepEqual(layer, grouped.slice(2))
+  assert.deepEqual(p.visible.value, layer)
+  p.view.value = { x: -50, y: 1, zoom: 0.22 }
+  p.staging.value = new Map(pair.map((n) => [n.id, { ...n, x: n.x + 10 }]))
+  assert.equal(p.rasterItems.value, layer)
+  p.readonly.value = true
+  assert.deepEqual(p.rasterItems.value, grouped)
+  assert.equal(p.visibleBundles.value.length, 0)
+})
+
+test('overview does not remount cards on every small change around a rendering threshold', () => {
+  const p = project()
+  const blocks = Array.from({ length: 200 }, (_, i) => ({
+    ...p.doc.value.nodes[0],
+    id: 'n' + i,
+    x: i < 90 ? 0 : 20000,
+  }))
+  p.doc.value = { ...p.doc.value, nodes: blocks, edges: [] }
+  p.displayed.value = blocks
+  p.view.value = { x: 0, y: 0, zoom: 0.28 }
+  assert.equal(p.dense.value, true)
+  p.view.value = { x: 0, y: 0, zoom: 0.291 }
+  assert.equal(p.dense.value, true)
+  p.displayed.value = blocks.slice(0, 85)
+  assert.equal(p.dense.value, true)
+  p.displayed.value = blocks.slice(0, 79)
+  assert.equal(p.dense.value, false)
+  p.displayed.value = blocks
+  assert.equal(p.dense.value, false)
+  p.view.value = { x: 0, y: 0, zoom: 0.28 }
+  assert.equal(p.dense.value, true)
+  p.view.value = { x: 0, y: 0, zoom: 0.3 }
+  assert.equal(p.dense.value, false)
+})

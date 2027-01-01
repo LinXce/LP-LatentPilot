@@ -6,6 +6,9 @@ import { resolve } from 'node:path'
 // Synthetic CPU fixtures only. Real model tests require their own explicit manifest.
 const checks = [
   'check-editor',
+  'check-gestures',
+  'check-inspector',
+  'check-simple-config',
   'check-resizing',
   'check-parameters',
   'check-parameter-modes',
@@ -73,6 +76,7 @@ const checks = [
   'check-history',
   'check-live',
   'check-presets',
+  'check-prompts',
   'check-forecast',
   'check-trials',
   'check-sampling',
@@ -83,10 +87,10 @@ const checks = [
   'check-workspace',
   'check-modules',
   'check-megapixels',
+  'check-multiresolution',
   'check-library',
   'check-gallery',
   'check-adjustments',
-  'check-storage',
   'check-tuning',
   'check-resource-form',
   'check-library-order',
@@ -112,7 +116,15 @@ const pick = process.argv.slice(2)
 if (pick.some((name) => !checks.includes(name))) throw Error('Unknown check')
 const suite = pick.length ? pick : checks
 await mkdir('local', { recursive: true })
-if (suite.some((name) => !['check-file', 'check-catalog'].includes(name)) && !process.env.LP_PYTHON)
+if (
+  suite.some(
+    (name) =>
+      !['check-file', 'check-gestures', 'check-inspector', 'check-simple-config', 'check-catalog'].includes(
+        name,
+      ),
+  ) &&
+  !process.env.LP_PYTHON
+)
   throw Error('Set LP_PYTHON to a service interpreter')
 // Fail early on a full run. Direct and partial runs check the same input in fixture().
 if (!pick.length) await tinyConfig()

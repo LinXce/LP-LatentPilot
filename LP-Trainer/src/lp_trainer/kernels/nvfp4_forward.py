@@ -14,7 +14,7 @@ from ..files import UserError
 from ..models import cuda_ops
 from ..models.nvfp4_storage import PackedProjection, swizzle
 from ..models.nvrtc import compile_kernel
-from .hardware import nvfp4_forward
+from .hardware import indexed_device, nvfp4_forward
 
 _LIMIT = 2**31 - 1
 
@@ -173,7 +173,7 @@ def enable(model, device, emit):
     available = device.type == "cuda" and not torch.version.hip
     if not available or not nvfp4_forward(torch.cuda.get_device_capability(device)):
         raise UserError("NVFP4 补偿前向需要 SM 12.0 或 12.1，请关闭该选项")
-    device = torch.device("cuda", torch.cuda.current_device() if device.index is None else device.index)
+    device = indexed_device(device)
     layers = [layer for layer in model.modules() if supported(layer)]
     if not layers:
         raise UserError("未找到兼容的四位投影，请关闭 NVFP4 补偿前向")

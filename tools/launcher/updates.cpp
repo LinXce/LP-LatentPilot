@@ -170,6 +170,7 @@ bool restart(const Launch& launch) {
     Handle child;
     auto args = L"apply --token " + token + L" --parent " + std::to_wstring(GetCurrentProcessId())
         + L" --profile \"" + launch.profile + L"\" --port " + std::to_wstring(launch.port);
+    args += uiText(L" --lang zh-CN", L" --lang en");
     if (launch.gpuUI) args += L" --gpu-ui";
     if (launch.noPicker) args += L" --no-picker";
     return launchWorker(args, nullptr, child);

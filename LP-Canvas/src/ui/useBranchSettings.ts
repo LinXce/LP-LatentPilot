@@ -8,16 +8,21 @@ import { hasSettings, inputPosition, optionalSettings, parameterSections } from 
 import { review, runTarget } from './setup'
 
 export function visibleSectionIndex(root: HTMLElement, selector: string) {
-  const boxes = root.querySelectorAll<HTMLElement>(selector)
   if (root.scrollHeight <= root.clientHeight) return 0
+  const boxes = root.querySelectorAll<HTMLElement>(selector)
+  if (boxes.length < 2) return 0
   if (root.scrollTop + root.clientHeight >= root.scrollHeight - 2) return boxes.length - 1
   const top = root.getBoundingClientRect().top + 30
-  let index = 0
-  for (let i = 1; i < boxes.length; i++) {
-    if (boxes[i].getBoundingClientRect().top > top) break
-    index = i
+  // Sections are vertically stacked in both editors. Query the live layout,
+  // including resized, wrapped and newly expanded fields, in logarithmic time.
+  let first = 0,
+    last = boxes.length
+  while (first + 1 < last) {
+    const mid = (first + last) >>> 1
+    if (boxes[mid].getBoundingClientRect().top <= top) first = mid
+    else last = mid
   }
-  return index
+  return first
 }
 
 // Both editors read the same connected owners and use normal graph edits.

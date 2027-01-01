@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from lp_trainer.files import UserError, plain_path
@@ -30,8 +30,9 @@ from . import (
     workflow_drafts,
     workflow_location,
 )
-from .catalog import capabilities, catalog
+from .catalog import canvas_capabilities, catalog
 from .errors import Problem
+from .paths import canvas_english
 from .resources import Roots
 from .scheduler import Scheduler
 from .store import Store
@@ -119,6 +120,28 @@ def policy(app, port, dev_port, store):
         return response
 
 
+def mount_canvas(app, folder):
+    if not (folder / "index.html").is_file():
+        raise UserError("请选择含 index.html 的 LP-Canvas 构建目录")
+    if canvas_english(folder):
+        # Supply the initial locale before either offline script starts. Never edit
+        # the installed, hash-checked HTML or add a round trip to the session API.
+        def page(html):
+            async def entry():
+                return HTMLResponse(html)
+
+            return entry
+
+        for name, routes in (("index.html", ("/", "/index.html")), ("monitor.html", ("/monitor.html",))):
+            path = plain_path(folder / name)
+            if not path.is_file() or path.stat().st_size > 256 << 10:
+                continue
+            html = path.read_bytes().replace(b'<html lang="zh-CN">', b'<html lang="en">', 1)
+            for route in routes:
+                app.add_api_route(route, page(html), methods=["GET", "HEAD"])
+    app.mount("/", StaticFiles(directory=folder, html=True))
+
+
 def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, dev_port=None):
     roots = Roots(home, grants, picker=picker)
     scheduler = Scheduler(Store(roots.home))
@@ -148,7 +171,7 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
 
     @app.get("/api/v1/capabilities")
     def info():
-        return {**capabilities(), "picker": roots.allow_picker, "workflow_folder": library.can_open_folder(),
+        return {**canvas_capabilities(), "picker": roots.allow_picker, "workflow_folder": library.can_open_folder(),
                 "output_folder": library.can_open_folder(), "model_manager": True, "closing": scheduler.store.closing}
 
     @app.get("/api/v1/devices")
@@ -198,10 +221,7 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
     history.register(app, scheduler.store, roots)
     runs.register(app, inspector, scheduler)
     if canvas:
-        folder = plain_path(canvas)
-        if not (folder / "index.html").is_file():
-            raise UserError("请选择含 index.html 的 LP-Canvas 构建目录")
-        app.mount("/", StaticFiles(directory=folder, html=True))
+        mount_canvas(app, plain_path(canvas))
     else:
 
         @app.get("/")

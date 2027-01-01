@@ -24,9 +24,13 @@ export const runs = shallowRef<Run[]>([])
 export const historyRevision = ref<number>()
 export const queueHead = ref('')
 export const target = shallowRef<Run>()
+// Every progress event replaces the run snapshot. Selection only changes
+// when the user switches jobs or the selected record disappears.
+export const selectedRunId = computed(() => target.value?.id)
 export const points = shallowRef<Progress[]>([])
 export const traces = shallowRef(emptyTraces())
 export const logs = shallowRef<EventRow[]>([])
+export const runTabs = ['指标', '性能', '日志', '样图', '产物', '快照', '对比']
 export const panel = ref(globalThis.location?.hash === '#runs'),
   tab = ref('指标'),
   paused = ref(false),
@@ -47,6 +51,19 @@ export function clearObservation() {
   logs.value = []
 }
 
+// Final reports and annotations may change without new log entries. Only
+// reuse a complete window for the very same run and committed event cursor.
+export function hasEventWindow(row: Run) {
+  const current = target.value
+  return (
+    current?.id === row.id &&
+    current.created === row.created &&
+    current.seq === row.seq &&
+    logs.value.at(-1)?.seq === row.seq &&
+    current.progress?.step === row.progress?.step
+  )
+}
+
 // A missing sequence requires a fresh server snapshot. Don't publish any
 // part of a batch until the whole sequence has been checked.
 export function receiveEvents(batch: EventRow[]) {
@@ -54,7 +71,8 @@ export function receiveEvents(batch: EventRow[]) {
   if (!row) return false
   const next = applyEvents(row, batch, points.value)
   if (!next) return false
-  logs.value = [...logs.value, ...batch.filter((v) => v.seq > row.seq)].slice(-logPageSize)
+  if (!next.events.length) return true
+  logs.value = logs.value.concat(next.events).slice(-logPageSize)
   points.value = next.points
   traces.value = appendTraces(traces.value, next.received)
   target.value = next.run

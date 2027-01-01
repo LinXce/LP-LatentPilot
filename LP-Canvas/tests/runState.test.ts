@@ -6,6 +6,7 @@ import {
   compactRun,
   editorVisible,
   executing,
+  hasEventWindow,
   logs,
   panel,
   points,
@@ -122,4 +123,39 @@ test('live traces, measurements and logs retain their respective windows across 
   assert.deepEqual(traces.value, { validation: [], gradients: [] })
   assert.deepEqual(logs.value, [])
   assert.deepEqual(points.value, [])
+})
+
+test('replayed frames are idempotent and only the latest gradient detail stays resident', () => {
+  clearObservation()
+  target.value = { id: 'one', created: 15, seq: 0 } as Run
+  const measured = (seq: number) => ({
+    ...progress(seq),
+    gradients: { layers: [{ layer: 4, grad: 0.2, weight: 1, change: 0.1 }], channels: [] },
+    gradient_layers: undefined,
+  })
+  const first = measured(1)
+  const last = measured(2)
+  assert.ok(receiveEvents([first, first, last, last]))
+  assert.deepEqual(
+    logs.value.map((e) => e.seq),
+    [1, 2],
+  )
+  assert.equal(traces.value.latest?.gradients, last.gradients)
+  assert.equal(points.value[0], logs.value[0])
+  for (const row of [...logs.value, ...points.value, ...traces.value.validation]) {
+    assert.equal('gradients' in row, false)
+    assert.equal('gradient_layers' in row && row.gradient_layers, 1)
+  }
+  assert.ok(first.gradients)
+  const state = [target.value, logs.value, points.value, traces.value]
+  assert.ok(receiveEvents([first, last]))
+  assert.ok(receiveEvents([]))
+  const after = [target.value, logs.value, points.value, traces.value]
+  after.forEach((value, index) => assert.equal(value, state[index]))
+  const report = { ...target.value, status: 'succeeded' as const }
+  assert.ok(hasEventWindow(report))
+  for (const changes of [{ id: 'other' }, { created: 16 }, { seq: 3 }, { progress: null }])
+    assert.equal(hasEventWindow({ ...report, ...changes }), false)
+  clearObservation()
+  assert.equal(hasEventWindow(report), false)
 })

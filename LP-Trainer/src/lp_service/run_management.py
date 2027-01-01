@@ -5,6 +5,13 @@ import math
 import time
 
 from .errors import require
+from .measurements import COMPACT_PROGRESS
+
+LIVE = ("starting", "running", "stopping", "verifying")
+FINAL = ("succeeded", "failed", "stopped", "canceled", "interrupted")
+# Shared by the queue, current job lookup and read-only snapshots.
+RUNNING = f"status IN {LIVE}"
+BUSY = f"status IN {('queued', *LIVE)}"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS queue_order (
@@ -44,10 +51,10 @@ def queue(store, db):
     paused = store.paused(db)
     now = time.time()
     start = None if paused else now
-    active = db.execute("""SELECT id,name,status,progress,created,adapter,
+    active = db.execute(f"""SELECT id,name,status,{COMPACT_PROGRESS},created,adapter,
        (SELECT info FROM live_controls WHERE run=runs.id) AS live,
        (SELECT estimate FROM queue_order WHERE run=runs.id) AS estimate
-       FROM runs WHERE status IN ('starting','running','stopping','verifying') ORDER BY rowid LIMIT 1""").fetchone()
+       FROM runs WHERE {RUNNING} ORDER BY rowid LIMIT 1""").fetchone()
     held = False
     current = None
     if active:

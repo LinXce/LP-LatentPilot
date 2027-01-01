@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { blank, link, newBlock } from '../src/flow/graph.ts'
-import { fixture, http, loadNative } from './flows.mjs'
+import { fixture, http, legacyCatalog, loadNative } from './flows.mjs'
 import { withPage } from './with-engine.mjs'
 
 const opts = await fixture()
@@ -162,13 +162,7 @@ await withPage(async (page, server) => {
         (n) => n.kind === 'dataset',
       )?.params['data.bucket_step'] === 64,
   )
-  await page.route('**/api/v1/catalog?*', async (route) => {
-    const response = await route.fetch()
-    const body = await response.json()
-    delete body.fields['data.resolutions']
-    delete body.fields['data.bucket_step']
-    await route.fulfill({ response, json: body })
-  })
+  const restoreCatalog = await legacyCatalog(page, 'data.resolutions', 'data.bucket_step')
   let checks = 0
   page.on('request', (req) => {
     if (req.method() === 'POST' && req.url().endsWith('/checks')) checks++
@@ -189,7 +183,7 @@ await withPage(async (page, server) => {
   await valid()
   assert.equal(checks, 1)
   await click(dialog, '返回画布')
-  await page.unroute('**/api/v1/catalog?*')
+  await restoreCatalog()
   console.log('PASS older v1 service blocks unsupported sizes and step until explicit reset')
   await page.reload()
   await page.locator('.connection i.lit').waitFor()

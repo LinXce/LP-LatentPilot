@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
 import { cardSettings, detailRows } from '../flow/cardProperties'
+import { cardTransition } from './useCardPresentation'
 import { parameterSlot } from '../flow/parameterRows'
 import {
   cardHeight,
@@ -231,7 +232,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
         </button>
       </template>
     </template>
-    <Transition name="card-detail" :css="!!animate">
+    <Transition :css="false" v-bind="animate ? cardTransition : undefined">
       <div
         v-if="!n.folded && !compact"
         class="card-detail"

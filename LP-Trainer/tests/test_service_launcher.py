@@ -68,6 +68,20 @@ class LauncherTests(unittest.TestCase):
             self.fail("must not replace an unrelated file")
         self.assertEqual(name.read_text(encoding="utf8"), "personal file")
 
+    def test_installer_default_language_is_optional_and_scoped_to_the_bundled_canvas(self):
+        root = self.canvas.parent
+        (root / "LP-Trainer").mkdir()
+        (root / "LP-Trainer/pyproject.toml").touch()
+        (root / "local").mkdir()
+        (root / "local/setup-language.json").write_text('{"locale":"en"}', encoding="utf8")
+        self.args.desktop = True
+        with patch.object(launcher, "ensure", return_value=("http://127.0.0.1:7357/", True, "1a" * 24)):
+            self.assertNotIn("english", json.loads(launcher.launch(self.args)))
+            self.args.canvas = root / "LP-Canvas/dist"
+            self.args.canvas.mkdir(parents=True)
+            (self.args.canvas / "index.html").touch()
+            self.assertTrue(json.loads(launcher.launch(self.args))["english"])
+
     def test_request_requires_current_lock_home_port_environment_and_session(self):
         args = self.args
         with self.live(), patch("http.client.HTTPConnection") as http:

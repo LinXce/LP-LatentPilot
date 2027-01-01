@@ -6,11 +6,9 @@ import ParamSelect from './ParamSelect.vue'
 import LoraPlus from './LoraPlus.vue'
 import { plusKey } from '../flow/adapterMode'
 import AdaptiveMode from './AdaptiveMode.vue'
-import { checkpointKey, hasCheckpointMode } from '../flow/checkpointMode'
-import { canFollowPolicy, followsPolicy } from '../flow/acceleration'
+import { checkpointKey } from '../flow/checkpointMode'
+import { followsPolicy } from '../flow/acceleration'
 import { computed, nextTick, watch } from 'vue'
-import { Cable, CircleHelp, RotateCcw, Star } from '@lucide/vue'
-import { isFavorite, toggleFavorite } from '../flow/favoriteFields'
 import { snapshot } from '../client'
 import { doc, readonly } from '../flow/editor'
 import {
@@ -26,7 +24,6 @@ import { label, display } from '../flow/labels'
 import { parameterSlot, unavailability } from '../flow/parameterRows'
 import { modelProfile } from '../flow/layers'
 import { selectionValues } from '../flow/groupValues'
-import { promote, promotable } from '../flow/promote'
 import { isSize, multiKey, stepKey } from '../flow/size'
 import type { Block } from '../flow/types'
 import type { ParameterRow } from '../flow/parameterRows'
@@ -39,12 +36,12 @@ import ProjectionPicker from './ProjectionPicker.vue'
 import ParameterMode from './ParameterMode.vue'
 import IntervalMode from './IntervalMode.vue'
 import { intervalSuffix } from '../flow/intervals'
+import ParameterHeader from './ParameterHeader.vue'
 import ParameterInfo from './ParameterInfo.vue'
 import StartMode from './StartMode.vue'
 import ValidationMode from './ValidationMode.vue'
 import { isValidation, roleKey } from '../flow/validationMode'
 import { startField } from '../flow/startMode'
-import { defaultText, fieldExplanation, parameterHeading } from '../flow/parameterInfo'
 import PromptRows from './PromptRows.vue'
 import AdjustDataset from '../library/AdjustDataset.vue'
 import { durationConflict, epochs, isDuration } from '../flow/duration'
@@ -82,11 +79,10 @@ watch(
   },
 )
 const layerSpec = computed(() => modelProfile(doc.value, props.current, snapshot.value))
-function autoSelect(key: string) {
-  return (
-    (key === 'runtime.adaptive_cache' && canFollowPolicy(props.current, key, doc.value)) ||
-    (key === checkpointKey && hasCheckpointMode(props.current, key, catalogFor(props.current).fields))
-  )
+function controlId({ key, f }: ParameterRow) {
+  if (f.choices.length || f.type === 'bool' || key === plusKey || (isProjection(key) && layerSpec.value))
+    return
+  return props.prefix + 'in-' + key
 }
 const isProjection = (key: string) =>
   key.endsWith('.projections') || key === 'runtime.lora_int8_projections'
@@ -124,84 +120,19 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         'field',
         {
           blocked: !o.allowed,
-          boolean: o.f.type === 'bool' && o.key !== roleKey && !autoSelect(o.key),
+          boolean: o.f.type === 'bool' && o.key !== roleKey && !o.autoSelect,
         },
       ]"
     >
-      <div
-        class="field-head"
-        @contextmenu="
-          (e) => {
-            if (sections && !readonly && o.allowed && promotable(current, o.key, o.f)) {
-              e.preventDefault()
-              promote(current, o.key, o.f)
-            }
-          }
-        "
-      >
-        <label
-          :for="
-            o.f.choices.length ||
-            o.f.type === 'bool' ||
-            o.key === plusKey ||
-            (isProjection(o.key) && layerSpec)
-              ? undefined
-              : prefix + 'in-' + o.key
-          "
-        >
-          {{
-            o.interval && o.interval.mode !== 'both'
-              ? o.interval.title
-              : (o.f.editorLabel ?? parameterHeading(o.key))
-          }}
-        </label>
-        <span v-if="o.required" class="mandatory" :title="tx('必填')" aria-hidden="true">*</span>
-        <button
-          :title="
-            tx(
-              '{0} · 默认值 {1}\n{2}',
-              o.required ? tx('必填') : tx('选填'),
-              defaultText(o.key, o.f, o.resetValue, o.placeholder),
-              fieldExplanation(o.key, o.f),
-            )
-          "
-          :aria-label="tx('{0} 参数详情', o.f.editorLabel ?? label(o.key))"
-          :aria-expanded="help === slotFor(o)"
-          :aria-controls="help === slotFor(o) ? prefix + 'info-' + o.key : undefined"
-          @click="toggleHelp(o, $event)"
-        >
-          <CircleHelp :size="14" />
-        </button>
-        <button
-          class="favorite-field"
-          :aria-pressed="isFavorite(o.key)"
-          :title="isFavorite(o.key) ? tx('取消收藏') : tx('添加到常用参数')"
-          :aria-label="tx('{0} 收藏参数', o.f.editorLabel ?? label(o.key))"
-          @click="toggleFavorite(o.key)"
-        >
-          <Star :size="14" :fill="isFavorite(o.key) ? 'currentColor' : 'none'" />
-        </button>
-        <button
-          v-if="sections && promotable(current, o.key, o.f)"
-          :disabled="readonly || !o.allowed"
-          :aria-label="tx('{0} 转为输入', label(o.key === 'components.adapter' ? 'lora.dora' : o.key))"
-          :title="
-            o.key === 'components.adapter' ? tx('{0} 转为输入', label('lora.dora')) : tx('转为共享参数输入')
-          "
-          @click="promote(current, o.key, o.f)"
-        >
-          <Cable :size="14" />
-        </button>
-        <button
-          v-if="o.modified && !(o.key === roleKey && o.value)"
-          class="modified"
-          :title="tx('恢复默认')"
-          :disabled="readonly"
-          @click="setField(current, o.key)"
-        >
-          <RotateCcw :size="12" />
-        </button>
-      </div>
+      <ParameterHeader
+        :row="o"
+        :current="current"
+        :prefix="prefix"
+        :sections="!!sections"
+        :control-id="controlId(o)"
+        :expanded="help === slotFor(o)"
+        @toggle="toggleHelp(o, $event)"
+      />
       <ParameterInfo v-if="help === slotFor(o)" :id="prefix + 'info-' + o.key" :row="o" :node="current" />
       <p v-if="o.key === 'runtime.low_vram' && o.value && help !== o.key" class="detail">
         {{
@@ -284,7 +215,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           @change="commitField(current, o.key, $event)"
         />
         <AdaptiveMode
-          v-else-if="autoSelect(o.key)"
+          v-else-if="o.autoSelect"
           :node="current"
           :field="o.key"
           :id="prefix + 'in-' + o.key"
@@ -306,11 +237,11 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           v-else-if="o.f.choices.length"
           :aria-label="o.f.editorLabel ?? label(o.key)"
           :id="prefix + 'in-' + o.key"
-          :value="followsPolicy(current, o.key, doc) ? '' : o.value"
+          :value="o.policy === 'follow' ? '' : o.value"
           :disabled="readonly || !o.allowed"
           @change="commitField(current, o.key, $event)"
         >
-          <option v-if="canFollowPolicy(current, o.key, doc)" value="">{{ tx('跟随策略') }}</option>
+          <option v-if="o.policy" value="">{{ tx('跟随策略') }}</option>
           <option v-if="current.kind === 'train_stage' && o.key === 'training.schedule'" value="">
             {{ tx('随优化器') }}
           </option>
@@ -439,7 +370,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
       <p v-if="o.key === budgetKey && help !== o.key" class="detail">
         {{ tx('0 跟随可用显存。实际峰值可能超过预算。') }}
       </p>
-      <p v-if="o.key === checkpointKey && autoSelect(o.key) && help !== o.key" class="detail">
+      <p v-if="o.key === checkpointKey && o.autoSelect && help !== o.key" class="detail">
         {{ tx('自动先看能否放下最大微批，放不下再按需重算。预检可查看原因。') }}
       </p>
       <p v-if="o.key === 'runtime.adaptive_cache' && help !== o.key" class="detail">

@@ -1,4 +1,4 @@
-# LP-Canvas 0.4.60
+# LP-Canvas 0.4.63
 
 [User guide](docs/User-Guide.en.md) · [Node reference](docs/Node-Reference.en.md) · [功能与使用指南](docs/功能与使用指南.md) · [从图片到第一份权重](docs/功能与使用指南.md#从图片到第一份权重) · [节点和参数索引](docs/用户节点手册.md#节点索引)
 
@@ -10,7 +10,7 @@
 
 [用自己的 Agent 编辑资源库](docs/用户节点手册.md#交给自己的-agent-修改) · [本地 JSON 命令和 MCP](../LP-Trainer/docs/19-Agent接入.md)
 
-面向 MOSS-Image、Anima 和 Krea 2 训练的本地节点编辑器。可独立编辑工作流，接入 **LP-Trainer 0.6.54** 后支持[数据集图片预览](docs/用户节点手册.md#数据集图片预览)、预处理预览、预检、训练、监视、对照和恢复。两端通过本机 API v1 通信。工作流格式 1，原生配置 `schema_version = 1`。
+面向 MOSS-Image、Anima 和 Krea 2 训练的本地节点编辑器。可独立编辑工作流，接入 **LP-Trainer 0.6.57** 后支持[数据集图片预览](docs/用户节点手册.md#数据集图片预览)、预处理预览、预检、训练、监视、对照和恢复。两端通过本机 API v1 通信。工作流格式 1，原生配置 `schema_version = 1`。
 
 在[优化器与学习率](docs/用户节点手册.md#优化器与学习率)选择 AdamW、AdamW8bit、Lion、Lion8bit、Muon、Adafactor 或 Prodigy。首次切到 Prodigy 时使用倍率 1，切回普通优化器恢复先前学习率。Muon 可分别设置动量存储精度和正交化计算精度，默认为 FP32 和 BF16。
 

@@ -4,7 +4,7 @@ import os
 import secrets
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import Query
@@ -14,13 +14,13 @@ from lp_trainer.data.samples import IMAGES
 from lp_trainer.files import plain_path
 
 from .dataset_media import caption_text, render
+from .dataset_pages import GalleryPages
 from .dataset_pairs import PairIndex
-from .dataset_quality import FILTERS, Quality
+from .dataset_quality import Quality
 from .errors import Problem, require
 from .library_content import DATA_PATH, resolve_path
 
 _PAGE = 48
-_STATES = ("all", "paired", "missing", "conflict", "fixed")
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,29 +36,20 @@ class Index:
     entries: tuple[Entry, ...]
     skipped: int
     quality: Quality
+    _pages: GalleryPages = field(default_factory=GalleryPages, init=False, compare=False, repr=False)
 
     def page(self, key, offset=0, q="", state="all"):
-        checked = self.quality.done
-        counts = dict.fromkeys(_STATES + FILTERS if checked else _STATES, 0)
-        require(state in counts, "不支持的图片筛选条件")
+        selected = self._pages.select(self.entries, self.quality, q, state)
         items = []
-        query = q.strip().casefold()
-        for i, entry in enumerate(self.entries):
-            if query and query not in entry.name.casefold():
-                continue
-            issues = self.quality.issues(i, entry.state) if checked else ()
-            if (state == "all" or state == entry.state or state in issues) and offset <= counts[state] < offset + _PAGE:
-                item = {"id": i, "name": entry.name, "state": entry.state}
-                if checked:
-                    item.update(issues=issues[1:], peer=self.quality.peer(i, self.entries))
-                items.append(item)
-            counts["all"] += 1
-            counts[entry.state] += 1
-            for issue in issues:
-                counts[issue] += 1
-        return {"key": key, "offset": offset, "limit": _PAGE, "total": counts[state],
-                "counts": counts, "items": items, "skipped": self.skipped,
-                **({"quality": self.quality.summary()} if checked else {})}
+        for i in selected.indices[offset:offset + _PAGE]:
+            entry = self.entries[i]
+            item = {"id": i, "name": entry.name, "state": entry.state}
+            if selected.checked:
+                item.update(issues=self.quality.issues(i, entry.state)[1:], peer=self.quality.peer(i, self.entries))
+            items.append(item)
+        return {"key": key, "offset": offset, "limit": _PAGE, "total": len(selected.indices),
+                "counts": selected.counts.copy(), "items": items, "skipped": self.skipped,
+                **({"quality": self.quality.summary()} if selected.checked else {})}
 
     def file(self, roots, item, *, caption=False):
         require(0 <= item < len(self.entries), "未找到图片，请刷新", status=404)

@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
-import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { computed } from 'vue'
 import { BookmarkPlus, Blocks, BookOpen, Expand, Shrink, Ungroup, SlidersHorizontal } from '@lucide/vue'
 import { canUsePresets, openPresets, setCompact } from '../flow/presetActions'
 import { doc, groupSelection, selected } from '../flow/editor'
-import { dismissOutside } from './menuDismiss'
+import { useContextMenu } from './useContextMenu'
 const props = defineProps<{ x: number; y: number }>()
 const emit = defineEmits<{ close: [] }>()
-const menu = ref<HTMLElement>()
-const at = ref({ left: props.x + 'px', top: props.y + 'px' })
+const { close, navigate } = useContextMenu(
+  () => props,
+  () => emit('close'),
+)
 const nodes = computed(() => {
   const ids = new Set(selected.value)
   return doc.value.nodes.filter((n) => ids.has(n.id))
@@ -21,45 +23,18 @@ const bundle = computed(() => {
     return
   return { group: first.group, ...first.bundle }
 })
-function navigate(e: KeyboardEvent) {
-  if (e.key === 'Escape') return emit('close')
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
-  e.preventDefault()
-  const list = [...menu.value!.querySelectorAll('button:not(:disabled)')] as HTMLButtonElement[]
-  const i = list.findIndex((b) => b === document.activeElement)
-  list[
-    e.key === 'Home'
-      ? 0
-      : e.key === 'End'
-        ? list.length - 1
-        : (i + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length
-  ]?.focus()
-}
-let remove: undefined | (() => void)
-onMounted(async () => {
-  await nextTick()
-  if (!menu.value) return
-  const r = menu.value.getBoundingClientRect()
-  at.value = {
-    left: Math.max(4, Math.min(props.x, innerWidth - r.width - 6)) + 'px',
-    top: Math.max(4, Math.min(props.y, innerHeight - r.height - 6)) + 'px',
-  }
-  remove = dismissOutside(menu, () => emit('close'))
-  menu.value.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
-})
-onBeforeUnmount(() => remove?.())
 </script>
 <template>
   <Teleport to="body">
     <div
-      ref="menu"
+      ref="menuRoot"
+      tabindex="-1"
       class="node-context pop"
       role="menu"
       :aria-label="tx('节点操作')"
-      :style="at"
       @contextmenu.prevent
       @keydown.stop="navigate"
-      @click="emit('close')"
+      @click="($event.target as Element).closest('button:enabled') && close()"
     >
       <button v-if="bundle" role="menuitem" @click="setCompact(bundle.group, !bundle.compact)">
         <component :is="bundle.compact ? Expand : Shrink" />

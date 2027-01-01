@@ -43,11 +43,21 @@ await withPage(
     await capture('prompt-form')
     await btn('保存模板', form).click()
     await preview.getByText('pine trees').waitFor()
-    await input('搜索提示词模板', shelf).fill('河边 WATERMARK pine')
+    const search = input('搜索提示词模板', shelf)
+    await page.keyboard.press('Control+f')
+    assert.ok(await search.evaluate((el) => document.activeElement === el))
+    await search.fill('河边 WATERMARK pine')
     await shelf.getByText('正在读取提示词…').waitFor({ state: 'hidden' })
     await preview.getByText('pine trees').waitFor()
     await capture('prompts')
     assert.equal(await shelf.locator('.entries button').count(), 1)
+    await search.press('ArrowDown')
+    assert.ok(await shelf.locator('.entries button').evaluate((el) => document.activeElement === el))
+    await page.keyboard.press('ArrowUp')
+    assert.ok(await search.evaluate((el) => document.activeElement === el))
+    await page.keyboard.press('Escape')
+    assert.equal(await search.inputValue(), '')
+    await preview.getByText('pine trees').waitFor()
     await btn('设置', nav).click()
     await btn('返回提示词管理').click()
     await preview.getByText('pine trees').waitFor()
@@ -78,6 +88,21 @@ await withPage(
     await page.keyboard.press('Control+z')
     await pick()
     await input('选择第 1 条', shelf).uncheck()
+    await page.keyboard.press('Control+f')
+    assert.ok(await search.evaluate((el) => document.activeElement === el))
+    const highlighted = shelf.locator('.entries button[aria-pressed=true]')
+    const reads = []
+    function record(req) {
+      if (/\/library\/[0-9a-f]{32}$/.test(req.url())) reads.push(req.url())
+    }
+    page.on('request', record)
+    await highlighted.click()
+    await highlighted.press('Enter')
+    await preview.getByText('pine trees').waitFor()
+    page.off('request', record)
+    assert.equal(await input('选择第 1 条', shelf).isChecked(), false, 'repeat selection preserves checks')
+    assert.deepEqual(reads, [])
+    console.log('PASS scoped search, keyboard focus and retained prompt selection without another read')
     await btn('追加', shelf).click()
     await shelf.waitFor({ state: 'detached' })
     assert.equal(await input('采样提示词 1', inspector).inputValue(), original)
@@ -90,6 +115,45 @@ await withPage(
     await form.waitFor({ state: 'detached' })
     await btn('提示词管理', nav).click()
     await preview.getByText('pine trees').waitFor()
+    // Hold the second preview until the user has returned to the first.
+    // A late response must never change the template that will be edited.
+    const entries = shelf.locator('.entries button')
+    const saved = entries.filter({ hasText: token })
+    const copy = entries.filter({ hasText: '画布副本' })
+    assert.equal(await saved.getAttribute('aria-pressed'), 'true')
+    const gate = Promise.withResolvers()
+    const complete = Promise.withResolvers()
+    const detail = /\/library\/[0-9a-f]{32}$/
+    await page.route(
+      detail,
+      async (route) => {
+        try {
+          const response = await route.fetch()
+          await gate.promise
+          await route.fulfill({ response })
+        } finally {
+          complete.resolve()
+        }
+      },
+      { times: 1 },
+    )
+    try {
+      const start = page.waitForRequest(detail)
+      await copy.click()
+      await start
+      await saved.click()
+      await preview.getByText('warm river').waitFor()
+    } finally {
+      gate.resolve()
+    }
+    await complete.promise
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    )
+    assert.equal(await saved.getAttribute('aria-pressed'), 'true')
+    assert.equal(await preview.getByText('warm river').count(), 1)
+    assert.equal(await shelf.getByRole('alert').count(), 0)
+    console.log('PASS delayed template read cannot replace the selected preview')
     await btn('新建模板', shelf).click()
     await input('模板名称', form).fill('草稿')
     await page.keyboard.press('Escape')
@@ -113,16 +177,17 @@ await withPage(
       payload: { 'components.base_model': 'moss_image_base', 'model.root': root.ref },
     })
     await btn('生图采样', nav).click()
-    await input('正向提示词').waitFor()
-    await input('种子').fill('77')
-    await btn('提示词库').click()
+    const sampling = page.locator('.sampling-page')
+    await input('正向提示词', sampling).waitFor()
+    await input('种子', sampling).fill('77')
+    await btn('提示词库', sampling).click()
     await preview.getByText('misty forest').waitFor()
     await input('选择第 2 条', shelf).check()
     await btn('替换', shelf).click()
-    assert.equal(await input('正向提示词').inputValue(), 'misty forest')
-    assert.equal(await input('负向提示词').inputValue(), 'watermark')
-    assert.equal(await input('高度 1').inputValue(), '512')
-    assert.equal(await input('种子').inputValue(), '77')
+    assert.equal(await input('正向提示词', sampling).inputValue(), 'misty forest')
+    assert.equal(await input('负向提示词', sampling).inputValue(), 'watermark')
+    assert.equal(await input('高度 1', sampling).inputValue(), '512')
+    assert.equal(await input('种子', sampling).inputValue(), '77')
     await capture('prompt-sampling')
     await btn('提示词管理', nav).click()
     await preview.getByText('misty forest').waitFor()

@@ -5,6 +5,7 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -47,6 +48,139 @@ class Downloads(unittest.TestCase):
         self.assertEqual(self.full.read_bytes(), self.data)
         self.assertEqual(self.progress, [3, 10, 10])
         self.assertFalse(self.part.exists())
+
+    def group(self, sizes):
+        rows = {}
+        for i, size in enumerate(sizes):
+            name = f"lib{i}-1-py3-none-any.whl"
+            rows[f"lib{i}"] = dict(name=name, version="1", sha256="0" * 64, bytes=size,
+                                    url=f"https://files.pythonhosted.org/packages/{name}")
+        return {key: "1" for key in rows}, rows
+
+    def test_bounded_small_transfers_after_exclusive_large_file_and_verified_final_progress(self):
+        lock, rows = self.group([17 << 20, 1 << 20, 1 << 20, 1 << 20, 1 << 20, 1 << 20])
+        barrier = threading.Barrier(3, timeout=3)
+        started, completed = [], []
+        guard = threading.Lock()
+
+        def simulate(url, path, size, digest, notify, *, source, **_):
+            with guard:
+                started.append(path.name)
+                index = len(started)
+                self.assertLessEqual(len(started) - len(completed), 3)
+                if index > 1:
+                    self.assertIn(rows["lib0"]["name"], completed)
+            if 1 < index <= 4:
+                barrier.wait()
+            source("mirrors.aliyun.com", size // 2)
+            source("files.pythonhosted.org", size // 2)
+            notify(size)
+            with guard:
+                completed.append(path.name)
+            return path
+
+        def notice(message):
+            if message.endswith("100%"):
+                self.assertEqual(len(completed), len(lock))
+            self.progress.append(message)
+
+        with patch.object(online, "fetch", side_effect=simulate):
+            result = online.retrieve(lock, self.work, notice, rows)
+        self.assertEqual([f.name for f in result], [row["name"] for row in rows.values()])
+        self.assertTrue(all(isinstance(msg, online.DownloadProgress) for msg in self.progress))
+        self.assertIn("22 / 22 MiB", self.progress[-1])
+        self.assertIn("6/6", self.progress[-1])
+        self.assertTrue(self.progress[-1].endswith("100%"))
+        self.assertEqual(sum(msg.endswith("100%") for msg in self.progress), 1)
+        percentages = [int(msg.split()[-1][:-1]) for msg in self.progress]
+        self.assertEqual(percentages, sorted(percentages))
+
+    def test_parallel_pause_stops_queue_and_can_resume_without_losing_verified_files(self):
+        class Paused(Exception):
+            pass
+
+        lock, rows = self.group([len(self.data)] * 18)
+        for item in rows.values():
+            item["sha256"] = hashlib.sha256(self.data).hexdigest()
+        cached = self.work / rows["lib0"]["name"]
+        cached.write_bytes(self.data)
+        part = self.work / (rows["lib1"]["name"] + ".part")
+        part.write_bytes(self.data[:3])
+
+        def pause(message):
+            raise Paused("requested")
+
+        with patch.object(downloads, "request", side_effect=AssertionError("must pause before transfer")), \
+                self.assertRaisesRegex(Paused, "requested"):
+            online.retrieve(lock, self.work, pause, rows)
+        self.assertEqual(cached.read_bytes(), self.data)
+        self.assertEqual(part.read_bytes(), self.data[:3])
+
+        def reply(_url, offset):
+            if offset:
+                return Response(self.data[offset:], content_range="bytes 3-9/10")
+            return Response(self.data)
+
+        with patch.object(downloads, "request", side_effect=reply) as request:
+            files = online.retrieve(lock, self.work, self.progress.append, rows, use_mirrors=False)
+        self.assertEqual(request.call_count, len(rows) - 1)
+        self.assertTrue(all(call.args[0].startswith("https://files.pythonhosted.org/") for call in request.call_args_list))
+        self.assertTrue(all(file.read_bytes() == self.data for file in files))
+        self.assertTrue(self.progress[-1].endswith("100%"))
+        self.assertFalse(part.exists())
+
+    def test_estimate_counts_at_most_one_prefix_and_does_not_hash_or_write(self):
+        full = {"name": self.full.name, "bytes": len(self.data)}
+        rows = {"lib": full, "other": {"name": "extra.whl", "bytes": 12}}
+        with patch.object(downloads, "sha256", side_effect=AssertionError("metadata only")):
+            self.assertEqual(online.estimate(rows, self.work / "missing"),
+                             {"count": 2, "bytes": 22, "remaining": 22})
+            self.assertFalse((self.work / "missing").exists())
+            self.full.write_bytes(b"short")
+            self.part.write_bytes(self.data[:4])
+            self.assertEqual(online.estimate(rows, self.work)["remaining"], 18)
+            self.full.write_bytes(self.data)
+            self.assertEqual(online.estimate(rows, self.work)["remaining"], 12)
+            self.full.unlink()
+            self.part.write_bytes(self.data + b"x")
+            self.assertEqual(online.estimate(rows, self.work)["remaining"], 22)
+            self.assertEqual(self.part.read_bytes(), self.data + b"x")
+
+    def test_bad_prefix_is_retried_once_from_the_start_at_the_origin(self):
+        self.part.write_bytes(b"xyz")
+        replies = [Response(self.data[3:], content_range="bytes 3-9/10"), Response(self.data)]
+        with patch.object(downloads, "request", side_effect=replies) as fetch:
+            self.download()
+        self.assertEqual([req.args for req in fetch.call_args_list], [(self.url, 3), (self.url, 0)])
+        self.assertEqual(self.full.read_bytes(), self.data)
+        self.full.unlink()
+        self.part.write_bytes(b"xyz")
+        replies = [Response(self.data[3:], content_range="bytes 3-9/10"), Response(b"x" * 10)]
+        with patch.object(downloads, "request", side_effect=replies) as fetch, self.assertRaises(UserError):
+            self.download()
+        self.assertEqual(fetch.call_count, 2)
+        self.assertFalse(self.full.exists())
+        self.assertFalse(self.part.exists())
+
+    def test_cleanup_never_removes_replaced_same_size_or_unlisted_files(self):
+        _, rows = self.group([10, 10, 10])
+        used, replaced, linked = [self.work / row["name"] for row in rows.values()]
+        for file in (used, replaced, linked):
+            file.write_bytes(self.data)
+        receipt = {}
+        online.wheel_list(self.work, rows, receipt=receipt)
+        other = self.work / "other.whl"
+        other.write_bytes(b"not a package")
+        new = self.work / "replacement"
+        new.write_bytes(b"x" * 10)
+        new.replace(replaced)
+        (self.work / "another").hardlink_to(linked)
+        online.clear_downloads(self.work, receipt, self.progress.append)
+        self.assertFalse(used.exists())
+        self.assertEqual(other.read_bytes(), b"not a package")
+        self.assertEqual(replaced.read_bytes(), b"x" * 10)
+        self.assertEqual(linked.read_bytes(), self.data)
+        self.assertEqual(len(self.progress), 1)
 
     def test_complete_response_restarts_range_and_never_duplicates(self):
         self.part.write_bytes(b"123")

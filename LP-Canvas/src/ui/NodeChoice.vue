@@ -8,13 +8,11 @@ import { purpose } from '../flow/nodeHelp'
 import { classic } from '../theme'
 import { color, icons } from '../flow/visual'
 
-const props = defineProps<{ kind: string; library?: boolean; highlight?: boolean }>()
-const emit = defineEmits<{ add: [kind: string] }>()
-const preview = defineModel<string>({ required: true })
+const props = defineProps<{ kind: string; expanded: boolean; library?: boolean; highlight?: boolean }>()
+const emit = defineEmits<{ add: [kind: string]; preview: [kind: string] }>()
 const info = useId()
 const item = ref<HTMLElement>()
 const spec = computed(() => specs.value[props.kind])
-const expanded = computed(() => preview.value === props.kind)
 const title = computed(() => spec.value.title)
 const connections = computed(() => {
   const { inputs, outputs, module } = spec.value
@@ -44,12 +42,15 @@ function add(e: MouseEvent) {
   if (readonly.value || e.detail > 1) return
   emit('add', props.kind)
 }
-watch(expanded, async (show) => {
-  if (show) {
-    await nextTick()
-    item.value?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }
-})
+watch(
+  () => props.expanded,
+  async (show) => {
+    if (show) {
+      await nextTick()
+      if (props.expanded) item.value?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  },
+)
 </script>
 <template>
   <div ref="item" class="entry" :class="{ highlight, expanded }" :data-kind="kind">
@@ -63,7 +64,7 @@ watch(expanded, async (show) => {
         :title="library && !readonly ? tx('点击查看用途，拖到画布添加') : tx('查看节点用途和接口')"
         :draggable="library && !readonly"
         @dragstart="drag"
-        @click="preview = expanded ? '' : kind"
+        @click="emit('preview', expanded ? '' : kind)"
       >
         <component
           :is="icons[kind] ?? icons.unknown"

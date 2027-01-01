@@ -619,7 +619,6 @@
   "主干包含 {0} 投影，INT8 加速无法读取。可保留权重编码，改用 BF16 加速。": "Backbone contains {0} projections unsupported by INT8 acceleration. Keep the encoding and use BF16 acceleration.",
   "请连接数据集": "Connect a dataset",
   "请连接训练数据": "Connect training data",
-  "{0}。": "{0}.",
   "无法运行更新检查，请确认安装组件完整。": "Cannot check for updates. Verify that the installation is complete.",
   "更新已暂停。请确认队列已清空、草稿已保存，再重试。": "Update paused. Clear the queue and save your drafts before trying again.",
   "更新版本已变化，请重新检查": "The update has changed. Check again.",

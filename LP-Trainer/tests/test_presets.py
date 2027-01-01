@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 try:
     from lp_service.errors import Problem
@@ -68,6 +69,38 @@ class Presets(unittest.TestCase):
         self.assertEqual(self.lib.listing("preset", "watermark")["total"], 0)
         for term in ("12345", "width", "soft rainy"):
             self.assertEqual(self.lib.listing("preset", term, node_kind="prompts")["total"], 0)
+
+    def test_prompt_match_once_with_focus_and_filter_before_paging(self):
+        from lp_service.presets import prompt_filter
+
+        query = "预设 SOFT"
+        opts = dict(kind="preset", q=query, node_kind="prompts", sort="name")
+        node = {"kind": "prompts", "id": "p", "version": 1, "x": 0, "y": 0,
+                "params": {"sample.prompts": ["soft light"]}}
+        payload = {**self.preset["payload"], "nodes": [node], "edges": []}
+        self.lib.save(self.preset)
+        for i in range(54):
+            selected = self.lib.save({"kind": "preset", "name": f"预设 {i}", "payload": payload})
+        node["params"] = {"sample.prompts": ["morning"]}
+        other = self.lib.save({"kind": "preset", "name": "预设 54", "payload": payload})
+        # All these names match. SQLite can decide without passing any prompt
+        # payload to Python, even when the current selection is on page two.
+        by_name = mock.Mock(wraps=prompt_filter("预设"))
+        with mock.patch("lp_service.library.prompt_filter", return_value=by_name):
+            named = self.lib.listing(**{**opts, "q": "预设"}, focus=other["id"])
+        self.assertEqual((named["total"], named["offset"]), (55, 50))
+        by_name.assert_not_called()
+        match = mock.Mock(wraps=prompt_filter(query))
+        with mock.patch("lp_service.library.prompt_filter", return_value=match):
+            last = self.lib.listing(**opts, focus=selected["id"])
+        self.assertEqual(match.call_count, 55)
+        self.assertEqual((last["total"], last["offset"]), (54, 50))
+        self.assertEqual([x["name"] for x in last["items"]], [f"预设 {i}" for i in range(50, 54)])
+        self.assertEqual(self.lib.listing(**opts, offset=50, focus=other["id"]), last)
+        first = self.lib.listing(**opts, offset=50, focus=selected["id"], direction="desc")
+        self.assertEqual((first["offset"], first["items"][0]["id"]), (0, selected["id"]))
+        self.assertEqual(self.lib.listing(**opts, offset=100)["items"], [])
+        self.assertEqual(self.lib.listing(**{**opts, "q": "missing"})["total"], 0)
 
     def test_single_node_excludes_paths_and_keeps_prompt_rows(self):
         payload = self.preset["payload"]

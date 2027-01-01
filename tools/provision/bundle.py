@@ -74,7 +74,8 @@ def _json(folder, name, limit, digest=None):
         raise UserError(f"清单格式无效 {name}") from exc
 
 
-def indexes(folder, lock, *, offline=True):
+def layout(folder, lock, *, offline=True):
+    """Validate metadata only. The caller must still hash the archive contents."""
     meta = _json(folder, MANIFEST, 4 << 20)
     if (meta.get("format") != 1 or meta.get("target") != "cp312-win-amd64"
             or meta.get("lock") != fingerprint(lock)):
@@ -84,14 +85,19 @@ def indexes(folder, lock, *, offline=True):
     if checked(folder, "python/" + PTH).read_bytes() != BOOT_PATH.encode("ascii"):
         raise UserError("启动解释器路径配置已改变")
     if not offline:
-        return boot, {}
+        return meta, {}
     if not meta.get("archive") or not meta.get("index"):
         raise UserError("缺少离线依赖，请使用离线整合包，或明确选择联网安装")
     wheel = _json(folder, INDEX, 32 << 20, meta["index"])
     validate_index(wheel)
-    if sha256(checked(folder, ARCHIVE)) != meta["archive"]:
+    return meta, wheel
+
+
+def indexes(folder, lock, *, offline=True):
+    meta, wheel = layout(folder, lock, offline=offline)
+    if offline and sha256(checked(folder, ARCHIVE)) != meta["archive"]:
         raise UserError("离线依赖包校验失败，请重新解压原始整合包")
-    return boot, wheel
+    return meta["python"], wheel
 
 
 def unpack(folder, dest, index, notify):

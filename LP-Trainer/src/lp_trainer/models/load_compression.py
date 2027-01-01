@@ -8,7 +8,7 @@ from functools import lru_cache
 
 import torch
 
-from ..kernels.hardware import native_bf16
+from ..kernels.hardware import indexed_device, native_bf16
 from .nvrtc import compile_kernel
 from .pack_source import ROW_WIDTHS, source
 
@@ -100,9 +100,7 @@ class LoadEncoder:
     """One report per load, no synchronization or counter updates during training."""
 
     def __init__(self, device, mode, *, fused=True, prepare=True):
-        self.device = torch.device(device)
-        if self.device.type == "cuda" and self.device.index is None:
-            self.device = torch.device("cuda", torch.cuda.current_device())
+        self.device = indexed_device(torch.device(device))
         self.mode = mode
         self.fused = fused
         self.prepare = prepare

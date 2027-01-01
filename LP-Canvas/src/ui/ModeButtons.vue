@@ -9,6 +9,7 @@ defineProps<{
 defineEmits<{ choose: [key: T] }>()
 function moveChoice(e: KeyboardEvent) {
   if (
+    e.isComposing ||
     e.altKey ||
     e.ctrlKey ||
     e.metaKey ||
@@ -75,6 +76,10 @@ function moveChoice(e: KeyboardEvent) {
   border-radius: 50%;
   border: 1px solid currentColor;
   color: var(--muted);
+  transition: transform var(--press);
+}
+.parameter-mode button:active:enabled::before {
+  transform: scale(0.8);
 }
 .parameter-mode button[aria-pressed='false']:enabled:hover {
   color: var(--a);
@@ -118,6 +123,12 @@ function moveChoice(e: KeyboardEvent) {
 }
 .parameter-mode.compact button[aria-pressed='true']::before {
   background: currentColor;
+}
+/* Three segments plus the pixel estimate share a single compact card row. */
+@container (max-width: 224px) {
+  .parameter-mode.size-mode.compact button::before {
+    display: none;
+  }
 }
 :where([data-design='classic']) .parameter-mode {
   background: var(--surface);

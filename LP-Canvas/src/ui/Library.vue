@@ -8,8 +8,18 @@ import NodeChoice from './NodeChoice.vue'
 import { useNodeBrowse, nodeSections } from './nodeBrowse'
 import { Search, ChevronDown, PanelLeftClose, BookMarked } from '@lucide/vue'
 import { openPresets, canUsePresets } from '../flow/presetActions'
-import { library, current, readonly } from '../flow/editor'
-const emit = defineEmits<{ place: [kind: string] }>()
+import { current, readonly } from '../flow/editor'
+import { useFindShortcut } from './useFindShortcut'
+const emit = defineEmits<{ place: [kind: string]; collapse: [event: MouseEvent] }>()
+const search = ref<HTMLInputElement>()
+// When no single node is selected (or its pane is closed) this is the
+// remaining search box. Ignore the inert copy during a pane transition.
+useFindShortcut(
+  search,
+  () =>
+    !!document.activeElement?.closest('.library') ||
+    !search.value?.closest('.workspace')?.querySelector('.inspector:not([inert]) .filter input'),
+)
 const needle = ref(''),
   closed = ref(new Set<string>())
 const found = computed(() => nodeSections(needle.value))
@@ -26,12 +36,16 @@ function toggle(name: string) {
       <i v-if="classic" class="pixel-tile"><PixelGlyph name="grid" :size="14" /></i>
       <LayoutGrid v-else class="pane-icon" :size="17" aria-hidden="true" />
       <strong>{{ tx('节点库') }}</strong>
-      <button :title="tx('收起节点库')" @click="library = false"><PanelLeftClose :size="16" /></button>
+      <button :title="tx('收起节点库')" :aria-label="tx('收起节点库')" @click="emit('collapse', $event)">
+        <PanelLeftClose :size="16" />
+      </button>
     </div>
     <label class="filter">
       <Search :size="15" />
       <input
+        ref="search"
         v-model="needle"
+        aria-keyshortcuts="Control+f Meta+f"
         :placeholder="tx('搜索节点')"
         :aria-label="tx('搜索节点')"
         aria-describedby="node-usage"
@@ -66,7 +80,8 @@ function toggle(name: string) {
             v-for="k in g.kinds"
             :key="k"
             :kind="k"
-            v-model="preview"
+            :expanded="preview === k"
+            @preview="preview = $event"
             library
             :highlight="current?.kind === k"
             @add="emit('place', k)"

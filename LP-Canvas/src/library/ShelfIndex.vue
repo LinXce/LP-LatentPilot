@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { useSearchList } from '../ui/useSearchList'
 import { dateFormatter, tx } from '../i18n/core.ts'
-import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
+import { computed } from 'vue'
 import {
   ArrowDown,
   ArrowUp,
@@ -39,8 +40,11 @@ const query = defineModel<string>({ required: true })
 const field = computed(() => props.order.split(':')[0])
 const ascending = computed(() => props.order.endsWith(':asc'))
 const title = computed(() => titles[props.kind])
-const search = ref<HTMLInputElement>()
-const list = ref<HTMLElement>()
+const { navigate, clear } = useSearchList(
+  query,
+  () => [props.active, props.offset, props.order],
+  () => !document.activeElement?.closest('.dataset-gallery'),
+)
 const compactDate = dateFormatter({
   month: '2-digit',
   day: '2-digit',
@@ -48,6 +52,18 @@ const compactDate = dateFormatter({
   minute: '2-digit',
 })
 const icons = { model: Box, dataset: Database, workflow: Workflow }
+// Active/hover/loading updates must not reformat a page of dates and labels.
+const rows = computed(() =>
+  props.items.map((item) => {
+    const time = field.value === 'accessed' && item.accessed
+    return {
+      item,
+      detail: details(item),
+      accessed: time ? tx('访问于 {0}', dateLabel.format(time)) : '',
+      short: time ? compactDate.format(time) : '',
+    }
+  }),
+)
 const hint = computed(() => {
   if (!canOrder.value) return props.kind === 'workflow' ? tx('搜索工作流名称') : tx('搜索名称、组名、备注')
   return props.kind === 'workflow' ? tx('搜索名称或拼音首字母') : tx('名称、组名、备注、首字母')
@@ -61,62 +77,14 @@ const direction = computed(() =>
       ? tx('最早在前')
       : tx('最近在前'),
 )
-function clear() {
-  query.value = ''
-  search.value?.focus()
-}
-function move(event: KeyboardEvent) {
-  if (!props.openOnEnter || event.isComposing || !['ArrowDown', 'ArrowUp'].includes(event.key)) return
-  const rows = Array.from(list.value?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? [])
-  const index = rows.indexOf(event.target as HTMLButtonElement)
-  if (!rows.length || (index === -1 && event.target !== search.value)) return
-  event.preventDefault()
-  event.stopPropagation()
-  const next = index + (event.key === 'ArrowDown' ? 1 : -1)
-  if (next < 0 && index >= 0) search.value?.focus()
-  else rows[(next < 0 ? rows.length - 1 : next) % rows.length].focus()
-}
-function keyboard(event: KeyboardEvent) {
-  if (
-    event.isComposing ||
-    event.defaultPrevented ||
-    !(event.ctrlKey || event.metaKey) ||
-    event.key.toLowerCase() !== 'f'
-  )
-    return
-  const input = search.value
-  if (!input || input.closest('[inert]')) return
-  const dialogs = document.querySelectorAll('dialog[open]')
-  if (dialogs.length && !dialogs[dialogs.length - 1].contains(input)) return
-  event.preventDefault()
-  input.focus()
-  input.select()
-}
-onMounted(() => window.addEventListener('keydown', keyboard, true))
-onScopeDispose(() => window.removeEventListener('keydown', keyboard, true))
-watch(
-  () => [props.active, props.offset, props.order],
-  () => {
-    const host = list.value,
-      current = host?.querySelector<HTMLElement>('[aria-current="true"]')
-    if (!host || !current) return
-    const outer = host.getBoundingClientRect(),
-      box = current.getBoundingClientRect()
-    if (box.top < outer.top) host.scrollTop += box.top - outer.top
-    else if (box.bottom > outer.bottom) host.scrollTop += box.bottom - outer.bottom
-    if (box.left < outer.left) host.scrollLeft += box.left - outer.left
-    else if (box.right > outer.right) host.scrollLeft += box.right - outer.right
-  },
-  { flush: 'post' },
-)
 </script>
 <template>
-  <div class="shelf-index" @keydown="move">
+  <div class="shelf-index" @keydown="navigate">
     <div class="shelf-filter">
       <div class="shelf-search search-field">
         <Search aria-hidden="true" />
         <input
-          ref="search"
+          ref="searchField"
           :autofocus="focusSearch"
           v-model="query"
           maxlength="120"
@@ -133,7 +101,6 @@ watch(
             items.length &&
             emit('activate', active || items[0].id)
           "
-          @keydown.esc="!$event.isComposing && query && ($event.preventDefault(), clear())"
         />
         <button
           v-if="query"
@@ -182,12 +149,12 @@ watch(
       </button>
     </div>
     <div v-else class="shelf-old">{{ tx('此服务仅按最近更新排列') }}</div>
-    <div ref="list" class="shelf-list" :aria-label="tx('{0}列表', title)" :aria-busy="loading">
+    <div ref="resultsList" class="shelf-list" :aria-label="tx('{0}列表', title)" :aria-busy="loading">
       <button
-        v-for="item in items"
+        v-for="{ item, detail, accessed, short } in rows"
         :key="item.id"
         :aria-current="item.id === active"
-        :title="item.name + ' · ' + details(item)"
+        :title="item.name + ' · ' + detail"
         :disabled="loading && !active"
         @click="emit('select', item.id)"
         @dblclick="emit('activate', item.id)"
@@ -202,15 +169,13 @@ watch(
         <span>
           <strong>{{ item.name }}</strong>
           <small v-if="field === 'accessed'">
-            <template v-if="item.accessed">
-              <time class="shelf-date">{{ tx('访问于 {0}', dateLabel.format(item.accessed)) }}</time>
-              <time class="shelf-compact-date" :title="tx('访问于 {0}', dateLabel.format(item.accessed))">
-                {{ compactDate.format(item.accessed) }}
-              </time>
+            <template v-if="accessed">
+              <time class="shelf-date">{{ accessed }}</time>
+              <time class="shelf-compact-date" :title="accessed">{{ short }}</time>
             </template>
             <template v-else>{{ tx('尚未访问') }}</template>
           </small>
-          <small v-else>{{ details(item) }}</small>
+          <small v-else>{{ detail }}</small>
         </span>
       </button>
       <p v-if="!items.length && !loading">

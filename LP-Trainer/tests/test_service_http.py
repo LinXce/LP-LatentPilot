@@ -13,6 +13,36 @@ except ImportError:
     raise unittest.SkipTest("HTTP tests need service and httpx") from None
 
 
+class InitialLanguageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_preferences_only_affect_html_without_rewriting_files(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        canvas = root / "LP-Canvas/dist"
+        canvas.mkdir(parents=True)
+        (root / "LP-Trainer").mkdir()
+        (root / "LP-Trainer/pyproject.toml").touch()
+        (root / "local").mkdir()
+        pref = root / "local/setup-language.json"
+        for page in ("index.html", "monitor.html", "other.html"):
+            (canvas / page).write_bytes(f'<html lang="zh-CN"><body>{page}</body></html>'.encode())
+        for i, (raw, locale) in enumerate((('{"locale":"en"}', "en"), ('{"locale":"zh-CN"}', "zh-CN"),
+                                            ("not valid", "zh-CN"))):
+            pref.write_text(raw, encoding="utf8")
+            app = create_app(root / f"private-{i}", canvas=canvas)
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:7357") as client:
+                for url in ("/", "/index.html", "/monitor.html", "/%69ndex.html?entry=1"):
+                    response = await client.get(url)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertIn(f'<html lang="{locale}">', response.text)
+                    self.assertIn("monitor.html" if "monitor" in url else "index.html", response.text)
+                    self.assertEqual(response.headers["Cache-Control"], "no-store")
+                    self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])
+                self.assertIn('lang="zh-CN"', (await client.get("/other.html")).text)
+                self.assertEqual((await client.head("/monitor.html")).content, b"")
+            for page in ("index.html", "monitor.html"):
+                self.assertIn(b'lang="zh-CN"', (canvas / page).read_bytes())
+
+
 class LoopbackTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -27,6 +57,21 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
         r = await self.client.get("/api/v1/session", headers={"X-LP-Canvas": "1"})
         self.assertEqual(r.status_code, 200)
         return {"X-LP-Session": r.json()["token"]}
+
+    async def test_catalog_revisions_match_each_served_table(self):
+        from lp_trainer.files import fingerprint
+
+        auth = await self.session()
+        caps = (await self.client.get("/api/v1/capabilities", headers=auth)).json()
+        actual = {}
+        for pair in caps["components"]["compatibility"]:
+            query = {name: pair[name] for name in ("base_model", "adapter")}
+            response = await self.client.get("/api/v1/catalog", params=query, headers=auth)
+            self.assertEqual(response.status_code, 200)
+            table = response.json()
+            self.assertEqual(table["engine_version"], caps["engine_version"])
+            actual[table["base_model"] + "/" + table["adapter"]] = fingerprint(table)
+        self.assertEqual(actual, caps["catalog_revisions"])
 
     async def test_restrict_origin_and_writes(self):
         get = self.client.get
@@ -210,6 +255,50 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(list((root / "drafts").glob("*.lpflow.json"))), 8)
         self.assertEqual((await self.client.get("/api/v1/library?kind=workflow")).json()["total"], 0)
         self.assertFalse(list((root / "workflows").rglob("*.lpflow.json")))
+
+    async def test_compact_queue_and_plots_do_not_remove_stored_gradient_details(self):
+        from lp_service.store import Store, append, dump, status
+
+        store = Store(self.app.state.roots.home, initialize=False)
+        layers = [{"layer": i, "grad": .015, "weight": .2, "change": .1} for i in range(42)]
+        report = {"layers": layers, "channels": []}
+        point = {"step": 1, "loss": .12345678912345678, "gradients": report, "allocated_mib": 123}
+        # Publish a terminal fixture atomically, so no worker can claim it.
+        with store.connection(True) as db:
+            key = store._insert(db, "test", "digest", {
+                "target": "train", "identity": {"engine": "test"}, "plan": {}, "flow": {"id": "workflow"},
+                "config": {"output": {"name": "test"}, "runtime": {"device": "cpu"},
+                           "components": {"base_model": "test", "adapter": "lora"}},
+            }, None)
+            append(db, key, "progress", point)
+            append(db, key, "extension", {"gradients": report})
+            db.execute("UPDATE runs SET progress=?,activity=? WHERE id=?",
+                       (dump(point), dump({"event": "progress", **point}), key))
+            status(db, key, "succeeded")
+        auth = await self.session()
+
+        async def get(path):
+            response = await self.client.get("/api/v1/runs" + path, headers=auth)
+            self.assertEqual(response.status_code, 200, response.text[:300])
+            return response.json()
+
+        lite = (await get("?compact=true&managed=true"))["runs"][0]
+        full = (await get(""))["runs"][0]
+        for field in ("progress", "activity"):
+            self.assertEqual(lite[field]["gradient_layers"], 42)
+            self.assertNotIn("gradients", lite[field])
+            self.assertEqual(full[field]["gradients"], report)
+        path = f"/{key}/events?"
+        events = (await get(path + "compact=true"))["events"]
+        self.assertEqual(events[1]["gradient_layers"], 42)
+        self.assertNotIn("gradients", events[1])
+        self.assertEqual(events[2]["gradients"], report)
+        curve = await get(path + "metrics=true&compact=true&curve=true&before=10")
+        self.assertEqual(curve, {"seq": 4, "events": [
+            {"seq": 2, "step": 1, "loss": point["loss"], "allocated_mib": 123},
+        ]})
+        details = (await get(path + "before=3&limit=1"))["events"]
+        self.assertEqual(details[0]["gradients"], report)
 
     async def test_monitor_is_read_only_authenticated_and_uncached(self):
         url = "/api/v1/monitor"

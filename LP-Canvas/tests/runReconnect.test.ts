@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
 import test from 'node:test'
-import { connecting, online, snapshot } from '../src/client.ts'
+import { connecting, online, reconnect, roots, snapshot } from '../src/client.ts'
 import { api, ApiError, pinSession, resetSession } from '../src/http.ts'
 import { reviewShutdown } from '../src/run/shutdown.ts'
 import { observe } from '../src/run/monitor.ts'
@@ -35,6 +35,47 @@ test('a background reconnect cannot move a confirmed delete or shutdown to anoth
     ['/runs/history/delete', 'first'],
     ['/service/shutdown', 'first'],
   ])
+})
+
+test('a service restart during catalog discovery cannot mix tables and roots from two services', async (t) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'location')
+  const original = snapshot.value
+  const originalRoots = roots.value
+  const initial = online.value
+  Object.defineProperty(globalThis, 'location', { value: { protocol: 'http:' }, configurable: true })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'location', previous)
+    else Reflect.deleteProperty(globalThis, 'location')
+    resetSession()
+    online.value = initial
+    snapshot.value = original
+    roots.value = originalRoots
+  })
+  let instance = 'first'
+  let sessions = 0
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const path = new URL(url, 'http://localhost').pathname.slice('/api/v1'.length)
+    if (path === '/session') {
+      sessions++
+      return Response.json({ api: 1, token: instance })
+    }
+    const token = new Headers(init.headers).get('X-LP-Session')
+    if (token !== instance) return Response.json({ error: { message: 'expired' } }, { status: 403 })
+    if (path === '/capabilities') {
+      instance = 'second'
+      return Response.json(original.capabilities)
+    }
+    if (path === '/resources') return Response.json({ roots: [{ id: 'second' }] })
+    return assert.fail('unexpected request ' + path)
+  })
+  await reconnect()
+  assert.equal(sessions, 1)
+  assert.equal(online.value, false)
+  assert.equal(roots.value, originalRoots)
+  assert.equal(snapshot.value, original)
+  await reconnect()
+  assert.equal(online.value, true)
+  assert.equal(roots.value[0].id, 'second')
 })
 
 test('a reconnect started on A cannot restart B or erase its first event', async (t) => {

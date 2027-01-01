@@ -42,6 +42,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>()
 const {
   search,
+  navigate,
   sort,
   result,
   chosen,
@@ -117,12 +118,14 @@ function use(append: boolean) {
     :close-locked="busy"
     @close="emit('close')"
   >
-    <div class="shelf-inner">
+    <div class="shelf-inner" @keydown="navigate">
       <div class="flex-row tools">
         <label class="search-field">
           <Search :size="16" />
           <input
+            ref="searchField"
             v-model="search"
+            aria-keyshortcuts="Control+f Meta+f"
             type="search"
             maxlength="120"
             :aria-label="tx('搜索提示词模板')"
@@ -203,7 +206,7 @@ function use(append: boolean) {
               </button>
             </template>
           </header>
-          <div class="entries" :key="result.offset + search + sort">
+          <div ref="resultsList" class="entries" :key="result.offset + search + sort">
             <button
               v-for="item in result.items"
               :key="item.id"

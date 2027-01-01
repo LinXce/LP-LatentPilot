@@ -20,7 +20,7 @@ const viewport = ref<HTMLDivElement>()
 const { ready, factor, transform, reset, clear, loaded, zoom, wheel, begin, move, end } =
   usePhotoZoom(viewport)
 function keydown(event: KeyboardEvent) {
-  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
   if (event.key === 'ArrowLeft') emit('step', -1)
   else if (event.key === 'ArrowRight') emit('step', 1)
   else if (['+', '='].includes(event.key)) zoom(1.25)
@@ -28,6 +28,7 @@ function keydown(event: KeyboardEvent) {
   else if (event.key === '0') reset()
   else return
   event.preventDefault()
+  event.stopPropagation()
 }
 const url = computed(() => '/api/v1' + sourceOf(props.gallery, props.photo.id) + '/large')
 watch(url, () => {
@@ -55,6 +56,7 @@ watch(url, () => {
         @wheel.prevent.stop="wheel"
         @pointerdown="begin"
         @pointermove="move"
+        @pointerup="end"
         @lostpointercapture="end"
         @pointercancel="end"
         @dblclick="factor > 1 ? reset() : zoom(2, $event)"
@@ -177,6 +179,16 @@ watch(url, () => {
 }
 .gallery-stage img.ready {
   visibility: visible;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .gallery-stage img.ready {
+    animation: photo-in 125ms ease-out;
+  }
+  @keyframes photo-in {
+    from {
+      opacity: 0.45;
+    }
+  }
 }
 .gallery-stage.expanded img {
   cursor: grab;

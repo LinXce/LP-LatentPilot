@@ -191,6 +191,23 @@ test('localized queue state never confuses sampling with optimizer updates', () 
   }
 })
 
+test('every parameterized engine diagnostic matches its full template after indexing', () => {
+  lang.value = 'en'
+  try {
+    for (const domain of ['service', 'validation']) {
+      const path = new URL('../src/i18n/en/' + domain + '.json', import.meta.url)
+      for (const source of Object.keys(JSON.parse(readFileSync(path, 'utf8')))) {
+        if (!source.includes('{0}')) continue
+        const args: string[] = []
+        const input = source.replace(/\{(\d+)\}/g, (_, index) => (args[index] = 'value' + index))
+        assert.equal(engineMessage(input), tx(source, ...args), source)
+      }
+    }
+  } finally {
+    lang.value = 'zh-CN'
+  }
+})
+
 test('only known diagnostics change, interpolated file names and unknown diagnostics survive', () => {
   const path = 'H:\\模型\\训练\\{1}-$&.txt'
   const issue = '图片缺少同名 .txt 文本标签文件 ' + path
@@ -212,6 +229,10 @@ test('only known diagnostics change, interpolated file names and unknown diagnos
     'Dataset 2 · Image needs a matching .txt caption file · ' + path,
   )
   assert.equal(engineMessage('未知新消息 ' + path), '未知新消息 ' + path)
+  assert.equal(engineMessage('未知消息 · ' + path + '。'), '未知消息 · ' + path + '。')
+  assert.equal(engineMessage('未知。'), '未知。')
+  assert.equal(tx('{0}。', 'Off'), 'Off.')
+  assert.equal(engineMessage('💾 模型 路径无效'), 'Invalid path for 💾 模型')
   assert.equal(
     engineMessage('training.max_epochs 与显式 max_steps 只能选择一个'),
     'Choose either training.max_epochs or explicit max_steps',

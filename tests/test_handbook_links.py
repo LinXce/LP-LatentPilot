@@ -46,7 +46,7 @@ class HandbookLinks(unittest.TestCase):
 
     def test_guides_are_paired_and_reachable_from_both_readmes(self):
         source = collect()
-        windows = {k: v for k, v in source.items() if k.endswith(".md") and build_portable.include(k)}
+        windows = {k: v for k, v in source.items() if k.endswith((".md", ".toml")) and build_portable.include(k)}
         build_portable.handbook_links(source, windows)
         self.assertTrue(all(application(name) for name in windows))
         linux = build_linux.application(source)
@@ -58,6 +58,12 @@ class HandbookLinks(unittest.TestCase):
             self.assertIn(example, source)
             self.assertEqual(linux[example], source[example])
             self.assertTrue(build_portable.include(example) and application(example))
+            page = f"LP-Trainer/docs/config.{method}.toml.md"
+            self.assertNotIn(example, windows)
+            self.assertIn(b"\n\x60\x60\x60toml\n" + source[example].rstrip(b"\r\n") + b"\n\x60\x60\x60\n", windows[page])
+            for guide in ("LP-Canvas/docs/Adapters.en.md", "LP-Trainer/docs/21-微调算法与底模精度.md"):
+                self.assertIn(page, links(guide, windows))
+                self.assertNotIn((example + ")").encode(), windows[guide])
         guides = [name for name in source if name.startswith("LP-Canvas/docs/") and name.endswith(".en.md")]
         self.assertIn("LP-Canvas/docs/Node-Reference.en.md", guides)
         self.assertIn("LP-Canvas/docs/User-Guide.en.md", guides)

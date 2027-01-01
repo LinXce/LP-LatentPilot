@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from lp_trainer.components.adaptive import AdaptiveCache, Retention
 from lp_trainer.components.memory import preview_schedule
 from lp_trainer.components.memory_pressure import Reading
-from lp_trainer.components.pipeline_control import Candidate, PipelineTrial, candidates
+from lp_trainer.components.pipeline_control import Candidate, PipelineTrial, candidates, create
 from lp_trainer.components.pipeline_history import History
 from lp_trainer.components.pipeline_plan import select
 from lp_trainer.components.scheduling import MIB
@@ -27,6 +27,44 @@ def plan():
     return dict(layer_bytes=[128 * MIB] * 12, checkpoint_host_bytes=0,
                 estimated_device_bytes=4096 * MIB, schedule=dict(
                     checkpoint="adaptive", depth=12, automatic=True, manual_blocks=0))
+
+
+class AllocatorTests(unittest.TestCase):
+    def test_cuda_alias_is_resolved_for_fraction_without_changing_checkpoint_device(self):
+        import torch
+
+        run = NS(cfg=config(), inputs={"samples": []}, resources={})
+        with (patch.object(torch.version, "hip", None),
+              patch.object(torch.cuda, "current_device", return_value=2) as current,
+              patch.object(torch.cuda, "get_per_process_memory_fraction", return_value=.5, create=True) as fraction,
+              patch.object(torch.cuda, "get_device_properties", return_value=NS(total_memory=16 * 1024 * MIB)) as props):
+            for name, index in (("cuda", 2), ("cuda:0", 0), ("cuda:1", 1)):
+                with self.subTest(device=name):
+                    device = torch.device(name)
+                    trial = create(run, device, NS(profile=None), {})
+                    fraction.assert_called_with(torch.device("cuda", index))
+                    props.assert_called_with(torch.device("cuda", index))
+                    self.assertEqual(trial.allocator_limit, 8 * 1024 * MIB)
+                    self.assertEqual(str(device), name)
+            self.assertEqual(run.cfg["runtime"]["device"], "cuda")
+            current.assert_called_once_with()
+
+    def test_cpu_does_not_touch_cuda_and_missing_allocator_limit_is_supported(self):
+        import torch
+
+        from lp_trainer.kernels.hardware import indexed_device
+
+        run = NS(cfg=config(), inputs={"samples": []}, resources={})
+        with (patch.object(torch.version, "hip", None),
+              patch.object(torch.cuda, "current_device", side_effect=AssertionError("unexpected CUDA lookup")),
+              patch.object(torch.cuda, "get_per_process_memory_fraction", create=True) as fraction):
+            cpu = torch.device("cpu")
+            self.assertIs(indexed_device(cpu), cpu)
+            self.assertIsNone(create(run, cpu, NS(profile=None), {}))
+            fraction.assert_not_called()
+            fraction.side_effect = [NotImplementedError(), RuntimeError(), 1.]
+            for _ in range(3):
+                self.assertEqual(create(run, torch.device("cuda:0"), NS(profile=None), {}).allocator_limit, 0)
 
 
 class PlacementTests(unittest.TestCase):

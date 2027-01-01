@@ -188,9 +188,11 @@ def create(run, device, window, schedule):
 
     if torch.version.hip or device.type != "cuda":
         return None
+    from ..kernels.hardware import indexed_device
     from ..kernels.profile import TransferProfile
     from .pipeline_history import history_for
 
+    device = indexed_device(device)
     window.profile = window.profile or TransferProfile()
     limit = 0
     if fraction := getattr(torch.cuda, "get_per_process_memory_fraction", None):

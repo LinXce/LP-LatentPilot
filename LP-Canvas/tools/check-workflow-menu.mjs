@@ -65,6 +65,10 @@ await withPage(async (page, server) => {
   })
   await key('Control+o')
   await page.locator('dialog.new-workflow .shelf-list').getByText(second, { exact: true }).dblclick()
+  // The previous editor remains mounted but inert during the async local file read.
+  await page.locator('dialog.new-workflow').waitFor({ state: 'detached' })
+  await tab(second).waitFor()
+  assert.equal(await active.innerText(), second)
   await steps.fill('77')
   await menu(tab(first))
   assert.equal(await active.innerText(), second)

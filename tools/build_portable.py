@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import re
 import sys
 import tempfile
 import zipfile
@@ -12,7 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "LP-Trainer/src")]
 
 import suite_files as sources  # noqa: E402
-from provision import bundle  # noqa: E402
+from build_assets import canvas as canvas_assets  # noqa: E402
+from provision import bundle, inventory, online  # noqa: E402
 from provision.release import CARRY, REVISION, include  # noqa: E402,F401
 from provision.inventory import PTH, checked, platform_check, reader, relative, transfer  # noqa: E402
 
@@ -28,55 +28,52 @@ def handbook_links(table, output):
     # level above docs/, and cross-platform guides belong in LP-Canvas/docs/.
     output["README.md"] = output["docs/Windows安装.md"].replace(b"](../LP-Canvas/docs/", b"](LP-Canvas/docs/")
     output["LP-Canvas/docs/Linux.zh-CN.md"] = table["docs/Linux安装.md"].replace(b"](../LP-Canvas/docs/", b"](")
+    # The r2 updater can accept new handbook pages, but rejects a new
+    # examples/ directory before it even loads the new update code.
+    for method in ("loha", "boft"):
+        file = f"config.{method}.toml"
+        content = output.pop("LP-Trainer/examples/" + file, None)
+        if content is None:
+            continue
+        output["LP-Trainer/docs/" + file + ".md"] = (
+            f"# {file}\n\n```toml\n".encode() + content.rstrip(b"\r\n") + b"\n```\n")
+        for key in output:
+            if key.endswith(".md"):
+                output[key] = output[key].replace(
+                    ("examples/" + file + ")").encode(), ("docs/" + file + ".md)").encode())
     for name, body in output.items():
         if name.startswith("LP-Canvas/docs/") and name.endswith(".md"):
             output[name] = body.replace("](../../docs/Linux安装.md".encode(), b"](Linux.zh-CN.md")
 
 
-def payload():
-    table = sources.collect()
+def payload(table=None):
+    if table is None:
+        table = sources.collect()
     output = {name: data for name, data in table.items() if include(name)}
     if missing := CARRY - output.keys():
         raise UserError("缺少安装文件 " + ", ".join(sorted(missing)))
     handbook_links(table, output)
     exe = checked(ROOT, sources.LAUNCHER)
     if (exe.stat().st_size > 8 << 20 or any((ROOT / item).stat().st_mtime_ns > exe.stat().st_mtime_ns
-            for item in sources.NATIVE_LAUNCHER)):
+            for item in sources.NATIVE_LAUNCHER | {"tools/launcher/build.py", "tools/launcher/icon.py"})):
         raise UserError("请先重新构建 Windows 启动器")
     output[sources.LAUNCHER] = exe.read_bytes()
     if not output[sources.LAUNCHER].startswith(b"MZ"):
         raise UserError("启动器格式无效")
-    canvas = json.loads(table["LP-Canvas/package.json"])["version"]
-    cap = json.loads(table["LP-Canvas/src/catalog.json"])["capabilities"]
-    if cap["engine_version"] != __version__:
-        raise UserError("请同步引擎参数目录后重新构建画布")
-    dist = "LP-Canvas/dist/"
-    changed = max((ROOT / name).stat().st_mtime_ns for name in table if name.startswith("LP-Canvas/src/"))
-    for entry in ("index", "monitor"):
-        page = dist + entry + ".html"
-        html = checked(ROOT, page).read_bytes()
-        sources.validate_bytes(page, html)
-        match = re.findall(r'src="\./(assets/[\w-]+\.js)"', html.decode())
-        if len(match) != 1 or not match[0].startswith(f"assets/{entry}-"):
-            raise UserError(f"未找到画布入口文件 {page}")
-        script = dist + match[0]
-        asset = checked(ROOT, script)
-        code = asset.read_bytes()
-        sources.validate_bytes(script, code)
-        if (asset.stat().st_mtime_ns < changed or canvas.encode() not in code
-                or (entry == "index" and __version__.encode() not in code)):
-            raise UserError("请重新构建当前版本的画布")
-        output[page], output[script] = html, code
-    for name in ("mark.svg", "inspector-idle.png"):
-        if checked(ROOT, dist + name).read_bytes() != table["LP-Canvas/public/" + name]:
-            raise UserError("画布资源不匹配，请重新构建")
-        output[dist + name] = table["LP-Canvas/public/" + name]
+    assets, canvas = canvas_assets(table)
+    if (canvas + "\0").encode("utf-16-le") not in output[sources.LAUNCHER]:
+        raise UserError("启动器版本与画布不匹配，请先重新构建 Windows 启动器")
+    output.update(assets)
     return output, canvas
 
 
-def pack(target, kit, *, offline=True, revision=REVISION):
-    boot, _ = bundle.indexes(kit, pins(ROOT / "LP-Trainer"), offline=offline)
-    table, canvas = payload()
+def pack(target, kit, *, offline=True, revision=REVISION, prepared=None):
+    # transfer() verifies the complete dependency ZIP while streaming it into
+    # the unpublished output. Avoid a second multi-GB read before the copy.
+    lock = pins(ROOT / "LP-Trainer")
+    meta, _ = bundle.layout(kit, lock, offline=offline)
+    boot = meta["python"]
+    table, canvas = prepared or payload()
     root = sources.SUITE + "/"
     checksums = {}
     with zipfile.ZipFile(target, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as out:
@@ -85,12 +82,12 @@ def pack(target, kit, *, offline=True, revision=REVISION):
             if name in checksums:
                 raise UserError(f"安装文件重复 {name}")
             checksums[name] = sources.digest(data)
-            out.writestr(root + name, data)
+            out.writestr(zipfile.ZipInfo(root + name), data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=3)
 
         for path, data in sorted(table.items()):
             put(path, data)
-        put(INSTALLER + bundle.MANIFEST, checked(kit, bundle.MANIFEST).read_bytes())
-        put(INSTALLER + "python/" + PTH, checked(kit, "python/" + PTH).read_bytes())
+        put(INSTALLER + bundle.MANIFEST, json.dumps(meta, sort_keys=True, separators=(",", ":")).encode())
+        put(INSTALLER + "python/" + PTH, inventory.BOOT_PATH.encode("ascii"))
         source = reader(kit / "python")
         for path, row in sorted(boot.items()):
             name = INSTALLER + "python/" + path
@@ -98,19 +95,49 @@ def pack(target, kit, *, offline=True, revision=REVISION):
                 transfer(src, dst, row, name)
             checksums[name] = row[1]
         if offline:
-            put(INSTALLER + bundle.INDEX, checked(kit, bundle.INDEX).read_bytes())
+            index = checked(kit, bundle.INDEX).read_bytes()
+            if sources.digest(index) != meta["index"]:
+                raise UserError("离线依赖清单已变化")
+            put(INSTALLER + bundle.INDEX, index)
             file = checked(kit, bundle.ARCHIVE)
             name = INSTALLER + bundle.ARCHIVE
-            digest = json.loads(checked(kit, bundle.MANIFEST).read_bytes())["archive"]
+            digest = meta["archive"]
             entry = zipfile.ZipInfo(root + name)
             with file.open("rb") as src, out.open(entry, "w", force_zip64=True) as dst:
                 transfer(src, dst, [file.stat().st_size, digest], name)
             checksums[name] = digest
         info = {"product": sources.SUITE, "trainer": __version__, "canvas": canvas, "revision": revision,
-                "lock": fingerprint(pins(ROOT / "LP-Trainer")),
+                "lock": fingerprint(lock),
                 "offline": offline, "sha256": checksums}
-        out.writestr(root + "suite.json", json.dumps(info, indent=2, ensure_ascii=False))
+        out.writestr(zipfile.ZipInfo(root + "suite.json"), json.dumps(info, indent=2, ensure_ascii=False),
+                     compress_type=zipfile.ZIP_DEFLATED, compresslevel=3)
     return len(checksums)
+
+
+def check_inputs(*, kit=None, offline=True):
+    """Read the actual locked inputs. Never stage, download or assemble a ZIP."""
+    platform_check()
+    files, canvas = payload()
+    lock = pins(ROOT / "LP-Trainer")
+    online.packages(lock)
+    if kit is None:
+        boot = inventory.python_index(Path(sys.base_prefix))
+        wheels = {}
+        if offline:
+            site = plain_path(Path(sys.prefix) / "Lib/site-packages")
+            wheels = inventory.wheel_index(site, lock)
+            inventory.verify_files(site, wheels)
+    else:
+        kit = plain_path(kit)
+        boot, wheels = bundle.indexes(kit, lock, offline=offline)
+        inventory.verify_files(kit / "python", boot)
+    return {"target": "windows-offline" if offline else "windows-bootstrap",
+            "trainer": __version__, "canvas": canvas, "revision": REVISION,
+            "files": len(files), "application_bytes": sum(map(len, files.values())),
+            "bootstrap_python_files": len(boot),
+            "bootstrap_python_bytes": inventory.validate_index(boot, limit=256 << 20),
+            "includes_training_runtime": offline, "dependency_files": len(wheels),
+            "dependency_bytes": sum(row[0] for row in wheels.values())}
 
 
 def build(output, *, kit=None, offline=True):
@@ -119,13 +146,15 @@ def build(output, *, kit=None, offline=True):
     digest = output.with_suffix(".zip.sha256")
     if output.suffix != ".zip" or output.exists() or digest.exists():
         raise UserError("请选择一个未使用的 .zip 文件名")
+    # Reject stale editor inputs before doing any expensive dependency compression.
+    prepared = payload()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix="lp-build-") as tmp:
         work = Path(tmp)
         if kit is None:
             kit = bundle.prepare(work / "kit", ROOT / "LP-Trainer", offline=offline)
         archive = work / output.name
-        count = pack(archive, plain_path(kit), offline=offline)
+        count = pack(archive, plain_path(kit), offline=offline, prepared=prepared)
         result = sha256(archive)
         checksum = work / digest.name
         checksum.write_text(f"{result}  {output.name}\n", encoding="utf-8")
@@ -138,8 +167,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="构建本机 Windows x64 整合包", allow_abbrev=False)
     parser.add_argument("--kit", type=Path, help="复用同一份已校验的依赖目录")
     parser.add_argument("--bootstrap-only", action="store_true", help="仅包含安装器，首次安装需要用户确认联网")
+    parser.add_argument("--check", action="store_true", help="只读校验构建输入，不创建安装包")
     parser.add_argument("--output", type=Path, help="新的 ZIP 路径")
     args = parser.parse_args()
     variant = "-Bootstrap" if args.bootstrap_only else ""
     name = f"{sources.SUITE}-{__version__}-Windows-x64{variant}.zip"
-    build(args.output or ROOT / "local/packages" / name, kit=args.kit, offline=not args.bootstrap_only)
+    if args.check:
+        print(json.dumps(check_inputs(kit=args.kit, offline=not args.bootstrap_only), indent=2))
+    else:
+        build(args.output or ROOT / "local/packages" / name, kit=args.kit, offline=not args.bootstrap_only)

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { uiLocale, tx } from '../i18n/core.ts'
+import { tx } from '../i18n/core.ts'
+import { runTime } from '../format'
+import { useSearchList } from '../ui/useSearchList'
 import { computed, ref, shallowRef, watch } from 'vue'
 import {
   ChevronLeft,
@@ -19,7 +21,19 @@ import { display } from '../flow/labels'
 import { locateRun, locating } from './locate'
 import { observe, setPage } from './monitor'
 import { type History, statuses, queuePageSize, finished } from './protocol'
-import { activeCount, historyRevision, live, lost, page, queueHead, runs, target, total } from './state'
+import {
+  activeCount,
+  expanded,
+  historyRevision,
+  live,
+  lost,
+  page,
+  queueHead,
+  runs,
+  selectedRunId,
+  target,
+  total,
+} from './state'
 import { historyDeletion, useHistorySelection, type HistoryRemoval } from './historyDeletion'
 import QueueOrder from './QueueOrder.vue'
 
@@ -39,6 +53,11 @@ const locateActive = computed(
 const modes = ['全部', '排队', '历史', '收藏'] as const
 const mode = ref<(typeof modes)[number]>('全部')
 const query = ref('')
+const { navigate } = useSearchList(
+  query,
+  undefined,
+  () => expanded.value || !!document.activeElement?.closest('.run-panel'),
+)
 const offset = ref(0)
 const history = shallowRef<History>()
 const error = ref('')
@@ -55,6 +74,11 @@ const removable = computed(() => {
 })
 const { selecting, chosen, complete, locked, reading, selectAll, end, toggle, review, shortcut } =
   useHistorySelection(mode, query, removable, (request) => emit('remove', request))
+function handleKeys(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing) return
+  navigate(event)
+  if (!event.defaultPrevented) shortcut(event)
+}
 const start = computed(() => (filtered.value ? offset.value : page.value))
 function turn(next: number) {
   if (filtered.value) {
@@ -73,6 +97,7 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
     [view === '历史' ? 'history' : 'starred']: 'true',
     limit: String(queuePageSize),
     offset: String(skip),
+    compact: 'true',
     search: search.trim(),
   })
   followQueueView<History>(
@@ -90,7 +115,7 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
 })
 </script>
 <template>
-  <div class="queue-body" :class="{ filtered, selecting }" @keydown="shortcut">
+  <div class="queue-body" :class="{ filtered, selecting }" @keydown="handleKeys">
     <nav v-if="managed" class="queue-filters" :aria-label="tx('任务筛选')">
       <button v-for="v in modes" :key="v" :aria-pressed="mode === v" @click="mode = v">{{ tx(v) }}</button>
     </nav>
@@ -100,7 +125,9 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
         <label class="history-search">
           <Search :size="14" />
           <input
+            ref="searchField"
             v-model="query"
+            aria-keyshortcuts="Control+f Meta+f"
             :aria-label="tx('搜索训练记录')"
             type="search"
             maxlength="120"
@@ -139,7 +166,7 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
           {{ tx('删除') }}
         </button>
       </div>
-      <div class="scroll" :key="mode + start">
+      <div ref="resultsList" class="scroll" :key="mode + start">
         <button
           class="jump-live"
           v-if="!filtered && locateActive"
@@ -154,7 +181,8 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
           :key="r.id"
           class="job"
           :data-run="r.id"
-          :class="{ chosen: selecting ? chosen.has(r.id) : r.id === target?.id }"
+          :class="{ chosen: selecting ? chosen.has(r.id) : r.id === selectedRunId }"
+          :aria-current="!selecting && r.id === selectedRunId ? 'true' : undefined"
           :role="selecting ? 'checkbox' : undefined"
           :aria-checked="selecting ? chosen.has(r.id) : undefined"
           :disabled="selecting && (!finished(r.status) || locked)"
@@ -180,17 +208,7 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
           </div>
           <div>
             <small>{{ display(r.adapter) }} · {{ r.id.slice(0, 7) }}</small>
-            <small>
-              {{
-                new Date(r.created * 1000).toLocaleString(uiLocale(), {
-                  month: 'numeric',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  hour12: false,
-                })
-              }}
-            </small>
+            <small>{{ runTime(r.created) }}</small>
           </div>
           <small v-if="r.annotation?.note" class="note-preview" :title="r.annotation.note">
             {{ r.annotation.note }}

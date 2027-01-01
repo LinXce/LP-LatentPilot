@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readUpdate } from '../src/ui/updateState'
+import { readUpdate, updateNotes } from '../src/ui/updateState'
 
 const current = { trainer: '0.5.0', canvas: '0.3.0', revision: 1 }
 const ready = {
@@ -23,10 +23,27 @@ test('software update messages only accept a newer reviewed release with a full 
     { token: ready.token.slice(1) },
     { token: 'x'.repeat(64) },
     { dependencies: 'false' },
+    { notes_en: ['no'] },
+    { notes_en: 'x'.repeat(1201) },
+    { message_en: true },
     { state: 'restart' },
   ]) {
     assert.equal(readUpdate(JSON.stringify({ ...ready, ...bad })), undefined)
   }
+})
+
+test('language changes keep release notes and progress paired without touching user data', () => {
+  const both = { ...ready, notes_en: 'Updated · D:/中文 {0}' }
+  assert.deepEqual(readUpdate(JSON.stringify(both)), both)
+  assert.equal(updateNotes(both, true), both.notes_en)
+  assert.equal(updateNotes(both, false), ready.notes)
+  assert.equal(updateNotes(ready, true), ready.notes)
+  assert.equal(updateNotes({ ...both, notes: '' }, false), both.notes_en)
+  const progress = { state: 'progress', message: '核对更新文件', message_en: 'Verifying files' }
+  assert.deepEqual(readUpdate(JSON.stringify(progress)), progress)
+  assert.equal(readUpdate(JSON.stringify({ ...progress, message_en: false })), undefined)
+  const emoji = { ...ready, notes: '🚀'.repeat(1200) }
+  assert.deepEqual(readUpdate(JSON.stringify(emoji)), emoji)
 })
 
 test('invalid, cancelled and progress messages cannot become update requests', () => {

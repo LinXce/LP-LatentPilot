@@ -3,7 +3,7 @@ import { tx, uiLocale, type Messages } from './core.ts'
 // API v1 also returns plain sentences. Match only complete, known diagnostic
 // formats on display. Do not search/replace inside paths, prompts or raw logs.
 type Pattern = { source: string; parts: string[] }
-let patterns: Pattern[] | undefined
+let patterns: Map<string, Pattern[]> | undefined
 let sources: Messages[] = []
 
 export function useDiagnostics(...domains: Messages[]) {
@@ -11,12 +11,28 @@ export function useDiagnostics(...domains: Messages[]) {
   patterns = undefined
 }
 
-function formats() {
-  return (patterns ??= sources
+function indexFormats() {
+  const all = sources
     .flatMap((domain) => Object.keys(domain))
     .filter((source) => source.includes('{0}'))
     .map((source) => ({ source, parts: source.split(/\{\d+\}/) }))
-    .sort((a, b) => b.source.length - a.source.length))
+    .sort((a, b) => b.source.length - a.source.length)
+  // Index the known templates only. Never cache a log message, path or prompt.
+  // Leading placeholders can match any initial and retain their original priority.
+  const groups = new Map<string, Pattern[]>()
+  groups.set(
+    '',
+    all.filter(({ parts }) => !parts[0]),
+  )
+  for (const { parts } of all) {
+    const initial = parts[0][0]
+    if (initial && !groups.has(initial))
+      groups.set(
+        initial,
+        all.filter((p) => !p.parts[0] || p.parts[0][0] === initial),
+      )
+  }
+  return groups
 }
 
 // Literal delimiters keep matching linear even for large untrusted messages.
@@ -38,7 +54,8 @@ export function engineMessage(input: string, depth = 0): string {
   if (uiLocale() === 'zh-CN' || !input || !/[\u3400-\u9fff]/.test(input)) return input
   const direct = tx(input)
   if (direct !== input || input.length > 8192 || depth > 3) return direct
-  for (const { source, parts } of formats()) {
+  const groups = (patterns ??= indexFormats())
+  for (const { source, parts } of groups.get(input[0]) ?? groups.get('')!) {
     const args = fields(input, parts)
     if (!args) continue
     // Only these argument positions contain a second diagnostic or a

@@ -8,6 +8,16 @@ export function useMonitorHeight(element: Ref<HTMLElement | undefined>) {
   const measured = shallowRef(0)
   const available = shallowRef(0)
   const stacked = shallowRef(false)
+  const automatic = computed(() => drag.value === undefined && !height.value)
+  // Home or double-click removes the inline height before ResizeObserver runs.
+  // Read the CSS size once after that patch so the next key uses the visible height.
+  watch(
+    automatic,
+    (reset) => {
+      if (reset && element.value) measured.value = element.value.offsetHeight
+    },
+    { flush: 'post' },
+  )
   watch(
     element,
     (panel, _, cleanup) => {
@@ -17,7 +27,7 @@ export function useMonitorHeight(element: Ref<HTMLElement | undefined>) {
         stacked.value = getComputedStyle(panel).gridTemplateRows.split(' ').length > 2
         // Leave the status bar and a strip of the editor accessible.
         available.value = Math.max(0, deck.clientHeight - (panel.nextElementSibling?.clientHeight || 0))
-        measured.value = panel.offsetHeight
+        if (automatic.value) measured.value = panel.offsetHeight
       })
       observe.observe(panel)
       observe.observe(deck)
@@ -35,7 +45,7 @@ export function useMonitorHeight(element: Ref<HTMLElement | undefined>) {
   const style = computed(() =>
     max.value
       ? {
-          '--monitor-height': drag.value !== undefined || height.value ? value.value + 'px' : undefined,
+          '--monitor-height': automatic.value ? undefined : value.value + 'px',
           '--monitor-max': max.value + 'px',
         }
       : {},

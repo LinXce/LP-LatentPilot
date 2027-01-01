@@ -71,6 +71,24 @@ try {
 
 涉及工作流存储时，在画布目录运行 `npm run test:e2e -- check-workflow-files check-workflow-menu check-workflow-pages check-workflow-picker`。使用一次性服务目录验证文件名、移位、复制、备份、冲突和清空测试浏览器缓存后的恢复。测试不会在用户桌面打开资源管理器。升级演练先用 SQLite 备份接口取副本，核对迁移前后的图、条目编号、修订和访问时间，再从文件重建副本索引。参见[文件迁移约定](LP-Trainer/docs/12-本地服务与任务协议.md#workflow-files)。
 
+### 交互性能诊断
+
+在套件根目录执行。两项测量可以单独运行，跨版本对照时请在同一台空闲机器上串行运行。
+
+```powershell
+npm --prefix .\LP-Canvas run measure:gestures
+Push-Location -LiteralPath .\LP-Trainer
+try {
+    .\.venv\Scripts\python.exe -B -X utf8 tools\benchmark_ui_reads.py
+} finally {
+    Pop-Location
+}
+```
+
+第一条命令使用画布的生产构建和无头浏览器，以软件渲染方式检查拖动、平移、缩放和概览切换。无需启动引擎。默认使用经典浅色主题，预热后测 5 次取中位数。可设置环境变量 `LP_DESIGN` 为 `classic` 或 `minimal`，`LP_REPEAT` 为 1 至 20，`LP_CANVAS_DIST` 为待测构建的绝对目录。
+
+第二项使用装有服务依赖的开发环境，在临时数据库中测队列、采样记录、图库翻页和提示词查询。只用合成数据。输出按行记录版本、首个读数、后续中位数和单独一次调用的 Python 分配峰值，不含 SQLite 内部分配、图片解码和网络。参见[交互性能实测](LP-Canvas/docs/联调与复查.md#canvas0463)。这些读数不能推算训练速度或桌面帧率。
+
 <a id="launcher"></a>
 
 ## 验证 Windows 启动器
@@ -107,16 +125,31 @@ python -B tools\launcher\measure.py --gpu-ui
 
 ### 本机 Windows 整合包
 
-轻量安装器和应用更新包共用发布文件白名单、依赖锁和修订号。先按上节构建画布和桌面启动器，然后用本机开发 Python 执行下面的命令。构建需要 Windows 的 .NET Framework 4.x 编译器，只用于安装器外壳。日常启动器保持原生 Win32。
+轻量安装器和应用更新包共用发布文件白名单、依赖锁和修订号。先按上节构建画布和桌面启动器。日常用 `--check` 检查输入，不会生成安装包或更新包，也不会下载依赖。只检查程序更新时用 `--check --target update`，跳过安装器编译器和独立 Python 文件扫描。
 
 ```powershell
 $python = '.\LP-Trainer\.venv\Scripts\python.exe'
-& $python -I -B -X utf8 tools/build_light.py
+& $python -I -B -X utf8 tools/build_light.py --check
+& $python -I -B -X utf8 tools/build_light.py --check --target update
 ```
 
-输出在 `local/packages/Windows-0.5.0-r1/`。新用户拿到 `LP-LatentPilot-Install.exe` 即可安装。已有用户在软件内选择 `updates/*-Update.zip`。本地构建不包含更新站点或后台检查。每次实际交付前递增 `tools/provision/release.py` 的 `REVISION`，保持引擎和画布版本各自独立。测试包用单独的 `--revision` 和 `--output`，不要对外分发。程序包不包含运行环境、下载缓存或任何用户数据。
+检查结果里的 `application_bytes` 是应用文件原始大小，`full_runtime_download_bytes` 是从零下载训练依赖的总量。更新时若依赖锁相同，复用已安装的训练环境。两项都不能当作安装 EXE 或更新 ZIP 的实测大小。
+
+前端构建在 `LP-Canvas/dist/.lp-build.json` 记录构建输入和产物的 SHA-256。两个平台都会复核源码、画布、轻量监视和静态资源。清单只供构建机使用，遇到不一致请重新构建前端。Windows 另检查启动器版本和源文件修改时间。为兼容 r2 的更新文件范围，Windows 随包手册在 `LP-Trainer/docs/config.*.toml.md` 提供可复制的 LoHa、BOFT 示例。源码和 Linux 继续提供对应 TOML。
+
+**仅在明确要求出包时**，按当次要求把 `--check` 换成以下一种目标。未指定目标时构建命令会停止。出包前核对并递增 `tools/provision/release.py` 的 `REVISION`，画布和引擎继续分别维护版本。单独检查不会预留修订号。仅在本机验证特殊修订版时使用 `--revision` 和 `--output`。
+
+| 目标 | 产物和依赖 |
+| --- | --- |
+| `--target installer` | 首次安装用 `LP-LatentPilot-Install.exe`，需要 Windows x64 CPython 3.12 和 .NET Framework 4.x 编译器。日常入口仍为原生 Win32。 |
+| `--target update` | 应用内使用 `updates/*-Update.zip`。需要已构建的 Windows 启动器，无需生成安装器。可传 `--notes` 和 `--notes-en`，每种说明最多 1,200 个字符。 |
+| `--target both` | 同一份应用清单同时生成以上两种产物。 |
+
+输出在 `local/packages/Windows-<引擎版本>-r<修订号>/`，单独生成时目录名增加 `-installer` 或 `-update`。程序更新不包含解释器、训练依赖、下载缓存或用户数据。构建不配置更新站点或后台检查。
 
 三份固定依赖清单变化时，使用 Windows x64 Python 3.12 和 `packaging` 运行 `tools/lock_wheels.py`，复核 PyTorch 和 PyPI 提供的 wheel、大小与 SHA-256，同步 `tools/provision/windows-wheels.json`。普通构建只核对现有清单，不发起联网解析。镜像候选仅由 `tools/provision/downloads.py` 对固定的官方路径作前缀映射，新增镜像要核对分段响应、整包摘要、超时和切换来源时的续传。软件更新包只支持本地文件。首次安装、缓存复用、跨依赖版本升级要分别测试。
+
+两平台先按锁定清单核对下载，再将本机 wheel URI 与对应 SHA-256 交给 pip，配合 `--no-index --no-deps --only-binary=:all: --require-hashes`。参考 [pip 官方校验说明](https://pip.pypa.io/en/stable/topics/secure-installs/)。16 MiB 以内的文件最多 3 个并发，更大的文件逐个处理，超过 128 MiB 且剩余超过 1 MiB 时尝试分段并发。安装器文案集中在 `tools/provision/english.py`。将路径、文件名和自定义值作为 `Text` 参数传入，切勿直接翻译用户数据。
 
 在独立目录跑 `python -B -m unittest discover -s tests`。在 LP-Canvas 目录设置 `LP_PYTHON` 后，运行 `node tools/check.mjs check-updates check-menu check-close`。Windows 实机可用下面的命令传入轻量 EXE、与它匹配的旧离线整合包，以及依赖锁相同但修订号更大的程序更新 ZIP。该检查在专用桌面验证安装、选择 ZIP、延后、排队和运行保护、重启及历史记录保留。
 
@@ -126,7 +159,9 @@ $python = '.\LP-Trainer\.venv\Scripts\python.exe'
 
 #### 完整离线 ZIP
 
-先完成画布构建和上方启动器验收。使用装有三份 Windows 固定依赖的 64 位 CPython 3.12。在独立临时目录安装和验证，自带的测试不会使用日常服务目录。
+先完成画布构建和上方启动器验收。使用装有三份 Windows 固定依赖的 64 位 CPython 3.12。可先执行 `& $python -I -B -X utf8 tools/build_portable.py --check`，按 wheel 安装记录只读核对文件大小和摘要。已有安装组件时可传 `--kit 目录` 核对其运行时、依赖锁与压缩文件摘要。`--bootstrap-only --check` 只核对应用与引导解释器。以上检查都不写 ZIP。
+
+仅在明确需要完整离线包时运行下方命令。在独立临时目录安装和验证，自带的测试不会使用日常服务目录。
 
 ```powershell
 $python = '.\LP-Trainer\.venv\Scripts\python.exe'
@@ -138,14 +173,14 @@ $python = '.\LP-Trainer\.venv\Scripts\python.exe'
 
 ## 生成和验证 Linux 安装器
 
-仅在明确要求 Linux 安装包时执行。可在 Windows 或 Linux 上构建，需要 Python 3.12 和已安装前端依赖的源码目录。
+可在 Windows 或 Linux 上维护，需要 Python 3.12 和已安装前端依赖的源码目录。日常执行 `python -I -B -X utf8 tools/build_linux.py --check`，只读检查应用、Python 清单与固定依赖。有本地 Python 归档时一并校验，未缓存时提示构建需要下载。仅在明确要求 Linux 安装包时执行下面的出包命令。
 
 ```sh
 npm --prefix LP-Canvas run build
 python -I -B -X utf8 tools/build_linux.py
 ```
 
-输出到 `local/packages/Linux-<引擎版本>-x86_64/`，包含单个 `.run` 和整包 SHA-256。仅分发 CUDA 13.0 依赖清单。指定 `--python-archive` 可以复用已下载的独立 CPython 归档，指定 `--out` 可以更换测试输出目录。构建时校验 Python 来源、摘要和依赖版本，遇到已有同名产物会停止。Linux 构建不会调用 Windows 打包工具或改变安装包修订号。
+输出到 `local/packages/Linux-<引擎版本>-x86_64/`，包含单个 `.run` 和整包 SHA-256。仅分发 CUDA 13.0 依赖清单。指定 `--python-archive` 可以复用独立 CPython 归档，也可以传入可信的旧版 `.run` 文件。构建工具只读取内嵌的 `python.tar.gz`，不执行旧脚本。只有大小和 SHA-256 都与当前锁定记录相同才会复用，失败时不会自动联网。可先用 `--check --python-archive 文件路径` 验证。指定 `--out` 可更换测试输出目录。构建时校验 Python 来源、摘要和依赖版本，遇到已有同名产物会停止。Linux 构建不会调用 Windows 打包工具或改变安装包修订号。
 
 固定清单在 `tools/linux/wheels.json`。同步引擎依赖时，核对 Linux CPython 3.12、manylinux 2.28、x86_64 的完整传递依赖与官方 wheel 摘要。核对 CUDA PyTorch 和 Triton 版本。运行 `python -B -m unittest discover -s tests -p test_linux_installer.py`，再按 [Linux 安装指南](docs/Linux安装.md)用普通用户做安装、重开、路径迁移、目录授权及空闲退出检查。没有 GPU 的测试机只能验证 `--prepare` 预装和服务流程，驱动检查与训练需在 NVIDIA 机器另验。
 

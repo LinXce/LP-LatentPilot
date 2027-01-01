@@ -15,11 +15,9 @@ import {
   axisTicks,
   extent,
   stepX,
-  windowAt,
-  zoomAt,
   type Metric,
-  type Interval,
 } from './curves'
+import { useCurveViewport } from './useCurveViewport'
 import { useCurveHistory } from './curveHistory'
 const props = withDefaults(
   defineProps<{
@@ -39,7 +37,6 @@ const emit = defineEmits<{ pickEvent: [step: number] }>()
 const hoverEvent = ref<StepEvents>()
 const hasEvents = computed(() => !!props.events?.length)
 const byStep = computed(() => new Map(props.events?.map((group) => [group.step, group])))
-const x = ref<number>()
 const empty: Progress[] = []
 const primary = useCurveHistory(
   () => props.run,
@@ -68,16 +65,25 @@ const range = computed(() => {
   if (!bounds || !events?.length) return bounds
   return { start: Math.min(bounds.start, events[0].step), end: Math.max(bounds.end, events.at(-1)!.step) }
 })
-const zoom = ref<Interval>()
-const pinned = ref(false)
-const view = computed(() => {
-  const full = range.value
-  const part = zoom.value
-  if (!part || !full) return full
-  const length = part.end - part.start
-  return windowAt(full, pinned.value ? full.end - length : part.start, length)
+const {
+  x,
+  zoom,
+  pinned,
+  gesture,
+  view,
+  span,
+  apply,
+  fit,
+  scale,
+  pan,
+  wheel,
+  start,
+  cursor,
+  leave,
+  finish,
+} = useCurveViewport(range, () => {
+  hoverEvent.value = undefined
 })
-const span = computed(() => (view.value ? view.value.end - view.value.start : 0))
 const chart = computed(() => project(readings.value, view.value))
 const fillId = 'curve-' + useId()
 // Keep comparisons, schedule changes and sparse validation records literal.
@@ -120,14 +126,6 @@ const matches = computed(() => anchor.value && byStep.value.get(anchor.value.ste
 const axis = computed(() =>
   chart.value && !props.small ? axisTicks(chart.value.min, chart.value.max) : undefined,
 )
-const gesture = ref<{ id: number; x: number; start: number; width: number }>()
-function fit() {
-  x.value = undefined
-  hoverEvent.value = undefined
-  pinned.value = false
-  gesture.value = undefined
-  zoom.value = undefined
-}
 watch(() => [props.run, props.otherRun, props.metric], fit)
 watch([byStep, view], ([lookup, window]) => {
   const step = hoverEvent.value?.step
@@ -141,58 +139,6 @@ watch(
     if (step != null && current && (step < current.start || step > current.end)) pan(step - span.value / 2)
   },
 )
-function apply(next: Interval) {
-  const full = range.value!
-  zoom.value = next.start === full.start && next.end === full.end ? undefined : next
-  pinned.value = !!zoom.value && next.end === full.end
-  x.value = undefined
-  hoverEvent.value = undefined
-}
-function scale(factor: number, anchor = 0.5) {
-  if (range.value && view.value) apply(zoomAt(range.value, view.value, factor, anchor))
-}
-function pan(left: number) {
-  if (range.value) apply(windowAt(range.value, left, span.value))
-}
-function wheel(e: WheelEvent) {
-  if (props.small || !view.value || e.ctrlKey || e.metaKey) return
-  const rect = (e.currentTarget as SVGElement).getBoundingClientRect()
-  if (!rect.width) return
-  if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-    if (!zoom.value) return
-    const delta = e.deltaX || e.deltaY
-    pan(view.value.start + Math.sign(delta) * Math.max(1, (span.value * Math.abs(delta)) / rect.width))
-  } else {
-    if (!e.deltaY || (e.deltaY > 0 && !zoom.value) || (e.deltaY < 0 && span.value <= 1)) return
-    const anchor = Math.min(
-      1,
-      Math.max(0, (((e.clientX - rect.left) / rect.width) * width - margin) / (width - 2 * margin)),
-    )
-    scale(e.deltaY < 0 ? 0.75 : 4 / 3, anchor)
-  }
-  e.preventDefault()
-}
-function start(e: PointerEvent) {
-  if (!zoom.value || !view.value || !e.isPrimary || e.button !== 0) return
-  const el = e.currentTarget as SVGElement
-  el.setPointerCapture(e.pointerId)
-  gesture.value = {
-    id: e.pointerId,
-    x: e.clientX,
-    start: view.value.start,
-    width: el.getBoundingClientRect().width,
-  }
-  x.value = undefined
-}
-function cursor(e: PointerEvent) {
-  const drag = gesture.value
-  if (drag && drag.id === e.pointerId) {
-    pan(drag.start + ((drag.x - e.clientX) * span.value) / drag.width)
-    return
-  }
-  const box = (e.currentTarget as SVGElement).getBoundingClientRect()
-  if (box.width) x.value = ((e.clientX - box.left) * width) / box.width
-}
 </script>
 <template>
   <div
@@ -205,12 +151,14 @@ function cursor(e: PointerEvent) {
         :viewBox="'0 0 ' + width + ' ' + height"
         preserveAspectRatio="none"
         :aria-label="metricLabel ?? metrics[metric]"
-        @wheel="wheel"
+        @wheel="!small && wheel($event)"
         @pointerdown="start"
-        @lostpointercapture="gesture = undefined"
+        @pointerup="finish"
+        @pointercancel="finish"
+        @lostpointercapture="finish"
         @dblclick="fit"
         @pointermove="!small && cursor($event)"
-        @pointerleave="x = undefined"
+        @pointerleave="leave"
       >
         <defs v-if="lines?.[0]?.area">
           <linearGradient :id="fillId" x1="0" x2="0" y1="0" y2="1">

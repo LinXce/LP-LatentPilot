@@ -133,28 +133,124 @@ await withPage(
     await viewer.locator('img.ready[alt="sample-02.png"]').waitFor()
     const zoom = viewer.locator('.gallery-zoom span')
     const picture = viewer.locator('img.ready')
+    const atZoom = (n) =>
+      page.waitForFunction((expected) => {
+        const image = document.querySelector('.gallery-stage img.ready')
+        return image && new DOMMatrix(image.style.transform).a === expected
+      }, n)
     const fitted = await picture.boundingBox()
     await click('放大', viewer)
+    await atZoom(1.25)
     assert.equal(await zoom.innerText(), '125%')
     assert.ok((await picture.boundingBox()).width >= 1.24 * fitted.width)
+    const burst = await viewer.locator('.gallery-stage').evaluate(async (stage) => {
+      const measure = stage.getBoundingClientRect.bind(stage)
+      const { x, y, width, height } = measure()
+      let reads = 0
+      stage.getBoundingClientRect = () => {
+        reads++
+        return measure()
+      }
+      try {
+        for (let i = 0; i < 12; i++)
+          stage.dispatchEvent(
+            new WheelEvent('wheel', {
+              deltaY: -15,
+              clientX: x + width / 2,
+              clientY: y + height / 2,
+              bubbles: true,
+              cancelable: true,
+            }),
+          )
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        return { reads, scale: new DOMMatrix(stage.querySelector('img').style.transform).a }
+      } finally {
+        delete stage.getBoundingClientRect
+      }
+    })
+    assert.equal(burst.reads, 1)
+    assert.ok(Math.abs(burst.scale - 1.25 * Math.exp(0.36)) < 0.0001)
     await picture.hover()
     await page.mouse.wheel(0, -180)
-    await page.waitForFunction(() => parseInt(document.querySelector('.gallery-zoom span').innerText) > 130)
+    await page.waitForFunction(() => parseInt(document.querySelector('.gallery-zoom span').innerText) > 200)
     const beforePan = (await picture.boundingBox()).y
     await page.mouse.down()
     await page.mouse.move(710, 385, { steps: 3 })
     await page.mouse.up()
     assert.ok((await picture.boundingBox()).y < beforePan - 12)
     await click('适应窗口', viewer)
+    await atZoom(1)
     assert.equal(await zoom.innerText(), '100%')
     await picture.dblclick()
+    await atZoom(2)
     assert.equal(await zoom.innerText(), '200%')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.keyboard.press('0')
     assert.equal(await zoom.innerText(), '100%')
+    const session = await page.context().newCDPSession(page)
+    await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+    const area = await viewer.locator('.gallery-stage').boundingBox()
+    const touch = (type, ...contacts) =>
+      session.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: contacts.map(([id, x, y]) => ({
+          id,
+          x: area.x + area.width / 2 + x,
+          y: area.y + area.height / 2 + y,
+        })),
+      })
+    await touch('touchStart', [1, -100, 0])
+    await touch('touchStart', [1, -100, 0], [2, 100, 0])
+    await touch('touchMove', [1, -175, 0], [2, 175, 0])
+    await touch('touchEnd', [1, -175, 0])
+    await touch('touchMove', [2, 175, 44])
+    await touch('touchEnd')
+    await atZoom(1.75)
+    assert.ok((await picture.boundingBox()).y > fitted.y - fitted.height * 0.375 + 30)
+    await session.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+    await session.detach()
+    await page.keyboard.press('0')
+    assert.equal(await zoom.innerText(), '100%')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
     await shot('large')
     await page.keyboard.press('Escape')
     await viewer.waitFor({ state: 'hidden' })
     await album.getByText('sample 2', { exact: true }).waitFor()
+    const activePhoto = album.locator('.gallery-select[aria-pressed=true]:focus')
+    const expectPhoto = async (expected) => {
+      await activePhoto.waitFor()
+      assert.equal(await activePhoto.getAttribute('aria-label'), expected)
+      assert.equal(await album.locator('.gallery-select[tabindex="0"]').count(), 1)
+    }
+    await expectPhoto('sample-02.png')
+    await page.keyboard.press('Home')
+    await expectPhoto('sample-00.png')
+    const cols = await album
+      .locator('.gallery-tile')
+      .evaluateAll((tiles) => tiles.filter((tile) => tile.offsetTop === tiles[0].offsetTop).length)
+    await page.keyboard.press('ArrowDown')
+    await expectPhoto('sample-' + String(cols).padStart(2, '0') + '.png')
+    await page.keyboard.press('ArrowUp')
+    await expectPhoto('sample-00.png')
+    await page.keyboard.press('End')
+    await expectPhoto('sample-46.png')
+    await page.keyboard.press('ArrowRight')
+    await expectPhoto('sample-47.png')
+    await page.keyboard.press('Enter')
+    await viewer.locator('img.ready[alt="sample-47.png"]').waitFor()
+    await page.keyboard.press('ArrowLeft')
+    await viewer.locator('img.ready[alt="sample-46.png"]').waitFor()
+    await page.keyboard.press('Escape')
+    await expectPhoto('sample-46.png')
+    await page.keyboard.press('PageDown')
+    await expectPhoto('sample-47.png')
+    await page.keyboard.press('PageUp')
+    await expectPhoto('sample-46.png')
+    await page.keyboard.press('Control+f')
+    assert.ok(await search.evaluate((node) => node === document.activeElement))
+    console.log(
+      'PASS responsive thumbnail navigation, page crossings and focus after changing pages in viewer',
+    )
     await click('sample-16.png', album)
     await album
       .locator('.gallery-cover')
@@ -440,9 +536,32 @@ await withPage(
     await subset.locator('header strong').click()
     const reopen = page.locator('.expand-right')
     if (await reopen.isVisible()) await reopen.click()
+    const firstThumb = '**/api/v1/library/gallery/*/0/thumb'
+    let finishThumb
+    const held = new Promise((resolve) => {
+      finishThumb = resolve
+    })
+    let firstReads = 0
+    await page.route(firstThumb, async (route) => {
+      firstReads++
+      await held
+      await route.continue().catch(() => {})
+    })
+    const pendingThumb = page.waitForRequest(firstThumb)
     await click('预览图片', page.locator('.inspector'))
     await popup.getByText('sample 0', { exact: true }).waitFor()
     await button('全部 54', popup).waitFor()
+    await pendingThumb
+    const previewSearch = popup.getByLabel('搜索图片', { exact: true })
+    await previewSearch.fill('sample-00')
+    await button('全部 1', popup).waitFor()
+    finishThumb()
+    await popup.locator('.gallery-cover img[alt="sample-00.png"]').waitFor()
+    assert.equal(firstReads, 1, 'a retained thumbnail should reuse the in-flight request')
+    await page.unroute(firstThumb)
+    await previewSearch.press('Escape')
+    await button('全部 54', popup).waitFor()
+    console.log('PASS filter changes share a pending thumbnail within the same album')
     await shot('node')
     await page.keyboard.press('Escape')
     await popup.waitFor({ state: 'hidden' })

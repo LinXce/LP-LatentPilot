@@ -15,7 +15,7 @@ from lp_trainer.files import UserError, exclusive_lock, lock_held, plain_path
 from lp_trainer.pins import using_runtime
 
 from .instance import descriptor
-from .paths import check_ready, default_home
+from .paths import canvas_english, check_ready, default_home
 
 START_TIMEOUT = 30
 
@@ -187,6 +187,7 @@ def launch(args):
                 "monitor": args.monitor,
                 "gpu_ui": args.gpu_ui,
                 "no_picker": args.no_picker,
+                **({"english": True} if canvas_english(args.canvas) else {}),
                 "profile": str(plain_path(args.home / "desktop-webview")),
             },
             ensure_ascii=False,

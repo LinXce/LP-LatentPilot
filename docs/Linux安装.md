@@ -21,6 +21,8 @@ sh ./LP-LatentPilot-0.5.0-linux-x86_64.run
 ~/LP-LatentPilot/LP-LatentPilot
 ```
 
+新版安装器按系统语言使用简体中文或 English。加 `--lang zh-CN` 或 `--lang en` 可指定安装语言，首次打开画布沿用该选择。已在浏览器选择的语言优先。联网安装会根据缓存估算剩余下载量，安装前再次核对固定文件的 SHA-256。
+
 默认安装到 `~/LP-LatentPilot`。需要放在其他磁盘时加 `--prefix "/mnt/ssd/LP-LatentPilot"`，请选择新目录或空目录。已存在的非空目录会保留。安装时会先检查驱动，再下载、校验、安装和检查运行环境。验证通过后才会将项目放入目标目录。
 
 有桌面时会创建当前用户的应用菜单入口。优先用 Chromium 或 Chrome 的独立应用窗口，默认关闭该窗口的 GPU 加速。若不可用，尝试用系统默认浏览器打开本机画布。也可手动访问 `http://127.0.0.1:7357/`。模型和数据集的目录选择优先使用 Zenity，在 X11 或 XWayland 下也可以使用内置 Tk。文件定位需桌面提供 FileManager1 和 gdbus。
@@ -32,6 +34,7 @@ sh ./LP-LatentPilot-0.5.0-linux-x86_64.run
 | 选项 | 用途 |
 | --- | --- |
 | `--help` | 查看安装选项 |
+| `--lang en` 或 `--lang zh-CN` | 指定安装提示和画布首次启动的语言，可与 `--help` 或 `--verify` 一起使用 |
 | `--verify` | 仅核对包内数据的 SHA-256，不安装或下载。整包完整性请用独立校验文件核对 |
 | `--official` | 跳过镜像，直接用 PyTorch 和 PyPI 官方源。默认先用镜像，失败回退官方源 |
 | `--wheel-dir /mnt/wheels` | 仅使用指定目录的固定依赖，缺失、大小或哈希不符即停止。目录不会被修改 |

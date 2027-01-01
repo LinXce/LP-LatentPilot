@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, ref } from 'vue'
+import { frameTask } from '../frame'
+import { gripZoom } from './gripZoom'
 
 const props = defineProps<{
   side: 'left' | 'right' | 'top' | 'corner' | 'bottom' | 'edge'
@@ -37,7 +39,8 @@ type Gesture = {
   max: number
 }
 let drag: Gesture | undefined
-let frame = 0
+const inverseZoom = inject(gripZoom, undefined)
+const preview = frameTask<number>((value) => emit('preview', value))
 let next = 0
 function limit(n: number, { min, max }: Pick<Gesture, 'min' | 'max'> = props) {
   return Math.max(min, Math.min(max, Math.round(n)))
@@ -95,11 +98,7 @@ function move(e: PointerEvent) {
   if (next === value) return
   next = value
   active.value = true
-  if (!frame)
-    frame = requestAnimationFrame(() => {
-      frame = 0
-      emit('preview', next)
-    })
+  preview.schedule(next)
 }
 function cancel() {
   if (!drag) return
@@ -109,8 +108,7 @@ function cancel() {
   window.removeEventListener('blur', cancel)
   window.removeEventListener('resize', cancel)
   window.removeEventListener('keydown', interrupt, true)
-  cancelAnimationFrame(frame)
-  frame = 0
+  preview.cancel()
   if (active.value) emit('preview')
   active.value = false
 }
@@ -169,6 +167,7 @@ onBeforeUnmount(cancel)
 <template>
   <div
     :class="['resize-grip', 'nodrag', side, { active }]"
+    :style="inverseZoom ? { '--inverse-zoom': inverseZoom } : undefined"
     :role="divider ? 'separator' : 'slider'"
     :aria-orientation="['corner', 'edge', 'top'].includes(side) ? 'horizontal' : 'vertical'"
     :aria-label="label"

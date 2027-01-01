@@ -2,6 +2,7 @@
 import { tx } from '../i18n/core.ts'
 import KeyHint from './KeyHint.vue'
 import PaneDivider from './PaneDivider.vue'
+import { moveMenuFocus } from './menuNavigation'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { startOpen, type WorkflowSource } from './setup'
 import {
@@ -46,10 +47,14 @@ function resize() {
 screen.addEventListener('change', resize)
 onBeforeUnmount(() => screen.removeEventListener('change', resize))
 const folded = computed(() => (narrow.value ? !overlay.value : navFolded.value))
-function escape(e: KeyboardEvent) {
-  if (!overlay.value) return
+function navigate(e: KeyboardEvent) {
+  const rail = e.currentTarget as HTMLElement
+  if (e.key !== 'Escape') return moveMenuFocus(e, rail)
+  if (e.defaultPrevented || e.isComposing || !overlay.value) return
+  e.preventDefault()
   e.stopPropagation()
   overlay.value = false
+  rail.querySelector<HTMLElement>('.rail-toggle')?.focus()
 }
 function beginWorkflow(source: WorkflowSource) {
   overlay.value = false
@@ -128,8 +133,6 @@ const active = computed(
     resourcePage.value ??
     (panel.value ? 'queue' : editorView.value === 'simple' ? 'simple' : 'canvas'),
 )
-const offset = computed(() => pages.findIndex((p) => p.id === active.value))
-const resourcesStart = pages.findIndex((p) => p.id === 'model')
 function go(id: (typeof pages)[number]['id']) {
   overlay.value = false
   if (id === 'sampling') return emit('sampling')
@@ -149,7 +152,7 @@ watch(opened, () => {
 <template>
   <div class="nav-anchor" :class="{ folded, overlay, narrow }">
     <button v-if="overlay" :aria-label="tx('关闭导航')" class="nav-shade" @click="overlay = false" />
-    <aside :aria-label="tx('工作区侧栏')" class="nav-rail" @keydown.esc="escape">
+    <aside :aria-label="tx('工作区侧栏')" class="nav-rail" @keydown="navigate">
       <div class="brand" title="LP-LatentPilot">
         <img src="/mark.svg" width="30" height="30" alt="" />
         <strong>LP-LatentPilot</strong>
@@ -189,12 +192,7 @@ watch(opened, () => {
         <FolderOpen :size="18" />
         <span>{{ tx('打开工作流') }}</span>
       </button>
-      <nav
-        id="workspace-navigation"
-        :aria-label="tx('工作区导航')"
-        :style="{ '--row': offset, '--section': offset >= resourcesStart ? 1 : 0 }"
-      >
-        <i v-if="offset >= 0" class="rail-highlight" aria-hidden="true" />
+      <nav id="workspace-navigation" :aria-label="tx('工作区导航')">
         <template v-for="page in pages" :key="page.id">
           <button
             v-if="page.id === 'model'"
@@ -218,6 +216,7 @@ watch(opened, () => {
             :aria-current="active === page.id ? 'page' : undefined"
             @click="go(page.id)"
           >
+            <i v-if="active === page.id" class="rail-highlight" aria-hidden="true" />
             <PixelGlyph v-if="classic" :name="page.id" :size="20" />
             <component v-else :is="page.icon" :size="18" aria-hidden="true" />
             <span>{{ page.name }}</span>

@@ -2,7 +2,7 @@ import type { Ref } from 'vue'
 
 // Register only while a popover is open. A pointer can move focus before Vue
 // unmounts the popover, so dismiss it only once per opening.
-export function dismissOutside(root: Ref<HTMLElement | undefined>, close: () => void) {
+export function dismissOutside(root: Readonly<Ref<HTMLElement | undefined | null>>, close: () => void) {
   function outside(e: Event) {
     if (root.value?.contains(e.target as Node)) return
     remove()

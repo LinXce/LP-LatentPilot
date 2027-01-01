@@ -3,11 +3,14 @@
 import json
 import re
 import unicodedata
+from array import array
 from functools import cache
 from pathlib import Path
 
 from .errors import require
 
+COLUMNS = "id,kind,name,revision,updated,accessed,info,substr(name_key,1,1) AS initial"
+PAGE_SIZE = 50
 _DIGITS = re.compile(r"[0-9]+")
 _SORT_FIELDS = {"updated": "updated", "accessed": "accessed", "name": "name_key"}
 
@@ -77,7 +80,7 @@ def prepare(db):
     db.execute("CREATE INDEX IF NOT EXISTS by_library_name ON library(kind,name_key,normalized)")
 
 
-def selection(kind, query, sort, direction):
+def selection(kind, query, sort, direction, *, paired=False, node_kind=""):
     require(sort in _SORT_FIELDS and direction in ("", "asc", "desc"), "不支持的排序方式")
     direction = direction or ("asc" if sort == "name" else "desc")
     order = f"{_SORT_FIELDS[sort]} {direction.upper()}"
@@ -87,6 +90,63 @@ def selection(kind, query, sort, direction):
         order += f",normalized {direction.upper()},rowid DESC"
     else:
         order += f",rowid {direction.upper()}"
+    where = "kind=?"
+    args = [kind]
+    if paired:
+        require(kind == "dataset", "配对筛选仅适用于数据集")
+        where += " AND json_extract(info,'$.paired')=1"
+    if node_kind:
+        require(kind == "preset", "节点筛选仅适用于预设")
+        where += " AND json_extract(info,'$.node_kind')=?"
+        args.append(node_kind)
     words = list(dict.fromkeys(normalized(query).split()))
-    where = "kind=?" + " AND instr(search_terms,?)>0" * len(words)
-    return where, [kind, *words], order
+    if words:
+        match = " AND ".join("instr(search_terms,?)>0" for _ in words)
+        if node_kind == "prompts":
+            # Most name searches need no payload. CASE also keeps large prompt
+            # text out of the Python callback when the index matches all terms.
+            match = f"CASE WHEN {match} THEN 1 ELSE prompt_matches(search_terms,payload) END"
+        where += " AND " + match
+        args.extend(words)
+    return where, args, order
+
+
+def _prompt_page(db, query, offset, focus, match):
+    # Prompt text is deliberately absent from the search index. Match the
+    # payload once and retain only ordered row IDs for this request.
+    where, args, order = query
+    db.create_function("prompt_matches", 2, match, deterministic=True)
+    matches = db.execute(f"SELECT rowid FROM library WHERE {where} ORDER BY {order}", args)
+    ids = array("q", (row[0] for row in matches))
+    if focus and len(ids) > PAGE_SIZE:
+        target = db.execute("SELECT rowid FROM library WHERE id=?", (focus,)).fetchone()
+        if target:
+            try:
+                offset = ids.index(target[0]) // PAGE_SIZE * PAGE_SIZE
+            except ValueError:
+                pass  # The current filter excludes the selected item.
+    keys = ids[offset:offset + PAGE_SIZE]
+    if not keys:
+        return [], len(ids), offset
+    placeholders = ",".join("?" for _ in keys)
+    rows = db.execute(f"SELECT {COLUMNS} FROM library WHERE rowid IN ({placeholders}) "
+                      f"ORDER BY {order}", tuple(keys)).fetchall()
+    return rows, len(ids), offset
+
+
+def page(db, query, offset, focus, *, prompt_match=None):
+    """Select a stable page and its count within the caller's read transaction."""
+    if prompt_match is not None:
+        return _prompt_page(db, query, offset, focus, prompt_match)
+    where, args, order = query
+    count = db.execute(f"SELECT count(*) FROM library WHERE {where}", args).fetchone()[0]
+    if focus and count > PAGE_SIZE:
+        rank = db.execute(
+            f"SELECT pos FROM (SELECT id,row_number() OVER (ORDER BY {order})-1 AS pos "
+            f"FROM library WHERE {where}) WHERE id=?", (*args, focus),
+        ).fetchone()
+        if rank:
+            offset = rank["pos"] // PAGE_SIZE * PAGE_SIZE
+    rows = db.execute(f"SELECT {COLUMNS} FROM library WHERE {where} "
+                      f"ORDER BY {order} LIMIT ? OFFSET ?", (*args, PAGE_SIZE, offset)).fetchall()
+    return rows, count, offset

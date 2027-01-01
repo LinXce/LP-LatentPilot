@@ -9,7 +9,7 @@ from torch.autograd.function import once_differentiable
 from ..models import cuda_ops, cuda_sources, int8_kernels, int8_ops, w4_decode
 from ..models.quant import FrozenProjection
 from . import gemm_order, int8_gemm
-from .hardware import tuned_moss
+from .hardware import indexed_device, tuned_moss
 
 
 class _Product(torch.autograd.Function):
@@ -96,8 +96,7 @@ def enable(model, device, mode, emit):
     if (mode not in ("forward", "full") or device.type != "cuda" or torch.version.hip
             or not callable(getattr(torch, "_int_mm", None))):
         return None
-    if device.index is None:
-        device = torch.device("cuda", torch.cuda.current_device())
+    device = indexed_device(device)
     layers = [m for m in model.modules() if type(m) is FrozenProjection and m.w4_decoder is not None
               and m.w4_decoder.e4m3.device == device and m.rotation == 256
               and m.in_features in cuda_sources.ROW_WIDTHS and m.out_features in cuda_sources.ROW_WIDTHS]

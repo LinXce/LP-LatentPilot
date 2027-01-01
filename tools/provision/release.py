@@ -77,7 +77,9 @@ def compare(current, new):
 
 
 def describe(info):
-    return f"引擎 {info['trainer']}    ·    画布 {info['canvas']}    ·    安装版 r{info['revision']}"
+    from .language import Text
+
+    return Text("引擎 {0}    ·    画布 {1}    ·    安装版 r{2}", info["trainer"], info["canvas"], info["revision"])
 
 
 def manifest(info, *, kit=False):

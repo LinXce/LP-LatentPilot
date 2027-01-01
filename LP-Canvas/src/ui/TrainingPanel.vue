@@ -1,30 +1,26 @@
 <script setup lang="ts">
+import { useParameterFind } from './useFindShortcut'
 import { tx } from '../i18n/core.ts'
 import KeyHint from './KeyHint.vue'
-import { ref, computed, onMounted, onScopeDispose } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import {
   Minimize2,
   Plus,
   Search,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
-  ChevronDown,
   SlidersHorizontal,
   X,
   ArrowLeft,
-  Share2,
   ListFilter,
 } from '@lucide/vue'
 import { doc } from '../flow/editor'
-import { icons, color } from '../flow/visual'
-import ResourceActions from './ResourceActions.vue'
 import ParamSelect from './ParamSelect.vue'
 import { specs } from '../client'
 import { modes, useTrainingPanel } from './useTrainingPanel'
-import ParameterFields from './ParameterFields.vue'
-import AccelerationPanel from './AccelerationPanel.vue'
-import { focusSetting, runTarget } from './setup'
+import TrainingSection from './TrainingSection.vue'
+import TrainingSectionLink from './TrainingSectionLink.vue'
+import { runTarget } from './setup'
 import './trainingPanel.css'
 
 const emit = defineEmits<{ close: []; simple: [] }>()
@@ -39,6 +35,7 @@ const {
   page,
   filtered,
   pageCount,
+  leaveSearch,
   display,
   count,
   toggle,
@@ -48,43 +45,25 @@ const {
   initial,
 } = useTrainingPanel()
 const input = ref<HTMLInputElement>()
-const root = ref<HTMLElement>()
+const { clearSearch, onSearch } = useParameterFind(input, search, () => {
+  const first = display.value[0]
+  if (first?.visible.length) void locate(first.node.id, first.visible[0].key, true)
+})
 const title = computed(
   () =>
     runTarget.value?.label ||
     (runTarget.value ? specs.value[runTarget.value.kind]?.title : tx('当前工作流')),
 )
-function clear() {
-  search.value = ''
-  input.value?.focus()
-}
-function keydown(event: KeyboardEvent) {
-  if (
-    event.isComposing ||
-    event.defaultPrevented ||
-    !root.value ||
-    root.value.closest('[inert]') ||
-    document.querySelector('dialog[open]')
-  )
-    return
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
-    event.preventDefault()
-    input.value?.focus()
-    input.value?.select()
-  }
-}
 function chooseMode(id: typeof mode.value) {
-  search.value = ''
+  leaveSearch()
   mode.value = id
 }
 onMounted(() => {
-  window.addEventListener('keydown', keydown, true)
   void initial()
 })
-onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
 </script>
 <template>
-  <section class="training-panel" :aria-label="tx('训练面板')" ref="root">
+  <section class="training-panel" :aria-label="tx('训练面板')">
     <header class="settings-toolbar">
       <h2>
         <SlidersHorizontal :size="17" aria-hidden="true" />
@@ -99,9 +78,11 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
           ref="input"
           :aria-label="tx('搜索训练参数')"
           aria-keyshortcuts="Control+f Meta+f"
-          @keydown.esc="!$event.isComposing && search && ($event.preventDefault(), clear())"
+          @keydown="onSearch"
         />
-        <button v-if="search" :aria-label="tx('清空参数搜索')" @click="clear"><X :size="14" /></button>
+        <button v-if="search" :aria-label="tx('清空参数搜索')" @click="clearSearch">
+          <X :size="14" />
+        </button>
         <KeyHint v-else keys="Ctrl + F" />
       </div>
       <div class="form-modes" role="group" :aria-label="tx('显示参数')">
@@ -156,27 +137,18 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
           </ParamSelect>
         </div>
         <div class="section-links">
-          <template v-for="(entry, i) in filtered" :key="entry.node.id">
-            <h3 v-if="i === 0 || entry.section !== filtered[i - 1].section">{{ entry.section }}</h3>
-            <button
-              :aria-current="active === entry.node.id"
-              :aria-label="entry.name"
-              :aria-description="entry.warnings[0]?.message"
-              :title="entry.name"
-              @click="locate(entry.node.id)"
-            >
-              <component
-                :is="icons[entry.node.kind] || icons.unknown"
-                :size="16"
-                :style="{ color: color(entry.node.kind) }"
-              />
-              <span>{{ entry.name }}</span>
-              <b v-if="entry.warnings.length" class="count" :title="entry.warnings[0].message">
-                {{ entry.warnings.length }}
-              </b>
-              <ChevronRight v-else-if="active === entry.node.id" :size="14" />
-            </button>
-          </template>
+          <TrainingSectionLink
+            v-for="(entry, i) in filtered"
+            :key="entry.node.id"
+            :id="entry.node.id"
+            :name="entry.name"
+            :kind="entry.node.kind"
+            :issues="entry.warnings.length"
+            :warning="entry.warnings[0]?.message"
+            :heading="i === 0 || entry.section !== filtered[i - 1].section ? entry.section : undefined"
+            :active="active === entry.node.id"
+            @choose="locate"
+          />
         </div>
         <div class="optional-settings" v-if="available.length">
           <h3>{{ tx('可选配置') }}</h3>
@@ -204,66 +176,14 @@ onScopeDispose(() => window.removeEventListener('keydown', keydown, true))
           tabindex="-1"
         >
           <div class="parameter-page">
-            <section
+            <TrainingSection
               v-for="entry in display"
               :key="entry.node.id"
-              class="training-section"
-              :data-section="entry.node.id"
-              @focusin="active = entry.node.id"
-              :aria-label="entry.name"
-            >
-              <header class="parameter-heading">
-                <component
-                  :is="icons[entry.node.kind] || icons.unknown"
-                  :size="19"
-                  :style="{ color: color(entry.node.kind) }"
-                />
-                <h3>{{ entry.name }}</h3>
-                <span v-if="entry.inactive" class="inactive-note">{{ tx('不参与当前分支') }}</span>
-                <span
-                  v-if="entry.shared > 1"
-                  class="shared-note"
-                  :title="tx('此节点由多个目标共用，修改会影响这些目标')"
-                >
-                  <Share2 :size="13" />
-                  {{ tx('影响 {0} 个目标', entry.shared) }}
-                </span>
-                <div class="grow" />
-                <ResourceActions :node="entry.node" />
-                <button
-                  v-if="!search.trim() && mode === 'common' && entry.extra"
-                  class="form-more"
-                  :aria-expanded="entry.showAll"
-                  :aria-label="tx('{0}的更多参数', (entry.showAll ? tx('收起') : tx('展开')) + entry.name)"
-                  @click="toggle(entry.node.id)"
-                >
-                  {{ tx('{0}详细设置 · {1} 项', entry.showAll ? tx('收起') : tx('展开'), entry.extra) }}
-                  <small v-if="entry.extraChanged">{{ tx('已改 {0}', entry.extraChanged) }}</small>
-                  <component :is="entry.showAll ? ChevronUp : ChevronDown" :size="14" />
-                </button>
-              </header>
-              <AccelerationPanel v-if="entry.node.kind === 'runtime'" :node="entry.node" />
-              <p v-for="(issue, i) in entry.warnings" :key="i" class="form-warning">
-                {{ issue.message }}
-                <button
-                  v-if="issue.field && entry.rows.some((row) => row.key === issue.field)"
-                  @click="focusSetting(entry.node.id, issue.field)"
-                >
-                  {{ tx('定位参数') }}
-                  <ChevronRight :size="13" />
-                </button>
-              </p>
-              <div class="parameter-grid" :class="{ trio: entry.visible.length === 3 }">
-                <ParameterFields
-                  :current="entry.node"
-                  :fields="entry.visible"
-                  :prefix="'section-' + entry.node.id + '-'"
-                />
-              </div>
-              <button v-if="!entry.visible.length" class="outline" @click="toggle(entry.node.id)">
-                {{ tx('查看本组参数') }}
-              </button>
-            </section>
+              :entry="entry"
+              :collapsible="!search.trim() && mode === 'common'"
+              @activate="active = $event"
+              @toggle="toggle"
+            />
             <div v-if="!display.length" class="form-empty">
               <ListFilter :size="28" />
               <strong>

@@ -126,6 +126,11 @@ await withPage(async (page, server) => {
   await page.locator('.shelf-list strong').getByText('MOSS 图像模型', { exact: true }).waitFor()
   assert.equal(await button('选择路径组 本机完整管线').getAttribute('aria-pressed'), 'true')
   await click('选择路径组 外置备用')
+  const chosenPath = await button('选择路径组 外置备用').elementHandle()
+  const access = page.waitForRequest('**/api/v1/library/visit')
+  await sheet.locator('.shelf-list strong').getByText('MOSS 图像模型', { exact: true }).click()
+  await access
+  assert.ok(await chosenPath.evaluate((el) => el.isConnected && el.getAttribute('aria-pressed') === 'true'))
   await click('填入模型路径')
   const firstGraph = await draft()
   const modelParams = (g) => g.nodes.find((n) => n.kind === 'model').params
@@ -389,10 +394,42 @@ await withPage(async (page, server) => {
   await click('模型管理')
   await visible('.collection-choices')
   const filter = (scope) => scope.getByLabel('筛选路径组', { exact: true })
+  const checks = await detail.locator('.collection-choices').evaluate((list) => {
+    const items = [...list.querySelectorAll('button')]
+    const original = HTMLElement.prototype.getClientRects
+    let reads = 0
+    HTMLElement.prototype.getClientRects = function () {
+      if (this.parentElement === list) reads++
+      return original.call(this)
+    }
+    try {
+      items[0].focus()
+      items[0].dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      )
+      return { reads, next: document.activeElement === items[1] }
+    } finally {
+      HTMLElement.prototype.getClientRects = original
+    }
+  })
+  assert.ok(checks.next && checks.reads <= 2, JSON.stringify(checks))
+  await page.keyboard.press('End')
+  assert.ok(await button('选择路径组 本机管线 19').evaluate((el) => el === document.activeElement))
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowUp')
+  assert.ok(await filter(detail).evaluate((el) => el === document.activeElement))
   await filter(detail).fill('管线 17')
   await detail.getByText('当前选择仍为「本机管线 19」').waitFor()
   assert.equal(await detail.locator('.collection-choices button').count(), 1)
-  await click('选择路径组 本机管线 17')
+  const hasFocus = (node) => node.evaluate((el) => document.activeElement === el)
+  const option = button('选择路径组 本机管线 17')
+  await filter(detail).press('ArrowDown')
+  assert.ok(await hasFocus(option))
+  assert.equal(await option.getAttribute('aria-pressed'), 'false')
+  await page.keyboard.press('Control+f')
+  assert.ok(await hasFocus(filter(detail)))
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
   await filter(detail).press('Escape')
   assert.equal(await button('选择路径组 本机管线 17').getAttribute('aria-pressed'), 'true')
   await click('选择路径组 本机管线 19')
@@ -401,6 +438,10 @@ await withPage(async (page, server) => {
   await filter(form).fill('模型备用盘/16')
   assert.equal(await form.locator('.group-list button').count(), 1)
   await form.locator('.group-list button').getByText('本机管线 17').waitFor()
+  await filter(form).press('ArrowDown')
+  assert.ok(await hasFocus(form.locator('.group-list button')))
+  await page.keyboard.press('ArrowUp')
+  assert.ok(await hasFocus(filter(form)))
   await filter(form).press('Escape')
   await visible('.group-list')
   await viewport(360)
@@ -410,5 +451,5 @@ await withPage(async (page, server) => {
   await visible('.collection-choices')
   await viewport(1440)
   await visible('.collection-choices')
-  console.log('PASS large group automatically reveals last default in wide and narrow menus')
+  console.log('PASS path search, keyboard selection and group visibility in wide and narrow menus')
 }, opts)

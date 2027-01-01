@@ -12,13 +12,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "LP-Trainer/src")]
 
-from provision import deploy, release, switch, updates  # noqa: E402
+from provision import deploy, language, release, switch, updates  # noqa: E402
 
 from lp_trainer.files import UserError, plain_path  # noqa: E402
 from lp_trainer.pins import runtime_busy  # noqa: E402
 
 
 def send(value):
+    if "message_en" not in value and (message := value.get("message")):
+        translated = language.english(language.diagnostic(message))
+        if translated != message:
+            value["message_en"] = translated[:500]
     print(json.dumps(value, ensure_ascii=False, separators=(",", ":")), flush=True)
 
 
@@ -43,7 +47,8 @@ def wait_for_exit(pid):
 
 
 def announce(error):
-    ctypes.windll.user32.MessageBoxW(None, str(error)[:500], "LP-LatentPilot · 更新未完成", 0x30)
+    ctypes.windll.user32.MessageBoxW(None, language.show(language.diagnostic(error))[:500],
+                                   language.show("LP-LatentPilot · 更新未完成"), 0x30)
 
 
 def restart(args):
@@ -80,8 +85,10 @@ def main():
     parser.add_argument("--port", type=int, default=7357)
     parser.add_argument("--gpu-ui", action="store_true")
     parser.add_argument("--no-picker", action="store_true")
+    parser.add_argument("--lang", choices=language.LANGUAGES)
     args = parser.parse_args()
     if args.action in ("apply", "recover"):
+        language.select(args.lang or language.default(ROOT))
         if not args.parent or args.parent < 1:
             raise UserError("缺少桌面更新进程标识")
         restart(args)
@@ -90,7 +97,9 @@ def main():
         result = updates.run(ROOT, args.action, token=args.token, selected=args.file,
                              notify=lambda text: send({"state": "progress", "message": text}))
     except Exception as exc:
-        send({"state": "error", "message": str(exc)[:400] or "请检查版本清单或网络连接"})
+        message = language.diagnostic(exc)
+        send({"state": "error", "message": str(message)[:400] or "请检查版本清单或网络连接",
+              "message_en": language.english(message)[:500] or "Check the version manifest and network connection."})
         return 1
     send(result)
     return 0

@@ -9,7 +9,7 @@ export function emptyTraces(): Traces {
   return { validation: [], gradients: [] }
 }
 
-export function compactPoint(row: Progress): Progress {
+export function compactPoint<T extends Progress>(row: T): Omit<T, 'gradients'> {
   if (!row.gradients) return row
   const { gradients, ...info } = row
   return { ...info, gradient_layers: gradients.layers.length }

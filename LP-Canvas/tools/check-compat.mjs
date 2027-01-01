@@ -1,6 +1,6 @@
 import { captureSave } from './save-picker.mjs'
 import { withPage } from './with-engine.mjs'
-import { fixture, loadNative, http } from './flows.mjs'
+import { fixture, loadNative, http, legacyCatalog } from './flows.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
@@ -9,15 +9,30 @@ const opts = await fixture()
 await withPage(async (page, server) => {
   const { api } = await http(server)
   const button = (name) => page.getByRole('button', { name, exact: true })
+  const requests = () =>
+    page.evaluate(() =>
+      performance
+        .getEntriesByType('resource')
+        .filter((r) => r.name.includes('/api/v1/catalog?'))
+        .map((r) => r.name),
+    )
+  assert.deepEqual(await requests(), [])
+  const edited = await api('/capabilities')
+  const [pair] = Object.keys(edited.catalog_revisions)
+  delete edited.catalog_revisions[pair]
+  const capPath = '**/api/v1/capabilities'
+  await page.route(capPath, (r) => r.fulfill({ json: edited }))
+  await page.reload()
+  await page.locator('.connection i.lit').waitFor()
+  const tables = await requests()
+  assert.equal(tables.length, 1)
+  const params = new URL(tables[0]).searchParams
+  assert.equal(params.get('base_model') + '/' + params.get('adapter'), pair)
+  await page.unroute(capPath)
+  console.log('PASS matching catalogs reuse bundled data and only a missing revision fetches its table')
   // Old engines interpret a non-empty prompt list as automatic end sampling.
   // Do not send them a disabled branch with an unrecognised switch.
-  const catalogPath = '**/api/v1/catalog?*'
-  await page.route(catalogPath, async (route) => {
-    const response = await route.fetch()
-    const json = await response.json()
-    delete json.fields['sample.enabled']
-    await route.fulfill({ response, json })
-  })
+  const restoreCatalog = await legacyCatalog(page, 'sample.enabled')
   await page.reload()
   await page.locator('.connection i.lit').waitFor()
   const checks = []
@@ -33,7 +48,7 @@ await withPage(async (page, server) => {
     .waitFor()
   assert.deepEqual(checks, [])
   page.off('request', observe)
-  await page.unroute(catalogPath)
+  await restoreCatalog()
   await page.reload()
   await page.locator('.connection i.lit').waitFor()
   await loadNative(page, opts.native.replace('name = "same"', 'name = "private-name-qa"'))
@@ -57,6 +72,7 @@ await withPage(async (page, server) => {
   )
   await page.keyboard.press('Escape')
   const caps = await api('/capabilities')
+  delete caps.catalog_revisions
   // A desktop may reuse a pre-upgrade service for an active training.
   const single = {
     ...structuredClone(caps),

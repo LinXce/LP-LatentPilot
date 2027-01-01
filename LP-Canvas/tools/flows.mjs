@@ -29,6 +29,34 @@ export async function fixture() {
   const native = cfg.replace('parent = "runs"', 'parent = "' + output.replaceAll('\\', '/') + '"')
   return { native, home, args }
 }
+// Pre-revision engines expose their actual field tables only via /catalog.
+export async function legacyCatalog(page, ...missing) {
+  const caps = '**/api/v1/capabilities'
+  const catalog = '**/api/v1/catalog?*'
+  const fetched = new Set()
+  let advertised
+  const oldCapabilities = async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    delete json.catalog_revisions
+    advertised = new Set(json.components.compatibility.map((p) => p.base_model + '/' + p.adapter))
+    await route.fulfill({ response, json })
+  }
+  const oldCatalog = async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    fetched.add(json.base_model + '/' + json.adapter)
+    for (const key of missing) delete json.fields[key]
+    await route.fulfill({ response, json })
+  }
+  await page.route(caps, oldCapabilities)
+  await page.route(catalog, oldCatalog)
+  return async () => {
+    await page.unroute(caps, oldCapabilities)
+    await page.unroute(catalog, oldCatalog)
+    assert.deepEqual(fetched, advertised)
+  }
+}
 export async function http(server) {
   const url = server.url + '/api/v1'
   const { token } = await (await fetch(url + '/session', { headers: { 'X-LP-Canvas': '1' } })).json()

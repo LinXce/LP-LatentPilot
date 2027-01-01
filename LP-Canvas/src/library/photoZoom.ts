@@ -1,73 +1,121 @@
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
+import { frameTask } from '../frame'
+import { touchPair } from '../viewport'
+import { useViewportMotion } from '../useViewportMotion'
+import type { Point, View } from '../flow/types'
+import { limitPhoto, zoomPhoto } from './photoView'
 
-// A scale of one fits the image inside the stage. Clamp each axis separately,
-// so portrait and panorama previews cannot be dragged entirely out of view.
+type Cursor = Pick<MouseEvent, 'clientX' | 'clientY'>
+const fitted: View = { x: 0, y: 0, zoom: 1 }
+
+function local(e: Cursor, r: DOMRect) {
+  return { x: e.clientX - r.left - r.width / 2, y: e.clientY - r.top - r.height / 2 }
+}
+
 export function usePhotoZoom(viewport: Ref<HTMLDivElement | undefined>) {
-  const factor = ref(1)
+  const view = shallowRef(fitted)
   const ratio = ref(0)
   const ready = computed(() => ratio.value > 0)
-  const x = ref(0)
-  const y = ref(0)
-  let drag: { id: number; dx: number; dy: number } | undefined
+  const factor = computed(() => view.value.zoom)
+  const transform = computed(() => {
+    const { x, y, zoom } = view.value
+    return `translate(${x}px,${y}px) scale(${zoom})`
+  })
+  const navigation = useViewportMotion(viewport, view, (from, e, bounds) => {
+    const unit = e.deltaMode === 0 ? 1 : e.deltaMode === 1 ? 20 : 300
+    return zoomPhoto(from, Math.exp(-e.deltaY * unit * 0.002), ratio.value, bounds(), local(e, bounds()))
+  })
+  function wheel(e: WheelEvent) {
+    if (ready.value && !touches.size) navigation.wheel(e)
+  }
+  function zoom(by: number, at?: MouseEvent) {
+    if (!viewport.value || !ready.value) return
+    stopDrag()
+    const r = viewport.value.getBoundingClientRect()
+    const anchor = at ? local(at, r) : fitted
+    navigation.navigate((v) => zoomPhoto(v, by, ratio.value, r, anchor))
+  }
   function reset() {
-    drag = undefined
-    factor.value = 1
-    x.value = y.value = 0
+    stopDrag()
+    navigation.navigate(() => fitted)
   }
   function clear() {
-    reset()
+    stopDrag()
+    navigation.cancel()
+    view.value = fitted
     ratio.value = 0
   }
   function loaded(event: Event) {
     const image = event.currentTarget as HTMLImageElement
-    ratio.value = image.naturalWidth / image.naturalHeight
+    if (image.naturalHeight && viewport.value?.contains(image))
+      ratio.value = image.naturalWidth / image.naturalHeight
   }
-  function pan(left: number, top: number) {
-    if (!viewport.value || !ready.value) return
-    const { clientWidth: w, clientHeight: h } = viewport.value
-    const fit = Math.min(w / ratio.value, h) * factor.value
-    const limit = (pos: number, size: number) => {
-      const edge = Math.max(size / 2, 0)
-      return Math.min(edge, Math.max(-edge, pos))
-    }
-    x.value = limit(left, fit * ratio.value - w)
-    y.value = limit(top, fit - h)
+
+  const touches = new Map<number, PointerEvent>()
+  let start: { view: View; midpoint: Point; distance: number } | undefined
+  function position(r: DOMRect) {
+    if (touches.size === 2) return touchPair(touches, (p) => local(p, r))
+    return { midpoint: local(touches.values().next().value!, r), distance: 0 }
   }
-  watch(viewport, (el, _, cleanup) => {
-    if (!el) return
-    const observer = new ResizeObserver(() => pan(x.value, y.value))
-    observer.observe(el)
-    cleanup(() => observer.disconnect())
+  function rebase() {
+    start =
+      touches.size && viewport.value
+        ? { view: view.value, ...position(viewport.value.getBoundingClientRect()) }
+        : undefined
+  }
+  const drag = frameTask(() => {
+    if (!start || !viewport.value) return
+    const r = viewport.value.getBoundingClientRect()
+    const { distance, midpoint } = position(r)
+    if (touches.size === 2 && !start.distance) return rebase()
+    const scale = distance && start.distance ? distance / start.distance : 1
+    view.value = zoomPhoto(start.view, scale, ratio.value, r, start.midpoint, midpoint)
   })
-  function zoom(by: number, at?: MouseEvent) {
-    if (!viewport.value || !ready.value) return
-    const previous = factor.value
-    const next = Math.min(8, Math.max(1, previous * by))
-    if (next === 1) return reset()
-    if (next === previous) return
-    const rect = viewport.value.getBoundingClientRect()
-    const cx = at ? at.clientX - rect.left - rect.width / 2 : 0
-    const cy = at ? at.clientY - rect.top - rect.height / 2 : 0
-    factor.value = next
-    pan(cx + ((x.value - cx) * next) / previous, cy + ((y.value - cy) * next) / previous)
-  }
-  function wheel(e: WheelEvent) {
-    const unit = e.deltaMode === 0 ? 1 : e.deltaMode === 1 ? 20 : 300
-    zoom(Math.exp(-e.deltaY * unit * 0.002), e)
-  }
   function begin(e: PointerEvent) {
-    if (e.button !== 0 || !e.isPrimary || factor.value <= 1) return
-    viewport.value?.setPointerCapture(e.pointerId)
-    drag = { id: e.pointerId, dx: e.clientX - x.value, dy: e.clientY - y.value }
+    if (!ready.value || !viewport.value || e.button !== 0 || touches.size >= 2) return
+    if (e.pointerType !== 'touch' && !e.isPrimary) return
+    navigation.interrupt()
+    if (e.pointerType !== 'touch' && factor.value <= 1) return
+    drag.flush()
+    viewport.value.setPointerCapture(e.pointerId)
+    touches.set(e.pointerId, e)
+    rebase()
   }
   function move(e: PointerEvent) {
-    if (drag?.id === e.pointerId) pan(e.clientX - drag.dx, e.clientY - drag.dy)
+    if (!touches.has(e.pointerId)) return
+    touches.set(e.pointerId, e)
+    drag.schedule()
   }
-  function end() {
-    drag = undefined
+  function end(e: PointerEvent) {
+    if (!touches.has(e.pointerId)) return
+    if (e.type === 'pointerup') move(e)
+    drag.flush()
+    touches.delete(e.pointerId)
+    rebase()
   }
-  const transform = computed(
-    () => 'translate(' + x.value + 'px,' + y.value + 'px) scale(' + factor.value + ')',
-  )
+  function stopDrag() {
+    drag.cancel()
+    start = undefined
+    const host = viewport.value
+    for (const id of touches.keys()) if (host?.hasPointerCapture(id)) host.releasePointerCapture(id)
+    touches.clear()
+  }
+
+  watch(viewport, (host, _, cleanup) => {
+    if (!host) return
+    const observer = new ResizeObserver(([entry]) => {
+      if (!ready.value) return
+      navigation.interrupt()
+      view.value = limitPhoto(view.value, ratio.value, entry.contentRect)
+      rebase()
+    })
+    observer.observe(host)
+    cleanup(() => observer.disconnect())
+  })
+  window.addEventListener('blur', stopDrag)
+  onScopeDispose(() => {
+    window.removeEventListener('blur', stopDrag)
+    stopDrag()
+  })
   return { ready, factor, transform, reset, clear, loaded, zoom, wheel, begin, move, end }
 }

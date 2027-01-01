@@ -23,6 +23,7 @@ export function alignDataNames(live: Snapshot, bundled: Snapshot) {
       }
   }
   for (const [pair, catalog] of Object.entries(live.catalogs)) {
+    if (catalog === bundled.catalogs[pair]) continue
     const fields = bundled.catalogs[pair]?.fields
     for (const [key, field] of Object.entries(catalog.fields))
       if (

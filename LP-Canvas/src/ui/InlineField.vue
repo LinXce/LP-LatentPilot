@@ -24,7 +24,7 @@ import { isUnit } from '../flow/parameterUnits'
 import { isWarmup } from '../flow/warmup'
 import VramPicker from './VramPicker.vue'
 import { budgetKey, vramContext } from '../flow/vramPresets'
-import { isSize, mpKey, multiKey, stepKey } from '../flow/size'
+import { isSize, resolutionKey, mpKey, multiKey, stepKey } from '../flow/size'
 import {
   commitField,
   editorText,
@@ -81,8 +81,10 @@ const accessibleName = computed(
 const blocked = computed(() =>
   props.name === 'runtime.compute_mode' ? unavailability(props.node, catalogFor(props.node)) : undefined,
 )
+const estimate = computed(() => (props.name === resolutionKey ? megapixels(Number(props.value)) : ''))
 const tooltip = computed(() => {
-  const field = caption.value + ' · ' + (props.hint || tx(props.field.detail))
+  const size = estimate.value ? ' · ' + tx('像素上限 ≈ {0}', estimate.value) : ''
+  const field = caption.value + size + ' · ' + (props.hint || tx(props.field.detail))
   if (!source.value) return field
   const n = props.node
   return tx('修改来源「{0}」的参数。{1}', n.label || specs.value[n.kind]?.title || n.kind, field)
@@ -201,7 +203,7 @@ function toggle() {
               ? field.editorOnly
                 ? tx('旧服务')
                 : tx('上限')
-              : '≈' + megapixels(Number(value))
+              : estimate
             : shortCaption
         }}
       </label>
@@ -239,7 +241,7 @@ function toggle() {
         :step="name === stepKey || isSize(name) ? field.multiple_of || 'any' : 'any'"
         :min="isDuration(name) ? 1 : (field.minimum ?? undefined)"
         :max="field.maximum ?? undefined"
-        :title="rejection(node, name) || String(value ?? '')"
+        :title="rejection(node, name) || (estimate ? tooltip : String(value ?? ''))"
         :aria-invalid="rejection(node, name) ? true : undefined"
         :value="name === stepKey && !value ? '' : editorText(value, name)"
         :disabled="readonly"
@@ -376,7 +378,13 @@ function toggle() {
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
-@container (max-width: 224px) {
+.inline-setting .size-estimate::before {
+  content: '≈';
+}
+.inline-setting .size-estimate {
+  margin-inline-start: 4px;
+}
+@container (max-width: 198px) {
   .inline-setting .size-estimate {
     display: none;
   }

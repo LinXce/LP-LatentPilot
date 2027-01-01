@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { uiLocale, tx } from '../i18n/core.ts'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { tx } from '../i18n/core.ts'
+import { runTime } from '../format'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { ChevronDown, ChevronUp, GripVertical, Timer } from '@lucide/vue'
 import { api, notify, online } from '../client'
 import { followQueueView } from './queueView'
 import { observe, refresh } from './monitor'
 import { duration, statuses, type Run } from './protocol'
-import { actionPending, lost, target } from './state'
+import { actionPending, lost, selectedRunId } from './state'
 
 type Job = Pick<Run, 'id' | 'status' | 'name' | 'created' | 'adapter'>
 interface Waiting extends Job {
@@ -25,6 +26,7 @@ const dragging = ref('')
 const over = ref('')
 const error = ref('')
 const saving = ref(false)
+const moved = ref('')
 const disabled = computed(
   () => saving.value || actionPending.value || !online.value || lost.value || !!error.value,
 )
@@ -53,16 +55,9 @@ function when(job: Waiting) {
   if (job.starts_at <= queue.timestamp) return tx('准备开始')
   const date = new Date(job.starts_at * 1000)
   const today = date.toDateString() === new Date().toDateString()
-  return tx(
-    '预计 {0} 开始',
-    date.toLocaleString(uiLocale(), {
-      ...(!today ? ({ month: 'numeric', day: 'numeric' } as const) : {}),
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }),
-  )
+  return tx('预计 {0} 开始', runTime(job.starts_at, today))
 }
+const estimates = computed(() => view.value?.waiting.map(when))
 function drag(e: DragEvent, id: string) {
   if (disabled.value || !e.dataTransfer || ordered.value.length < 2) return e.preventDefault()
   e.dataTransfer.effectAllowed = 'move'
@@ -73,7 +68,7 @@ function clear() {
   dragging.value = ''
   over.value = ''
 }
-async function move(id: string, index: number) {
+async function move(id: string, index: number, keyboardRow?: HTMLElement) {
   clear()
   const expected = ordered.value
   const from = expected.indexOf(id)
@@ -81,15 +76,24 @@ async function move(id: string, index: number) {
   const order = expected.slice()
   order.splice(from, 1)
   order.splice(index, 0, id)
+  moved.value = ''
   saving.value = true
   try {
     view.value = await api<Queue>('/queue/order', { expected, order }, true, AbortSignal.timeout(12000))
+    moved.value = id
   } catch (e) {
     notify(e)
   } finally {
     saving.value = false
     revision.value++
     void refresh()
+    // A disabled button loses focus while the server verifies the old order.
+    // Keep repeated Alt+Arrow moves on this task, unless the user moved on.
+    if (keyboardRow) {
+      await nextTick()
+      if (keyboardRow.isConnected && document.activeElement === document.body)
+        keyboardRow.querySelector<HTMLElement>('.drag:enabled')?.focus()
+    }
   }
 }
 </script>
@@ -105,7 +109,8 @@ async function move(id: string, index: number) {
         v-if="view.current"
         class="job"
         :data-run="view.current.id"
-        :class="{ chosen: target?.id === view.current.id }"
+        :class="{ chosen: selectedRunId === view.current.id }"
+        :aria-current="selectedRunId === view.current.id ? 'true' : undefined"
         @click="observe(view.current.id)"
       >
         <div>
@@ -125,15 +130,16 @@ async function move(id: string, index: number) {
           class="waiting"
           :data-waiting="job.id"
           :class="{
-            chosen: target?.id === job.id,
+            chosen: selectedRunId === job.id,
             over: over === job.id,
             dragging: dragging === job.id,
+            moved: moved === job.id,
             below: dragPosition < i,
           }"
           @dragover.prevent.stop="dragging && (over = job.id)"
           @drop.prevent.stop="move(dragging, i)"
-          @keydown.alt.up.prevent="move(job.id, i - 1)"
-          @keydown.alt.down.prevent="move(job.id, i + 1)"
+          @keydown.alt.up.stop.prevent="move(job.id, i - 1, $event.currentTarget as HTMLElement)"
+          @keydown.alt.down.stop.prevent="move(job.id, i + 1, $event.currentTarget as HTMLElement)"
         >
           <button
             class="drag"
@@ -150,6 +156,7 @@ async function move(id: string, index: number) {
           <button
             class="job"
             :data-run="job.id"
+            :aria-current="selectedRunId === job.id ? 'true' : undefined"
             :title="job.name + ' · ' + job.id"
             @click="observe(job.id)"
           >
@@ -157,7 +164,7 @@ async function move(id: string, index: number) {
               <b>{{ job.name }}</b>
               <small>{{ job.id.slice(0, 7) }}</small>
             </div>
-            <small>{{ when(job) }}</small>
+            <small>{{ estimates?.[i] }}</small>
             <small v-if="job.estimate">{{ tx('约需 {0}', duration(job.estimate)) }}</small>
           </button>
           <div class="move">
@@ -213,6 +220,15 @@ async function move(id: string, index: number) {
 }
 .waiting.dragging {
   opacity: 0.6;
+}
+.waiting.moved {
+  animation: queue-placement 300ms var(--ease);
+}
+@keyframes queue-placement {
+  from {
+    box-shadow: inset 3px 0 var(--a);
+    background: var(--active);
+  }
 }
 .drag {
   cursor: grab;

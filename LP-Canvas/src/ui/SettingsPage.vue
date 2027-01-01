@@ -195,4 +195,19 @@ const shortcuts = computed(() => [
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* Leave all five actions visible when English labels outgrow a single row. */
+@container (max-width: 430px) {
+  .menu-tabs:lang(en) {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .menu-tabs:lang(en) :deep(button) {
+    grid-column: span 2;
+    min-height: 36px;
+    white-space: normal;
+  }
+  .menu-tabs:lang(en) :deep(button:nth-child(-n + 2)) {
+    grid-column: span 3;
+  }
+}
 </style>

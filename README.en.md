@@ -22,7 +22,7 @@ Already have models in ComfyUI? Register their paths. Scanning leaves the weight
 - **[Windows x64](LP-Canvas/docs/Windows.en.md)**　Run `LP-LatentPilot-Install.exe` and follow the setup wizard. After installation, open `LP-LatentPilot.exe` in the installation folder.
 - **[Linux x86_64](LP-Canvas/docs/Linux.en.md)**　Run `sh ./installer-name.run` as a regular user, substituting the file name you received. The default launch command is `~/LP-LatentPilot/LP-LatentPilot`.
 
-**Switch to English.** The first launch uses Simplified Chinese. Press `Ctrl + ,` and choose **外观 → 界面语言 / Language → English**. The change takes effect immediately. The offline handbook has its own language button in the top bar.
+**Choose your language**　Select English in the new installer to open the canvas in English on first launch. Older installations and source builds may open in Chinese. Press `Ctrl + ,` and choose **外观 → 界面语言 / Language → English** to switch immediately. The offline handbook has its own language button in the top bar.
 
 1. **Register a model.** In **Models**, import from ComfyUI, scan local folders or add a model manually. Check the variant and components before [downloading missing files or repairing paths](LP-Canvas/docs/User-Guide.en.md#choose-a-base-model).
 2. **Add a dataset.** In **Datasets**, choose your image folder. Put `001.png` beside `001.txt` and use **Check images and captions** to verify the pairs. If one description fits every image, choose **Fixed prompt**.
@@ -117,10 +117,10 @@ For offline editing, open `LP-Canvas/dist/index.html` after building. Local file
 
 | Component | Version | Role |
 | --- | --- | --- |
-| [LP-Canvas](LP-Canvas/README.md) | 0.4.60 | Canvas, Quick setup, training panel and monitor. [55 node types and 232 configurable fields](LP-Canvas/docs/Node-Reference.en.md#node-index). |
-| [LP-Trainer](LP-Trainer/README.md) | 0.6.54 | Local engine, [CLI](LP-Canvas/docs/Trainer.en.md) and API. Can train directly from a TOML file. |
+| [LP-Canvas](LP-Canvas/README.md) | 0.4.63 | Canvas, Quick setup, training panel and monitor. [55 node types and 232 configurable fields](LP-Canvas/docs/Node-Reference.en.md#node-index). |
+| [LP-Trainer](LP-Trainer/README.md) | 0.6.57 | Local engine, [CLI](LP-Canvas/docs/Trainer.en.md) and API. Can train directly from a TOML file. |
 
-Engine **v0.6.54** · Local API v1 · Workflow format 1 · Configuration format 1. Installed versions may differ. Click the connection status in the bottom bar to check yours.
+Engine **v0.6.57** · Local API v1 · Workflow format 1 · Configuration format 1. Installed versions may differ. Click the connection status in the bottom bar to check yours.
 
 - **Help**　[Troubleshooting](LP-Canvas/docs/User-Guide.en.md#troubleshooting) · [Recover an interrupted run](LP-Canvas/docs/Node-Reference.en.md#recover-an-interrupted-run) · [Training performance](LP-Canvas/docs/Node-Reference.en.md#training-performance)
 - **Model guides in Chinese**　[MOSS](LP-Trainer/docs/05-MOSS训练指南.md) · [Anima](LP-Trainer/docs/17-Anima.md) · [Krea 2](LP-Trainer/docs/18-Krea2.md)

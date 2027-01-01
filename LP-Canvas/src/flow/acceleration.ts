@@ -101,8 +101,11 @@ function hasPolicy(n: Block, w?: Workflow, bf16 = false): boolean {
 export const canFollowPolicy = (n: Block, key: string, w?: Workflow) =>
   (key === 'runtime.compute_mode' || key === 'runtime.kernel_mode' || key === 'runtime.adaptive_cache') &&
   hasPolicy(n, w)
-export const followsPolicy = (n: Block, key: string, w?: Workflow) =>
-  canFollowPolicy(n, key, w) && !Object.hasOwn(n.params, key)
+export function policyChoice(n: Block, key: string, w?: Workflow) {
+  if (!canFollowPolicy(n, key, w)) return
+  return Object.hasOwn(n.params, key) ? 'manual' : 'follow'
+}
+export const followsPolicy = (n: Block, key: string, w?: Workflow) => policyChoice(n, key, w) === 'follow'
 
 // Expose the compatible controls for editing. Only the service may decide if
 // the card can actually run them. An implicit mode never enables INT8-only fields.

@@ -1,6 +1,18 @@
 """Capability checks shared by CUDA workers and the context-free Canvas planner."""
 
 
+def indexed_device(device):
+    """Resolve a CUDA alias for allocator APIs and tensor comparisons only.
+
+    Keep the configured device name intact for checkpoint and cache identity.
+    """
+    if device.type == "cuda" and device.index is None:
+        import torch
+
+        return torch.device("cuda", torch.cuda.current_device())
+    return device
+
+
 def cuda_driver_version():
     """Called only by CUDA workers. No driver load on module import."""
     import ctypes

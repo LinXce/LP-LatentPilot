@@ -11,17 +11,25 @@
   font-size: 13px;
   z-index: 12;
 }
-.editing-deck.focus-run {
-  position: relative;
-}
 .focus-run > .workspace {
   position: absolute;
   inset: 0;
   visibility: hidden;
+  content-visibility: hidden;
 }
 .focus-run > .run-panel {
   flex: 1;
   min-height: 0;
+  max-height: none;
+}
+.run-panel.dismiss-leave-active {
+  position: absolute;
+  inset-inline: 0;
+  bottom: var(--monitor-bottom, 0px);
+}
+.run-panel.full.dismiss-leave-active {
+  top: 0;
+  height: auto;
   max-height: none;
 }
 .empty-queue {

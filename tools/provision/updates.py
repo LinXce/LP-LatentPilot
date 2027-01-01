@@ -22,7 +22,7 @@ def _ticket(folder, name, token=None):
 
 def _present(current, info, state):
     return {"state": state, "current": release.identity(current), "release": release.identity(info),
-            "bytes": info["bytes"], "token": info["sha256"], "notes": info.get("notes", ""),
+            "bytes": info["bytes"], "token": info["sha256"], **update_zip.notes(info),
             "dependencies": current["lock"] != info["lock"]}
 
 

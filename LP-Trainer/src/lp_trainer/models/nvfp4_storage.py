@@ -6,7 +6,7 @@ import torch
 from torch.nn import functional as F
 
 from ..files import UserError
-from ..kernels.hardware import native_bf16
+from ..kernels.hardware import indexed_device, native_bf16
 from . import nvfp4_decode
 from .quant import FrozenProjection
 
@@ -44,8 +44,7 @@ def enable_fast_decode(model, device, emit, *, usage=None):
     try:
         if not native_bf16(torch.cuda.get_device_capability(device)):
             return False
-        if device.index is None:
-            device = torch.device("cuda", torch.cuda.current_device())
+        device = indexed_device(device)
         kernel = nvfp4_decode.program(device)
         tables = list(nvfp4_decode.tables(layers, device))
     except torch.cuda.OutOfMemoryError:

@@ -7,10 +7,17 @@ import { display } from '../flow/labels'
 import { modelKey } from '../flow/catalog'
 import { effective } from '../flow/modules'
 import { resolved } from '../flow/resources'
-import { opened, type Kind } from './state'
-import type { Block } from '../flow/types'
+import { opened, type Kind, type Item } from './state'
+import type { Block, Params } from '../flow/types'
 import { isTextSlider } from '../flow/slider'
-export function useTargets(kind: Ref<Kind>, paired: Ref<boolean>) {
+import { emptySlot } from './subsets'
+import { selectedItem } from './collections'
+
+export function useTargets(kind: Ref<Kind>, row: Ref<Item | undefined>, pairsOnly: Ref<boolean>) {
+  const paired = computed(
+    () => pairsOnly.value || (kind.value === 'dataset' && !!row.value?.collection?.paired),
+  )
+
   const target = ref(''),
     directoryOnly = ref(false)
   function describe(n: Block, i: number) {
@@ -64,5 +71,79 @@ export function useTargets(kind: Ref<Kind>, paired: Ref<boolean>) {
     },
     { immediate: true },
   )
-  return { host, target, targets, directoryOnly, shared, append }
+  const choiceIndex = ref(0)
+  watch(
+    row,
+    (item) => {
+      choiceIndex.value = item?.collection?.primary ?? 0
+    },
+    { flush: 'sync' },
+  )
+  const choice = computed(() => row.value && selectedItem(row.value, choiceIndex.value))
+  const multiData = computed(
+    () => row.value?.kind === 'dataset' && (row.value.collection?.entries.length ?? 0) > 1,
+  )
+  const slot = computed(() => emptySlot(doc.value, host.value))
+  const empty = computed(() => multiData.value && slot.value)
+  const trainsHoldout = computed(
+    () =>
+      choice.value?.kind === 'dataset' &&
+      (choice.value.payload as Params)['data.validation_only'] === true &&
+      host.value?.kind === 'subset' &&
+      (directoryOnly.value || !slot.value) &&
+      !effective(doc.value, host.value)['data.validation_only'],
+  )
+  const different = computed(() => {
+    if (choice.value?.kind !== 'model' || !host.value) return
+    const next = (choice.value.payload as Params)[modelKey]
+    return next !== (host.value.params[modelKey] ?? 'moss_image_base') ? display(next) : ''
+  })
+  const action = computed(() =>
+    paired.value
+      ? host.value
+        ? tx('填入正负目录')
+        : tx('新建 Slider LoRA')
+      : !host.value
+        ? tx('添加到画布')
+        : append.value
+          ? tx('添加数据集')
+          : kind.value === 'model'
+            ? tx('填入模型路径')
+            : directoryOnly.value
+              ? tx('填入数据目录')
+              : tx('应用目录与标签'),
+  )
+
+  const effect = computed(() => {
+    if (empty.value)
+      return tx(
+        '「接入整组」会先填入空白的「数据集」节点，再把其余数据集按顺序接到「数据集处理」，可一次撤销。',
+      )
+    if (!host.value || !choice.value || choice.value.issues.length) return ''
+    if (choice.value.kind === 'model')
+      return tx('将替换目标的全部模型路径。未指定的分件恢复自动查找，离线和下载设置保持不变。')
+    if (append.value) return tx('将新建「数据集」节点，并追加到「数据集处理」的输入末尾，保留现有顺序。')
+    if (directoryOnly.value)
+      return tx(
+        '只更换图片目录，保留子目录、文本标签和训练设置。切换目录会清除旧图片的裁切、排除和独立蒙版。',
+      )
+    return tx('更新目录、独立蒙版、图片调整和文本标签，保留节点的训练和验证设置。')
+  })
+  return {
+    host,
+    target,
+    targets,
+    directoryOnly,
+    shared,
+    append,
+    paired,
+    choice,
+    choiceIndex,
+    multiData,
+    empty,
+    trainsHoldout,
+    different,
+    action,
+    effect,
+  }
 }

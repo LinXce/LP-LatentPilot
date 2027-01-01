@@ -3,6 +3,7 @@ import test from 'node:test'
 import { ref } from 'vue'
 import { decodeOrder, nextOrder, useLibraryOrder } from '../src/library/order'
 import { useChoiceFilter } from '../src/library/choiceList'
+import { roots } from '../src/client'
 import type { Kind } from '../src/library/state'
 
 test('排序偏好只接受已知字段，名称默认正序，日期默认倒序', () => {
@@ -37,6 +38,28 @@ test('组内名称或单条路径独立匹配，筛选保留原始索引', () =>
     choices.value.map((row) => row.entry),
     rows,
   )
+})
+
+test('组内搜索跟随路径迁移、筛选中的改名和条目位置变化', () => {
+  const original = roots.value
+  const disk = { id: 'disk', name: 'Disk', role: 'models', ref: '@disk', path: 'T:/new', available: true }
+  try {
+    roots.value = [disk]
+    const items = ref([{ name: '管线', params: { 'model.root': '@disk/model' } }])
+    const { query, choices } = useChoiceFilter(() => items.value)
+    query.value = 'new/model'
+    assert.equal(choices.value[0].path, 'T:/new/model')
+    roots.value = [{ ...disk, path: 'T:/spare' }]
+    assert.equal(choices.value.length, 0)
+    items.value[0].name = 'new/model'
+    assert.equal(choices.value[0].path, 'T:/spare/model')
+    items.value.unshift({ name: '其他', params: { 'model.root': '@disk/another' } })
+    assert.equal(choices.value[0].i, 1)
+    query.value = 'spare/another'
+    assert.equal(choices.value[0].i, 0)
+  } finally {
+    roots.value = original
+  }
 })
 
 test('三个资源库各自保留排序，旧服务不启用新能力', () => {

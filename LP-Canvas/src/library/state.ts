@@ -141,6 +141,8 @@ export function useRecords(kind: Ref<Kind>, preview = true, pairsOnly = false, i
   // A stale response from a different tab/search must never be applied to a target.
   let sequence = 0,
     timer = 0
+  let recordOnLoad = false
+  let visiting = -1
   let controller: AbortController | undefined
   function begin() {
     controller = new AbortController()
@@ -152,9 +154,33 @@ export function useRecords(kind: Ref<Kind>, preview = true, pairsOnly = false, i
     sequence++
   }
   onScopeDispose(stop)
+  // Clicking the current preview records access without resetting its path
+  // group, gallery or scroll position. Apply still re-reads and checks revision.
+  function noteAccess(record: Item) {
+    const request = sequence
+    if (!canOrder.value || visiting === request) return
+    visiting = request
+    void visit(record).then((at) => {
+      if (visiting === request) visiting = -1
+      if (!at || request !== sequence || selected.value !== record) return
+      // Keep the row under the pointer until refresh or navigation.
+      list.value = list.value.map((item) => (item.id === record.id ? { ...item, accessed: at } : item))
+    })
+  }
   async function select(key: string, explicit = false) {
+    if (key && key === active.value && !error.value) {
+      if (loading.value) {
+        recordOnLoad ||= explicit
+        return
+      }
+      if (selected.value?.id === key) {
+        if (explicit) noteAccess(selected.value)
+        return
+      }
+    }
     stop()
     const request = sequence
+    recordOnLoad = explicit
     error.value = ''
     active.value = key
     selected.value = undefined
@@ -165,13 +191,7 @@ export function useRecords(kind: Ref<Kind>, preview = true, pairsOnly = false, i
       if (request !== sequence) return
       selected.value = record
       // The automatic first-row preview must never count as an access.
-      if (explicit && canOrder.value) {
-        void visit(record).then((at) => {
-          if (!at || request !== sequence || selected.value?.id !== key) return
-          // Keep the row under the pointer until refresh or navigation.
-          list.value = list.value.map((item) => (item.id === key ? { ...item, accessed: at } : item))
-        })
-      }
+      if (recordOnLoad) noteAccess(record)
     } catch (e) {
       if (request === sequence) error.value = errorMessage(e)
     } finally {

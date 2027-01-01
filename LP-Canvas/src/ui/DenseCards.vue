@@ -6,13 +6,14 @@ import type { ValueInput } from '../flow/valuePorts'
 import { rasterWindow, type BufferView } from '../flow/raster'
 import { color, width, height, socketY } from '../flow/visual'
 import { view, doc, jump } from '../flow/editor'
-import { fieldsFor } from '../flow/fields'
+import { branchCatalog } from '../flow/graph'
 import { hints } from '../flow/hints'
-import { specs } from '../client'
+import { snapshot, specs } from '../client'
 import BlockCard from './BlockCard.vue'
 
 const props = defineProps<{
   visible: Block[]
+  rasterItems: Block[]
   zooming: boolean
   moving: Set<string>
   size: { w: number; h: number }
@@ -25,16 +26,24 @@ const hovered = ref('')
 const floating = computed(() =>
   props.visible.filter((n) => props.moving.has(n.id) || n.id === hovered.value),
 )
-const labels = computed(() => {
+// Compute validation hints on first use in this viewport. A new workflow,
+// catalog or display language invalidates the map, panning does not.
+const labelFor = computed(() => {
+  const flow = doc.value,
+    catalog = snapshot.value,
+    nodes = specs.value
   const content = new Map<string, { name: string; issues: number }>()
-  for (const n of doc.value.nodes) {
-    const spec = specs.value[n.kind]
-    content.set(n.id, {
+  return (n: Block) => {
+    const hit = content.get(n.id)
+    if (hit) return hit
+    const spec = nodes[n.kind]
+    const label = {
       name: n.label || spec?.title || n.kind,
-      issues: hints(doc.value, n, spec, fieldsFor(n)).length,
-    })
+      issues: hints(flow, n, spec, branchCatalog(flow, n, catalog).fields).length,
+    }
+    content.set(n.id, label)
+    return label
   }
-  return content
 })
 // A viewport-sized raster bounds GPU memory even when nodes are arbitrarily far apart.
 // Keep one accessible hit target per node. Only a hovered card mounts its actual controls.
@@ -63,7 +72,7 @@ watchPostEffect(() => {
   const ink = canvasPalette.value
   const titleFont = '600 ' + Math.min(40, Math.max(24, 6 / z)) + 'px ' + ink.font
   const countFont = '600 26px ' + ink.font
-  for (const n of doc.value.nodes) {
+  for (const n of props.rasterItems) {
     const w = width(n),
       h = height(n)
     if (
@@ -88,7 +97,7 @@ watchPostEffect(() => {
     ctx.strokeStyle = selected ? ink.accent : ink.border
     ctx.lineWidth = (selected ? 1.6 : 0.6) / z
     ctx.stroke()
-    const text = labels.value.get(n.id)!
+    const text = labelFor.value(n)
     ctx.fillStyle = selected ? ink.selectedText : ink.text
     ctx.font = titleFont
     ctx.fillText(text.name, n.x + 17, n.y + h / 2, w - 36)
@@ -139,12 +148,12 @@ watchPostEffect(() => {
   <article
     v-for="n in visible"
     :key="n.id"
-    v-memo="[n, labels.get(n.id)?.name]"
+    v-memo="[n, labelFor(n).name]"
     :data-node="n.id"
     class="tiny-hit"
-    :aria-label="labels.get(n.id)?.name"
+    :aria-label="labelFor(n).name"
     tabindex="0"
-    :title="labels.get(n.id)?.name"
+    :title="labelFor(n).name"
     :style="{ left: n.x + 'px', top: n.y + 'px', width: width(n) + 'px', height: height(n) + 'px' }"
     @pointerenter="hovered = n.id"
     @keydown.enter="jump(n.id)"

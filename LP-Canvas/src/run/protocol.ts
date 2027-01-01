@@ -305,11 +305,28 @@ export function stageText(r: StageView) {
 }
 export function applyEvents(run: Run, rows: EventRow[], points: Progress[]) {
   const next = { ...run }
-  const values: Progress[] = []
+  const received: Progress[] = []
+  const updates: Progress[] = []
+  const events: EventRow[] = []
   for (const e of rows) {
     if (e.seq <= next.seq) continue
     if (e.seq !== next.seq + 1) return undefined
     next.seq = e.seq
+    if (e.event === 'progress') {
+      const point = e as EventRow & Progress
+      // Keep the full report for the latest layer detail, never for each
+      // log row. Plot and log can share the same compact measurement.
+      const small = compactPoint(point)
+      events.push(small)
+      next.activity = small
+      if (point.step > (next.progress?.step ?? 0)) {
+        received.push(point)
+        updates.push(small)
+        next.progress = point
+      }
+      continue
+    }
+    events.push(e)
     trackPerformance(next, e)
     if (e.event === 'live' && e.live) {
       next.live = e.live
@@ -325,18 +342,12 @@ export function applyEvents(run: Run, rows: EventRow[], points: Progress[]) {
       next.stage = e.stage
       next.activity = null
     }
-    if (e.event === 'progress') {
-      const p = e as unknown as Progress
-      if (p.step > (next.progress?.step ?? 0)) {
-        values.push(p)
-        next.progress = p
-      }
-    }
     if (!['warning', 'status', 'stage'].includes(e.event)) next.activity = e
   }
   return {
     run: next,
-    received: values,
-    points: values.length ? [...points, ...values.map(compactPoint)].slice(-metricWindowSize) : points,
+    events,
+    received,
+    points: updates.length ? points.concat(updates).slice(-metricWindowSize) : points,
   }
 }

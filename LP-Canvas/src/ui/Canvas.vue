@@ -1,33 +1,23 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
-import { computed, ref, watch, nextTick, defineAsyncComponent, onUnmounted } from 'vue'
+import { computed, ref, watch, defineAsyncComponent, onUnmounted } from 'vue'
 import { presetRequest, setCompact } from '../flow/presetActions'
 import NodeMenu from './NodeMenu.vue'
 import BundleCard from './BundleCard.vue'
 const PresetDialog = defineAsyncComponent(() => import('./PresetDialog.vue'))
-import {
-  Minus,
-  Plus,
-  Maximize,
-  LayoutDashboard,
-  MousePointer2,
-  Hand,
-  Group,
-  Ungroup,
-  Search,
-} from '@lucide/vue'
-import { addMenuSize, useStage } from '../flow/useStage'
-import { grid, minimap, motion } from '../theme'
-import { dismissOutside } from './menuDismiss'
+import { Minus, Plus, Maximize, LayoutDashboard, MousePointer2, Hand, Group, Ungroup } from '@lucide/vue'
+import { useStage } from '../flow/useStage'
+import { provideGripZoom } from './gripZoom'
+import { grid, minimap } from '../theme'
+import { useCardPresentation } from './useCardPresentation'
 import { active, selected, selectionEdge, view, doc, groupSelection, readonly, jump } from '../flow/editor'
 import OverviewMap from './OverviewMap.vue'
 import DenseCards from './DenseCards.vue'
-import { nodeSections, useNodeBrowse } from './nodeBrowse'
-import NodeChoice from './NodeChoice.vue'
+import StageWires from './StageWires.vue'
+import QuickAddMenu from './QuickAddMenu.vue'
 import { bounds } from '../flow/visual'
 import type { Block } from '../flow/types'
 import { branchIndex } from '../flow/branches'
-import { newBlock, valueInputIssue } from '../flow/graph'
 import { specs } from '../client'
 import BlockCard from './BlockCard.vue'
 import CardEditor from './CardEditor.vue'
@@ -54,6 +44,8 @@ const {
   toggleFold,
   toggleDetails,
   visible,
+  dense,
+  rasterItems,
   visibleBundles,
   items,
   moving,
@@ -65,33 +57,23 @@ const {
   popup,
   tool,
   transform,
+  interacting,
   zooming,
   fitAll,
   zoomAt,
+  actualSize,
   wheel,
   place,
   menu,
   start,
   move,
   end,
+  lost,
   cancel,
   arrange,
   box,
   local,
 } = useStage(props.resume)
-const needle = ref(''),
-  query = ref<HTMLInputElement>(),
-  popover = ref<HTMLElement>()
-const { preview, browse } = useNodeBrowse(needle, cancel)
-watch(popup, async (p, _, cleanup) => {
-  preview.value = ''
-  if (p) {
-    cleanup(dismissOutside(popover, cancel))
-    needle.value = ''
-    await nextTick()
-    query.value?.focus()
-  }
-})
 const selectedIds = computed(() => new Set(selected.value))
 const wireTypes = computed(() => {
   const start = pin.value
@@ -100,23 +82,6 @@ const wireTypes = computed(() => {
   const source = branchIndex(doc.value).byId.get(start.node)
   const input = source && specs.value[source.kind]?.inputs.find((s) => s.id === start.id)
   return { side: 'out', types: input?.types ?? [] }
-})
-const options = computed(() => {
-  const from = popup.value?.origin
-  const source = from && branchIndex(doc.value).byId.get(from.node)
-  return nodeSections(needle.value, (k) => {
-    const s = specs.value[k]
-    if (!from) return true
-    if (!source) return false
-    if (from.side === 'out') {
-      if (!s.inputs.some((i) => i.types.includes(from.id))) return false
-      return (
-        from.id !== 'value' || !valueInputIssue(doc.value, source, newBlock(k, 0, 0, {}, ''), specs.value)
-      )
-    }
-    const types = specs.value[source.kind]?.inputs.find((i) => i.id === from.id)?.types ?? []
-    return s.outputs.some((o) => types.includes(o.id))
-  })
 })
 const clusters = computed(() => {
   const map = new Map<string, Block[]>()
@@ -189,13 +154,15 @@ const participants = computed(() => {
       set.add(n.id)
   return set
 })
-const dense = computed(
-  () => view.value.zoom < 0.29 && doc.value.nodes.length >= 160 && visible.value.length >= 90,
-)
-// Dense graphs should not allocate hundreds of compositing layers at once.
-const animateCards = computed(() => motion.value && visible.value.length <= 64 && !dense.value)
-// Quantize only the size of the handles, leaving pan and the graph transform continuous.
-const inverseZoom = computed(() => Math.round(8 / Math.max(0.29, view.value.zoom)) / 8)
+const { summary, animateCards } = useCardPresentation({
+  visible,
+  compact,
+  dense,
+  selected: selectedIds,
+  view,
+  size,
+})
+provideGripZoom(() => view.value.zoom)
 function dropNode(e: DragEvent) {
   const kind = e.dataTransfer?.getData('lp-kind')
   if (kind && !readonly.value && Object.hasOwn(specs.value, kind)) place(kind, local(e))
@@ -218,14 +185,14 @@ const background = computed(() => {
     backgroundSize: spacing + 'px ' + spacing + 'px',
   }
 })
-defineExpose({ place, menu, cancel, fitAll, arrange })
+defineExpose({ place, menu, cancel, fitAll, arrange, interacting })
 </script>
 <template>
   <div
     class="stage"
     ref="stage"
     tabindex="0"
-    :class="{ linking: !!pin, 'animate-cards': animateCards }"
+    :class="{ linking: !!pin, selecting: tool === 'select', interacting, 'animate-cards': animateCards }"
     :aria-label="tx('工作流画布')"
     :style="background"
     @pointerover="hoverDataset"
@@ -237,13 +204,14 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
     @pointerdown="start"
     @pointermove="move"
     @pointerup="end"
+    @lostpointercapture="lost"
     @pointercancel="cancel"
     @dblclick.capture="doubleClick"
     @contextmenu.prevent="contextMenu"
     @dragover.prevent
     @drop.prevent="dropNode"
   >
-    <div class="surface" :class="{ zooming }" :style="{ transform, '--inverse-zoom': inverseZoom }">
+    <div class="surface" :class="{ zooming }" :style="{ transform }">
       <div
         v-for="(g, i) in clusters"
         :key="g.key"
@@ -266,25 +234,17 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
           {{ tx('收起子工作流') }}
         </button>
       </div>
-      <svg class="wires" aria-hidden="true">
-        <g
-          v-for="e in wires"
-          :key="e.key"
-          v-memo="[e, selectionEdge === e.key, participants.has(e.target)]"
-          :data-edge="e.key"
-          :class="{ picked: selectionEdge === e.key }"
-        >
-          <path :d="e.d" :stroke="e.stroke" :class="{ faint: doc.target && !participants.has(e.target) }" />
-          <path :d="e.d" class="hit" />
-        </g>
-        <g v-if="trace" class="wire-preview">
-          <path class="wire-halo" :d="trace" />
-          <path class="wire-trace" :d="trace" />
-        </g>
-      </svg>
+      <StageWires
+        :wires="wires"
+        :selected="selectionEdge"
+        :participants="participants"
+        :has-target="!!doc.target"
+        :trace="trace"
+      />
       <DenseCards
         v-if="dense"
         :visible="visible"
+        :raster-items="rasterItems"
         :zooming="zooming"
         :moving="moving"
         :picked="selectedIds"
@@ -296,11 +256,21 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
         v-else
         v-for="n in visible"
         :key="n.id"
+        v-memo="[
+          n,
+          selectedIds.has(n.id),
+          participants.has(n.id),
+          !!doc.target,
+          summary(n.id),
+          animateCards,
+          wireTypes,
+          sharedInputs.get(n.id),
+        ]"
         :n="n"
         :chosen="selectedIds.has(n.id)"
         :active="participants.has(n.id)"
         :class="{ dim: doc.target && !participants.has(n.id) }"
-        :compact="compact"
+        :compact="summary(n.id)"
         resizable
         :animate="animateCards"
         @edit-settings="editSettings"
@@ -333,6 +303,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
       <button
         :aria-label="tx('平移')"
         :title="tx('平移')"
+        :aria-pressed="tool === 'pan'"
         :class="{ picked: tool === 'pan' }"
         @click="tool = 'pan'"
       >
@@ -341,6 +312,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
       <button
         :aria-label="tx('框选')"
         :title="tx('框选 (Shift)')"
+        :aria-pressed="tool === 'select'"
         :class="{ picked: tool === 'select' }"
         @click="tool = 'select'"
       >
@@ -348,9 +320,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
       </button>
       <i />
       <button :aria-label="tx('缩小')" @click="zoomAt(0.83)"><Minus /></button>
-      <button :title="tx('恢复 100%')" @click="zoomAt(1 / view.zoom)">
-        {{ Math.round(view.zoom * 100) }}%
-      </button>
+      <button :title="tx('恢复 100%')" @click="actualSize">{{ Math.round(view.zoom * 100) }}%</button>
       <button :aria-label="tx('放大')" @click="zoomAt(1.2)"><Plus /></button>
       <i />
       <button :title="tx('适应视图 (F)')" @click="fitAll"><Maximize /></button>
@@ -371,42 +341,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
       <button :disabled="readonly" :title="tx('自动排布')" @click="arrange"><LayoutDashboard /></button>
     </div>
     <OverviewMap v-if="minimap && items.length" :items="items" :picked="selectedIds" :size="size" />
-    <div
-      v-if="popup"
-      ref="popover"
-      class="port-menu pop"
-      tabindex="-1"
-      role="group"
-      :aria-label="tx('添加节点')"
-      :style="{
-        left: popup.client.x + 'px',
-        top: popup.client.y + 'px',
-        width: addMenuSize.width + 'px',
-        '--picker-height': addMenuSize.height + 'px',
-      }"
-      @keydown="browse"
-      @contextmenu.stop.prevent
-    >
-      <label class="filter">
-        <Search :size="15" />
-        <input
-          ref="query"
-          v-model="needle"
-          :placeholder="tx('搜索兼容节点')"
-          :aria-label="tx('搜索兼容节点')"
-        />
-      </label>
-      <div class="node-results scroll">
-        <section v-for="section in options" :key="section.name">
-          <h4 v-if="options.length > 1">
-            {{ section.name }}
-            <small>{{ section.kinds.length }}</small>
-          </h4>
-          <NodeChoice v-for="k in section.kinds" :kind="k" :key="k" v-model="preview" @add="place" />
-        </section>
-        <p v-if="!options.length">{{ tx('没有匹配的节点') }}</p>
-      </div>
-    </div>
+    <QuickAddMenu v-if="popup" :popup="popup" @close="cancel" @add="place" />
   </div>
   <NodeMenu v-if="nodeMenu" :x="nodeMenu.x" :y="nodeMenu.y" @close="nodeMenu = undefined" />
   <PresetDialog v-if="presetRequest" :request="presetRequest" @close="presetRequest = undefined" />

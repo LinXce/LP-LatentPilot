@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
-import { computed, ref, watchPostEffect } from 'vue'
+import { computed, onBeforeUnmount, ref, watchPostEffect } from 'vue'
+import { frameTask } from '../frame'
 import type { Block } from '../flow/types'
 import { bounds, color, width, height } from '../flow/visual'
 import { classic } from '../theme'
@@ -58,8 +59,6 @@ watchPostEffect(() => {
 })
 function recenter(e: PointerEvent) {
   const canvas = layer.value!
-  if (e.type === 'pointerdown') canvas.setPointerCapture(e.pointerId)
-  else if (!canvas.hasPointerCapture(e.pointerId)) return
   const r = canvas.getBoundingClientRect(),
     { x, y, s } = mapping.value
   const gx = (((e.clientX - r.x) * widthPx) / r.width - x) / s,
@@ -70,6 +69,17 @@ function recenter(e: PointerEvent) {
     y: props.size.h / 2 - gy * view.value.zoom,
   }
 }
+const preview = frameTask(recenter)
+function navigate(e: PointerEvent) {
+  const canvas = layer.value!
+  if (e.type === 'pointerdown') {
+    if (e.button || !e.isPrimary) return
+    canvas.setPointerCapture(e.pointerId)
+  } else if (!canvas.hasPointerCapture(e.pointerId)) return
+  preview.schedule(e)
+  if (e.type !== 'pointermove') preview.flush()
+}
+onBeforeUnmount(preview.cancel)
 </script>
 <template>
   <div class="hud mini">
@@ -78,8 +88,11 @@ function recenter(e: PointerEvent) {
       :aria-label="tx('工作流缩略图')"
       :width="widthPx * scale"
       :height="heightPx * scale"
-      @pointerdown.stop="recenter"
-      @pointermove.stop="recenter"
+      @pointerdown.stop="navigate"
+      @pointermove.stop="navigate"
+      @pointerup.stop="navigate"
+      @lostpointercapture.stop="preview.cancel"
+      @pointercancel.stop="preview.cancel"
     />
     <div v-if="rect" :style="rect" />
   </div>

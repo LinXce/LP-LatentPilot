@@ -464,7 +464,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(s.state(key), "interrupted")
 
     def test_independent_metric_windows_keep_sparse_measurements_and_lazy_details(self):
-        from lp_service.measurements import earlier
+        from lp_service.event_history import read_page
         from lp_service.store import append, dump
         key = self.add()
         report = dict(layers=[dict(layer=i, grad=.015, weight=.03, change=.00001) for i in range(42)],
@@ -479,9 +479,10 @@ class QueueTests(unittest.TestCase):
                 append(db, key, "progress", data)
         before = self.store.get(key)["seq"] + 1
         for limit in (2, 1000):
-            page = self.store.events(key, limit=limit, before=before, metrics=True, compact=True)
+            body = read_page(self.store, key, limit=limit, before=before, metrics=True, compact=True).body
+            page = body["events"]
             self.assertNotIn('"gradients":', dump(page))
-            extra = earlier(self.store, key, page, limit)
+            extra = body["previous"]
             self.assertEqual([r["step"] for r in extra["validation"]], [32, 800, 920][-limit:])
             marks = extra["gradients"] + [p for p in page if "gradient_layers" in p]
             self.assertEqual([r["step"] for r in marks], [1, 602, 1078, 1955][-limit:])
@@ -490,13 +491,14 @@ class QueueTests(unittest.TestCase):
                 full, = self.store.events(key, limit=1, before=mark["seq"]+1)
                 self.assertEqual(full["step"], mark["step"])
                 self.assertEqual(full["gradients"], report)
-        older = self.store.events(key, limit=3, before=1000, metrics=True, compact=True)
-        earlier_rows = earlier(self.store, key, older, 3)
+        body = read_page(self.store, key, limit=3, before=1000, metrics=True, compact=True).body
+        older, earlier_rows = body["events"], body["previous"]
         self.assertEqual([r["step"] for r in earlier_rows["gradients"]], [1, 602])
         self.assertNotIn("gradients", older[0])
 
     def test_curve_events_use_recorded_steps_with_independent_cursors(self):
-        from lp_service.measurements import curve, markers
+        from lp_service.event_history import read_page
+        from lp_service.measurements import markers
         from lp_service.store import append, dump
         key = self.add()
         with self.store.connection(True) as db:
@@ -512,20 +514,25 @@ class QueueTests(unittest.TestCase):
             append(db, key, "live", {"live": dict(step=1100, pending="", other="private"), "message":"pause"})
             append(db, key, "residency", dict(step=1100, message="shift"))
         through = self.store.get(key)["seq"] + 1
-        first = markers(self.store, key, 0, 0, 3)
-        last = markers(self.store, key, first[-1]["seq"], through, 10)
+
+        def marks(after, before, limit):
+            return read_page(self.store, key, after, limit, before=before, markers=True).body["events"]
+
+        first = marks(0, 0, 3)
+        last = marks(first[-1]["seq"], through, 10)
         self.assertEqual([r["event"] for r in first + last],
                          ["activation_policy", "sample", "progress", "checkpoint", "export", "live", "residency"])
-        self.assertEqual(last, markers(self.store, key, 0, through, 4))
-        self.assertEqual(first, markers(self.store, key, 0, last[0]["seq"], 10))
+        self.assertEqual(last, marks(0, through, 4))
+        self.assertEqual(first, marks(0, last[0]["seq"], 10))
         self.assertEqual(first[1]["step"], 0)
         self.assertEqual(first[-1]["validation_loss"], .3)
         self.assertEqual(last[0]["purpose"], "stop")
         self.assertEqual(last[-1]["message"], "shift")
-        self.assertEqual(markers(self.store, "other", 0, through, 10), [])
+        with self.store.connection() as db:
+            self.assertEqual(markers(db, "other", 0, through, 10), [])
         self.assertNotIn("private", dump(first + last))
         self.assertNotIn("gradients", dump(first + last))
-        point, = curve(self.store.events(key, metrics=True, before=through, limit=1))
+        point, = read_page(self.store, key, metrics=True, before=through, limit=1, curve=True).body["events"]
         self.assertEqual((point["allocated_mib"], point["reserved_mib"]), (12.5, 22))
         self.assertNotIn("gradients", point)
 

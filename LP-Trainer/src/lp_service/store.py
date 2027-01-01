@@ -8,17 +8,19 @@ from contextlib import contextmanager
 
 from lp_trainer.files import fingerprint, plain_path
 
-from .errors import require
+from . import event_history, run_queries
 from . import run_management as management
+from .errors import require
 from .measurements import INDEXES
-from .measurements import compact as compact_event
 from .output_location import project_output, rebase_history
 
-LIVE = ("starting", "running", "stopping", "verifying")
-_BUSY = "status IN ('queued','starting','running','stopping','verifying')"
-FINAL = ("succeeded", "failed", "stopped", "canceled", "interrupted")
-PUBLIC = """id, created, updated, name, target, device, base_model, adapter, status, stage,
-            directory, seq, error, progress, activity, plan, workflow, engine, start_step"""
+# Keep the established imports for the service, local scripts and service tests.
+LIVE = management.LIVE
+FINAL = management.FINAL
+_BUSY = management.BUSY
+PUBLIC = run_queries.PUBLIC
+decode = run_queries.decode
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
  id TEXT PRIMARY KEY, request TEXT NOT NULL UNIQUE, digest TEXT NOT NULL,
@@ -58,20 +60,23 @@ def dump(obj):
     return json.dumps(obj, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
-def decode(row):
-    require(row is not None, "找不到该任务", status=404, code="missing")
-    info = dict(row)
-    for k in ("progress", "activity", "plan", "result"):
-        if info.get(k):
-            info[k] = json.loads(info[k])
-    return info
+def append_batch(db, key, seq, records, *, stage=None, progress=None, activity=None):
+    """Publish encoded events and the last visible state inside the caller's write transaction."""
+    if not records:
+        return
+    rows = [(key, index, time.time(), kind, data) for index, (kind, data) in enumerate(records, seq + 1)]
+    db.executemany("INSERT INTO events VALUES(?,?,?,?,?)", rows)
+    _, last_seq, updated, _, _ = rows[-1]
+    db.execute(
+        """UPDATE runs SET updated=?,seq=?,stage=coalesce(?,stage),
+           progress=coalesce(?,progress),activity=coalesce(?,activity) WHERE id=?""",
+        (updated, last_seq, stage, progress, activity, key),
+    )
 
 
 def append(db, key, kind, data):
-    seq = db.execute("SELECT seq FROM runs WHERE id=?", (key,)).fetchone()[0] + 1
-    now = time.time()
-    db.execute("INSERT INTO events VALUES(?,?,?,?,?)", (key, seq, now, kind, dump(data)))
-    db.execute("UPDATE runs SET updated=?,seq=? WHERE id=?", (now, seq, key))
+    seq = db.execute("SELECT seq FROM runs WHERE id=?", (key,)).fetchone()[0]
+    append_batch(db, key, seq, [(kind, dump(data))])
 
 
 def status(db, key, state, **values):
@@ -245,94 +250,30 @@ class Store:
     def get(self, key):
         with self.connection() as db:
             db.execute("BEGIN")
-            row = decode(db.execute(f"SELECT {PUBLIC},result FROM runs WHERE id=?", (key,)).fetchone())
-            management.annotations(db, [row])
-            if row["status"] == "running" and row["stage"] == "train":
-                info = db.execute("SELECT info FROM live_controls WHERE run=?", (key,)).fetchone()
-                if info:
-                    row["live"] = json.loads(info[0])
-            return row
+            return run_queries.detail(db, key)
 
     def page(self, limit=30, offset=0, *, active=False, workflow=None, target=None, sampling=False,
-             starred=False, history=False, search="", notices=None, managed=False):
-        fields = PUBLIC
-        filters = [_BUSY] if active else []
-        params = []
-        if starred:
-            filters.append(management.MARKED)
-        if history:
-            filters.append("NOT (" + _BUSY + ")")
-        if search:
-            filters.append(management.SEARCH)
-            params.extend([search] * 4)
-        if sampling:
-            # The picker needs no training plans, detailed progress or artifact reports.
-            fields = "id, name, base_model, adapter, created, directory, status"
-            filters.append("status IN ('succeeded','stopped','interrupted','failed')")
-        if workflow is not None:
-            filters.append("workflow=?")
-            params.append(workflow)
-        if target is not None:
-            filters.append("target=?")
-            params.append(target)
-        where = ("WHERE " + " AND ".join(filters)) if filters else ""
+             starred=False, history=False, search="", notices=None, managed=False, compact=False):
         with self.connection() as db:
-            # Rows, queue counts and pause state must describe one point in time.
+            # Rows, counts, notices and pause state describe one committed snapshot.
             db.execute("BEGIN")
-            rows = db.execute(
-                f"SELECT {fields} FROM runs {where} ORDER BY rowid DESC LIMIT ? OFFSET ?",
-                (*params, limit, offset),
-            ).fetchall()
-            items = [decode(r) for r in rows]
-            extra = {}
+            result = run_queries.page(
+                db, limit, offset, active=active, workflow=workflow, target=target,
+                sampling=sampling, starred=starred, history=history, search=search,
+                notices=notices, managed=managed, compact=compact,
+            )
             if active and (operation := self.exit_operation):
-                extra["operation"] = operation
-            if not sampling and (managed or starred or history or search):
-                management.annotations(db, items)
-            if managed:
-                extra["history_revision"] = db.execute("SELECT coalesce(max(rowid),0) FROM retired_runs").fetchone()[0]
-                head = db.execute(f"SELECT id,status FROM runs WHERE {_BUSY} ORDER BY {management.CURRENT} LIMIT 1").fetchone()
-                extra["head"] = dict(head) if head else None
-                if not head:
-                    extra["last_finished"] = management.latest(db)
-            if notices is not None:
-                extra["notices"] = management.completions(db, notices)
-            if starred and not sampling:
-                # A favorite can still be training or waiting in the queue.
-                # Compute both counts in the same filtered scan and snapshot.
-                variables = ",".join("?" for _ in FINAL)
-                total, removable = db.execute(
-                    f"SELECT count(*),count(*) FILTER (WHERE status IN ({variables})) FROM runs {where}",
-                    (*FINAL, *params),
-                ).fetchone()
-                extra["deletable_count"] = removable
+                result["operation"] = operation
+            result["paused"] = self.paused(db)
+            if active and workflow is None and target is None and not (sampling or starred or history or search):
+                result["active"] = result["total"]
             else:
-                total = db.execute("SELECT count(*) FROM runs " + where, params).fetchone()[0]
-                if history and not sampling:
-                    extra["deletable_count"] = total
-            return {
-                **extra, "runs": items,
-                "paused": self.paused(db),
-                "total": total,
-                "active": self.active_count(db),
-            }
+                result["active"] = self.active_count(db)
+            return result
 
     def events(self, key, after=0, limit=100, *, before=0, metrics=False, compact=False):
-        where = " AND kind='progress'" if metrics else ""
-        op, order, cursor = ("<", "DESC", before) if before else (">", "ASC", after)
         with self.connection() as db:
-            records = db.execute(
-                f"SELECT seq,created,kind,data FROM events WHERE run=? AND seq{op}? {where} "
-                f"ORDER BY seq {order} LIMIT ?",
-                (key, cursor, limit),
-            )
-            rows = []
-            for seq, created, kind, raw in records:
-                row = {"seq": seq, "time": created, "event": kind, **json.loads(raw)}
-                rows.append(compact_event(row) if compact else row)
-        if before:
-            rows.reverse()
-        return rows
+            return event_history.rows(db, key, after, limit, before=before, metrics=metrics, compact=compact)
 
     def paused(self, db):
         return bool(db.execute("SELECT 1 FROM options WHERE key='paused' AND value='1'").fetchone())
@@ -403,8 +344,9 @@ class Store:
     def schedule(self):
         with self.connection() as db:
             db.execute("BEGIN")
-            row = db.execute("""SELECT id,device,updated,actor,status FROM runs WHERE status IN
-             ('starting','running','stopping','verifying') ORDER BY rowid LIMIT 1""").fetchone()
+            row = db.execute(
+                f"SELECT id,device,updated,actor,status FROM runs WHERE {management.RUNNING} ORDER BY rowid LIMIT 1"
+            ).fetchone()
             if not row and not self.paused(db):
                 row = db.execute(
                     f"SELECT id,device,status FROM runs WHERE status='queued' ORDER BY {management.ORDER} LIMIT 1"
@@ -413,9 +355,7 @@ class Store:
 
     def claim(self, key):
         with self.connection(True) as db:
-            row = db.execute(
-                f"SELECT id,status FROM runs WHERE {_BUSY} ORDER BY {management.CURRENT} LIMIT 1"
-            ).fetchone()
+            row = run_queries.head(db)
             if self.paused(db) or not row or row["id"] != key or row["status"] != "queued":
                 return None
             actor = uuid.uuid4().hex
@@ -424,9 +364,7 @@ class Store:
 
     def cursor(self, key):
         with self.connection() as db:
-            row = db.execute("SELECT seq,status FROM runs WHERE id=?", (key,)).fetchone()
-            require(row, "没有此任务", status=404)
-            return row["seq"], row["status"]
+            return event_history.cursor(db, key)
 
     def state(self, key):
         with self.connection() as db:

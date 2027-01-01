@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { uiLocale, tx } from '../i18n/core.ts'
+import { tx } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import { ChevronDown, Clock3, HardDrive } from '@lucide/vue'
 import { predict, type Forecast } from '../flow/forecast'
 import PhaseMemory from './PhaseMemory.vue'
-import { bytes } from '../format'
+import { bytes, runTime } from '../format'
 import { duration } from '../run/protocol'
 import { deviceSnapshot, hostConstraint } from './deviceSnapshot'
 const props = defineProps<{ value: Forecast; cuda: boolean; deviceBytes?: number }>()
@@ -32,13 +32,7 @@ const hostNotice = computed(() => hostConstraint(hardware.value?.memory))
 const finish = computed(() => {
   const seconds = cost.value.seconds
   if (seconds == null || !Number.isFinite(seconds) || seconds > 3.1536e9) return ''
-  return new Date((props.value.timestamp + seconds) * 1000).toLocaleString(uiLocale(), {
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
+  return runTime(props.value.timestamp + seconds)
 })
 const readable = (n: number) => (n < 1 ? tx('不到 1 秒') : duration(n))
 const hz = (v: number) => Number(v.toPrecision(4)).toString()

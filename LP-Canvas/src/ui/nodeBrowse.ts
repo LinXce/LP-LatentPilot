@@ -7,11 +7,9 @@ import { snapshot, specs } from '../client'
 const matchesNode = computed(() => nodeSearch(snapshot.value))
 
 // Library and quick add share ordering, including any newer engine-only kinds.
-export function nodeSections(query: string, accept?: (kind: string) => boolean) {
+export function nodeSections(query: string, candidates = Object.keys(specs.value)) {
   const matches = matchesNode.value
-  const remaining = new Set(
-    Object.keys(specs.value).filter((kind) => matches(kind, query) && (!accept || accept(kind))),
-  )
+  const remaining = new Set(candidates.filter((kind) => matches(kind, query)))
   const sections = groups
     .map(({ name, kinds }) => ({ name, kinds: kinds.filter((k) => remaining.delete(k)) }))
     .filter((g) => g.kinds.length)
@@ -40,8 +38,10 @@ export function useNodeBrowse(search: Ref<string>, dismiss?: () => void) {
       e.stopPropagation()
       return
     }
-    if (e.key === 'Escape' && (dismiss || preview.value)) {
+    if (e.key === 'Escape' && (dismiss || preview.value || (input && search.value))) {
+      e.preventDefault()
       e.stopPropagation()
+      if (!dismiss && !preview.value) search.value = ''
       preview.value = ''
       dismiss?.()
       return

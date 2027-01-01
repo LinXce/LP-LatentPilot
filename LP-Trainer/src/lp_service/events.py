@@ -2,11 +2,13 @@
 
 import json
 import math
+from typing import NamedTuple
 
 from .assets import sample_record
-from .store import append, dump, owned
+from .store import append_batch, dump, owned
 
 MAX_LINE = 262144
+MAX_BATCH_BYTES = 8 * 1024 * 1024
 TRAIN = {
     "progress",
     "model_loading",
@@ -77,6 +79,12 @@ def _metrics(data):
                     and 0 < len(row["projection"]) <= 256 for row in channels))
 
 
+class Event(NamedTuple):
+    kind: str
+    data: dict
+    encoded: str
+
+
 def parse(line, key, stage, plan):
     if not line.startswith(b"[LP_EVENT] ") or len(line) > MAX_LINE:
         return None
@@ -122,10 +130,43 @@ def parse(line, key, stage, plan):
             if k not in {"run_id", "event", "v", "seq", "time", "stage_id", "token"}
         }
         data["stage"] = msg.get("stage", stage)
-        dump(data).encode()
-        return kind, data
+        encoded = dump(data)
+        encoded.encode()  # Reject unpaired surrogates before starting a write transaction.
+        return Event(kind, data, encoded)
     except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
         return None
+
+
+def _publish(db, key, actor, stage, position, batch):
+    current = owned(db, key, actor)
+    db.execute("INSERT OR REPLACE INTO positions VALUES(?,?,?)", (key, stage, position))
+    active = current["stage"]
+    progress = activity = step = None
+    records = []
+    error = None
+    for event in batch:
+        kind, data, encoded = event
+        if stage == "train" and kind == "warning" and data.get("code") == "disk_guard":
+            # Do not start the next job on a nearly full volume, even if this save fails.
+            db.execute("INSERT OR REPLACE INTO options VALUES('paused','1')")
+        if kind == "error":
+            error = str(data.get("message", ""))
+        if kind == "stage":
+            active = data["stage"]
+        if kind == "progress":
+            if step is None:
+                step = db.execute(
+                    "SELECT json_extract(nullif(progress,''),'$.step') FROM runs WHERE id=?", (key,)
+                ).fetchone()[0] or 0
+            if data["step"] <= step:
+                continue
+            step, progress = data["step"], encoded
+        if kind in ACTIVITY:
+            activity = event
+        records.append((kind, encoded))
+    append_batch(db, key, current["seq"], records, stage=active, progress=progress,
+                 activity=dump({"event": activity.kind, **activity.data}) if activity else None)
+    return error
 
 
 def collect(store, key, actor, stage, plan, stream, *, finished=False):
@@ -135,6 +176,8 @@ def collect(store, key, actor, stage, plan, stream, *, finished=False):
         batch = []
         for _ in range(1000):
             cursor = stream.tell()
+            if cursor - start >= MAX_BATCH_BYTES:
+                break
             line = stream.readline(MAX_LINE + 1)
             if not line:
                 break
@@ -143,35 +186,16 @@ def collect(store, key, actor, stage, plan, stream, *, finished=False):
                 break
             found = parse(line, key, stage, plan)
             if found:
-                kind, data = found
-                if kind == "sample":
-                    data["artifact"] = sample_record(store, key, data)
+                if found.kind == "sample":
+                    data = {**found.data, "artifact": sample_record(store, key, found.data)}
+                    found = Event(found.kind, data, dump(data))
                 batch.append(found)
         if not batch and start == stream.tell():
             return last_error
         with store.connection(True) as db:
-            current = owned(db, key, actor)
-            db.execute("INSERT OR REPLACE INTO positions VALUES(?,?,?)", (key, stage, stream.tell()))
-            active = current["stage"]
-            latest = db.execute("SELECT progress FROM runs WHERE id=?", (key,)).fetchone()[0]
-            step = json.loads(latest)["step"] if latest else 0
-            for kind, data in batch:
-                if stage == "train" and kind == "warning" and data.get("code") == "disk_guard":
-                    # Do not start the next job on a nearly full volume, even if this save fails.
-                    db.execute("INSERT OR REPLACE INTO options VALUES('paused','1')")
-                if kind == "error":
-                    last_error = str(data.get("message", ""))
-                if kind == "stage" and data["stage"] != active:
-                    active = data["stage"]
-                    db.execute("UPDATE runs SET stage=? WHERE id=?", (active, key))
-                if kind == "progress":
-                    if data["step"] <= step:
-                        continue
-                    step = data["step"]
-                    db.execute("UPDATE runs SET progress=? WHERE id=?", (dump(data), key))
-                if kind in ACTIVITY:
-                    db.execute("UPDATE runs SET activity=? WHERE id=?", (dump({"event": kind, **data}), key))
-                append(db, key, kind, data)
+            error = _publish(db, key, actor, stage, stream.tell(), batch)
+            if error is not None:
+                last_error = error
         if not finished:
             return last_error
 
