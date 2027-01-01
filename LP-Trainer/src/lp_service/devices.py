@@ -6,42 +6,18 @@ import sys
 import threading
 import time
 from importlib import metadata
-from pathlib import Path
 
-
-class _Status(ct.Structure):
-    _fields_ = [
-        ("size", ct.c_uint32),
-        ("load", ct.c_uint32),
-        ("total", ct.c_uint64),
-        ("available", ct.c_uint64),
-        ("unused", ct.c_uint64 * 5),
-    ]
+from lp_trainer import host_memory
 
 
 def memory():
-    try:
-        if sys.platform == "win32":
-            status = _Status()
-            status.size = ct.sizeof(status)
-            if not ct.windll.kernel32.GlobalMemoryStatusEx(ct.byref(status)):
-                return None
-            total, available = status.total, status.available
-        elif sys.platform == "linux":
-            values = {}
-            for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
-                key, _, value = line.partition(":")
-                if key in ("MemTotal", "MemAvailable"):
-                    values[key] = int(value.split()[0]) * 1024
-            total, available = values["MemTotal"], values["MemAvailable"]
-        else:
-            total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
-            available = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
-        if total > 0 and 0 <= available <= total:
-            return {"total": total, "used": total - available}
-    except (OSError, AttributeError, ValueError, IndexError, KeyError):
-        pass
-    return None
+    info = host_memory.memory()
+    if info is None:
+        return None
+    result = {"total": info.total, "used": info.total - info.available}
+    if info.limit:
+        result.update(allocatable=info.allocatable, limit=info.limit)
+    return result
 
 
 def load_nvml():

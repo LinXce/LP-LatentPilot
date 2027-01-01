@@ -5,7 +5,7 @@ import { predict, type Forecast } from '../flow/forecast'
 import PhaseMemory from './PhaseMemory.vue'
 import { bytes } from '../format'
 import { duration } from '../run/protocol'
-import { deviceSnapshot } from './deviceSnapshot'
+import { deviceSnapshot, hostConstraint } from './deviceSnapshot'
 const props = defineProps<{ value: Forecast; cuda: boolean; deviceBytes?: number }>()
 const manual = ref<number>()
 const cost = computed(() => predict(props.value, manual.value))
@@ -27,6 +27,7 @@ const confidence = computed(() => {
   return cost.value.missing.length ? '部分阶段缺记录' : '参考较充分'
 })
 const hardware = computed(() => deviceSnapshot.value)
+const hostNotice = computed(() => hostConstraint(hardware.value?.memory))
 const finish = computed(() => {
   const seconds = cost.value.seconds
   if (seconds == null || !Number.isFinite(seconds) || seconds > 3.1536e9) return ''
@@ -142,6 +143,7 @@ const hz = (v: number) => Number(v.toPrecision(4)).toString()
           系统内存 {{ bytes(hardware.memory.total) }} · 当前可用
           {{ bytes(hardware.memory.total - hardware.memory.used) }}
         </span>
+        <span v-if="hostNotice">{{ hostNotice }}</span>
       </div>
       <PhaseMemory
         v-if="cuda && timing.phase_reserved_mib"

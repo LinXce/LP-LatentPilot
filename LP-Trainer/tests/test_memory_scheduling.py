@@ -37,6 +37,23 @@ def estimate(cfg):
 
 
 class PlacementTests(unittest.TestCase):
+    def test_preview_staging_respects_optional_host_budget(self):
+        cfg = config(offload_blocks=4, weight_prefetch="overlap")
+        plan = estimate(cfg)
+        card = dict(name="Fixture", free_mib=48000)
+        def run(host):
+            return preview_schedule(cfg, plan, card, host=host*MIB)
+        before = copy.deepcopy(plan)
+        self.assertNotIn("prefetch_host_limited", preview_schedule(cfg, plan, card))
+        self.assertTrue(run(3583)["prefetch_host_limited"])
+        self.assertEqual(run(3584)["prefetch_host_bytes"], 512*MIB)
+        self.assertTrue(run(3584)["prefetch_staging"])
+        self.assertFalse(run(4096)["prefetch_staging"])
+        self.assertEqual(run(4096)["prefetch_host_bytes"], 1024*MIB)
+        self.assertEqual(before, plan)
+        cfg["runtime"]["weight_prefetch"] = "off"
+        self.assertNotIn("prefetch_host_limited", run(1024))
+
     def test_modes_obey_explicit_switches(self):
         for change, expected in [
             ({}, "adaptive"), ({"device": "cpu"}, "fixed"),
@@ -238,6 +255,25 @@ class AutoCheckpointTests(unittest.TestCase):
 
 
 class PressureTests(unittest.TestCase):
+    def test_group_scales_are_copied_before_committing_a_four_bit_move(self):
+        for name in ("block", "relative"):
+            weight, side, small = Mock(), Mock(), Mock()
+            side.to.side_effect = RuntimeError("insufficient memory")
+            projection = NS(weight=weight, **{name: side}, factor=small)
+            residency = Residency([(3, (projection,), 2304)])
+            host = NS(available_host_bytes=lambda: 5 * 2**30)
+            with patch.dict("sys.modules", {"lp_trainer.models.paging": host}):
+                self.assertIsNone(residency.adjust(Reading(0, 0), 0, None))
+                self.assertIs(projection.weight, weight)
+                self.assertIs(getattr(projection, name), side)
+                self.assertEqual((residency.count, residency.moves), (0, 0))
+                side.to.side_effect = None
+                self.assertEqual(residency.adjust(Reading(0, 0), 0, None), (3, 2304, True))
+                self.assertIs(projection.weight, weight.to.return_value)
+                self.assertIs(getattr(projection, name), side.to.return_value)
+                self.assertEqual((residency.count, residency.moves), (1, 1))
+                small.to.assert_not_called()
+
     def test_first_large_bucket_capacity_selects_only_the_required_recomputation(self):
         resources = dict(microbatch_token_rows=1024, activation_device_bytes=512*MIB)
         demand = BatchDemand([dict(bucket=(512, 512))], resources, 16)

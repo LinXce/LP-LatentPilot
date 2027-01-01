@@ -18,6 +18,7 @@ import {
   ArrowUpRight,
   History,
   Download,
+  Shrink,
   FolderSearch,
   FolderSync,
   ArrowLeft,
@@ -70,6 +71,7 @@ const WorkflowVersions = defineAsyncComponent(() => import('./WorkflowVersions.v
 const ModelScan = defineAsyncComponent(() => import('./models/ModelScan.vue'))
 const ModelRepair = defineAsyncComponent(() => import('./models/ModelRepair.vue'))
 const ModelDownload = defineAsyncComponent(() => import('./models/ModelDownload.vue'))
+const ModelQuantize = defineAsyncComponent(() => import('./models/ModelQuantize.vue'))
 const versionsFor = ref(opened.value?.versions)
 const tabs = [
   { id: 'model', label: '模型', icon: Box },
@@ -135,13 +137,26 @@ if (inline) {
 const file = ref<HTMLInputElement>(),
   side = ref<HTMLElement>()
 const notice = ref('')
-const { label: transferLabel, follow } = useModelActivity(
-  () => !!modelPage.value && !tool.value && !form.value && !removing.value && !pending.value,
-  async (item) => {
-    await load(offset.value, active.value || item.id, true)
-    notice.value = '模型已就绪 · ' + item.name
-  },
+const canQuantize = computed(
+  () => !!modelPage.value && snapshot.value.capabilities.features.includes('model_quantization'),
 )
+const modelsVisible = () =>
+  !!modelPage.value && !tool.value && !form.value && !removing.value && !pending.value
+async function completed(item: { name: string; id: string }) {
+  await load(offset.value, active.value || item.id, true)
+  notice.value = '模型已就绪 · ' + item.name
+}
+const { label: transferLabel, follow } = useModelActivity(modelsVisible, completed)
+const { label: packingLabel, follow: followPacking } = useModelActivity(
+  () => canQuantize.value && modelsVisible(),
+  completed,
+  'quantize',
+)
+const showPackingProgress = ref(false)
+function quantize(progress = false) {
+  showPackingProgress.value = progress
+  tool.value = 'quantize'
+}
 const choiceIndex = ref(0)
 watch(
   row,
@@ -212,6 +227,7 @@ function close() {
 }
 async function imported(message: string, key = '') {
   if (tool.value === 'download') follow()
+  if (tool.value === 'quantize') followPacking()
   tool.value = undefined
   await reload(key)
   notice.value = message
@@ -272,6 +288,7 @@ async function remove() {
             scan: '扫描本地模型',
             repair: '修复模型路径',
             download: '下载模型',
+            quantize: '创建量化副本',
           }[tool]
         }}
       </h2>
@@ -315,6 +332,10 @@ async function remove() {
           新建配对图片
         </button>
         <template v-if="modelPage">
+          <button v-if="canQuantize && packingLabel" class="outline" @click="quantize(true)">
+            <Shrink />
+            {{ packingLabel }}
+          </button>
           <button @click="tool = 'repair'">
             <FolderSync />
             修复路径
@@ -363,6 +384,15 @@ async function remove() {
       @download="downloadModel"
     />
     <ModelRepair v-else-if="tool === 'repair'" @busy="toolBusy = $event" @done="imported" />
+    <ModelQuantize
+      v-else-if="tool === 'quantize'"
+      :item="row"
+      :index="choiceIndex"
+      :show-progress="showPackingProgress"
+      @busy="toolBusy = $event"
+      @follow="followPacking"
+      @done="imported"
+    />
     <ModelDownload
       v-else-if="tool === 'download'"
       :initial="downloadPreset"
@@ -437,6 +467,16 @@ async function remove() {
                 >
                   <History />
                   {{ versionsFor === row.id ? '返回预览' : '版本管理' }}
+                </button>
+                <button
+                  v-if="canQuantize"
+                  class="outline"
+                  :disabled="pending || !choice || !!choice.issues.length"
+                  title="压缩所选路径组的底模主干，保留原文件"
+                  @click="quantize()"
+                >
+                  <Shrink />
+                  量化副本
                 </button>
                 <button @click="revise(row, 'edit', choiceIndex)">
                   <Pencil />

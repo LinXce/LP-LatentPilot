@@ -202,6 +202,12 @@ def shared(x):
     return current is not None and current.input is x and current.grouped
 
 
+def input_group(x):
+    """A scratch entry scoped to the exact source tensor, never to a storage pointer."""
+    current = _active.get()
+    return current if current is not None and current.input is x else None
+
+
 def _encode_input(x, module, scale):
     report = getattr(module, "rotation_plan", None) if module.rotation else None
     return _encode(x, scale, False, module.kernels, module.rotation, report)
@@ -210,8 +216,8 @@ def _encode_input(x, module, scale):
 def _activation(x, module, scale):
     # Forward quantization is per input row and does not depend on output
     # width or weight scales. Never share dY, which depends on both.
-    current = _active.get()
-    if current is None or current.input is not x:
+    current = input_group(x)
+    if current is None:
         return _encode_input(x, module, scale)
     key = (x._version, module.rotation, id(module.kernels))
     if current.key != key:
@@ -220,7 +226,7 @@ def _activation(x, module, scale):
     return current.pair
 
 
-def int8_operands(x, module, backward, *, activation=None):
+def int8_operands(x, module, backward, *, activation=None, native_rhs=False):
     """Forward uses X @ W.T. Backward uses (dY * weight_scale) @ W_codes."""
     if (module.scale is None or module.weight.ndim != 2 or not x.ndim or not x.numel()
             or any(n % 8 or not 0 < n <= 65536 for n in module.weight.shape)):
@@ -233,9 +239,11 @@ def int8_operands(x, module, backward, *, activation=None):
         raise UserError("INT8 加速的输入、权重或缩放形状不匹配")
     codes, steps = (_encode(x, scale, True, module.kernels) if backward else
                     activation if activation is not None else _activation(x, module, scale))
-    # Column-major RHS is much faster on CUDA. Transpose just this projection,
-    # never retain a full second copy of the backbone, including when offloaded.
-    rhs = _backward_weight(weight, module.kernels) if backward else weight.contiguous().T
+    # Only the direct dX tile reads W as-is. Other GEMMs expect a column-major RHS.
+    if backward:
+        rhs = weight if native_rhs else _backward_weight(weight, module.kernels)
+    else:
+        rhs = weight.contiguous().T
     return codes, rhs, steps, scale
 
 
@@ -300,16 +308,29 @@ def int8_product(x, module, backward, *, parts=None, lora=None):
             if report:
                 report.inverse["nvfp4"] += 1
             return out
-    out = _int8_result(x, module, backward, parts, rotation, report)
+    plan = getattr(module, "gemm_plan", None) if module.training else None
+    direct = getattr(plan, "input_gradient", None) if backward and parts is None else None
+    if direct is not None:
+        codes, rhs, steps, scale = int8_operands(x, module, True, native_rhs=True)
+        out = direct((codes, rhs, steps, scale), module, lora=lora)
+        if out is not None:
+            if report:
+                report.inverse["int8_gemm"] += 1
+            return out.view(*x.shape[:-1], -1)
+        # Reuse the transferred weight and dY codes. A rejected direct call
+        # leaves the complete adapter gradient with the conventional path.
+        parts = codes, _backward_weight(rhs, module.kernels), steps, scale
+        del codes, rhs, steps, scale
+    out = _int8_result(x, module, backward, parts, rotation, report, plan)
     if lora is not None:
         # A short sequence or rejected FP4 layout still owns this gradient edge.
         module.lora_grad.add_input(out, lora)
     return out
 
 
-def _int8_result(x, module, backward, parts, rotation, report):
+def _int8_result(x, module, backward, parts, rotation, report, plan):
     codes, rhs, steps, scale = parts if parts is not None else int8_operands(x, module, backward)
-    if module.training and (plan := getattr(module, "gemm_plan", None)) is not None:
+    if plan is not None:
         out = plan.project((codes, rhs, steps, scale), module, backward)
         if out is not None:
             if report:

@@ -2,7 +2,8 @@
 
 import math
 
-from ..memory import activation_budget, estimate_flow, place, prefetch_window
+from ...models.nvfp4_headers import note_layout, packed_bytes, table_bytes
+from ..memory import activation_budget, estimate_flow, place, prefetch_enabled, prefetch_window
 from .spec import DEPTH, FFN, WIDTH, dimensions, dit_key, dit_shapes, projection, stage_conditioning
 
 
@@ -19,8 +20,8 @@ def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=N
             key = projection(layer, name) + ".weight"
             del shapes[key]
             # Count one FP32 scale per channel, conservative for per-tensor FP8.
-            if quantized.get(key) == "nvfp4":
-                total += (cols * rows) // 2 + (cols * rows) // 16 + 4
+            if quantized.get(key, storage) == "nvfp4":
+                total += packed_bytes(rows, cols)
                 packed += 1
             elif key in quantized or storage != "native":
                 total += cols * rows + 4 * rows
@@ -29,8 +30,7 @@ def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=N
         layers.append(total)
     fixed = sum(math.prod(size) * (4 if ".norm" in name else element)
                 for name, size in shapes.items() if not name.startswith(("text_fusion.", "txt_in.")))
-    if packed and cfg["runtime"]["compute_mode"] == "fast_bf16":
-        fixed += packed * 128 * 16 * 2
+    fixed += table_bytes(packed, cfg["runtime"])
     scratch = WIDTH * FFN * (4 + element)
     parked = 0
     if cfg["runtime"].get("low_vram"):
@@ -43,8 +43,7 @@ def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=N
         plan["conditioning_host_bytes"] = parked
         if cfg["runtime"]["compute_mode"] != "deterministic" and cfg["runtime"].get("kernel_mode") != "legacy":
             plan["checkpoint_host_bytes"] *= 2
-    if packed:
-        plan["nvfp4_projections"] = packed
+    note_layout(plan, packed, DEPTH * len(dimensions()), cfg["runtime"])
     return plan
 
 
@@ -60,17 +59,17 @@ def retention(plan, cfg, first, spare):
     return blocks, per_block * blocks
 
 
-def placement(plan, runtime, free, host):
+def placement(plan, runtime, free, host, *, initial=None):
     """Honor explicit offload. Optional double buffering must fit on both sides of PCIe."""
-    base, need = place(plan, runtime, free)
+    base, need = initial if initial is not None else place(plan, runtime, free)
     fallback = base, need, 0, 0, False
-    # Packed NVFP4 uses an independent group scale tensor. A weight-only
-    # staging window would not supply its complete projection.
-    if base < 2 or free is None or plan.get("nvfp4_projections") or runtime.get("weight_prefetch") == "off":
+    if base < 2 or free is None or not prefetch_enabled(runtime):
         return fallback
     layers = plan["layer_bytes"]
     scale_bytes = 4 * sum(rows for _, rows in dimensions().values())
-    maximum = len(layers) if runtime["auto_offload"] else base
+    # Preserve the initial offload decision for packed weights. Don't evict
+    # another layer just to make room for a speculative copy.
+    maximum = len(layers) if runtime["auto_offload"] and not plan.get("nvfp4_projections") else base
     for count in range(base, maximum + 1):
         required = need - sum(layers[base:count])
         budget, pinned, staging = prefetch_window(plan, count, free, required, host, scale_bytes)

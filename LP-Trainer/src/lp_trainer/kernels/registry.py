@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from ..components.adapters.base import uses_dropout
+from ..models.formats import FP8_FORMATS
 from .hardware import filter_candidates
 
 
@@ -60,6 +61,9 @@ OPERATORS = MappingProxyType({
     "int8_decode": Operator("INT8 向量反量化", modes=INT8, switch="int8_decode"),
     "convrot": Operator("ConvRot 旋转融合", modes=INT8, switch="convrot"),
     "fp8_decode": Operator("FP8 权重解码", modes=("fast_bf16",), switch="fp8_decode", independent=True),
+    "nvfp4_decode": Operator("NVFP4 底模解码", modes=("fast_bf16",), independent=True),
+    "nvfp4_forward": Operator("NVFP4 补偿前向", modes=("fast_bf16",), switch="nvfp4_forward"),
+    "fp8_gemm": Operator("FP8 矩阵乘法", modes=("fast_bf16",), switch="fp8_gemm"),
     "lora_down": Operator("LoRA 下投影", modes=INT8, models=MOSS, adapters=("lora",), switch="lora_down"),
     "moss_input": Operator("MOSS 输入融合", modes=INT8, models=MOSS, switch="moss_input_fusion"),
     "lokr_mix": Operator("LoKr 因子混合", models=MOSS, adapters=("lokr",), switch="lokr_mix"),
@@ -81,7 +85,9 @@ def reason(cfg, key):
     if (key in ("lora_forward", "lora_backward", "lora_down", "ffn_gate", "moss_int8_split")
             and cfg.get("lora", {}).get("dora")):
         return "dora"
-    if key in ("nvfp4_backward", "moss_int8_split") and not cfg["runtime"].get(key):
+    if key in ("nvfp4_backward", "nvfp4_forward", "moss_int8_split") and not cfg["runtime"].get(key):
+        return "disabled"
+    if key == "fp8_gemm" and cfg["runtime"].get(key) not in ("forward", "full"):
         return "disabled"
     if key == "lora_down":
         if cfg["runtime"].get("lora_down", "legacy") == "legacy":
@@ -126,11 +132,51 @@ def describe(cfg):
     return {key: reason(cfg, key) or "candidate" for key in OPERATORS}
 
 
-def _weight_candidates(states, runtime, transformer):
+def has_nvfp4(transformer, runtime=None):
+    from ..models.projection_storage import DENSE_LABELS
+
+    on_load = (runtime or {}).get("base_storage") == "nvfp4"
+    if counts := transformer.get("projection_formats"):
+        return bool(counts.get("NVFP4")) or (on_load and any(counts.get(k) for k in DENSE_LABELS.values()))
+    return on_load or any(p.get("format") == "nvfp4" for p in (transformer.get("quantization") or {}).values())
+
+
+def has_fp8(runtime, transformer):
+    """Weight storage only compresses dense projections. Packed ones always keep their format."""
+    from ..models.projection_storage import DENSE_LABELS, PACKED_LABELS
+
+    counts = transformer.get("projection_formats")
+    if counts:
+        packed = any(counts.get(PACKED_LABELS[fmt]) for fmt in FP8_FORMATS)
+        dense = any(counts.get(label) for label in DENSE_LABELS.values())
+    else:
+        packed = any(p.get("format") in FP8_FORMATS for p in (transformer.get("quantization") or {}).values())
+        dense = True
+    return packed or (dense and runtime.get("base_storage") == "fp8")
+
+
+def _weight_candidates(states, runtime, transformer, resources):
     """Narrow candidates only when the verified tensor header is available."""
     from ..models.formats import CONVROT_WIDTHS
 
+    keys = [key for key in ("fp8_decode", "fp8_gemm") if states[key] == "candidate"]
+    if keys and ("projection_formats" in transformer or transformer.get("quantization") is not None):
+        if not has_fp8(runtime, transformer):
+            for key in keys:
+                states[key] = "no_fp8"
     layouts = transformer.get("quantization")
+    if has_nvfp4(transformer, runtime):
+        from ..models.projection_storage import after_loading
+
+        formats, _, _ = after_loading(transformer.get("projection_formats") or {}, runtime.get("base_storage"))
+        complete = (resources.get("nvfp4_window") if "nvfp4_projections" in resources else
+                    set(formats) == {"NVFP4"})
+        if states["weight_prefetch"] == "candidate" and (not complete or runtime.get("low_vram")):
+            states["weight_prefetch"] = "packed_prefetch"
+    elif layouts is not None or "projection_formats" in transformer:
+        for key in ("nvfp4_decode", "nvfp4_forward"):
+            if states[key] == "candidate":
+                states[key] = "no_nvfp4"
     if layouts is None:
         return
     if states["convrot"] == "candidate":
@@ -139,9 +185,6 @@ def _weight_candidates(states, runtime, transformer):
             states["convrot"] = "unrotated"
         elif not any(p["rotation"] == 256 and p["shape"][-1] in CONVROT_WIDTHS for p in rotated):
             states["convrot"] = "unsupported"
-    if states["fp8_decode"] == "candidate" and runtime.get("base_storage") != "fp8":
-        if not any(p.get("format") == "float8_e4m3fn" for p in layouts.values()):
-            states["fp8_decode"] = "no_fp8"
 
 
 def candidates(cfg, transformer=None, resources=None, *, capability=None):
@@ -151,7 +194,7 @@ def candidates(cfg, transformer=None, resources=None, *, capability=None):
     states = describe(cfg)
     runtime = cfg["runtime"]
     if transformer:
-        _weight_candidates(states, runtime, transformer)
+        _weight_candidates(states, runtime, transformer, resources or {})
     chunks = chunk_limit(cfg)
     # The same microbatch bound controls the worker's choice between retaining
     # gates and splitting the FFN. A configured limit alone does not force a split.

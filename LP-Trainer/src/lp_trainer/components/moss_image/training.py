@@ -5,7 +5,6 @@ import torch
 from ... import sampling
 from ...kernels.ffn import chunk_limit, partition
 from ...kernels.hardware import tuned_moss
-from ...kernels.profile import requested
 from ...kernels.registry import allows
 from ...models import norm_rope
 from ...models.cuda_ops import build_kernels
@@ -14,7 +13,7 @@ from ...models.paging import available_host_bytes, enable_prefetch
 from ...models.quant import FrozenProjection
 from .. import checkpointing
 from ..flow import FlowSession
-from ..memory import activation_budget, device_space
+from ..memory import activation_budget, device_space, prefetch_enabled
 from ..scheduling import partial_attention
 from .memory import (
     attention_bytes,
@@ -62,7 +61,7 @@ class MossSession(FlowSession):
         physical, free = device_space(device, runtime)
         self.offloaded, need = place(run.resources, runtime, free)
         prefetch, pinned, staging = 0, 0, False
-        transfer = runtime.get("weight_prefetch", "auto")
+        transfer = runtime.get("weight_prefetch", "auto") if prefetch_enabled(runtime) else "off"
         self.initial_offload = self.offloaded
         host = available_host_bytes() if free is not None and transfer != "off" else 0
         if (kernels and int8 and transfer != "off" and device.type == "cuda"
@@ -102,13 +101,12 @@ class MossSession(FlowSession):
                  compute_mode=mode, retained_attention=retain, retained_blocks=keep,
                  retention_bytes=extra)
         self.warn_memory(free, need)
-        model = load_dit(part, device, dtype, self.offloaded, runtime["base_storage"],
-                         accelerate_compression=mode != "deterministic", low_vram=runtime.get("low_vram", False))
+        model = self.load_transformer(load_dit, dtype, self.offloaded)
         model.gradient_checkpointing = args["gradient_checkpointing"] and not eager
         model.activation_offload = runtime["activation_offload"]
         model.split_checkpoint = runtime.get("low_vram", False)
         self.model = model
-        self.fused = kernels is not None
+        self.fused = kernels is not None or hasattr(self, "nvfp4_usage")
         if kernels is not None:
             model.uncheckpointed_prefix = first + keep
             model.retain_attention = retain
@@ -124,15 +122,9 @@ class MossSession(FlowSession):
         self._acceleration = None
         if mode != "deterministic":
             staged = prefetch and enable_prefetch(model, self.offloaded, device, run.emit, staging=staging)
-            staging = bool(staged and getattr(staged, "staging", staging))
-            if staged and allows(cfg, "weight_prefetch"):
-                staged.configure(first, profile=requested(runtime))
-                self.prefetch_window = staged
-            self.transfer_report = dict(initial_blocks=self.initial_offload, selected_blocks=self.offloaded,
-                                        prefetched_blocks=self.offloaded if staged else 0,
-                                        staging=bool(staged and staging))
+            staging = self.track_prefetch(staged, first=first)
             self._acceleration = dict(
-                compute_mode=mode, fused_kernels=bool(kernels), initial_offload=self.initial_offload,
+                compute_mode=mode, fused_kernels=self.fused, initial_offload=self.initial_offload,
                 prefetched_blocks=self.offloaded if staged else 0, staging=staging and bool(staged),
                 retained_attention=retain, retained_blocks=keep, retention_bytes=extra,
                 retained_attention_blocks=partial,

@@ -7,6 +7,7 @@ import type { Workflow } from '../flow/types'
 import { display, label, megapixels } from '../flow/labels'
 import { bytes } from '../format'
 import PreflightSummary from './PreflightSummary.vue'
+import ProjectionStorageLine from './ProjectionStorageLine.vue'
 import AccelerationDetails from './AccelerationDetails.vue'
 import OperatorCandidates from './OperatorCandidates.vue'
 import RunForecast from './RunForecast.vue'
@@ -202,6 +203,11 @@ const origin: Record<string, string> = {
         </p>
         共 {{ bytes(info.models.download_bytes) }}，剩余 {{ bytes(info.models.remaining_bytes) }}
       </div>
+      <ProjectionStorageLine
+        v-if="(info.scope !== 'train' || !info.effective) && info.models.projections"
+        :profile="info.models.projections"
+        :runtime="info.effective?.runtime"
+      />
       <details v-for="(files, name) in info.models.files" :key="name">
         <summary>
           {{ label(String(name)) }}
@@ -227,6 +233,7 @@ const origin: Record<string, string> = {
       <MemorySchedule
         v-if="info.estimates.schedule && info.effective?.runtime?.device === 'cuda'"
         :schedule="info.estimates.schedule"
+        :profile="info.models?.projections"
         :operators="info.acceleration?.candidates ?? info.operator_candidates"
       />
       <details v-if="devicePlan.need != null" class="memory-estimate">

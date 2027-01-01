@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { branchIndex, users } from '../flow/branches'
 import { computed, ref, nextTick, onMounted, defineAsyncComponent } from 'vue'
-import { AlertCircle, ArrowUpRight, CircleCheck, LibraryBig, Settings2, Plus } from '@lucide/vue'
+import {
+  AlertCircle,
+  ArrowUpRight,
+  CircleCheck,
+  LibraryBig,
+  Settings2,
+  Plus,
+  WandSparkles,
+} from '@lucide/vue'
 import { notify, online, snapshot, specs } from '../client'
 import { doc, edit, readonly, returnToEditor } from '../flow/editor'
 import { linkCount } from '../flow/workflowLinks'
@@ -35,6 +43,21 @@ import Modal from './Modal.vue'
 const emit = defineEmits<{ service: [] }>()
 const invalid = ref(false)
 const BatchTraining = defineAsyncComponent(() => import('./BatchTraining.vue'))
+const TrainingChoices = defineAsyncComponent(() => import('./TrainingChoices.vue'))
+const choosing = ref(false)
+const chooseButton = ref<HTMLButtonElement>()
+async function openChoices() {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  await nextTick()
+  if (!prepareOpen.value || invalid.value || readonly.value || runTarget.value?.kind !== 'train') return
+  if (hasRejectedInput(runTarget.value.id)) return notify('请先修正未能写入的参数，再自动选参。')
+  choosing.value = true
+}
+async function backFromChoices() {
+  choosing.value = false
+  await nextTick()
+  chooseButton.value?.focus()
+}
 const batch = ref(false)
 const canBatch = computed(
   () =>
@@ -124,6 +147,7 @@ async function confirm() {
 </script>
 <template>
   <BatchTraining v-if="batch" @back="batch = false" @close="prepareOpen = false" />
+  <TrainingChoices v-else-if="choosing" @back="backFromChoices" @close="prepareOpen = false" />
   <Modal
     v-else
     class="prepare"
@@ -134,6 +158,20 @@ async function confirm() {
     <div class="prepare-flow summary-strip">
       <strong :title="doc.name">{{ doc.name }}</strong>
       <span v-if="runTarget">{{ preview ? '仅预览数据' : config }}</span>
+      <button
+        v-if="
+          runTarget?.kind === 'train' &&
+          !readonly &&
+          snapshot.capabilities.features.includes('training_choices')
+        "
+        ref="chooseButton"
+        class="outline auto-choose"
+        :disabled="invalid || matching"
+        @click="openChoices"
+      >
+        <WandSparkles :size="14" />
+        自动选参
+      </button>
       <select
         v-if="tasks.length > 1"
         aria-label="选择本次目标"
@@ -323,6 +361,17 @@ async function confirm() {
   padding: 12px 16px;
   font-size: 13px;
   color: var(--muted);
+}
+.prepare-flow .auto-choose {
+  margin-left: auto;
+  color: var(--a);
+  background: var(--bg);
+  border-color: var(--a);
+  min-height: 30px;
+  padding: 4px 10px;
+}
+.prepare-flow .auto-choose:not(:disabled):hover {
+  background: var(--active);
 }
 .prepare-flow strong {
   max-width: 100%;

@@ -1,9 +1,12 @@
 """Anima official split files, plus the two independent tokenizer sources."""
 
 from ...files import UserError
-from ...models.formats import open_header
+from ...models.formats import FP8_DTYPES, FP8_FORMATS, mark_plain_fp8
+from ...models.nvfp4_headers import normalize as normalize_nvfp4
+from ...models.inputs import _headers
+from ...models.projection_storage import source_counts
 from ...models.qwen_vae_spec import check_headers
-from .spec import BASE, adapter_shapes, dit_shapes, qwen_shapes
+from .spec import BASE, TARGETS, adapter_shapes, dit_shapes, path, qwen_shapes
 
 # Names below the LP cache are independent of each upstream repository layout.
 _QWEN = {"repo_id": "Qwen/Qwen3-0.6B-Base", "revision": "da87bfb608c14b7cf20ba1ce41287e8de496c0cd"}
@@ -66,6 +69,13 @@ def canonical(part, key):
     return key
 
 
+PROJECTION_KEYS = frozenset(path(i, name) + ".weight" for i in range(BASE.depth) for name in TARGETS["all"])
+
+
+def storage_projection(raw):
+    return canonical("transformer", raw) in PROJECTION_KEYS
+
+
 def inspect(part, paths):
     if part == "tokenizer":
         from .tokens import validate
@@ -82,29 +92,35 @@ def inspect(part, paths):
         shapes = qwen_shapes()
         config = {"model_type": "qwen3", "hidden_size": BASE.text, "num_hidden_layers": 28}
     elif part == "vae":
-        from ...models.inputs import _headers
-
         headers, _, _ = _headers(paths, None)
         return {"config": check_headers(headers), "quantization": {}, "auxiliary": []}
     else:
         raise UserError(f"Anima 未知模型组件 {part}")
+    headers, quant, aux = _headers(paths, None)
+    info = {}
+    if part == "transformer":
+        normalize_nvfp4(paths, headers, quant, aux)
+        mark_plain_fp8(headers, quant, storage_projection)
+        info["projection_formats"] = source_counts(headers, quant, storage_projection)
     seen = set()
-    for path in paths:
-        with open_header(path) as state:
-            for raw in state.keys():
-                key = canonical(part, raw)
-                if key in seen:
-                    raise UserError(f"Anima {part} 投影重复 {key}")
-                view = state.get_slice(raw)
-                if view.get_dtype() not in {"F32", "F16", "BF16"}:
-                    raise UserError(f"Anima {part} 需要浮点源文件。可在加载后选择 INT8 或 FP8 存储。{raw}")
-                if key == "lm_head.weight" and part == "text_encoder":
-                    expected = shapes["embed_tokens.weight"]
-                else:
-                    expected = shapes.get(key)
-                if tuple(view.get_shape()) != expected:
-                    raise UserError(f"Anima {part} 权重不匹配 {raw}，实际形状 {view.get_shape()}")
-                seen.add(key)
+    for raw, (shape, dtype) in headers.items():
+        key = canonical(part, raw)
+        if key in seen:
+            raise UserError(f"Anima {part} 投影重复 {key}")
+        if dtype == "QUANT":
+            if (part != "transformer" or key not in PROJECTION_KEYS
+                    or quant[raw]["format"] not in ("int8_tensorwise", *FP8_FORMATS, "nvfp4")):
+                raise UserError(f"Anima {part} 不支持量化此投影 {raw}")
+        elif (dtype not in {"F32", "F16", "BF16"}
+              and not (part == "transformer" and dtype in FP8_DTYPES and not key.startswith("llm_adapter."))):
+            raise UserError(f"Anima {part} 不支持权重精度 {dtype}，请检查 {raw}")
+        if key == "lm_head.weight" and part == "text_encoder":
+            expected = shapes["embed_tokens.weight"]
+        else:
+            expected = shapes.get(key)
+        if tuple(shape) != expected:
+            raise UserError(f"Anima {part} 权重不匹配 {raw}，实际形状 {shape}")
+        seen.add(key)
     if missing := shapes.keys() - seen:
         raise UserError(f"Anima {part} 缺少张量 {', '.join(sorted(missing)[:3])}")
-    return {"config": config, "quantization": {}, "auxiliary": []}
+    return {"config": config, "quantization": quant, "auxiliary": aux, **info}

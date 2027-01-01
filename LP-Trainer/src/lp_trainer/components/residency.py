@@ -3,20 +3,41 @@
 _MIB = 2**20
 
 
+def _fields(module):
+    """Keep tiny per-tensor/row scales, codebooks and decode tables local."""
+    if getattr(module, "block", None) is not None:
+        return "weight", "block"
+    if getattr(module, "relative", None) is not None:
+        return "weight", "relative"
+    return ("weight",)
+
+
+def _payload(buffers):
+    for module in buffers:
+        for name in _fields(module):
+            yield module, name, getattr(module, name)
+
+
 def groups(model):
+    from ..models.nvfp4_storage import PackedProjection
     from ..models.quant import FrozenProjection
 
+    def movable(m):
+        if (type(m) not in (FrozenProjection, PackedProjection) or m.embedding or m.page is not None
+                or not m.weight.is_cuda or m.weight.element_size() != 1):
+            return False
+        return all(v.device == m.weight.device and not v.requires_grad for _, _, v in _payload((m,)))
+
+    seen = set()
     for name in ("layers", "blocks", "transformer_blocks"):
         blocks = getattr(model, name, ())
         if not len(blocks):
             continue
         for i, block in enumerate(blocks):
-            # Preserve the transfer rings, scales, adapter parameters and all user-paged layers.
-            buffers = tuple(m for m in block.modules() if type(m) is FrozenProjection and not m.embedding
-                            and m.page is None and m.relative is None and m.weight.is_cuda
-                            and not m.weight.requires_grad and m.weight.element_size() == 1)
+            buffers = tuple(m for m in block.modules() if id(m) not in seen and movable(m))
             if buffers:
-                yield i, buffers, sum(m.weight.nbytes for m in buffers)
+                seen.update(map(id, buffers))
+                yield i, buffers, sum(v.nbytes for _, _, v in _payload(buffers))
         break
 
 
@@ -65,11 +86,12 @@ class Residency:
             return
         try:
             # Commit the new locations only when the entire block fits.
-            moved = [m.weight.to("cpu" if pressure else device) for m in buffers]
+            target = "cpu" if pressure else device
+            moved = [(m, name, v.to(target)) for m, name, v in _payload(buffers)]
         except (MemoryError, RuntimeError):
             return
-        for module, value in zip(buffers, moved, strict=True):
-            module.weight = value
+        for module, name, value in moved:
+            setattr(module, name, value)
         self.count += 1 if pressure else -1
         self.peak = max(self.count, self.peak)
         self.moves += 1

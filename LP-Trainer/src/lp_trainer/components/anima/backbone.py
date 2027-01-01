@@ -267,7 +267,7 @@ def _images(part):
 
 
 def load_dit(part, device, dtype, offloaded=0, storage="native", *, spec=BASE,
-             accelerate_compression=False, low_vram=False):
+             accelerate_compression=False, low_vram=False, encoder=None):
     with torch.device("meta"):
         model = AnimaDiT(spec)
     if not 0 <= offloaded <= spec.depth:
@@ -276,5 +276,5 @@ def load_dit(part, device, dtype, offloaded=0, storage="native", *, spec=BASE,
     paged = tuple(eligible[:offloaded * len(TARGETS["all"])])
     return assign(model, part, "transformer", device=device, dtype=dtype, on_cpu=paged,
                   storage=storage, items=_images(part), quantize_if=set(eligible).__contains__,
-                  accelerate_compression=accelerate_compression,
+                  accelerate_compression=accelerate_compression, encoder=encoder,
                   stream_if=stage_conditioning if low_vram else None)

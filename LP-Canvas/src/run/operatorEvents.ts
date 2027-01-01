@@ -3,6 +3,8 @@ import { display } from '../flow/labels.ts'
 
 export const operatorNames: Record<string, string> = {
   int8_gemm: 'INT8 矩阵融合',
+  int8_direct: '反向分块转置',
+  int8_adapter_input: '合并 LoRA 输入梯度',
   int8_grouped: 'INT8 分组遍历',
   convrot: 'ConvRot',
   lora_down: 'LoRA 下投影',
@@ -11,6 +13,8 @@ export const operatorNames: Record<string, string> = {
   moss_gate: 'SiTU 门控编码',
   moss_cache: 'MOSS 激活缓存',
   nvfp4_backward: 'NVFP4 冻结层反向',
+  nvfp4_decode: 'NVFP4 底模解码',
+  nvfp4_forward: 'NVFP4 补偿前向',
   lora_backward: 'LoRA 输入梯度',
   lora_nvfp4_inverse: 'ConvRot 逆旋转与 LoRA 梯度',
   lokr_mix: 'LoKr 因子混合',
@@ -18,6 +22,7 @@ export const operatorNames: Record<string, string> = {
   muon_update: 'Muon 分组更新',
   adamw_update: 'AdamW 融合更新',
   fp8_decode: 'FP8 权重解码',
+  fp8_gemm: 'FP8 矩阵乘法',
   weight_prefetch: '权重预取',
   attention: '注意力',
   lora_forward: 'LoRA 上投影',
@@ -53,6 +58,7 @@ const reasons: Record<string, string> = {
   unbatched: '未分组',
   disabled: '已关闭',
   forward_disabled: '前向融合已关闭',
+  gradient_unavailable: '独立输入梯度未通过校验',
   dora: 'DoRA 使用独立方向与幅度计算',
   adapter_precision: '适配器精度',
   gemm_disabled: 'INT8 矩阵融合已关闭',
@@ -69,6 +75,9 @@ const reasons: Record<string, string> = {
   no_transfer: '未启用权重预取',
   no_decode: '未启用独立向量反量化',
   no_fp8: '没有可解码的 FP8 投影',
+  no_nvfp4: '没有可解码的 NVFP4 投影',
+  decoder_unavailable: '快速解码不可用，按分块读取权重',
+  packed_prefetch: '混合精度或极低显存下，NVFP4 按投影传输',
   no_rotation: '未启用 ConvRot 编码',
   not_observed: '未记录到调用',
 }
@@ -105,6 +114,8 @@ interface Operator {
   status?: string
   nvfp4_inverse?: Subset
   grouped?: Subset & { sm?: number; l2_bytes?: number }
+  direct_input?: Subset
+  adapter_input?: Subset
   factor16_used?: number
   fused_queries?: number
   variable_calls?: number
@@ -112,6 +123,10 @@ interface Operator {
   inverse?: Record<string, number>
   packed?: number
   shared?: number
+  chunks?: number
+  forward?: number
+  backward?: number
+  direct?: number
   rotated?: number
   attention?: number
   ffn?: number
@@ -133,6 +148,9 @@ interface Operator {
   prefetched_blocks?: number
   copies?: number
   copy_bytes?: number
+  staging?: boolean
+  layer_requests?: number
+  slot_hits?: number
   primed?: number
   profile_batches?: number
   copy_ms?: number
@@ -243,6 +261,12 @@ function detail(key: string, op: Operator) {
           ' → ' +
           op.selected_blocks +
           ' 层',
+        op.prefetched_blocks && typeof op.staging === 'boolean' && (op.staging ? '双缓冲中转' : '锁页直传'),
+        nonnegative(op.slot_hits) &&
+          nonnegative(op.layer_requests) &&
+          op.layer_requests > 0 &&
+          op.slot_hits <= op.layer_requests &&
+          '窗口命中 ' + op.slot_hits + ' / ' + op.layer_requests + ' 次',
         nonnegative(op.copies) && '全程搬运 ' + op.copies + ' 次',
         nonnegative(op.copy_bytes) && '累计 ' + (op.copy_bytes / 2 ** 30).toFixed(2) + ' GiB',
         op.primed && '其中跨批预取 ' + op.primed + ' 次',
@@ -269,6 +293,19 @@ function detail(key: string, op: Operator) {
     )
   }
   const reasonsUsed = explainFallbacks(op)
+  if (key === 'nvfp4_forward' || key === 'fp8_gemm') {
+    const compensated = key === 'nvfp4_forward'
+    return [
+      '前向 ' + ((compensated ? op.used : op.forward) ?? 0) + ' 次',
+      compensated && op.chunks ? '分段计算 ' + op.chunks + ' 次' : '',
+      compensated ? '输入梯度 BF16' : '输入梯度 ' + (op.backward ?? 0) + ' 次',
+      op.direct ? '分块转置 ' + op.direct + ' 次' : '',
+      op.shared ? '复用激活编码 ' + op.shared + ' 次' : '',
+      reasonsUsed.length ? '回退 ' + reasonsUsed.join('、') : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
   if (key === 'convrot') {
     const inverse = entries(op.inverse).map(([name, n]) => (inverseNames[name] ?? name) + ' ' + n)
     const status = rotationStatus(op.status)
@@ -315,7 +352,7 @@ function detail(key: string, op: Operator) {
         .map((s) => s.rows + '×' + s.columns + ' (Rank ' + s.rank + ')')
     : []
   return (
-    (key === 'nvfp4_backward' ? '四位计算 ' : '融合 ') +
+    (key === 'nvfp4_backward' ? '四位计算 ' : key === 'nvfp4_decode' ? '加速解码 ' : '融合 ') +
     (op.used ?? 0) +
     ' / ' +
     (op.calls ?? 0) +
@@ -325,7 +362,11 @@ function detail(key: string, op: Operator) {
       : '') +
     (reasonsUsed.length ? ' · 回退 ' + reasonsUsed.join('、') : '') +
     (key === 'lora_backward' ? subsetDetail('逆旋转合并', op.nvfp4_inverse) : '') +
-    (key === 'int8_gemm' ? tileDetail(op) : '') +
+    (key === 'int8_gemm'
+      ? tileDetail(op) +
+        subsetDetail('反向分块转置', op.direct_input) +
+        subsetDetail('合并 LoRA 输入梯度', op.adapter_input)
+      : '') +
     (key === 'lokr_mix' && op.factor16_used ? ' · 因子 16 命中 ' + op.factor16_used + ' 次' : '') +
     (samples.length ? ' · 校验回退示例 ' + samples.join('、') : '')
   )

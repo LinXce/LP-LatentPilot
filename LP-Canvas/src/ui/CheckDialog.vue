@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, useId, watch } from 'vue'
 import { effectiveParameters, filterParameters } from '../flow/effectiveParameters'
 import { lost, paused } from '../run/state'
 import { busy, canSubmit, issue, pending } from '../run/submission'
@@ -23,6 +23,8 @@ import { returnToEditor, saveText } from '../flow/editor'
 import { bytes } from '../format'
 import { label, display } from '../flow/labels'
 import { specs } from '../client'
+const ProjectionFix = defineAsyncComponent(() => import('./ProjectionFix.vue'))
+const BatchAdvice = defineAsyncComponent(() => import('./BatchAdvice.vue'))
 const noticeId = useId()
 const { approved, expired, notice, submit, repeat } = usePreflightSubmit()
 const otherIssues = computed(() => {
@@ -147,6 +149,10 @@ function saveNative() {
     </template>
     <template v-else-if="info.error">
       <p class="error">{{ info.error.message }}</p>
+      <ProjectionFix
+        v-if="info.scope === 'train' && info.error.code === 'projection_conflict' && info.error.adjustment"
+        :adjustment="info.error.adjustment"
+      />
       <p v-if="info.guidance" class="recovery-tip summary-strip">
         <strong>{{ info.guidance.title }}</strong>
         {{ info.guidance.help }}
@@ -201,6 +207,16 @@ function saveNative() {
           {{ t }}
         </button>
       </div>
+      <BatchAdvice
+        v-if="
+          tab === '概览' &&
+          !expired &&
+          info.batch_offer &&
+          checkIntent === 'inspect' &&
+          info.state === 'ready'
+        "
+        :offer="info.batch_offer"
+      />
       <CheckOverview v-if="tab === '概览'" :info="info" :flow="checkedFlow" @locate="locate" />
       <div v-else-if="tab === '生效参数'">
         <input v-model="filter" aria-label="筛选生效参数" placeholder="筛选参数、原生字段或来源" />

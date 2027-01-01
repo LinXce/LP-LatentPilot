@@ -1,5 +1,5 @@
 import { branchIndex, isolate, users } from './branches.ts'
-import type { AccelerationPlan } from './acceleration.ts'
+import type { AccelerationPlan, MemorySaving } from './acceleration.ts'
 import { fieldOwner } from './preparation.ts'
 import { selection } from './graph.ts'
 import { effective } from './modules.ts'
@@ -19,6 +19,8 @@ export const fieldsForTuning = [
   'lora_backward',
   'lokr_mix',
   'lokr_projection',
+  'fp8_decode',
+  'convrot',
   'norm_rope',
   'int8_decode',
 ] as const
@@ -44,9 +46,43 @@ export const strategies = {
   lokr_projection_native: '原生 LoKr 残差相加',
   norm_rope_native: '分步归一化与旋转',
   int8_decode_native: '原生 INT8 反量化',
+  fp8_decode_native: '分块 FP8 解码',
+  convrot_native: '分步 ConvRot 旋转',
 }
 export type Strategy = keyof typeof strategies | `batch_${number}`
 export type BatchGoal = 'balanced' | 'memory' | 'throughput'
+interface BatchPlan {
+  batch: number
+  accumulation: number
+  steps_per_epoch: number
+  total_steps: number
+  examples: number
+  dropped: number
+  partial: boolean
+}
+export function rerankBatch(job: Tuning, goal: BatchGoal): Tuning {
+  const choices = job.batch_choices
+  if (job.phase !== 'complete' || !job.work?.effective_batch || !choices || !Object.hasOwn(choices, goal))
+    return job
+  const choice = choices[goal]
+  return { ...job, work: { ...job.work, goal }, recommended: choice?.id ?? null, saving: choice?.saving }
+}
+
+export function batchImpact(job?: Tuning, trial?: Trial) {
+  const source = job?.work?.source_plan
+  if (!source || !trial?.batch || !trial.accumulation || trial.id === 'current') return ''
+  const diff = (title: string, before: number, after?: number) =>
+    after == null || before === after ? '' : `${title} ${before} → ${after}`
+  return [
+    diff('有效批量上限', source.batch * source.accumulation, trial.batch * trial.accumulation),
+    diff('每轮样本', source.examples, trial.examples),
+    diff('每轮步数', source.steps_per_epoch, trial.steps_per_epoch),
+    diff('总步数', source.total_steps, trial.total_steps),
+    diff('每轮丢弃', source.dropped, trial.dropped),
+  ]
+    .filter(Boolean)
+    .join('，')
+}
 export interface Timeline {
   clock: 'cuda' | 'cpu'
   updates: number
@@ -73,17 +109,12 @@ interface BucketResult extends BucketCase {
   min_ms: number
   max_ms: number
 }
-export interface Trial {
+export interface Trial extends Partial<BatchPlan> {
   segments?: BucketResult[]
   id: Strategy
   changes: Params
   training?: Params
   timeline?: Timeline
-  batch?: number
-  accumulation?: number
-  steps_per_epoch?: number
-  total_steps?: number
-  partial?: boolean
   error?: string
   inactive?: string
   it_per_sec?: number
@@ -111,6 +142,7 @@ export interface Tuning {
   machine?: { device: 'cuda' | 'cpu'; name: string; threads?: number; total_mib?: number }
   work?: {
     effective_batch?: number
+    source_plan?: BatchPlan
     goal?: BatchGoal
     skipped?: { batch: number; accumulation: number; reason: string }[]
     slider_mode?: 'paired' | 'text' | 'off'
@@ -141,6 +173,10 @@ export interface Tuning {
   original_training?: Params
   budget_gib?: number
   recommended?: Strategy | null
+  batch_choices?: Partial<Record<BatchGoal, { id: Strategy; saving?: MemorySaving } | null>>
+  selection_budget_mib?: number
+  selection_strategy?: 'speed' | 'auto' | 'memory'
+  saving?: MemorySaving | null
 }
 export function tuningContext(w: Workflow, host: Block, snapshot: Snapshot, plan?: AccelerationPlan) {
   const targets = users(w, host.id)
@@ -233,7 +269,14 @@ export function applyTrial(
       const training = prefix === 'training.'
       const baseline =
         !Object.hasOwn(trial.changes, name) &&
-        ['adaptive_cache', 'kernel_mode', 'ffn_chunk_rows', 'vae_tiling'].includes(name)
+        [
+          'adaptive_cache',
+          'adaptive_cache_policy',
+          'auto_checkpoint',
+          'kernel_mode',
+          'ffn_chunk_rows',
+          'vae_tiling',
+        ].includes(name)
       const key = prefix + name
       const allowed = training
         ? ['batch_size', 'gradient_accumulation_steps'].includes(name) &&

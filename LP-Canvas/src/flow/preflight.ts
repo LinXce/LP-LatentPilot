@@ -21,6 +21,21 @@ export const check = shallowRef<Check>()
 const inspectedFlow = shallowRef<Workflow>()
 export const showCheck = ref(false),
   importDialog = ref(false)
+const fixContext = shallowRef<{ original: Workflow; page: string; service: Capabilities; report: Check }>()
+export const canAdjustChecked = computed(() => {
+  const source = fixContext.value
+  return (
+    !!source &&
+    showCheck.value &&
+    source.report === check.value &&
+    !readonly.value &&
+    online.value &&
+    !connecting.value &&
+    source.original === doc.value &&
+    source.service === snapshot.value.capabilities &&
+    source.page === activePage.value.key
+  )
+})
 // A workflow id can occur on several tabs. A reconnect can also replace an
 // engine with another instance reporting the same version.
 const versionContext = shallowRef<{
@@ -114,6 +129,7 @@ export function reopenPreview(id: string) {
 }
 export function dismiss() {
   showCheck.value = false
+  fixContext.value = undefined
   versionContext.value = undefined
   active?.abort()
 }
@@ -166,6 +182,8 @@ export async function preflight(
   const service = snapshot.value.capabilities
   const flow = exchange(draft(), service.engine_version)
   const page = activePage.value.key
+  const original = doc.value
+  fixContext.value = undefined
   versionContext.value = undefined
   inspectedFlow.value = flow
   check.value = { id: '', scope, state: 'checking' }
@@ -241,6 +259,13 @@ export async function preflight(
         reviewDefaults: intent === 'review',
       }
     if (data.error) data.error.message = dataIssue(data.error.message, data.error.port)
+    if (
+      scope === 'train' &&
+      target === original.target &&
+      ((data.state === 'failed' && data.error?.code === 'projection_conflict' && data.error.adjustment) ||
+        (intent === 'inspect' && data.state === 'ready' && data.batch_offer && data.target === target))
+    )
+      fixContext.value = { original, page, service, report: data }
     check.value = data
     if (scope === 'preview' && data.state === 'ready' && data.examples?.length)
       preview.value = { flow, report: data }

@@ -3,16 +3,18 @@
 from .cuda_sources import _CONVERT, _ROW_STEP
 
 # Four adjacent BF16 gradients and four channel scales per lane. Keep the
-# FP32 product for the row reduction, then store the INT8 quartet together.
+# FP32 product for the row reduction, then store four byte codes together.
 GRAD_WIDTHS = (3072, 6144, 8192, 16384)
-GRADIENT = _CONVERT + _ROW_STEP + r"""
+_GRAD = _CONVERT + _ROW_STEP + r"""
 template<int width>
 __device__ __forceinline__ void encode_grad(
         const uint2 *x, const float4 *weights, unsigned *codes, float *steps) {
     const int start = blockIdx.x * (width / 4) + threadIdx.x;
-    float values[width / 1024][4], peak = 0.f;
+    constexpr int repeats = (width + 1023) / 1024;
+    float values[repeats][4], peak = 0.f;
     #pragma unroll
-    for (int j = 0; j < width / 1024; ++j) {
+    for (int j = 0; j < repeats; ++j) {
+        if (threadIdx.x + j * 256 >= width / 4) continue;
         uint2 q = x[start + j * 256];
         float4 w = weights[threadIdx.x + j * 256];
         float v[4] = {read_bf(q.x) * w.x, read_bf(q.x >> 16) * w.y,
@@ -23,21 +25,43 @@ __device__ __forceinline__ void encode_grad(
             peak = fmaxf(peak, isfinite(v[k]) ? fabsf(v[k]) : __int_as_float(0x7f800000));
         }
     }
-    float inv = 1.f / row_step(peak, steps);
+    float step = row_step(peak, steps);
+#if !LP_GRAD_FP8
+    float inv = 1.f / step;
+#endif
     #pragma unroll
-    for (int j = 0; j < width / 1024; ++j) {
+    for (int j = 0; j < repeats; ++j) {
+        if (threadIdx.x + j * 256 >= width / 4) continue;
+#if LP_GRAD_FP8
+        unsigned packed = encode_four(values[j][0], values[j][1], values[j][2], values[j][3], step);
+#else
         unsigned packed = 0;
         #pragma unroll
         for (int k = 0; k < 4; ++k)
             packed |= (__float2int_rn(values[j][k] * inv) & 255u) << (8 * k);
+#endif
         codes[start + j * 256] = packed;
     }
 }
 extern "C" __global__ void lp_int8_grad(const uint2 *x, const float4 *weights, unsigned *codes,
                                         float *steps, int width) {
-""" + "".join(
-    f"    if (width == {w}) encode_grad<{w}>(x, weights, codes, steps);\n" for w in GRAD_WIDTHS
-) + "}\n"
+"""
+
+
+def _gradient(widths):
+    return _GRAD + "".join(
+        f"    if (width == {w}) encode_grad<{w}>(x, weights, codes, steps);\n" for w in widths
+    ) + "}\n"
+
+
+GRADIENT = _gradient(GRAD_WIDTHS)
+
+
+def fp8_gradient():
+    from .pack_source import _ENCODE, ROW_WIDTHS
+
+    return "#define FP8 1\n#define LP_GRAD_FP8 1\n" + _ENCODE + _gradient(ROW_WIDTHS)
+
 
 # H4 has -1/2 on the anti-diagonal and +1/2 elsewhere. With 16 consecutive
 # channels per lane, H256 = H4 ⊗ H4 ⊗ H4 ⊗ H4 takes two register butterflies
@@ -62,15 +86,7 @@ __device__ __forceinline__ void rotate_group(float *v) {
     #pragma unroll
     for (int j = 0; j < 16; ++j) v[j] = across(across(v[j], 1), 4);
 }
-"""
-
-# Scale by 1/16 before the sums. Round to BF16 *before* choosing the
-# per-token quantization scale, as in the original rotated activation.
-_ENCODE = r"""
-extern "C" __global__ void __launch_bounds__(1024) lp_convrot_encode(
-        const uint4 *x, uint4 *codes, float *steps) {
-    int t = threadIdx.x, index = blockIdx.x * blockDim.x + t;
-    float v[16];
+__device__ __forceinline__ void read_scaled(const uint4 *x, int index, float *v) {
     #pragma unroll
     for (int j = 0; j < 2; ++j) {
         uint4 pack = x[2 * index + j];
@@ -81,6 +97,17 @@ extern "C" __global__ void __launch_bounds__(1024) lp_convrot_encode(
             v[8 * j + 2 * p + 1] = read_bf(pairs[p] >> 16) * .0625f;
         }
     }
+}
+"""
+
+# Scale by 1/16 before the sums. Round to BF16 *before* choosing the
+# per-token quantization scale, as in the original rotated activation.
+_ENCODE = r"""
+extern "C" __global__ void __launch_bounds__(1024) lp_convrot_encode(
+        const uint4 *x, uint4 *codes, float *steps) {
+    int index = blockIdx.x * blockDim.x + threadIdx.x;
+    float v[16];
+    read_scaled(x, index, v);
     rotate_group(v);
     quantize16(v, codes, steps);
 }
@@ -129,7 +156,13 @@ extern "C" __global__ void lp_convrot_backward(
     int lane = blockIdx.x * blockDim.x + threadIdx.x;
     if (lane >= width / 16) return;
     int index = blockIdx.y * (width / 16) + lane;
-    float step = steps[blockIdx.y], v[16];
+    float v[16];
+#if LP_INPLACE
+    // The byte GEMM already applied the step and rounded to BF16.
+    // Each lane reads and writes the same two vectors, without a second output.
+    read_scaled(out, index, v);
+#else
+    float step = steps[blockIdx.y];
     #pragma unroll
     for (int j = 0; j < 4; ++j) {
         int4 a = accum[4 * index + j];
@@ -138,6 +171,7 @@ extern "C" __global__ void lp_convrot_backward(
         for (int p = 0; p < 4; ++p)
             v[4 * j + p] = read_bf(write_bf((float)values[p] * step)) * .0625f;
     }
+#endif
     rotate_group(v);
     #pragma unroll
     for (int j = 0; j < 2; ++j) {

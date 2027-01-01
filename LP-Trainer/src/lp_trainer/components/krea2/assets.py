@@ -1,7 +1,9 @@
 """Local Krea 2 assets plus immutable fallback addresses for the official components."""
 
 from ...files import UserError
+from ...models.formats import FP8_DTYPES, FP8_FORMATS, mark_plain_fp8
 from ...models.inputs import _headers, canonical_key
+from ...models.projection_storage import source_counts
 from .spec import (
     DEPTH,
     FFN,
@@ -57,6 +59,15 @@ def _canonical(name, key):
     return dit_key(key) if name == "transformer" else canonical_key("text_encoder", key)
 
 
+def _packable(key):
+    return key.startswith(("transformer_blocks.", "text_fusion.")) and (".attn.to_" in key or ".ff." in key)
+
+
+def storage_projection(raw):
+    key = dit_key(raw)
+    return key.startswith("transformer_blocks.") and _packable(key) and key.endswith(".weight")
+
+
 def check_headers(name, headers, quantization):
     if name == "vae":
         from ...models.qwen_vae_spec import check_headers as check_vae
@@ -71,12 +82,10 @@ def check_headers(name, headers, quantization):
             continue
         if key in seen:
             raise UserError(f"Krea 2 的 {name} 存在重复映射 {key}")
-        if dtype not in {"F32", "F16", "BF16", "QUANT"}:
+        if dtype not in {"F32", "F16", "BF16", "QUANT"} and not (dit and dtype in FP8_DTYPES):
             raise UserError(f"Krea 2 暂不支持 {name} 的 {dtype} 存储格式，请使用浮点或带完整量化元数据的权重")
         if dtype == "QUANT" and dit and (
-            not key.startswith(("transformer_blocks.", "text_fusion."))
-            or not (".attn.to_" in key or ".ff." in key)
-            or quantization[raw]["format"] not in ("int8_tensorwise", "float8_e4m3fn", "nvfp4")
+            not _packable(key) or quantization[raw]["format"] not in ("int8_tensorwise", *FP8_FORMATS, "nvfp4")
         ):
             raise UserError(f"Krea 2 不支持量化该投影 {raw}")
         if dtype == "QUANT" and not dit and (
@@ -100,9 +109,12 @@ def inspect(name, paths):
         tokenizer(paths)
         return {}
     headers, quant, aux = _headers(paths, None)
+    info = {}
     if name == "transformer":
-        from .packed_headers import normalize
+        from ...models.nvfp4_headers import normalize
 
         normalize(paths, headers, quant, aux)
+        mark_plain_fp8(headers, quant, lambda raw: _packable(dit_key(raw)))
+        info["projection_formats"] = source_counts(headers, quant, storage_projection)
     config = check_headers(name, headers, quant)
-    return {"config": config, "quantization": quant, "auxiliary": aux}
+    return {"config": config, "quantization": quant, "auxiliary": aux, **info}

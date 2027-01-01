@@ -197,13 +197,18 @@ class KreaConfiguration(unittest.TestCase):
         self.assertLess(compressed["resident_model_bytes"], .53 * original["resident_model_bytes"])
         self.assertEqual(original["fixed_bytes"], compressed["fixed_bytes"])
         gib = 2**30
-        for budget in (original, compressed):
-            rt = cfg["runtime"]
-            n, need, device, pinned, staged = placement(budget, rt, 13 * gib, 5 * gib)
+        for budget, room in ((original, 24 * gib), (compressed, 10 * gib)):
+            rt = dict(cfg["runtime"], compute_mode="fast_bf16",
+                      base_storage="native" if budget is original else "int8")
+            n, need, device, pinned, staged = placement(budget, rt, 13 * gib, room)
             self.assertGreater(n, 2)
             self.assertTrue(staged)
-            self.assertLessEqual(pinned, 3 * gib)
+            self.assertLessEqual(pinned + sum(budget["layer_bytes"][:n]) + 2*gib, room)
             self.assertLessEqual(need + device, 13 * gib)
+            for options in ({"kernel_mode": "legacy"}, {"compute_mode": "deterministic"},
+                            {"weight_prefetch": "off"}):
+                self.assertEqual(placement(budget, dict(rt, **options), 13*gib, room)[2:], (0, 0, False))
+            self.assertEqual(placement(budget, rt, 13 * gib, 5 * gib)[2:], (0, 0, False))
             self.assertEqual(placement(budget, rt, 13 * gib, 0)[2:], (0, 0, False))
             exact = dict(rt, auto_offload=False)
             self.assertEqual(placement(budget, exact, 13 * gib, 5 * gib)[0], 0)

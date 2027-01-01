@@ -6,6 +6,7 @@ from lp_trainer import __version__
 from lp_trainer.components.base import Field
 from lp_trainer.components.registry import REGISTRY
 from lp_trainer.config import SUBSET_FIELDS, schema
+from lp_trainer.models.packing import FORMATS as PACKING_FORMATS
 from lp_trainer.phases import SCOPE, TRAINING
 
 from .errors import Problem
@@ -210,6 +211,7 @@ def capabilities():
         api=1,
         workflow=1,
         engine_version=__version__,
+        quantization_modes=list(PACKING_FORMATS),
         components=REGISTRY.catalog(),
         nodes=NODES,
         features=[
@@ -242,6 +244,8 @@ def capabilities():
             "weight_trials",
             "sampling_inputs",
             "local_sampling",
+            "model_quantization",
+            "training_choices",
             "weight_copy",
             "weight_inspection",
             "forecasts",

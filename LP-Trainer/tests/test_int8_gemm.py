@@ -15,6 +15,16 @@ from lp_trainer.runtime import training_math
 
 
 class SelectionTests(unittest.TestCase):
+    def test_direct_shape_filter_never_requests_a_compile_for_short_or_cpu_inputs(self):
+        plan = gemm.Plan(torch.device("cuda"), print, True)
+        scale = torch.ones(1024, 1)
+        weight = torch.zeros(1024, 1024, dtype=torch.int8)
+        with patch.object(plan, "_get", side_effect=AssertionError("unexpected compile")):
+            for size in (255, 256):
+                parts = weight[:size], weight, scale[:size], scale
+                self.assertIsNone(plan.input_gradient(parts, SimpleNamespace(rotation=0)))
+        self.assertEqual(plan.direct.summary()["fallbacks"], {"shape_policy": 1, "layout": 1})
+
     def test_limits(self):
         self.assertTrue(gemm._auto(4101, 3072, 16384, 32, False))
         self.assertFalse(gemm._auto(4101, 8192, 3072, 32, False))
@@ -154,6 +164,51 @@ class GemmTests(unittest.TestCase):
             actual = cuda_ops.int8_product(grad, mod, True)
             self.assertTrue(torch.equal(actual, ref))
         self.assertEqual(self.plan.summary()["backward"], 4)
+
+    def test_direct_gradient_does_not_transpose_or_reload_paged_weight(self):
+        for variant in ("plain", "mma", "butterfly"):
+            for scalar in (True, False):
+                weight = torch.randint(-128, 128, (1024, 3072), device=self.device, dtype=torch.int8)
+                scale = torch.rand(1 if scalar else 1024, 1, device=self.device) * .0003
+                mod = FrozenProjection(weight, scale=scale, rotation=0 if variant == "plain" else 256)
+                noop = lambda *a, **kw: None
+                mod.kernels = cuda_ops.build_kernels(self.device, True, noop)
+                int8_kernels.enable(mod, self.device, noop, experimental=variant == "butterfly")
+                if variant != "plain":
+                    self.assertEqual(mod.kernels.get("convrot_impl"), variant)
+                grad = torch.randn(1, 521, 1024, device=self.device, dtype=torch.bfloat16)
+                reference = cuda_ops.int8_product(grad, mod, True)
+                mod.gemm_plan = self.plan
+                with (patch.object(cuda_ops, "_backward_weight", side_effect=AssertionError("full transpose")),
+                      patch.object(mod, "stored_weight", wraps=mod.stored_weight) as get_weight):
+                    self.assertTrue(torch.equal(reference, cuda_ops.int8_product(grad, mod, True)))
+                    self.assertEqual(get_weight.call_count, 1)
+        summary = self.plan.summary()
+        self.assertEqual(summary["calls"], 6)
+        self.assertEqual(summary["direct_input"]["used"], 6)
+        self.assertEqual(summary["direct_input"]["signatures"], 3)
+
+    def test_rejected_direct_load_reuses_codes_and_the_previous_projection(self):
+        _, b, _, scale = self.parts(153, 1024, 1024, True)
+        mod = FrozenProjection(b.T, scale=scale)
+        mod.kernels = cuda_ops.build_kernels(self.device, True, lambda *a, **kw: None)
+        dy = torch.randn(153, 1024, device=self.device, dtype=torch.bfloat16)
+        reference = cuda_ops.int8_product(dy, mod, True)
+        mod.gemm_plan = self.plan
+        original = gemm._probe
+
+        def reject(*args, **kwargs):
+            return False if kwargs.get("direct") else original(*args, **kwargs)
+
+        with (patch.object(gemm, "_probe", side_effect=reject) as probe,
+              patch.object(mod, "stored_weight", wraps=mod.stored_weight) as weight,
+              patch.object(cuda_ops, "_encode", wraps=cuda_ops._encode) as encode):
+            for _ in range(2):
+                self.assertTrue(torch.equal(reference, cuda_ops.int8_product(dy, mod, True)))
+            self.assertEqual((probe.call_count, weight.call_count, encode.call_count), (2, 2, 2))
+        summary = self.plan.summary()
+        self.assertEqual((summary["used"], summary["calls"]), (2, 2))
+        self.assertEqual(summary["direct_input"]["fallbacks"], {"mismatch": 2})
 
     def test_unsafe_layouts_and_probe_rejection(self):
         a, b, s, w = self.parts(64, 128, 128, True)

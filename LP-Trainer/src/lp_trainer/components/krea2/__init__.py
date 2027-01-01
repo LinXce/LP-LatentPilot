@@ -20,6 +20,11 @@ class Krea2(BaseModel):
     def reference_shapes(self, transformer=None):
         return POLICY.layout({"targets": "all"}, 0.)
 
+    def storage_projection(self, raw):
+        from .assets import storage_projection
+
+        return storage_projection(raw)
+
     def inspect_transformer(self, paths):
         from ...models.asset_sets import inspect_part
         from .assets import inspect

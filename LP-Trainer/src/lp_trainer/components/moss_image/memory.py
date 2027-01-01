@@ -6,6 +6,7 @@ from ...files import UserError
 from ...kernels.registry import allows
 from ...models.inputs import canonical_key
 from ...models.moss_layout import PROJECTIONS, SPLIT_CHANNELS, SPLIT_LAYERS
+from ...models.nvfp4_headers import note_layout, packed_bytes, table_bytes
 from .. import checkpointing
 from ..adapters.base import uses_dropout
 from ..memory import activation_budget, estimate_flow, prefetch_window
@@ -22,20 +23,20 @@ def _layers(part, element_bytes, storage):
     dit = part["config"]
     dim, hidden, depth = dit["dim"], dit["ffn_dim"], dit["num_layers"]
     elements = 4 * dim * dim + 3 * dim * hidden
-    compressed = [0] * depth
-    scale_bytes = [0] * depth
-    if storage == "native":
-        for name, entry in part.get("quantization", {}).items():
-            key = canonical_key("transformer", name)
-            if key.startswith("layers.") and ".proj." in key:
-                layer = int(key.split(".")[1])
-                compressed[layer] += math.prod(entry["shape"])
-                scale_bytes[layer] += entry["shape"][0] * 4
-    else:
-        compressed = [elements] * depth
-        scale_bytes = [(5 * dim + 2 * hidden) * 4] * depth
-    return [(elements - n) * element_bytes + n + scales
-            for n, scales in zip(compressed, scale_bytes, strict=True)]
+    def size(count, rows, projections, fmt):
+        if fmt == "nvfp4":
+            return packed_bytes(1, count, projections)
+        return count * element_bytes if fmt == "native" else count + rows * 4
+
+    layers = [size(elements, 5 * dim + 2 * hidden, len(PROJECTIONS), storage)] * depth
+    for name, entry in part.get("quantization", {}).items():
+        key = canonical_key("transformer", name)
+        if key.startswith("layers.") and ".proj." in key:
+            layer = int(key.split(".")[1])
+            rows, cols = entry["shape"]
+            dims = rows * cols, rows, 3 if key.endswith(".proj.qkv.weight") else 1
+            layers[layer] += size(*dims, entry.get("format")) - size(*dims, storage)
+    return layers
 
 
 def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=None):
@@ -52,6 +53,13 @@ def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=N
              (depth + 2) * (2 * dim + 2 * (dim // dit["num_heads"])) +
              2 * (5 * dim + 2 * hidden) + 13 * dim) * element
     scratch = 2 * dim * hidden * (4 + element)
+    loading_fp4 = runtime["base_storage"] == "nvfp4"
+    fp4 = len(PROJECTIONS) * depth if loading_fp4 else 0
+    for name, info in part.get("quantization", {}).items():
+        if ".proj." in name and canonical_key("transformer", name).startswith("layers."):
+            count = 3 if name.endswith(".proj.qkv.weight") else 1
+            fp4 += count * ((info.get("format") == "nvfp4") - loading_fp4)
+    fixed += table_bytes(fp4, runtime)
     if runtime.get("moss_int8_split"):
         # Two frozen INT8 columns stay on the GPU even for host-paged layers.
         fixed += len(SPLIT_LAYERS) * len(SPLIT_CHANNELS) * 2 * hidden
@@ -81,6 +89,7 @@ def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=N
             checkpointing.fused_margin(plan, headroom)
         else:
             plan["schedule"]["eager_headroom_bytes"] += headroom
+    note_layout(plan, fp4, depth * len(PROJECTIONS), runtime)
     if parked:
         plan["conditioning_host_bytes"] = parked
     return plan
@@ -98,7 +107,7 @@ def validate_int8(part, storage):
         if not name.startswith("layers.") or ".proj." not in name:
             continue
         if spec["format"] != "int8_tensorwise":
-            raise UserError("INT8 加速不能用于已量化的 FP8 或 W4 投影，请改用 BF16 加速")
+            raise UserError("INT8 加速不能用于已量化的 FP8 或 W4、NVFP4 投影，请改用 BF16 加速")
         if name.endswith(".proj.qkv.weight"):
             packed.update(name.replace(".qkv.", f".{q}.") for q in "qkv")
         else:

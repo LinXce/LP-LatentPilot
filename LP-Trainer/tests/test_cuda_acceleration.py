@@ -67,6 +67,22 @@ class CudaTests(unittest.TestCase):
                     self.assertEqual(decode.call_count, int(width == 256))
                 self.assertTrue(torch.equal(data, original))
 
+    def test_both_fp8_codebooks_coexist_and_use_their_own_scales(self):
+        from lp_trainer.models import fp8_decode
+
+        device = torch.device("cuda", torch.cuda.current_device())
+        codes = torch.arange(256, device=device, dtype=torch.uint8).repeat(5, 1)
+        layers = torch.nn.ModuleList([
+            FrozenProjection(codes.view(fmt), scale=torch.linspace(.001, .02, rows, device=device))
+            for fmt in (torch.float8_e4m3fn, torch.float8_e5m2) for rows in (1, 5)])
+        self.assertEqual(fp8_decode.enable(layers, device, lambda *_a, **_k: None), 4)
+        for layer in layers:
+            reference = (layer.weight.float() * layer.scale).bfloat16()
+            actual = layer.fp8_decoder.try_decode(layer.weight, layer.scale, torch.bfloat16)
+            self.assertIsNotNone(actual)
+            torch.testing.assert_close(actual, reference, atol=0, rtol=0, equal_nan=True)
+        self.assertIsNone(layers[0].fp8_decoder.try_decode(layers[-1].weight, layers[-1].scale, torch.bfloat16))
+
     def test_rotary_and_gate_forward_and_gradients(self):
         if not self.kernels:
             self.skipTest("optional NVRTC kernels unavailable")

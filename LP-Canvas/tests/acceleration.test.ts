@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   changePolicy,
   directOperators,
+  explainSaving,
   followsPolicy,
   policyOf,
   policies,
@@ -23,6 +24,20 @@ import { height, layout, socketY } from '../src/flow/visual.ts'
 import type { Workflow } from '../src/flow/types.ts'
 
 const specs = offline.capabilities.nodes
+test('同组测速给出平均与中位速度变化以及已保留显存差额', () => {
+  const sample = {
+    reference: 'current',
+    saved_mib: 320,
+    rate_ratio: 0.98,
+    median_ratio: 1.012,
+    threshold: 0.98,
+  }
+  assert.match(explainSaving(sample), /当前方案.*已保留显存峰值少 320 MiB.*平均速度 -2%.*中位速度 \+1.2%/)
+  assert.match(
+    explainSaving({ ...sample, reference: 'flash', median_ratio: 0.999999999 }),
+    /速度方案.*中位速度 0%/,
+  )
+})
 const create = () => trainingTemplate('moss_image_base').create()
 const host = (w: Workflow) => node(w, 'runtime')!
 const mode = 'runtime.compute_mode'
@@ -321,7 +336,12 @@ test('applying an explicit result pins the measured baseline only on the selecte
     adapter: 'lora',
     mode: 'fast_int8',
     locked: [],
-    changes: { activation_cache_mib: 512 },
+    changes: {
+      activation_cache_mib: 512,
+      auto_checkpoint: true,
+      adaptive_cache: true,
+      adaptive_cache_policy: 'speed',
+    },
     operators: [],
     reasons: [],
   }
@@ -339,6 +359,20 @@ test('applying an explicit result pins the measured baseline only on the selecte
   const active = node(next, result.runtime)!
   assert.equal(active.acceleration, 'custom')
   assert.equal(active.params['runtime.activation_cache_mib'], 512)
+  assert.equal(checkpointChoice(active), 'auto')
+  assert.equal(active.params['runtime.adaptive_cache_policy'], 'speed')
+  assert.throws(
+    () =>
+      applyTrial(
+        w,
+        host(w),
+        w.target,
+        offline,
+        { id: 'attention', it_per_sec: 2, changes: { auto_checkpoint: false } },
+        plan,
+      ),
+    /无法应用此测速参数/,
+  )
   assert.equal(effective(next, active)[fields.attention_kernel], 'efficient')
   assert.equal(host(next).acceleration, 'auto')
   assert.deepEqual(effective(next, host(next)), effective(w, host(w)))

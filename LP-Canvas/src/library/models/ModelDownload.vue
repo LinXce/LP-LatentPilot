@@ -105,7 +105,8 @@ const status = computed(() =>
         </div>
         <p>这里选择磁盘上保存的权重精度。训练计算精度和加载时量化仍由工作流控制。</p>
         <p v-if="base.id === 'anima'" class="model-warning">
-          Anima 需要浮点源文件，加载后可再量化为 INT8 或 FP8。
+          Anima 下载清单提供 BF16 主干。本地 INT8 或 FP8
+          可以直接导入，也可以下载后在模型管理中创建量化副本。
         </p>
         <p v-if="base.id === 'krea2'" class="model-warning">
           Krea 2 RAW 需要单独授权。请选择已获授权的本地主模型，也可以跳过它，只下载其他分件。

@@ -9,6 +9,7 @@ from .store import append, dump, owned
 MAX_LINE = 262144
 TRAIN = {
     "progress",
+    "model_loading",
     "validating",
     "calibrating",
     "initializing",
@@ -24,6 +25,7 @@ TRAIN = {
 }
 ACTIVITY = {
     "cache",
+    "model_loading",
     "cache_scan",
     "sample_progress",
     "sample",
@@ -90,6 +92,10 @@ def parse(line, key, stage, plan):
         allowed = (stage, "prepare") if stage == "cache-latents" else (stage,)
         if msg.get("stage", stage) not in allowed or (kind in TRAIN and stage != "train"):
             return None
+        if kind == "model_loading":
+            done, total = msg.get("completed"), msg.get("total")
+            if type(done) is not int or type(total) is not int or not 0 <= done <= total or total < 1:
+                return None
         if kind == "progress":
             if plan.get("pending"):
                 return None

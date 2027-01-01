@@ -3,9 +3,11 @@
 import argparse
 import json
 import statistics
+from types import SimpleNamespace
 
 import torch
 
+from lp_trainer.kernels import int8_gemm, lora_grad
 from lp_trainer.methods import lora_int8
 from lp_trainer.methods.lora import LoRALinear
 from lp_trainer.models import cuda_ops, int8_kernels
@@ -29,7 +31,15 @@ def options(argv=None):
     parser.add_argument("--rotation", type=int, choices=(0, 256), default=256)
     parser.add_argument("--warmup", type=positive, default=5)
     parser.add_argument("--runs", type=positive, default=30)
+    parser.add_argument("--compare-dx", choices=("auto", "experimental"),
+                        help="固定计算策略，交替比较原整矩阵转置与分块读取，检查输出及三份梯度")
+    parser.add_argument("--compare-adapter", action="store_true",
+                        help="配合 --compare-dx，两组都分块读取，单独比较合并 LoRA 输入梯度的收益")
+    parser.add_argument("--gemm", choices=("auto", "fused"), default="auto",
+                        help="仅用于 --compare-dx。未标定的 SM80+ 设备可显式选择 fused")
     args = parser.parse_args(argv)
+    if args.compare_adapter and not args.compare_dx:
+        parser.error("--compare-adapter 需要指定 --compare-dx")
     if args.rank > min(args.width, args.out):
         parser.error("Rank 超过投影维度")
     if args.rows * max(args.width, args.out) >= 2**31:
@@ -62,6 +72,59 @@ def _errors(results, reference):
             raise RuntimeError(f"{name} 的误差不是有限数")
         errors[name] = delta.item()
     return errors
+
+
+def _compare_dx(args, device, layer, kernels, iteration, event):
+    base = layer.base
+    base.kernels = kernels
+    lora_int8.enable([layer], device, event)
+    int8_kernels.enable(layer, device, event, experimental=args.compare_dx == "experimental")
+    plan = int8_gemm.enable(layer, device, {"int8_gemm": args.gemm}, event)
+    if not plan:
+        raise RuntimeError("此显卡不支持所选的 INT8 融合策略")
+    adapter_dx = lora_grad.enable([layer], device, {"kernel_mode": args.compare_dx}, event)
+    if args.rotation and base.kernels.get("convrot_impl") != ("mma" if args.compare_dx == "auto" else "butterfly"):
+        raise RuntimeError("未命中请求的 ConvRot 路径")
+    # Isolate one change per experiment. Never attribute the gains of a
+    # different transpose layout to the adapter epilogue.
+    if args.compare_adapter:
+        previous = int8_gemm.Plan(device, event, plan.auto)
+        previous.hardware = plan.hardware
+    else:
+        previous = SimpleNamespace(project=plan.project)
+        plan.adapter_dx = None
+    variants = {"previous": previous, "direct": plan}
+    base.gemm_plan = variants["previous"]
+    ref = iteration()
+    base.gemm_plan = plan
+    new = iteration()
+    if not all(torch.equal(a, b) for a, b in zip(ref, new, strict=True)):
+        raise RuntimeError(f"输出或梯度不同，取消测速 {_errors(new, ref)}")
+    del ref, new
+    if not plan.direct.counts["used"]:
+        raise RuntimeError(f"分块转置未命中 {plan.direct.summary()}")
+    if args.compare_adapter:
+        report = plan.summary().get("adapter_input", {})
+        if not report.get("used") or not previous.direct.counts["used"]:
+            raise RuntimeError(f"合并 LoRA 输入梯度或对照未命中 {report}")
+    timings = {key: [] for key in variants}
+    peaks = {}
+    for i in range(4):
+        for key in (reversed(variants) if i % 2 else variants):
+            base.gemm_plan = variants[key]
+            for _ in range(args.warmup if i == 0 else 1):
+                iteration()
+            torch.cuda.synchronize()
+            torch.cuda.reset_peak_memory_stats()
+            initial = torch.cuda.memory_allocated()
+            timings[key].append(_time(iteration, 0, args.runs))
+            extra = round((torch.cuda.max_memory_allocated() - initial) / 2**20, 2)
+            peaks[key] = max(extra, peaks.get(key, 0))
+    return dict(gpu=torch.cuda.get_device_name(device), torch=torch.__version__, shape=vars(args),
+                medians_us={key: round(statistics.median(times), 2) for key, times in timings.items()},
+                samples_us=timings, peak_mib=peaks, exact=True, direct=plan.direct.summary(),
+                convrot=base.kernels.get("convrot_impl"), adapter_dx=adapter_dx.summary() if adapter_dx else None,
+                adapter_input=plan.summary().get("adapter_input"))
 
 
 def measure(args):
@@ -98,6 +161,8 @@ def measure(args):
 
     rows = []
     with training_math(True):
+        if args.compare_dx:
+            return _compare_dx(args, device, layer, kernels, iteration, event)
         for policy in ("legacy", "auto", "experimental"):
             records.clear()
             base.kernels = kernels

@@ -111,10 +111,14 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
     if run.stopping():
         run.emit("stopped", stage="train", saved=False)
         return 130
-    from .models.frozen_reuse import building
+    from .models.load_progress import LoadStopped, building
 
-    with building(run):
-        session, adapter = run.selection.build(run, device, tokens=reader.max_training_tokens)
+    try:
+        with building(run):
+            session, adapter = run.selection.build(run, device, tokens=reader.max_training_tokens)
+    except LoadStopped:
+        run.emit("stopped", stage="train", saved=False)
+        return 130
     if slider_enabled(cfg["data"]):
         from .slider import Slider
 

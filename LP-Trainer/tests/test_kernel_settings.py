@@ -11,6 +11,30 @@ from lp_trainer.kernels.settings import RUNTIME_FIELDS
 
 
 class KernelSettingTests(unittest.TestCase):
+    def test_fp8_projection_mode_is_bound_to_resume_and_requires_bf16(self):
+        self.raw["runtime"].update(compute_mode="fast_bf16", base_storage="fp8")
+        source = parse(self.raw, self.base)
+        previous = copy.deepcopy(source)
+        self.assertEqual(previous["runtime"].pop("fp8_gemm"), "off")
+        self.assertEqual(snapshot_defaults(previous), source)
+        self.assertEqual(settings_digest(previous), settings_digest(source))
+        digests = {settings_digest(source)}
+        for mode in ("forward", "full"):
+            self.raw["runtime"].update(fp8_gemm=mode)
+            cfg = parse(self.raw, self.base)
+            self.assertEqual(describe(cfg)["fp8_gemm"], "candidate")
+            digests.add(settings_digest(cfg))
+            saved = dict(training_identity(cfg), data="a" * 64, components={"model": "id"})
+            with self.assertRaisesRegex(UserError, "runtime.fp8_gemm 设为 " + mode):
+                verify_identity(saved, training_identity(previous), preflight=True, cfg=previous)
+        self.assertEqual(len(digests), 3)
+        for patch in (dict(kernel_mode="legacy"), dict(compute_mode="deterministic"),
+                      dict(compute_mode="fast_int8", base_storage="int8"), dict(fp8_gemm="auto")):
+            trial = copy.deepcopy(self.raw)
+            trial["runtime"].update(patch)
+            with self.assertRaisesRegex(UserError, "fp8_gemm"):
+                parse(trial, self.base)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

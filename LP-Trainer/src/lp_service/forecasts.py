@@ -103,6 +103,10 @@ def profile(cfg):
     # the same decision. Separate new active policies from the old timing pool.
     if not runtime.get("auto_checkpoint"):
         runtime.pop("auto_checkpoint", None)
+    if runtime.get("fp8_gemm") == "off":
+        runtime.pop("fp8_gemm")
+    if runtime.get("nvfp4_forward") is False:
+        runtime.pop("nvfp4_forward")
     if not runtime.get("adaptive_cache") or runtime.get("adaptive_cache_policy") == LEGACY_CACHE_POLICY:
         runtime.pop("adaptive_cache_policy", None)
     for key in ("lokr_mix", "lokr_projection", "norm_rope", "int8_decode", "fp8_decode", "convrot"):

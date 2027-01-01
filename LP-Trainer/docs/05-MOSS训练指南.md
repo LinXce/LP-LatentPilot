@@ -279,11 +279,13 @@ weight_prefetch = "auto"
 - `moss_int8_split` 默认为 `false`。未旋转的 MOSS-Image Base 标准结构训练 LoRA 时可选，要求关闭 DoRA，使用 CUDA、BF16、`fast_int8` 和自动或实验融合。只对第 35～39 层 `ffn_up_gate` 的输入列 42 与 1356 单独保留 BF16 值，其余列按行量化。冻结权重仍为 INT8，LoRA 的矩阵、学习率与导出格式不变。完整续训保持开关一致。
 - `moss_input_fusion` 将 RMSNorm、调制、可选 ConvRot 与量化合并，并对支持的 SiTU 前馈层合并门控和逐行编码。仅在 `fast_int8` 和 `experimental` 下启用，不支持同时训练共享调制层。完整续训保留上述设置。普通动态 INT8 无需旋转，看到 `convrot_projections = 0` 属正常情况。原生 ConvRot 实际执行情况查看 `kernel_dispatch`。
 - `int8_gemm` 可选 `auto`、`legacy`、`fused`。自动按设备和形状选择，优先融合仍要通过布局和本机数值检查。单次校验只覆盖特定输入和实现，无法保证整轮训练逐位一致。
+- 从 0.6.15 起，受支持的反向投影优先在读取时分块转置，保留 BF16 舍入点。自动只在 SM 120 的适用尺寸上尝试。其他 SM 80 及以上设备可选 `fused` 尝试。未命中时沿用原矩阵乘法。
 - `nvfp4_backward` 默认为 `false`。使用 MOSS Base 或 SFT、CUDA、BF16、`fast_int8` 与非 `legacy` 的融合算子策略时，可以设为 `true` 测速。需要原生 NVFP4 的 NVIDIA Blackwell 显卡和支持分块缩放矩阵乘法的 PyTorch、CUDA。无需转换模型文件。冻结层前向仍走 INT8，反向计算输入梯度时才临时将梯度与权重打包为四位。LoRA、LoKr 的参数和导出精度保持原设置，训练轨迹会改变。完整恢复时保持原开关。硬件或数值探测不通过时，关闭该项后重试。训练结束看 `kernel_dispatch` 的 `nvfp4_backward.used` 和 `fallbacks`，仅启动时列出的可用投影数无法说明实际加速次数。
 - `ffn_chunk_rows` 设为 0 关闭。正数指定整个微批每段的目标行数，每张图至少保留一行。自动模式只对极低显存模式的大输入尝试分块。手动分块需要 MOSS LoRA 加速、梯度重算且 dropout 和 mod_rank 均为 0。使用分块会放弃相应的门控缓存，通常建议先从自动开始。
 - `norm_rope` 控制 Q/K 的归一化和旋转位置编码融合，适用于 MOSS 和 Anima 的 128 维注意力头。选 `legacy` 时分步计算。
 - `int8_decode` 控制 INT8 向量反量化。矩阵融合已完成反量化时，可能没有单独的调用。`convrot` 控制带旋转权重的专用路径。改为 `legacy` 仍会执行模型要求的旋转。普通 INT8 无需旋转。
-- `fp8_decode` 用于 BF16 加速下的 FP8 E4M3 投影。设为 `legacy` 时改用分块转换。该设置不改底模存储格式。FP8 解码和普通 AdamW 融合更新沿用各自的加速开关，不受融合总策略 `legacy` 控制。
+- `fp8_decode` 用于 BF16 加速下的 FP8 E4M3 和 E5M2 投影。设为 `legacy` 时改用分块转换。该设置不改底模存储格式。FP8 解码和普通 AdamW 融合更新沿用各自的加速开关，不受融合总策略 `legacy` 控制。
+- `fp8_gemm` 默认 `off`。CUDA SM 8.9 以上（含 8.9）在 `fast_bf16` 下开启融合算子时可试用。已有 FP8 投影或设置 `base_storage = "fp8"` 的浮点分片适用。选 `forward` 将冻结投影输入逐行转为 E4M3，选 `full` 还会将输入梯度计算中的上游梯度量化。两者都改变训练数值，完整续训沿用原选择。
 - `attention_backend` 可优先尝试 `flash`、`cudnn`、`efficient` 或 `math`，仍保留兼容实现。长输入使用数学实现可能显著增加峰值。查看实际抽样后端再判断。在实测支持的 MOSS INT8 环境下，自动模式会为无掩码的短文本选择高效实现，并按需补齐长输入的查询行。文本和图像的有效长度保持不变。手动指定优先级会停用这两项自动选择。
 - `weight_prefetch` 可选 `auto`、`off`、`overlap`。合适时可多卸载部分层，利用异步搬运留出显存复用门控，系统内存可能增加。手动激活预算和卸载下限继续生效。这里的预取独立于数据批次预读。
 

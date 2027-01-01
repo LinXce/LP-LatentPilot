@@ -12,6 +12,44 @@ import {
   type EventRow,
   type Run,
 } from '../src/run/protocol.ts'
+test('frozen base reuse describes the host copy, not a VRAM allocation', () => {
+  const record = {
+    event: 'model_reuse',
+    time: 1,
+    seq: 2,
+    hit: true,
+    size_bytes: 3 * 2 ** 30,
+    retained_bytes: 0,
+  }
+  assert.equal(memorySummary(record), '底模复用命中 · 系统内存副本 3.00 GiB · 本次后不再保留')
+  assert.match(memorySummary({ ...record, retained_bytes: record.size_bytes })!, /保留给下一任务/)
+  assert.equal(
+    memorySummary({ ...record, hit: false, retained_bytes: record.size_bytes }),
+    '已为下一任务暂存底模 · 系统内存副本 3.00 GiB',
+  )
+  assert.equal(memorySummary({ ...record, retained_bytes: undefined }), undefined)
+  assert.equal(memorySummary({ ...record, size_bytes: 0 }), undefined)
+})
+test('weight compression is a loading event with a readable fallback', () => {
+  const message = 'INT8 融合量化 6/8 个投影 · 已回退（输入布局 2）'
+  const row = { event: 'base_quantization', seq: 3, time: 1, message } as EventRow
+  assert.equal(eventText({ ...row, load_seconds: 2.646 }), '底模加载　' + message + ' · 主干加载 2.65 秒')
+  assert.match(eventText({ ...row, load_seconds: 0.002 }), /不足 0\.01 秒/)
+  assert.equal(eventText({ ...row, load_seconds: -3 }), '底模加载　' + message)
+  assert.equal(
+    eventText({ event: 'base_quantization', seq: 3, time: 1, message } as EventRow),
+    '底模加载　' + message,
+  )
+})
+test('load progress stays separate from optimizer updates and loss history', () => {
+  const run = { status: 'running', stage: 'train', seq: 3, progress: { step: 10 } } as Run
+  const activity = { event: 'model_loading', seq: 4, time: 1, completed: 125, total: 252 }
+  const updated = applyEvents(run, [activity], [])!
+  assert.equal(stageText(updated.run), '加载底模投影 125 / 252')
+  assert.equal(eventText(activity), '加载底模投影 125 / 252')
+  assert.equal(updated.run.progress?.step, 10)
+  assert.deepEqual(updated.points, [])
+})
 test('a deferred token plan updates totals and resume position without recording a step', () => {
   const { pending, confirmed } = contract.deferred_plan
   const row = { seq: 5, start_step: 0, plan: pending } as Run

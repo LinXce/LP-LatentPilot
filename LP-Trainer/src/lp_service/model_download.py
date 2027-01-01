@@ -8,13 +8,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from lp_trainer.components.registry import REGISTRY
-from lp_trainer.files import enclosing_run, file_stamp, fingerprint, plain_path
+from lp_trainer.files import file_stamp, fingerprint, plain_path
 from lp_trainer.models import hubs, transfer
 
 from . import model_packages
 from .catalog import BASE
 from .errors import require
 from .library_content import resolve_path
+from .model_locations import destination
 from .model_scan import local_stamps, verify
 from .onboarding import add_model
 
@@ -30,15 +31,6 @@ class Plan:
     components: dict
     folder: Path
     title: str
-
-
-def _destination(roots, ref):
-    require(isinstance(ref, str), "请选择已授权的下载目录")
-    folder = roots.resolve(ref, ("models",)) if ref else plain_path(roots.data / "models")
-    require(not folder.exists() or folder.is_dir(), "下载目录被同名文件占用")
-    require(not ref or folder.is_dir(), "请选择模型目录")
-    require(enclosing_run(folder) is None, "不能将模型下载到训练输出中")
-    return folder
 
 
 def _file_status(path, file):
@@ -59,7 +51,7 @@ def prepare(roots, body):
     source, local = body.get("source", "auto"), body.get("local", {})
     require(isinstance(base, str) and base in REGISTRY.models, "请选择支持的底模")
     require(isinstance(source, str) and (source == "auto" or source in hubs.SOURCES), "请选择可用下载源")
-    folder = _destination(roots, body.get("folder", ""))
+    folder = destination(roots, body.get("folder", ""))
     options = model_packages.choices(base)
     require(isinstance(parts, dict) and parts.keys() == options.keys() and isinstance(local, dict)
             and local.keys() <= options.keys() and all(isinstance(v, str) for v in local.values()),

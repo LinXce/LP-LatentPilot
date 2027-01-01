@@ -5,13 +5,170 @@ import { link, newBlock, node, offline, readWorkflow } from '../src/flow/graph.t
 import { effective, expandParts, exposeKernels } from '../src/flow/modules.ts'
 import { fieldOwner } from '../src/flow/preparation.ts'
 import { trainingTemplate } from '../src/flow/trainingTemplates.ts'
-import { applyTrial, tuningContext, type Trial } from '../src/flow/tuning.ts'
+import {
+  applyTrial,
+  batchImpact,
+  rerankBatch,
+  tuningContext,
+  type Trial,
+  type Tuning,
+} from '../src/flow/tuning.ts'
 import type { Params, Workflow } from '../src/flow/types.ts'
+import type { Check } from '../src/flow/checkReport.ts'
+import { batchAdjustment } from '../src/flow/batchAdvice.ts'
 
 const create = () => trainingTemplate('moss_image_base').create()
 const rt = (w: Workflow) => node(w, 'runtime')!
 const specs = offline.capabilities.nodes
 const trial: Trial = { id: 'prefetch', it_per_sec: 2, changes: { prefetch_batches: 2 } }
+
+test('同批量实测建议仅更改批次，拒绝失效计划、超预算和完整续训', () => {
+  const flow = create()
+  const task = node(flow, 'train')!
+  Object.assign(task.params, { 'training.batch_size': 1, 'training.gradient_accumulation_steps': 4 })
+  const row = {
+    batch: 1,
+    accumulation: 4,
+    examples: 100,
+    steps_per_epoch: 25,
+    total_steps: 75,
+    partial: false,
+    dropped: 0,
+    it_per_sec: 1,
+    median_it_per_sec: 1,
+    peak_reserved_mib: 3000,
+  }
+  const good = {
+    id: 'ok',
+    scope: 'train',
+    state: 'ready',
+    target: flow.target,
+    plan: { examples: 100, batches: 100, steps_per_epoch: 25, total_steps: 75, total_epochs: 3 },
+    effective: { training: { batch_size: 1, gradient_accumulation_steps: 4 } },
+    batch_offer: {
+      goal: 'balanced',
+      current: row,
+      suggested: { ...row, batch: 2, accumulation: 2, it_per_sec: 1.1 },
+      measurements: 2,
+      measured_at: 1234,
+      covered: 100,
+      worst_reserved_mib: 3300,
+      budget_mib: 4400,
+    },
+  } satisfies Check
+  const copy = structuredClone(flow)
+  const next = batchAdjustment(flow, offline, good)!
+  assert.deepEqual(
+    next.nodes.filter((n) => n.id !== task.id),
+    flow.nodes.filter((n) => n.id !== task.id),
+  )
+  assert.deepEqual(next.nodes.find((n) => n.id === task.id)?.params, {
+    ...task.params,
+    'training.batch_size': 2,
+    'training.gradient_accumulation_steps': 2,
+  })
+  assert.deepEqual(flow, copy)
+  for (const bad of [
+    { state: 'failed' },
+    { target: 'old' },
+    { effective: { ...good.effective, resume: { state: 'previous' } } },
+    { plan: { ...good.plan, total_steps: 76 } },
+    { batch_offer: { ...good.batch_offer, budget_mib: 2950 } },
+    ...[
+      { examples: 99 },
+      { partial: true },
+      { batch: 3 },
+      { accumulation: 1 },
+      { batch: 0.5, accumulation: 8 },
+    ].map((x) => ({
+      batch_offer: { ...good.batch_offer, suggested: { ...good.batch_offer!.suggested, ...x } },
+    })),
+  ])
+    assert.equal(batchAdjustment(flow, offline, { ...good, ...bad } as Check), undefined)
+})
+
+test('批次复用同组实测，切换目标不修改原始输入，明确训练量差异', () => {
+  const job: Tuning = {
+    phase: 'complete',
+    id: 'fixed',
+    target: 'train',
+    recommended: 'current',
+    work: {
+      goal: 'throughput',
+      effective_batch: 4,
+      batch: 1,
+      accumulation: 1,
+      requested_accumulation: 1,
+      bucket: [1024, 1024],
+      warmup: 2,
+      measured: 5,
+      source_plan: {
+        batch: 1,
+        accumulation: 1,
+        steps_per_epoch: 9,
+        total_steps: 90,
+        examples: 9,
+        dropped: 0,
+        partial: false,
+      },
+    },
+    batch_choices: {
+      throughput: { id: 'batch_4' },
+      balanced: {
+        id: 'batch_2',
+        saving: {
+          reference: 'batch_4',
+          saved_mib: 256,
+          rate_ratio: 0.99,
+          median_ratio: 1,
+          threshold: 0.98,
+        },
+      },
+      memory: null,
+    },
+  }
+  const picked = rerankBatch(job, 'balanced')
+  assert.equal(picked.recommended, 'batch_2')
+  assert.equal(picked.saving?.saved_mib, 256)
+  assert.equal(job.work?.goal, 'throughput')
+  assert.equal(job.saving, undefined)
+  assert.equal(rerankBatch(picked, 'memory').recommended, null)
+  assert.equal(rerankBatch(picked, 'throughput').saving, undefined)
+  assert.equal(rerankBatch({ ...job, phase: 'testing' }, 'balanced').work?.goal, 'throughput')
+  assert.equal(
+    batchImpact(job, {
+      id: 'batch_2',
+      changes: {},
+      batch: 2,
+      accumulation: 2,
+      steps_per_epoch: 3,
+      total_steps: 30,
+      examples: 9,
+      dropped: 0,
+    }),
+    '有效批量上限 1 → 4，每轮步数 9 → 3，总步数 90 → 30',
+  )
+  assert.equal(batchImpact(job, { id: 'batch_2', changes: {} }), '')
+})
+
+test('manual native FP8 decode and ConvRot comparisons retain the original storage and compute mode', () => {
+  for (const key of ['fp8_decode', 'convrot'] as const) {
+    const w = create()
+    if (key === 'fp8_decode')
+      Object.assign(rt(w).params, {
+        'runtime.compute_mode': 'fast_bf16',
+        'runtime.base_storage': 'fp8',
+      })
+    const before = effective(w, rt(w))
+    const result = applyTrial(w, rt(w), w.target, offline, {
+      id: `${key}_native`,
+      it_per_sec: 1.01,
+      changes: { [key]: 'legacy' },
+    })
+    const next = readWorkflow(JSON.stringify({ ...w, nodes: result.nodes, edges: result.edges }))
+    assert.deepEqual(effective(next, rt(next)), { ...before, ['runtime.' + key]: 'legacy' })
+  }
+})
 
 test('batch sweep only edits the active task and isolates a common batch input', () => {
   let w = create()

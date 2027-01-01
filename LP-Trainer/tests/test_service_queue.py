@@ -319,6 +319,25 @@ class QueueTests(unittest.TestCase):
         with self.assertRaisesRegex(Problem, "生效配置已改变"):
             self.add(changed)
 
+    def test_loading_activity_in_a_reopened_store_does_not_advance_training(self):
+        key = self.add()
+        actor = self.store.claim(key)
+        self.store.begin_stage(key, actor, "train")
+        before = self.store.get(key)
+        stream = io.BytesIO()
+        for n in (0, 32, 999):
+            row = dict(v=1, run_id=key, event="model_loading", completed=n, total=252)
+            stream.write(("[LP_EVENT] " + json.dumps(row) + "\n").encode())
+        stream.seek(0)
+        collect(self.store, key, actor, "train", before["plan"], stream, finished=True)
+        store = Store(self.home)
+        after = store.get(key)
+        self.assertEqual(after["activity"]["event"], "model_loading")
+        self.assertEqual(after["activity"]["completed"], 32)
+        self.assertEqual(after["progress"], before["progress"])
+        self.assertEqual(after["plan"], before["plan"])
+        self.assertEqual([e["completed"] for e in store.events(key) if e["event"] == "model_loading"], [0, 32])
+
     def test_disk_guard_pauses_queue_even_if_last_write_fails(self):
         first = self.add()
         second = self.add({**self.body, "request_id": uuid.uuid4().hex})

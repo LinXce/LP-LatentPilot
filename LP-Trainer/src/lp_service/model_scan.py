@@ -135,16 +135,13 @@ def _matches(files, key, model, recognized, warnings):
 
 
 def _precision(part, details):
+    from lp_trainer.models.projection_storage import encoded_name
+
+    if profile := details.get("projection_formats"):
+        return " + ".join(profile)
     layouts = details.get("quantization", {})
-    formats = {v["format"] for v in layouts.values()}
-    if "asym_w4a8_int8" in formats:
-        return "W4A8"
-    if "nvfp4" in formats:
-        return "NVFP4"
-    if "int8_tensorwise" in formats:
-        return "INT8 ConvRot" if any(q["rotation"] for q in layouts.values()) else "INT8"
-    if "float8_e4m3fn" in formats:
-        return "FP8"
+    if layouts:
+        return " + ".join(sorted({encoded_name(v) for v in layouts.values()}))
     if part == "tokenizer":
         return ""
     file = next((item["path"] for item in details.get("files", []) if item["path"].endswith(".safetensors")), None)

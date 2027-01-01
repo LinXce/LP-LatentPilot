@@ -107,7 +107,7 @@ await withPage(async (page, server) => {
   await bounds()
   await page.getByLabel('下载源', { exact: true }).selectOption('ms')
   await page.getByLabel('下载底模', { exact: true }).selectOption('anima')
-  await page.getByText(/Anima 需要浮点源文件/).waitFor()
+  await page.getByText(/Anima 下载清单提供 BF16 主干/).waitFor()
   assert.equal(await button('INT8 ConvRot').count(), 0)
   await page.getByLabel('下载底模', { exact: true }).selectOption('krea2')
   await page.getByText(/请选择已获授权的本地主模型/).waitFor()

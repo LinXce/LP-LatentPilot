@@ -225,6 +225,9 @@ const families = {
   krea2: { name: 'Krea 2 RAW', rank: 16 },
 } as const
 type Base = keyof typeof families
+export function hasRecipe(base: string): base is Base {
+  return Object.hasOwn(families, base)
+}
 export type MossVariant = 'Base' | 'SFT'
 type Purpose = '快速试训' | '常规训练' | 'Slider LoRA'
 

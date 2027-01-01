@@ -46,6 +46,8 @@ export const operatorKeys = [
   'runtime.attention_backend',
   'runtime.norm_rope',
   'runtime.fp8_decode',
+  'runtime.fp8_gemm',
+  'runtime.nvfp4_forward',
   'runtime.lokr_mix',
   'runtime.ffn_chunk_rows',
   ...int8Keys,
@@ -70,6 +72,10 @@ export function enabled(
         kind === 'kernels' || kind === 'int8_kernel' || p['runtime.compute_mode'] === 'fast_bf16' || planned
       )
     if (p['runtime.kernel_mode'] === 'legacy') return false
+    if (key === 'runtime.fp8_gemm' || key === 'runtime.nvfp4_forward')
+      return (
+        kind === 'kernels' || kind === 'int8_kernel' || p['runtime.compute_mode'] === 'fast_bf16' || planned
+      )
     if (key === 'runtime.lokr_projection' && p['runtime.int8_gemm'] === 'legacy') return false
     // The same gate switch can also serve a downstream LoKr branch.
     if (

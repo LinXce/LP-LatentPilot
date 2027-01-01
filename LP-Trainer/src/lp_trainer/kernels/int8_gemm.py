@@ -6,6 +6,7 @@ import torch
 from ..models import convrot_mma, int8_ops
 from ..models.nvrtc import compile_kernel
 from . import gemm_order
+from .byte_gemm import direct_group, launch as _launch
 from .hardware import int8_gemm, tuned_moss
 from .validation import Dispatch
 
@@ -17,6 +18,12 @@ def _compile(device, kind, grouped=False, split=False):
     with torch.cuda.device(device):
         if kind == "inverse":
             return convrot_mma.build(True, inplace=True)
+        if kind == "butterfly":
+            from ..models.int8_kernels import inplace_inverse
+
+            return inplace_inverse()
+        if kind == "direct":
+            return compile_kernel("#define LP_DIRECT 1\n" + SOURCE, "lp_int8_gemm")
         narrow = isinstance(kind, tuple)
         rank = kind[0] if narrow else (0 if kind == "lokr" else kind)
         header = f"#define RANK {rank}\n#define LOKR {int(kind == 'lokr')}\n#define LP_LORA_K8 {int(narrow)}\n"
@@ -24,28 +31,12 @@ def _compile(device, kind, grouped=False, split=False):
         return compile_kernel(header + SOURCE, "lp_int8_gemm")
 
 
-def _launch(kernel, codes, rhs, steps, scale, out, backward, low=None, up=None, alpha=1., *,
-            lokr=False, group=0, split=None):
-    rows, cols = out.shape
-    args = [codes, rhs, steps, scale, out, rows, cols, codes.size(1) // 16,
-            0 if backward else scale.numel()]
-    if lokr:
-        args.append(float(alpha))
-    elif up is not None:
-        args.extend((low, up, float(alpha)))
-    if split is not None:
-        args.extend(split)
-    tiles = (rows + 127) // 128
-    grid = (group, cols // 128, (tiles + group - 1) // group) if group else (cols // 128, tiles, 1)
-    kernel(grid=grid, block=(128, 1, 1), args=args)
-
-
-def _valid(codes, rhs, steps, scale, backward, rank):
+def _valid(codes, rhs, steps, scale, backward, rank, *, direct=False):
     rows, inner = codes.shape
     cols = rhs.size(1)
     return (codes.is_cuda and not torch.are_deterministic_algorithms_enabled()
             and codes.dtype == rhs.dtype == torch.int8
-            and codes.is_contiguous() and rhs.T.is_contiguous()
+            and codes.is_contiguous() and (rhs if direct else rhs.T).is_contiguous()
             and 0 < rows <= 65535 and rows * max(inner, cols) < 2**31
             and 128 <= inner <= 65536 and inner % 64 == 0 and rhs.size(0) == inner
             and 128 <= cols <= 65536 and cols % 128 == 0 and inner * cols < 2**31
@@ -64,7 +55,8 @@ def _auto(rows, inner, cols, rank, low_vram):
             (inner <= 4096 or (low_vram and inner <= 8192 and rank <= 32)))
 
 
-def _probe(kernel, parts, backward, kernels, inverse, adapter, factor, narrow=False, *, group=0, split=None):
+def _probe(kernel, parts, backward, kernels, inverse, adapter, factor, narrow=False, *,
+           group=0, split=None, direct=False):
     """Bound workspace to 129 rows. Do not advance the training generator."""
     from ..models import cuda_ops
 
@@ -75,7 +67,16 @@ def _probe(kernel, parts, backward, kernels, inverse, adapter, factor, narrow=Fa
         kernels = {k: v for k, v in kernels.items() if k != "decode_usage"}
     rng = torch.Generator(device=codes.device).manual_seed(1273)
     rows = min(codes.size(0), 129)
-    accum = cuda_ops.int8_mm(codes[:rows], rhs)
+    if direct:
+        # The reference still uses the established column-major BLAS layout.
+        # Only transpose a strip at once, including during the first shape check.
+        chunk = max(128, (2**22 // rhs.size(0)) // 128 * 128)
+        accum = torch.empty((rows, rhs.size(1)), device=codes.device, dtype=torch.int32)
+        for start in range(0, rhs.size(1), chunk):
+            index = slice(start, start + chunk)
+            accum[:, index] = cuda_ops.int8_mm(codes[:rows], rhs[:, index].T.contiguous().T)
+    else:
+        accum = cuda_ops.int8_mm(codes[:rows], rhs)
     trial = torch.empty_like(accum, dtype=torch.bfloat16)
     if split is not None:
         from .moss_split import decode
@@ -129,6 +130,8 @@ class Plan:
         self.hardware = None
         self.grouped = Dispatch()
         self.grouped_shapes = {}
+        self.direct = Dispatch()
+        self.adapter_dx = None
 
     def _get(self, kind, grouped=False, split=False):
         key = ("grouped", kind) if grouped else kind
@@ -248,10 +251,49 @@ class Plan:
             self.forward += 1
         return out
 
+    def input_gradient(self, parts, base, *, lora=None):
+        """Try dY @ W without materializing W.T. Keep the old projection available on rejection."""
+        codes, weight, steps, scale = parts
+        rows, inner = codes.shape
+        cols = weight.size(1)
+        if self.auto and not (256 <= rows <= 32768 and 1024 <= inner <= 16384 and 1024 <= cols <= 16384):
+            return self.direct.skip("shape_policy")
+        if not _valid(codes, weight, steps, scale, True, 0, direct=True):
+            return self.direct.skip("layout")
+        variant = None
+        if base.rotation:
+            variant = base.kernels.get("convrot_impl")
+            if variant not in ("butterfly", "mma") or not int8_ops.has_inverse(base.kernels, cols, base.rotation):
+                return self.direct.skip("rotation")
+        kernel = self._get("direct")
+        inverse = self._get("butterfly" if variant == "butterfly" else "inverse") if variant else None
+        if not kernel or (variant and not inverse):
+            return self.direct.skip("compiler")
+        signature = (inner, cols, variant)
+        if not self.direct.accept(signature, lambda: _probe(
+                kernel, parts, True, base.kernels, inverse, None, 1, group=1, direct=True)):
+            return None
+        out = codes.new_empty((rows, cols), dtype=torch.bfloat16)
+        if lora is None or self.adapter_dx is None or not self.adapter_dx.apply(
+                parts, out, base.lora_grad, lora, kernel, variant, inverse):
+            _launch(kernel, codes, weight, steps, scale, out, True, group=direct_group(rows))
+            if inverse:
+                inverse(out, steps, out)
+            if lora is not None:
+                base.lora_grad.add_input(out, lora)
+        self.backward += 1
+        self.dispatch.counts["used"] += 1
+        return out
+
     def summary(self):
         stats = dict(**self.dispatch.summary(), forward=self.forward, backward=self.backward,
                      adapted=self.adapted, separate_addmm=self.separate_addmm, k8_calls=self.narrow_calls,
                      grouped_calls=self.grouped.counts["used"])
+        if self.direct.counts:
+            stats["direct_input"] = self.direct.summary()
+            stats["signatures"] += len(self.direct.seen)
+        if self.adapter_dx and (adapter := self.adapter_dx.summary()):
+            stats["adapter_input"] = adapter
         if self.hardware:
             shapes = {f"{k}x3072": v for k, v in self.grouped_shapes.items()}
             stats["grouped"] = dict(**self.grouped.summary(), sm=self.hardware.sm, l2_bytes=self.hardware.l2,
@@ -271,6 +313,11 @@ def enable(model, device, runtime, emit):
         emit("kernel_fallback", operator="int8_gemm", reason="device")
         return None
     plan = Plan(device, emit, auto)
+    if (tuned_moss(cap) and runtime.get("lora_backward") != "legacy"
+            and runtime.get("lora_forward") != "legacy"):
+        from . import int8_adapter_dx
+
+        plan.adapter_dx = int8_adapter_dx.Plan()
     if tuned_moss(cap) and runtime.get("kernel_mode") == "experimental":
         from ..models.moss import MossDiT
 

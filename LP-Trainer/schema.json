@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.6.9",
+  "engine_version": "0.6.31",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -368,7 +368,8 @@
           "runtime.base_storage": [
             "native",
             "int8",
-            "fp8"
+            "fp8",
+            "nvfp4"
           ]
         },
         "objective": "flow_matching",
@@ -505,7 +506,8 @@
           "runtime.base_storage": [
             "native",
             "int8",
-            "fp8"
+            "fp8",
+            "nvfp4"
           ]
         },
         "objective": "flow_matching",
@@ -642,7 +644,8 @@
           "runtime.base_storage": [
             "native",
             "int8",
-            "fp8"
+            "fp8",
+            "nvfp4"
           ]
         },
         "objective": "flow_matching",
@@ -779,7 +782,8 @@
           "runtime.base_storage": [
             "native",
             "int8",
-            "fp8"
+            "fp8",
+            "nvfp4"
           ]
         },
         "objective": "flow_matching",
@@ -916,7 +920,8 @@
           "runtime.base_storage": [
             "native",
             "int8",
-            "fp8"
+            "fp8",
+            "nvfp4"
           ]
         },
         "objective": "flow_matching",
@@ -1062,7 +1067,8 @@
           "runtime.base_storage": [
             "native",
             "int8",
-            "fp8"
+            "fp8",
+            "nvfp4"
           ]
         },
         "objective": "flow_matching",
@@ -1208,7 +1214,8 @@
           "runtime.base_storage": [
             "native",
             "int8",
-            "fp8"
+            "fp8",
+            "nvfp4"
           ]
         },
         "objective": "flow_matching",
@@ -1345,7 +1352,8 @@
           "runtime.base_storage": [
             "native",
             "int8",
-            "fp8"
+            "fp8",
+            "nvfp4"
           ]
         },
         "objective": "flow_matching",
@@ -1484,7 +1492,8 @@
       "runtime.base_storage": [
         "native",
         "int8",
-        "fp8"
+        "fp8",
+        "nvfp4"
       ]
     },
     "objective": "flow_matching",
@@ -3345,7 +3354,7 @@
     },
     "runtime.kernel_mode": {
       "default": "auto",
-      "detail": "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。MOSS LoKr 在实际分解因子为 8 或 16 时尝试加速因子混合，INT8 加速还可合并残差。INT8 加速可并行量化逐通道梯度。MOSS LoRA 和 LoKr 可按缓存预算减少前馈层重算。256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，可能影响训练轨迹。完整续训沿用原策略。",
+      "detail": "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。MOSS LoKr 在实际分解因子为 8 或 16 时尝试加速因子混合，INT8 加速还可合并残差。可在底模加载时分块融合量化 FP16/BF16 主干，保留已有编码。INT8 加速可并行量化逐通道梯度。MOSS LoRA 和 LoKr 可按缓存预算减少前馈层重算。256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，可能影响训练轨迹。完整续训沿用原策略。",
       "choices": [
         "auto",
         "legacy",
@@ -3469,7 +3478,7 @@
     },
     "runtime.fp8_decode": {
       "default": "auto",
-      "detail": "使用 FP8 E4M3 权重时尝试直接解码为 BF16。沿用原有加速模式的独立开关，不转换底模存储格式。关闭后按块转换。",
+      "detail": "使用 FP8 E4M3 或 E5M2 权重时尝试直接解码为 BF16。沿用原有加速模式的独立开关，不转换底模存储格式。关闭后按块转换。",
       "choices": [
         "auto",
         "legacy"
@@ -3481,9 +3490,35 @@
       "multiple_of": null,
       "type": "str"
     },
+    "runtime.fp8_gemm": {
+      "default": "off",
+      "detail": "实验选项。需要 CUDA、SM 8.9 及以上、BF16 加速和 FP8 投影，可用 FP8 底模或将底模存储设为 FP8。仅前向将冻结投影输入逐行量化为 E4M3，前向与反向还量化计算输入梯度时的上游梯度。两者均可能改变训练结果。短序列、布局或编译校验不通过时退回 BF16。适配器和采样沿用原精度。",
+      "choices": [
+        "off",
+        "forward",
+        "full"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "runtime.nvfp4_forward": {
+      "default": false,
+      "detail": "实验选项。需要 NVFP4 投影、CUDA SM 12.0 或 12.1 和 BF16 加速。可直接使用四位文件或加载时量化。将输入及量化残差分别编码为四位，复用冻结权重并在一次乘法中累加。会改变前向数值。短序列或不匹配的布局改用常规计算。输入梯度与采样仍用 BF16 解码。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
     "runtime.int8_gemm": {
       "default": "auto",
-      "detail": "INT8 加速下，将矩阵乘法和反量化合并，省去完整的 INT32 中间结果。自动只选已验证的设备和形状。MOSS LoKr 可在输出缓冲区内合并缩放与相加。优先融合会尝试更多形状，仍须通过本机数值校验。启用实验融合时，MOSS 在已适配的设备上还会按矩阵尺寸与 L2 容量选择分组遍历。",
+      "detail": "INT8 加速下，将矩阵乘法和反量化合并，省去完整的 INT32 中间结果。自动只选已验证的设备和形状。反向可在读取时分块转置，节省整张权重副本。未通过本机校验时继续使用原转置路径。MOSS LoKr 可在输出缓冲区内合并缩放与相加。优先融合会尝试更多形状，仍须通过本机数值校验。启用实验融合时，MOSS 在已适配的设备上还会按矩阵尺寸与 L2 容量选择分组遍历。",
       "choices": [
         "auto",
         "legacy",
@@ -3574,11 +3609,12 @@
     },
     "runtime.base_storage": {
       "default": "native",
-      "detail": "浮点 DiT 投影的存储精度，已量化文件保持原格式",
+      "detail": "仅加载时转换浮点主干投影，保留已编码的权重，不修改文件。原生跟随模型计算精度，INT8 和 FP8 E4M3 按行缩放。NVFP4 每 16 个数共享比例，可进一步节省显存，会增加量化误差与加载耗时。使用 BF16 加速即可，不要求原生四位算力。",
       "choices": [
         "native",
         "int8",
-        "fp8"
+        "fp8",
+        "nvfp4"
       ],
       "minimum": null,
       "maximum": null,

@@ -19,6 +19,16 @@ def nvfp4_backward(capability):
     return _valid(capability) and capability[0] in (10, 12)
 
 
+def nvfp4_forward(capability):
+    # The synchronous warp instruction used here is specific to the SM12x
+    # family. The cuBLAS implementation of INT8 -> FP4 dX has different limits.
+    return _valid(capability) and tuple(capability) in ((12, 0), (12, 1))
+
+
+def fp8_gemm(capability):
+    return _valid(capability) and tuple(capability) >= (8, 9)
+
+
 def int8_gemm(capability, auto):
     # The auto tile heuristic is calibrated only for SM 120. Other supported
     # cards can opt in to the existing guarded implementation explicitly.
@@ -31,6 +41,8 @@ def filter_candidates(states, runtime, capability):
         return states
     gemm = int8_gemm(capability, runtime.get("int8_gemm", "auto") == "auto")
     supported = {
+        "fp8_gemm": fp8_gemm(capability),
+        "nvfp4_forward": nvfp4_forward(capability),
         "nvfp4_backward": nvfp4_backward(capability),
         "int8_gemm": gemm,
         "lokr_projection": gemm,
@@ -39,7 +51,7 @@ def filter_candidates(states, runtime, capability):
     # when an ordinary INT8 GEMM is selected.
     if states.get("lokr_projection") == "candidate":
         supported["ffn_gate"] = gemm
-    for key in ("fp8_decode", "muon_update", "lokr_mix"):
+    for key in ("fp8_decode", "nvfp4_decode", "muon_update", "lokr_mix"):
         supported[key] = native_bf16(capability)
     return {name: "device" if state == "candidate" and not supported.get(name, True) else state
             for name, state in states.items()}

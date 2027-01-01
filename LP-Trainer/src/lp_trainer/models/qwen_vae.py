@@ -1,13 +1,13 @@
 """Single-frame Qwen-Image VAE. Preserve Wan's spatial math without video caches."""
 
 import torch
-from safetensors import safe_open
 from torch import nn
 from torch.nn import functional as F
 
 from ..data.pixels import read_pixels
 from ..files import UserError
 from .qwen_vae_spec import cache_precision
+from .weights import _reader
 
 
 class _SpatialConv(nn.Module):
@@ -58,7 +58,7 @@ class Images:
             vae = AutoencoderKLWan()
         raw = {}
         for filename in parts["vae"]["shards"]:
-            with safe_open(filename, framework="pt", device="cpu") as state:
+            with _reader(filename, stream=False) as state:
                 raw.update({k.removeprefix("first_stage_model."): state.get_tensor(k) for k in state.keys()})
         if "conv1.weight" in raw:
             raw = convert_wan_vae_to_diffusers(raw)

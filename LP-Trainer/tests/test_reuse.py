@@ -9,11 +9,94 @@ from torch import nn
 from lp_trainer.components.adaptive import AdaptiveCache, Reading, Retention
 from lp_trainer.components.residency import Residency, groups
 from lp_trainer.models.frozen_reuse import Slot, building, queued
+from lp_trainer.models.load_progress import LoadStopped
+from lp_trainer.models.nvfp4_storage import PackedProjection, swizzle
 from lp_trainer.models.quant import FrozenProjection
 from lp_trainer.models.weights import assign
 
 
 class TestReuse(unittest.TestCase):
+    @staticmethod
+    def _packed():
+        codes = torch.arange(256 * 128).remainder(256).byte().reshape(256, 128)
+        scale = (torch.arange(256 * 16).remainder(19).reshape(256, 16) * .125).to(torch.float8_e4m3fn)
+        return PackedProjection(codes, block_scale=swizzle(scale).view(torch.float8_e4m3fn),
+                                tensor_scale=torch.tensor(.25), dtype=torch.bfloat16)
+
+    @patch("lp_trainer.models.paging.available_host_bytes", return_value=2**34)
+    def test_packed_scale_order_private_and_no_execution_state(self, _):
+        slot = Slot()
+        source = self._packed()
+        source.table = torch.ones(120)
+        source.nvfp4_forward = source.unpack = source.page = object()
+        slot.capture("id", {}, {"p": source})
+        expected = self._packed()
+        want = expected.matrix(torch.device("cpu"), torch.float32)
+        self.assertEqual(slot.size, sum(t.nbytes for t in expected.buffers()))
+        source.block.zero_()
+        for keep in (True, True, False):
+            _, layers = slot.take("id", keep)
+            layer = layers["p"]
+            self.assertIsNot(source, layer)
+            self.assertIsInstance(layer, PackedProjection)
+            self.assertTrue(all(x is None for x in (layer.unpack, layer.page, layer.table, layer.nvfp4_forward)))
+            self.assertEqual(layer.compute_dtype, torch.bfloat16)
+            torch.testing.assert_close(layer.matrix(torch.device("cpu"), torch.float32), want, rtol=0, atol=0)
+            layer.factor.zero_()
+            layer.weight.zero_()
+            layer.block.zero_()
+        self.assertFalse(slot.size)
+
+    @patch("lp_trainer.models.paging.available_host_bytes", return_value=2**34)
+    def test_stop_during_snapshot_or_restore_drops_slot(self, _):
+        slot = Slot()
+        source = self._packed()
+        for take in (False, True):
+            if take:
+                slot.capture("id", {}, {"p": source})
+            with building(NS(stopping=Mock(side_effect=[False, True]))), self.assertRaises(LoadStopped):
+                if take:
+                    slot.take("id", True)
+                else:
+                    slot.capture("id", {}, {"p": source})
+            self.assertEqual(slot.size, 0)
+            self.assertIsNone(slot.projections)
+            self.assertIsNone(slot.state)
+
+    @patch("lp_trainer.models.paging.available_host_bytes", return_value=2**34)
+    def test_changed_and_corrupt_packed_scale_invalidates_slot(self, _):
+        for field in ("weight", "block", "factor"):
+            slot = Slot()
+            slot.capture("id", {}, {"p": self._packed()})
+            slot.projections["p"][0][field][0].zero_()
+            self.assertIsNone(slot.take("id", True))
+            self.assertFalse(slot.size)
+        slot.capture("id", {}, {"p": self._packed()})
+        slot.projections["p"][0]["factor"] = (torch.tensor(float("nan")), torch.device("cpu"), 0)
+        self.assertIsNone(slot.take("id", True))
+        self.assertFalse(slot.size)
+
+    @unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available(), "CUDA opt-in")
+    @patch("lp_trainer.models.paging.available_host_bytes", return_value=2**34)
+    def test_packed_relocation_keeps_codes_scales_and_gradients(self, _):
+        cpu, gpu = torch.device("cpu"), torch.device("cuda")
+        tensors = {"first": self._packed(), "last": self._packed().to(gpu)}
+        slot = Slot()
+        slot.capture("id", {}, tensors)
+        self.assertTrue(all(v.device == cpu for record in slot.projections.values()
+                            for v, _, _ in record[0].values()))
+        _, new = slot.take("id", True, (cpu, ("last",), gpu))
+        x = torch.linspace(-1, 1, 4 * 256, device=gpu, dtype=torch.bfloat16).view(4, -1).requires_grad_()
+        for name, layer in new.items():
+            self.assertTrue(all(t.is_cuda == (name == "first") for t in layer.buffers()))
+            result = layer(x)
+            expected = tensors[name](x)
+            self.assertTrue(torch.equal(result, expected))
+            self.assertTrue(torch.equal(torch.autograd.grad(result.sum(), x)[0],
+                                        torch.autograd.grad(expected.sum(), x)[0]))
+        tensors["first"].block.zero_()
+        self.assertIsNone(slot.take("id", False))
+
     def test_clone_uses_no_module_or_training_state(self):
         slot = Slot()
         part = {"files": [{"path": "x", "sha256": "abc"}]}

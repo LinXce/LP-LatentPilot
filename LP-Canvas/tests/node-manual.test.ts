@@ -58,6 +58,16 @@ test('even plain text contains no generator markers, HTML or hidden reference de
   assert.ok(manual.includes('[返回节点索引](#节点索引)\n\n### 训练加速\n'))
 })
 
+function assertLocalOrWebLink(dest: string, base: URL) {
+  const url = new URL(dest, base)
+  if (url.protocol === 'https:') {
+    assert.ok(url.hostname, dest)
+    return
+  }
+  assert.equal(url.protocol, 'file:', dest)
+  assert.ok(existsSync(url), dest)
+}
+
 test('every node is reachable, all heading and local links resolve and all module inputs are linked', () => {
   const slug = (title: string) =>
     title
@@ -69,7 +79,7 @@ test('every node is reachable, all heading and local links resolve and all modul
   assert.equal(new Set(ids).size, ids.length)
   for (const [, dest] of manual.matchAll(/\]\(([^)]+)\)/g)) {
     if (dest.startsWith('#')) assert.ok(ids.includes(dest.slice(1)), dest)
-    else assert.ok(existsSync(new URL(dest, path)), dest)
+    else assertLocalOrWebLink(dest, path)
   }
   for (const [kind, n] of Object.entries(specs)) {
     assert.ok(sections.get('index')!.includes('[' + n.title + ']' + destination(kind)))

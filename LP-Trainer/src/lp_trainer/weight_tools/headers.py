@@ -4,33 +4,21 @@ import hashlib
 import json
 import math
 import struct
-from dataclasses import dataclass
 from pathlib import Path
 
 from ..files import UserError, atomic_file, plain_path, sha256
-
-
-@dataclass
-class Header:
-    tensors: dict
-    metadata: dict
-    offset: int
-    size: int
-    raw: bytes
-
-
-def _unique(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise UserError("权重文件头包含重复字段")
-    return result
+from ..models.formats import open_header
+from ..tensor_index import Header, open_index, unique, windowed
 
 
 def header(path: Path) -> Header:
-    from safetensors import SafetensorError, safe_open
+    from safetensors import SafetensorError
 
     if path.suffix.lower() != ".safetensors" or not path.is_file():
         raise UserError("请选择已有的 .safetensors 权重文件")
+    if windowed(path):
+        with open_index(path) as index:
+            return index.info
     try:
         with path.open("rb") as stream:
             size = path.stat().st_size
@@ -39,8 +27,8 @@ def header(path: Path) -> Header:
             if length > min(size - 8, 100_000_000):
                 raise UserError("权重文件头长度无效，文件可能不完整")
             raw = stream.read(length)
-        with safe_open(path, framework="numpy") as file:
-            content = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+        with open_header(path) as file:
+            content = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
             metadata = content.pop("__metadata__", {})
             if metadata != (file.metadata() or {}) or set(content) != set(file.keys()):
                 raise UserError("读取期间权重清单发生变化")
@@ -110,9 +98,7 @@ def rewrite(source: Path, target: Path, info: Header, names: dict, digest: str):
                 dst.write(block)
         if before.hexdigest() != digest:
             raise UserError("源文件内容已更改，请重新检查")
-        from safetensors import safe_open
-
-        with safe_open(tmp, framework="numpy") as file:
+        with open_header(tmp) as file:
             if set(file.keys()) != set(tensors) or (file.metadata() or {}) != info.metadata:
                 raise UserError("转换后张量清单核验失败")
         if sha256(tmp) != after.hexdigest():

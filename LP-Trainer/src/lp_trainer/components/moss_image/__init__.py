@@ -15,6 +15,11 @@ class MossImage(BaseModel):
     support = flow_support()
     shared_modulation = True
 
+    def storage_projection(self, raw):
+        from ...models.inputs import storage_projection
+
+        return storage_projection(raw)
+
     def inspect_transformer(self, paths):
         from ...models.inputs import inspect_part
 

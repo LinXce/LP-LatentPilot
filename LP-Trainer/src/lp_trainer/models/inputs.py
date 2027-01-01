@@ -2,8 +2,10 @@
 
 from ..files import UserError, read_json
 from .discovery import index_files, plan_models
-from .formats import open_header, quantized_headers, vae_key
+from .formats import FP8_DTYPES, mark_plain_fp8, open_header, quantized_headers, vae_key
 from .inventory import inventory
+from .nvfp4_headers import normalize as normalize_nvfp4
+from .projection_storage import source_counts
 from .tokenizer import validate as validate_tokenizer
 
 
@@ -25,7 +27,9 @@ def _local_preflight(plan):
                 available.append(path)
         if not available:
             continue
-        headers, _, _ = _headers(available, None)
+        headers, quant, auxiliary = _headers(available, None)
+        if name == "transformer":
+            normalize_nvfp4(available, headers, quant, auxiliary)
         if config.is_file() and all(p.is_file() for p in files):
             _check_headers(name, read_json(config), headers)
 
@@ -73,7 +77,8 @@ def _check_headers(name, conf, headers):
             if (name == "vae" or (name == "transformer"
                     and not (mapped.startswith("layers.") and ".proj." in mapped))):
                 raise UserError(f"{name} 不支持量化此投影 {mapped}")
-        elif info[1] not in ("BF16", "F32", "F16", "I64"):
+        elif (info[1] not in ("BF16", "F32", "F16", "I64")
+              and not (name == "transformer" and info[1] in FP8_DTYPES)):
             raise UserError(f"{name} 不支持的精度或量化格式 {info[1]} {mapped}")
         table[mapped] = info
 
@@ -120,6 +125,11 @@ def _check_headers(name, conf, headers):
         shape("bn.running_var", [conf["latent_channels"] * 4])
 
 
+def storage_projection(raw):
+    key = canonical_key("transformer", raw)
+    return key.startswith("layers.") and ".proj." in key and key.endswith(".weight")
+
+
 def inspect_part(name, paths):
     if name == "tokenizer":
         return {"directory": str(paths[0].parent) if len({p.parent for p in paths}) == 1 else ""}
@@ -127,9 +137,14 @@ def inspect_part(name, paths):
     shards = [p for p in paths if p.suffix == ".safetensors"]
     index = next(((index_files(p), p) for p in paths if p.name.endswith(".index.json")), None)
     headers, layouts, auxiliary = _headers(shards, index)
+    projection_info = {}
+    if name == "transformer":
+        normalize_nvfp4(shards, headers, layouts, auxiliary)
+        mark_plain_fp8(headers, layouts, storage_projection)
+        projection_info["projection_formats"] = source_counts(headers, layouts, storage_projection, split_qkv=True)
     _check_headers(name, cfg, headers)
     return {"config": cfg, "shards": [str(path) for path in shards],
-            "quantization": layouts, "auxiliary": auxiliary}
+            "quantization": layouts, "auxiliary": auxiliary, **projection_info}
 
 
 def describe(model: dict, *, full: bool, variant="base", acquire=False, emit=None, plan=None) -> dict:

@@ -421,6 +421,11 @@ class ServiceChecks(unittest.TestCase):
                 self.assertNotIn("native",result)
             reports.append((result,identity))
         self.assertEqual(reports[1][0]["plan"], reports[2][0]["plan"])
+        self.assertEqual(reports[2][0]["models"]["projections"], {
+            "count": 12, "source": {"FP32": 12}, "loaded": {"FP32": 12}, "quantized": 0, "preserved": 0,
+        })
+        base, _ = inspect_branch(self.roots, compile_branch(self.roots, w, "model", "model"), "model")
+        self.assertEqual(base["models"]["projections"], {"count": 12, "source": {"FP32": 12}})
         self.assertEqual(reports[1][1]["data"], reports[2][1]["data"])
         self.assertEqual(reports[1][0]["plan"]["exposure"],12)
         self.assertEqual(reports[0][0]["dataset"]["resolution_count"],3)
@@ -891,6 +896,11 @@ class ServiceChecks(unittest.TestCase):
                 self.assertEqual(view["state"], "checking")
                 self.assertEqual(view["progress"]["type"], "model_reading")
                 self.assertLess(view["progress"]["bytes"], view["progress"]["total"])
+                # Closing the service cancels pending checks. Explicitly release
+                # this read and wait for publication before testing the identity.
+                done = checks._pending[key][1]
+                release.set()
+                done.result(10)
             finally:
                 release.set()
                 checks.close()

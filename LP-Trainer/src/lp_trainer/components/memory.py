@@ -41,7 +41,14 @@ def planning_space(runtime, free, reserved=0):
     return min(free - headroom, max(0, budget - reserved))
 
 
-def preview_schedule(cfg, plan, card):
+def prefetch_enabled(runtime):
+    """The preflight and the three workers must honor the same operator policy."""
+    from ..kernels.registry import allows
+
+    return not runtime.get("low_vram") and allows({"runtime": runtime}, "weight_prefetch")
+
+
+def preview_schedule(cfg, plan, card, *, host=None):
     """Describe the minimum placement. Never bind volatile free memory into run identity."""
     runtime = cfg["runtime"]
     result = dict(plan["schedule"], checkpoint=checkpoint_mode(cfg))
@@ -53,8 +60,13 @@ def preview_schedule(cfg, plan, card):
     if available is not None or not result["automatic"]:
         count, need = place(plan, runtime, available)
         result.update(planned_blocks=count, planned_bytes=need)
-        if count >= 2 and runtime.get("weight_prefetch") != "off" and not plan.get("nvfp4_projections"):
-            ring = 2 * max(plan["layer_bytes"][:count])
+        if prefetch_enabled(runtime):
+            ring, pinned, staging = prefetch_window(plan, count, available, need, host, 0)
+            if host is not None and count >= 2:
+                if ring:
+                    result.update(prefetch_host_bytes=pinned, prefetch_staging=staging)
+                elif prefetch_window(plan, count, available, need, None, 0)[0]:
+                    result.update(prefetch_host_limited=True)
         if available is not None:
             result["shortfall_bytes"] = max(0, need - available)
     result.update(checkpointing.decision(plan, runtime, available, need, ring))
@@ -216,16 +228,34 @@ def place(plan, runtime, free):
     return count, need
 
 
+def locked_capacity(size):
+    """Allow for pinned allocation rounding, separate from transferred bytes."""
+    return 1 << (max(1, size) - 1).bit_length()
+
+
 def prefetch_window(plan, count, free, need, host, scale_bytes):
     """Keep at most two GPU layers ready. Prefer a bounded host staging pair over no overlap."""
     if plan.get("low_vram") or count < 2 or free is None:
         return 0, 0, False
+    if plan.get("nvfp4_projections"):
+        if not plan.get("nvfp4_window"):
+            return 0, 0, False
+        # Both slots already include the FP8 group bytes. The small BF16
+        # multiplier tables are included in the fixed allocation.
+        scale_bytes = 0
     layers = plan["layer_bytes"][:count]
     window = 2 * max(layers)
     device = window + count * scale_bytes
-    available = host - plan["checkpoint_host_bytes"] - 2 * 2**30
-    if available < window or free - need < device + 256 * 2**20:
+    if free - need < device + 256 * 2**20:
         return 0, 0, False
+    if host is None:  # Preview only. Live callers pass 0 on an unknown host.
+        return device, 0, False
+    # All three backbones sample host headroom *before* loading the CPU
+    # projections. Charge the source and the rounded pinned allocation together.
     pinned = sum(layers)
-    staging = available < 2 * pinned
+    available = host - pinned - plan["checkpoint_host_bytes"] - 2 * 2**30
+    slot = locked_capacity(max(layers))
+    if available < 2 * slot:
+        return 0, 0, False
+    staging = available < count * slot
     return device, window if staging else pinned, staging

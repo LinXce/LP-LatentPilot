@@ -13,17 +13,22 @@ __device__ __forceinline__ int sf_index(int row, int group, int groups) {
          + (row & 31) * 16 + ((row >> 5) & 3) * 4 + (group & 3);
 }
 
-__device__ __forceinline__ unsigned char block_scale(float peak, float tensor, float &inv) {
+__device__ __forceinline__ unsigned char block_scale(float peak, float tensor, float &inv, float &step) {
     // Quantize using the *rounded* scale the tensor cores will actually read.
     float value = (peak / 6.f) / tensor;
     unsigned short code;
     asm("cvt.rn.satfinite.e4m3x2.f32 %0, %1, %1;" : "=h"(code) : "f"(value));
     unsigned halves;
     asm("cvt.rn.f16x2.e4m3x2 %0, %1;" : "=r"(halves) : "h"(code));
-    float step;
     asm("cvt.f32.f16 %0, %1;" : "=f"(step) : "h"((unsigned short)halves));
-    inv = step == 0.f ? 0.f : 1.f / (step * tensor);
+    step *= tensor;
+    inv = step == 0.f ? 0.f : 1.f / step;
     return (unsigned char)code;
+}
+
+__device__ __forceinline__ unsigned char block_scale(float peak, float tensor, float &inv) {
+    float step;
+    return block_scale(peak, tensor, inv, step);
 }
 
 __device__ __forceinline__ unsigned pack8(const float *a, float inv) {

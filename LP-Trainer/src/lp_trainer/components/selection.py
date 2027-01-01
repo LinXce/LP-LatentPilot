@@ -58,8 +58,28 @@ class Selection:
                 raise UserError(rule.detail)
 
     def layout(self, cfg, parts, *, weights=None) -> Layout:
+        if cfg.get("runtime", {}).get("nvfp4_forward"):
+            from ..kernels.registry import has_nvfp4
+
+            if not has_nvfp4(parts.get("transformer", {}), cfg["runtime"]):
+                raise UserError("runtime.nvfp4_forward 没有可用的四位投影。请使用 NVFP4 底模、将浮点底模的"
+                                " runtime.base_storage 设为 nvfp4，或关闭「NVFP4 补偿前向」")
+        if cfg.get("runtime", {}).get("fp8_gemm", "off") != "off":
+            from ..kernels.registry import has_fp8
+
+            if not has_fp8(cfg["runtime"], parts.get("transformer", {})):
+                raise UserError("runtime.fp8_gemm 没有可用的 FP8 投影。请使用 FP8 底模、将浮点底模的"
+                                " runtime.base_storage 设为 fp8，或关闭「FP8 矩阵乘法」")
         options = cfg[self.adapter.id]
         layout = self.model.targets(cfg, parts, options)
+        if cfg.get("runtime", {}).get("base_storage") == "nvfp4":
+            from ..models.nvfp4_headers import aligned
+
+            # Frozen projections are packed even when they are outside the
+            # adapter target set. Validate all projection shapes in that block.
+            if policy := getattr(layout, "policy", None):
+                for name, (cols, rows) in policy.sizes.items():
+                    aligned(name, rows, cols)
         if not layout:
             raise UserError("未找到可训练的目标投影")
         aliases = {name: self.model.export_prefix(name) for name in layout}

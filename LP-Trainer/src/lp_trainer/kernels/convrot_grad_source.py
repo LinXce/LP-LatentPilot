@@ -1,12 +1,13 @@
-"""Fused inverse of NVFP4 dX and the detached BF16 LoRA input gradient."""
+"""Combine a BF16 ConvRot inverse and the detached LoRA input gradient."""
 
 from ..models.convrot_mma import SIGNS
-from ..models.cuda_sources import _CONVERT, _MMA
+from ..models.cuda_sources import _MMA
+from ..models.int8_sources import _ROTATION
 from .grad_source import BF16_PAIR
 
 # The previous BLAS probe chooses K=8 or K=16 only for the low-rank product.
-# ConvRot always uses the K=16 rotation defined by convrot_mma.build().
-DX = _CONVERT + SIGNS + BF16_PAIR + "\nnamespace rotation {\n" + _MMA + """
+# The inverse follows the exact implementation selected for the base layer.
+DX = _ROTATION + SIGNS + BF16_PAIR + "\nnamespace rotation {\n" + _MMA + """
 }
 #define LP_LORA_K8 NARROW
 """ + _MMA + r"""
@@ -21,6 +22,25 @@ extern "C" __global__ void lp_convrot_lora_dx(
     int col = blockIdx.x * 256;
     __shared__ __align__(16) unsigned tile[TILE_ROWS][128];
     __shared__ unsigned mat[RANK/2][256];
+#if LP_BUTTERFLY
+    // Two rows per warp, one 256-wide group per half-warp. Tail lanes
+    // still participate in every butterfly shuffle and write zero padding.
+    #pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        int y = 2 * (j * warps + warp) + lane / 16;
+        int x = lane & 15;
+        float v[16] = {};
+        if (base+y < rows)
+            read_scaled((const uint4 *)dx, (base+y)*(cols/16) + col/16 + x, v);
+        rotate_group(v);
+        #pragma unroll
+        for (int h = 0; h < 2; ++h) {
+            float *p = v + h * 8;
+            uint4 pairs = make_uint4(pack(p[0],p[1]), pack(p[2],p[3]), pack(p[4],p[5]), pack(p[6],p[7]));
+            ((uint4 *)tile[y])[(2*x+h) ^ (y & 7)] = pairs;
+        }
+    }
+#else
     #pragma unroll
     for (int j = 0; j < 8; ++j) {
         int y = j * warps + warp;
@@ -28,6 +48,7 @@ extern "C" __global__ void lp_convrot_lora_dx(
         uint4 v = base+y < rows ? ((const uint4 *)dx)[offset] : make_uint4(0,0,0,0);
         ((uint4 *)tile[y])[lane ^ (y & 7)] = v;
     }
+#endif
     #pragma unroll
     for (int c = t; c < 256; c += warps * 32) {
         #pragma unroll
@@ -60,6 +81,7 @@ extern "C" __global__ void lp_convrot_lora_dx(
         addend[j][0] = pack(delta[j][0], delta[j][1]);
         addend[j][1] = pack(delta[j][2], delta[j][3]);
     }
+#if !LP_BUTTERFLY
     unsigned lo = signs(group ^ (2 * pair)), hi = signs(group ^ (2 * pair) ^ 8);
     float acc[16][4] = {};
     #pragma unroll
@@ -74,13 +96,19 @@ extern "C" __global__ void lp_convrot_lora_dx(
             rotation::mma(acc[2*j+1], a, b, c, d, hi ^ mask, lo ^ mask);
         }
     }
+#endif
     #pragma unroll
     for (int j = 0; j < 16; ++j) {
         #pragma unroll
         for (int h = 0; h < 2; ++h) {
             if (row + 8*h < rows) {
                 int i = (row + 8*h) * (cols/2) + (col+half_col)/2 + j*4 + pair;
-                dx[i] = add(pack(acc[j][2*h], acc[j][2*h+1]), addend[j][h]);
+#if LP_BUTTERFLY
+                unsigned base_pair = tile[y+8*h][(half_col/2+j*4+pair) ^ (group*4)];
+#else
+                unsigned base_pair = pack(acc[j][2*h], acc[j][2*h+1]);
+#endif
+                dx[i] = add(base_pair, addend[j][h]);
             }
         }
     }

@@ -12,7 +12,7 @@ from ...models.qwen_vae import Images
 from .. import checkpointing
 from ..adapters.base import uses_dropout
 from ..flow import FlowSession
-from ..memory import activation_budget, device_space, place, prefetch_window
+from ..memory import activation_budget, device_space, place, prefetch_enabled, prefetch_window
 from ..projection_policy import first_adapted
 from ..scheduling import partial_attention
 from .backbone import load_dit
@@ -98,7 +98,7 @@ class AnimaSession(FlowSession):
         retain = staging = False
         prefetch = pinned = keep = extra = modulation = partial = 0
         caching = fast and free is not None and not runtime.get("low_vram")
-        if caching and runtime.get("weight_prefetch") != "off":
+        if caching and prefetch_enabled(runtime):
             prefetch, pinned, staging = prefetch_window(plan, self.offloaded, free, need,
                                                         available_host_bytes(), 13 * BASE.width * 4)
         eager = checkpointing.resolve(plan, runtime, free, need, prefetch)
@@ -120,8 +120,8 @@ class AnimaSession(FlowSession):
                  compute_mode=mode, retained_attention=retain, retained_blocks=keep, retention_bytes=extra,
                  modulation_bytes=modulation, retained_attention_blocks=partial)
         self.warn_memory(free, need)
-        model = load_dit(run.parts["transformer"], device, dtype, self.offloaded, runtime["base_storage"],
-                         accelerate_compression=fast, low_vram=runtime.get("low_vram", False))
+        model = self.load_transformer(load_dit, dtype, self.offloaded)
+        self.fused |= hasattr(self, "nvfp4_usage")
         self.model = model
         model.gradient_checkpointing = cfg["training"]["gradient_checkpointing"] and not eager
         model.activation_offload = runtime["activation_offload"]
@@ -153,7 +153,7 @@ class AnimaSession(FlowSession):
                 groups = [tuple(model.get_submodule(path(i, name)) for name in TARGETS["all"])
                           for i in range(self.offloaded)]
                 active = enable_prefetch(model, self.offloaded, device, run.emit, groups=groups, staging=staging)
-                staging = bool(active and getattr(active, "staging", staging))
+            staging = self.track_prefetch(active)
             run.emit("acceleration", compute_mode=mode, fused_kernels=self.fused,
                      prefetched_blocks=self.offloaded if active else 0, staging=staging and bool(active),
                      retained_attention=retain, retained_blocks=keep, retained_attention_blocks=partial)

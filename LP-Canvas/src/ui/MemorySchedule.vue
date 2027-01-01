@@ -1,10 +1,28 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Cpu } from '@lucide/vue'
-import type { MemorySchedule } from '../flow/checkReport'
+import type { MemorySchedule, ProjectionStorage } from '../flow/checkReport'
 import { bytes } from '../format'
 
-const props = defineProps<{ schedule: MemorySchedule; operators?: Record<string, string> }>()
+const props = defineProps<{
+  schedule: MemorySchedule
+  operators?: Record<string, string>
+  profile?: ProjectionStorage
+}>()
+const migration = computed(() => {
+  const { depth, planned_blocks, manual_blocks } = props.schedule
+  if (depth && (planned_blocks ?? manual_blocks) >= depth)
+    return '所有块已安排卸载，没有多余的常驻投影可迁移。'
+  const loaded = props.profile?.loaded
+  const formats =
+    loaded &&
+    Object.entries(loaded)
+      .filter(([key, n]) => n > 0 && /^(INT8|FP8|NVFP4|W4A8)\b/.test(key))
+      .map(([key]) => key)
+  if (formats?.length === 0) return '当前主干没有可单独迁移的量化投影。'
+  const label = formats?.join('、') ?? '量化'
+  return `显存紧张时，可在两次更新之间把部分 ${label} 冻结投影移回内存，余量稳定后逐块恢复。`
+})
 const checkpointLabels = {
   off: '已关闭',
   compact: '分段重算与卸载',
@@ -38,6 +56,14 @@ const placement = computed(() => {
     <dl>
       <dt>卸载块数</dt>
       <dd>{{ placement }}</dd>
+      <template v-if="schedule.prefetch_host_limited || schedule.prefetch_host_bytes">
+        <dt>权重预取</dt>
+        <dd v-if="schedule.prefetch_host_limited">系统内存余量不足，预计按需换入</dd>
+        <dd v-else-if="schedule.prefetch_host_bytes">
+          {{ schedule.prefetch_staging ? '双缓冲暂存' : '预取缓冲' }} · 数据约
+          {{ bytes(schedule.prefetch_host_bytes) }}
+        </dd>
+      </template>
       <dt>梯度检查点</dt>
       <dd>
         <template v-if="schedule.auto_checkpoint">自动 ·</template>
@@ -63,7 +89,7 @@ const placement = computed(() => {
       超过行数上限时使用 FFN 分块，保留检查点并跳过整块缓存。
     </p>
     <p v-if="schedule.dynamic_offload">
-      显存紧张时，可在两次更新之间把部分冻结的 INT8 或 FP8 权重移回内存，余量稳定后逐块恢复。
+      {{ migration }}
       <template v-if="schedule.margin_bytes">
         训练预留已增加 {{ bytes(schedule.margin_bytes) }} 余量。
       </template>

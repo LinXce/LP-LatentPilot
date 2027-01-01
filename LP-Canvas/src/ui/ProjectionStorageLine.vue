@@ -1,0 +1,85 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { ArrowRight, Layers } from '@lucide/vue'
+import type { ProjectionStorage } from '../flow/checkReport'
+import type { Params } from '../flow/types'
+const props = defineProps<{ profile: ProjectionStorage; runtime?: Params }>()
+function label(entries: Record<string, number>) {
+  const all = Object.entries(entries)
+  return all.map(([name, count]) => (all.length === 1 ? name : name + ' × ' + count)).join(' + ')
+}
+const notes = computed(() => {
+  const { count, preserved, quantized } = props.profile
+  const { runtime, profile } = props
+  const loaded = profile.loaded ?? profile.source
+  const packed = !loaded.NVFP4
+    ? ''
+    : runtime?.nvfp4_forward === true
+      ? '计划使用 NVFP4 补偿前向，输入梯度沿用 BF16'
+      : runtime?.compute_mode === 'fast_bf16'
+        ? '四位权重按投影解码，使用 BF16 加速'
+        : '四位权重按投影解码，可选 BF16 加速'
+  const fp8 = Object.keys(loaded).some((key) => key.startsWith('FP8'))
+    ? runtime?.fp8_gemm === 'full'
+      ? '计划使用 FP8 前向与输入梯度'
+      : runtime?.fp8_gemm === 'forward'
+        ? '计划使用 FP8 前向，输入梯度沿用 BF16'
+        : ''
+    : ''
+  if (quantized === undefined) return [count + ' 个投影', packed].filter(Boolean).join(' · ')
+  return [
+    quantized ? quantized + ' 个加载时量化' : '',
+    preserved ? (preserved === count ? '全部保留原编码' : preserved + ' 个保留原编码') : '',
+    !quantized && !preserved ? '未启用量化' : '',
+    packed,
+    fp8,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+})
+</script>
+<template>
+  <div
+    class="projection-storage"
+    aria-label="底模投影精度"
+    title="仅统计训练主干的投影权重。加载时转换不会改写磁盘底模。"
+  >
+    <Layers :size="14" aria-hidden="true" />
+    <span>
+      底模文件
+      <b>{{ label(profile.source) }}</b>
+    </span>
+    <template v-if="profile.loaded">
+      <ArrowRight :size="14" aria-hidden="true" />
+      <span>
+        加载后
+        <b>{{ label(profile.loaded) }}</b>
+      </span>
+    </template>
+    <small>{{ notes }}</small>
+  </div>
+</template>
+<style scoped>
+.projection-storage {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--sub);
+}
+.projection-storage svg {
+  flex: none;
+  color: var(--a);
+}
+.projection-storage b {
+  font-weight: 600;
+  color: var(--fg);
+}
+.projection-storage small {
+  color: var(--sub);
+  font-size: 12px;
+}
+</style>

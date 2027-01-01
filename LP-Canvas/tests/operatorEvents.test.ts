@@ -4,6 +4,64 @@ import contract from './contract-v1.json' with { type: 'json' }
 import { operatorReport } from '../src/run/operatorEvents.ts'
 import { cacheDiagnosis, diagnosis, executionDiagnosis } from '../src/run/diagnosis.ts'
 
+test('NVFP4 weight decode is distinct from the optional four-bit input gradient', () => {
+  const report = operatorReport({
+    event: 'kernel_dispatch',
+    seq: 1,
+    time: 0,
+    operators: {
+      nvfp4_decode: { used: 17, calls: 20, fallbacks: { layout: 3 } },
+      nvfp4_backward: { used: 12, calls: 12 },
+    },
+    unused: { weight_prefetch: 'packed_prefetch' },
+  })!
+  assert.match(report.lines[0], /NVFP4 底模解码.*加速解码 17 \/ 20.*数据布局 3/)
+  assert.match(report.lines[1], /NVFP4 冻结层反向.*四位计算 12 \/ 12/)
+  assert.doesNotMatch(report.lines[2], /packed_prefetch/)
+  const info = executionDiagnosis({ op_nvfp4_decode_calls: 20, op_nvfp4_decode_used: 17 })
+  assert.equal(info?.rows[0]?.fallback, 3)
+})
+
+test('compensated NVFP4 reports logical calls separately from sequence chunks', () => {
+  const report = operatorReport({
+    event: 'kernel_dispatch',
+    seq: 1,
+    time: 0,
+    operators: { nvfp4_forward: { used: 5, calls: 6, chunks: 9, shared: 2, fallbacks: { rows: 1 } } },
+  })!
+  assert.match(
+    report.lines[0],
+    /NVFP4 补偿前向.*前向 5 次.*分段计算 9 次.*输入梯度 BF16.*复用激活编码 2 次.*输入行数 1/,
+  )
+  const info = executionDiagnosis({ op_nvfp4_forward_calls: 6, op_nvfp4_forward_used: 5 })
+  assert.equal(info?.rows[0]?.fallback, 1)
+})
+
+test('FP8 shows observed directions, transposes and activation reuse separately', () => {
+  const sample = operatorReport({
+    seq: 1,
+    time: 0,
+    event: 'kernel_dispatch',
+    operators: {
+      fp8_gemm: {
+        used: 8,
+        calls: 10,
+        forward: 6,
+        backward: 2,
+        direct: 2,
+        shared: 3,
+        fallbacks: { rows: 2 },
+      },
+    },
+  })!
+  assert.match(
+    sample.lines[0],
+    /FP8 矩阵乘法.*前向 6 次.*输入梯度 2 次.*分块转置 2 次.*复用激活编码 3 次.*输入行数 2/,
+  )
+  const info = executionDiagnosis({ op_fp8_gemm_calls: 10, op_fp8_gemm_used: 8 })
+  assert.equal(info?.rows[0]?.fallback, 2)
+})
+
 test('execution summary separates probes from measured calls and earlier cache plans', () => {
   const sample = executionDiagnosis(contract.local_tuning.execution)!
   assert.equal(sample.rows[0].fallback, 20)
@@ -73,6 +131,35 @@ test('phase diagnosis ignores missing counters, honors warmup and separates wait
   assert.match(diagnosis({ ...stats, profile_updates: 2 })!.tip, /较少/)
 })
 const row = { seq: 1, time: 1 }
+
+test('direct input gradients remain a subset of the INT8 projection totals', () => {
+  const report = operatorReport({
+    ...row,
+    event: 'kernel_dispatch',
+    operators: {
+      int8_gemm: {
+        calls: 7,
+        used: 6,
+        direct_input: { used: 2, calls: 3, fallbacks: { rotation: 1 } },
+        adapter_input: { used: 1, calls: 2, fallbacks: { gradient_unavailable: 1 } },
+      },
+    },
+  })!
+  assert.match(report.lines[0], /融合 6 \/ 7 次.*反向分块转置 2 \/ 3 次.*旋转格式 1/)
+  assert.match(report.lines[0], /合并 LoRA 输入梯度 1 \/ 2 次.*独立输入梯度未通过校验 1/)
+  const stats = executionDiagnosis({
+    op_int8_gemm_calls: 7,
+    op_int8_gemm_used: 6,
+    op_int8_direct_calls: 3,
+    op_int8_direct_used: 2,
+    op_int8_adapter_input_calls: 2,
+    op_int8_adapter_input_used: 1,
+  })
+  assert.deepEqual(
+    stats?.rows.map((r) => r.label),
+    ['INT8 矩阵融合', '反向分块转置', '合并 LoRA 输入梯度'],
+  )
+})
 test('independent operator counts and unused candidates retain the real reason', () => {
   const summary = operatorReport({
     ...row,
@@ -156,6 +243,9 @@ test('MOSS diagnostics count work and keep overlapped transfers separate', () =>
         initial_blocks: 20,
         selected_blocks: 24,
         prefetched_blocks: 24,
+        staging: true,
+        slot_hits: 40,
+        layer_requests: 42,
         copies: 42,
         copy_bytes: 2 ** 30,
         primed: 2,
@@ -172,6 +262,7 @@ test('MOSS diagnostics count work and keep overlapped transfers separate', () =>
   })!
   assert.match(report.lines[0], /2 个微批.*56 层.*43 组.*预计额外投影 92 次.*计划峰值 10 MiB/)
   assert.match(report.lines[1], /SiTU.*20 \/ 21.*ConvRot 18.*数据布局 1/)
+  assert.match(report.lines[2], /双缓冲中转.*窗口命中 40 \/ 42/)
   assert.match(report.lines[2], /搬运 42.*1.00 GiB.*跨批预取 2.*复制 118.90 ms.*计算流等待 0.08 ms/)
   assert.match(report.lines[3], /24 \/ 24.*逆旋转合并 16 \/ 18 次.*编译不可用 2/)
 })

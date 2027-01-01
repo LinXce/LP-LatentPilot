@@ -1,12 +1,11 @@
 """Freeze and cache Qwen3 + Anima's text conditioner in the text-only worker."""
 
 import torch
-from safetensors import safe_open
 
 from ...files import UserError
 from ...models.encoders import place_text_layers
 from ...models.text_attention import attention_context
-from ...models.weights import assign
+from ...models.weights import _reader, assign
 from .assets import canonical
 from .tokens import DualTokenizer
 
@@ -24,7 +23,7 @@ def _conditioner(part, device, dtype):
     model.rotary_emb = AnimaRotaryEmbedding(64).to(device)
     state = {}
     for filename in part["shards"]:
-        with safe_open(filename, framework="pt", device="cpu") as file:
+        with _reader(filename, stream=True) as file:
             for raw in file.keys():
                 key = canonical("transformer", raw)
                 if key.startswith("llm_adapter."):

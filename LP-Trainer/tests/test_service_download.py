@@ -88,6 +88,22 @@ class PartialPlanTests(unittest.TestCase):
         ):
             yield
 
+    def test_incompatible_local_projection_blocks_missing_tokenizer_before_partial_hash(self):
+        from lp_service.errors import Problem
+
+        rt = next(n for n in self.flow["nodes"] if n["kind"] == "runtime")
+        rt["params"].update({"runtime.device": "cuda", "training.precision": "bf16",
+                             "runtime.compute_mode": "fast_int8", "runtime.base_storage": "native"})
+        with patch("lp_service.devices.accelerator", return_value=None):
+            comp = compile_branch(self.roots, self.flow, "train")
+            with patch("lp_service.inspection.verification_reader", side_effect=AssertionError):
+                with self.assertRaises(Problem) as exc:
+                    inspect_branch(self.roots, comp)
+        self.assertEqual(exc.exception.info["code"], "projection_conflict")
+        self.assertEqual(exc.exception.info["adjustment"], {"runtime.base_storage": "int8"})
+        self.assertFalse(self.destination.exists())
+        self.assertFalse(self.requests)
+
     def test_partial_progress_counts_only_local_files_without_acquiring_missing_ones(self):
         from lp_trainer.models.inventory import LiveVerification
 

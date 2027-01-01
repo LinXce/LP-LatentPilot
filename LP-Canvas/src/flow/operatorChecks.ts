@@ -27,6 +27,12 @@ export function operatorIssues(
       issues.push({ host: runtime, field: 'runtime.' + field, message })
     if (r['runtime.int8_gemm'] === 'fused' && (!fast || mode !== 'fast_int8'))
       issue('int8_gemm', '矩阵优先融合需要 INT8 加速和启用融合算子，可先恢复自动')
+    if (!fast || (!planned && mode !== 'fast_bf16') || r['runtime.device'] === 'cpu') {
+      if (r['runtime.fp8_gemm'] && r['runtime.fp8_gemm'] !== 'off')
+        issue('fp8_gemm', 'FP8 矩阵乘法需要 CUDA、BF16 加速和融合算子，可关闭该选项')
+      if (r['runtime.nvfp4_forward'])
+        issue('nvfp4_forward', 'NVFP4 补偿前向需要 CUDA、BF16 加速和融合算子，可关闭该选项')
+    }
     if (r['runtime.nvfp4_backward']) {
       const [base] = selection(w, task)
       if (!base.startsWith('moss_image_') || !fast || mode !== 'fast_int8' || r['runtime.device'] === 'cpu')

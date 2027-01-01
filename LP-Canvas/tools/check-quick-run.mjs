@@ -75,6 +75,16 @@ await withPage(async (page, server) => {
     if (mode === 'cancel') {
       received.resolve(id)
       await hold.promise
+    } else if (mode === 'ready') {
+      const source = { NVFP4: 250, BF16: 2 }
+      data.models = {
+        files: {},
+        origins: {},
+        sizes: {},
+        missing: [],
+        offline: true,
+        projections: { source, loaded: source, count: 252, quantized: 0, preserved: 250 },
+      }
     } else if (mode === 'download') {
       Object.assign(data, {
         state: 'download',
@@ -113,6 +123,11 @@ await withPage(async (page, server) => {
     hold.resolve()
   }
   await button('排队运行 训练 1', dialog).waitFor()
+  const packed = dialog.locator('[aria-label="底模投影精度"]')
+  assert.match(await packed.innerText(), /四位权重按投影解码，可选 BF16 加速/)
+  await page.setViewportSize({ width: 375, height: 800 })
+  assert.ok(await packed.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await page.setViewportSize({ width: 1440, height: 900 })
   await close()
   for (mode of ['wrong-target', 'wrong-id', 'unexpected']) {
     await check.click()
@@ -134,6 +149,18 @@ await withPage(async (page, server) => {
   await page.unroute(routePattern)
   assert.equal(submissions.length, 0)
   assert.equal((await api('/runs')).total, 0)
+  // A real preflight shows what will enter the model on the chosen branch.
+  await check.click()
+  await dialog.locator('.check-tag.ready').waitFor({ timeout: 60000 })
+  const projection = dialog.locator('[aria-label="底模投影精度"]')
+  await projection.waitFor()
+  assert.match(await projection.textContent(), /底模文件\s*FP32\s*加载后\s*FP32\s*未启用量化/)
+  await page.setViewportSize({ width: 480, height: 800 })
+  assert.ok(await projection.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await close()
+  assert.equal(submissions.length, 0)
+  console.log('PASS preflight source and effective projection precision')
   // The create response can arrive after the dialog was dismissed.
   const receipt = Promise.withResolvers()
   const release = Promise.withResolvers()

@@ -2,7 +2,8 @@
 import { computed } from 'vue'
 import { AlertTriangle, ArrowRight, Check, Gauge, RotateCw, Square } from '@lucide/vue'
 import { display, label } from '../flow/labels'
-import { strategyLabel, type Trial } from '../flow/tuning'
+import { explainSaving } from '../flow/acceleration'
+import { batchImpact, rerankBatch, strategyLabel, type Trial, type BatchGoal } from '../flow/tuning'
 import ModeButtons from './ModeButtons.vue'
 import TimingBreakdown from './TimingBreakdown.vue'
 import type { Block } from '../flow/types'
@@ -50,6 +51,15 @@ const stages = {
 }
 const done = computed(() => job.value?.phase === 'complete')
 const work = computed(() => job.value?.work)
+const impact = computed(() => batchImpact(job.value, trial.value))
+function changeGoal(next: BatchGoal) {
+  if (!job.value || saving.value || goal.value === next) return
+  const updated = rerankBatch(job.value, next)
+  if (updated === job.value) return
+  goal.value = next
+  job.value = updated
+  selected.value = updated.recommended ?? undefined
+}
 const searchChoices = [
   { key: 'operators', label: '算子与显存' },
   { key: 'batch', label: '自动批次' },
@@ -86,8 +96,8 @@ const progress = computed(() => {
 const max = computed(() =>
   Math.max(0, ...(job.value?.results ?? []).map((r) => (r.inactive ? 0 : (rate(r) ?? 0)))),
 )
-const over = (r: Trial) =>
-  !!job.value?.budget_gib && (r.peak_reserved_mib ?? 0) > job.value.budget_gib * 1024
+const budget = computed(() => job.value?.selection_budget_mib ?? (job.value?.budget_gib ?? 0) * 1024)
+const over = (r: Trial) => !!budget.value && (r.peak_reserved_mib ?? 0) > budget.value
 const speed = (n: number) => n.toLocaleString('zh-CN', { maximumFractionDigits: n < 0.1 ? 5 : 3 })
 const memory = (mib?: number) =>
   mib == null ? '—' : mib < 1024 ? mib.toFixed(1) + ' MiB' : (mib / 1024).toFixed(2) + ' GiB'
@@ -101,6 +111,7 @@ const plannedHost = (r: Trial) => (r.prefetch === false ? 0 : r.execution?.initi
 const comparison = computed(() => {
   const current = job.value?.results?.[0]
   const row = trial.value
+  if (row && row.id === job.value?.recommended && job.value.saving) return explainSaving(job.value.saving)
   if (!row || row.id === current?.id || !current?.it_per_sec || !row.it_per_sec) return ''
   const gain = (row.it_per_sec / current.it_per_sec - 1) * 100
   const rate =
@@ -141,7 +152,15 @@ function back() {
       <Gauge :size="18" />
       <strong>{{ context.target?.label || '训练任务' }}</strong>
       <span :title="job?.machine?.name">{{ hardware }}</span>
-      <span v-if="context.cuda">
+      <template v-if="context.cuda && job?.selection_budget_mib">
+        <span v-if="context.budget && job.selection_budget_mib < context.budget * 1024">
+          配置 {{ context.budget }} GiB
+        </span>
+        <span title="按当前显卡可用显存和配置预算取较小值">
+          本次上限 {{ memory(job.selection_budget_mib) }}
+        </span>
+      </template>
+      <span v-else-if="context.cuda">
         {{ context.budget ? '预算 ' + context.budget + ' GiB' : '自动显存规划' }}
       </span>
     </div>
@@ -243,6 +262,17 @@ function back() {
       <p>可以随时取消。取消后丢弃本次结果，工作流保持不变。</p>
     </div>
     <template v-if="(done || running) && job?.results?.length">
+      <div v-if="done && job.batch_choices" class="batch-controls">
+        <ModeButtons
+          title="优化目标"
+          compact
+          :active="goal"
+          :choices="goals"
+          :disabled="saving"
+          @choose="changeGoal"
+        />
+        <span>沿用本次结果，切换目标无需重新测速。</span>
+      </div>
       <div class="speed-heading">
         <strong>
           {{ work?.effective_batch ? '微批 × 累积' : work?.multi_bucket ? '加权更新速度' : '更新速度' }}
@@ -355,6 +385,7 @@ function back() {
             <ArrowRight :size="13" aria-hidden="true" />
             <strong>{{ display(value) }}</strong>
           </div>
+          <p v-if="impact" class="speed-warning" role="status">应用后将改变训练计划。{{ impact }}。</p>
           <p v-if="trial.partial" class="speed-warning">
             分桶或轮末有不足一批的样本，实际有效批量可能低于目标。
           </p>
@@ -376,9 +407,19 @@ function back() {
         <p class="speed-notes">
           {{ job.cached ? '复用本机记录' : '本机实测'
           }}{{ job.measured_at ? ' · ' + new Date(job.measured_at * 1000).toLocaleString() : '' }}。
-          <template v-if="work?.effective_batch">
-            比较平均和中位吞吐中的较小值。均衡模式优先选择达到最快吞吐 95%
-            且显存更低的方案。更改批量会影响每轮步数和训练结果。
+          <template v-if="job.batch_choices">
+            最大吞吐按平均和中位速度中的较小值排序。
+            <template v-if="context.cuda">
+              均衡模式要求两项速度损失均不超过 2%，并且至少节省 128 MiB 已保留显存。
+            </template>
+            微批划分会影响样本顺序和训练结果。
+          </template>
+          <template v-else-if="work?.effective_batch">
+            比较平均和中位吞吐中的较小值。更改批量会影响每轮步数和训练结果。
+          </template>
+          <template v-else-if="job.selection_strategy === 'auto' || job.selection_strategy === 'memory'">
+            首先比较平均和中位速度。两项损失都不超过
+            {{ job.selection_strategy === 'auto' ? '2%' : '10%' }} 时， 优先采用至少节省 128 MiB 的组合。
           </template>
           <template v-else>当前设置在预算内时，平均速度和单步中位速度都提高至少 3% 才推荐更换。</template>
           短测不含加载、编码、验证、采样和保存时间。

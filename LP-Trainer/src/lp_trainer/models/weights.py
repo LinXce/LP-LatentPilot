@@ -1,14 +1,17 @@
 """Stream or map tensors into uninitialized modules without a second full copy."""
 
 import sys
+from contextlib import nullcontext
 
 import torch
 from safetensors import safe_open
 from torch import nn
 
 from ..files import UserError
+from ..tensor_index import open_index, windowed
 from .frozen_reuse import reuse
 from .inputs import canonical_key
+from .load_progress import track
 from .quant import FrozenProjection, compress
 
 
@@ -53,9 +56,17 @@ def stream_text_projections(layer):
 
 
 def _reader(filename, stream):
-    # Repeatedly mapping a combined Krea RAW on Windows can exhaust commit
-    # before get_tensor() returns. Read one tensor at a time if the destination
-    # is immediately converted. Keep mmap for native host-resident weights.
+    # A torch whole-file mapping can briefly reserve twice the size of a
+    # combined checkpoint. Window large Windows files, including native
+    # weights retained on CPU. Leave small files and POSIX readers alone.
+    if windowed(filename):
+        from .tensor_views import TensorViews
+
+        return open_index(filename, TensorViews)
+    return _direct_reader(filename, stream)
+
+
+def _direct_reader(filename, stream):
     if stream and sys.platform == "win32":
         try:
             return safe_open(filename, framework="pt", device="cpu", backend="pread")
@@ -66,7 +77,7 @@ def _reader(filename, stream):
     return safe_open(filename, framework="pt", device="cpu")
 
 
-def tensors(part, kind, *, select=None, stream=False):
+def tensors(part, kind, *, select=None, stream=False, storage="native"):
     auxiliary = set(part.get("auxiliary", ()))
     for filename in part["shards"]:
         with _reader(filename, stream) as f:
@@ -86,10 +97,24 @@ def tensors(part, kind, *, select=None, stream=False):
                 extras = {}
                 if layout:
                     extras = {role: f.get_tensor(k) for role, k in layout["tensors"].items()}
+                    if layout.get("unit_scale"):
+                        extras["scale"] = torch.ones((), dtype=torch.float32, device="cpu")
+                    if (scale := extras.get("scale")) is not None:
+                        # Validate once while the small side tensor is on the
+                        # host. Never synchronize the GPU in a forward pass.
+                        values = scale.float()
+                        if not torch.isfinite(values).all() or (values < 0).any():
+                            raise UserError(f"量化比例包含非有限值或负值 {key}")
                 rotation = layout["rotation"] if layout else 0
                 if kind == "transformer" and name.endswith(".proj.qkv.weight"):
                     prefix = name.removesuffix("qkv.weight")
                     rows = value.shape[0] // 3
+                    if not layout and storage == "nvfp4":
+                        from .nvfp4_load import factor_for
+
+                        # Match the model-manager copy, which quantizes the
+                        # unsplit projection with one shared FP32 factor.
+                        extras["shared_factor"] = factor_for(name, value)
                     for i, proj in enumerate("qkv"):
                         sl = slice(i * rows, (i + 1) * rows)
                         split = {k: (v[sl] if k != "levels" and v.numel() > 1 else v)
@@ -100,16 +125,34 @@ def tensors(part, kind, *, select=None, stream=False):
 
 
 def assign(model, part, kind, *, device="cpu", dtype=None, on_cpu=(), storage="native",
-           items=None, quantize_if=None, fp32_if=None, accelerate_compression=False, stream_if=None):
+           items=None, quantize_if=None, fp32_if=None, accelerate_compression=False, stream_if=None, encoder=None):
     """Accept an architecture-specific, bounded tensor iterator without an extra state copy."""
     streamed = _stream_linears(model, stream_if)
     expected = {key: v.shape for key, v in model.state_dict().items()}
     model.requires_grad_(False)
+
+    def eligible(key):
+        if quantize_if is not None:
+            return quantize_if(key)
+        return kind == "transformer" and key.startswith("layers.") and ".proj." in key
+
     with reuse(model, part, kind, device, dtype, on_cpu, storage, streamed, accelerate_compression) as cached:
         state, replacements = cached or ({}, {})
         if not state and not replacements:
-            _read(model, part, kind, device, dtype, on_cpu, storage, items, quantize_if, fp32_if,
-                  accelerate_compression, streamed, expected, state, replacements)
+            iterator = items if items is not None else tensors(part, kind, storage=storage)
+            source = nullcontext(iterator)
+            if kind == "transformer" and storage == "nvfp4" and encoder is not None:
+                from .scale_pipeline import preparing
+
+                source = preparing(iterator, part, expected, eligible, encoder)
+            elif (encoder is None and accelerate_compression and storage in ("int8", "fp8")
+                  and torch.device(device).type == "cuda"):
+                from .load_compression import LoadEncoder
+
+                encoder = LoadEncoder(device, storage, fused=False)
+            with source as rows:
+                _read(track(rows, part, kind, eligible), model, kind, device, dtype, on_cpu, storage,
+                      eligible, fp32_if, streamed, expected, state, replacements, encoder)
     if missing := expected.keys() - state.keys() - replacements.keys():
         raise UserError(f"{kind} 缺少张量 {', '.join(sorted(missing)[:5])}")
     result = model.load_state_dict(state, strict=False, assign=True)
@@ -120,11 +163,9 @@ def assign(model, part, kind, *, device="cpu", dtype=None, on_cpu=(), storage="n
     return model.eval()
 
 
-def _read(model, part, kind, device, dtype, on_cpu, storage, items, quantize_if, fp32_if,
-          accelerate_compression, streamed, expected, state, replacements):
-    iterator = items if items is not None else tensors(part, kind)
-    cuda_compress = accelerate_compression and torch.device(device).type == "cuda"
-    for key, value, rotation, extras in iterator:
+def _read(rows, model, kind, device, dtype, on_cpu, storage, eligible, fp32_if,
+          streamed, expected, state, replacements, encoder):
+    for key, value, rotation, extras in rows:
         if isinstance(value, FrozenProjection):
             dims = (value.out_features, value.in_features)
             if (key not in expected or key in state or key in replacements or expected[key] != dims
@@ -135,7 +176,7 @@ def _read(model, part, kind, device, dtype, on_cpu, storage, items, quantize_if,
             replacements[key] = value.requires_grad_(False)
             continue
         shape = value.shape
-        if "relative" in extras:
+        if "relative" in extras or "block_scale" in extras:
             shape = (shape[0], shape[1] * 2)
         if (key not in expected or key in state or key in replacements or expected[key] != shape):
             raise UserError(f"{kind} 中的张量未匹配 {key} {tuple(shape)}")
@@ -145,8 +186,7 @@ def _read(model, part, kind, device, dtype, on_cpu, storage, items, quantize_if,
         target = torch.float32 if keep_float else dtype or value.dtype
         if not extras and not value.is_floating_point():
             target = value.dtype
-        quantize = storage != "native" and (quantize_if(key) if quantize_if is not None else
-                                             kind == "transformer" and key.startswith("layers.") and ".proj." in key)
+        quantize = storage != "native" and eligible(key)
         if extras or paged or quantize:
             leaf = model.get_submodule(key.removesuffix(".weight"))
             embed = isinstance(leaf, nn.Embedding)
@@ -154,19 +194,29 @@ def _read(model, part, kind, device, dtype, on_cpu, storage, items, quantize_if,
                 raise UserError(f"不支持压缩含偏置或非线性投影 {key}")
             if embed and "relative" in extras:
                 raise UserError("词嵌入仅支持 INT8 / FP8 或浮点权重")
+            if quantize and storage == "nvfp4" and (not extras or extras.keys() == {"shared_factor"}):
+                from .nvfp4_load import load_projection
+
+                if kind != "transformer" or embed or rotation:
+                    raise UserError(f"不支持此 NVFP4 投影 {key}")
+                replacements[key] = load_projection(key, value, where, target, factor=extras.get("shared_factor"),
+                                                    encoder=encoder)
+                continue
+            if "block_scale" in extras:
+                from .nvfp4_storage import PackedProjection
+
+                if kind != "transformer" or embed or rotation:
+                    raise UserError(f"不支持此 NVFP4 投影 {key}")
+                # Validate and unswizzle on CPU before transferring anything.
+                # A QKV slice starts on a 128-row boundary (checked in headers).
+                replacements[key] = PackedProjection(value, dtype=dtype, **extras).to(where)
+                continue
             if extras:
                 value = value.to(where)
                 extras = {k: v.to(where) for k, v in extras.items()}
             elif quantize:
-                if paged and cuda_compress:
-                    try:
-                        value, extras["scale"] = compress(value, storage, scratch_device=device)
-                    except torch.cuda.OutOfMemoryError:
-                        # No mutation of the mapped weight has occurred. Fall back
-                        # after leaving the failed CUDA allocation's traceback.
-                        cuda_compress = False
-                if not (paged and cuda_compress):
-                    value, extras["scale"] = compress(value.to(where), storage)
+                value, extras["scale"] = (encoder.convert(value, where, paged=paged)
+                                          if encoder is not None else compress(value.to(where), storage))
             else:
                 value = value.to(device=where, dtype=target)
             replacements[key] = FrozenProjection(value, rotation=rotation, embedding=embed,

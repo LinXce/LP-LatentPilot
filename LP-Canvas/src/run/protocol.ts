@@ -156,6 +156,7 @@ export interface Activity {
   stage?: string
   items?: number
   completed?: number
+  load_seconds?: number
   total?: number
   bytes?: number
   step?: number
@@ -271,6 +272,7 @@ export function stageText(r: Pick<Run, 'stage' | 'status' | 'activity' | 'live'>
   const a = r.activity
   if (a?.event === 'training_paused' || (r.live?.paused && !r.live.pending)) return '训练已暂停'
   if (a?.event === 'calibrating') return '通道校准 ' + a.completed + ' / ' + a.total
+  if (a?.event === 'model_loading') return '加载底模投影 ' + a.completed + ' / ' + a.total
   if (a?.event === 'initializing') return 'SVD 初始化 ' + a.completed + ' / ' + a.total
   if (a?.event === 'validating') return '第 ' + a.step + ' 步验证 ' + a.completed + ' / ' + a.total
   if (a?.event === 'saving') return '正在保存第 ' + a.step + ' 步'

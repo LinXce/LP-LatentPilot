@@ -263,7 +263,10 @@ class ModeTests(unittest.TestCase):
         self.assertLess(device, 201 * MIB)
         self.assertEqual(budget(count=1), (0, 0, False))
         self.assertEqual(budget(free=6455), (0, 0, False))
-        self.assertEqual(budget(host=3600), (device, 200 * MIB, True))
+        # 2048 MiB safety + 1000 MiB checkpoints + 300 MiB resident sources
+        # + two 128 MiB pinned slots. A rounded slot can exceed payload size.
+        self.assertEqual(budget(host=3604), (device, 200 * MIB, True))
+        self.assertEqual(budget(host=3603), (0, 0, False))
         self.assertEqual(budget(host=3247), (0, 0, False))
 
     def test_math_flags_restored_after_failure(self):

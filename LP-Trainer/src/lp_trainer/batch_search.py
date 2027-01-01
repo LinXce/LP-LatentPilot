@@ -6,6 +6,7 @@ from heapq import nlargest
 from .files import UserError
 from .plan import buckets, training_plan
 from .tuning import MEASURE, WARMUP, representative
+from .tuning_choice import batch_choices
 
 GOALS = ("throughput", "memory", "balanced")
 FIELDS = ("batch_size", "gradient_accumulation_steps")
@@ -17,6 +18,12 @@ def request(effective, goal, device):
     if goal not in GOALS or (goal == "memory" and device != "cuda"):
         raise UserError("请选择吞吐量或均衡目标，最低显存仅适用于 CUDA")
     return [(effective // n, n) for n in range(min(8, effective), 0, -1) if not effective % n]
+
+
+def summary(plan, batch, accumulation):
+    return dict(batch=batch, accumulation=accumulation, steps_per_epoch=plan.steps_per_epoch,
+                total_steps=plan.total_steps, examples=plan.examples, dropped=plan.dropped,
+                partial=plan.batch_min < batch or plan.batches % accumulation != 0)
 
 
 def _candidates(checked, cfg, effective, goal):
@@ -39,9 +46,7 @@ def _candidates(checked, cfg, effective, goal):
             continue
         changes = {k: v for k, v in settings.items() if args[k] != v}
         result.append(dict(id=f"batch_{batch}" if changes else "current", changes={},
-                           training=changes, batch=batch, accumulation=accum,
-                           steps_per_epoch=plan.steps_per_epoch, total_steps=plan.total_steps,
-                           partial=plan.batch_min < batch or plan.batches % accum != 0))
+                           training=changes, **summary(plan, batch, accum)))
     if not result:
         raise UserError("没有可比较的批次组合。" + skipped[0]["reason"])
     return sorted(result, key=lambda c: c["id"] != "current"), skipped
@@ -85,6 +90,7 @@ def search(checked, cfg, effective, goal, multi_bucket):
             segments[-1]["preservation"] = True
     train = cfg["training"]
     work = dict(bucket=segments[0]["bucket"], batch=train["batch_size"], effective_batch=effective,
+                source_plan=summary(checked.plan, *(train[k] for k in FIELDS)),
                 accumulation=train["gradient_accumulation_steps"], requested_accumulation=train["gradient_accumulation_steps"],
                 multi_bucket=multi_bucket, segments=segments, goal=goal, skipped=skipped,
                 covered_batches=sum(g["batches"] for g in segments), total_batches=sum(counts),
@@ -103,20 +109,28 @@ def workload(work, option):
 
 
 def recommend(results, budget_gib, goal):
-    """Fastest sustained rate, least reserved memory or within 5% of fastest."""
-    def rate(r):
-        return min(r["it_per_sec"], r.get("median_it_per_sec", r["it_per_sec"])) * r["batch"] * r["accumulation"]
-
-    def memory(r):
-        return r.get("peak_reserved_mib", float("inf"))
-
-    usable = [r for r in results if not r.get("error") and not r.get("inactive")
-              and r.get("it_per_sec", 0) > 0 and (not budget_gib or memory(r) <= budget_gib * 1024)]
-    if not usable:
+    """Standalone, same-size workload. Service callers also know the device and target."""
+    if type(budget_gib) not in (int, float):
         return None
-    fastest = max(usable, key=rate)
-    if goal == "throughput":
-        return fastest["id"]
-    if goal == "balanced":
-        usable = [r for r in usable if rate(r) >= .95 * rate(fastest)]
-    return min(usable, key=lambda r: (memory(r), -rate(r)))["id"]
+    rows = [r for r in results if isinstance(r, dict)]
+    counts = {r["batch"] * r["accumulation"] for r in rows
+              if type(r.get("batch")) is int and type(r.get("accumulation")) is int
+              and not r.get("error") and not r.get("inactive")}
+    if len(counts) != 1:
+        return None
+    cuda = goal == "memory" or bool(budget_gib) or any("peak_reserved_mib" in r for r in rows)
+    selected = batch_choices(rows, budget_gib * 1024, counts.pop(), cuda).get(goal)
+    return selected and selected["id"]
+
+
+def rate_report(report, goal, available_mib=0):
+    """The goal has no effect on timed work. Reuse results without mutating the cache."""
+    machine = report["machine"]
+    cuda = machine["device"] == "cuda"
+    limits = (report.get("budget_gib", 0) * 1024, machine.get("total_mib"), available_mib)
+    budget = min((x for x in limits if x), default=0) if cuda else 0
+    work = {**report["work"], "goal": goal}
+    choices = batch_choices(report["results"], budget, work["effective_batch"], cuda)
+    selected = choices.get(goal) or {}
+    return {**report, "work": work, "batch_choices": choices, "selection_budget_mib": budget,
+            "recommended": selected.get("id"), "saving": selected.get("saving")}

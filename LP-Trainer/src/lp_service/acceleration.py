@@ -4,7 +4,7 @@ from lp_trainer.files import UserError, fingerprint
 from lp_trainer.kernels.hardware import native_bf16, tuned_moss
 from lp_trainer.kernels.registry import MOSS, OPERATORS, allows, candidates
 from lp_trainer.kernels.settings import validate_requests
-from lp_trainer.tuning import NATIVE_ALTERNATIVES
+from lp_trainer.tuning import OBSERVED_KERNELS
 
 from . import devices
 from .bindings import field_node
@@ -16,7 +16,7 @@ from .modules import KERNEL_FIELDS
 # an explicit edit and a fresh preflight.
 REPLAYABLE = frozenset({
     "activation_cache_mib", "weight_prefetch", "ffn_gate_cache", "attention_backend",
-    "int8_gemm", "lora_backward", *NATIVE_ALTERNATIVES,
+    *OBSERVED_KERNELS,
 })
 
 

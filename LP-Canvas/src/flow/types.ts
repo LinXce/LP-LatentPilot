@@ -122,6 +122,7 @@ export interface Capabilities {
   workflow_folder?: boolean
   output_folder?: boolean
   model_manager?: boolean
+  quantization_modes?: string[]
   closing?: boolean
   limits: { nodes: number; edges: number }
 }

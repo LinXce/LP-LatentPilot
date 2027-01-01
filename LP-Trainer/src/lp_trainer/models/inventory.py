@@ -8,6 +8,7 @@ from threading import Lock
 from time import monotonic
 
 from ..files import UserError, file_stamp, fingerprint, sha256
+from .scope import verify_headers
 from .transfer import matches
 
 _LARGE = 64 * 2**20
@@ -83,6 +84,7 @@ def inventory(plan, full, emit, inspect):
             files.append((name, path, stamp))
 
     parts = {name: {**inspect(name, paths), "files": []} for name, paths in plan.sources.items()}
+    verify_headers(parts)
     total = sum(stamp["size"] for _, _, stamp in files)
     verified = 0
     reader = verification_reader(emit, total)

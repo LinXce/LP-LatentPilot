@@ -19,8 +19,10 @@ from . import (
     history,
     library,
     model_manager,
+    model_quantize,
     runs,
     storage,
+    training_choices,
     trials,
     tuning,
     weight_copy,
@@ -132,6 +134,7 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
             with observe(records.workflows):
                 yield
         finally:
+            quantizer.close()
             downloads.close()
             monitor.close()
             tuner.close()
@@ -151,6 +154,10 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
     @app.get("/api/v1/devices")
     def device_metrics():
         return monitor.sample()
+
+    @app.post("/api/v1/training/choices")
+    def training_parameters(body: dict):
+        return training_choices.preview(roots, scheduler.store, body)
 
     @app.get("/api/v1/diagnostics")
     def diagnostics():
@@ -177,6 +184,7 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
 
     records = library.register(app, scheduler.store, roots, canvas=plain_path(canvas) if canvas else None)
     downloads = model_manager.register(app, records)
+    quantizer = model_quantize.register(app, records)
     workflow_location.register(app, records.workflows, roots)
     workflow_drafts.register(app, scheduler.store)
     dataset_gallery.register(app, roots)

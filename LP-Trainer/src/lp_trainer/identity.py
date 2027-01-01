@@ -71,7 +71,7 @@ OPTIONAL_DEFAULTS = {
                 "moss_input_fusion": False, "moss_int8_split": False, "ffn_chunk_rows": -1, "ffn_gate_cache": True,
                 "weight_prefetch": "auto", "attention_backend": "auto", "norm_rope": "auto",
                 "lokr_mix": "auto", "lokr_projection": "auto", "int8_decode": "auto",
-                "convrot": "auto", "fp8_decode": "auto"},
+                "convrot": "auto", "fp8_decode": "auto", "fp8_gemm": "off", "nvfp4_forward": False},
     "training": {"stages": [], "stage_optimizer": "restart",
                  "extra_steps": 0, "checkpoint_every": -1, "checkpoint_every_epochs": -1, "checkpoint_at_end": True,
                  "checkpoint_minutes": 0, "checkpoint_keep": 0, "checkpoint_reserve_gib": 0.,
@@ -279,13 +279,20 @@ def verify_identity(stored, expected, *, preflight=False, cfg=None):
                 runtime = {**cfg["runtime"], "lora_down": mode, "lora_int8_projections": []}
                 if settings_digest({**cfg, "runtime": runtime}) == stored["settings"]:
                     raise UserError(f"完整恢复请将 runtime.lora_down 设为 {mode}，并清空共享 INT8 的投影选择")
-        if "runtime.nvfp4_backward" in fields:
-            enabled = not cfg["runtime"].get("nvfp4_backward", False)
-            runtime = {**cfg["runtime"], "nvfp4_backward": enabled}
+        if fp8 := fields.get("runtime.fp8_gemm"):
+            for mode in fp8.choices:
+                runtime = {**cfg["runtime"], "fp8_gemm": mode}
+                if settings_digest({**cfg, "runtime": runtime}) == stored["settings"]:
+                    raise UserError(f"完整恢复的 FP8 矩阵乘法设置不匹配，请将 runtime.fp8_gemm 设为 {mode}")
+        for key, label in (("nvfp4_backward", "NVFP4 反向"), ("nvfp4_forward", "NVFP4 补偿前向")):
+            if "runtime." + key not in fields:
+                continue
+            enabled = not cfg["runtime"].get(key, False)
+            runtime = {**cfg["runtime"], key: enabled}
             if settings_digest({**cfg, "runtime": runtime}) == stored["settings"]:
                 action = "开启" if enabled else "关闭"
-                raise UserError(f"完整恢复的 NVFP4 反向设置不匹配，请{action}「NVFP4 反向」"
-                                f"（runtime.nvfp4_backward = {str(enabled).lower()}）")
+                raise UserError(f"完整恢复的 {label}设置不匹配，请{action}「{label}」"
+                                f"（runtime.{key} = {str(enabled).lower()}）")
         field = fields.get("runtime.kernel_mode")
         for policy in field.choices if field else ():
             runtime = {**cfg["runtime"], "kernel_mode": policy}

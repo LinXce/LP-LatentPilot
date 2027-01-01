@@ -124,7 +124,9 @@ class Checks:
                     result["resume_changes"] = changes
             except (Problem, ValueError, TypeError, KeyError, OSError):
                 logging.warning("无法获取续训差异，保留原预检结果", exc_info=True)
-        if result.get("error"):
+        # A structured precision mismatch already includes an exact remedy.
+        # Generic weight-file hints would incorrectly send users to rebind it.
+        if result.get("error") and result["error"].get("code") != "projection_conflict":
             from .recovery import diagnose
 
             device = comp.cfg.get("runtime", {}).get("device", "") if comp else ""

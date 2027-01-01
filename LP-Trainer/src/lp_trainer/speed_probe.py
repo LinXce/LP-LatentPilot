@@ -85,6 +85,11 @@ def release(cuda):
     if cuda:
         import torch
 
+        # Between trials only. Finish outstanding H2D transfers and establish
+        # the current CUDA context even when the trial allocated only pinned
+        # host buffers. A context-free host trim can otherwise be a no-op.
+        if torch.cuda.is_initialized():
+            torch.cuda.synchronize()
         torch.cuda.empty_cache()
         # Every candidate re-plans pinned prefetch from current free RAM. A
         # previous model may have returned GiBs to the host caching allocator,
@@ -188,8 +193,10 @@ def measure(cfg, scratch, notify, *, fast=False, four_bit=False, multi_bucket=Fa
             if option["changes"].get("attention_backend") == "flash":
                 option["changes"]["attention_backend"] = (
                     "auto" if cfg["runtime"]["attention_backend"] == "efficient" else "efficient")
-    signature = fingerprint(["timing-v4", optimize, machine, cfg, checked.parts, checked.manifest["digest"],
-                             checked.adapter_sources, checked.resume_source, options, work])
+    # A change in how the results are ranked does not invalidate a timed window.
+    signature = fingerprint(["timing-v5", optimize, machine, cfg, checked.parts, checked.manifest["digest"],
+                             checked.adapter_sources, checked.resume_source, options,
+                             {k: v for k, v in work.items() if k != "goal"}])
     if signature in known:
         return signature, None
     from .cache import encode
@@ -251,8 +258,9 @@ def measure(cfg, scratch, notify, *, fast=False, four_bit=False, multi_bucket=Fa
     unchanged(checked.parts)
     inputs = measured_inputs(input_identity(checked.samples, checked.manifest["tag_csv"]),
                              actual_hashes(checked.parts), checked.adapter_sources, checked.resume_source)
-    winner = (recommend(results, budget) if effective_batch is None
-              else batch_search.recommend(results, budget, goal))
-    return signature, {"machine": machine, "work": work, "results": results, "budget_gib": budget,
-                       "inputs": inputs, "optimized": optimize, "extra_candidates": len(options) - original_count,
-                       "recommended": winner, "measured_at": int(time.time())}
+    report = {"machine": machine, "work": work, "results": results, "budget_gib": budget,
+              "inputs": inputs, "optimized": optimize, "extra_candidates": len(options) - original_count,
+              "measured_at": int(time.time())}
+    if effective_batch is not None:
+        return signature, batch_search.rate_report(report, goal)
+    return signature, {**report, "recommended": recommend(results, budget)}

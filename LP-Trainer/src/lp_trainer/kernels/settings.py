@@ -30,10 +30,20 @@ RUNTIME_FIELDS = {
         "auto", "对自带 256 通道旋转的 INT8 权重尝试融合激活编码和逆旋转。普通 INT8 无需此项。"
         "关闭后按原步骤执行必要的旋转，NVFP4 仍使用自身的反向计算。", ("auto", "legacy")),
     "runtime.fp8_decode": Field(
-        "auto", "使用 FP8 E4M3 权重时尝试直接解码为 BF16。沿用原有加速模式的独立开关，不转换底模存储格式。"
+        "auto", "使用 FP8 E4M3 或 E5M2 权重时尝试直接解码为 BF16。沿用原有加速模式的独立开关，不转换底模存储格式。"
         "关闭后按块转换。", ("auto", "legacy")),
+    "runtime.fp8_gemm": Field(
+        "off", "实验选项。需要 CUDA、SM 8.9 及以上、BF16 加速和 FP8 投影，可用 FP8 底模或将底模存储设为 FP8。"
+        "仅前向将冻结投影输入逐行量化为 E4M3，前向与反向还量化计算输入梯度时的上游梯度。"
+        "两者均可能改变训练结果。短序列、布局或编译校验不通过时退回 BF16。适配器和采样沿用原精度。",
+        ("off", "forward", "full")),
+    "runtime.nvfp4_forward": Field(
+        False, "实验选项。需要 NVFP4 投影、CUDA SM 12.0 或 12.1 和 BF16 加速。可直接使用四位文件或加载时量化。"
+        "将输入及量化残差分别编码为四位，复用冻结权重并在一次乘法中累加。会改变前向数值。"
+        "短序列或不匹配的布局改用常规计算。输入梯度与采样仍用 BF16 解码。"),
     "runtime.int8_gemm": Field(
         "auto", "INT8 加速下，将矩阵乘法和反量化合并，省去完整的 INT32 中间结果。自动只选已验证的设备和形状。"
+        "反向可在读取时分块转置，节省整张权重副本。未通过本机校验时继续使用原转置路径。"
         "MOSS LoKr 可在输出缓冲区内合并缩放与相加。优先融合会尝试更多形状，仍须通过本机数值校验。"
         "启用实验融合时，MOSS 在已适配的设备上还会按矩阵尺寸与 L2 容量选择分组遍历。", ("auto", "legacy", "fused")),
     "runtime.ffn_chunk_rows": Field(
@@ -65,6 +75,10 @@ def validate_requests(cfg):
         raise UserError("training.muon_update 优先融合需要加速模式、启用融合算子并开启 Muon 分组更新")
     if r.get("nvfp4_backward") and not allows(cfg, "nvfp4_backward"):
         raise UserError("runtime.nvfp4_backward 需要 MOSS、CUDA、INT8 加速并启用融合算子")
+    if r.get("fp8_gemm", "off") != "off" and not allows(cfg, "fp8_gemm"):
+        raise UserError("runtime.fp8_gemm 需要 CUDA、BF16 加速并启用融合算子")
+    if r.get("nvfp4_forward") and not allows(cfg, "nvfp4_forward"):
+        raise UserError("runtime.nvfp4_forward 需要 CUDA、BF16 加速并启用融合算子")
     if r.get("moss_int8_split") and not allows(cfg, "moss_int8_split"):
         raise UserError("runtime.moss_int8_split 需要 MOSS-Image Base、LoRA（关闭 DoRA）、CUDA、INT8 加速并启用融合算子")
     if cfg.get("lora", {}).get("dora") and (r.get("lora_down", "legacy") != "legacy" or

@@ -1,10 +1,12 @@
 # ![LP-LatentPilot · 本地扩散模型微调工作台](docs/assets/readme-header.svg)
 
-**v0.6.9**　[Windows 安装](docs/Windows安装.md)　·　[Linux 安装](docs/Linux安装.md)　·　[快速试训](LP-Canvas/docs/用户节点手册.md#第一次训练)　·　[节点手册](LP-Canvas/docs/用户节点手册.md)　　 [源码启动](#从源码启动)　·　[联调记录](LP-Canvas/docs/联调与复查.md)
+**v0.6.31**　[Windows 安装](docs/Windows安装.md)　·　[Linux 安装](docs/Linux安装.md)　·　[快速试训](LP-Canvas/docs/用户节点手册.md#第一次训练)　·　[节点手册](LP-Canvas/docs/用户节点手册.md)　　 [源码启动](#从源码启动)　·　[联调记录](LP-Canvas/docs/联调与复查.md)
 
 用 **LP-LatentPilot** 在本机训练 **LoRA 和 LoKr**。第一次使用可以打开[简洁配置](LP-Canvas/docs/用户节点手册.md#简洁配置)，按底模、数据、训练和保存顺序填写常用项。需要精细控制时，切换到[训练面板](LP-Canvas/docs/用户节点手册.md#在节点上编辑或展开训练面板)或节点画布。三种视图编辑同一份工作流。训练完成后，工作流、参数和导出的权重保存在同一个任务目录。
 
 > **第一次使用**　点「新建工作流」，按底模选择「快速试训」。在「训练准备」填好模型、数据集和输出位置，先[试跑几步](LP-Canvas/docs/用户节点手册.md#先试跑几步)，确认能完成参数更新。
+
+「训练准备」里的[自动选参](LP-Canvas/docs/用户节点手册.md#自动选参)可根据底模、显卡和显存上限提供配置，也能参考同目录训练记录，确认差异后再写入。已有浮点底模可在加载时压缩，或在模型管理中另存为[量化副本](LP-Canvas/docs/用户节点手册.md#量化副本)。
 
 ## 功能一览
 
@@ -17,8 +19,8 @@
 
 | 子项目 | 版本 | 用途 |
 | --- | --- | --- |
-| [LP-Canvas](LP-Canvas/README.md) | 0.4.12 | 支持离线编辑的节点画布，提供 **55 类节点、212 个参数**。3 组底模均有快速试训、常规训练和 Slider LoRA 模板。可视化选层，支持[按参数预算分配 Rank](LP-Canvas/docs/用户节点手册.md#按参数预算分配-rank)。接入引擎后可管理资源、预检、排队并[分析训练性能](LP-Canvas/docs/用户节点手册.md#训练性能分析)。 |
-| [LP-Trainer](LP-Trainer/README.md) | 0.6.9 | 可通过命令行和原生 TOML 独立训练，也可开启本地 API。按训练目标组装组件，检查模型与数据，按提示词设置采样尺寸，分别保存权重与续训状态，可选导出 EMA 权重。支持分层 Rank、[自适应显存调度](LP-Trainer/docs/05-MOSS训练指南.md#多图微批与动态激活缓存)和按显存决定梯度重算。 |
+| [LP-Canvas](LP-Canvas/README.md) | 0.4.34 | 支持离线编辑的节点画布，提供 **55 类节点、213 个参数**。3 组底模均有快速试训、常规训练和 Slider LoRA 模板。可视化选层，支持[按参数预算分配 Rank](LP-Canvas/docs/用户节点手册.md#按参数预算分配-rank)。接入引擎后可管理资源、预检、排队并[分析训练性能](LP-Canvas/docs/用户节点手册.md#训练性能分析)。 |
+| [LP-Trainer](LP-Trainer/README.md) | 0.6.31 | 可通过命令行和原生 TOML 独立训练，也可开启本地 API。按训练目标组装组件，检查模型与数据，按提示词设置采样尺寸，分别保存权重与续训状态，可选导出 EMA 权重。支持分层 Rank、[自适应显存调度](LP-Trainer/docs/05-MOSS训练指南.md#多图微批与动态激活缓存)和按显存决定梯度重算。 |
 
 ## 训练工作流
 

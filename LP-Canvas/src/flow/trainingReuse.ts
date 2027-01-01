@@ -51,97 +51,100 @@ const same = (a: unknown, b: unknown) =>
 // Map the recorded branch by role and field, never by node id or graph order.
 // Missing optional hosts are staged here, not inserted until the user applies.
 export function prepareReuse(w: Workflow, record: RunSnapshot, catalog: Snapshot): ReusePlan {
-  const { task, host } = branchHosts(w)
   const source = readWorkflow(JSON.stringify(record.flow))
   source.target = record.target
+  return prepareSettings(w, catalog, reuseSettings(source, record, w, catalog))
+}
+
+// Both history and automatic setup edit the same real field owners, never a
+// flattened temporary configuration. Preview and apply share validation.
+export function prepareSettings(w: Workflow, catalog: Snapshot, settings: ReuseSetting[]): ReusePlan {
+  const { task, host } = branchHosts(w)
   const specs = catalog.capabilities.nodes
   const optional = optionalSettings(w, specs, task)
   const additions = new Map<string, Block>()
-  const options: Choice[] = reuseSettings(source, record, w, catalog).map(
-    ({ id, title, host: kind, values, reason, note }) => {
-      const choice: Choice = { id, title, reason, note, changes: [] }
-      if (reason) return choice
-      const block = host(kind)
-      if (!block && optional.includes(kind)) {
-        if (!additions.has(kind)) {
-          const n = newBlock(kind, 0, 0, kind === 'sample' ? { 'sample.enabled': false } : {})
-          if (kind === 'runtime') n.acceleration = 'custom'
-          additions.set(kind, n)
-        }
-        choice.add = additions.get(kind)
+  const options: Choice[] = settings.map(({ id, title, host: kind, values, reason, note }) => {
+    const choice: Choice = { id, title, reason, note, changes: [] }
+    if (reason) return choice
+    const block = host(kind)
+    if (!block && optional.includes(kind)) {
+      if (!additions.has(kind)) {
+        const n = newBlock(kind, 0, 0, kind === 'sample' ? { 'sample.enabled': false } : {})
+        if (kind === 'runtime') n.acceleration = 'custom'
+        additions.set(kind, n)
       }
-      const root = block ?? choice.add
-      if (!root || specs[root.kind]?.version !== root.version)
-        return { ...choice, reason: '当前分支没有可匹配的' + (specs[kind]?.title ?? kind) }
-      const fields = branchCatalog(w, block ?? task, catalog).fields
-      const current = effective(w, root, specs)
-      for (const [key, value] of Object.entries(values)) {
-        let owner = root
-        if (key === strategyKey) {
-          const before = policyOf(root)
-          if (before === value) continue
-          choice.changes.push({
-            owner: root.id,
-            key,
-            title: '加速策略',
-            before: policies[before],
-            after: policies[value as Policy],
-            value,
-          })
-        } else {
-          const field = fields[key]
-          if (!field) {
-            if (value !== undefined) choice.reason = '当前引擎不支持 ' + key
-            continue
-          }
-          const previous = current[key]
-          const otherUnit =
-            (isDuration(key) && durationKey(current) !== key) ||
-            (isWarmup(key) && warmupKey(current) !== key)
-          const before = previous ?? (otherUnit ? undefined : field.default)
-          // For an automatic strategy, an explicit default still pins an operator.
-          const manual = id === 'runtime'
-          const changingUnits = key === 'training.learning_rate' && id === 'optimizer'
-          if (
-            value === undefined
-              ? previous === undefined
-              : !changingUnits && same(manual ? previous : before, value)
-          )
-            continue
-          owner = fieldOwner(w, root, key, specs)
-          if (owner.kind === 'value' || providedKeys(providers(w, owner)).includes(key))
-            choice.reason = label(key) + ' 由共享参数控制，请先解除绑定'
-          else if (
-            specs[owner.kind]?.version !== owner.version ||
-            !acceptsField(owner.kind, key, field.owner, specs[owner.kind]) ||
-            parts(w, owner, specs).some((p) => p.invalid && p.fields.includes(key))
-          )
-            choice.reason = label(key) + ' 的来源连接不兼容'
-          if (
-            field.path &&
-            (typeof value !== 'string' ||
-              !/^@[a-zA-Z0-9_-]+(?:\/[^\\\0]*)?$/.test(value) ||
-              value.split('/').includes('..'))
-          )
-            choice.reason = '旧记录中没有可复用的本机路径引用'
-          const auto = '跟随策略或默认值'
-          choice.changes.push({
-            owner: owner.id,
-            key,
-            title: changingUnits ? '学习率 / Prodigy 倍率' : label(key),
-            before: manual && previous === undefined ? auto : display(key, before, field),
-            after: manual && value === undefined ? auto : display(key, value, field),
-            value,
-          })
+      choice.add = additions.get(kind)
+    }
+    const root = block ?? choice.add
+    if (!root || specs[root.kind]?.version !== root.version)
+      return { ...choice, reason: '当前分支没有可匹配的' + (specs[kind]?.title ?? kind) }
+    const fields = branchCatalog(w, block ?? task, catalog).fields
+    const current = effective(w, root, specs)
+    for (const [key, value] of Object.entries(values)) {
+      let owner = root
+      if (key === strategyKey) {
+        const before = policyOf(root)
+        if (before === value) continue
+        choice.changes.push({
+          owner: root.id,
+          key,
+          title: '加速策略',
+          before: policies[before],
+          after: policies[value as Policy],
+          value,
+        })
+      } else {
+        const field = fields[key]
+        if (!field) {
+          if (value !== undefined) choice.reason = '当前引擎不支持 ' + key
+          continue
         }
-        if (users(w, owner.id).length > 1)
-          choice.reason = (owner.label || specs[owner.kind].title) + ' 被多个训练目标共用，请先拆为独立节点'
-        if (choice.reason) break
+        const previous = current[key]
+        const otherUnit =
+          (isDuration(key) && durationKey(current) !== key) || (isWarmup(key) && warmupKey(current) !== key)
+        const before = previous ?? (otherUnit ? undefined : field.default)
+        // For an automatic strategy, an explicit default still pins an operator.
+        const manual = id === 'runtime' || (id === 'hardware' && key === 'runtime.compute_mode')
+        const changingUnits = key === 'training.learning_rate' && id === 'optimizer'
+        if (
+          value === undefined
+            ? previous === undefined
+            : !changingUnits && same(manual ? previous : before, value)
+        )
+          continue
+        owner = fieldOwner(w, root, key, specs)
+        if (owner.kind === 'value' || providedKeys(providers(w, owner)).includes(key))
+          choice.reason = label(key) + ' 由共享参数控制，请先解除绑定'
+        else if (
+          specs[owner.kind]?.version !== owner.version ||
+          !acceptsField(owner.kind, key, field.owner, specs[owner.kind]) ||
+          parts(w, owner, specs).some((p) => p.invalid && p.fields.includes(key))
+        )
+          choice.reason = label(key) + ' 的来源连接不兼容'
+        if (
+          field.path &&
+          (typeof value !== 'string' ||
+            !/^@[a-zA-Z0-9_-]+(?:\/[^\\\0]*)?$/.test(value) ||
+            value.split('/').includes('..'))
+        )
+          choice.reason = '旧记录中没有可复用的本机路径引用'
+        const auto = '跟随策略或默认值'
+        choice.changes.push({
+          owner: owner.id,
+          key,
+          title: changingUnits ? '学习率 / Prodigy 倍率' : label(key),
+          before: manual && previous === undefined ? auto : display(key, before, field),
+          after: manual && value === undefined ? auto : display(key, value, field),
+          value,
+        })
       }
-      if (!choice.reason && !choice.changes.length) choice.reason = '与当前设置一致'
-      return choice
-    },
-  )
+      if (users(w, owner.id).length > 1)
+        choice.reason = (owner.label || specs[owner.kind].title) + ' 被多个训练目标共用，请先拆为独立节点'
+      if (choice.reason) break
+    }
+    if (!choice.reason && !choice.changes.length) choice.reason = '与当前设置一致'
+    return choice
+  })
   return { original: w, options, catalog }
 }
 
@@ -208,7 +211,7 @@ export function previewReuse(plan: ReusePlan, chosen: ReadonlySet<string>) {
           n.inactive![key] = original.params[key]
         else delete n.inactive![key]
       }
-      if (option.id === 'runtime' && n.drafts?.acceleration_mode) {
+      if ((option.id === 'runtime' || option.id === 'hardware') && n.drafts?.acceleration_mode) {
         n.drafts = { ...n.drafts }
         delete n.drafts.acceleration_mode
       }

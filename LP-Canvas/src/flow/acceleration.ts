@@ -13,13 +13,40 @@ export const policies = {
 } as const
 export type Policy = keyof typeof policies
 export const policyHints: Record<Policy, string> = {
-  auto: '预检时按显卡、底模和显存预算选择算子，优先参考匹配的本机测速。',
+  auto: '按显卡、底模和预算匹配本机测速。速度损失不超过 2% 时优先节省显存。',
   speed: '梯度重算设为自动时先尝试免重算，预算不足时复用部分激活。保留手动选择。',
   memory: '减少预取和缓存，按底模尝试卸载激活与前馈分块。保留批次和分辨率。',
   precision: '优先用 BF16 计算，避开额外的激活量化。保留底模存储和适配器精度。',
   compatible: '优先沿用原有算子，适合排查加速兼容性问题。',
   custom: '直接使用手动设置与引擎默认值。已连接的算子可单独调整。',
 }
+export interface MemorySaving {
+  reference: string
+  saved_mib: number
+  rate_ratio: number
+  median_ratio: number
+  threshold: number
+}
+
+export function explainSaving(saving: MemorySaving) {
+  const percent = (v: number) => {
+    const n = Number(((v - 1) * 100).toFixed(1))
+    return (n > 0 ? '+' : '') + n + '%'
+  }
+  const ref = saving.reference === 'current' ? '当前方案' : '速度方案'
+  return (
+    '同组对比' +
+    ref +
+    '，已保留显存峰值少 ' +
+    Math.round(saving.saved_mib) +
+    ' MiB，平均速度 ' +
+    percent(saving.rate_ratio) +
+    '，中位速度 ' +
+    percent(saving.median_ratio) +
+    '。'
+  )
+}
+
 export interface AccelerationPlan {
   node: string
   strategy: Policy
@@ -38,6 +65,7 @@ export interface AccelerationPlan {
   reasons: string[]
   evidence?: {
     changes: Params
+    saving?: MemorySaving
     repeats: number
     compared: number
     it_per_sec: number

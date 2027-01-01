@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ChevronDown, Zap } from '@lucide/vue'
-import { policies, type AccelerationPlan } from '../flow/acceleration'
+import { explainSaving, policies, type AccelerationPlan } from '../flow/acceleration'
 import { display, label } from '../flow/labels'
 import { operatorAdapter } from '../flow/operatorContext'
 import OperatorCandidates from './OperatorCandidates.vue'
@@ -42,6 +42,10 @@ const summary = computed(() =>
         <br />
         所选组合实测 {{ plan.evidence.repeats }} 次 · 最近 {{ plan.evidence.it_per_sec.toFixed(3) }} it/s ·
         最高已保留 {{ gib(plan.evidence.peak_reserved_mib) }}
+        <template v-if="plan.evidence.saving">
+          <br />
+          {{ explainSaving(plan.evidence.saving) }}
+        </template>
       </p>
       <p v-for="reason in plan.reasons" :key="reason">{{ reason }}</p>
       <dl v-if="Object.keys(plan.changes).length">

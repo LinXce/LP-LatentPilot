@@ -1,0 +1,119 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { Gauge, ListChecks } from '@lucide/vue'
+import { snapshot } from '../client'
+import { errorMessage } from '../format'
+import { batchAdjustment, type BatchAdvice } from '../flow/batchAdvice'
+import { finishDraftInput } from '../flow/draftInput'
+import { activePage, doc, edit } from '../flow/editor'
+import { canAdjustChecked, check, checkExpired, preflight } from '../flow/preflight'
+import { busy, pending } from '../run/submission'
+import { closePrompt, serviceClosing } from '../desktop'
+
+const props = defineProps<{ offer: BatchAdvice }>()
+const goals = { balanced: '均衡', throughput: '最大吞吐', memory: '最低显存' }
+const locked = computed(
+  () =>
+    busy.value || !!pending.value || activePage.value.saving || closePrompt.value || serviceClosing.value,
+)
+const proposal = computed(() => {
+  if (!canAdjustChecked.value || !check.value || check.value.batch_offer !== props.offer) return
+  try {
+    const change = batchAdjustment(doc.value, snapshot.value, check.value)
+    if (change) return { change }
+  } catch (cause) {
+    return { error: errorMessage(cause) }
+  }
+})
+function percent(value: number, before: number) {
+  const delta = Number(((value / before - 1) * 100).toFixed(1))
+  return (delta > 0 ? '+' : '') + delta + '%'
+}
+const diff = computed(() => {
+  const { current: a, suggested: b } = props.offer
+  const delta = Math.round(b.peak_reserved_mib - a.peak_reserved_mib)
+  return [
+    '平均速度 ' + percent(b.it_per_sec, a.it_per_sec),
+    '中位速度 ' + percent(b.median_it_per_sec, a.median_it_per_sec),
+    delta ? '峰值已保留显存 ' + (delta > 0 ? '+' : '') + delta + ' MiB' : '峰值已保留显存相同',
+  ].join(' · ')
+})
+function apply() {
+  const next = proposal.value?.change
+  finishDraftInput()
+  if (!next || next !== proposal.value?.change || locked.value || checkExpired()) return
+  if (edit({ nodes: next.nodes, edges: next.edges })) void preflight('train', doc.value.target, 'inspect')
+}
+</script>
+<template>
+  <section v-if="proposal" class="batch-advice summary-strip" aria-label="批次实测建议">
+    <div class="summary">
+      <strong>
+        <Gauge :size="15" />
+        同配置实测 · {{ goals[offer.goal] }}
+      </strong>
+      <span>
+        微批 × 累积　{{ offer.current.batch }} × {{ offer.current.accumulation }} →
+        <b>{{ offer.suggested.batch }} × {{ offer.suggested.accumulation }}</b>
+      </span>
+      <button v-if="proposal.change" class="outline" :disabled="!!locked" @click="apply">
+        <ListChecks :size="15" />
+        应用批次并重新预检
+      </button>
+    </div>
+    <p>{{ diff }}</p>
+    <details>
+      <summary>每轮 {{ offer.current.steps_per_epoch }} 步不变 · {{ offer.measurements }} 组对比</summary>
+      <p>
+        最近一次 {{ new Date(offer.measured_at * 1000).toLocaleString() }}，计时分桶覆盖每轮
+        {{ offer.covered }} / {{ offer.current.examples }} 个样本。建议组合历史最高已保留显存
+        {{ Math.round(offer.worst_reserved_mib) }} MiB，本次预算 {{ Math.floor(offer.budget_mib) }} MiB。
+      </p>
+      <p>
+        调整后样本顺序和梯度可能变化。保留现有加速策略，只改草稿，可撤销。{{
+          proposal.change?.isolated ? '共享节点会为当前分支复制。' : ''
+        }}
+      </p>
+    </details>
+    <p v-if="proposal.error">{{ proposal.error }}</p>
+  </section>
+</template>
+<style scoped>
+.batch-advice {
+  font-size: 13px;
+  line-height: 1.6;
+  padding: 10px 14px;
+  border-inline-start: 3px solid var(--a);
+}
+.summary,
+.summary strong {
+  display: flex;
+  align-items: center;
+  gap: 5px 14px;
+  flex-wrap: wrap;
+}
+.summary strong {
+  gap: 6px;
+  color: var(--a);
+}
+.summary button {
+  margin-left: auto;
+}
+@media (max-width: 580px) {
+  .summary button {
+    margin-left: 0;
+    width: 100%;
+  }
+}
+.batch-advice p {
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+}
+.batch-advice details {
+  color: var(--muted);
+  font-size: 12px;
+}
+.batch-advice summary {
+  cursor: pointer;
+}
+</style>

@@ -12,16 +12,18 @@ from lp_trainer.data.report import summarize
 from lp_trainer.data.samples import measure_captions, scan, tag_digest
 from lp_trainer.data.size import inactive_size
 from lp_trainer.files import UserError, sha256
+from lp_trainer.host_memory import available_host_bytes
 from lp_trainer.identity import actual_hashes, input_identity
-from lp_trainer.kernels.hardware import nvfp4_backward
+from lp_trainer.kernels.hardware import fp8_gemm, nvfp4_backward, nvfp4_forward
 from lp_trainer.kernels.registry import allows, candidates
 from lp_trainer.models.inventory import verification_reader
 from lp_trainer.models.scope import limited_to
 from lp_trainer.plan import training_plan, uses_tokens
 from lp_trainer.validation import adapter_digests, preflight, resume_digest
 
-from . import acceleration, acceleration_history, devices
+from . import acceleration, acceleration_history, batch_history, devices
 from .compiler import apply_measurement, located
+from .projection_choices import validate_projection_headers
 from .resources import authorized
 
 
@@ -68,6 +70,8 @@ def check_inputs(identity, checked):
 
 
 def _model_check(selection, cfg, plan, result, identity, emit, check):
+    from lp_trainer.models.projection_storage import report
+
     info = plan.summary()
     result["models"] = info
     info["sizes"] = {name: plan.repo["files"][name]["size"] for name in plan.missing}
@@ -89,10 +93,14 @@ def _model_check(selection, cfg, plan, result, identity, emit, check):
         return
     if result["scope"] == "model":
         parts = selection.model.resolve(cfg["model"], full=True, acquire=False, emit=emit, plan=plan)
+        if profile := report(parts.get("transformer", {})):
+            info["projections"] = profile
         identity["hashes"] = actual_hashes(parts)
         return
     checked = preflight(cfg, verify_files=True, emit=emit, model_plan=plan, check=check, token_report=True,
                         layer_report=result["scope"] in ("train", "plan_preview"))
+    if profile := report(checked.parts.get("transformer", {}), cfg):
+        info["projections"] = profile
     identity.update(
         hashes=actual_hashes(checked.parts),
         resume=checked.resume_source, adapter_sources=checked.adapter_sources,
@@ -115,7 +123,7 @@ def _model_check(selection, cfg, plan, result, identity, emit, check):
         except (KeyError, TypeError, AttributeError, ArithmeticError):
             # Future encoders may have different cache layouts. Never block preflight.
             pass
-    return checked.parts.get("transformer")
+    return checked
 
 
 def _training_card(cfg, decision):
@@ -127,6 +135,10 @@ def _training_card(cfg, decision):
     else:
         card = devices.accelerator()
     capability = (card or {}).get("capability")
+    if capability and allows(cfg, "fp8_gemm") and not fp8_gemm(capability):
+        raise UserError("runtime.fp8_gemm 需要 SM 8.9 及以上显卡，请关闭「FP8 矩阵乘法」后重新预检")
+    if capability and allows(cfg, "nvfp4_forward") and not nvfp4_forward(capability):
+        raise UserError("runtime.nvfp4_forward 需要 SM 12.0 或 12.1，请关闭「NVFP4 补偿前向」后重新预检")
     if capability and allows(cfg, "nvfp4_backward") and not nvfp4_backward(capability):
         raise UserError("runtime.nvfp4_backward 当前显卡不支持 NVFP4 反向，请关闭该选项后重新预检")
     return card
@@ -168,11 +180,27 @@ def _inspect(roots, comp, scope, emit, check):
         output = cfg["output"]
         preview = f"{output['name']}-{date.today():%Y%m%d}-NNN"
         result.update(native=comp.native, preview=str(Path(output["parent"]) / preview))
-    transformer = None
+    transformer = checked = None
     if scope not in ("dataset", "preview", "statistics"):
-        with limited_to(authorized(roots)):
+        guard = None
+        runtime = cfg.get("runtime", {})
+        if scope == "train" and (runtime["compute_mode"] == "fast_int8"
+                                 or runtime.get("fp8_gemm", "off") != "off" or runtime.get("nvfp4_forward")):
+            def guard(parts):
+                check()
+                validate_projection_headers(comp, parts)
+
+        with limited_to(authorized(roots), check_headers=guard):
             plan = selection.model.plan(cfg["model"])
-            transformer = _model_check(selection, cfg, plan, result, identity, emit, check)
+            if guard and plan.missing:
+                # A missing text encoder must not trigger a multi-GB download
+                # when the local transformer already contradicts the request.
+                files = plan.sources.get("transformer")
+                if files and not set(files).intersection(plan.missing.values()) and all(p.is_file() for p in files):
+                    guard({"transformer": selection.model.inspect_transformer(files)})
+            checked = _model_check(selection, cfg, plan, result, identity, emit, check)
+            if checked:
+                transformer = checked.parts.get("transformer")
     if scope != "model" and "dataset" not in result:
         tags = tag_digest(cfg["data"])
         rows = scan(cfg["data"], stride=selection.model.stride, check=check)
@@ -230,6 +258,9 @@ def _inspect(roots, comp, scope, emit, check):
             # synthesize an automatic decision or change their frozen values.
             result["operator_candidates"] = candidates(
                 cfg, transformer, result.get("estimates"), capability=(card or {}).get("capability"))
+        if checked and comp.branch.groups.get("runtime") and result["state"] == "ready":
+            if offer := batch_history.select(roots.home, cfg, checked, card, identity, comp.acceleration):
+                result["batch_offer"] = offer
         for kind in ("state", "weights"):
             if comp.branch.groups.get(kind):
                 origin = comp.branch.groups[kind][0].get("origin")
@@ -238,7 +269,10 @@ def _inspect(roots, comp, scope, emit, check):
                 result["initial"] = {"mode": kind, "origin": origin, "digest": identity.get("resume")}
     estimates = result.get("estimates")
     if scope in ("train", "plan_preview") and estimates and "schedule" in estimates:
-        estimates["schedule"] = preview_schedule(cfg, estimates, card if scope == "train" else None)
+        runtime = cfg["runtime"]
+        host = (available_host_bytes() if scope == "train" and runtime["device"] == "cuda"
+                and runtime.get("weight_prefetch") != "off" and not runtime.get("low_vram") else None)
+        estimates["schedule"] = preview_schedule(cfg, estimates, card if scope == "train" else None, host=host)
     return result, identity
 
 

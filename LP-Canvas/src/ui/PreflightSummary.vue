@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProjectionStorageLine from './ProjectionStorageLine.vue'
 import { computed } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 import { display, megapixels } from '../flow/labels'
@@ -82,11 +83,13 @@ const compute = computed(() => {
       ? `预算 ${c.runtime.vram_budget_gib} GiB`
       : '',
     c.runtime?.vae_encode_cpu ? 'CPU 编码图像' : '',
-    t?.precision ? '模型 ' + display(t.precision) : '',
+    t?.precision ? '计算 ' + display(t.precision) : '',
     t?.adapter_precision
       ? '微调 ' + (t.adapter_precision === 'auto' ? '跟随模型' : display(t.adapter_precision))
       : '',
-    c.runtime?.base_storage ? '底模存储 ' + display(c.runtime.base_storage) : '',
+    c.runtime?.base_storage && !props.check.models?.projections
+      ? '底模存储 ' + display(c.runtime.base_storage)
+      : '',
     c.output?.precision ? '导出 ' + display(c.output.precision) : '',
   ]
     .filter(Boolean)
@@ -161,6 +164,11 @@ const batch = computed(() => {
       <span>{{ compute }}</span>
       <span>{{ batch }}</span>
     </div>
+    <ProjectionStorageLine
+      v-if="check.models?.projections"
+      :profile="check.models.projections"
+      :runtime="config?.runtime"
+    />
     <div v-if="dimensions || pixelLimit" class="facts-line">
       <strong v-if="dimensions" class="training-size">{{ dimensions }}</strong>
       <span v-if="pixelLimit">{{ pixelLimit }}</span>

@@ -61,7 +61,9 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get(route + "/download")).status_code, 403)
         self.assertEqual((await self.client.post(route + "/pick", json={})).status_code, 403)
         auth = await self.session()
-        self.assertTrue((await self.client.get("/api/v1/capabilities", headers=auth)).json()["model_manager"])
+        caps = (await self.client.get("/api/v1/capabilities", headers=auth)).json()
+        self.assertTrue(caps["model_manager"])
+        self.assertEqual(caps["quantization_modes"], spec["quantization_modes"])
         with patch("socket.socket.connect", side_effect=AssertionError("unexpected network")):
             async def post(path, body):
                 return await self.client.post(route + path, headers=auth, json=body)

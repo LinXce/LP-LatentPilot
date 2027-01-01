@@ -16,6 +16,9 @@ export interface MemorySchedule {
   manual_blocks: number
   planned_blocks?: number
   planned_bytes?: number
+  prefetch_host_limited?: boolean
+  prefetch_host_bytes?: number
+  prefetch_staging?: boolean
   device?: string
   available_bytes?: number
   shortfall_bytes?: number
@@ -86,7 +89,15 @@ export interface TokenStats {
   limit: number
   bins: { from: number; to: number; files: number }[]
 }
+export type ProjectionStorage = {
+  source: Record<string, number>
+  count: number
+  loaded?: Record<string, number>
+  quantized?: number
+  preserved?: number
+}
 interface ModelInfo {
+  projections?: ProjectionStorage
   files: Record<string, string[]>
   origins: Record<string, string[]>
   missing: string[]
@@ -119,6 +130,7 @@ interface Dataset {
 }
 export type CheckState = 'checking' | 'failed' | 'ready' | 'download' | 'blocked'
 export interface Check {
+  batch_offer?: import('./batchAdvice').BatchAdvice
   acceleration?: import('./acceleration').AccelerationPlan
   operator_candidates?: Record<string, string>
   examples?: {
@@ -142,7 +154,7 @@ export interface Check {
   target?: string
   progress?: { bytes: number; total: number; file: string }
   reason?: string
-  error?: Issue
+  error?: Issue & { adjustment?: Params }
   guidance?: { kind: string; title: string; help: string }
   forecast?: import('./forecast').Forecast
   timeline?: import('./timeline').Timeline

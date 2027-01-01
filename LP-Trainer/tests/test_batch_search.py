@@ -37,6 +37,8 @@ class BatchSearch(unittest.TestCase):
         samples, work, choices = search.search(check, cfg, 4, "balanced", True)
         self.assertEqual([s["prompt"] for s in samples], list("0123xxxx"))
         self.assertEqual(work["covered_batches"], 9)
+        self.assertEqual(work["source_plan"], dict(batch=1, accumulation=4, examples=9, dropped=0,
+                                                   steps_per_epoch=3, total_steps=3, partial=True))
         self.assertEqual([c["id"] for c in choices], ["current", "batch_2", "batch_4"])
         self.assertEqual([c["partial"] for c in choices], [True] * 3)
         for opt in choices:
@@ -69,7 +71,51 @@ class BatchSearch(unittest.TestCase):
         rows.append(dict(rows[0], id="invalid", it_per_sec=100, inactive="fallback", peak_reserved_mib=1))
         self.assertEqual(search.recommend(rows, 1, "throughput"), "1")
         self.assertEqual(search.recommend(rows, 1, "memory"), "0")
+        self.assertEqual(search.recommend(rows, 1, "balanced"), "1")
+        rows[2]["it_per_sec"] = 9.8
         self.assertEqual(search.recommend(rows, 1, "balanced"), "2")
         self.assertEqual(search.recommend(rows, 0, "balanced"), "3")
         self.assertIsNone(search.recommend(rows, .25, "throughput"))
         self.assertEqual(search.request(64, "throughput", "cpu"), [(8, 8), (16, 4), (32, 2), (64, 1)])
+
+    def test_same_windows_rerank_on_free_memory_without_mutating_measured_report(self):
+        rows = [dict(id="current" if b == 1 else f"batch_{b}", batch=b, accumulation=4 // b, it_per_sec=s,
+                     median_it_per_sec=m, peak_reserved_mib=p, images_per_sec=4*s)
+                for b, s, m, p in [(1, 10, 10, 960), (2, 9.8, 10.2, 832), (4, 10, 9.79, 400)]]
+        raw = dict(results=rows, work={"effective_batch": 4, "goal": "memory"}, budget_gib=1,
+                   machine={"device": "cuda", "total_mib": 4096})
+        rated = search.rate_report(raw, "balanced", 3000)
+        self.assertEqual(rated["selection_budget_mib"], 1024)
+        self.assertEqual(rated["recommended"], "batch_2")
+        self.assertEqual(rated["saving"]["saved_mib"], 128)
+        self.assertEqual(rated["batch_choices"]["memory"], {"id": "batch_4"})
+        self.assertEqual(rated["batch_choices"]["throughput"], {"id": "current"})
+        self.assertEqual(search.rate_report(raw, "throughput", 900)["recommended"], "batch_2")
+        self.assertEqual(search.rate_report(raw, "balanced", 690)["recommended"], "batch_4")
+        self.assertIsNone(search.rate_report(raw, "balanced", 200)["recommended"])
+        self.assertNotIn("recommended", raw)
+        self.assertEqual(raw["work"]["goal"], "memory")
+        rows[1]["peak_reserved_mib"] += 1
+        self.assertEqual(search.rate_report(raw, "balanced")["recommended"], "current")
+
+    def test_incomplete_or_invalid_samples_cannot_win(self):
+        valid = dict(id="current", batch=2, accumulation=2, it_per_sec=1, median_it_per_sec=1,
+                     peak_reserved_mib=900)
+        faster = dict(valid, id="batch_4", batch=4, accumulation=1, it_per_sec=5, median_it_per_sec=5)
+        report = dict(machine=dict(device="cuda"), work={"effective_batch": 4})
+        for field, value in (
+            ("batch", False), ("accumulation", 2), ("it_per_sec", float("nan")),
+            ("median_it_per_sec", float("inf")), ("median_it_per_sec", -1), ("peak_reserved_mib", 0),
+            ("peak_allocated_mib", 920), ("images_per_sec", 21), ("execution", {"op_mismatch": 2}),
+            ("error", "OOM"), ("inactive", "fallback"), ("peak_reserved_mib", True),
+        ):
+            row = {**faster, field: value}
+            result = search.rate_report(dict(report, results=[valid, row]), "balanced")
+            self.assertEqual(result["recommended"], "current", field)
+        self.assertIsNone(search.rate_report(dict(report, results=[valid, valid]), "balanced")["recommended"])
+        cpu = dict(faster)
+        del cpu["peak_reserved_mib"]
+        self.assertIsNone(search.rate_report(dict(report, results=[cpu]), "balanced")["recommended"])
+        result = search.rate_report(dict(report, results=[cpu], machine=dict(device="cpu")), "balanced")
+        self.assertEqual(result["recommended"], "batch_4")
+        self.assertNotIn("memory", result["batch_choices"])

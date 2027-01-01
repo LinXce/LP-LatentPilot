@@ -1,8 +1,9 @@
 """Small scalar summaries of existing dispatch events. No GPU or tensor imports."""
 
-_OPERATORS = ("int8_gemm", "moss_int8_split", "convrot", "int8_decode", "fp8_decode", "norm_rope", "lora_down",
+_OPERATORS = ("int8_gemm", "moss_int8_split", "convrot", "int8_decode", "fp8_decode", "fp8_gemm", "norm_rope", "lora_down",
               "moss_input", "moss_gate", "lora_backward", "lora_forward", "lokr_mix", "lokr_projection",
-              "muon_update", "adamw_update", "nvfp4_backward", "weight_prefetch", "ffn_chunks", "ffn_gate")
+              "muon_update", "adamw_update", "nvfp4_backward", "nvfp4_decode", "nvfp4_forward",
+              "weight_prefetch", "ffn_chunks", "ffn_gate")
 _SUBSETS = {
     "lora_backward": ("nvfp4_inverse", "lora_nvfp4_inverse"),
     "int8_gemm": ("grouped", "int8_grouped"),
@@ -68,6 +69,14 @@ def dispatch_metrics(operators):
         if name in _SUBSETS:
             key, label = _SUBSETS[name]
             _record(result, label, op.get(key), limit=used)
+        if name == "int8_gemm":
+            # A rejected direct read can fall back to the previous GEMM or
+            # to BLAS. Its attempts are bounded by all calls, not only hits.
+            direct = op.get("direct_input")
+            if isinstance(direct, dict) and _count(direct.get("used")) and direct["used"] <= used:
+                direct_used = _record(result, "int8_direct", direct, limit=op["calls"])
+                if direct_used:
+                    _record(result, "int8_adapter_input", op.get("adapter_input"), limit=direct_used)
         if name == "lokr_projection" and used:
             result["op_lokr_projections"] = used
         if name == "moss_int8_split":

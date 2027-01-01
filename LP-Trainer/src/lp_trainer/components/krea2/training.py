@@ -12,7 +12,7 @@ from ...models.quant import FrozenProjection
 from ...models.qwen_vae import Images
 from .. import checkpointing
 from ..flow import FlowSession
-from ..memory import device_space
+from ..memory import device_space, place
 from ..projection_policy import first_adapted
 from .backbone import load_dit
 from .memory import placement, retention
@@ -42,7 +42,10 @@ class KreaSession(FlowSession):
         kernels = build_kernels(device, True, run.emit) if mode == "fast_int8" else None
         self.fused = bool(kernels)
         physical, free = device_space(device, runtime)
-        count, need, prefetch, pinned, staging = placement(run.resources, runtime, free, available_host_bytes())
+        initial = place(run.resources, runtime, free)
+        self.initial_offload = initial[0]
+        count, need, prefetch, pinned, staging = placement(
+            run.resources, runtime, free, available_host_bytes(), initial=initial)
         self.offloaded = count
         first = first_adapted(cfg[run.adapter.id])
         eager = checkpointing.resolve(run.resources, runtime, free, need, prefetch)
@@ -53,18 +56,14 @@ class KreaSession(FlowSession):
                  prefetch_device_bytes=prefetch, prefetch_host_bytes=pinned,
                  compute_mode=mode, staging=staging)
         self.warn_memory(free, need)
-        model = load_dit(run.parts["transformer"], device, dtype, count, runtime["base_storage"],
-                         accelerate_compression=mode != "deterministic", low_vram=runtime.get("low_vram", False))
+        model = self.load_transformer(load_dit, dtype, count)
         model.gradient_checkpointing = train["gradient_checkpointing"] and not eager
         model.activation_offload = runtime["activation_offload"]
         model.split_checkpoint = runtime.get("low_vram", False)
         model.first_adapted = first
         model.retained_attention_blocks = retained
         self.activation_bytes = extra
-        if mode == "fast_bf16" and run.resources.get("nvfp4_projections"):
-            from .nvfp4 import enable_fast_decode
-
-            self.fused = enable_fast_decode(model, device, run.emit)
+        self.fused |= hasattr(self, "nvfp4_usage")
         if kernels is not None:
             for module in model.transformer_blocks.modules():
                 if isinstance(module, FrozenProjection):
@@ -79,7 +78,7 @@ class KreaSession(FlowSession):
         if prefetch:
             groups = [tuple(model.get_submodule(projection(i, p)) for p in PATHS) for i in range(count)]
             staged = enable_prefetch(model, count, device, run.emit, groups=groups, staging=staging)
-            staging = bool(staged and getattr(staged, "staging", staging))
+        staging = self.track_prefetch(staged)
         run.emit("acceleration", compute_mode=mode, fused_kernels=self.fused, krea2_fused_blocks=blocks,
                  prefetched_blocks=count if staged else 0, staging=staged and staging,
                  retained_attention_blocks=retained)

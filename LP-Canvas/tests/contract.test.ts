@@ -17,6 +17,9 @@ import { formatName, statusName, weightStem, needsReview } from '../src/weights/
 
 test('weight inspection honors the service formats, statuses and names before saving', () => {
   assert.ok(offline.capabilities.features.includes('weight_inspection'))
+  assert.ok(offline.capabilities.features.includes('model_quantization'))
+  assert.deepEqual(offline.capabilities.quantization_modes, contract.model_manager.quantization_modes)
+  assert.ok(offline.capabilities.features.includes('training_choices'))
   assert.deepEqual(Object.keys(formatName), contract.weight_inspection.formats)
   assert.deepEqual(Object.keys(statusName), contract.weight_inspection.status)
   assert.equal(weightStem(' a.b.safetensors.SAFETENSORS '), 'a.b')

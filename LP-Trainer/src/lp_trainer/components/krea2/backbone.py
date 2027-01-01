@@ -26,7 +26,7 @@ def _items(part, *, text, device, dtype, on_cpu=(), compress=False):
         if name.endswith(".scale_shift_table") and value.ndim == 1:
             value = value.view(6, -1)
         if "block_scale" in extras:
-            from .nvfp4 import PackedProjection
+            from ...models.nvfp4_storage import PackedProjection
 
             where = "cpu" if name.startswith(on_cpu) else device
             value = PackedProjection(value, dtype=dtype, **extras).to(where)
@@ -156,7 +156,7 @@ class KreaDiT(nn.Module):
         return image.transpose(1, 2).reshape(b, c, h, w)
 
 
-def load_dit(part, device, dtype, offloaded, storage, *, accelerate_compression=False, low_vram=False):
+def load_dit(part, device, dtype, offloaded, storage, *, accelerate_compression=False, low_vram=False, encoder=None):
     model = KreaDiT(_structure())
     if not 0 <= offloaded <= len(model.transformer_blocks):
         raise UserError("Krea 2 的 runtime.offload_blocks 超出主块数量")
@@ -165,5 +165,5 @@ def load_dit(part, device, dtype, offloaded, storage, *, accelerate_compression=
                   items=_items(part, text=False, device=device, dtype=dtype, on_cpu=cpu,
                                compress=storage != "native"),
                   on_cpu=cpu, quantize_if=_is_block_projection,
-                  fp32_if=_fp32, accelerate_compression=accelerate_compression,
+                  fp32_if=_fp32, accelerate_compression=accelerate_compression, encoder=encoder,
                   stream_if=stage_conditioning if low_vram else None)

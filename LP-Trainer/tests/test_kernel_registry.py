@@ -8,6 +8,38 @@ from lp_trainer.kernels.validation import Dispatch
 
 
 class RegistryTests(unittest.TestCase):
+    def test_nvfp4_needs_group_scales_but_not_native_fp4_arithmetic(self):
+        runtime = dict(device="cuda", compute_mode="fast_bf16", base_storage="native")
+        cfg = dict(runtime=runtime, training={})
+        empty = candidates(cfg, {"quantization": {}}, capability=(8, 0))
+        self.assertEqual(empty["nvfp4_decode"], "no_nvfp4")
+        part = {"quantization": {"projection": {"format": "nvfp4"}}}
+        states = candidates(cfg, part, capability=(8, 0))
+        self.assertEqual(states["nvfp4_decode"], "candidate")
+        self.assertEqual(states["weight_prefetch"], "packed_prefetch")
+        self.assertNotEqual(states["nvfp4_backward"], "candidate")
+
+    def test_fp8_is_explicit_and_does_not_require_the_optional_decoder(self):
+        from lp_trainer.kernels.hardware import fp8_gemm
+
+        r = dict(device="cuda", compute_mode="fast_bf16", base_storage="fp8")
+        cfg = dict(runtime=r, training={})
+        part = {"projection_formats": {"BF16": 1, "INT8": 2}, "quantization": {}}
+        self.assertEqual(candidates(cfg, part)["fp8_gemm"], "disabled")
+        r.update(fp8_gemm="forward", fp8_decode="legacy")
+        self.assertFalse(fp8_gemm((8, 6)))
+        self.assertTrue(fp8_gemm((8, 9)))
+        self.assertEqual(candidates(cfg, part, capability=(8, 6))["fp8_gemm"], "device")
+        self.assertEqual(candidates(cfg, part, capability=(8, 9))["fp8_gemm"], "candidate")
+        self.assertEqual(candidates(cfg, part)["fp8_decode"], "disabled")
+        r["base_storage"] = "native"
+        self.assertEqual(candidates(cfg, part)["fp8_gemm"], "no_fp8")
+        part["projection_formats"]["FP8 E5M2"] = 1
+        self.assertEqual(candidates(cfg, part)["fp8_gemm"], "candidate")
+        r["base_storage"] = "fp8"
+        part["projection_formats"] = {"INT8": 2}
+        self.assertEqual(candidates(cfg, part)["fp8_gemm"], "no_fp8")
+
     def test_chunk_limit_only_displaces_gate_cache_if_rows_exceed_it(self):
         cfg = dict(runtime=dict(device="cuda", compute_mode="fast_int8", ffn_chunk_rows=2048),
                    components=dict(adapter="lora"), training=dict(gradient_checkpointing=True))
@@ -41,6 +73,14 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(candidates(cfg, part)["fp8_decode"], "candidate")
         runtime.update(base_storage="fp8", kernel_mode="legacy")
         self.assertEqual(candidates(cfg, dict(quantization={}))["fp8_decode"], "candidate")
+        encoded = dict(quantization={"a": dict(format="int8_tensorwise")}, projection_formats={"INT8": 10})
+        self.assertEqual(candidates(cfg, encoded)["fp8_decode"], "no_fp8")
+        encoded["projection_formats"]["BF16"] = 1
+        self.assertEqual(candidates(cfg, encoded)["fp8_decode"], "candidate")
+        encoded["projection_formats"] = {"FP8 E5M2": 10}
+        encoded["quantization"]["a"]["format"] = "float8_e5m2"
+        runtime.update(base_storage="native")
+        self.assertEqual(candidates(cfg, encoded)["fp8_decode"], "candidate")
         self.assertEqual(candidates(cfg)["adamw_update"], "candidate")
         runtime["fp8_decode"] = "legacy"
         cfg["training"]["adamw_update"] = "legacy"

@@ -53,7 +53,9 @@ class Plan:
         rows, width, rank = key
         if _matches(kernel, rows, weight):
             return True
-        if not weight.is_cuda or rows < 2048 or width < 8192:
+        # BLAS can also select K8 on 3072/4096/6144 columns for long
+        # sequences. Require the same full-shape probe as for wide FFNs.
+        if not weight.is_cuda or rows < 2048 or width < 3072:
             return False
         if rank not in self.alternate:
             try:

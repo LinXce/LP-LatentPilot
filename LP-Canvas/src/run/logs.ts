@@ -26,10 +26,13 @@ const kinds: Record<string, string> = {
   acceleration: '训练加速',
   activation_policy: '动态激活缓存',
   model_reuse: '底模复用',
+  base_quantization: '底模加载',
   memory_staging: '权重预取',
   residency: '显存调度',
   nvfp4_backward: 'NVFP4 反向',
   fp8_decode: 'FP8 解码',
+  fp8_gemm: 'FP8 矩阵乘法',
+  nvfp4_forward: 'NVFP4 补偿前向',
   int8_kernels: 'INT8 算子',
   moss_ffn: 'MOSS 前馈层',
   norm_rope: '归一化与旋转',
@@ -41,6 +44,10 @@ const kinds: Record<string, string> = {
   download: '下载',
 }
 type MemoryEvent = EventRow & {
+  hit?: boolean
+  size_bytes?: number
+  retained_bytes?: number
+  mode?: string
   peak_allocated_mib?: number
   peak_reserved_mib?: number
   peak_process_mib?: number
@@ -98,6 +105,21 @@ export function memorySummary(e: MemoryEvent) {
     if (values.length) return [kinds[e.event], ...values].join(' · ')
   }
   const mib = (n: number) => (n / 2 ** 20).toFixed(1) + ' MiB'
+  if (
+    e.event === 'model_reuse' &&
+    typeof e.hit === 'boolean' &&
+    e.size_bytes &&
+    e.size_bytes > 0 &&
+    Number.isSafeInteger(e.size_bytes) &&
+    (e.retained_bytes === e.size_bytes || (e.hit && e.retained_bytes === 0))
+  ) {
+    const size = e.size_bytes >= 2 ** 30 ? (e.size_bytes / 2 ** 30).toFixed(2) + ' GiB' : mib(e.size_bytes)
+    return [
+      e.hit ? '底模复用命中' : '已为下一任务暂存底模',
+      '系统内存副本 ' + size,
+      ...(e.hit ? [e.retained_bytes ? '保留给下一任务' : '本次后不再保留'] : []),
+    ].join(' · ')
+  }
   if (e.event === 'memory_plan' && e.selected_offload_blocks != null) {
     const items = [
       e.free_device_bytes === null ? '内存计划' : '显存计划',
@@ -167,6 +189,16 @@ export function memorySummary(e: MemoryEvent) {
     return 'LoRA 上投影融合 · ' + e.projections + ' 个候选投影' + ranks
   }
   if (e.event === 'fp8_decode' && e.projections) return 'FP8 加速解码 · ' + e.projections + ' 个投影'
+  if (e.event === 'nvfp4_forward' && e.projections)
+    return 'NVFP4 补偿前向 · ' + e.projections + ' 个候选投影 · 输入梯度沿用 BF16'
+  if (e.event === 'fp8_gemm' && e.projections)
+    return (
+      'FP8 矩阵乘法 · ' +
+      (e.mode === 'full' ? '前向与反向' : '仅前向') +
+      ' · ' +
+      e.projections +
+      ' 个候选投影'
+    )
   if (e.event === 'sample_memory' && e.kv_bytes_per_condition != null)
     return '采样缓存 · 每个条件的 K/V 预算 ' + mib(e.kv_bytes_per_condition)
 }
@@ -254,6 +286,17 @@ export function eventText(e: EventRow) {
     return stages[e.stage!] + ' ' + e.items + ' / ' + e.total + ' · 共享命中 ' + e.shared_hits
   if (e.event === 'validating') return '第 ' + e.step + ' 步验证 ' + e.completed + ' / ' + e.total
   if (e.event === 'calibrating') return '通道校准 ' + e.completed + ' / ' + e.total
+  if (e.event === 'model_loading') return '加载底模投影 ' + e.completed + ' / ' + e.total
+  if (
+    e.event === 'base_quantization' &&
+    e.message &&
+    typeof e.load_seconds === 'number' &&
+    Number.isFinite(e.load_seconds) &&
+    e.load_seconds > 0
+  ) {
+    const elapsed = e.load_seconds < 0.01 ? '不足 0.01 秒' : e.load_seconds.toFixed(2) + ' 秒'
+    return '底模加载　' + e.message + ' · 主干加载 ' + elapsed
+  }
   if (e.event === 'initializing') return 'SVD 初始化 ' + e.completed + ' / ' + e.total
   if (e.event === 'sample_progress')
     return '第 ' + e.step + ' 步 · 采样 ' + e.iteration + ' / ' + e.iterations

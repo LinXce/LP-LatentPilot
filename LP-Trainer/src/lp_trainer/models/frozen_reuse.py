@@ -2,11 +2,12 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from time import perf_counter
 
 from ..files import fingerprint
+from .load_progress import CopyGuard, LoadStopped, building as building, current
 
 _slot = ContextVar("lp_frozen_slot", default=None)
-_build = ContextVar("lp_frozen_build", default=None)
 _RESERVE = 4 * 2**30
 
 
@@ -17,15 +18,6 @@ def queued(slot, keep):
         yield
     finally:
         _slot.reset(token)
-
-
-@contextmanager
-def building(run):
-    token = _build.set(run)
-    try:
-        yield
-    finally:
-        _build.reset(token)
 
 
 def _enough(size):
@@ -51,14 +43,23 @@ class Slot:
         self.size = 0
 
     def capture(self, key, state, projections):
+        from .nvfp4_storage import PackedProjection
         from .quant import FrozenProjection
 
         self.clear()
-        # Packed NVFP4 and future custom formats own additional decoding state.
-        if any(type(layer) is not FrozenProjection for layer in projections.values()):
+        # Save format data only. A live module may have tables, a prefetch
+        # window or native dispatch objects that belong to this run alone.
+        if any(type(layer) not in (FrozenProjection, PackedProjection) for layer in projections.values()):
             return
-        raw = {k: (dict(v.named_buffers()), v.rotation, v.embedding, v.compute_dtype)
-               for k, v in projections.items()}
+        raw = {}
+        for k, layer in projections.items():
+            buffers = layer.state_dict()
+            if type(layer) is PackedProjection:
+                if set(buffers) != {"weight", "block", "factor"}:
+                    return
+            elif not buffers.keys() <= {"weight", "scale", "relative", "levels"}:
+                return
+            raw[k] = buffers, layer.rotation, layer.embedding, layer.compute_dtype
         tensors = [*state.values(), *(t for row in raw.values() for t in row[0].values())]
         size = sum(t.nbytes for t in tensors)
         # Quantized offloaded projections already live in RAM. Retain their detached
@@ -68,21 +69,29 @@ class Slot:
         if not size or not _enough(need):
             return
 
+        guard = CopyGuard()
+
         def snapshot(items):
             result = {}
             for name, value in items.items():
+                guard()
                 host = value.detach().to("cpu", copy=not shared)
                 result[name] = host, value.device, host._version
             return result
 
         try:
-            self.state = snapshot(state)
-            self.projections = {k: (snapshot(buffers), *attrs) for k, (buffers, *attrs) in raw.items()}
+            saved = snapshot(state)
+            layers = {k: (snapshot(buffers), *attrs) for k, (buffers, *attrs) in raw.items()}
+            guard(finish=True)
+            self.state, self.projections = saved, layers
             self.size, self.key = size, key
         except (MemoryError, RuntimeError):
             self.clear()
 
     def take(self, key, keep, placement=None):
+        import torch
+
+        from .nvfp4_storage import PackedProjection
         from .quant import FrozenProjection
 
         self.reason = ""
@@ -95,14 +104,35 @@ class Slot:
             self.clear()
             return None
 
+        guard = CopyGuard()
+
         def restore(items, target=None):
-            return {k: v.to(target or device, copy=keep and (target or device).type == "cpu")
-                    for k, (v, device, _) in items.items()}
+            tensors = {}
+            for k, (v, device, _) in items.items():
+                guard()
+                dst = target or device
+                tensors[k] = v.to(dst, copy=keep and dst.type == "cpu", non_blocking=dst.type == "cuda")
+            return tensors
 
         def where(name, buffers):
-            if placement is not None and "scale" in buffers:
+            if placement is not None and ("scale" in buffers or "block" in buffers):
                 return placement[0] if name.startswith(placement[1]) else placement[2]
             return None
+
+        def layer(name, buffers, rotation, embedding, dtype):
+            target = where(name, buffers)
+            if "block" not in buffers:
+                return FrozenProjection(**restore(buffers, target), rotation=rotation, embedding=embedding,
+                                        dtype=dtype)
+            # Stored block scales are in logical row order. Validate them on
+            # host before copying, avoiding per-layer GPU reductions and syncs.
+            guard()
+            dst = target or buffers["weight"][1]
+            data = (restore(buffers, dst) if keep and dst.type == "cpu"
+                    else {k: v for k, (v, _, _) in buffers.items()})
+            projection = PackedProjection(data["weight"], block_scale=data["block"].view(torch.float8_e4m3fn),
+                                          tensor_scale=data["factor"], dtype=dtype, logical=True)
+            return projection.to(dst, non_blocking=dst.type == "cuda")
 
         try:
             records = [self.state, *(row[0] for row in self.projections.values())]
@@ -117,11 +147,14 @@ class Slot:
                 self.reason = "内存不足以继续保留冻结副本"
                 self.clear()
                 return None
-            return restore(self.state), {
-                k: FrozenProjection(**restore(buffers, where(k, buffers)), rotation=r, embedding=e, dtype=dtype)
-                for k, (buffers, r, e, dtype) in self.projections.items()
-            }
-        except (MemoryError, RuntimeError):
+            state = restore(self.state)
+            projections = {k: layer(k, *record) for k, record in self.projections.items()}
+            guard(finish=True)
+            return state, projections
+        except LoadStopped:
+            self.clear()
+            raise
+        except (MemoryError, RuntimeError, ValueError):
             self.reason = "无法还原冻结权重"
             self.clear()
             return None
@@ -132,13 +165,14 @@ class Slot:
 
 @contextmanager
 def reuse(model, part, kind, device, dtype, on_cpu, storage, streamed, accelerated):
-    run, context = _build.get(), _slot.get()
+    run, context = current(), _slot.get()
     if kind != "transformer" or run is None or context is None or part is not run.parts["transformer"]:
         yield None
         return
     slot, keep = context
     placement = None
-    if accelerated and storage in ("int8", "fp8"):
+    counts = part.get("projection_formats") or {}
+    if accelerated and (storage in ("int8", "fp8", "nvfp4") or set(counts) == {"NVFP4"}):
         import torch
 
         if torch.device(device).type == "cuda":
@@ -149,13 +183,18 @@ def reuse(model, part, kind, device, dtype, on_cpu, storage, streamed, accelerat
     size = slot.size
     cached = slot.take(key, keep, placement)
     if cached is not None:
-        run.emit("model_reuse", hit=True, size_bytes=size, message=f"已复用相邻任务冻结底模 {size / 2**20:.1f} MiB")
+        run.emit("model_reuse", hit=True, size_bytes=size, retained_bytes=slot.size,
+                 message=f"已复用相邻任务冻结底模 {size / 2**20:.1f} MiB"
+                         + ("，不再保留副本" if not slot.size else ""))
         yield cached
         return
     state, projections = {}, {}
     yield state, projections
+    started = perf_counter()
     if keep:
         slot.capture(key, state, projections)
-    message = "已为下一任务暂存冻结底模" if slot.size else "按原流程加载底模"
+    message = (f"已为下一任务暂存冻结底模 {slot.size / 2**20:.1f} MiB，复制用时 {perf_counter() - started:.2f} 秒"
+               if slot.size else "按原流程加载底模")
     reason = slot.reason or ("当前格式或内存余量不适合复用" if not slot.size else "")
-    run.emit("model_reuse", hit=False, size_bytes=slot.size, message=(reason + "，" if reason else "") + message)
+    run.emit("model_reuse", hit=False, size_bytes=slot.size, retained_bytes=slot.size,
+             message=(reason + "，" if reason else "") + message)

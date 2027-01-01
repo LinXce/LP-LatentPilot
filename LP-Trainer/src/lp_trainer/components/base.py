@@ -138,6 +138,10 @@ class BaseModel(ABC):
 
         raise UserError("当前底模不支持独立的 DiT 核对")
 
+    def storage_projection(self, raw: str) -> bool:
+        """True only for source weights that can be stored as compressed frozen matrices."""
+        return False
+
     def comfy_projection(self, path):
         """Name on the ComfyUI side before flattening into a lora_unet_ key."""
         return path

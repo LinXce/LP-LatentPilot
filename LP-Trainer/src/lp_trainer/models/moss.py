@@ -356,7 +356,7 @@ _STAGED = ("text_embedder.", "time_embedding.", "shared_block_modulation", "vide
 
 
 def load_dit(part, device, dtype, offload_blocks, storage="native", *, accelerate_compression=False,
-             low_vram=False):
+             low_vram=False, encoder=None):
     with torch.device("meta"):
         model = MossDiT(part["config"])
     if not 0 <= offload_blocks <= len(model.layers):
@@ -364,5 +364,5 @@ def load_dit(part, device, dtype, offload_blocks, storage="native", *, accelerat
     # Avoid materializing any frozen CPU projection on the GPU at load time.
     on_cpu = tuple(f"layers.{i}.proj." for i in range(offload_blocks))
     return assign(model, part, "transformer", device=device, dtype=dtype, on_cpu=on_cpu,
-                  storage=storage, accelerate_compression=accelerate_compression,
+                  storage=storage, accelerate_compression=accelerate_compression, encoder=encoder,
                   stream_if=(lambda name: name.startswith(_STAGED)) if low_vram else None)

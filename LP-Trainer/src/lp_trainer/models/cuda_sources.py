@@ -58,7 +58,11 @@ __device__ __forceinline__ float row_step(float peak, float *scale) {
     for (int delta = 4; delta; delta >>= 1)
         peak = fmaxf(peak, __shfl_xor_sync(0xffffffff, peak, delta));
 
+#if LP_GRAD_FP8
+    float step = fmaxf(peak, 1.e-30f) * (1.f / 448.f);
+#else
     float step = fmaxf(peak, 1.e-30f) / 127.f;
+#endif
     if (!lane) scale[blockIdx.x] = step;
     return step;
 }

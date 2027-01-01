@@ -2,9 +2,8 @@ import { onScopeDispose, ref, watch } from 'vue'
 import { api, updateRoots } from '../../client'
 import { errorMessage } from '../../format'
 import type { Params } from '../../flow/types'
-import type { Progress } from './download'
 
-export type ModelTool = 'scan' | 'comfy' | 'repair' | 'download'
+export type ModelTool = 'scan' | 'comfy' | 'repair' | 'download' | 'quantize'
 export const partNames = {
   transformer: '主模型 DiT',
   text_encoder: '文本编码器',
@@ -47,7 +46,18 @@ export function request<T>(route: string, body?: unknown) {
 }
 
 // Ask once when the library becomes visible. Only an active transfer needs a timer.
-export function useModelActivity(visible: () => boolean, completed: (item: SavedModel) => void) {
+type Activity = {
+  status: string
+  job?: string
+  total?: number
+  done?: number
+  item?: Pick<SavedModel, 'id' | 'name'>
+}
+export function useModelActivity(
+  visible: () => boolean,
+  completed: (item: NonNullable<Activity['item']>) => void,
+  kind: 'download' | 'quantize' = 'download',
+) {
   const label = ref('')
   let following = ''
   function follow(job = '') {
@@ -66,15 +76,25 @@ export function useModelActivity(visible: () => boolean, completed: (item: Saved
       })
       async function check() {
         try {
-          const state = await request<Progress>('download')
+          const state = await request<Activity>(kind)
           if (disposed) return
           if (state.status === 'running') {
             follow(state.job)
-            label.value = '下载中 ' + Math.floor(((state.done ?? 0) * 100) / (state.total || 1)) + '%'
+            label.value =
+              (kind === 'quantize' ? '量化中 ' : '下载中 ') +
+              Math.floor(((state.done ?? 0) * 100) / (state.total || 1)) +
+              '%'
             timer = window.setTimeout(check, 1700)
             return
           }
-          label.value = state.status === 'paused' ? '已暂停' : state.status === 'failed' ? '未完成' : ''
+          label.value =
+            state.status === 'paused'
+              ? '已暂停'
+              : state.status === 'failed'
+                ? kind === 'quantize'
+                  ? '量化未完成'
+                  : '未完成'
+                : ''
           if (following && state.job === following && state.status === 'complete' && state.item) {
             await updateRoots()
             if (!disposed) completed(state.item)

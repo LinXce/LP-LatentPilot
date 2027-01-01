@@ -44,6 +44,18 @@ class RotationPlan:
                     fallbacks=dict(self.fallbacks), inverse=dict(self.inverse))
 
 
+def inplace_inverse():
+    """Butterfly inverse after GEMM has already produced BF16 dX."""
+    kernel = compile_kernel("#define LP_INPLACE 1\n" + int8_sources.BACKWARD, "lp_convrot_backward")
+
+    def launch(x, steps, out):
+        width = out.size(-1)
+        kernel(grid=((width + 4095) // 4096, out.size(0), 1), block=(256, 1, 1),
+               args=[x, steps, out, width])
+
+    return launch
+
+
 @lru_cache(maxsize=12)
 def _compile(device, kind):
     with torch.cuda.device(device):

@@ -7,17 +7,18 @@ from .files import UserError
 from .kernels.registry import allows
 from .kernels.settings import validate_requests
 from .plan import buckets
+from .tuning_choice import best
 
 WARMUP = 2
 MEASURE = 5
-MIN_GAIN = 0.03
 # May only try the unfused alternative when this workload actually ran the
 # accelerated implementation. Never change quantization or optimizer precision.
-NATIVE_ALTERNATIVES = ("lokr_mix", "lokr_projection", "norm_rope", "int8_decode")
+NATIVE_ALTERNATIVES = ("lokr_mix", "lokr_projection", "fp8_decode", "convrot", "norm_rope", "int8_decode")
+OBSERVED_KERNELS = ("int8_gemm", "lora_backward", *NATIVE_ALTERNATIVES)
 FIELDS = (
     "auto_offload", "activation_cache_mib", "activation_offload", "weight_prefetch",
     "prefetch_batches", "attention_backend", "compute_mode", "nvfp4_backward", "ffn_gate_cache",
-    "int8_gemm", "lora_backward", *NATIVE_ALTERNATIVES,
+    *OBSERVED_KERNELS,
 )
 
 
@@ -258,7 +259,7 @@ def dispatch_issue(choice, stats, current):
     execution = stats.get("execution") or {}
     if any(v for k, v in execution.items() if k.endswith("_mismatch")):
         return "算子未通过本次数值校验，已排除该方案"
-    for key in NATIVE_ALTERNATIVES:
+    for key in OBSERVED_KERNELS:
         if patch.get(key) == "legacy":
             if not ((current or {}).get("execution") or {}).get(f"op_{key}_used"):
                 return "基准批次未命中该算子，无需关闭"
@@ -283,18 +284,6 @@ def dispatch_issue(choice, stats, current):
     return None
 
 
-def recommend(results, budget_gib):
-    """Rank actual successful update throughput only. Avoid small noisy regressions."""
-    usable = [r for r in results if not r.get("error") and not r.get("inactive")
-              and r.get("it_per_sec", 0) > 0 and
-              (not budget_gib or r.get("peak_reserved_mib", float("inf")) <= budget_gib * 1024)]
-    if not usable:
-        return None
-    current = next((r for r in usable if r["id"] == "current"), None)
-    if current:
-        # An isolated stall in the baseline can distort the aggregate. Require
-        # a corresponding improvement in a typical step before recommending.
-        usable = [r for r in usable if r is current or all(
-            r.get(key, r["it_per_sec"]) >= current.get(key, current["it_per_sec"]) * (1 + MIN_GAIN)
-            for key in ("it_per_sec", "median_it_per_sec"))]
-    return max(usable, key=lambda row: row["it_per_sec"])["id"]
+def recommend(results, budget_gib, strategy="speed"):
+    row = best([results], budget_gib * 1024, strategy)
+    return row["id"] if row else None

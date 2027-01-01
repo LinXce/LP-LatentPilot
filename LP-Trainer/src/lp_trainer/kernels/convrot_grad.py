@@ -9,11 +9,12 @@ from .validation import Dispatch
 _ROWS = 32  # 16 KiB of dX plus up to 32 KiB for the cast parameter.
 
 
-@lru_cache(maxsize=12)
-def _compile(device, rank, narrow):
+@lru_cache(maxsize=24)
+def _compile(device, rank, narrow, butterfly=False):
     from .convrot_grad_source import DX
 
     defines = f"#define RANK {rank}\n#define TILE_ROWS {_ROWS}\n#define NARROW {int(narrow)}\n"
+    defines += f"#define LP_BUTTERFLY {int(butterfly)}\n"
     with torch.cuda.device(device):
         return compile_kernel(defines + DX, "lp_convrot_lora_dx")
 
@@ -42,7 +43,8 @@ def _matches(device, width, rank, kernel, inverse, add):
 
 
 class Plan:
-    def __init__(self):
+    def __init__(self, *, butterfly=False):
+        self.butterfly = butterfly
         self.kernels = {}
         self.dispatch = Dispatch()
 
@@ -50,7 +52,7 @@ class Plan:
         rows, width = out.shape
         rank = low.size(1)
         # Called after the standalone LoRA probe, and only on a private dX
-        # allocated by the frozen NVFP4 GEMM. Never retain a paging view.
+        # allocated by the frozen projection. Never retain a paging view.
         if (not out.is_cuda or not out.is_contiguous() or out.dtype != torch.bfloat16
                 or out.device != low.device or out.data_ptr() % 16 or width not in (3072, 8192)
                 or low.dtype != torch.bfloat16 or not low.is_contiguous() or low.data_ptr() % 4
@@ -61,7 +63,7 @@ class Plan:
         key = rank, narrow
         if key not in self.kernels:
             try:
-                self.kernels[key] = _compile(out.device, rank, narrow)
+                self.kernels[key] = _compile(out.device, rank, narrow, self.butterfly)
             except torch.cuda.OutOfMemoryError:
                 raise
             except (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError):

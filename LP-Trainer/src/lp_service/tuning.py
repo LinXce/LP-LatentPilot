@@ -14,7 +14,7 @@ from lp_trainer.files import UserError, fingerprint, plain_path
 from lp_trainer.identity import measured_inputs
 from lp_trainer.tuning import FIELDS, candidates
 
-from . import acceleration_history
+from . import acceleration_history, batch_history, devices
 from .compiler import compile_branch
 from .errors import Problem, require
 from .forecasts import measured_key
@@ -122,6 +122,16 @@ class Tuner:
             while len(self.reports) > 8:
                 self.reports.popitem(last=False)
         runtime = data["config"]["runtime"]
+        decision = self.view.get("acceleration")
+        if data.get("effective_batch"):
+            available = (decision or {}).get("budget_mib", 0)
+            if runtime["device"] == "cuda" and not decision:
+                card = devices.accelerator()
+                if card:
+                    available = max(1, card["free_mib"])
+            report = batch_search.rate_report(report, data["goal"], available)
+        else:
+            report = acceleration_history.rate_probe(report, decision)
         return {"phase": "complete", "cached": cached, **report,
                 "original_training": {k: data["config"]["training"][k] for k in batch_search.FIELDS},
                 "original": {k: runtime[k] for k in FIELDS if k in runtime}}
@@ -138,6 +148,7 @@ class Tuner:
         if result.get("work", {}).get("effective_batch"):
             # Fixed examples and variable training parameters are not a
             # per-operator sweep or a timing of the original training plan.
+            batch_history.remember(self.roots.home, config, result)
             return
         acceleration_history.remember(self.roots.home, config, result)
         for row in result["results"]:

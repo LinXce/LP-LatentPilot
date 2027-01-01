@@ -1,6 +1,9 @@
 """Aggregate existing per-run counters once, without retaining tensors or synchronizing the device."""
 
 _PLANS = {
+    "fp8_plan": "fp8_gemm",
+    "nvfp4_usage": "nvfp4_decode",
+    "nvfp4_forward_plan": "nvfp4_forward",
     "split_plan": "moss_int8_split",
     "gemm_plan": "int8_gemm", "rotation_plan": "convrot", "down_plan": "lora_down",
     "input_plan": "moss_input", "gate_plan": "moss_gate", "replay_budget": "moss_cache",
@@ -9,6 +12,7 @@ _PLANS = {
 }
 _UNOBSERVED = {
     "fp8_decode": "no_fp8",
+    "nvfp4_decode": "decoder_unavailable",
     "convrot": "no_rotation",
     "int8_decode": "no_decode",
     "ffn_gate": "no_gates",

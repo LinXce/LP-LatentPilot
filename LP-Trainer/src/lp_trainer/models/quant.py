@@ -74,6 +74,7 @@ class FrozenProjection(nn.Module):
         self.embedding = embedding
         self.kernels = None
         self.fp8_decoder = None
+        self.fp8_plan = None
         self.page = None
         self.low_vram = False
         self.compute_dtype = dtype
@@ -168,6 +169,10 @@ class FrozenProjection(nn.Module):
             rows = F.embedding(x, self.weight).float()
             scale = self.scale if self.scale.numel() == 1 else F.embedding(x, self.scale)
             return rotate_groups(rows * scale, self.rotation).to(self.compute_dtype)
+        if self.fp8_plan is not None and self.training and torch.is_grad_enabled():
+            out = self.fp8_plan.linear(x, self)
+            if out is not None:
+                return out
         if self.kernels is not None and self.training and torch.is_grad_enabled():
             from .cuda_ops import Int8Product
 

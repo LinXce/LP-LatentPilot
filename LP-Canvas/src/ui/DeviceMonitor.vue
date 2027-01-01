@@ -6,7 +6,8 @@ import { activeCount } from '../run/state'
 import { watchVisibility } from '../visibility'
 import { dismissOutside } from './menuDismiss'
 
-import { deviceSnapshot as sample, type Memory } from './deviceSnapshot'
+import { deviceSnapshot as sample, hostConstraint, type Memory } from './deviceSnapshot'
+const hostNotice = computed(() => hostConstraint(sample.value?.memory))
 const root = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
 const visible = ref(false)
@@ -123,6 +124,7 @@ watch(
             :max="sample.memory.total"
             aria-label="系统内存"
           />
+          <p v-if="hostNotice" class="host-limit">{{ hostNotice }}</p>
         </article>
         <p>显示整台设备的占用，包含其他程序。缺失读数以 — 显示。</p>
       </template>
@@ -197,6 +199,11 @@ progress {
 p {
   margin: 4px 0 0;
   line-height: 1.7;
+}
+.host-limit {
+  color: var(--warn);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 @container status (max-width: 1160px) {
   .device-summary .ram {

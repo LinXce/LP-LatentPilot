@@ -1,6 +1,9 @@
 """Common flow-matching fields and session methods. Static catalogs never import torch."""
 
+from time import perf_counter
+
 from ..kernels.settings import RUNTIME_FIELDS
+from ..models.projection_storage import STORAGE_MODES
 from ..optimizer_spec import OPTIMIZERS
 from .base import Field, Requirement, Support
 from .cache_speed import DEFAULT_POLICY, POLICIES
@@ -30,6 +33,7 @@ def flow_fields(depth):
             "auto",
             "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。"
             "MOSS LoKr 在实际分解因子为 8 或 16 时尝试加速因子混合，INT8 加速还可合并残差。"
+            "可在底模加载时分块融合量化 FP16/BF16 主干，保留已有编码。"
             "INT8 加速可并行量化逐通道梯度。MOSS LoRA 和 LoKr 可按缓存预算减少前馈层重算。"
             "256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。"
             "实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，"
@@ -44,8 +48,10 @@ def flow_fields(depth):
             "不降低分辨率、批量、训练层数或精度。",
         ),
         "runtime.offload_blocks": Field(0, "保留在 CPU、按需传入显卡的冻结 DiT 块数", (), 0, depth),
-        "runtime.base_storage": Field("native", "浮点 DiT 投影的存储精度，已量化文件保持原格式",
-                                      ("native", "int8", "fp8")),
+        "runtime.base_storage": Field(
+            "native", "仅加载时转换浮点主干投影，保留已编码的权重，不修改文件。原生跟随模型计算精度，"
+            "INT8 和 FP8 E4M3 按行缩放。NVFP4 每 16 个数共享比例，可进一步节省显存，"
+            "会增加量化误差与加载耗时。使用 BF16 加速即可，不要求原生四位算力。", STORAGE_MODES),
         "runtime.activation_cache_mib": Field(
             -1, "加速训练的额外激活缓存预算，单位 MiB。-1 按可用显存自动选择，0 关闭，正数限制计划用量。"
                 "梯度重算选自动或开启且未卸载激活时生效，不包含必需的块输入、优化器和临时工作区。", minimum=-1),
@@ -91,7 +97,7 @@ _FAST_REQUIREMENTS = tuple(
 
 def flow_support():
     return tuple(Support(
-        method, optimizers=OPTIMIZERS, storage=("native", "int8", "fp8"), objective="flow_matching", sampler="euler",
+        method, optimizers=OPTIMIZERS, storage=STORAGE_MODES, objective="flow_matching", sampler="euler",
         requirements=(
             *_FAST_REQUIREMENTS,
             Requirement("runtime.low_vram", True, "runtime.device", "cuda",
@@ -119,6 +125,52 @@ class FlowSession:
     slider = None
     preservation_layers = ()
 
+    def track_prefetch(self, window, *, first=0):
+        """Record what was actually installed, including staging fallbacks."""
+        from ..kernels.profile import requested
+        from ..kernels.registry import allows
+
+        if window and allows(self.run.cfg, "weight_prefetch"):
+            window.configure(first, profile=requested(self.run.cfg["runtime"]))
+            self.prefetch_window = window
+        self.transfer_report = dict(
+            initial_blocks=getattr(self, "initial_offload", self.offloaded),
+            selected_blocks=self.offloaded,
+            prefetched_blocks=self.offloaded if window else 0,
+            staging=bool(window and window.staging),
+        )
+        return self.transfer_report["staging"]
+
+    def load_transformer(self, loader, dtype, offloaded):
+        """Share storage dispatch, fallback and one-time reporting across backbones."""
+        runtime = self.run.cfg["runtime"]
+        fast = runtime.get("compute_mode") in FAST_MODES
+        storage = runtime["base_storage"]
+        encoder = None
+        if (fast and self.device.type == "cuda" and runtime.get("kernel_mode", "auto") != "legacy"
+                and storage in ("int8", "fp8", "nvfp4")):
+            from ..models.load_compression import LoadEncoder
+
+            encoder = LoadEncoder(self.device, storage)
+        part = self.run.parts["transformer"]
+        started = perf_counter()
+        model = loader(part, self.device, dtype, offloaded, storage,
+                       accelerate_compression=fast, low_vram=runtime.get("low_vram", False), encoder=encoder)
+        load_seconds = perf_counter() - started
+        from ..kernels.registry import has_nvfp4
+
+        if (runtime.get("compute_mode") == "fast_bf16" and self.device.type == "cuda"
+                and has_nvfp4(part, runtime)):
+            from ..kernels.stats import Usage
+            from ..models.nvfp4_storage import enable_fast_decode
+
+            usage = Usage()
+            if enable_fast_decode(model, self.device, self.run.emit, usage=usage):
+                self.nvfp4_usage = usage
+        if encoder is not None:
+            encoder.report(self.run.emit, load_seconds=load_seconds)
+        return model
+
     def warn_memory(self, free, need):
         if free is None or need <= free:
             return
@@ -141,6 +193,14 @@ class FlowSession:
                 usage = Usage()
                 if fp8_decode.enable(self.model, self.device, self.run.emit, usage=usage):
                     self.fp8_usage = usage
+            if allows(self.run.cfg, "fp8_gemm"):
+                from ..kernels import fp8_gemm
+
+                self.fp8_plan = fp8_gemm.enable(self.model, self.device, runtime["fp8_gemm"], self.run.emit)
+            if allows(self.run.cfg, "nvfp4_forward"):
+                from ..kernels import nvfp4_forward
+
+                self.nvfp4_forward_plan = nvfp4_forward.enable(self.model, self.device, self.run.emit)
             policy = runtime.get("kernel_mode", "auto")
             if runtime.get("compute_mode") == "fast_int8" and policy != "legacy":
                 # Turning off a vector epilogue must not disable gradient

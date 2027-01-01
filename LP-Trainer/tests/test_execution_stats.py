@@ -48,6 +48,25 @@ class ExecutionStats(unittest.TestCase):
         op["used"] = 7
         self.assertEqual(dispatch_metrics({"int8_gemm": op}), dict(op_int8_gemm_used=7, op_int8_gemm_calls=13))
 
+    def test_direct_attempts_can_fall_back_to_unfused_blas(self):
+        op = dict(used=4, calls=9)
+        expected = dict(op_int8_gemm_used=4, op_int8_gemm_calls=9)
+        for bad in (None, {"used": True, "calls": 1}, {"used": 5, "calls": 5}, {"used": 3, "calls": 10}):
+            self.assertEqual(dispatch_metrics({"int8_gemm": dict(op, direct_input=bad)}), expected)
+        op["direct_input"] = dict(used=3, calls=6)
+        self.assertEqual(dispatch_metrics({"int8_gemm": op}),
+                         dict(expected, op_int8_direct_used=3, op_int8_direct_calls=6))
+
+    def test_adapter_dx_is_a_subset_of_successful_direct_calls(self):
+        op = dict(used=8, calls=11, direct_input=dict(used=3, calls=5))
+        expected = dispatch_metrics({"int8_gemm": op})
+        for invalid in (dict(used=3, calls=4), dict(used=True, calls=2), dict(used=3, calls=2)):
+            self.assertEqual(dispatch_metrics({"int8_gemm": dict(op, adapter_input=invalid)}), expected)
+        op["adapter_input"] = dict(used=2, calls=3, fallbacks={"mismatch": 1})
+        self.assertEqual(dispatch_metrics({"int8_gemm": op}),
+                         dict(expected, op_int8_adapter_input_used=2, op_int8_adapter_input_calls=3,
+                              op_int8_adapter_input_mismatch=1))
+
     def test_rotated_dx_is_a_bounded_subset_of_lora_backward(self):
         outer = {"used": 5, "calls": 8}
         expected = {"op_lora_backward_used": 5, "op_lora_backward_calls": 8}
@@ -111,14 +130,21 @@ class ExecutionStats(unittest.TestCase):
         self.assertNotIn("attention_probes_unknown", result["dispatch"])
 
     def test_speed_trial_releases_host_cache_only_on_cuda(self):
-        with (patch.object(torch.cuda, "empty_cache") as gpu,
+        with (patch.object(torch.cuda, "is_initialized", return_value=True) as ready,
+              patch.object(torch.cuda, "synchronize") as sync,
+              patch.object(torch.cuda, "empty_cache") as gpu,
               patch.object(torch.accelerator, "empty_host_cache", create=True) as host):
             release(False)
             host.assert_not_called()
             gpu.assert_not_called()
+            ready.assert_not_called()
             release(True)
+            sync.assert_called_once_with()
             gpu.assert_called_once_with()
             host.assert_called_once_with()
+            ready.return_value = False
+            release(True)
+            sync.assert_called_once_with()
 
     @unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available(), "CUDA opt-in")
     def test_pinned_memory_is_released_without_invalidating_live_buffers(self):

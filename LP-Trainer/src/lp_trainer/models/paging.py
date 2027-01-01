@@ -1,33 +1,9 @@
 """Bounded CPU staging and optional GPU lookahead for frozen projections."""
 
-import os
-import sys
-
 import torch
 
+from ..host_memory import available_host_bytes as available_host_bytes
 from .quant import FrozenProjection
-
-
-def available_host_bytes():
-    """Decline optional pinning if the host cannot report available memory."""
-    try:
-        if sys.platform == "win32":
-            import ctypes as ct
-
-            class Status(ct.Structure):
-                _fields_ = [("size", ct.c_uint32), ("load", ct.c_uint32),
-                            ("total", ct.c_uint64), ("available", ct.c_uint64),
-                            ("other", ct.c_uint64 * 5)]
-
-            status = Status()
-            status.size = ct.sizeof(Status)
-            if ct.windll.kernel32.GlobalMemoryStatusEx(ct.byref(status)):
-                return status.available
-        elif sys.platform == "linux":
-            return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
-    except (OSError, ValueError, AttributeError):
-        pass
-    return 0
 
 
 class _TransferBuffers:
@@ -240,25 +216,45 @@ def enable_prefetch(model, count, device, emit, *, groups=None, staging=False):
     ):
         return False
     dtype = groups[0][0].weight.dtype
-    if dtype not in (torch.int8, torch.float8_e4m3fn, torch.bfloat16, torch.float16, torch.float32):
+    packed = dtype == torch.uint8
+    if packed:
+        from .nvfp4_storage import PackedProjection
+
+        if not all(isinstance(p, PackedProjection) and p.block.device.type == "cpu"
+                   and p.block.dtype == torch.uint8 and p.block.numel() * 8 == p.weight.numel()
+                   for group in groups for p in group):
+            return False
+    elif dtype not in (torch.int8, torch.float8_e4m3fn, torch.float8_e5m2, torch.bfloat16, torch.float16, torch.float32):
         return False
-    scaled = dtype in (torch.int8, torch.float8_e4m3fn)
+    scaled = dtype in (torch.int8, torch.float8_e4m3fn, torch.float8_e5m2)
     if any(p.weight.dtype != dtype or (p.scale is not None) != scaled for group in groups for p in group):
         return False
-    size = sum(p.weight.numel() for p in groups[0])
-    if any(sum(p.weight.numel() for p in group) != size for group in groups):
+    # Store each group scale array immediately after its packed weight.
+    # The same layer slot and CUDA event protect both for the entire GEMM.
+    if packed:
+        pieces = [tuple(t for p in group for t in (p.weight, p.block)) for group in groups]
+    else:
+        pieces = [tuple(p.weight for p in group) for group in groups]
+    size = sum(t.numel() for t in pieces[0])
+    if any(sum(t.numel() for t in group) != size for group in pieces):
         return False
     # A queued task may just have retained its frozen weights for the next run.
     # Recheck the actual room before locking an entire second copy into RAM.
+    from ..components.memory import locked_capacity
     from .frozen_reuse import staging_preferred
 
-    if not staging and (staging_preferred() or count * size * dtype.itemsize + 2 * 2**30 > available_host_bytes()):
+    slot = locked_capacity(size * dtype.itemsize)
+    spare = available_host_bytes() - 2 * 2**30
+    if spare < 2 * slot:
+        emit("warning", message="系统内存不足以预取两个块，继续按需换入")
+        return False
+    if not staging and (staging_preferred() or count * slot > spare):
         staging = True
         emit("memory_staging", message="为系统内存保留空间，权重预取改用两个暂存块")
     try:
         if staging:
             # Keep file-backed weights in place and cap locked RAM at two blocks.
-            sources = [tuple(p.weight for p in group) for group in groups]
+            sources = pieces
         else:
             sources = [torch.empty(size, dtype=dtype, pin_memory=True) for _ in groups]
         window = _Window(sources, device, size, dtype, staging)
@@ -267,15 +263,21 @@ def enable_prefetch(model, count, device, emit, *, groups=None, staging=False):
             offset = 0
             for p in group:
                 view = p.weight
+                block = p.block if packed else None
                 if not staging:
                     view = source.narrow(0, offset, p.weight.numel()).view_as(p.weight)
                     view.copy_(p.weight)
+                    if packed:
+                        block = source.narrow(0, offset + view.numel(), p.block.numel()).view_as(p.block)
+                        block.copy_(p.block)
                 scale = p.scale.to(device) if p.scale is not None else None
-                bindings.append((p, view, scale, (window, layer, offset)))
-                offset += view.numel()
+                bindings.append((p, view, scale, block, (window, layer, offset)))
+                offset += view.numel() + (block.numel() if packed else 0)
     except (MemoryError, RuntimeError) as exc:
         emit("warning", message=f"无法分配权重预取缓冲（{type(exc).__name__}），继续按需换入")
         return False
-    for p, weight, scale, page in bindings:
+    for p, weight, scale, block, page in bindings:
         p.weight, p.scale, p.page = weight, scale, page
+        if packed:
+            p.block = block
     return window

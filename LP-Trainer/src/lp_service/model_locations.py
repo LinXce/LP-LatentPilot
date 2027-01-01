@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from lp_trainer.files import plain_path
+from lp_trainer.files import enclosing_run, plain_path
 
 from .errors import require
 
@@ -11,6 +11,16 @@ from .errors import require
 _CATEGORIES = {"diffusion_models", "unet", "checkpoints", "diffusers", "text_encoders", "clip",
                "vae", "tokenizers", "tokenizer"}
 LIMIT = 48
+
+
+def destination(roots, ref):
+    """Only a user-granted models directory or this project's own models root."""
+    require(isinstance(ref, str), "请选择已授权的模型目录")
+    folder = roots.resolve(ref, ("models",)) if ref else plain_path(roots.data / "models")
+    require(not folder.exists() or folder.is_dir(), "模型目录被同名文件占用")
+    require(not ref or folder.is_dir(), "请选择模型目录")
+    require(enclosing_run(folder) is None, "不能将模型写入训练输出中")
+    return folder
 
 
 def _local(folder):

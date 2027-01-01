@@ -87,6 +87,33 @@ class Acceleration(unittest.TestCase):
                       results=[row("current", {}, 1), *rows])
         acceleration_history.remember(self.home, self.compile().cfg, {**result, **extra})
 
+    def test_preflight_batch_advice_keeps_workflow_and_submission_unchanged(self):
+        from lp_service import batch_history
+        from lp_trainer.batch_search import search
+        from lp_trainer.validation import preflight
+
+        subset = next(n for n in self.flow["nodes"] if "data.directory" in n["params"])
+        subset["params"]["data.repeats"] = 4
+        cfg = self.compile().cfg
+        checked = preflight(cfg, verify_files=True, token_report=True)
+        _, work, options = search(checked, cfg, 2, "balanced", True)
+        before, identity = self.inspect()
+        signature = measured_inputs(*(identity.get(k) for k in ("data", "hashes", "adapter_sources", "resume")))
+        result = dict(work=work, measured_at=int(time.time()), machine=dict(CARD, engine=__version__),
+                      inputs=signature, results=[dict(op, it_per_sec=1 + i/4, median_it_per_sec=1 + i/4,
+                                                      peak_reserved_mib=5100 + i*64) for i, op in enumerate(options)])
+        batch_history.remember(self.home, cfg, result)
+        after, final_identity = self.inspect()
+        self.assertEqual(final_identity, identity)
+        self.assertEqual(before["effective"], after["effective"])
+        self.assertEqual(after["batch_offer"]["suggested"]["batch"], 2)
+        self.assertEqual(after["batch_offer"]["current"]["accumulation"], 2)
+        self.assertEqual(after["batch_offer"]["measurements"], 1)
+        self.assertEqual(after["acceleration"]["source"], "rules")
+        self.assertFalse((self.home / "operator-measurements.json").exists())
+        self.nodes["train"]["params"]["training.seed"] = 142
+        self.assertNotIn("batch_offer", self.inspect()[0])
+
     def test_old_sentinel_cpu_missing_device_and_full_resume(self):
         self.host.pop("acceleration")
         self.assertIsNone(self.compile().acceleration)
@@ -354,6 +381,32 @@ class Acceleration(unittest.TestCase):
         self.assertEqual(acceleration_history._winner(sweeps, 6500)["changes"], attn["changes"])
         self.assertEqual(acceleration_history._winner([[base, safe], [base, attn]], 8192)["id"], "current")
 
+    def test_balanced_memory_decision_uses_a_real_patch_and_can_be_frozen(self):
+        self.save(row("attention", {"attention_backend": "efficient"}, .985, peak=4352))
+        view, _ = self.inspect()
+        plan = view["acceleration"]
+        self.assertEqual(plan["evidence"]["saving"]["saved_mib"], 648)
+        self.assertEqual(plan["evidence"]["saving"]["threshold"], .98)
+        self.assertEqual(view["effective"]["runtime"]["attention_backend"], "efficient")
+        self.assertEqual(tomllib.loads(view["native"])["runtime"]["attention_backend"], "efficient")
+        frozen = freeze(self.flow, plan)
+        self.assertEqual(compile_branch(self.roots, frozen, "train").cfg, view["effective"])
+        self.assertNotIn("runtime.attention_backend", self.params)
+        self.add("attention_kernel", **{"runtime.attention_backend": "auto"})
+        self.assertEqual(self.inspect()[0]["effective"]["runtime"]["attention_backend"], "auto")
+
+    def test_memory_respects_its_residency_policy_and_speed_keeps_the_faster_reference(self):
+        for strategy in ("memory", "speed"):
+            self.host["acceleration"] = strategy
+            self.save(row("attention", {"attention_backend": "efficient"}, .93, peak=4600))
+            view, _ = self.inspect()
+            expected = "attention" if strategy == "memory" else "current"
+            self.assertEqual(view["acceleration"]["evidence"]["id"], expected)
+            if strategy == "memory":
+                self.assertEqual(view["effective"]["runtime"]["activation_cache_mib"], 0)
+                self.assertEqual(view["effective"]["runtime"]["weight_prefetch"], "off")
+                self.assertEqual(view["acceleration"]["evidence"]["saving"]["threshold"], .9)
+
     def test_reject_duplicate_report_ids_and_mismatched_dispatch(self):
         change = row("attention", {"attention_backend": "efficient"}, 1.5)
         self.save(dict(change, execution={"op_int8_gemm_mismatch": 1}))
@@ -460,6 +513,31 @@ class Acceleration(unittest.TestCase):
             self.assertIsNone(dispatch_issue(choice, {"execution": {}}, base))
             self.assertTrue(dispatch_issue(choice, base, base))
             self.assertTrue(dispatch_issue(choice, {}, {}))
+
+    def test_fp8_decode_and_convrot_are_tried_only_after_an_actual_hit(self):
+        for key, mode, storage in (("fp8_decode", "fast_bf16", "fp8"), ("convrot", "fast_int8", "int8")):
+            with self.subTest(key=key):
+                self.params.update({"runtime.compute_mode": mode, "runtime.base_storage": storage})
+                cfg = self.compile().cfg
+                base = dict(row("current", {}, 1), prefetch=True, execution={"op_" + key + "_used": 4})
+                self.assertFalse(refinement(cfg, [dict(base, execution={})], 0))
+                choice = refinement(cfg, [base], 0)[0]
+                self.assertEqual(choice["changes"], {key: "legacy"})
+                self.assertIsNone(dispatch_issue(choice, {"execution": {}}, base))
+                self.assertTrue(dispatch_issue(choice, base, base))
+                self.assertTrue(dispatch_issue(choice, {}, {}))
+                self.save(results=[base, row(choice["id"], choice["changes"], 1.07)])
+                view, _ = self.inspect()
+                self.assertEqual(view["effective"]["runtime"][key], "legacy")
+                self.assertEqual(view["effective"]["runtime"]["base_storage"], storage)
+
+    def test_no_unmeasured_disable_for_byte_gemm_or_lora_backward(self):
+        for key in ("int8_gemm", "lora_backward"):
+            choice = row("test", {key: "legacy"}, 1.5)
+            base = dict(row("current", {}, 1), execution={"op_" + key + "_used": 1})
+            self.assertTrue(dispatch_issue(choice, {}, {}))
+            self.assertTrue(dispatch_issue(choice, base, base))
+            self.assertIsNone(dispatch_issue(choice, {}, base))
 
     def test_refine_only_real_candidates(self):
         self.params.update({"runtime.compute_mode": "fast_int8", "runtime.base_storage": "int8"})

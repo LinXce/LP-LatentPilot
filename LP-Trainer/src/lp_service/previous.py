@@ -32,7 +32,7 @@ _SECTIONS = {
                 "offload_blocks activation_offload activation_cache_mib adaptive_cache adaptive_cache_policy auto_checkpoint vram_budget_gib "
                 "train_reserve_gib attention_backend int8_gemm nvfp4_backward lora_forward lora_backward "
                 "lora_down lora_int8_projections moss_int8_split moss_input_fusion lokr_mix lokr_projection "
-                "norm_rope int8_decode convrot fp8_decode "
+                "norm_rope int8_decode convrot fp8_decode fp8_gemm nvfp4_forward "
                 "ffn_chunk_rows ffn_gate_cache vae_tiling vae_batch_size text_encoder_batch_size "
                 "ram_cache_mib text_reserve_gib vae_encode_cpu kernel_profile"),
     "output": "precision export_ema dora_format",

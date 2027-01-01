@@ -16,13 +16,26 @@ class BenchmarkTests(unittest.TestCase):
         opts = benchmark_int8.options([])
         self.assertEqual((opts.rows, opts.width, opts.out, opts.rank), (4251, 3072, 3072, 32))
         for args in (["--rank", "0"], ["--rank", "4096"], ["--runs", "-1"],
-                     ["--rows", "99999999"], ["--rotation", "128"]):
+                     ["--rows", "99999999"], ["--rotation", "128"], ["--compare-adapter"]):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 benchmark_int8.options(args)
 
     def test_missing_cuda_rejected_before_allocation(self):
         with patch.object(torch.cuda, "is_available", return_value=False), self.assertRaisesRegex(RuntimeError, "CUDA"):
             benchmark_int8.measure(benchmark_int8.options([]))
+
+    @unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available(), "opt-in CUDA checks")
+    def test_direct_comparison_checks_adapter_gradients_before_timing(self):
+        if torch.version.hip or torch.cuda.get_device_capability()[0] < 8:
+            self.skipTest("native CUDA SM80+ required")
+        opts = benchmark_int8.options(["--compare-dx", "auto", "--gemm", "fused", "--rotation", "0",
+                                       "--rows", "517", "--warmup", "1", "--runs", "2"])
+        result = benchmark_int8.measure(opts)
+        self.assertTrue(result["exact"])
+        self.assertGreater(result["direct"]["used"], 0)
+        self.assertEqual(result["direct"]["used"], result["direct"]["calls"])
+        self.assertGreater(result["adapter_dx"]["calls"], 0)
+        self.assertEqual(set(result["peak_mib"]), {"previous", "direct"})
 
     @unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available(), "opt-in CUDA checks")
     def test_same_tensors_and_no_rng_changes(self):
@@ -42,3 +55,21 @@ class BenchmarkTests(unittest.TestCase):
         self.assertLess(max(auto["relative_l2"].values()), 0.004)
         for item in (base, auto, exp):
             self.assertGreater(item["median_us"], 0.)
+
+    @unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available(), "opt-in CUDA checks")
+    def test_adapter_comparison_exercises_all_three_variants(self):
+        if torch.version.hip or torch.cuda.get_device_capability() != (12, 0):
+            self.skipTest("measured adapter policy requires SM120")
+        before = torch.cuda.get_rng_state()
+        for rotation, mode in ((0, "auto"), (256, "auto"), (256, "experimental")):
+            with self.subTest(rotation=rotation, mode=mode):
+                opts = benchmark_int8.options(["--compare-dx", mode, "--compare-adapter",
+                                               "--rotation", str(rotation), "--rows", "4217", "--width", "8192",
+                                               "--rank", "32", "--warmup", "1", "--runs", "1"])
+                report = benchmark_int8.measure(opts)
+                fused = report["adapter_input"]
+                self.assertTrue(report["exact"])
+                self.assertGreater(fused["used"], 0)
+                self.assertEqual(fused["used"], fused["calls"])
+                self.assertEqual(fused["rotated"], fused["calls"] if rotation else 0)
+        self.assertTrue(torch.equal(before, torch.cuda.get_rng_state()))
