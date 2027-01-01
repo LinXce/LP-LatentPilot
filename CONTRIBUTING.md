@@ -26,10 +26,19 @@ try {
 - 改协议时，同步两端 `tests/contract-v*.json`。新增不兼容协议须规定旧工作流的读取和错误提示，并覆盖离线编辑与重新连接。
 - 影响服务或界面时按[浏览器联调步骤](LP-Canvas/docs/联调与复查.md)建立独立 CPU 测试目录。检查队列、重启、同名任务、停止、采样与恢复。实机验证另用空闲设备和单独的数据目录。
 
+## 持续维护用户节点手册
+
+统一维护 [LP-Canvas/docs/用户节点手册.md](LP-Canvas/docs/用户节点手册.md)，该文件随画布静态包和源码包分发。节点、端口、模板、参数、校验或操作方式变动时，同步检查手册。生成区内容来自画布内置的四组引擎目录和实际控件名称。底模或算法扩展时按照最新兼容矩阵核对。交互示例、模型文件要求、跨字段规则和排错建议由维护者复核。
+
+- 改引擎字段时先按下方命令导出目录。只改画布时可直接运行 `npm --prefix .\LP-Canvas run docs:nodes`。生产构建也会先同步，内容相同则不写文件。
+- 在生成标记外写使用说明。新增节点时按节点库顺序添加 `<a id="node-节点编号"></a>`、同名三级标题、用途、`<!-- lp:auto 节点编号 -->` 和 `<!-- lp:end -->`。同步程序只更新标记内的内容。删除或改名时检查旧链接。新增模板也要补充模板速查表。
+- `npm --prefix .\LP-Canvas run docs:nodes -- --check` 和 `npm --prefix .\LP-Canvas test` 只核对手册。总项目 `check` 另核对版本、目录与字段名称来源，`check --live` 再与后端实时目录比对。保持一份手册，历史版本随源码快照存档。
+
 以下命令仅在需要同步参数时运行，会更新画布内置目录。
 
 ```powershell
 .\LP-Trainer\.venv\Scripts\python.exe -I -B -X utf8 .\LP-Trainer\tools\export_catalog.py --output .\LP-Canvas\src\catalog.json
+npm --prefix .\LP-Canvas run docs:nodes
 python -B tools\maintain.py check --live
 ```
 

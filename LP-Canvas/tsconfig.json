@@ -26,6 +26,7 @@
     "src/**/*.ts",
     "src/**/*.vue",
     "tests/**/*.ts",
+    "tools/node-manual.ts",
     "vite.config.ts"
   ]
 }

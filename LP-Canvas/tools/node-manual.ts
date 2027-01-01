@@ -1,0 +1,355 @@
+// Keep all user-facing prose in the handbook. Replace only explicitly marked tables.
+import { createHash } from 'node:crypto'
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import catalog from '../src/catalog.json' with { type: 'json' }
+import { offline } from '../src/flow/graph.ts'
+import { display, label, quick } from '../src/flow/labels.ts'
+import { templates } from '../src/flow/templates.ts'
+import { groups } from '../src/flow/visual.ts'
+import type { Field, Scalar, Socket, Value } from '../src/flow/types.ts'
+
+const file = (path: string) => fileURLToPath(new URL('../' + path, import.meta.url))
+const read = (path: string) => readFileSync(file(path), 'utf8').replace(/\r\n/g, '\n')
+export const handbook = 'docs/用户节点手册.md'
+const version: string = JSON.parse(read('package.json')).version
+const { capabilities: caps, catalogs } = offline
+const registry = catalog.capabilities.components
+const nodes = caps.nodes
+const combinations = Object.values(catalogs)
+const fields: Record<string, Field> = Object.assign({}, ...combinations.map((c) => c.fields))
+const entries = Object.entries(nodes)
+const kinds = groups.flatMap((g) => g.kinds)
+const modules = entries.filter(([, spec]) => spec.module)
+const providers = new Map(
+  modules.flatMap(([kind, spec]) => spec.module!.fields.map((key) => [key, kind] as const)),
+)
+const internal: Record<string, string> = {
+  schema_version: '格式版本',
+  architecture: '旧版架构',
+  variant: '旧版变体',
+  'data.subsets': '有序子集列表',
+  'output.directory': '本次运行目录',
+}
+const visible = (key: string) => !Object.hasOwn(internal, key)
+const editable = Object.keys(fields).filter(visible)
+const code = (value: unknown) => '`' + String(value) + '`'
+const nodeLink = (kind: string) => `[${nodes[kind].title}](#node-${kind})`
+const section = (body: string[]) => body.filter(Boolean).join('\n\n')
+function table(header: string[], rows: string[][]) {
+  return [header, header.map(() => '---'), ...rows]
+    .map(
+      (row) =>
+        '| ' + row.map((cell) => cell.replaceAll('|', '\\|').replace(/\r?\n/g, ' ')).join(' | ') + ' |',
+    )
+    .join('\n')
+}
+
+function index() {
+  // The offline suite check can verify this even without Node or installed packages.
+  const stamp = createHash('sha256')
+    .update([version, read('src/catalog.json'), read('src/flow/labels.ts')].join('\0'))
+    .digest('hex')
+  return section([
+    `<!-- lp-catalog ${stamp} -->`,
+    `适用版本为 **LP-Canvas ${version}** 和 **LP-Trainer ${caps.engine_version}**。工作流格式 ${caps.workflow}，本机 API v${caps.api}。`,
+    `节点库共有 **${groups.length} 组、${entries.length} 类节点**，可从 ${templates.length} 个模板开始。${modules.length} 个可选组件复用已有的 ${providers.size} 个字段。按原生字段名去重，全部组合合计 **${editable.length} 个可配置参数**，另有 ${Object.keys(internal).length} 个由服务、连线或兼容逻辑处理的字段。`,
+    table(
+      ['节点库分组', '数量', '点击节点名查看接线和参数'],
+      groups.map((g) => [g.name, String(g.kinds.length), g.kinds.map(nodeLink).join(' · ')]),
+    ),
+    table(
+      ['底模', '算法', '可在节点设置', '引擎字段总数'],
+      combinations.map((c) => [
+        display(c.base_model),
+        display(c.adapter),
+        String(Object.keys(c.fields).filter(visible).length),
+        String(Object.keys(c.fields).length),
+      ]),
+    ),
+    `同一字段在不同组合中只计一次。按条件暂时停用的参数仍计入所属组合。单张工作流最多容纳 ${caps.limits.nodes} 个节点和 ${caps.limits.edges} 条连线。`,
+  ])
+}
+
+const typeNames = { str: '文本', int: '整数', float: '数值', list: '列表', bool: '开关' }
+function option(v: Scalar) {
+  const raw = code(v),
+    title = display(v)
+  return title === String(v) || title.toLowerCase() === String(v).toLowerCase() ? raw : title + ' ' + raw
+}
+function defaultText(v: Value) {
+  if (v === '') return '留空'
+  if (typeof v === 'boolean') return display(v)
+  if (Array.isArray(v)) return v.length ? code(JSON.stringify(v)) : '空列表'
+  return code(v)
+}
+function defaults(key: string) {
+  if (key === 'components.base_model') return code(registry.default)
+  if (key === 'components.adapter')
+    return code(registry.base_models.find((m) => m.id === registry.default)!.default_adapter)
+  const available = combinations.filter((c) => Object.hasOwn(c.fields, key))
+  const variants = new Set(available.map((c) => defaultText(c.fields[key].default)))
+  if (variants.size === 1) return defaultText(fields[key].default)
+  // Group defaults that vary by one selector. Never use the last catalog as a global default.
+  for (const axis of ['base_model', 'adapter'] as const) {
+    const groups = new Map(available.map((c) => [display(c[axis]), defaultText(c.fields[key].default)]))
+    if (available.every((c) => groups.get(display(c[axis])) === defaultText(c.fields[key].default)))
+      return [...groups].map(([name, v]) => `${name} 用 ${v}`).join('，')
+  }
+  return available
+    .map((c) => `${display(c.base_model)} / ${display(c.adapter)} 用 ${defaultText(c.fields[key].default)}`)
+    .join('，')
+}
+
+function constraint(key: string, f: Field) {
+  if (f.required && f.choices.length === 1) return '必填，固定为 ' + code(f.choices[0])
+  if (f.choices.length) return f.choices.map(option).join('、')
+  const parts: string[] = [f.path ? '路径' : typeNames[f.type]]
+  if (key.endsWith('.blocks')) return '整数列表，0–41，不重复'
+  if (key === 'model.search_dirs') return '目录列表'
+  if (key === 'output.name') return '文件名，1–120 字符'
+  if (key === 'sample.prompts') return '文本列表，每行一条'
+  if (key === 'lokr.factor') return '整数，0 或 ≥ 2'
+  if (key === 'lokr.alpha') return '数值，0 或 0.000001–' + f.maximum
+  if (f.minimum !== null && f.maximum !== null) parts.push(`${f.minimum}–${f.maximum}`)
+  else if (f.minimum !== null) parts.push('≥ ' + f.minimum)
+  else if (f.maximum !== null) parts.push('≤ ' + f.maximum)
+  if (f.multiple_of) parts.push(f.multiple_of + ' 的倍数')
+  return parts.join('，')
+}
+
+function parameterTable(keys: string[]) {
+  return table(
+    [visible(keys[0]) ? '界面名称' : '字段含义', '原生字段', '引擎默认值', '类型与可选值', '作用'],
+    keys.map((k) => {
+      const f = fields[k]
+      const name = internal[k] ?? label(k)
+      return [name, code(k), defaults(k), constraint(k, f), f.detail]
+    }),
+  )
+}
+
+function connection(kind: string) {
+  const { inputs, outputs } = nodes[kind]
+  const incoming = (p: Socket) => {
+    const sources = entries.filter(([, n]) => n.outputs.some((o) => p.types.includes(o.id)))
+    return (
+      '「' +
+      p.label +
+      '」接 ' +
+      sources.map(([k]) => nodeLink(k)).join(' 或 ') +
+      (p.many ? '（可接多个，顺序生效）' : '')
+    )
+  }
+  const lines: string[] = []
+  for (const required of [true, false]) {
+    const pins = inputs.filter((p) => p.required === required && !p.module)
+    if (pins.length)
+      lines.push((required ? '- **必接输入**　' : '- **可选输入**　') + pins.map(incoming).join('，'))
+  }
+  for (const out of outputs) {
+    const sinks = entries.flatMap(([k, n]) =>
+      n.inputs.filter((p) => p.types.includes(out.id)).map((p) => nodeLink(k) + ' 的「' + p.label + '」'),
+    )
+    lines.push('- **输出「' + out.label + '」** → ' + sinks.join('、'))
+  }
+  return lines.join('\n')
+}
+
+function nodeInfo(kind: string) {
+  const spec = nodes[kind]
+  const all = spec.module?.fields ?? editable.filter((k) => fields[k].owner === kind)
+  const direct = all.filter((k) => !providers.has(k) || providers.get(k) === kind)
+  const common = quick[kind] ?? []
+  const rank = (key: string) => {
+    const i = common.indexOf(key.replace(/^(lora|lokr)\./, ''))
+    return i === -1 ? common.length : i
+  }
+  direct.sort((a, b) => rank(a) - rank(b))
+  const groups = spec.inputs.filter((p) => p.module)
+  const count = !all.length
+    ? '无独立训练参数'
+    : kind === 'adapter'
+      ? [
+          ...new Set(
+            combinations.map(
+              (c) =>
+                display(c.adapter) + ' ' + all.filter((k) => Object.hasOwn(c.fields, k)).length + ' 项',
+            ),
+          ),
+        ].join('，') + '（含算法选择）'
+      : '共 ' +
+        all.length +
+        ' 项参数' +
+        (groups.length
+          ? '，其中 ' + (all.length - direct.length) + ' 项可拆分'
+          : spec.module
+            ? '，与原节点共用'
+            : '')
+  const result = [code(kind) + ' · ' + count, connection(kind)]
+  if (groups.length) {
+    result.push('**可拆分的参数**　未接入组件时，以下参数在本节点编辑。点击组件名可查默认值和限制。')
+    result.push(
+      table(
+        ['输入端口', '组件', '可设置的参数'],
+        groups.map((p) => [
+          p.label,
+          nodeLink(p.id),
+          nodes[p.id]
+            .module!.fields.map(
+              (k) =>
+                label(k) +
+                (k === 'data.caption_extension' ? '（文件）' : k === 'data.suffix' ? '（内容）' : ''),
+            )
+            .join('、'),
+        ]),
+      ),
+    )
+  }
+  if (kind === 'adapter') {
+    const shared = direct.filter((k) => combinations.every((c) => Object.hasOwn(c.fields, k)))
+    result.push(parameterTable(shared))
+    for (const name of new Set(combinations.map((c) => c.adapter))) {
+      const params = direct.filter(
+        (k) =>
+          !shared.includes(k) && combinations.some((c) => c.adapter === name && Object.hasOwn(c.fields, k)),
+      )
+      if (params.length) result.push('**' + display(name) + ' 参数**', parameterTable(params))
+    }
+  } else if (direct.length) {
+    if (groups.length) result.push('**保留在本节点的参数**')
+    result.push(parameterTable(direct))
+  }
+  result.push('[返回节点索引](#nodes)')
+  return section(result)
+}
+
+function restrictions() {
+  const rules = new Map<string, { cells: string[]; variants: string[] }>()
+  const show = (set: Record<string, Value>) =>
+    Object.entries(set)
+      .map(([key, v]) => code(key) + ' 选 ' + defaultText(v))
+      .join('，')
+  for (const c of combinations)
+    for (const r of c.compatibility.requirements) {
+      const id = JSON.stringify(r)
+      const row = rules.get(id) ?? { cells: [show(r.when), show(r.requires), r.detail], variants: [] }
+      row.variants.push(display(c.base_model) + ' / ' + display(c.adapter))
+      rules.set(id, row)
+    }
+  return table(
+    ['使用条件', '还需满足', '说明'],
+    [...rules.values()].map(({ cells, variants }) =>
+      variants.length === combinations.length
+        ? cells
+        : [variants.join('、') + ' 的 ' + cells[0], ...cells.slice(1)],
+    ),
+  )
+}
+
+function validateCatalog() {
+  if (
+    new Set(kinds).size !== kinds.length ||
+    kinds.length !== entries.length ||
+    kinds.some((k) => !nodes[k])
+  )
+    throw Error('节点库分组与引擎目录不符')
+  if (providers.size !== modules.reduce((n, [, s]) => n + s.module!.fields.length, 0))
+    throw Error('多个组件接管相同的字段')
+  for (const [key, kind] of providers) {
+    const host = nodes[kind].module!.host
+    if (
+      !visible(key) ||
+      fields[key]?.owner !== host ||
+      !nodes[host]?.inputs.some((p) => p.module && p.id === kind)
+    )
+      throw Error('组件字段或端口不匹配 ' + key)
+  }
+  // A new per-model constraint or hidden field needs a human review.
+  for (const k of Object.keys(internal)) if (!fields[k]) throw Error('请核对自动字段 ' + k)
+  for (const k of editable) {
+    if (!nodes[fields[k].owner] || label(k) === k) throw Error('缺少节点归属或中文名称 ' + k)
+  }
+  for (const k of Object.keys(fields)) {
+    const set = combinations.filter((c) => c.fields[k])
+    if (new Set(set.map((c) => JSON.stringify({ ...c.fields[k], default: null }))).size > 1)
+      throw Error('请按底模或算法分别说明字段限制 ' + k)
+    if (
+      set.length !== combinations.length &&
+      (fields[k].owner !== 'adapter' ||
+        !combinations.every((c) => !!c.fields[k] === set.some((s) => s.adapter === c.adapter)))
+    )
+      throw Error('请说明此参数适用的模型组合 ' + k)
+  }
+}
+
+export function renderManual(original: string) {
+  validateCatalog()
+  const text = original.replace(/\r\n/g, '\n')
+  const expected = ['index', ...kinds, 'rules', 'internal']
+  const found: string[] = []
+  const content = text.replace(
+    /^<!-- lp:auto ([a-z0-9_-]+) -->\n[\s\S]*?^<!-- lp:end -->$/gm,
+    (_, name: string) => {
+      if (!expected.includes(name)) throw Error('手册有未知章节 ' + name)
+      found.push(name)
+      const body =
+        name === 'index'
+          ? index()
+          : name === 'rules'
+            ? restrictions()
+            : name === 'internal'
+              ? parameterTable(Object.keys(internal))
+              : nodeInfo(name)
+      return '<!-- lp:auto ' + name + ' -->\n\n' + body + '\n\n<!-- lp:end -->'
+    },
+  )
+  if (
+    found.join() !== expected.join() ||
+    text.split('<!-- lp:auto ').length !== expected.length + 1 ||
+    text.split('<!-- lp:end -->').length !== expected.length + 1
+  )
+    throw Error(
+      '请按节点库顺序核对手册章节和生成标记。缺少或重复的章节 ' +
+        expected.filter((n) => found.filter((s) => s === n).length !== 1).join('、'),
+    )
+  for (const { title } of templates) {
+    if (!content.includes('| ' + title + ' |')) throw Error('请在模板速查表补充 ' + title)
+  }
+  for (const { name, kinds } of groups) {
+    for (const k of kinds) {
+      const heading = `<a id="node-${k}"></a>\n\n### ${nodes[k].title}\n`
+      const preamble = content.slice(0, content.indexOf('<!-- lp:auto ' + k + ' -->'))
+      const prefix = preamble.slice(preamble.lastIndexOf('\n## '))
+      if (
+        !prefix.startsWith('\n## ' + name + '\n') ||
+        !prefix.includes(heading) ||
+        !prefix.split(heading)[1]?.trim()
+      )
+        throw Error('请在「' + name + '」补写节点用途并核对标题 ' + nodes[k].title)
+    }
+  }
+  return content
+}
+
+function main() {
+  const target = file(handbook)
+  const prev = readFileSync(target, 'utf8')
+  const next = renderManual(prev)
+  if (next === prev.replace(/\r\n/g, '\n')) {
+    console.log('用户节点手册已同步，' + entries.length + ' 类节点，' + editable.length + ' 个可设置参数')
+    return
+  }
+  if (process.argv.includes('--check')) throw Error('用户节点手册已过期，请运行 npm run docs:nodes')
+  const temp = target + '.' + process.pid + '.tmp'
+  writeFileSync(temp, next, { flag: 'wx' })
+  try {
+    if (readFileSync(target, 'utf8') !== prev) throw Error('手册在生成过程中已变化，请重新同步')
+    renameSync(temp, target)
+  } catch (e) {
+    unlinkSync(temp)
+    throw e
+  }
+  console.log('已更新 ' + handbook)
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main()

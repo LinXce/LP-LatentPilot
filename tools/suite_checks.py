@@ -6,7 +6,18 @@ import os
 import subprocess
 from pathlib import Path
 
-from suite_files import ROOT, is_link
+from suite_files import ROOT, digest, is_link
+
+
+def check_manual(files: dict[str, bytes], version: str) -> None:
+    """Match the generated handbook to its inputs without starting Node or the engine."""
+    source = [version.encode()]
+    for name in ("LP-Canvas/src/catalog.json", "LP-Canvas/src/flow/labels.ts"):
+        source.append(files[name].replace(b"\r\n", b"\n"))
+    stamp = digest(b"\0".join(source))
+    document = files.get("LP-Canvas/docs/用户节点手册.md", b"")
+    if f"<!-- lp-catalog {stamp} -->".encode() not in document.splitlines():
+        raise ValueError("用户节点手册缺失或过期，请在 LP-Canvas 运行 npm run docs:nodes 后复查")
 
 
 def check(files: dict[str, bytes]) -> dict:
@@ -54,6 +65,7 @@ def check(files: dict[str, bytes]) -> dict:
     contract = read(f"LP-Trainer/{sample}")
     if any(contract[key] != caps[key] for key in ("api", "workflow")):
         raise ValueError("协议样例和 API 或工作流版本不一致")
+    check_manual(files, pkg["version"])
     return {
         "canvas": pkg["version"],
         "trainer": versions[0],

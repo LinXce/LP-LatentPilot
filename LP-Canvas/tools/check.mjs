@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 // Synthetic CPU fixtures only. Real model tests require their own explicit manifest.
 const checks = [
   'check-editor',
+  'check-manual',
   'check-wires',
   'check-checks',
   'check-offline',

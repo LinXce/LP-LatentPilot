@@ -165,6 +165,18 @@ class CompatibilityTests(TempCase):
             with self.assertRaises(ValueError):
                 suite_checks.check_index_entries(files, bad)
 
+    def test_manual_tracks_version_catalog_and_labels_offline(self):
+        manual = "LP-Canvas/docs/用户节点手册.md"
+        version = json.loads(self.files["LP-Canvas/package.json"])["version"]
+        for key in (manual, "LP-Canvas/src/catalog.json", "LP-Canvas/src/flow/labels.ts"):
+            changed = {**self.files, key: b"" if key == manual else self.files[key] + b"\n"}
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "用户节点手册"):
+                suite_checks.check(changed)
+        with self.assertRaisesRegex(ValueError, "用户节点手册"):
+            suite_checks.check_manual(self.files, version + "-test")
+        windows = {k: v.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n") for k, v in self.files.items()}
+        suite_checks.check_manual(windows, version)
+
     def test_index_check_without_repository_does_not_run_git(self):
         with (
             patch.object(suite_checks, "ROOT", self.base),
