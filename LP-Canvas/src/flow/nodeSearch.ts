@@ -83,6 +83,7 @@ export function nodeSearch(snapshot: Snapshot) {
         'acceleration',
         'kernel',
       )
+    if (kind === 'adapter') terms.push('LoRA', 'DoRA', 'LoRA+', 'LoKr', 'LoHa', 'BOFT')
     if (kind === 'lora_kernel') terms.push('LoRA 前向与反向', 'LoKr 算子', '微调算子')
     if (kind === 'int8_kernel') terms.push('INT8 矩阵融合', '量化算子', '低精度算子')
     if (kind === 'ffn_kernel') terms.push('前馈分块与缓存')
@@ -102,7 +103,19 @@ export function nodeSearch(snapshot: Snapshot) {
         'text direction',
       )
     if (kind === 'dataset' || kind === 'buckets')
-      terms.push('图像大小', '图片大小', '像素', 'megapixel', 'resolution', 'image size')
+      terms.push(
+        '图像大小',
+        '图片大小',
+        '像素',
+        'megapixel',
+        'resolution',
+        'image size',
+        '多档',
+        '多分辨率',
+        'multi-resolution',
+        '分桶步长',
+        'bucket step',
+      )
     if (kind === 'layer_group' || kind === 'new_lora') terms.push('lora.groups')
     if (kind !== 'value') {
       for (const [key, owner] of fields) {

@@ -52,7 +52,7 @@ def environment():
 
 OPTIONAL_DEFAULTS = {
     "sample": {"enabled": True},
-    "data": {**SLIDER_DEFAULTS, "validation_only": False, "validation_split": 0., "validation_seed": 42,
+    "data": {**SLIDER_DEFAULTS, "bucket_step": 0, "validation_only": False, "validation_split": 0., "validation_seed": 42,
              "validation_every": 100, "validation_limit": 0, "sampling_share": 0, "edits": [],
              "mask_directory": "", "mask_invert": False, "mask_floor": 0., "regularization": "off"},
     "output": {"precision": "bf16", "export_ema": True, "dora_format": "comfy"},

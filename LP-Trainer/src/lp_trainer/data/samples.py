@@ -13,7 +13,7 @@ from . import adjustments, masks, pixels
 from .layout import load_tags, tags_prompt, to_layout
 from .pixels import processed_image as processed_image
 from .pixels import read_pixels as read_pixels
-from .size import pixel_bucket, pixel_limit
+from .size import image_buckets, pixel_bucket
 from .sliders import direction_prompts, images, scan_pairs, text_sample, verify_pairs
 
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
@@ -156,8 +156,16 @@ def scan(data, *, stride=None, check=None):
 
 
 def scan_images(data, *, stride, check=None):
+    from .holdout import partition
+
+    originals = scan_originals(data, stride=stride, check=check)
+    samples = expand_sizes(partition(originals, data))
+    return adjustments.allocate(samples, _subsets(data))
+
+
+def scan_originals(data, *, stride, check=None):
+    """Decode once. Keep alternative crops on the original until after splitting and pairing."""
     tags = load_tags(Path(data["tag_csv"])) if data["tag_csv"] else None
-    budget = pixel_limit(data)
     samples, seen = [], set()
     subsets = _subsets(data)
     for subset in subsets:
@@ -184,20 +192,28 @@ def scan_images(data, *, stride, check=None):
                         raise UserError(f"数据集不支持动画 {image}")
                     im = ImageOps.exif_transpose(src)
                     size = im.size
-                    w, h = pixel_bucket(*size, pixels=budget, buckets=data["buckets"], stride=stride)
-                    crop = crop_box(*size, w, h, positions.get(name.casefold()))
+                    position = positions.get(name.casefold())
+                    shapes = [(list(shape), crop_box(*size, *shape, position))
+                              for shape in image_buckets(*size, data, stride, name=name)]
+                    bucket_size, crop = shapes[0]
                     if subset["alpha_mask"]:
-                        if ("A" not in im.getbands() and "transparency" not in im.info
-                                or not im.convert("RGBA").getchannel("A").crop(crop).getbbox()):
+                        if "A" not in im.getbands() and "transparency" not in im.info:
+                            raise UserError(f"缺少有效的透明度蒙版 {image}")
+                        alpha = im.convert("RGBA").getchannel("A")
+                        if not alpha.crop(crop).getbbox():
                             raise UserError(f"缺少有效的透明度蒙版 {image}")
             except OSError as exc:
                 raise UserError(f"无法解码图片 {image}，{exc}") from exc
             sample = {"directory": str(root), "image": image.relative_to(root).as_posix(),
                       "caption": caption.relative_to(root).as_posix() if caption else "",
                       "image_hash": image_hash, "caption_hash": hashlib.sha256(content).hexdigest() if caption else "",
-                      "size": list(size), "bucket": [w, h], "crop": crop, "prompt": prompt,
+                      "size": list(size), "bucket": bucket_size, "crop": crop, "prompt": prompt,
                       "weight": subset["weight"], "repeats": subset["repeats"],
                       "alpha_mask": subset["alpha_mask"], "flip": False}
+            if len(shapes) > 1 and not subset.get("validation_only"):
+                sample["_smaller"] = shapes[1:]
+                if subset["alpha_mask"]:
+                    masks.check_variants(sample, alpha, "透明度蒙版", image)
             masks.attach(sample, subset, regions)
             if subset.get("regularization", "off") != "off":
                 sample["regularization"] = subset["regularization"]
@@ -206,8 +222,31 @@ def scan_images(data, *, stride, check=None):
             samples.append(sample)
             if subset["flip"] and not sample.get("validation"):
                 samples.append({**sample, "flip": True})
-    from .holdout import partition
-    return adjustments.allocate(partition(samples, data), subsets)
+    return samples
+
+
+def expand_sizes(originals):
+    """Keep paired slider inputs aligned. Only the largest unflipped row counts as a file."""
+    samples = []
+    for row in originals:
+        smaller = row.pop("_smaller", ())
+        other = row.get("negative")
+        if other:
+            other.pop("_smaller", None)
+        for member in (row, other) if other else (row,):
+            error = member.pop("_crop_error", None)
+            if error and not row.get("validation"):
+                raise UserError(error)
+        samples.append(row)
+        if row.get("validation"):
+            continue
+        for shape, crop in smaller:
+            geometry = dict(bucket=shape, crop=crop, scale_variant=True)
+            variant = {**row, **geometry}
+            if other:
+                variant["negative"] = {**other, **geometry}
+            samples.append(variant)
+    return samples
 
 
 def manifest_digest(manifest):
@@ -289,7 +328,7 @@ def check_data(data, manifest):
     subsets = _subsets(data)
     regions = {s["directory"]: masks.index(s) for s in subsets if s.get("mask_directory")}
     current = [(image, caption) for subset in subsets for image, caption in _pairs(subset)]
-    expected = [s for s in manifest["samples"] if not s["flip"]]
+    expected = [s for s in manifest["samples"] if not s["flip"] and not s.get("scale_variant")]
     if len(current) != len(expected):
         raise UserError("准备后图片或文本标签列表发生变化")
     if data["tag_csv"] and sha256(Path(data["tag_csv"])) != manifest["tag_csv"]:

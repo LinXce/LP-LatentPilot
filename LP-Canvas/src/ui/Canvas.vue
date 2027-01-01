@@ -51,6 +51,7 @@ const {
   previewSize,
   previewRows,
   resizeRows,
+  toggleFold,
   toggleDetails,
   visible,
   visibleBundles,
@@ -306,6 +307,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
         @preview-size="previewSize"
         @preview-rows="previewRows"
         @resize-rows="resizeRows"
+        @toggle-fold="toggleFold"
         @toggle-details="toggleDetails"
         :wire-types="wireTypes"
         :shared-input="sharedInputs.get(n.id)"

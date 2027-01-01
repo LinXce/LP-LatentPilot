@@ -65,7 +65,7 @@ class KreaConfiguration(unittest.TestCase):
         schema = K2.projection_schema()
         self.assertEqual(schema["depth"], 28)
         self.assertEqual(schema["targets"]["all"], list(PATHS))
-        for adapter in ("lora", "lokr"):
+        for adapter in ("lora", "lokr", "loha", "boft"):
             cfg = self.cfg(adapter)
             selection = registry.REGISTRY.resolve(cfg)
             layout = selection.layout(cfg, {})

@@ -14,7 +14,8 @@ import type { Block } from '../flow/types'
 const props = defineProps<{ node: Block }>()
 const optimizerNode = computed(() => props.node.kind === 'muon_kernel')
 const optimizer = computed(() => optimizerFor(doc.value, props.node, fieldsFor(props.node)))
-const lokr = computed(() => fieldsFor(props.node)['components.adapter']?.default === 'lokr')
+const method = computed(() => fieldsFor(props.node)['components.adapter']?.default)
+const lokr = computed(() => method.value === 'lokr')
 const moss = computed(() =>
   String(fieldsFor(props.node)['components.base_model']?.default).startsWith('moss_image_'),
 )
@@ -75,6 +76,15 @@ const connections = computed(() => {
     </p>
     <p v-else-if="node.kind === 'ffn_kernel' && !moss" class="tip">
       {{ tx('前馈分块和门控缓存仅适用于 MOSS，当前底模使用自身的前馈计算。') }}
+    </p>
+    <p
+      v-else-if="
+        (node.kind === 'ffn_kernel' || node.kind === 'lora_kernel') &&
+        (method === 'loha' || method === 'boft')
+      "
+      class="tip"
+    >
+      {{ tx('LoHa 和 BOFT 使用各自的微调计算。底模仍可使用低精度算子，LoRA 和 LoKr 专用融合不参与。') }}
     </p>
     <p v-else-if="node.kind === 'ffn_kernel'" class="tip">
       {{

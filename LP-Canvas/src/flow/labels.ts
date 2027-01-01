@@ -1,3 +1,4 @@
+import { adapterIds, methodNames } from './methods.ts'
 import { tx, uiLocale } from '../i18n/core.ts'
 
 export const labels: Record<string, string> = {
@@ -49,6 +50,8 @@ export const labels: Record<string, string> = {
   regularization: '正则化',
   caption_dropout: '文本标签丢弃率',
   resolution: '分辨率',
+  resolutions: '多分辨率',
+  bucket_step: '分桶步长',
   megapixels: '像素上限 (MP)',
   buckets: '宽高比分桶',
   max_tokens: 'Token 上限',
@@ -114,6 +117,9 @@ export const labels: Record<string, string> = {
   parent: '输出位置',
   name: '输出名称',
   factor: '分解因子',
+  'boft.block_size': '正交块大小',
+  'boft.stages': '蝶形级数',
+  'boft.constraint': '旋转约束',
   down_init: '降维矩阵初始化',
   svd_solver: 'SVD 求解',
   svd_slice: 'SVD 切片序号',
@@ -260,8 +266,8 @@ export const values: Record<string, string> = {
   krea2: 'Krea 2',
   self_attention: '自注意力',
   cross_attention: '交叉注意力',
-  lora: 'LoRA',
-  lokr: 'LoKr',
+  ...methodNames,
+  dora: 'DoRA',
   adamw: 'AdamW',
   adamw8bit: 'AdamW8bit',
   lion8bit: 'Lion8bit',
@@ -331,11 +337,9 @@ export const quick: Record<string, string[]> = {
   train_stage: [
     'training.max_steps',
     'training.learning_rate',
-    'lora.targets',
-    'lokr.targets',
+    ...adapterIds.map((id) => id + '.targets'),
     'training.stage_optimizer',
-    'lora.blocks',
-    'lokr.blocks',
+    ...adapterIds.map((id) => id + '.blocks'),
   ],
   layer_group: [
     'lora.targets',
@@ -346,8 +350,11 @@ export const quick: Record<string, string[]> = {
     'lora.projections',
   ],
   new_lora: [
+    'lora.dora',
     'rank',
     'alpha',
+    'lora.up_lr_ratio',
+    'lora.dora_lr_ratio',
     'lora.down_init',
     'lora.block_ranks',
     'lora.blocks',
@@ -371,7 +378,7 @@ export const quick: Record<string, string[]> = {
   augment: ['data.flip', 'data.alpha_mask', 'data.mask_directory'],
   validation: ['data.validation_split', 'data.validation_every', 'data.validation_limit'],
   grad_monitor: ['training.gradient_every', 'training.gradient_top_k'],
-  buckets: ['data.resolution', 'data.buckets'],
+  buckets: ['data.resolution', 'data.buckets', 'data.bucket_step'],
   cache: [
     'runtime.vae_encode_cpu',
     'runtime.vae_batch_size',
@@ -435,7 +442,18 @@ export const quick: Record<string, string[]> = {
   ema: ['training.ema_window', 'training.ema_device'],
   prompts: ['sample.prompts', 'sample.negative_prompt', 'sample.seed'],
   model: ['components.base_model', 'model.root', 'model.offline'],
-  adapter: ['components.adapter', 'rank', 'alpha', 'lokr.factor', 'lora.block_ranks'],
+  adapter: [
+    'components.adapter',
+    'rank',
+    'alpha',
+    'lora.up_lr_ratio',
+    'lora.dora_lr_ratio',
+    'lokr.factor',
+    'boft.block_size',
+    'boft.stages',
+    'boft.constraint',
+    'lora.block_ranks',
+  ],
   subset: ['data.directory', 'data.caption_format', 'data.repeats'],
   slider: [
     'data.slider_mode',
@@ -443,7 +461,7 @@ export const quick: Record<string, string[]> = {
     'data.slider_positive_dir',
     'data.slider_target',
   ],
-  dataset: ['data.resolution', 'data.buckets', 'data.max_tokens'],
+  dataset: ['data.resolution', 'data.buckets', 'data.bucket_step', 'data.max_tokens'],
   optimizer: [
     'training.optimizer',
     'training.learning_rate',

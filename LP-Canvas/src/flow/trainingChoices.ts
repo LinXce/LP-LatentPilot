@@ -1,3 +1,4 @@
+import { isAdapter } from './methods.ts'
 import { engineMessage } from '../i18n/engine.ts'
 import { tx } from '../i18n/core.ts'
 import type { Params, Snapshot, Value, Workflow } from './types.ts'
@@ -60,7 +61,7 @@ function recipe(w: Workflow, catalog: Snapshot, facts?: ChoiceContext) {
   const { task, host, byKind } = branchHosts(w)
   const [base, method] = selection(w, task)
   const { fields } = branchCatalog(w, task, catalog)
-  if (!hasRecipe(base) || !['lora', 'lokr'].includes(method))
+  if (!hasRecipe(base) || !isAdapter(method) || !catalog.catalogs[base + '/' + method])
     throw Error(tx('当前底模或算法没有对应的配置参考'))
   const specs = catalog.capabilities.nodes
   const params = (kind: string): Params => {
@@ -75,8 +76,8 @@ function recipe(w: Workflow, catalog: Snapshot, facts?: ChoiceContext) {
   const source = slider ? sliderTemplate(base) : trainingTemplate(base, trial ? '快速试训' : '常规训练')
   const template = source.create()
   const recipeHosts = branchHosts(template)
-  // The LoRA recipes express model-specific conventions. LoKr has a different
-  // decomposition and uses the installed catalog for its own defaults.
+  // The LoRA recipes express model-specific conventions. Other algorithms
+  // use their own defaults from the installed catalog.
   const get = (kind: string, key: string): Value => {
     const n = recipeHosts.host(kind)
     const fromRecipe = method === 'lora' && n ? effective(template, n, specs)[key] : undefined
@@ -192,7 +193,10 @@ function recipe(w: Workflow, catalog: Snapshot, facts?: ChoiceContext) {
     rounds ? tx('{0} 轮', rounds) : tx('{0} 步', length),
     staged ? tx('训练阶段已指定时长') : undefined,
   )
-  return { options, title: method === 'lora' ? source.title : tx('{0} · LoKr 引擎默认值', display(base)) }
+  return {
+    options,
+    title: method === 'lora' ? source.title : tx('{0} · {1} 引擎默认值', display(base), display(method)),
+  }
 }
 
 export function chooseSettings(

@@ -263,9 +263,11 @@ class ServiceChecks(unittest.TestCase):
             with self.subTest(base=base, adapter=adapter):
                 raw = copy.deepcopy(self.raw)
                 raw["components"] = dict(base_model=base, adapter=adapter)
-                if adapter == "lokr":
+                if adapter != "lora":
                     raw.pop("lora", None)
-                    raw["lokr"] = {"rank": 4}
+                    raw[adapter] = {"block_size": 4} if adapter == "boft" else {"rank": 4}
+                raw["data"].pop("resolution", None)
+                raw["data"].update(resolutions=[96, 64, 96], bucket_step=32)
                 raw["model"].update({k: "model/" + k for k in ("transformer", "vae", "text_encoder", "tokenizer")})
                 raw["data"].update(flip=True, caption_format="fixed", fixed_caption="test", buckets=True,
                                    validation_split=0.25, validation_every=2, validation_limit=1)
@@ -277,7 +279,10 @@ class ServiceChecks(unittest.TestCase):
                 )
                 raw["training"].update(optimizer="muon", muon_batch=True, muon_update="legacy",
                                        muon_momentum_precision="int8", muon_orthogonalization_precision="fp32")
-                raw[adapter].update(rank_dropout=0.1, module_dropout=0.15)
+                if adapter in ("lora", "lokr"):
+                    raw[adapter].update(rank_dropout=0.1)
+                if adapter != "boft":
+                    raw[adapter].update(module_dropout=0.15)
                 raw["output"].update(precision="fp16", export_ema=False)
                 raw["runtime"].update(cache_dir="cache/enc", ram_cache_mib=120, kernel_mode="auto",
                                       kernel_profile=True, lora_forward="legacy", lora_backward="legacy",
@@ -314,6 +319,10 @@ class ServiceChecks(unittest.TestCase):
                 self.assertEqual(after.sources["output.export_ema"], "output")
                 self.assertFalse(after.cfg["output"]["export_ema"])
                 self.assertEqual(after.sources["data.flip"], "augment")
+                self.assertEqual(after.sources["data.resolutions"], "buckets")
+                self.assertEqual(after.sources["data.bucket_step"], "buckets")
+                self.assertEqual(after.cfg["data"]["resolutions"], [64, 96])
+                self.assertNotIn("resolution", after.cfg["data"])
                 self.assertEqual(self.compile(import_native(self.roots, after.native)).cfg, after.cfg)
                 model = compile_branch(self.roots, w, "model", "model")
                 self.assertEqual(model.sources["model.transformer"], "dit")
@@ -677,7 +686,9 @@ class ServiceChecks(unittest.TestCase):
                         )
                         raw["data"].update(caption_format="fixed", fixed_caption="x", max_tokens=8192)
                         raw.update(sample=dict(prompts=["red"], use_ema=True, at_end=True))
-                        raw[method] = {"rank": 0 if method == "lokr" else 4, "blocks": [0, 1]}
+                        raw[method] = {"blocks": [0, 1]}
+                        if method != "boft":
+                            raw[method]["rank"] = 0 if method == "lokr" else 4
                     orig = self.folder / "source.toml"
                     orig.write_text(tomli_w.dumps(raw), encoding="utf8")
                     expected = config.load(orig)

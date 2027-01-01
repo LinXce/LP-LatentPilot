@@ -56,7 +56,8 @@ MODULES = {
     )),
     "augment": Module("subset", "图像增强", "增强", ("data.flip", "data.alpha_mask", "data.mask_directory",
                                                    "data.mask_invert", "data.mask_floor")),
-    "buckets": Module("dataset", "分辨率与分桶", "尺寸", ("data.resolution", "data.megapixels", "data.buckets")),
+    "buckets": Module("dataset", "分辨率与分桶", "尺寸", (
+        "data.resolution", "data.megapixels", "data.resolutions", "data.buckets", "data.bucket_step")),
     "validation": Module("dataset", "验证集", "验证", (
         "data.validation_split", "data.validation_seed", "data.validation_every", "data.validation_limit",
     )),

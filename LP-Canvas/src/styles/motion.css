@@ -17,7 +17,18 @@ textarea,
     opacity 0.15s ease,
     scale 0.13s var(--ease);
 }
-button:active:not(:disabled, .nav-shade, .rail-link, .grab, .job, .flowname, .stage button) {
+/* At the screen corner, shrinking a caption button moves its hit area
+   away from the pointer between press and release. */
+button:active:not(
+    :disabled,
+    .nav-shade,
+    .rail-link,
+    .grab,
+    .job,
+    .flowname,
+    .stage button,
+    .window-commands button
+  ) {
   scale: 0.96;
 }
 button:is(.primary, .check-run):active:not(:disabled) {

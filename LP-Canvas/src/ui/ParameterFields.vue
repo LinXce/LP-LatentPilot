@@ -3,6 +3,8 @@ import { tx } from '../i18n/core.ts'
 import SliderMode from './SliderMode.vue'
 import { textFields, sliderTarget, sliderMode, isTextSlider } from '../flow/slider'
 import ParamSelect from './ParamSelect.vue'
+import LoraPlus from './LoraPlus.vue'
+import { plusKey } from '../flow/adapterMode'
 import AdaptiveMode from './AdaptiveMode.vue'
 import { checkpointKey, hasCheckpointMode } from '../flow/checkpointMode'
 import { canFollowPolicy, followsPolicy } from '../flow/acceleration'
@@ -11,13 +13,21 @@ import { Cable, CircleHelp, RotateCcw, Star } from '@lucide/vue'
 import { isFavorite, toggleFavorite } from '../flow/favoriteFields'
 import { snapshot } from '../client'
 import { doc, readonly } from '../flow/editor'
-import { catalogFor, commitField, fieldInput, fieldKeydown, rejection, setField } from '../flow/fields'
+import {
+  catalogFor,
+  commitField,
+  editorText,
+  fieldInput,
+  fieldKeydown,
+  rejection,
+  setField,
+} from '../flow/fields'
 import { label, display } from '../flow/labels'
 import { parameterSlot, unavailability } from '../flow/parameterRows'
 import { modelProfile } from '../flow/layers'
 import { selectionValues } from '../flow/groupValues'
 import { promote, promotable } from '../flow/promote'
-import { isSize } from '../flow/size'
+import { isSize, multiKey, stepKey } from '../flow/size'
 import type { Block } from '../flow/types'
 import type { ParameterRow } from '../flow/parameterRows'
 import PathPicker from './PathPicker.vue'
@@ -43,6 +53,7 @@ import { warmupConflict, warmupRatio, isWarmup } from '../flow/warmup'
 import VramPicker from './VramPicker.vue'
 import { budgetKey } from '../flow/vramPresets'
 import SizeNote from './SizeNote.vue'
+import SizeChoices from './SizeChoices.vue'
 const props = withDefaults(
   defineProps<{
     current: Block
@@ -130,7 +141,10 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
       >
         <label
           :for="
-            o.f.choices.length || o.f.type === 'bool' || (isProjection(o.key) && layerSpec)
+            o.f.choices.length ||
+            o.f.type === 'bool' ||
+            o.key === plusKey ||
+            (isProjection(o.key) && layerSpec)
               ? undefined
               : prefix + 'in-' + o.key
           "
@@ -170,8 +184,10 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         <button
           v-if="sections && promotable(current, o.key, o.f)"
           :disabled="readonly || !o.allowed"
-          :aria-label="tx('{0} 转为输入', label(o.key))"
-          :title="tx('转为共享参数输入')"
+          :aria-label="tx('{0} 转为输入', label(o.key === 'components.adapter' ? 'lora.dora' : o.key))"
+          :title="
+            o.key === 'components.adapter' ? tx('{0} 转为输入', label('lora.dora')) : tx('转为共享参数输入')
+          "
           @click="promote(current, o.key, o.f)"
         >
           <Cable :size="14" />
@@ -235,7 +251,11 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
       </p>
       <div
         class="control"
-        :class="{ 'size-control': isUnit(o.key), 'interval-control': !!(o.interval || o.secondInterval) }"
+        :class="{
+          'size-control': isUnit(o.key),
+          'size-settings': isSize(o.key),
+          'interval-control': !!(o.interval || o.secondInterval),
+        }"
       >
         <StartMode v-if="startField(o.key)" :node="current" />
         <IntervalMode v-if="o.interval" :node="current" :interval="o.interval" :disabled="!o.allowed" />
@@ -245,6 +265,14 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           :id="prefix + 'in-' + o.key"
           :node="current"
           :disabled="!o.allowed"
+        />
+        <LoraPlus
+          v-else-if="o.key === plusKey"
+          :id="prefix + 'in-' + o.key"
+          :node="current"
+          :field="o.f"
+          :value="o.value"
+          :disabled="readonly || !o.allowed"
         />
         <ValidationMode
           v-else-if="isValidation(o.key)"
@@ -276,7 +304,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         ></button>
         <ParamSelect
           v-else-if="o.f.choices.length"
-          :aria-label="label(o.key)"
+          :aria-label="o.f.editorLabel ?? label(o.key)"
           :id="prefix + 'in-' + o.key"
           :value="followsPolicy(current, o.key, doc) ? '' : o.value"
           :disabled="readonly || !o.allowed"
@@ -358,7 +386,11 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           :control-id="prefix + 'in-' + o.key"
         />
         <textarea
-          v-else-if="o.f.type === 'list' || textFields.includes(o.key) || o.key === sliderTarget"
+          v-else-if="
+            (o.f.type === 'list' && o.key !== multiKey) ||
+            textFields.includes(o.key) ||
+            o.key === sliderTarget
+          "
           :id="prefix + 'in-' + o.key"
           rows="3"
           @input="fieldInput($event, current, o.key, o.value)"
@@ -381,15 +413,16 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         ></textarea>
         <span v-else class="field-value">
           <input
+            :key="o.key"
             :id="prefix + 'in-' + o.key"
-            :value="o.value"
+            :value="editorText(o.value, o.key)"
             :aria-label="isUnit(o.key) || o.interval ? label(o.key) : undefined"
             :disabled="readonly || !o.allowed"
-            :type="o.f.type === 'str' ? 'text' : 'number'"
+            :type="o.f.type === 'str' || o.key === multiKey ? 'text' : 'number'"
             :placeholder="o.placeholder"
             :min="isDuration(o.key) ? 1 : (o.f.minimum ?? undefined)"
             :max="o.f.maximum ?? undefined"
-            step="any"
+            :step="o.key === stepKey || isSize(o.key) ? o.f.multiple_of || 'any' : 'any'"
             @input="fieldInput($event, current, o.key, o.value)"
             :aria-invalid="rejection(current, o.key) ? true : undefined"
             @keydown="fieldKeydown($event, current, o.key, o.value)"
@@ -449,7 +482,15 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           )
         }}
       </p>
-      <SizeNote v-if="isSize(o.key)" :node="current" :value="Number(o.value)" />
+      <SizeChoices
+        v-if="o.key === multiKey || o.key === stepKey"
+        :node="current"
+        :name="o.key"
+        :value="o.value"
+        :field="o.f"
+        :disabled="readonly || !o.allowed"
+      />
+      <SizeNote v-else-if="isSize(o.key)" :node="current" :value="Number(o.value)" />
       <p v-if="isWarmup(o.key) && warmupConflict(current.params)" class="error">
         {{ tx('预热步数和比例均已启用，请点选要保留的方式。') }}
       </p>

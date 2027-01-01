@@ -1,7 +1,8 @@
+import { fieldAdapter } from './methods.ts'
 import { tx } from '../i18n/core.ts'
 import type { BlockRate, Value } from './types.ts'
 
-export const isRateTable = (key: string) => key === 'lora.block_lr' || key === 'lokr.block_lr'
+export const isRateTable = (key: string) => !!fieldAdapter(key) && key.endsWith('.block_lr')
 export function rateIssue(value: unknown, depth = 4096) {
   if (!Array.isArray(value) || value.length > depth) return tx('学习率区间过多或格式有误')
   const occupied = new Set<number>()

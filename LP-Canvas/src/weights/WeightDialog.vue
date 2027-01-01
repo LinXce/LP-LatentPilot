@@ -55,7 +55,7 @@ onMounted(() => {
         <strong :title="source.filename">{{ source.filename }}</strong>
       </div>
       <div v-else class="input-group">
-        <label for="inspection-file">{{ tx('LoRA / LoKr 文件') }}</label>
+        <label for="inspection-file">{{ tx('微调权重文件') }}</label>
         <PathPicker
           field="resume.weights"
           control-id="inspection-file"

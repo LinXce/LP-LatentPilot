@@ -1,4 +1,5 @@
 import { tx } from '../i18n/core.ts'
+import { algorithmField, algorithmView, plusKey } from './adapterMode'
 import { doc } from './editor'
 import { checkpointDefault } from './checkpointMode'
 import { fieldsFor, enabled } from './fields'
@@ -64,6 +65,11 @@ function commonRows(n: Block) {
   const interval = hasInterval(n) ? intervalState(n, fieldsFor(n), providers(w, n)) : undefined
   const keys = primaryKeys(n, values, interval)
   const restricted = grouped(w, n)
+  const paired = keys.includes(plusKey) && !!fieldsFor(n)[plusKey]
+  const grid =
+    ['dataset', 'buckets'].includes(n.kind) &&
+    values['data.buckets'] !== false &&
+    fieldsFor(n)['data.bucket_step']
   return keys
     .flatMap((key) => {
       const owner = fieldOwner(w, n, key, catalog)
@@ -76,13 +82,20 @@ function commonRows(n: Block) {
         !enabled(key, owner === n ? values : effective(w, owner, catalog), owner.kind, fields)
       )
         return []
+      if (algorithmField(owner, key)) {
+        const { f, value } = algorithmView(w, owner, field, values, snapshot.value)
+        return [item(owner, key, f, value)]
+      }
       const inherited = inherits(owner, key)
       const value = owner.params[key] ?? (inherited ? '' : checkpointDefault(owner, key, field.default))
       const placeholder = inherited ? fallback(w, owner, key, snapshot.value) : undefined
       return [item(owner, key, field, value, placeholder, interval?.primary === key ? interval : undefined)]
     })
     .filter((row) => n.kind !== 'runtime' || !catalog.runtime?.strategies || row.key !== 'runtime.device')
-    .slice(0, rowLimit(n) - (n.kind === 'runtime' && catalog.runtime?.strategies ? 1 : 0))
+    .slice(
+      0,
+      paired ? 4 : grid ? 3 : rowLimit(n) - (n.kind === 'runtime' && catalog.runtime?.strategies ? 1 : 0),
+    )
 }
 
 export function cardSettings(n: Block) {

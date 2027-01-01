@@ -55,6 +55,9 @@ export function providers(w: Workflow, host: Block) {
 export function providedKeys(sources: Map<string, Block>) {
   const provided = [...sources.keys()].flatMap((k) => unitFor(k)?.keys ?? [k])
   if (sources.has(checkpointKey)) provided.push(autoCheckpointKey)
+  // Keep a local DoRA rate in the draft when a shared switch selects plain LoRA.
+  if (sources.get('lora.dora')?.params['lora.dora'] === false && !sources.has('lora.dora_lr_ratio'))
+    provided.push('lora.dora_lr_ratio')
   // A shared zero disables warmup on every recipient. Leave each local
   // starting rate in its own draft for reconnecting or re-enabling.
   for (const [k, source] of sources) {
@@ -64,7 +67,8 @@ export function providedKeys(sources: Map<string, Block>) {
 }
 export function providerFor(sources: Map<string, Block>, key: string) {
   const pair = unitFor(key)
-  return pair ? (sources.get(pair.keys[1]) ?? sources.get(pair.keys[0])) : sources.get(key)
+  if (!pair) return sources.get(key)
+  for (const field of pair.keys) if (sources.has(field)) return sources.get(field)
 }
 export function withValues(w: Workflow, host: Block) {
   const fields = providers(w, host)

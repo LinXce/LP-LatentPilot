@@ -7,6 +7,7 @@ from ..files import UserError
 from .adapters.base import Adapter
 from .adapters.lokr import LOKR
 from .adapters.lora import LORA
+from .adapters.structured import BUTTERFLY, LOHA
 from .anima import MODELS as ANIMA
 from .base import BaseModel, Support
 from .krea2 import MODELS as KREA2
@@ -23,7 +24,7 @@ def _positive_int(value):
 
 
 class Registry:
-    def __init__(self, models, *, default: str, adapters=(LORA, LOKR)):
+    def __init__(self, models, *, default: str, adapters=(LORA, LOKR, LOHA, BUTTERFLY)):
         methods = {}
         for adapter in adapters:
             if (not isinstance(adapter, Adapter) or not _identifier(adapter.id)

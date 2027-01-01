@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { layerMatrix, type LayerRange, type LayerReport } from '../src/flow/trainingReport.ts'
+import {
+  butterflySummary,
+  layerMatrix,
+  type LayerRange,
+  type LayerReport,
+} from '../src/flow/trainingReport.ts'
 
 const group = (index: number, blocks: number[], name: string): LayerRange => ({
   index,
@@ -12,6 +17,15 @@ const group = (index: number, blocks: number[], name: string): LayerRange => ({
   learning_rate: 0.01,
   next_lr: 0.005,
   trainable: 512 * (blocks.length || 1),
+})
+
+test('BOFT summary uses each resolved block shape once across projections and groups', () => {
+  const first = group(1, [0], 'q')
+  const second = group(2, [1], 'k')
+  assert.equal(butterflySummary([first]), '')
+  Object.assign(first.projections[0], { block_size: 8, stages: 3 })
+  Object.assign(second.projections[0], { block_size: 8, stages: 2 })
+  assert.equal(butterflySummary([first, second, first]), '块大小 8 · 3 级 / 块大小 8 · 2 级')
 })
 
 test('matrix leaves frozen layers empty and keeps shared modulation separate from regular layers', () => {

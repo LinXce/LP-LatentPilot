@@ -12,6 +12,30 @@ import {
   type EventRow,
   type Run,
 } from '../src/run/protocol.ts'
+test('pipeline plans and measurements are distinct from activation changes', () => {
+  const row = { seq: 1, time: 0, event: 'memory_plan' }
+  assert.equal(
+    memorySummary({ ...row, selected_offload_blocks: 30, schedule: { depth: 42, pipeline_blocks: 30 } }),
+    '显存计划 · 流水 30 块 · 驻留 12 块',
+  )
+  const message = { ...row, event: 'activation_policy', pipeline_streamed_blocks: 30, message: '比较' }
+  assert.equal(eventText(message), '权重调度　比较')
+  const measurement = memorySummary({
+    ...row,
+    event: 'activation_policy',
+    message: '比较',
+    pipeline_streamed_blocks: 30,
+    pipeline_wait_pct: 1.231,
+    pipeline_copy_gbps: 25.12,
+    pipeline_initial_images_per_sec: 1.15,
+    pipeline_candidate_images_per_sec: 1.206,
+  })
+  assert.equal(
+    measurement,
+    '权重调度 · 比较 · 等待占比 1.23% · 传输 25.1 GB/s · 原方案 1.15 张/s · 试用 1.21 张/s',
+  )
+})
+
 test('frozen base reuse describes the host copy, not a VRAM allocation', () => {
   const record = {
     event: 'model_reuse',
@@ -337,5 +361,7 @@ test('high rate replay keeps bounded chart, missing speed stays unknown', () => 
   assert.equal(run.progress?.step, n)
   assert.equal(values.length, 1000)
   assert.equal(speed(0), '—')
-  assert.equal(speed(0.25), '4.00 s/it')
+  assert.equal(speed(0.25), '0.25 it/s')
+  assert.equal(speed(0.58880738), '0.59 it/s')
+  assert.equal(speed(0.004), '<0.01 it/s')
 })

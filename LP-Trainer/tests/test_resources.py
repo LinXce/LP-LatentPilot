@@ -130,6 +130,18 @@ class ResourceTests(unittest.TestCase):
                 self.assertTrue(torch.equal(unit.matrix("cpu", target), (old.float() * scale).to(target)))
                 self.assertTrue(torch.equal(raw, old))
 
+    def test_run_means_do_not_reset_at_the_rolling_rate_window(self):
+        meter = Meter()
+        self.assertIsNone(meter.average_loss)
+        with patch("lp_trainer.runtime.time.perf_counter", return_value=50.):
+            meter.update(40., 21, 1, loss=1.)
+            for _ in range(20):
+                stats = meter.update(48., 3, 2, loss=0.)
+        self.assertEqual(stats["average_loss"], 1/21)
+        self.assertEqual(stats["total_update_seconds"], 50.)
+        self.assertEqual(stats["it_per_sec"], 0.5)
+        self.assertEqual(stats["eta_seconds"], 6.)
+
     def test_rates_count_real_examples_and_ignore_gaps(self):
         meter = Meter()
         with patch("lp_trainer.runtime.time.perf_counter", side_effect=[12., 43.]):

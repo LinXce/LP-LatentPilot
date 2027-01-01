@@ -118,6 +118,26 @@ const origin: Record<string, string> = messageMap({
       :multiplier="info.effective?.training?.optimizer === 'prodigy'"
     />
     <SliderSummary v-if="info.dataset?.slider_mode" :info="info" />
+    <p v-if="info.dataset?.training_shapes !== undefined" class="validation-summary scale-summary">
+      <strong>{{ tx('多分辨率') }}</strong>
+      <template v-if="info.dataset.slider_mode === 'text'">
+        {{ tx('{0} 档噪声尺寸', info.dataset.training_shapes) }}
+      </template>
+      <template v-else>
+        {{
+          info.dataset.slider_mode === 'paired'
+            ? tx('{0} 对训练图共生成 {1} 份', info.dataset.training_pairs, info.dataset.training_shapes)
+            : tx('{0} 张训练图共生成 {1} 份', info.dataset.training_files, info.dataset.training_shapes)
+        }}
+        {{ tx('（未计翻转和重复）') }}
+      </template>
+      <template v-if="info.dataset.merged_shapes">
+        {{ tx('已合并 {0} 份相同尺寸。', info.dataset.merged_shapes) }}
+      </template>
+      <template v-if="info.dataset.validation_files">
+        {{ tx('验证图只取最大档。') }}
+      </template>
+    </p>
     <p v-if="info.dataset?.masked_items">
       {{
         tx(
@@ -415,6 +435,9 @@ const origin: Record<string, string> = messageMap({
 </template>
 <style scoped src="../styles/checkContent.css"></style>
 <style scoped>
+.scale-summary strong {
+  margin-inline-end: 0.5em;
+}
 .caution {
   color: var(--warn);
 }

@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from lp_trainer.data.size import SIZE_FIELDS, inactive_size
+from lp_trainer.data.size import SIZE_FIELDS, active_size
 from lp_trainer.data.slider_options import PAIR_FIELDS, SLIDER_REQUIRED, TEXT_FIELDS
 
 from ..catalog import BASE, DATA_FIELDS, MODEL_PATHS
@@ -106,9 +106,10 @@ def _switch(node, changes):
             node["params"] = drafts.get(method, {}).copy()
             node["inactive"] = drafts.get("hidden_" + method, {}).copy()
     if node["kind"] in ("dataset", "buckets"):
-        for key, other in (SIZE_FIELDS, SIZE_FIELDS[::-1]):
-            if changes.get(key) is not None and other in params and other not in changes:
-                node.setdefault("inactive", {})[other] = params.pop(other)
+        if any(changes.get(key) is not None for key in SIZE_FIELDS):
+            for key in SIZE_FIELDS:
+                if key in params and key not in changes:
+                    node.setdefault("inactive", {})[key] = params.pop(key)
 
 
 def apply_edits(ws, flow, edits):
@@ -163,7 +164,7 @@ def apply_edits(ws, flow, edits):
         _switch(node, changes)
         params = ws.merge(node["params"], changes)
         if node["kind"] in ("dataset", "buckets"):
-            inactive_size(params)
+            active_size(params)
         for field in changes:
             if field in params:
                 node.get("inactive", {}).pop(field, None)

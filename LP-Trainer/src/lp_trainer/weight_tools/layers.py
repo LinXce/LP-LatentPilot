@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
+from ..components.adapters.structured import HADA, OFT, butterfly_shape
 from ..files import UserError
 from .headers import scalar
 
@@ -25,6 +26,8 @@ _LORA = {
 }
 _SUFFIXES = {s: (role, style) for style, pair in _LORA.items() for role, s in zip((DOWN, UP), pair, strict=True)}
 _SUFFIXES.update({"." + key: (key, "lokr") for key in (W1, W2, W2A, W2B)})
+_SUFFIXES.update({"." + key: (key, "loha") for key in HADA})
+_SUFFIXES["." + OFT] = (OFT, "boft")
 _SUFFIXES[".alpha"] = ("alpha", "")
 _SUFFIXES["." + MAGNITUDE] = (MAGNITUDE, "")
 
@@ -42,9 +45,15 @@ class Layer:
     issues: list[str]
     alpha_dtype: str | None
     factor: int | None = None
+    stages: int | None = None
+
+    def matches(self, expected):
+        # Butterfly blocks encode the output dimension only.
+        return self.shape == expected or (self.adapter == "boft" and self.shape == (0, expected[1]))
 
     def describe(self):
         return dict(prefix=self.prefix, adapter=self.adapter, style=self.style, shape=self.shape,
+                    **({"stages": self.stages} if self.stages else {}),
                     rank=self.rank, alpha=self.alpha, factor=self.factor, dtypes=self.dtypes,
                     alpha_dtype=self.alpha_dtype, issues=list(self.issues))
 
@@ -55,10 +64,28 @@ def _matrices(info, layer):
         if role == "alpha":
             continue
         shape = info.tensors[key]["shape"]
-        if len(shape) != 2 or min(shape) < 1:
+        if role == OFT:
+            if len(shape) != 4 or min(shape) < 1 or shape[2] != shape[3]:
+                raise UserError("BOFT 需要四维正交块 [级数, 组数, 块宽, 块宽]")
+        elif len(shape) != 2 or min(shape) < 1:
             raise UserError("仅支持非空二维投影矩阵")
         shapes[role] = shape
-    if layer.adapter == "lora":
+    if layer.adapter == "boft":
+        if set(shapes) != {OFT} or (layer.alpha is not None and layer.alpha < 0):
+            raise UserError("BOFT 仅支持正交块和非负约束")
+        stages, groups, width, _ = shapes[OFT]
+        cols, rows = 0, groups * width
+        butterfly_shape(rows, width, stages)
+        layer.factor, layer.stages = width, stages
+    elif layer.adapter == "loha":
+        if set(shapes) != set(HADA):
+            raise UserError("LoHa 需要两对完整的低秩矩阵")
+        a, b, c, d = (shapes[key] for key in HADA)
+        rows, rank = a
+        if a != c or b != d or b[0] != rank:
+            raise UserError("LoHa 两对矩阵的投影维度或秩不一致")
+        layer.rank, cols = rank, b[1]
+    elif layer.adapter == "lora":
         magnitude = shapes.pop(MAGNITUDE, None)
         if set(shapes) != {DOWN, UP}:
             raise UserError("缺少成对的 LoRA 降维和升维矩阵")
@@ -109,7 +136,7 @@ def layers(path, info):
                 continue
             keys = {role: key for key, role, _ in entries}
             style = next(iter(types)) if len(types) == 1 else "mixed"
-            adapter = "lokr" if style == "lokr" else "lora" if style != "mixed" else "mixed"
+            adapter = "lora" if style in _LORA else style
             dtypes = sorted({info.tensors[key]["dtype"] for role, key in keys.items() if role != "alpha"})
             layer = Layer(prefix, keys, style, adapter, None, None, None, dtypes, [], None)
             result.append(layer)

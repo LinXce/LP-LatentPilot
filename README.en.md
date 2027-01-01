@@ -4,7 +4,7 @@
 
 [简体中文](README.md)　·　**English**
 
-Train **LoRA and LoKr** adapters locally on **MOSS-Image, Anima and Krea 2**.  
+Train **LoRA, DoRA, LoKr, LoHa and BOFT** adapters locally on **MOSS-Image, Anima and Krea 2**.  
 Quick setup, the training panel and the node canvas all edit the same workflow.
 
 [Windows](LP-Canvas/docs/Windows.en.md) · [Linux](LP-Canvas/docs/Linux.en.md) · [First run](#first-run) · [User guide](LP-Canvas/docs/User-Guide.en.md) · [Node reference](LP-Canvas/docs/Node-Reference.en.md#node-index) · [Run from source](#run-from-source)
@@ -36,7 +36,7 @@ Already have models in ComfyUI? Register their paths. Scanning leaves the weight
 | [Quick setup](LP-Canvas/docs/Node-Reference.en.md#quick-setup) | [Layer rank budget](LP-Canvas/docs/Node-Reference.en.md#allocate-rank-by-budget) |
 | --- | --- |
 | [![Quick setup with the local model, image directory, captions and resolution](docs/assets/readme/setup-en.png)](docs/assets/readme/setup-en.png) | [![Preview at 75% of the original parameter budget with layers 10 and 11 locked and later layers favored](docs/assets/readme/rank-en.png)](docs/assets/readme/rank-en.png) |
-| Choose a model and dataset, then set the image size by resolution or megapixels. Open the training panel for more controls. | Set a total parameter budget and preview each layer’s rank. Lock specific layers and redistribute the remaining budget. |
+| Choose a model and dataset, then set one or more resolutions or an MP limit. Open the training panel for more controls. | Set a total parameter budget and preview each layer’s rank. Lock specific layers and redistribute the remaining budget. |
 | **[Training plan](LP-Canvas/docs/Node-Reference.en.md#review-the-training-timeline)** | **[Curves and events](LP-Canvas/docs/Node-Reference.en.md#link-events-and-curves)** |
 | [![Learning rate warmup, 13 weight exports and 10 full checkpoints on the training timeline](docs/assets/readme/plan-en.png)](docs/assets/readme/plan-en.png) | [![Loss curve with the weight export and checkpoint events selected at step 480](docs/assets/readme/curve-en.png)](docs/assets/readme/curve-en.png) |
 | Check warmup and save intervals. In this example both saves fall on epoch 40. | Zoom the step axis and select step 480. Jump to the log entry for either the export or the checkpoint. |
@@ -51,7 +51,7 @@ Screenshots use example paths and settings. The timeline and chart show simulate
 | [Anima Base](LP-Canvas/docs/Anima.en.md) | Attention projections, rank 32, alpha 32 | AdamW |
 | [Krea 2 RAW](LP-Canvas/docs/Krea2.en.md) | Attention projections, rank 16, alpha 16 | AdamW |
 
-All four variants support LoRA and [LoKr](LP-Canvas/docs/LoKr.en.md). LoRA also supports [DoRA](LP-Canvas/docs/Node-Reference.en.md#train-and-export-dora), LoRA+ and [Slider LoRA](LP-Canvas/docs/Slider-LoRA.en.md). To steer one attribute in either direction with the same adapter, train a slider on paired images or describe the two directions in text.
+All four variants support LoRA, [LoKr](LP-Canvas/docs/LoKr.en.md), [LoHa and BOFT](LP-Canvas/docs/Adapters.en.md). LoRA also supports [DoRA](LP-Canvas/docs/Node-Reference.en.md#train-and-export-dora), LoRA+ and [Slider LoRA](LP-Canvas/docs/Slider-LoRA.en.md). To steer one attribute in either direction with the same adapter, train a slider on paired images or describe the two directions in text.
 
 - **Target specific layers.** Select [attention or FFN projections](LP-Canvas/docs/Advanced.en.md) and set a rank and learning rate for each group. Keep recurring combinations as [presets or subworkflows](LP-Canvas/docs/Node-Reference.en.md#presets-and-subworkflows).
 - **Balance VRAM and speed.** Choose a VRAM tier and policy under [Acceleration](LP-Canvas/docs/Node-Reference.en.md#acceleration). Preflight shows how many blocks to offload and whether to use gradient checkpointing. Actual peaks depend on the model and batch.
@@ -117,10 +117,10 @@ For offline editing, open `LP-Canvas/dist/index.html` after building. Local file
 
 | Component | Version | Role |
 | --- | --- | --- |
-| [LP-Canvas](LP-Canvas/README.md) | 0.4.54 | Canvas, Quick setup, training panel and monitor. [55 node types and 215 configurable fields](LP-Canvas/docs/Node-Reference.en.md#node-index). |
-| [LP-Trainer](LP-Trainer/README.md) | 0.6.50 | Local engine, [CLI](LP-Canvas/docs/Trainer.en.md) and API. Can train directly from a TOML file. |
+| [LP-Canvas](LP-Canvas/README.md) | 0.4.60 | Canvas, Quick setup, training panel and monitor. [55 node types and 232 configurable fields](LP-Canvas/docs/Node-Reference.en.md#node-index). |
+| [LP-Trainer](LP-Trainer/README.md) | 0.6.54 | Local engine, [CLI](LP-Canvas/docs/Trainer.en.md) and API. Can train directly from a TOML file. |
 
-Engine **v0.6.50** · Local API v1 · Workflow format 1 · Configuration format 1. Installed versions may differ. Click the connection status in the bottom bar to check yours.
+Engine **v0.6.54** · Local API v1 · Workflow format 1 · Configuration format 1. Installed versions may differ. Click the connection status in the bottom bar to check yours.
 
 - **Help**　[Troubleshooting](LP-Canvas/docs/User-Guide.en.md#troubleshooting) · [Recover an interrupted run](LP-Canvas/docs/Node-Reference.en.md#recover-an-interrupted-run) · [Training performance](LP-Canvas/docs/Node-Reference.en.md#training-performance)
 - **Model guides in Chinese**　[MOSS](LP-Trainer/docs/05-MOSS训练指南.md) · [Anima](LP-Trainer/docs/17-Anima.md) · [Krea 2](LP-Trainer/docs/18-Krea2.md)

@@ -13,6 +13,7 @@ from . import grouped
 from .frozen_reuse import reuse
 from .inputs import canonical_key
 from .load_progress import track
+from .projection_storage import COMPRESSED_STORAGE, DENSE_STORAGE, STORAGE_MODES
 from .quant import FrozenProjection, compress, grouped_width
 
 
@@ -144,6 +145,8 @@ def tensors(part, kind, *, select=None, stream=False, storage="native"):
 def assign(model, part, kind, *, device="cpu", dtype=None, on_cpu=(), storage="native",
            items=None, quantize_if=None, fp32_if=None, accelerate_compression=False, stream_if=None, encoder=None):
     """Accept an architecture-specific, bounded tensor iterator without an extra state copy."""
+    if storage not in STORAGE_MODES:
+        raise UserError(f"未知的底模存储精度 {storage}")
     streamed = _stream_linears(model, stream_if)
     expected = {key: v.shape for key, v in model.state_dict().items()}
     model.requires_grad_(False)
@@ -180,6 +183,18 @@ def assign(model, part, kind, *, device="cpu", dtype=None, on_cpu=(), storage="n
     return model.eval()
 
 
+def _storage_dtype(value, key, storage):
+    dtype = torch.float16 if storage == "fp16" else torch.bfloat16
+    if value.dtype != dtype and (dtype == torch.float16 or value.dtype == torch.float32):
+        # Reduce in the source type before narrowing. Never materialize a
+        # full FP32 copy of a BF16 projection just to validate its range.
+        low, high = torch.aminmax(value)
+        limit = torch.finfo(dtype).max
+        if not (-limit <= float(low) and float(high) <= limit):
+            raise UserError(f"{key} 超出 {storage.upper()} 有限范围，请改用更高精度的底模存储")
+    return dtype
+
+
 def _read(rows, model, kind, device, dtype, on_cpu, storage, eligible, fp32_if,
           streamed, expected, state, replacements, encoder):
     for key, value, rotation, extras in rows:
@@ -205,8 +220,11 @@ def _read(rows, model, kind, device, dtype, on_cpu, storage, eligible, fp32_if,
         target = torch.float32 if keep_float else dtype or value.dtype
         if not extras and not value.is_floating_point():
             target = value.dtype
-        quantize = storage != "native" and eligible(key)
-        if extras or paged or quantize:
+        quantize = storage in COMPRESSED_STORAGE and eligible(key)
+        stored = target
+        if storage in DENSE_STORAGE and not extras and not keep_float and eligible(key):
+            stored = _storage_dtype(value, key, storage)
+        if extras or paged or quantize or stored != target:
             leaf = model.get_submodule(key.removesuffix(".weight"))
             embed = isinstance(leaf, nn.Embedding)
             if not (isinstance(leaf, nn.Linear) and leaf.bias is None or embed):
@@ -237,7 +255,7 @@ def _read(rows, model, kind, device, dtype, on_cpu, storage, eligible, fp32_if,
                 value, extras["scale"] = (encoder.convert(value, where, paged=paged)
                                           if encoder is not None else compress(value.to(where), storage))
             else:
-                value = value.to(device=where, dtype=target)
+                value = value.to(device=where, dtype=stored)
             replacements[key] = FrozenProjection(value, rotation=rotation, embedding=embed,
                                                   dtype=target, **extras)
         else:

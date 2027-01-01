@@ -267,6 +267,11 @@
 .desktop .topbar {
   padding-right: 0;
 }
+/* With the rail open, only the frame controls float above its dismissal
+   layer. Keep clicks on the rest of the toolbar dismissing the rail. */
+.desktop .nav-anchor.overlay ~ .studio > .topbar {
+  z-index: auto;
+}
 .desktop .topbar :is(button, .file, input, select, a, .window-commands, .window-edge) {
   -webkit-app-region: no-drag;
   app-region: no-drag;
@@ -277,6 +282,10 @@
   flex: none;
   margin-left: 12px;
 }
+.desktop .topbar > .window-commands {
+  /* The resize strips must not intercept a press inside a visible button. */
+  z-index: 101;
+}
 .window-commands button {
   color: var(--fg);
   width: 46px;
@@ -284,6 +293,7 @@
   border-radius: 0;
 }
 .window-commands svg {
+  pointer-events: none;
   fill: none;
   stroke: currentColor;
   width: 15px;

@@ -1,17 +1,21 @@
 """Read-only MOSS training budget. All byte estimates exclude CUDA context and I/O."""
 
 import math
+from bisect import bisect_right
+from itertools import accumulate
 
 from ...files import UserError
 from ...kernels.registry import allows
 from ...models import grouped
 from ...models.inputs import canonical_key
-from ...models.moss_layout import PROJECTIONS, SPLIT_CHANNELS, SPLIT_LAYERS
+from ...models.moss_layout import PROJECTIONS, SPLIT_CHANNELS, SPLIT_LAYERS, moss_policy, selected_projections
 from ...models.nvfp4_headers import note_layout, packed_bytes, table_bytes
+from ...models.projection_storage import DENSE_STORAGE
 from .. import checkpointing
 from ..adapters.base import uses_dropout
 from ..memory import activation_budget, estimate_flow, prefetch_window
 from ..memory import place as place
+from ..scheduling import partial_attention
 from .lokr_cache import cache_factor
 from .policy import active_ranks, first_adapted, max_rank
 from .replay import fixed_bytes, projection_bytes
@@ -25,6 +29,8 @@ def _layers(part, element_bytes, storage):
     dim, hidden, depth = dit["dim"], dit["ffn_dim"], dit["num_layers"]
     elements = 4 * dim * dim + 3 * dim * hidden
     def size(count, rows, projections, fmt):
+        if fmt in DENSE_STORAGE:
+            return count * 2
         if fmt == "nvfp4":
             return packed_bytes(1, count, projections)
         return count * element_bytes if fmt == "native" else count + rows * 4
@@ -86,7 +92,8 @@ def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=N
     per_row = (element * (17 * dim + 6 * max_rank(cfg["lora"], depth)) + 4 * dit["num_heads"]
                if calibrated else 20 * dim * element)
     plan = estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed - parked, scratch,
-                         extra_checkpoint_after=threshold, optimizer_bytes=optimizer_bytes, eager_per_row=per_row)
+                         extra_checkpoint_after=threshold, optimizer_bytes=optimizer_bytes, eager_per_row=per_row,
+                         policy=moss_policy(dit))
     if "eager_headroom_bytes" in plan["schedule"]:
         headroom = batch_headroom(plan, cfg, dit)
         if calibrated:
@@ -147,6 +154,27 @@ def attention_bytes(plan, dit):
     return rows * (2 * dit["dim"] + 4 * dit["num_heads"])
 
 
+def eager_prefix_bytes(plan, opts, dit):
+    """Extra saved tensors for each prefix length, after the attention allowance."""
+    rows = plan["microbatch_token_rows"]
+    first = first_adapted(opts)
+    depth = dit["num_layers"]
+    # Nine hidden states, packed gate and output, and six low-rank activations.
+    extra = rows * 2 * (9 * dit["dim"] + 3 * dit["ffn_dim"] + 6 * max_rank(opts, depth))
+    costs = [extra] * depth
+    if opts.get("dora"):
+        # apply_direction needs both the frozen signal and the low-rank output
+        # for the magnitude gradient. Both are BF16, including the wide FFN gate.
+        # Frozen gaps still have normal activations, but no magnitude gradient.
+        sizes = moss_policy(dit).sizes
+        for group in opts.get("groups") or [opts]:
+            names = selected_projections(group.get("targets", "all"), group.get("projections", ()))
+            saved = 2 * 2 * rows * sum(sizes[name][1] for name in names)
+            for i in group.get("blocks") or range(depth):
+                costs[i] += saved
+    return list(accumulate(costs[first:], initial=0))
+
+
 def retention(plan, cfg, dit, free, need, *, fused):
     """Spend only memory left after the normal placement and training reserve.
 
@@ -161,7 +189,6 @@ def retention(plan, cfg, dit, free, need, *, fused):
     method = cfg["components"]["adapter"]
     opts = cfg[method]
     depth = dit["num_layers"] - first_adapted(opts)
-    rows = plan["microbatch_token_rows"]
     width = dit["dim"]
     # BF16 output and FP32 log-sum-exp. Account for the maximum training bucket.
     # A cropped SDPA view still owns the storage of the aligned query rows.
@@ -173,15 +200,12 @@ def retention(plan, cfg, dit, free, need, *, fused):
         return False, 0, 0
     keep = 0
     reserved = attention * depth
-    if (fused and method == "lora" and (rank := max_rank(opts, dit["num_layers"])) <= 64 and not uses_dropout(opts)
+    if (fused and method == "lora" and max_rank(opts, dit["num_layers"]) <= 64 and not uses_dropout(opts)
             and cfg["training"].get("adapter_precision") != "fp32"
             and width == 3072 and dit["ffn_dim"] == 8192 and dit["num_heads"] == 24):
-        # The saved block input and attention output are already budgeted.
-        # Allow nine more hidden states, the packed gate plus its output and
-        # six rank-sized adapter activations. Native gates save more tensors.
-        extra = rows * 2 * (9 * width + 3 * dit["ffn_dim"] + 6 * rank)
-        keep = min(checkpointing.prefix_limit(cfg, depth), (spare - reserved) // extra)
-        reserved += keep * extra
+        costs = eager_prefix_bytes(plan, opts, dit)
+        keep = min(checkpointing.prefix_limit(cfg, depth), bisect_right(costs, spare - reserved) - 1)
+        reserved += costs[keep]
     # A saved gate or Q/K/V/O group costs much less than an eager block.
     # Budget against the actual remainder instead of rounding the allowance
     # down to whole eager blocks first. Preserve the eager fallback estimate.
@@ -263,10 +287,30 @@ def projection_retention(plan, cfg, dit, gates, used, reserved):
     return count, used + count * per_block
 
 
+def prefetch_scales(dit):
+    return (5 * dit["dim"] + 2 * dit["ffn_dim"]) * 4
+
+
 def prefetch_budget(plan, dit, free, need, offloaded, host):
     """Budget both slots and the per-row scale tables of the six joint projections."""
-    scale_bytes = (5 * dit["dim"] + 2 * dit["ffn_dim"]) * 4
-    return prefetch_window(plan, offloaded, free, need, host, scale_bytes)
+    return prefetch_window(plan, offloaded, free, need, host, prefetch_scales(dit))
+
+
+def cache_plan(plan, cfg, dit, free, used, first):
+    """Use the same activation footprint for each streaming candidate and its installation."""
+    from ...kernels.ffn import chunk_limit
+
+    limit = chunk_limit(cfg)
+    retain, keep, extra = retention(plan, cfg, dit, free, used, fused=True)
+    if keep and limit and plan["microbatch_token_rows"] > limit:
+        retain, keep, extra = retention(plan, cfg, dit, free, used, fused=False)
+    partial = 0
+    if not retain and free is not None:
+        unit = attention_bytes(plan, dit)
+        spare = activation_budget(cfg["runtime"], free - used - batch_headroom(plan, cfg, dit))
+        partial = partial_attention(cfg, dit["num_layers"] - first, unit, spare)
+        extra = partial * unit
+    return retain, keep, partial, extra
 
 
 def balance(plan, cfg, dit, free, host, count, need):
@@ -279,6 +323,8 @@ def balance(plan, cfg, dit, free, host, count, need):
     runtime = cfg["runtime"]
     method = cfg.get("components", {}).get("adapter", "lora")
     opts = cfg.get(method, {})
+    if method not in ("lora", "lokr"):
+        return count, need
     supported = (cache_factor(opts.get("factor", 0), opts.get("rank")) if method == "lokr"
                  else _cache_ranks(opts, dit["num_layers"]))
     rows = plan["microbatch_token_rows"]

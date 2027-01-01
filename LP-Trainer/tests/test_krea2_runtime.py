@@ -15,6 +15,8 @@ from lp_trainer.components.krea2 import backbone
 from lp_trainer.components.krea2.text import _states
 from lp_trainer.components.krea2.training import KreaSession, sigmas
 from lp_trainer.files import UserError
+from lp_trainer.methods.boft import BOFTLinear
+from lp_trainer.methods.loha import LoHaLinear
 from lp_trainer.methods.lokr import LoKrLinear
 from lp_trainer.methods.lora import LoRALinear
 from lp_trainer.models.quant import FrozenProjection
@@ -127,7 +129,7 @@ class KreaRuntime(unittest.TestCase):
     def test_training_after_preview_and_recomputation_preserves_adapter_gradients(self):
         _, part = self.weights()
         latent, times, text = torch.randn(2, 16, 3, 4), torch.tensor([900., 180.]), torch.randn(2, 7, 32)
-        for storage in ("native", "int8", "fp8"):
+        for storage in ("native", "fp16", "bf16", "int8", "fp8"):
             with self.subTest(storage=storage):
                 model = backbone.load_dit(part, "cpu", torch.float32, 1, storage)
                 block = model.transformer_blocks[1]
@@ -137,6 +139,8 @@ class KreaRuntime(unittest.TestCase):
                 block.attn.to_q = LoRALinear(block.attn.to_q, 2, 2, "cpu", .1)
                 opts = dict(rank=2, factor=4, alpha=2, dropout=.1)
                 block.ff.up = LoKrLinear(block.ff.up, opts, "cpu")
+                block.attn.to_k = LoHaLinear(block.attn.to_k, opts, "cpu")
+                block.attn.to_v = BOFTLinear(block.attn.to_v, dict(block_size=4, stages=2, constraint=0.), "cpu")
                 with torch.inference_mode():
                     model(latent, times, text)
                 model.train()

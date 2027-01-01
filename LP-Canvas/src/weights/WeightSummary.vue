@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
+import { isAdapter, methodNames } from '../flow/methods.ts'
 import { computed, ref, watch } from 'vue'
 import { Search, CircleCheck, CircleHelp, TriangleAlert, ChevronLeft, ChevronRight } from '@lucide/vue'
 import { bytes } from '../format'
@@ -33,19 +34,22 @@ const facts = computed(() => {
   return [
     [
       tx('算法'),
-      r.adapter === 'lora'
+      isAdapter(r.adapter)
         ? r.dora
           ? 'DoRA'
-          : 'LoRA'
-        : r.adapter === 'lokr'
-          ? 'LoKr'
-          : r.adapter === 'mixed'
-            ? tx('混合')
-            : tx('未识别'),
+          : methodNames[r.adapter]
+        : r.adapter === 'mixed'
+          ? tx('混合')
+          : tx('未识别'),
     ],
-    ['Rank', summarize(rows.map((l) => (l.rank === 0 ? tx('完整矩阵') : (l.rank ?? '—'))))],
+    r.adapter === 'boft'
+      ? [
+          tx('蝶形分块'),
+          summarize(rows.map((l) => (l.stages ? tx('块大小 {0} · {1} 级', l.factor, l.stages) : '—'))),
+        ]
+      : ['Rank', summarize(rows.map((l) => (l.rank === 0 ? tx('完整矩阵') : (l.rank ?? '—'))))],
     [
-      'Alpha',
+      r.adapter === 'boft' ? tx('旋转约束') : 'Alpha',
       summarize(rows.map((l) => (l.alpha === null ? tx('未写入') : Number(l.alpha.toPrecision(6))))),
     ],
     [tx('矩阵精度'), summarize(rows.flatMap((l) => l.dtypes.map((k) => precision[k] || k)))],
@@ -81,7 +85,7 @@ const shown = computed(() => filtered.value.slice(offset.value, offset.value + p
 const table = ref<HTMLElement>()
 watch([issues, query], () => (offset.value = 0))
 watch([issues, query, offset], () => table.value?.scrollTo(0, 0))
-const size = (shape?: number[]) => shape?.join(' × ') || '—'
+const size = (shape?: number[]) => shape?.map((n) => n || '?').join(' × ') || '—'
 </script>
 <template>
   <section class="weight-report" :data-status="report.status">
@@ -144,7 +148,7 @@ const size = (shape?: number[]) => shape?.join(' × ') || '—'
             <tr>
               <th>{{ tx('原始投影名') }}</th>
               <th>{{ tx('输入 × 输出') }}</th>
-              <th>Rank / Alpha</th>
+              <th>{{ report.adapter === 'boft' ? tx('蝶形分块与约束') : 'Rank / Alpha' }}</th>
               <th>{{ tx('精度') }}</th>
               <th>{{ tx('核对结果') }}</th>
             </tr>
@@ -162,8 +166,14 @@ const size = (shape?: number[]) => shape?.join(' × ') || '—'
                 </small>
               </td>
               <td>
-                {{ r.rank === 0 ? tx('完整') : (r.rank ?? '—') }} / {{ r.alpha ?? '—' }}
-                <small v-if="r.factor">{{ tx('因子 {0}', r.factor) }}</small>
+                <template v-if="r.adapter === 'boft'">
+                  {{ r.stages ? tx('块大小 {0} · {1} 级', r.factor, r.stages) : '—' }}
+                  <small>{{ r.alpha ? tx('旋转约束 {0}', r.alpha) : tx('无旋转约束') }}</small>
+                </template>
+                <template v-else>
+                  {{ r.rank === 0 ? tx('完整') : (r.rank ?? '—') }} / {{ r.alpha ?? '—' }}
+                  <small v-if="r.factor">{{ tx('因子 {0}', r.factor) }}</small>
+                </template>
               </td>
               <td>{{ r.dtypes.map((k) => precision[k] || k).join(' / ') }}</td>
               <td

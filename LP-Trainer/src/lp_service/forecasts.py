@@ -132,6 +132,7 @@ def profile(cfg):
                            for stage in args["stages"]]
     method = cfg["components"]["adapter"]
     sizes = {k: data.get(k) for k in ("resolution", "megapixels", "buckets", "max_tokens")}
+    sizes.update((k, data[k]) for k in ("resolutions", "bucket_step") if data.get(k))
     if data.get("slider_mode", "off") != "off":
         sizes["slider_mode"] = data["slider_mode"]
         if data.get("slider_protect"):

@@ -124,7 +124,7 @@ class KernelSettingTests(unittest.TestCase):
         self.assertEqual(snapshot_defaults(old), original)
         self.assertEqual(settings_digest(old), settings_digest(original))
         for model in ("moss_image_base", "moss_image_sft", "anima", "krea2"):
-            for method in ("lora", "lokr"):
+            for method in ("lora", "lokr", "loha", "boft"):
                 self.assertEqual("runtime." + key in schema(model, method)["fields"],
                                  (model, method) == ("moss_image_base", "lora"))
         self.raw["runtime"][key] = True
@@ -178,7 +178,7 @@ class KernelSettingTests(unittest.TestCase):
         self.assertNotIn("lora_down", cfg["runtime"])
         self.assertNotIn("lora_int8_projections", cfg["runtime"])
         for base in ("anima", "krea2"):
-            for adapter in ("lora", "lokr"):
+            for adapter in ("lora", "lokr", "loha", "boft"):
                 fields = schema(base, adapter)["fields"]
                 self.assertFalse({"runtime.lora_down", "runtime.lora_int8_projections",
                                   "runtime.moss_input_fusion"} & fields.keys())

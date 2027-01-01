@@ -6,7 +6,7 @@ from dataclasses import replace
 from .components import registry
 from .components.base import LR_SCHEDULES, Field, optimizer_field
 from .components.selection import Selection
-from .data.size import mp_pixels
+from .data.size import mp_pixels, resolutions
 from .data.slider_options import SLIDER_FIELDS
 from .files import UserError
 from .kernels.settings import MUON_UPDATE
@@ -51,13 +51,17 @@ COMMON_FIELDS = {
     "data.validation_every": Field(100, "每隔多少次更新验证，0 仅在最后一次更新后验证", (), 0, 100000000),
     "data.validation_limit": Field(0, "每次验证固定抽取的最大图片数，0 使用全部不同图片", minimum=0),
     "data.caption_dropout": Field(0.0, "训练时随机丢弃文本标签、改用空提示的概率", (), 0, 1),
-    "data.resolution": Field(1024, "分辨率模式的参考边长。像素上限为边长的平方，与 MP 二选一", (), 64, 2048),
-    "data.megapixels": Field(1.048576, "MP 模式的像素上限。1 MP 为 100 万像素，最多 6 位小数。与分辨率二选一，实际尺寸根据原图和分桶向下对齐", (), 0.004096, 4.194304),
-    "data.buckets": Field(True, "按宽高比选择分桶，关闭时取正方形中心裁切"),
+    "data.resolution": Field(1024, "单档参考边长。像素上限为边长的平方", (), 64, 2048),
+    "data.megapixels": Field(1.048576, "像素上限。1 MP 为 100 万像素，最多 6 位小数。实际尺寸根据原图和分桶向下对齐", (), 0.004096, 4.194304),
+    "data.resolutions": Field([512, 768, 1024], "多分辨率参考边长列表，每档 64～2048。每张训练图按各档处理，不放大小图。"
+                              "同一原图的相同输出尺寸只保留一次，验证图只取最大档"),
+    "data.buckets": Field(True, "按宽高比自动分桶，关闭时各档按底模步长裁成正方形"),
+    "data.bucket_step": Field(0, "分桶时宽高向下对齐的像素步长。0 跟随底模。步长越大，通常分桶越少，裁切可能越多。"
+                               "不能大于最小档边长或原图短边", (), 0, 2048),
     "data.max_tokens": Field(0, "含聊天模板的 token 上限，0 不限制。设置正整数后超限报错，不截断", minimum=0),
     "training.precision": Field("bf16", "底模的计算精度。加速模式使用 BF16，确定性模式也支持 FP32", ("bf16", "fp32")),
     "training.adapter_precision": Field(
-        "auto", "LoRA 或 LoKr 分支的矩阵计算精度。自动跟随底模输入。微调主权重保留 FP32，优化器状态和正交化精度单独设置。"
+        "auto", "微调分支的矩阵计算精度。自动跟随底模输入。微调主权重保留 FP32，优化器状态和正交化精度单独设置。"
                 "单独使用 FP32 会增加开销，不能复用依赖 BF16 的微调融合算子", ("auto", "bf16", "fp32")),
     "training.optimizer": optimizer_field("adamw"),
     "training.beta1": Field(0.9, "AdamW、Lion、对应 8bit 版和 Prodigy 的第一动量系数", (), 0, 0.99999999),
@@ -113,7 +117,7 @@ COMMON_FIELDS = {
     "training.stage_optimizer": Field("restart", "阶段切换时重建优化器，或沿用与上一段重叠的参数状态。首段从头开始，完整续训从检查点恢复",
                                       ("restart", "inherit")),
     "training.extra_steps": Field(0, "完整续训时在原目标上累计追加的更新步数，仅从原计划终点增加", (), 0, 100000000),
-    "training.save_every": Field(10, "每隔几次更新导出 LoRA 或 LoKr 权重。0 关闭步数间隔，结束时仍导出", (), 0, 100000000),
+    "training.save_every": Field(10, "每隔几次更新导出微调权重。0 关闭步数间隔，结束时仍导出", (), 0, 100000000),
     "training.save_every_epochs": Field(0, "每隔几轮导出权重。只按轮次导出时，将步数间隔设为 0", (), 0, 1000000),
     "training.checkpoint_every": Field(-1, "每隔几次更新保存完整续训状态。0 关闭此间隔，-1 跟随权重步数", (), -1, 100000000),
     "training.checkpoint_every_epochs": Field(-1, "每隔几轮保存完整续训状态。0 关闭此间隔，-1 跟随权重轮次", (), -1, 1000000),
@@ -151,9 +155,9 @@ COMMON_FIELDS = {
     "output.name": Field("lora", "导出文件名，不含目录或扩展名"),
     "output.dora_format": Field("comfy", "DoRA 导出方式。本机 ComfyUI 兼容按原底模通道范数换算幅度，"
                                 "标准 DoRA 按加入低秩增量后的方向归一化。均保留原始续训参数。", ("comfy", "standard")),
-    "output.export_ema": Field(True, "启用 EMA 平滑时，在普通 LoRA 或 LoKr 权重旁额外保存 -ema 文件。"
+    "output.export_ema": Field(True, "启用 EMA 平滑时，在普通微调权重旁额外保存 -ema 文件。"
                                "关闭不影响采样和续训检查点。新建画布节点关闭，旧配置省略此项时跟随平滑设置"),
-    "output.precision": Field("bf16", "LoRA 和 LoKr 导出精度。作用于中间、最终及 EMA 权重。"
+    "output.precision": Field("bf16", "微调权重导出精度。作用于中间、最终及 EMA 权重。"
                                "Alpha 和完整续训的主权重始终为 FP32", ("bf16", "fp16", "fp32")),
 }
 
@@ -164,7 +168,7 @@ def fields_for(selection: Selection) -> dict[str, Field]:
     fields = selection.fields(COMMON_FIELDS)
     fields.update({"data." + name: spec for name, spec in SLIDER_FIELDS.items()})
     fields["output.name"] = replace(fields["output.name"], default=selection.adapter.id)
-    for key in ("data.resolution", "sample.width", "sample.height"):
+    for key in ("data.resolution", "data.resolutions", "data.bucket_step", "sample.width", "sample.height"):
         field = fields[key]
         fields[key] = replace(field, multiple_of=component.stride,
                               detail=f"{field.detail}，必须为 {component.stride} 的倍数")
@@ -192,6 +196,8 @@ def parse_value(key, field, value):
         raise UserError(f"{key} 需要有效的 {typ.__name__} 值")
     if field.choices and value not in field.choices:
         raise UserError(f"{key} 仅支持 {field.choices}")
+    if key == "data.resolutions":
+        return resolutions(value, field.multiple_of or 1)
     if field.minimum is not None and value < field.minimum:
         raise UserError(f"{key} 不能小于 {field.minimum}")
     if field.maximum is not None and value > field.maximum:

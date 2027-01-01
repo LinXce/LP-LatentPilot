@@ -2,9 +2,11 @@
 
 [简体中文](../../LP-Trainer/README.md) · [User guide](User-Guide.en.md) · [Node reference](Node-Reference.en.md)
 
-LP-Trainer 0.6.50 supports single-device LoRA and LoKr on MOSS-Image Base and SFT, Anima Base and Krea 2 RAW. Use the canvas for interactive training or run native TOML directly. Examples below use PowerShell from `LP-Trainer`. Replace sample paths with your own.
+LP-Trainer 0.6.54 supports single-device LoRA, DoRA, LoKr, LoHa and BOFT on MOSS-Image Base and SFT, Anima Base and Krea 2 RAW. Use the canvas for interactive training or run native TOML directly. Examples below use PowerShell from `LP-Trainer`. Replace sample paths with your own.
 
 MOSS defaults to Muon, Anima and Krea 2 to AdamW. For other choices and 8-bit state, see [Optimizer & LR](Node-Reference.en.md#optimizer-and-lr). Muon normally keeps FP32 momentum and uses BF16 orthogonalization.
+
+Select `components.adapter = "loha"` with `[loha]` or `"boft"` with `[boft]`. Use [Adapter](Node-Reference.en.md#adapter) for settings. All adapters support `runtime.base_storage` values `native`, `fp16`, `bf16`, `int8`, `fp8` and `nvfp4`. This selects how eligible floating-point projections are stored in memory. Existing encoded projections keep their encoding. See [Training precision](Node-Reference.en.md#training-precision).
 
 `runtime.compute_mode` defaults to `deterministic`. CUDA BF16 can also use `fast_bf16` or experimental `fast_int8`. Accelerated computation changes floating-point order. INT8 can quantize inputs and gradients of frozen projections. `runtime.kernel_mode` defaults to automatic selection. Use `legacy` to compare original paths or `experimental` to try additional fusions. Read the [MOSS guide](MOSS.en.md) for constraints.
 
@@ -13,6 +15,8 @@ MOSS defaults to Muon, Anima and Krea 2 to AdamW. For other choices and 8-bit st
 In `[runtime]`, `auto_offload = true` and `vram_budget_gib = 6.0` plan around a 6 GiB target. Zero follows available memory. This guides planning without enforcing a hard cap. CPU and Low VRAM mode ignore it.
 
 `low_vram = true` reduces peak VRAM with CUDA and gradient checkpointing at the cost of RAM, transfers and throughput. For image preparation alone, `runtime.vae_encode_cpu = true` switches VAE encoding to CPU FP32. The devices for training, text and sampling remain separate.
+
+Automatic placement for accelerated NVIDIA training uses `auto_offload = true`, `offload_blocks = 0`, `auto_checkpoint = true`, `adaptive_cache = true`, `activation_offload = false` and `weight_prefetch = "auto"` in `[runtime]`, with `gradient_checkpointing = true` in `[training]`. A manual block count remains a lower bound. The engine can measure GPU wait time and adjust prefetching between updates. See [Weight transfer](Node-Reference.en.md#weight-transfer).
 
 ## Edit resources with an agent
 
@@ -30,7 +34,7 @@ uv pip check --python .venv/Scripts/python.exe
 .\.venv\Scripts\lp-trainer.exe serve --canvas "..\LP-Canvas\dist" --home ".\local\canvas" --open
 ```
 
-Only `127.0.0.1:7357` is used by default. Click the connection status to register local folders. Saving and checking paths do not download weights. Dataset processing accepts either `resolution = 1024` or `megapixels = 1.0` under `[data]`. The latter limits each image to one million pixels before alignment.
+Only `127.0.0.1:7357` is used by default. Click the connection status to register local folders. Saving and checking paths do not download weights. In `[data]`, choose one of `resolution = 1024`, `megapixels = 1.0` or `resolutions = [512, 768, 1024]`. Each training image contributes once at every distinct output size. Use `buckets = true` and `bucket_step = 64` for a 64 px grid. The default step of `0` follows the model. Set `buckets = false` for square crops.
 
 ## Choose a base model and adapter
 
@@ -50,7 +54,7 @@ Use [layer groups, validation and gradient monitoring](Advanced.en.md) to vary r
 
 ### Standalone sampling
 
-Use [Sampling](Node-Reference.en.md#sampling) with an authorized local model and optional local LoRA or LoKr. History can supply a shortcut. Sampling and comparisons need an idle device and explicit confirmation.
+Use [Sampling](Node-Reference.en.md#sampling) with an authorized local model and optional local adapter weights. History can supply a shortcut. Sampling and comparisons need an idle device and explicit confirmation.
 
 ## Start a run
 

@@ -644,5 +644,6 @@
   "正在离线安装已校验的 {0} 项依赖，解压 PyTorch 可能需要几分钟": "Installing {0} verified dependencies offline. Extracting PyTorch can take a few minutes.",
   "当前 Python 未附带 pip，请使用离线整合包": "This Python environment lacks pip. Use the offline package.",
   "独立环境已就绪，部分下载缓存仍保留在 local/setup-downloads": "Environment ready. Some cached files remain in local/setup-downloads.",
-  "清理编码缓存": "Clear encoding cache"
+  "清理编码缓存": "Clear encoding cache",
+  "保留已选的 {0} 底模存储，搭配 BF16 加速。": "Keep the selected {0} base storage and use BF16 acceleration."
 }

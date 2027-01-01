@@ -43,7 +43,7 @@ def _metadata_issues(meta, ref, model, adapter):
         elif (orig and orig.id != ref.model.id) or (meta.get("architecture") == architecture
                                                    and meta.get("variant", ref.model.variant) != ref.model.variant):
             notes.append("来源和目标版本不同，形状一致也不能保证出图效果。")
-    if any(meta.get(k) in ("lora", "lokr") and meta[k] != adapter for k in ("adapter", "network_type")):
+    if any(meta.get(k) in REGISTRY.adapters and meta[k] != adapter for k in ("adapter", "network_type")):
         errors.append("文件声明的算法与矩阵结构不一致。")
     revision = meta.get("adapter_revision")
     if revision and adapter in REGISTRY.adapters and revision != str(REGISTRY.adapters[adapter].revision):
@@ -63,8 +63,10 @@ def _assess(entries, ref):
         if key:
             if counts[key] > 1:
                 issues.append("多个键映射到同一投影")
-            if layer.shape and layer.shape != expected:
+            if layer.shape and not layer.matches(expected):
                 issues.append("输入或输出维度不匹配")
+            elif layer.adapter == "boft" and layer.shape:
+                layer.shape = row["shape"] = expected
             for style, plan in plans.items():
                 prefix = ref.export[key][style]
                 for role, name in layer.keys.items():
@@ -80,10 +82,13 @@ def _assess(entries, ref):
 
 def _engine_matrix(layer, fields):
     # A legal minimum Alpha (1e-6) rounds down slightly when stored as F32.
+    if layer.adapter == "boft":
+        return bool(layer.shape and layer.alpha_dtype in ("F32", "F64") and layer.alpha is not None
+                    and (layer.alpha == 0 or 1e-6 * (1 - 1e-7) <= layer.alpha <= fields["constraint"].maximum))
     if (layer.alpha_dtype not in ("F32", "F64") or layer.alpha is None
             or not 1e-6 * (1 - 1e-7) <= layer.alpha <= fields["alpha"].maximum or not layer.shape):
         return False
-    if layer.adapter == "lora":
+    if layer.adapter in ("lora", "loha"):
         return layer.rank is not None and layer.rank <= min(fields["rank"].maximum, *layer.shape)
     if layer.adapter == "lokr":
         if not layer.factor or layer.factor < 2:
@@ -112,7 +117,7 @@ def inspect_adapter(path, target="", *, transformer=None, verified_digest=None, 
     adapter = next(iter(algorithms)) if len(algorithms) == 1 else "mixed" if entries else "unknown"
     errors, notes = _metadata_issues(info.metadata, ref, model, adapter)
     if not entries:
-        errors.append("没有识别到 LoRA 或 LoKr 的投影矩阵。")
+        errors.append("没有识别到支持的微调权重投影。")
     if unmatched:
         errors.append(f"存在 {len(unmatched)} 个未支持的张量，已禁用转换以免丢失内容。")
     if adapter == "mixed":
@@ -135,7 +140,7 @@ def inspect_adapter(path, target="", *, transformer=None, verified_digest=None, 
     if any("alpha" not in layer.keys for layer in entries):
         notes.append("部分层没有 Alpha。保留原文件的缺省行为，不能直接用作引擎的初始化权重。")
     elif compatible and not engine:
-        notes.append("部分 Rank、Alpha 或 LoKr 分解形式不符合本引擎的初始化约定。")
+        notes.append("部分投影参数不符合本引擎的初始化约定。")
     if compatible and not native:
         notes.append("底模或算法声明不符合引擎初始化要求。转换层名会保留原始元数据。")
     if compatible and comfy < len(rows):

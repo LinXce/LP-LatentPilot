@@ -181,6 +181,48 @@ class ModeTests(unittest.TestCase):
         cfg["training"]["gradient_checkpointing"] = False
         self.assertEqual(choose(), (False, 0, 0))
 
+    def test_dora_charges_both_saved_projection_outputs_before_selecting_eager_blocks(self):
+        from lp_trainer.components.moss_image.memory import attention_bytes, eager_prefix_bytes
+
+        cfg = self.cfg(compute_mode="fast_int8", activation_cache_mib=7850, auto_checkpoint=True)
+        dit = dict(dim=3072, ffn_dim=8192, num_heads=24, num_layers=42)
+        plan = dict(microbatch_token_rows=4257, attention_rows=4288)
+        opts = cfg["lora"]
+        opts.update(rank=32, blocks=list(range(19, 42)))
+        ordinary = eager_prefix_bytes(plan, opts, dit)
+        self.assertEqual(retention(plan, cfg, dit, 15637413888, 6399793152, fused=True)[1], 17)
+        opts["dora"] = True
+        costs = eager_prefix_bytes(plan, opts, dit)
+        self.assertEqual(costs[1] - ordinary[1], 4 * 4257 * (5 * 3072 + 2 * 8192))
+        _, keep, budget = retention(plan, cfg, dit, 15637413888, 6399793152, fused=True)
+        self.assertEqual(keep, 7)
+        self.assertEqual(budget, 23 * attention_bytes(plan, dit) + costs[keep])
+        self.assertLessEqual(budget, 7850 * MIB)
+        self.assertGreater(23 * attention_bytes(plan, dit) + costs[keep + 1], 7850 * MIB)
+        self.assertEqual(opts["blocks"], list(range(19, 42)))
+
+    def test_grouped_dora_only_charges_selected_channels_on_their_own_blocks(self):
+        from types import SimpleNamespace as NS
+        from lp_trainer.components.moss_image.memory import eager_prefix_bytes, attention_bytes
+        from lp_trainer.components.moss_image.training import MossSession
+
+        dit = dict(dim=3072, ffn_dim=8192, num_heads=24, num_layers=42)
+        plan = dict(microbatch_token_rows=4096)
+        opts = dict(rank=32, groups=[dict(blocks=[38], targets="ffn"),
+                                     dict(blocks=[40], targets="custom", projections=["q"])])
+        common = eager_prefix_bytes(plan, opts, dit)
+        opts.update(dora=True)
+        costs = eager_prefix_bytes(plan, opts, dit)
+        gate = 4 * 4096 * (16384 + 3072)
+        self.assertEqual([a - b for a, b in zip(costs, common)], [0, gate, gate, gate + 4*4096*3072,
+                                                                 gate + 4*4096*3072])
+        attention = 4 * attention_bytes(plan, dit)
+        model = NS(uncheckpointed_prefix=42, cached_gates=0, retain_attention=True, layers=[None] * 42)
+        run = NS(cfg=dict(lora=opts), parts={"transformer": {"config": dit}})
+        control = MossSession.activation_controls(NS(run=run, model=model, retention_plan=plan,
+            _acceleration=dict(retained_blocks=4, retention_bytes=attention + costs[4])))
+        self.assertEqual(control.reduced, attention + costs[2])
+
     def test_gate_retention_obeys_previous_budget_and_explicit_disables(self):
         from lp_trainer.components.moss_image.memory import gate_retention
 

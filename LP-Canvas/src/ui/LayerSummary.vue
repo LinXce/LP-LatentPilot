@@ -5,6 +5,7 @@ import { ChevronDown } from '@lucide/vue'
 import { snapshot } from '../client'
 import { modelProfile } from '../flow/layers'
 import { effective } from '../flow/modules'
+import { loraName } from '../flow/adapterMode'
 import { layerPlan, parentAdapters, stateSize } from '../flow/layerPlan'
 import type { Block, Workflow } from '../flow/types'
 
@@ -18,10 +19,11 @@ const summary = computed(() => {
   if (!plan || !layout) return
   const counts = plan.conflict ? undefined : stateSize(flow, host, plan.parameters, snapshot.value)
   const sizes = counts && [counts[0], counts[counts.length - 1]].map((n) => n.toFixed(1))
+  const params = effective(flow, host)
   return {
     ...plan,
     layout,
-    dora: !!effective(flow, host)['lora.dora'],
+    method: loraName(params['lora.dora'], params['lora.up_lr_ratio']),
     fromParent: host !== node,
     size: sizes && [...new Set(sizes)].join('–'),
   }
@@ -32,7 +34,7 @@ const summary = computed(() => {
     <p v-if="summary.conflict && summary.fromParent" class="warning hint">{{ summary.conflict }}</p>
     <details v-else-if="!summary.conflict" class="layer-plan inset-panel">
       <summary>
-        <span>{{ tx('整份 {0} · {1} 个投影', summary.dora ? 'DoRA' : 'LoRA', summary.count) }}</span>
+        <span>{{ tx('整份 {0} · {1} 个投影', summary.method, summary.count) }}</span>
         <ChevronDown class="disclosure-arrow" :size="15" aria-hidden="true" />
         <strong>{{ tx('{0} 个参数', summary.parameters.toLocaleString()) }}</strong>
         <span v-if="summary.size">{{ tx('设备训练状态约 {0} MiB', summary.size) }}</span>

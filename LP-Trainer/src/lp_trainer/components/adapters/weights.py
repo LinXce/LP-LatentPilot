@@ -11,7 +11,7 @@ class ProjectionExport:
     """Internal parameter suffixes, exported suffixes and dimensions per projection."""
 
     names: dict[str, str]
-    shapes: dict[str, dict[str, tuple[int, int]]]
+    shapes: dict[str, dict[str, tuple[int, ...]]]
     alpha: float | dict[str, float]
     prefixes: dict[str, str] | None = None
 

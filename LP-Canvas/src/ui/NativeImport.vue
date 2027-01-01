@@ -6,7 +6,7 @@ import { FolderOpen } from '@lucide/vue'
 import Modal from './Modal.vue'
 import PathPicker from './PathPicker.vue'
 import { api } from '../http'
-import { mpKey, mpUpgrade } from '../flow/size'
+import { optionalSizeFields, sizeUpgrade } from '../flow/size'
 import { openPage } from '../flow/editor'
 import { layout } from '../flow/visual'
 import { readWorkflow } from '../flow/graph'
@@ -44,7 +44,8 @@ async function apply() {
     }
   } catch (e) {
     const message = errorMessage(e)
-    err.value = message.includes(tx('不支持的配置项 {0}', mpKey)) ? mpUpgrade() : message
+    const field = optionalSizeFields.find((key) => message.includes(tx('不支持的配置项 {0}', key)))
+    err.value = field ? sizeUpgrade(field) : message
   } finally {
     busy.value = false
   }

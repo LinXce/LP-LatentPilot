@@ -215,7 +215,7 @@ function drop(v: string) {
     </template>
     <Modal
       v-if="open"
-      :title="includeModels ? tx('选择 LoRA / LoKr 权重') : tx('选择{0}资源', roles[role])"
+      :title="includeModels ? tx('选择微调权重') : tx('选择{0}资源', roles[role])"
       class="paths"
       @close="dismiss"
     >

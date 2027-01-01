@@ -332,7 +332,7 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
         step += 1
         finished_epoch = epoch + 1
         epoch, offset = cursor(step, plan.batches, accumulation)
-        stats = meter.update(start, target - step, count)
+        stats = meter.update(start, target - step, count, loss=loss)
         if adaptive:
             adaptive.observe(step - start_step, group, stats["update_seconds"], target - step)
         microbatches.update(map(len, group))
@@ -365,7 +365,7 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
             stats.update(phases.progress(step))
         run.emit("progress", step=step, total_steps=target, examples=count,
                  epoch=finished_epoch, total_epochs=plan.total_epochs, grad_norm=norm,
-                 loss=loss, lr=lr, **stats)
+                 loss=loss, lr=lr, elapsed_seconds=round(time.monotonic() - started, 4), **stats)
         weights, state = save_due(args, step, epoch, not offset, target)
         timed = step < target and not state and policy.timed()
         if run.stopping():
@@ -417,6 +417,8 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
               "preview_seconds": round(preview_seconds, 4), "seconds": round(time.monotonic() - started, 4),
               "saved": saved == step, "exports": exports, "sample_errors": sample_errors,
               **validation.summary, **diagnostic, **reader.stats(), **memory.summary(), **health.summary()}
+    if meter.average_loss is not None:
+        report["average_loss"] = meter.average_loss
     if adaptive:
         report.update(adaptive.stats())
     else:

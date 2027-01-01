@@ -1,6 +1,6 @@
 import { tx } from '../i18n/core.ts'
 import type { Block, Field, Spec, Workflow } from './types.ts'
-import { mpKey, resolutionKey, validMP } from './size.ts'
+import { mpKey, multiKey, resolutionList, sizeKeys, smallestSide, stepKey, validMP } from './size.ts'
 import { durationConflict, epochs, steps } from './duration.ts'
 import { warmupConflict, warmupSteps, warmupRatio } from './warmup.ts'
 import { providers, providedKeys, shareable, grouped, groupScope } from './valueLinks.ts'
@@ -43,7 +43,7 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
     if (
       dataset &&
       adapter &&
-      adapter.params['components.adapter'] === 'lokr' &&
+      (adapter.params['components.adapter'] ?? 'lora') !== 'lora' &&
       index.incoming
         .get(dataset)
         ?.some((e) => e.port === 'subset' && index.byId.get(e.source)?.kind === 'slider')
@@ -272,6 +272,10 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
       field: 'lokr.rank_dropout',
       message: tx('完整第二矩阵没有可丢弃的秩通道，请改用正数 Rank'),
     })
+  if (Number(p['boft.block_size'] ?? 0) % 2 !== 0)
+    items.push({ field: 'boft.block_size', message: tx('正交块大小请选 0 或 2 到 64 之间的偶数') })
+  if (Number(p['boft.constraint']) > 0 && Number(p['boft.constraint']) < 1e-6)
+    items.push({ field: 'boft.constraint', message: tx('旋转约束请设为 0 或至少 0.000001') })
   if (p['lokr.factor'] === 1) items.push({ field: 'lokr.factor', message: tx('LoKr 分解因子不能为 1') })
   if (p['lokr.rank'] === 0 && p['lokr.alpha'])
     items.push({ field: 'lokr.alpha', message: tx('完整第二矩阵需要 Alpha 为 0') })
@@ -280,8 +284,15 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
     items.push({ port: 'value', message: tx('训练总量只能连接一个共享参数，请保留轮次或步数中的一条连线') })
   else if (['train', 'train_stage'].includes(n.kind) && !staged(w, n) && durationConflict(p))
     items.push({ field: epochs, message: tx('文件同时设置了轮次和步数，请在「训练总量」选择单位') })
-  if (shared.has(mpKey) && shared.has(resolutionKey))
-    items.push({ port: 'value', message: tx('分辨率和 MP 只能连接一个共享参数') })
+  if (sizeKeys.filter((k) => shared.has(k)).length > 1)
+    items.push({ port: 'value', message: tx('尺寸模式只能连接一个共享参数') })
+  if (
+    ['dataset', 'buckets'].includes(n.kind) &&
+    p['data.buckets'] !== false &&
+    Number(p[stepKey]) > smallestSide(p, fields) &&
+    !parts(w, n).some((part) => part.source && part.fields.includes(stepKey))
+  )
+    items.push({ field: stepKey, message: tx('分桶步长不能大于最小档边长，设为 0 跟随底模') })
   if (shared.has(warmupSteps) && shared.has(warmupRatio))
     items.push({ port: 'value', message: tx('预热步数和比例只能连接一个共享参数，请保留一条连线') })
   const bound = new Set([
@@ -311,7 +322,13 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
       items.push({ field: key, message: tx('{0} 超出范围', key) })
     else if (key === mpKey && (typeof value !== 'number' || !validMP(value)))
       items.push({ field: key, message: tx('MP 必须是数字，最多保留 6 位小数') })
-    else if (f.choices.length && !f.choices.includes(value as string | number | boolean))
+    else if (key === multiKey) {
+      try {
+        resolutionList(value, f)
+      } catch (e) {
+        items.push({ field: key, message: (e as Error).message })
+      }
+    } else if (f.choices.length && !f.choices.includes(value as string | number | boolean))
       items.push({ field: key, message: tx('{0} 选项无效', key) })
   }
   return items

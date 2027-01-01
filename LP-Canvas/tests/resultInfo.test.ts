@@ -70,7 +70,7 @@ test('the mini progress view never counts sampling iterations as training update
   const t = runningLine(r)
   assert.equal(t.steps, '13 / 100 步')
   assert.equal(t.percent, 13)
-  assert.match(t.detail, /2.00 s\/it.*1分 30秒/)
+  assert.match(t.detail, /^0\.50 it\/s.*1分 30秒$/)
   const drawing = runningLine({
     ...r,
     activity: { event: 'sample_progress', iteration: 99, iterations: 120 },

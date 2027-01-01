@@ -27,6 +27,32 @@ from tests.fixtures import DIT
 
 
 class Directions(unittest.TestCase):
+    def test_projection_tensors_saved_for_magnitude_match_the_moss_cache_budget(self):
+        from lp_trainer.components.moss_image.memory import eager_prefix_bytes
+        from lp_trainer.methods.dora import apply_direction
+
+        dit = dict(dim=3072, ffn_dim=8192, num_heads=24, num_layers=42)
+        plan = dict(microbatch_token_rows=3)
+        for name, width in (("q", 3072), ("ffn_up_gate", 16384)):
+            with self.subTest(projection=name):
+                signal = torch.ones(3, width, dtype=torch.bfloat16, requires_grad=True)
+                delta = torch.ones_like(signal, requires_grad=True)
+                gain = torch.ones(width, requires_grad=True)
+                saved = {}
+
+                def pack(tensor):
+                    if tensor.shape == signal.shape:
+                        saved[tensor.data_ptr()] = tensor.nbytes
+                    return tensor
+
+                with torch.autograd.graph.saved_tensors_hooks(pack, lambda tensor: tensor):
+                    apply_direction(SimpleNamespace(bias=None), signal, delta, gain, 2., 1.)
+                self.assertEqual(set(saved), {signal.data_ptr(), delta.data_ptr()})
+                opts = dict(rank=32, blocks=[41], targets="custom", projections=[name])
+                regular = eager_prefix_bytes(plan, opts, dit)[1]
+                dora = eager_prefix_bytes(plan, {**opts, "dora": True}, dit)[1]
+                self.assertEqual(dora - regular, sum(saved.values()))
+
     def test_checkpoint_keeps_norm_revision_and_checks_the_second_copy(self):
         from lp_trainer.checkpoint import DORA_NORM, inspect_state, save, state_header
         from lp_trainer.files import read_json, write_json

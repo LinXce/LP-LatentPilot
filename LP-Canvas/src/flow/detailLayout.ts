@@ -8,8 +8,9 @@ export function detailLayout(
   nodes: Block[],
   counts: ReadonlyMap<string, number>,
   preview?: RowPreview,
+  unfolded?: string,
 ): StageBlock[] {
-  if (!counts.size) return nodes
+  if (!counts.size && !unfolded) return nodes
   const shifted = new Map<string, StageBlock>()
   for (const n of [...nodes].sort((a, b) => a.y - b.y)) {
     const limit = preview?.id === n.id ? preview.rows : n.card_rows
@@ -19,7 +20,7 @@ export function detailLayout(
       if (n.x >= prior.x + width(prior) || n.x + width(n) <= prior.x) continue
       y = Math.max(y, prior.y + height(prior) + 24)
     }
-    if (rows || y !== n.y) {
+    if (rows || y !== n.y || n.id === unfolded) {
       const shown: StageBlock = { ...n, y }
       if (rows) shown[detailHeight] = cardHeight(n) + detailSize(rows, limit)
       shifted.set(n.id, shown)

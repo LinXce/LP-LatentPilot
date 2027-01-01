@@ -135,6 +135,12 @@ function defaults(key: string) {
 }
 
 function constraint(key: string, f: Field) {
+  if (key === 'components.adapter' && fields['lora.dora'])
+    return words(
+      'LoRA（`lora`）、DoRA、LoKr（`lokr`）、LoHa（`loha`）、BOFT（`boft`）',
+      'LoRA (`lora`), DoRA, LoKr (`lokr`), LoHa (`loha`), BOFT (`boft`)',
+    )
+  if (key === 'lora.dora') return words('选 DoRA 时开启', 'On when DoRA is selected')
   if (f.required && f.choices.length === 1)
     return words('必填，固定为 ', 'Required, fixed at ') + code(f.choices[0])
   if (f.choices.length) return f.choices.map(option).join(listSeparator())
@@ -152,6 +158,9 @@ function constraint(key: string, f: Field) {
       '有序列表，每项含 prompt、width 和 height，兼容旧版字符串',
       'Ordered list of prompt, width and height. Legacy strings are supported.',
     )
+  if (key === 'boft.block_size')
+    return words('整数，0 或 2–64 的偶数', 'Integer, 0 or an even value from 2 to 64')
+  if (key === 'boft.constraint') return words('数值，0 或 0.000001–', 'Number, 0 or 0.000001–') + f.maximum
   if (key === 'lokr.factor') return words('整数，0 或 ≥ 2', 'Integer, 0 or ≥ 2')
   if (key === 'lokr.alpha') return words('数值，0 或 0.000001–', 'Number, 0 or 0.000001–') + f.maximum
   if (f.minimum !== null && f.maximum !== null) parts.push(`${f.minimum}–${f.maximum}`)
@@ -220,7 +229,14 @@ function parameterTable(keys: string[]) {
         code(k),
         defaults(k),
         perModel(k, (f) => constraint(k, f)),
-        applicability(k) + perModel(k, (f) => tx(f.detail)),
+        applicability(k) +
+          perModel(k, (f) => tx(f.detail)) +
+          (k === 'components.adapter' && fields['lora.dora']
+            ? words(
+                '。DoRA 保存为 `lora` 和 `lora.dora = true`。',
+                ' DoRA uses `lora` with `lora.dora = true`.',
+              )
+            : ''),
       ]
     }),
   )
@@ -300,7 +316,7 @@ function nodeInfo(kind: string) {
   const direct = all.filter((k) => !delegated.has(k) && (!providers.has(k) || !!spec.module))
   const common = quick[kind] ?? []
   const rank = (key: string) => {
-    const i = common.indexOf(key.replace(/^(lora|lokr)\./, ''))
+    const i = common.indexOf(key.replace(/^(lora|lokr|loha|boft)\./, ''))
     return i === -1 ? common.length : i
   }
   direct.sort((a, b) => rank(a) - rank(b))

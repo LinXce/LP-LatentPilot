@@ -324,7 +324,7 @@ async function remove() {
         <button
           v-if="kind === 'model' && canInspect"
           @click="inspectWeights({ model: choice?.payload as Params | undefined, title: choice?.name })"
-          :title="tx('检查已有的 LoRA 或 LoKr 权重')"
+          :title="tx('检查已有的微调权重')"
         >
           <FileSearch />
           {{ tx('检查权重') }}

@@ -13,6 +13,7 @@ def _weights(source, spec, precision="bf16", *, auxiliary=None, ema=False):
     import torch
     from safetensors.torch import load_file
 
+    from .components.adapters.structured import matrix_shape
     from .methods.weights import export_tensor
 
     params = load_file(source, device="cpu")
@@ -21,8 +22,10 @@ def _weights(source, spec, precision="bf16", *, auxiliary=None, ema=False):
         for internal, external in spec.names.items():
             key = f"{prefix}.{internal}"
             value = params.pop(key, None)
-            if value is None or tuple(value.shape) != shapes[external]:
+            shape = shapes[external]
+            if value is None or tuple(value.shape) != matrix_shape(shape):
                 raise UserError(f"保存点与目标层不匹配 {key}")
+            value = value.reshape(shape)
             if auxiliary is not None and internal == "magnitude":
                 value = auxiliary[("ema." if ema else "raw.") + key]
             values[f"{spec.external(prefix)}.{external}"] = export_tensor(value, precision, key)

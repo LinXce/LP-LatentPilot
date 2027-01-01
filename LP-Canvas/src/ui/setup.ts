@@ -4,6 +4,7 @@ import { doc, selected, edit, jump } from '../flow/editor'
 import { finishDraftInput } from '../flow/draftInput'
 import { fieldsFor } from '../flow/fields'
 import { reviewBranch, fieldOwner } from '../flow/preparation'
+import { visibleParameter } from '../flow/parameterRows'
 import { branchIndex } from '../flow/branches'
 import { preflight } from '../flow/preflight'
 
@@ -38,7 +39,9 @@ export function focusSetting(node: string, field = '') {
     n = branchIndex(w).byId.get(node)
   if (!n) return
   prepareOpen.value = false
-  jump(field ? fieldOwner(w, n, field, specs.value).id : node, field)
+  if (!field) return jump(node)
+  const owner = fieldOwner(w, n, field, specs.value)
+  jump(owner.id, visibleParameter(owner, field))
 }
 export function reviewOrCheck() {
   const active = runTarget.value

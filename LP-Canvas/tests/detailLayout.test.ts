@@ -32,6 +32,14 @@ test('expanded cards displace only obstructed columns, including subsequent card
   assert.equal(rowLimit(newBlock('muon_kernel', 0, 0)), 4)
 })
 
+test('locating a main field makes room for the unfolded node without opening its extra settings', () => {
+  const nodes = [newBlock('adapter', 0, 0, {}, 'a'), newBlock('optimizer', 0, 72, {}, 'b')]
+  const [a, b] = detailLayout(nodes, new Map(), undefined, 'a')
+  assert.equal(height(a), cardHeight(a))
+  assert.equal(b.y, height(a) + 24)
+  assert.equal(nodes[1].y, 72)
+})
+
 test('folding hides details and a drag commits only coordinates, never display properties', () => {
   const nodes = [newBlock('runtime', 0, 0, {}, 'a'), newBlock('optimizer', 0, 230, {}, 'b')]
   const folded = [{ ...nodes[0], folded: true }, nodes[1]]

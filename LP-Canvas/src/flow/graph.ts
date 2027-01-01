@@ -1,7 +1,7 @@
 import { tx } from '../i18n/core.ts'
 import { bindingIssue, providers, grouped, groupScope, withValues } from './valueLinks.ts'
 import { policies, validateOperatorRoutes } from './acceleration.ts'
-import { mpKey, resolutionKey } from './size.ts'
+import { multiKey, sizeKeys } from './size.ts'
 import { validEdits } from './datasetEdits.ts'
 import { isRateTable, rateIssue } from './blockRates.ts'
 import { branchIndex, targetFor } from './branches.ts'
@@ -9,6 +9,7 @@ import { isSinkLink, migrateSaveLinks } from './outputLinks.ts'
 import { validPrompt, promptKey } from './promptRows.ts'
 import { exceedsCapacity, fitsWorkflow } from './workflowSize.ts'
 import { maxCardWidth, minCardWidth, validCardScale } from './dimensions.ts'
+import { fieldAdapter } from './methods.ts'
 import { offline, modelKey, adapterKey } from './catalog.ts'
 import { sliderMode, sliderDefault } from './slider.ts'
 import type { Block, Catalog, Link, Params, Pin, Snapshot, Spec, Workflow } from './types.ts'
@@ -142,12 +143,7 @@ export function selection(w: Workflow, focus?: Block) {
 const multiplierCatalogs = new WeakMap<Catalog, Catalog>()
 export function branchCatalog(w: Workflow, n: Block, snapshot: Snapshot = offline): Catalog {
   const [model, method] = selection(w, n)
-  const adapter =
-    n.kind === 'value' && Object.keys(n.params)[0]?.startsWith('lokr.')
-      ? 'lokr'
-      : n.kind === 'value' && Object.keys(n.params)[0]?.startsWith('lora.')
-        ? 'lora'
-        : method
+  const adapter = n.kind === 'value' ? (fieldAdapter(Object.keys(n.params)[0]) ?? method) : method
   const catalogs = snapshot.catalogs
   const pair = model + '/' + adapter
   const catalog = catalogs[pair] ?? offline.catalogs[pair] ?? Object.values(catalogs)[0]
@@ -254,7 +250,7 @@ export function readWorkflow(raw: string): Workflow {
           return (
             Array.isArray(value) &&
             value.every((v) =>
-              key.endsWith('.blocks')
+              key.endsWith('.blocks') || key === multiKey
                 ? Number.isSafeInteger(v)
                 : typeof v === 'string' || (key === promptKey && validPrompt(v)),
             )
@@ -344,8 +340,8 @@ export function readWorkflow(raw: string): Workflow {
             !Object.entries(n.drafts).every(([k, p]) => valid(k) && paramsOk(p))))
       )
         throw Error(tx('节点参数或草稿格式不正确'))
-      if (mpKey in n.params && resolutionKey in n.params)
-        throw Error(tx('同一节点的 MP 和分辨率只能设置一个'))
+      if (sizeKeys.filter((key) => key in n.params).length > 1)
+        throw Error(tx('分辨率、MP 和多分辨率只能设置一个'))
       if (
         n.origin !== undefined &&
         (!n.origin ||

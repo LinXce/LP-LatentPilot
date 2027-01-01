@@ -32,9 +32,10 @@ REQUIRED = {
     "LP-Canvas/docs/功能与使用指南.md", "LP-Canvas/docs/User-Guide.en.md", "LP-Canvas/docs/Node-Reference.en.md",
     "LP-Canvas/docs/Linux.en.md", "docs/Windows安装.md", "LP-Canvas/README.md", "LP-Trainer/README.md",
     "LP-Canvas/docs/联调与复查.md",
+    "LP-Trainer/examples/config.loha.toml", "LP-Trainer/examples/config.boft.toml",
     *("LP-Trainer/docs/" + name + ".md" for name in (
         "05-MOSS训练指南", "08-LoKr训练", "14-独立安装与验收", "15-精细化训练与验证",
-        "17-Anima", "18-Krea2", "19-Agent接入", "20-Slider-LoRA",
+        "17-Anima", "18-Krea2", "19-Agent接入", "20-Slider-LoRA", "21-微调算法与底模精度",
     )),
     "LP-Trainer/src/lp_trainer/__main__.py", "LP-Trainer/src/lp_service/api.py",
     "tools/linux/installer.py", "tools/linux/launch.py", "tools/linux/wheels.json", "tools/linux/THIRD_PARTY.txt",

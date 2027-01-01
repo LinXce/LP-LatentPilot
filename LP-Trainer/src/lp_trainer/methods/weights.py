@@ -33,6 +33,8 @@ def export_weights(directory, name, targets, step, run_id, *, component, method,
             value = getattr(layer, side) if ema is None else ema[f"{key}.{side}"]
             if side == "magnitude" and comfy is not None:
                 value = comfy[f"{key}.{side}"]
+            if shape := getattr(layer, "export_shapes", {}).get(side):
+                value = value.reshape(shape)
             state[f"{prefix}.{suffix_name}"] = export_tensor(value, precision, f"{key}.{side}")
         state[f"{prefix}.alpha"] = torch.tensor(layer.alpha, dtype=torch.float32)
     return write_export(directory, name, state, step, run_id, component=component, method=method,
@@ -91,7 +93,12 @@ def initialize_weights(path: Path, targets, *, component=None):
             name = f"{prefix}.{suffix_name}"
             if name not in state:
                 raise UserError(f"微调权重缺少 {name}")
-            incoming[f"{key}.{side}"] = state.pop(name)
+            value = state.pop(name)
+            if shape := getattr(layer, "export_shapes", {}).get(side):
+                if tuple(value.shape) != shape:
+                    raise UserError(f"微调权重形状不匹配 {name}")
+                value = value.reshape_as(getattr(layer, side))
+            incoming[f"{key}.{side}"] = value
     if state:
         raise UserError(f"微调权重包含未映射的键 {next(iter(state))}")
     if any(key.endswith(".magnitude") for key in incoming):

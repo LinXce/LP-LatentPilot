@@ -68,15 +68,21 @@ def main():
 
     weights = load_file(args.weights)
     adapter = info.get("adapter", "lora")
-    suffix = {"lora": ".lora_up.weight", "lokr": ".lokr_w1"}[adapter]
+    fields = {
+        "lora": ["lora_up.weight", "lora_down.weight"],
+        "lokr": ["lokr_w1"],
+        "loha": ["hada_w1_a", "hada_w1_b", "hada_w2_a", "hada_w2_b"],
+        "boft": ["oft_blocks"],
+    }[adapter]
+    suffix = "." + fields[0]
     targets = [k.removesuffix(suffix) for k in weights if k.endswith(suffix)]
     expected_layers = json.loads((folder / "training.started").read_text("utf-8"))["layers"]
     if len(targets) != expected_layers or not targets:
         raise RuntimeError("Unexpected adapter target count")
-    fields = ["lora_up.weight", "lora_down.weight"]
+    if adapter == "lora" and info["config"]["lora"].get("dora"):
+        fields.append("dora_scale")
     if adapter == "lokr":
-        fields = ["lokr_w1"] + (["lokr_w2_a", "lokr_w2_b"] if info["config"]["lokr"]["rank"]
-                                else ["lokr_w2"])
+        fields += ["lokr_w2_a", "lokr_w2_b"] if info["config"]["lokr"]["rank"] else ["lokr_w2"]
     if set(weights) != {f"{k}.{field}" for k in targets for field in [*fields, "alpha"]}:
         raise RuntimeError("Unexpected adapter keys")
     conditions = []

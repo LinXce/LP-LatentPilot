@@ -38,6 +38,15 @@ const placement = computed(() => {
   const p = props.schedule
   if (p.checkpoint === 'compact') return tx('全部 {0} 块', p.depth)
   if (!p.automatic) return tx('固定 {0} 块', p.manual_blocks)
+  if (p.planned_blocks === 0 && p.available_bytes != null && !p.manual_blocks && !p.shortfall_bytes)
+    return tx('预计全部驻留 · {0} 块', p.depth)
+  if (p.pipeline_blocks != null) {
+    const mode =
+      p.pipeline_blocks === p.depth
+        ? tx('全流水 · {0} 块', p.depth)
+        : tx('流水 {0} 块 · 驻留 {1} 块', p.pipeline_blocks, p.depth - p.pipeline_blocks)
+    return p.manual_blocks ? tx('手动下限 {0} 块 · {1}', p.manual_blocks, mode) : mode
+  }
   return tx(
     '手动下限 {0} 块 · {1}',
     p.manual_blocks,
@@ -55,11 +64,20 @@ const placement = computed(() => {
       </span>
     </header>
     <dl>
-      <dt>{{ tx('卸载块数') }}</dt>
+      <dt>{{ schedule.pipeline_blocks != null ? tx('冻结权重') : tx('卸载块数') }}</dt>
       <dd>{{ placement }}</dd>
       <template v-if="schedule.prefetch_host_limited || schedule.prefetch_host_bytes">
         <dt>{{ tx('权重预取') }}</dt>
         <dd v-if="schedule.prefetch_host_limited">{{ tx('系统内存余量不足，预计按需换入') }}</dd>
+        <dd v-else-if="schedule.prefetch_host_bytes && schedule.pipeline_window_bytes">
+          {{
+            tx(
+              '主存数据 {0} · 显存窗口 {1}',
+              bytes(schedule.prefetch_host_bytes),
+              bytes(schedule.pipeline_window_bytes),
+            )
+          }}
+        </dd>
         <dd v-else-if="schedule.prefetch_host_bytes">
           {{
             tx(
@@ -104,7 +122,20 @@ const placement = computed(() => {
     <p v-if="operators?.ffn_chunks === 'candidate'">
       {{ tx('超过行数上限时使用 FFN 分块，保留检查点并跳过整块缓存。') }}
     </p>
-    <p v-if="schedule.dynamic_offload">
+    <p v-if="schedule.pipeline_blocks != null">
+      <template
+        v-if="schedule.pipeline_reference != null && schedule.pipeline_blocks > schedule.pipeline_reference"
+      >
+        {{
+          tx(
+            '均衡模式尝试多卸载 {0} 块以节省显存。',
+            schedule.pipeline_blocks - schedule.pipeline_reference,
+          )
+        }}
+      </template>
+      {{ tx('预计先用双缓冲预取。训练中测量等待权重的时间，再决定是否增加预取或驻留。') }}
+    </p>
+    <p v-else-if="schedule.dynamic_offload">
       {{ migration }}
       <template v-if="schedule.margin_bytes">
         {{ tx('训练预留已增加 {0} 余量。', bytes(schedule.margin_bytes)) }}

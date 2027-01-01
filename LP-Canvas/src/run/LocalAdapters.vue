@@ -50,7 +50,7 @@ function assign(value: unknown) {
     <div class="heading">
       <h3>
         <Layers :size="16" />
-        LoRA / LoKr
+        {{ tx('微调权重') }}
       </h3>
       <small v-if="single">{{ files.length ? tx('单份权重') : tx('可选 · 当前仅用底模') }}</small>
       <small v-else>{{ tx('已选 {0} 份', files.length) }}</small>

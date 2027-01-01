@@ -3,10 +3,11 @@
 import math
 
 from ..plan import learning_rate
+from .adapters import PROJECTION_METHODS
 
 
 def describe_layers(selection, cfg, layout, plan, start_step):
-    if not getattr(layout, "spans", None) or selection.adapter.id not in ("lora", "lokr"):
+    if not getattr(layout, "spans", None) or selection.adapter.id not in PROJECTION_METHODS:
         return None
     args = cfg["training"]
     method = selection.adapter.id
@@ -24,7 +25,7 @@ def describe_layers(selection, cfg, layout, plan, start_step):
         owner = layout.overrides.get(targets[0], options)
         factor = getattr(layout, "lr_factors", {}).get(targets[0], 1.)
         rate = owner.get("learning_rate", base)
-        rank = owner["rank"]
+        rank = owner.get("rank", 0)
         alpha = exports.alpha_for(targets[0])
         detail = []
         for name, key in zip(names, targets, strict=True):
@@ -32,6 +33,9 @@ def describe_layers(selection, cfg, layout, plan, start_step):
             item = dict(name=name, trainable=sum(math.prod(shape) for shape in shapes.values()))
             if method == "lokr":
                 item["factor"] = shapes["lokr_w1"][0]
+            if method == "boft":
+                stages, groups, width, _ = shapes["oft_blocks"]
+                item.update(stages=stages, block_size=width, block_count=groups)
             detail.append(item)
         extra = {}
         if options.get("block_lr"):

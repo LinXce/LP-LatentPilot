@@ -66,17 +66,10 @@ def hardware(device):
         info.update(name=props.name, capability=[props.major, props.minor],
                     free_gib=torch.cuda.mem_get_info(0)[0] // 2**30,
                     total_mib=props.total_memory // 2**20, cuda=torch.version.cuda)
-        # The CUDA driver API can be absent in CPU-only or alternate runtimes.
-        try:
-            import ctypes
-            import sys
+        from .kernels.hardware import cuda_driver_version
 
-            lib = ctypes.CDLL("nvcuda.dll" if sys.platform == "win32" else "libcuda.so.1")
-            version = ctypes.c_int()
-            if lib.cuDriverGetVersion(ctypes.byref(version)) == 0:
-                info["driver"] = version.value
-        except (OSError, AttributeError):
-            pass
+        if version := cuda_driver_version():
+            info["driver"] = version
     return info
 
 

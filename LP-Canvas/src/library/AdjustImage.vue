@@ -6,6 +6,7 @@ import { api, snapshot } from '../client'
 import { message } from './state'
 import type { DatasetEdit, Crop } from '../flow/datasetEdits'
 import ParamSelect from '../ui/ParamSelect.vue'
+import { optionalSizeFields, sizeUpgrade } from '../flow/size'
 
 const props = defineProps<{
   edits: DatasetEdit[]
@@ -18,6 +19,10 @@ const emit = defineEmits<{ change: [changes: DatasetEdit[]] }>()
 const models = computed(() => snapshot.value.capabilities.components.base_models)
 const model = ref(String(props.defaults?.model || models.value?.[0]?.id || 'moss_image_base'))
 const buckets = ref(props.defaults?.['data.buckets'] !== false)
+const step = ref(Number(props.defaults?.['data.bucket_step'] ?? 0))
+const sizes = props.defaults?.['data.resolutions']
+const multi = ref(Array.isArray(sizes) && sizes.length > 0)
+const shapeIndex = ref(0)
 const useMP = ref(!!props.defaults?.['data.megapixels'])
 const mp = ref(Number(props.defaults?.['data.megapixels'] ?? 1))
 const edge = ref(Number(props.defaults?.['data.resolution'] ?? 1024))
@@ -26,28 +31,48 @@ const position = computed(() =>
 )
 const x = computed(() => position.value?.x ?? 0.5)
 const y = computed(() => position.value?.y ?? 0.5)
-const shape = ref<{ bucket: number[]; size: number[]; crop: number[] }>()
+type Shape = { bucket: number[]; crop: number[] }
+const preview = ref<Shape & { size: number[]; variants?: Shape[] }>()
+const shape = computed(
+  () =>
+    preview.value && {
+      size: preview.value.size,
+      ...(preview.value.variants?.[shapeIndex.value] ?? preview.value),
+    },
+)
 const warning = ref('')
 const options = computed(() => ({
   'data.buckets': buckets.value,
+  ...(buckets.value && step.value ? { 'data.bucket_step': step.value } : {}),
   model: model.value,
-  ...(useMP.value ? { 'data.megapixels': mp.value } : { 'data.resolution': edge.value }),
+  ...(multi.value
+    ? { 'data.resolutions': sizes }
+    : useMP.value
+      ? { 'data.megapixels': mp.value }
+      : { 'data.resolution': edge.value }),
 }))
 watch(
   [() => props.source, options],
   ([source, settings], _, cleanup) => {
-    shape.value = undefined
+    preview.value = undefined
+    shapeIndex.value = 0
     warning.value = ''
+    const fields = snapshot.value.catalogs[settings.model + '/lora']?.fields
+    const unsupported = optionalSizeFields.find((key) => key in settings && fields?.[key]?.editorOnly)
+    if (unsupported) {
+      warning.value = sizeUpgrade(unsupported)
+      return
+    }
     const abort = new AbortController()
     const timer = window.setTimeout(async () => {
       try {
-        const result = await api<NonNullable<typeof shape.value>>(
+        const result = await api<NonNullable<typeof preview.value>>(
           source + '/preview',
           settings,
           true,
           abort.signal,
         )
-        if (!abort.signal.aborted) shape.value = result
+        if (!abort.signal.aborted) preview.value = result
       } catch (e) {
         if (!abort.signal.aborted) warning.value = message(e)
       }
@@ -107,6 +132,22 @@ function change(patch?: Partial<Crop>) {
         {{ tx('还原本图') }}
       </button>
     </div>
+    <div
+      v-if="preview?.variants && preview.variants.length > 1"
+      class="crop-sizes"
+      role="group"
+      :aria-label="tx('分桶预览')"
+    >
+      <button
+        v-for="(item, i) in preview.variants"
+        :key="item.bucket.join('x')"
+        type="button"
+        :aria-pressed="shapeIndex === i"
+        @click="shapeIndex = i"
+      >
+        {{ item.bucket.join(' × ') }}
+      </button>
+    </div>
     <label v-if="adjustable" class="recipe-slider">
       {{ adjustable === 'x' ? tx('左右位置') : tx('上下位置') }}
       <input
@@ -131,7 +172,11 @@ function change(patch?: Partial<Crop>) {
     <details>
       <summary>
         {{
-          tx('预览设置 · {0} · {1}', useMP ? mp + ' MP' : edge + ' px', buckets ? tx('按比例') : tx('方形'))
+          tx(
+            '预览设置 · {0} · {1}',
+            multi ? tx('多分辨率') : useMP ? mp + ' MP' : edge + ' px',
+            buckets ? tx('按比例') : tx('方形'),
+          )
         }}
       </summary>
       <ParamSelect
@@ -146,12 +191,16 @@ function change(patch?: Partial<Crop>) {
           <input type="checkbox" v-model="buckets" />
           {{ tx('按比例分桶') }}
         </label>
-        <label>
+        <label v-if="Array.isArray(sizes)">
+          <input type="checkbox" v-model="multi" />
+          {{ tx('多分辨率') }}
+        </label>
+        <label v-if="!multi">
           <input type="checkbox" v-model="useMP" />
           MP
         </label>
         <input
-          v-if="useMP"
+          v-if="!multi && useMP"
           type="number"
           v-model.number="mp"
           min="0.004096"
@@ -160,7 +209,7 @@ function change(patch?: Partial<Crop>) {
           :aria-label="tx('预览 MP')"
         />
         <input
-          v-else
+          v-else-if="!multi"
           type="number"
           v-model.number="edge"
           min="64"
@@ -169,6 +218,19 @@ function change(patch?: Partial<Crop>) {
           :aria-label="tx('预览分辨率')"
         />
       </div>
+      <label
+        v-if="buckets && snapshot.catalogs[model + '/lora']?.fields['data.bucket_step']"
+        class="recipe-row"
+      >
+        {{ tx('分桶步长') }}
+        <input
+          type="number"
+          v-model.number="step"
+          min="0"
+          max="2048"
+          :step="snapshot.catalogs[model + '/lora'].fields['data.bucket_step'].multiple_of || 1"
+        />
+      </label>
       <small>{{ tx('此处仅预览。训练按「数据集处理」的分辨率与分桶应用裁切位置。') }}</small>
     </details>
   </div>
@@ -188,6 +250,22 @@ function change(patch?: Partial<Crop>) {
   min-height: 96px;
   padding: 6px;
   border-radius: var(--radius);
+}
+.crop-sizes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.crop-sizes button {
+  font-size: 12px;
+  padding: 4px 7px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.crop-sizes button[aria-pressed='true'] {
+  color: var(--a);
+  background: var(--raised);
+  border-color: var(--a);
 }
 .crop-preview img {
   object-fit: cover;

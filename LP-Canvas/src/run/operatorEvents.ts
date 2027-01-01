@@ -159,6 +159,10 @@ interface Operator {
   slot_hits?: number
   primed?: number
   profile_batches?: number
+  window_slots?: number
+  streaming_blocks?: number
+  retained_blocks?: number
+  retained_copy_bytes?: number
   copy_ms?: number
   wait_ms?: number
   microbatches?: number
@@ -266,6 +270,14 @@ function detail(key: string, op: Operator) {
         op.prefetched_blocks &&
           typeof op.staging === 'boolean' &&
           (op.staging ? tx('双缓冲中转') : tx('锁页直传')),
+        op.window_slots &&
+          nonnegative(op.streaming_blocks) &&
+          tx(
+            '结束时 {0} 槽 · 流水 {1} 块 · 额外驻留 {2} 块',
+            op.window_slots,
+            op.streaming_blocks,
+            op.retained_blocks ?? 0,
+          ),
         nonnegative(op.slot_hits) &&
           nonnegative(op.layer_requests) &&
           op.layer_requests > 0 &&

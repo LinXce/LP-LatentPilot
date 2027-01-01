@@ -196,6 +196,17 @@ test('only known diagnostics change, interpolated file names and unknown diagnos
   const issue = '图片缺少同名 .txt 文本标签文件 ' + path
   lang.value = 'en'
   assert.equal(engineMessage(issue), 'Image needs a matching .txt caption file · ' + path)
+  const small = 'data.bucket_step 分桶步长 64 大于原图短边 40，请减小步长或设为 0。图片 ' + path
+  assert.equal(
+    engineMessage(small),
+    'The bucket step of 64 px exceeds the shorter side of 40 px. Reduce the step or use 0 for Auto. Image · ' +
+      path,
+  )
+  notTranslated(
+    engineMessage(
+      'data.resolutions 与 data.megapixels 与 data.resolution 只能设置一个，请选择分辨率、MP 或多分辨率',
+    ),
+  )
   assert.equal(
     engineMessage('数据集 2 · ' + issue),
     'Dataset 2 · Image needs a matching .txt caption file · ' + path,

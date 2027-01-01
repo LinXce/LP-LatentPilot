@@ -46,6 +46,10 @@ export interface Progress {
   allocated_mib?: number
   reserved_mib?: number
   update_seconds?: number
+  total_update_seconds?: number
+  average_loss?: number
+  elapsed_seconds?: number
+  time?: number
   examples?: number
   slider_mode?: 'paired' | 'text'
   stage_index?: number
@@ -173,6 +177,7 @@ export interface Activity {
 export type EventRow = Activity & { seq: number; time: number; plan?: Plan; start_step?: number }
 export type PerformanceEvent = Activity & {
   seq: number
+  time?: number
   clock?: string
   mean_ms?: Record<string, number>
   truncated?: boolean
@@ -183,6 +188,7 @@ export type PerformanceEvent = Activity & {
   free_bytes?: number
   budget_bytes?: number
   trigger?: string
+  retry_after_steps?: number
 }
 const diagnosticLimits: Record<string, number> = {
   training: 1,
@@ -257,11 +263,11 @@ export function updateRate(stats: Record<string, number>) {
   if (!Number.isSafeInteger(updates) || updates <= 0 || !Number.isFinite(elapsed) || elapsed <= 0) return
   const rate = updates / elapsed
   if (!Number.isFinite(rate)) return
-  return (rate < 0.01 ? '<0.01' : rate.toFixed(2)) + ' it/s'
+  return speed(rate)
 }
 export function speed(n?: number) {
   if (!n || n <= 0 || !Number.isFinite(n)) return '—'
-  return n >= 1 ? n.toFixed(2) + ' it/s' : (1 / n).toFixed(2) + ' s/it'
+  return (n < 0.01 ? '<0.01' : n.toFixed(2)) + ' it/s'
 }
 type StepView = { progress: Pick<Progress, 'step'> | null; start_step: number; live?: LiveControls }
 export const currentStep = (r: StepView) =>

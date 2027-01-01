@@ -6,7 +6,7 @@ from pathlib import Path
 
 from lp_trainer.components.registry import REGISTRY
 from lp_trainer.config import fields_for, parse_value
-from lp_trainer.data.size import inactive_size
+from lp_trainer.data.size import active_size
 from lp_trainer.phases import field_name, validate_stages
 
 from .catalog import MODULES, NODES, SINKS, SPECIAL, SUBSET, catalog, field_object
@@ -126,7 +126,7 @@ def import_native(roots, content, base_ref=None):
         # Resolved v1 TOML may include a whole inactive [sample] section.
         # An explicit empty inline list preserves that state without inventing a prompt.
         sample.setdefault("sample.prompts", [])
-    inactive_size(grouped.get("dataset", {}))
+    active_size(grouped.get("dataset", {}))
     groups = raw.get("lora", {}).get("groups", [])
     require(isinstance(groups, list), "lora.groups 必须是列表")
     if groups:

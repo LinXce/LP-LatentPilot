@@ -58,3 +58,35 @@ export function estimateLoRA(
     }, 0)
   )
 }
+
+// An estimate while dragging. The backend uses the actual file shapes and
+// reports the final block sizes in preflight, including nonstandard models.
+export function estimateBOFT(
+  count: number,
+  names: string[],
+  blockSize: number,
+  stages: number,
+  layout: ProjectionSchema,
+) {
+  if (
+    !Number.isInteger(blockSize) ||
+    blockSize < 0 ||
+    blockSize > 64 ||
+    blockSize % 2 ||
+    !Number.isInteger(stages) ||
+    stages < 0 ||
+    stages > 16
+  )
+    return
+  let total = 0
+  for (const name of names) {
+    const rows = layout.sizes[name]?.[1]
+    if (!rows) return
+    const stride = 2 ** Math.max(0, stages - 1)
+    const width = (blockSize ? [blockSize] : [8, 4, 2]).find((n) => rows % (n * stride) === 0)
+    if (!width) return
+    const depth = stages || (rows % (width * 4) === 0 ? 3 : rows % (width * 2) === 0 ? 2 : 1)
+    total += rows * width * depth
+  }
+  return count * total
+}

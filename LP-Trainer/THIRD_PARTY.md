@@ -20,6 +20,12 @@
 - [Krea 2 官方实现](https://github.com/krea-ai/krea-2)与 [RAW 模型权重](https://huggingface.co/krea/Krea-2-Raw)的许可分开。LP 使用本机 Diffusers 的网络定义，训练前核对文件与目标层。语言模型、VAE 与量化布局来源见 [Krea 2 训练指南](docs/18-Krea2.md)。
 - 冻结层卸载对照 [Musubi Tuner 的块交换](https://github.com/kohya-ss/musubi-tuner/blob/main/docs/block_swap.md)和 [AI Toolkit 的分层卸载](https://github.com/ostris/ai-toolkit/blob/main/ui/src/docs.tsx)。LP 按可用显存和主存预算选择常驻、锁页或双缓冲传输。验证使用本地模型与 ComfyUI，源码与本地版本快照不含第三方权重。
 
+## LoHa 与 BOFT
+
+- LoHa 的矩阵分解参考 [LyCORIS 论文](https://arxiv.org/abs/2309.14859)。初始化参数对照 [LyCORIS 主分支的线性 LoHa](https://github.com/KohakuBlueleaf/LyCORIS/blob/main/lycoris/modules/loha.py)，参照版本为 2026-12-31 查阅的 main 分支，适用 [Apache-2.0](https://github.com/KohakuBlueleaf/LyCORIS/blob/main/LICENSE.md)。
+- BOFT 依据[正交蝶形分解论文](https://arxiv.org/abs/2311.06243)实现。权重命名、旋转顺序与缩放按本机 ComfyUI 0.45.0 的 [LoHa](https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/weight_adapter/loha.py) 与 [BOFT](https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/weight_adapter/boft.py) 加载器进行互操作验证。ComfyUI 采用 [GPL-3.0](https://github.com/Comfy-Org/ComfyUI/blob/master/LICENSE)。
+- LP 自行实现线性训练分支、反向分块、离线采样和权重读写。上述仓库用于核对与本机测试，运行时无需安装，套件未引入其源码或权重。
+
 ## 初始化与更新策略
 
 对照 [Anima LoRA 固定版本的 MOSS 参数](https://github.com/sorryhyun/anima_lora/blob/e99db8903dcafa8b45dcb0c765b40b1cf66f2d62/library/moss/requests.py)和[初始化约定](https://github.com/sorryhyun/anima_lora/blob/e99db8903dcafa8b45dcb0c765b40b1cf66f2d62/library/lines/adapters.py)，使用 PyTorch 的矩阵运算实现 SVD 切片、输入均值投影和高激活列排除。自动校准在用户本机进行，使用 LP 自己的样本选择和固定噪声分层，不分发上游的校准数据。Muon 逐矩阵模式调用 PyTorch，按形状分组的实现采用相同的动量、正交化系数和更新缩放，限制单组矩阵总元素数，以控制临时内存。

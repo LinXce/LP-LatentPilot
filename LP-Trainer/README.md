@@ -6,9 +6,9 @@
 
 项目原创代码和文档采用 [MIT 许可](licenses/LP-LatentPilot-MIT.txt)。第三方组件和模型见[来源说明](THIRD_PARTY.md)。新版支持在预检核对[卸载块数与梯度检查点](docs/05-MOSS训练指南.md#卸载块数与梯度检查点)，训练时按实际设备余量调整。
 
-**LP-Trainer 0.6.50** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。要用正负权重调节同一属性，参见 [Slider LoRA 训练和使用](docs/20-Slider-LoRA.md)，可选配对图片或纯文本方向。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
+**LP-Trainer 0.6.54** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA、DoRA、LoKr、[LoHa 与 BOFT](docs/21-微调算法与底模精度.md)。要用正负权重调节同一属性，参见 [Slider LoRA 训练和使用](docs/20-Slider-LoRA.md)，可选配对图片或纯文本方向。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
 
-MOSS-Image Base 和 SFT 默认使用 Muon，Anima Base 和 Krea 2 默认使用 AdamW。LoRA、LoKr 采用同一规则。手动指定的 `training.optimizer` 优先。旧版 MOSS 配置未写优化器时，新训练采用 Muon。若要沿用旧设置，请指定 `optimizer = "adamw"`。完整续训从检查点读取原优化器，仍需通过一致性校验。
+MOSS-Image Base 和 SFT 默认使用 Muon，Anima Base 和 Krea 2 默认使用 AdamW。所有微调算法采用同一规则。手动指定的 `training.optimizer` 优先。旧版 MOSS 配置未写优化器时，新训练采用 Muon。若要沿用旧设置，请指定 `optimizer = "adamw"`。完整续训从检查点读取原优化器，仍需通过一致性校验。
 
 Muon 默认保持 FP32 动量与 BF16 正交化。可以只将动量存储改为 INT8（每 32 个元素一组），也可单独将正交化改为 FP32。参见[配置与续训](docs/15-精细化训练与验证.md#optimizer-options)。
 
@@ -44,7 +44,7 @@ MOSS 的 INT8 加速现在分别记录普通 INT8、ConvRot 和实际旋转次�
 
 命名工作流默认保存在套件根目录的 `workflows` 下，可在「设置 → 存储空间」迁移。独立引擎或自定义服务数据目录默认使用 `<home>/workflows`，每个文件的后缀为 `.lpflow.json`。升级时自动备份并迁移旧库，SQLite 保留搜索索引、修订号和访问记录。可直接在工作流目录中调整分组，详见[工作流文件和恢复](docs/12-本地服务与任务协议.md#workflow-files)。
 
-配套 LP-Canvas 0.4.54 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和工作流索引保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。[数据集图库](docs/12-本地服务与任务协议.md#dataset-gallery)可按需读取本机图片和文本标签。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
+配套 LP-Canvas 0.4.60 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和工作流索引保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。[数据集图库](docs/12-本地服务与任务协议.md#dataset-gallery)可按需读取本机图片和文本标签。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
 
 Windows 总项目安装环境、构建画布后可双击 `LP-LatentPilot.exe`，在独立窗口打开桌面画布。套件在项目根目录使用 `user/` 存放服务配置和任务库，`output/` 存放默认输出，`cache/` 存放共享缓存。旧版用户可先[复制原工作区](docs/14-独立安装与验收.md#portable-home)。`--monitor` 直接打开原生轻量监视，`--no-open` 仅启动服务。`--gpu-ui` 允许编辑器使用硬件加速，与引擎训练设备和显存策略无关。下面的独立 CLI 示例通过 `--open` 明确要求打开浏览器，且指定了不同的服务目录。如需用 EXE 连接该实例，请传入同一目录的绝对路径和相同端口。
 
@@ -54,7 +54,7 @@ uv pip check --python .venv/Scripts/python.exe
 .\.venv\Scripts\lp-trainer.exe serve --canvas "..\LP-Canvas\dist" --home ".\local\canvas" --open
 ```
 
-「数据集处理」可选分辨率或 MP。原生 TOML 在 `[data]` 中填写 `resolution = 1024` 或 `megapixels = 1.0`，二选一。后者直接使用 100 万像素上限，见[尺寸与分桶](docs/05-MOSS训练指南.md#size-mode)。
+「数据集处理」支持单档、MP 和多分辨率。原生 TOML 在 `[data]` 中只填 `resolution = 1024`、`megapixels = 1.0` 或 `resolutions = [512, 768, 1024]` 之一。`buckets = true` 时可指定 `bucket_step = 64`，默认 `0` 跟随底模。见[尺寸与分桶](docs/05-MOSS训练指南.md#size-mode)。
 
 只监听本机 `127.0.0.1:7357`。点击「引擎已连接」登记本机目录，再在「底模组件」「数据集」和「权重输出」节点选择相应资源。模板和配置文件不会自行授予目录访问权限。检查不会下载文件，缺件时仅在确认计划后补齐。桌面版最小化到任务栏后可继续训练。关闭桌面窗口会请求退出本机服务，有任务时先确认，详见[桌面退出说明](../LP-Canvas/docs/用户节点手册.md#最小化和关闭桌面窗口)。只停止一项可用队列的「正常停止」。浏览器版关闭标签页会保留服务，可在连接设置中选择「退出服务」。
 
@@ -80,7 +80,7 @@ adapter = "lora"
 
 ### 独立生图采样
 
-本地服务提供[独立采样接口](docs/12-本地服务与任务协议.md#local-sampling)。从模型库选择一组本地路径，可只用底模，也可加载兼容的 LoRA 或 LoKr 文件。无须训练记录或数据集。使用 CPU 或 CUDA，确认生成后才启动独立进程，结束即释放设备。对比时复用底模和提示词编码，按顺序切换权重，每次只加载一份。训练记录入口仍会核对任务身份与权重，找不到原输出时可以查看先前独立保存的结果。
+本地服务提供[独立采样接口](docs/12-本地服务与任务协议.md#local-sampling)。从模型库选择一组本地路径，可只用底模，也可加载兼容的微调权重文件。无须训练记录或数据集。使用 CPU 或 CUDA，确认生成后才启动独立进程，结束即释放设备。对比时复用底模和提示词编码，按顺序切换权重，每次只加载一份。训练记录入口仍会核对任务身份与权重，找不到原输出时可以查看先前独立保存的结果。
 
 ## 开始一次训练
 
@@ -95,6 +95,8 @@ adapter = "lora"
 | 已有独立的 DiT、Qwen3.5、Flux2 VAE | [SFT 分件与严格离线](examples/config.comfy.toml) |
 | 分组 LoRA、去均值 SVD、Muon、验证集与梯度监控 | [六步示例](examples/config.precision.toml) |
 | Kronecker 分解微调 | [LoKr 配置](examples/config.lokr.toml) |
+| 两组低秩增量逐元素相乘 | [LoHa 配置](examples/config.loha.toml) |
+| 蝶形正交变换 | [BOFT 配置](examples/config.boft.toml) |
 | 多目录、重复次数、固定提示词、EMA | [混合数据集](examples/config.subsets.toml) |
 | 暂时没有数据集，先检查或安装模型 | [独立模型配置](examples/model.sft.toml) |
 
@@ -131,7 +133,7 @@ $trainer = ".\.venv\Scripts\lp-trainer.exe"
 | `resolved.json`、`inputs.json` | 实际配置、模型路径与摘要、图文配对、分桶、训练及采样条件 |
 | `events.jsonl`、`result.json` | 阶段、更新进度、保存、完成或停止状态及采样错误计数 |
 | `samples/*.png` | 固定种子的预览，内嵌 `lp_trainer` 元数据 |
-| `exports/*.safetensors` | 可用于 ComfyUI 的 LoRA 或 LoKr。启用 EMA 平滑时可[按需导出 `-ema` 文件](docs/05-MOSS训练指南.md#sampling-outputs) |
+| `exports/*.safetensors` | 可用于 ComfyUI 的微调权重。启用 EMA 平滑时可[按需导出 `-ema` 文件](docs/05-MOSS训练指南.md#sampling-outputs) |
 | `checkpoints/step_XXXXXXXX/` | 训练状态、优化器、随机数流、游标、可选 EMA 和完整性清单 |
 
 训练的 `step` 只在优化器更新后增加一次。`it_per_sec` 以更新次数计，扣除编码、保存和预览耗时。一个分桶的尾批会保留。一个轮次结束时，剩余微批按实际样本量完成一次更新。`sample_progress` 只报告出图进度。
@@ -207,7 +209,7 @@ uv pip check --python .venv/Scripts/python.exe
 - [比较保存点和出图像素](tools/compare_runs.py)
 - [固定噪声评估拟合程度](tools/evaluate_fit.py)
 - [对照 Anima 与 Kohaku 的数值行为](tools/verify_reference.py)
-- [用真实 ComfyUI 节点加载 LoRA 和 LoKr](tools/verify_comfy.py)
+- [用真实 ComfyUI 节点加载 MOSS 微调权重](tools/verify_comfy.py)
 - [生成独立验收用图文](tools/make_validation_set.py)
 - [记录实际取样与优化器对照摘要](tools/trace_updates.py)
 - [对照连续与中断恢复的更新记录](tools/compare_traces.py)

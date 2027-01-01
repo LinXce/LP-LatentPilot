@@ -160,6 +160,21 @@
 .field.blocked {
   opacity: 0.6;
 }
+.inspector .locate-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  color: var(--a);
+  font-size: inherit;
+  vertical-align: middle;
+}
+.field[data-located],
+.block .card-setting[data-located] {
+  outline: 2px solid var(--a);
+  outline-offset: -2px;
+  background-color: var(--active);
+}
 .field-head {
   display: flex;
   gap: 4px;
@@ -175,6 +190,26 @@
 .field .size-control input {
   flex: 1;
   min-width: 0;
+}
+.field .size-settings {
+  flex-wrap: wrap;
+}
+.field .size-settings .size-mode {
+  flex: 1 1 222px;
+  min-width: 0;
+}
+.field .size-settings .size-mode button {
+  flex: auto;
+  min-width: 0;
+  padding-inline: 5px;
+}
+.field .size-settings input {
+  flex: 1 0 94px;
+  width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.field .size-settings input[type='text'] {
+  flex-basis: 148px;
 }
 .field .interval-control {
   display: flex;

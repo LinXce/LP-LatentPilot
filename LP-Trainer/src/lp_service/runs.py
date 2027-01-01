@@ -38,6 +38,7 @@ def _wait_for_finish(scheduler, callback):
 
 def register(app, checks, scheduler):
     store = scheduler.store
+    historical = measurements.legacy_totals(store)
     register_live(app, store)
     root = "/api/v1/runs"
 
@@ -113,6 +114,10 @@ def register(app, checks, scheduler):
     @app.get(root + "/{key}")
     def detail(key: str):
         row = task_detail(store, key)
+        point = row.get("progress")
+        if point and row["status"] in FINAL and "average_loss" not in point:
+            totals = historical(key, row["seq"], row["start_step"], point["step"])
+            row["progress"] = {**totals, **point}
         if row["seq"] and (events := measurements.performance(store, key, row["seq"])):
             row["performance"] = events
         return row

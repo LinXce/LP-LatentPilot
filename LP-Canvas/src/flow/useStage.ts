@@ -1,5 +1,6 @@
 import { tx } from '../i18n/core.ts'
-import { useTemplateRef, computed, onMounted, onUnmounted, shallowRef, watch, ref } from 'vue'
+import { useTemplateRef, computed, nextTick, onMounted, onUnmounted, shallowRef, watch, ref } from 'vue'
+import { locateRow } from './fieldIssues'
 import { notify, specs } from '../client'
 import {
   doc,
@@ -32,7 +33,10 @@ export function useStage(resume = false) {
   const compact = computed<boolean>(
     (previous) => view.value.zoom < (previous === undefined ? 0.46 : previous ? 0.48 : 0.44),
   )
-  const { displayed, byId, toggleDetails, previewRows, resizeRows } = useCardDetails(compact, size)
+  const { displayed, byId, showField, toggleFold, toggleDetails, previewRows, resizeRows } = useCardDetails(
+    compact,
+    size,
+  )
   const staging = shallowRef<Map<string, Block>>(new Map())
   function previewSize(id: string, size?: Pick<Block, 'card_width' | 'card_scale'>) {
     const node = byId.value.get(id)
@@ -440,32 +444,60 @@ export function useStage(resume = false) {
     observer.disconnect()
     window.removeEventListener('pointerup', releaseOutside)
   })
-  watch(focus, ({ fit, id }) => {
+  watch(focus, async (request) => {
+    const { fit, id, field } = request
     if (fit) fitAll()
     else if (id) {
+      if (field) {
+        showField(id, field)
+        // Reopening the inspector can change the viewport and the mounted cards.
+        await nextTick()
+        if (!el.value || focus.value !== request || !selected.value.includes(id)) return
+        if (el.value.clientWidth !== size.value.w || el.value.clientHeight !== size.value.h) resize()
+        if (compact.value) view.value = { ...view.value, zoom: 0.8 }
+      }
       const n = bundles.value.members.get(id)?.proxy ?? byId.value.get(id)
       if (!n) return
       const v = view.value
       const left = n.x * v.zoom + v.x,
         top = n.y * v.zoom + v.y
       // Opening a visible field shouldn't push its neighbouring nodes off screen.
-      if (
+      const inView =
         v.zoom >= 0.6 &&
         left >= 12 &&
         top >= 12 &&
         left + width(n) * v.zoom <= size.value.w - 12 &&
         top + height(n) * v.zoom <= size.value.h - 12
+      if (!inView) {
+        const zoom = Math.max(0.8, v.zoom),
+          p = center()
+        view.value = { x: p.x - (n.x + width(n) / 2) * zoom, y: p.y - (n.y + height(n) / 2) * zoom, zoom }
+      }
+      if (!field) return
+      await nextTick()
+      if (!el.value || focus.value !== request || !selected.value.includes(id)) return
+      const row = el.value.querySelector<HTMLElement>(
+        `[data-node="${CSS.escape(id)}"] [data-param="${CSS.escape(field)}"]`,
       )
-        return
-      const zoom = Math.max(0.8, view.value.zoom),
-        p = center()
-      view.value = { x: p.x - (n.x + width(n) / 2) * zoom, y: p.y - (n.y + height(n) / 2) * zoom, zoom }
+      if (!row) return
+      const list = row.closest<HTMLElement>('.inline-extras')
+      // The list uses unscaled layout pixels. scrollIntoView would also scroll
+      // the transformed stage and break its pointer coordinates.
+      if (list) list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2
+      locateRow(row)
+      const rect = row.getBoundingClientRect(),
+        area = el.value.getBoundingClientRect()
+      if (rect.top < area.top + 12 || rect.bottom > area.bottom - 64) {
+        const dy = area.top + (area.height - 52) / 2 - (rect.top + rect.bottom) / 2
+        view.value = { ...view.value, y: view.value.y + dy }
+      }
     }
   })
   return {
     previewSize,
     previewRows,
     resizeRows,
+    toggleFold,
     toggleDetails,
     items,
     moving,

@@ -10,12 +10,13 @@ from ...models.paging import available_host_bytes, enable_prefetch
 from ...models.quant import FrozenProjection
 from ...models.qwen_vae import Images
 from .. import checkpointing
-from ..adapters.base import uses_dropout
 from ..flow import FlowSession
-from ..memory import activation_budget, device_space, place, prefetch_enabled, prefetch_window
+from ..memory import device_space, place, prefetch_enabled, prefetch_window
 from ..projection_policy import first_adapted
-from ..scheduling import partial_attention
 from .backbone import load_dit
+from .memory import _attention_bytes, _block_bytes, _cache_plan
+from .memory import _modulation_bytes as _modulation_bytes
+from .memory import _retain as _retain
 from .spec import BASE, TARGETS, path
 from .tokens import CONTEXT_FLOOR
 
@@ -25,44 +26,6 @@ _MIB = 2**20
 def sigmas(steps, shift):
     times = torch.linspace(1., 0., steps + 1)
     return shift * times / (1 + (shift - 1) * times)
-
-
-def _block_bytes(plan):
-    # BF16 workspace for three sublayers, MLP, norm, attention, trainable
-    # projections and materialized rotated heads, excluding retained SDPA.
-    return 32 * plan["microbatch_token_rows"] * 2 * BASE.width
-
-
-def _attention_bytes(plan):
-    # Two attention operations plus their FP32 log normalizers.
-    return 2 * plan["microbatch_token_rows"] * (2 * BASE.width + 4 * BASE.heads)
-
-
-def _retain(plan, cfg, depth, spare):
-    """Keep SDPA outputs first, followed by as many whole blocks as affordable."""
-    if not cfg["training"]["gradient_checkpointing"] or cfg["runtime"]["activation_offload"]:
-        return False, 0, 0
-    attention = _attention_bytes(plan)
-    budget = activation_budget(cfg["runtime"], spare)
-    if budget < attention * depth:
-        return False, 0, 0
-    reserve = attention * depth
-    keep = 0
-    if (cfg["components"]["adapter"] == "lora" and not uses_dropout(cfg["lora"])
-            and cfg["training"].get("adapter_precision") != "fp32"):
-        additional = _block_bytes(plan)
-        keep = min(checkpointing.prefix_limit(cfg, depth), (budget - reserve) // additional)
-        reserve += additional * keep
-    return True, keep, reserve
-
-
-def _modulation_bytes(cfg, depth, spare):
-    if (depth < 1 or not cfg["training"]["gradient_checkpointing"]
-            or cfg["runtime"]["activation_offload"]):
-        return 0
-    # Three branches, each with shift, scale and residual gate, all BF16.
-    cost = depth * cfg["training"]["batch_size"] * 3 * 3 * BASE.width * 2
-    return cost if cost <= activation_budget(cfg["runtime"], spare) else 0
 
 
 def _preview_budget(sample, conditions, free, trainable):
@@ -94,26 +57,24 @@ class AnimaSession(FlowSession):
         self.fused = bool(kernels)
         physical, free = device_space(device, runtime)
         self.offloaded, need = place(plan, runtime, free)
+        self.initial_offload = self.offloaded
         first = first_adapted(cfg[run.adapter.id])
         retain = staging = False
         prefetch = pinned = keep = extra = modulation = partial = 0
         caching = fast and free is not None and not runtime.get("low_vram")
         if caching and prefetch_enabled(runtime):
-            prefetch, pinned, staging = prefetch_window(plan, self.offloaded, free, need,
-                                                        available_host_bytes(), 13 * BASE.width * 4)
+            host, scales = available_host_bytes(), 13 * BASE.width * 4
+            choice = self.pipeline_placement(plan, free, host, (self.offloaded, need))
+            if choice:
+                self.offloaded, need, prefetch, pinned, staging = choice
+            else:
+                prefetch, pinned, staging = prefetch_window(plan, self.offloaded, free, need, host, scales)
         eager = checkpointing.resolve(plan, runtime, free, need, prefetch)
         if eager:
             extra = eager
         elif caching:
-            retain, keep, extra = _retain(plan, cfg, BASE.depth - first, free - need - prefetch)
-            budget = activation_budget(runtime, free - need - prefetch)
-            if not retain:
-                unit = _attention_bytes(plan)
-                partial = partial_attention(cfg, BASE.depth - first, unit, budget)
-                extra = partial * unit
-            remaining = budget - extra
-            modulation = _modulation_bytes(cfg, BASE.depth - first - keep, remaining + 256 * _MIB)
-            extra += modulation
+            retain, keep, partial, modulation, extra = _cache_plan(
+                plan, cfg, BASE.depth - first, free - need - prefetch)
         run.emit("memory_plan", **run.selection.ids, **plan, free_device_bytes=physical,
                  planning_device_bytes=free, selected_offload_blocks=self.offloaded, estimated_after_offload_bytes=need + extra + prefetch,
                  prefetch_device_bytes=prefetch, prefetch_host_bytes=pinned, staging=staging,
@@ -153,7 +114,7 @@ class AnimaSession(FlowSession):
                 groups = [tuple(model.get_submodule(path(i, name)) for name in TARGETS["all"])
                           for i in range(self.offloaded)]
                 active = enable_prefetch(model, self.offloaded, device, run.emit, groups=groups, staging=staging)
-            staging = self.track_prefetch(active)
+            staging = self.track_prefetch(active, first=first)
             run.emit("acceleration", compute_mode=mode, fused_kernels=self.fused,
                      prefetched_blocks=self.offloaded if active else 0, staging=staging and bool(active),
                      retained_attention=retain, retained_blocks=keep, retained_attention_blocks=partial)

@@ -114,6 +114,10 @@ await withPage(async (page, server) => {
     await alg.click()
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
+    assert.equal(await alg.inputValue(), 'dora')
+    await alg.click()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
     assert.equal(await alg.inputValue(), 'lokr')
   } else await alg.selectOption('lokr')
   assert.equal(

@@ -134,16 +134,28 @@ class Meter:
         self.history = deque(maxlen=20)
         self.elapsed = 0.
         self.examples = 0
+        self.loss_count = 0
+        self.loss_sum = 0.
 
-    def update(self, start, remaining, examples=1):
+    @property
+    def average_loss(self):
+        return self.loss_sum / self.loss_count if self.loss_count else None
+
+    def update(self, start, remaining, examples=1, *, loss=None):
         # Exclude startup, periodic export and checkpoint I/O.
         # perf_counter avoids coarse Windows monotonic ticks for short steps.
         elapsed = time.perf_counter() - start
         self.elapsed += elapsed
         self.examples += examples
+        if loss is not None:
+            self.loss_count += 1
+            self.loss_sum += loss
         self.history.append((elapsed, examples))
         seconds = max(sum(t for t, _ in self.history), 1e-9)
         speed = len(self.history) / seconds
-        return {"it_per_sec": round(speed, 8), "eta_seconds": round(remaining / speed, 2),
-                "images_per_sec": round(sum(n for _, n in self.history) / seconds, 8),
-                "update_seconds": round(elapsed, 6)}
+        result = {"it_per_sec": round(speed, 8), "eta_seconds": round(remaining / speed, 2),
+                  "images_per_sec": round(sum(n for _, n in self.history) / seconds, 8),
+                  "update_seconds": round(elapsed, 6), "total_update_seconds": round(self.elapsed, 6)}
+        if loss is not None:
+            result["average_loss"] = self.average_loss
+        return result

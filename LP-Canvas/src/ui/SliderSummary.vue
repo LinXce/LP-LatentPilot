@@ -41,9 +41,10 @@ const ends = computed(() => {
     <p v-else>
       {{
         tx(
-          '无需图片 · 底模准备 {0} 步 · 方向倍率 {1} · 每轮更新 1 次',
+          '无需图片 · 底模准备 {0} 步 · 方向倍率 {1} · 每轮更新 {2} 次',
           data?.slider_steps,
           data?.slider_guidance,
+          info.plan?.steps_per_epoch ?? info.dataset.training_shapes ?? 1,
         )
       }}
     </p>

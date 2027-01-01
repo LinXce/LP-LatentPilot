@@ -8,6 +8,7 @@ from ...data.tokens import valid_token_count
 from ...files import UserError
 from ...models import grouped
 from ...models.nvfp4_headers import note_layout, packed_bytes, table_bytes
+from ...models.projection_storage import COMPRESSED_STORAGE, DENSE_STORAGE
 from ...models.qwen_vae_spec import cache_key
 from ..base import BaseModel, CacheKeys, Field, Requirement
 from ..flow import flow_fields, flow_support
@@ -108,6 +109,15 @@ class Anima(BaseModel):
         return resolve_assets(plan or self.plan(model), full=full, acquire=acquire, emit=emit,
                               inspect=assets.inspect)
 
+    def pipeline_placement(self, cfg, part, plan, free, host, initial, *, card=None):
+        from ..pipeline_plan import select
+        from ..projection_policy import first_adapted
+        from .memory import _cache_plan
+
+        first = first_adapted(cfg[cfg["components"]["adapter"]])
+        return select(cfg, plan, free, host, initial, 13 * BASE.width * 4,
+                      lambda used: _cache_plan(plan, cfg, BASE.depth - first, free - used)[-1], part=part)
+
     def estimate(self, cfg, parts, samples, trainable, tokens, *, optimizer_bytes=None):
         # Only the ten targetable projections per block are packed or paged.
         # Both text networks live exclusively in the caption worker.
@@ -134,14 +144,16 @@ class Anima(BaseModel):
                 return grouped.weight_bytes(entry)
             if entry.get("format", storage) == "nvfp4":
                 return packed_bytes(dst, src)
-            return src * dst + 4 * dst if storage != "native" or key in packed else src * dst * size
+            if storage in COMPRESSED_STORAGE or key in packed:
+                return src * dst + 4 * dst
+            return src * dst * (2 if storage in DENSE_STORAGE else size)
 
         layers = [sum(matrix_bytes(path(i, name) + ".weight", src, dst) for name, (src, dst) in layout.items())
                   for i in range(BASE.depth)]
         plan = estimate_flow(cfg, samples, trainable, max(tokens or 0, CONTEXT_FLOOR), self.stride,
                              BASE.width, BASE.depth, layers, fixed - parked,
                              scratch=BASE.width**2 * 4 * (4 + size), optimizer_bytes=optimizer_bytes,
-                             eager_per_row=36 * BASE.width * size)
+                             eager_per_row=36 * BASE.width * size, policy=_POLICY)
         note_layout(plan, fp4, BASE.depth * len(layout), cfg["runtime"])
         if parked:
             plan["conditioning_host_bytes"] = parked

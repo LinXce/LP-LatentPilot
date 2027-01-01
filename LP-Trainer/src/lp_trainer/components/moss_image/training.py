@@ -11,20 +11,20 @@ from ...models.cuda_ops import build_kernels
 from ...models.moss import Norm, load_dit
 from ...models.paging import available_host_bytes, enable_prefetch
 from ...models.quant import FrozenProjection
-from .. import checkpointing
+from .. import checkpointing, pipeline_plan
 from ..flow import FlowSession
-from ..memory import activation_budget, device_space, prefetch_enabled
-from ..scheduling import partial_attention
+from ..memory import device_space, prefetch_enabled
 from .memory import (
     attention_bytes,
     balance,
     batch_headroom,
+    cache_plan,
+    eager_prefix_bytes,
     gate_retention,
     place,
     prefetch_budget,
     projection_factor,
     projection_retention,
-    retention,
 )
 from .policy import first_adapted, max_rank
 
@@ -64,36 +64,25 @@ class MossSession(FlowSession):
         transfer = runtime.get("weight_prefetch", "auto") if prefetch_enabled(runtime) else "off"
         self.initial_offload = self.offloaded
         host = available_host_bytes() if free is not None and transfer != "off" else 0
-        if (kernels and int8 and transfer != "off" and device.type == "cuda"
+        first = first_adapted(cfg[run.adapter.id])
+        dit = part["config"]
+
+        choice = kernels and self.pipeline_placement(self.retention_plan, free, host, (self.offloaded, need))
+        if choice:
+            self.offloaded, need, prefetch, pinned, staging = choice
+        elif (kernels and int8 and transfer != "off" and device.type == "cuda"
+                and not pipeline_plan.eligible(cfg, self.retention_plan)
                 and (transfer == "overlap" or tuned_moss(torch.cuda.get_device_capability(device)))):
             self.offloaded, need = balance(self.retention_plan, cfg, part["config"], free, host, self.offloaded, need)
-        if mode != "deterministic" and self.offloaded >= 2 and transfer != "off":
+        if not choice and mode != "deterministic" and self.offloaded >= 2 and transfer != "off":
             prefetch, pinned, staging = prefetch_budget(run.resources, part["config"], free, need,
                                                        self.offloaded, host)
         eager = checkpointing.resolve(run.resources, runtime, free, need, prefetch, fused=bool(kernels))
-        if eager:
-            retain, keep, extra = False, 0, eager
+        if eager or not kernels:
+            retain, keep, partial, extra = False, 0, 0, eager
         else:
-            retain, keep, extra = retention(self.retention_plan, cfg, part["config"], free,
-                                            need + prefetch, fused=bool(kernels))
-        # Splitting the FFN precludes retaining whole blocks. The attention
-        # result is still useful and has its own independent, smaller budget.
-        limit = chunk_limit(cfg)
-        if keep and limit and run.resources["microbatch_token_rows"] > limit:
-            retain, keep, extra = retention(self.retention_plan, cfg, part["config"], free,
-                                            need + prefetch, fused=False)
-        first = first_adapted(cfg[run.adapter.id])
+            retain, keep, partial, extra = cache_plan(self.retention_plan, cfg, dit, free, need + prefetch, first)
         headroom = batch_headroom(self.retention_plan, cfg, part["config"])
-        partial = 0
-        if kernels is None and not eager:
-            # The fallback model does not enable checkpoint caches. Do not
-            # report a nominal allocation or feed its cost into the controller.
-            retain, keep, extra = False, 0, 0
-        elif not retain and not eager and free is not None:
-            unit = attention_bytes(self.retention_plan, part["config"])
-            spare = activation_budget(runtime, free - need - prefetch - headroom)
-            partial = partial_attention(cfg, part["config"]["num_layers"] - first, unit, spare)
-            extra = partial * unit
         run.emit("memory_plan", **run.selection.ids, **run.resources, free_device_bytes=physical,
                  planning_device_bytes=free, selected_offload_blocks=self.offloaded, estimated_after_offload_bytes=need + extra + prefetch,
                  prefetch_device_bytes=prefetch, prefetch_host_bytes=pinned, staging=staging,
@@ -228,7 +217,12 @@ class MossSession(FlowSession):
         if keep and hasattr(self, "retention_plan"):
             dit = self.run.parts["transformer"]["config"]
             attention = attention_bytes(self.retention_plan, dit) * (dit["num_layers"] - first)
-            reduced = attention + max(0, total - attention) * (keep // 2) // keep
+            opts = self.run.cfg["lora"]
+            if opts.get("dora"):
+                # A grouped DoRA prefix can be more expensive than its suffix.
+                reduced = attention + eager_prefix_bytes(self.retention_plan, opts, dit)[keep // 2]
+            else:
+                reduced = attention + max(0, total - attention) * (keep // 2) // keep
         partial = info.get("retained_attention_blocks", 0)
         if partial:
             reduced = total // partial * (partial // 2)

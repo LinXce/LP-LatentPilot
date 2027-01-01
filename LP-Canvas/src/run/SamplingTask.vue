@@ -179,7 +179,7 @@ watch([locked, busy], ([v, running]) => emit('lock', v, running), { immediate: t
       <div v-else-if="unavailable" class="lost-output">
         <Box :size="26" />
         <strong>{{ tx('训练输出不可用') }}</strong>
-        <p>{{ tx('请在本地采样中选择底模，可重新指定已移动的 LoRA 或 LoKr。') }}</p>
+        <p>{{ tx('请在本地采样中选择底模，可重新指定已移动的微调权重。') }}</p>
         <button class="primary" v-if="localEnabled" @click="emit('local')">{{ tx('选择本地模型') }}</button>
       </div>
       <p v-else-if="!error && !available">

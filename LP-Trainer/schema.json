@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.6.50",
+  "engine_version": "0.6.54",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -16,7 +16,9 @@
         "revision": 1,
         "adapters": [
           "lora",
-          "lokr"
+          "lokr",
+          "loha",
+          "boft"
         ],
         "default_adapter": "lora",
         "projections": {
@@ -86,7 +88,9 @@
         "revision": 1,
         "adapters": [
           "lora",
-          "lokr"
+          "lokr",
+          "loha",
+          "boft"
         ],
         "default_adapter": "lora",
         "projections": {
@@ -156,7 +160,9 @@
         "revision": 1,
         "adapters": [
           "lora",
-          "lokr"
+          "lokr",
+          "loha",
+          "boft"
         ],
         "default_adapter": "lora",
         "projections": {
@@ -254,7 +260,9 @@
         "revision": 1,
         "adapters": [
           "lora",
-          "lokr"
+          "lokr",
+          "loha",
+          "boft"
         ],
         "default_adapter": "lora",
         "projections": {
@@ -334,6 +342,16 @@
         "id": "lokr",
         "label": "LoKr",
         "revision": 1
+      },
+      {
+        "id": "loha",
+        "label": "LoHa",
+        "revision": 1
+      },
+      {
+        "id": "boft",
+        "label": "BOFT",
+        "revision": 1
       }
     ],
     "compatibility": [
@@ -367,6 +385,8 @@
           ],
           "runtime.base_storage": [
             "native",
+            "fp16",
+            "bf16",
             "int8",
             "fp8",
             "nvfp4"
@@ -505,6 +525,288 @@
           ],
           "runtime.base_storage": [
             "native",
+            "fp16",
+            "bf16",
+            "int8",
+            "fp8",
+            "nvfp4"
+          ]
+        },
+        "objective": "flow_matching",
+        "sampler": "euler",
+        "memory_fields": [
+          "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
+          "runtime.low_vram",
+          "runtime.offload_blocks",
+          "runtime.activation_offload",
+          "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
+          "runtime.auto_offload",
+          "runtime.reuse_base",
+          "runtime.vram_budget_gib",
+          "runtime.vae_tiling",
+          "runtime.text_reserve_gib",
+          "runtime.train_reserve_gib",
+          "runtime.ram_cache_mib"
+        ],
+        "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "极低显存模式需要开启梯度重算"
+          },
+          {
+            "when": {
+              "sample.decode_device": "cuda"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "CPU 训练需要使用 CPU 或自动解码"
+          },
+          {
+            "when": {
+              "runtime.activation_offload": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
+          }
+        ]
+      },
+      {
+        "base_model": "moss_image_base",
+        "adapter": "loha",
+        "choices": {
+          "training.precision": [
+            "bf16",
+            "fp32"
+          ],
+          "runtime.device": [
+            "cuda",
+            "cpu"
+          ],
+          "training.optimizer": [
+            "adamw",
+            "adamw8bit",
+            "lion",
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
+          ],
+          "training.schedule": [
+            "constant",
+            "linear",
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
+          ],
+          "runtime.base_storage": [
+            "native",
+            "fp16",
+            "bf16",
+            "int8",
+            "fp8",
+            "nvfp4"
+          ]
+        },
+        "objective": "flow_matching",
+        "sampler": "euler",
+        "memory_fields": [
+          "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
+          "runtime.low_vram",
+          "runtime.offload_blocks",
+          "runtime.activation_offload",
+          "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
+          "runtime.auto_offload",
+          "runtime.reuse_base",
+          "runtime.vram_budget_gib",
+          "runtime.vae_tiling",
+          "runtime.text_reserve_gib",
+          "runtime.train_reserve_gib",
+          "runtime.ram_cache_mib"
+        ],
+        "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "极低显存模式需要开启梯度重算"
+          },
+          {
+            "when": {
+              "sample.decode_device": "cuda"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "CPU 训练需要使用 CPU 或自动解码"
+          },
+          {
+            "when": {
+              "runtime.activation_offload": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
+          }
+        ]
+      },
+      {
+        "base_model": "moss_image_base",
+        "adapter": "boft",
+        "choices": {
+          "training.precision": [
+            "bf16",
+            "fp32"
+          ],
+          "runtime.device": [
+            "cuda",
+            "cpu"
+          ],
+          "training.optimizer": [
+            "adamw",
+            "adamw8bit",
+            "lion",
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
+          ],
+          "training.schedule": [
+            "constant",
+            "linear",
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
+          ],
+          "runtime.base_storage": [
+            "native",
+            "fp16",
+            "bf16",
             "int8",
             "fp8",
             "nvfp4"
@@ -643,6 +945,8 @@
           ],
           "runtime.base_storage": [
             "native",
+            "fp16",
+            "bf16",
             "int8",
             "fp8",
             "nvfp4"
@@ -781,6 +1085,288 @@
           ],
           "runtime.base_storage": [
             "native",
+            "fp16",
+            "bf16",
+            "int8",
+            "fp8",
+            "nvfp4"
+          ]
+        },
+        "objective": "flow_matching",
+        "sampler": "euler",
+        "memory_fields": [
+          "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
+          "runtime.low_vram",
+          "runtime.offload_blocks",
+          "runtime.activation_offload",
+          "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
+          "runtime.auto_offload",
+          "runtime.reuse_base",
+          "runtime.vram_budget_gib",
+          "runtime.vae_tiling",
+          "runtime.text_reserve_gib",
+          "runtime.train_reserve_gib",
+          "runtime.ram_cache_mib"
+        ],
+        "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "极低显存模式需要开启梯度重算"
+          },
+          {
+            "when": {
+              "sample.decode_device": "cuda"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "CPU 训练需要使用 CPU 或自动解码"
+          },
+          {
+            "when": {
+              "runtime.activation_offload": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
+          }
+        ]
+      },
+      {
+        "base_model": "moss_image_sft",
+        "adapter": "loha",
+        "choices": {
+          "training.precision": [
+            "bf16",
+            "fp32"
+          ],
+          "runtime.device": [
+            "cuda",
+            "cpu"
+          ],
+          "training.optimizer": [
+            "adamw",
+            "adamw8bit",
+            "lion",
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
+          ],
+          "training.schedule": [
+            "constant",
+            "linear",
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
+          ],
+          "runtime.base_storage": [
+            "native",
+            "fp16",
+            "bf16",
+            "int8",
+            "fp8",
+            "nvfp4"
+          ]
+        },
+        "objective": "flow_matching",
+        "sampler": "euler",
+        "memory_fields": [
+          "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
+          "runtime.low_vram",
+          "runtime.offload_blocks",
+          "runtime.activation_offload",
+          "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
+          "runtime.auto_offload",
+          "runtime.reuse_base",
+          "runtime.vram_budget_gib",
+          "runtime.vae_tiling",
+          "runtime.text_reserve_gib",
+          "runtime.train_reserve_gib",
+          "runtime.ram_cache_mib"
+        ],
+        "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "极低显存模式需要开启梯度重算"
+          },
+          {
+            "when": {
+              "sample.decode_device": "cuda"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "CPU 训练需要使用 CPU 或自动解码"
+          },
+          {
+            "when": {
+              "runtime.activation_offload": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
+          }
+        ]
+      },
+      {
+        "base_model": "moss_image_sft",
+        "adapter": "boft",
+        "choices": {
+          "training.precision": [
+            "bf16",
+            "fp32"
+          ],
+          "runtime.device": [
+            "cuda",
+            "cpu"
+          ],
+          "training.optimizer": [
+            "adamw",
+            "adamw8bit",
+            "lion",
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
+          ],
+          "training.schedule": [
+            "constant",
+            "linear",
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
+          ],
+          "runtime.base_storage": [
+            "native",
+            "fp16",
+            "bf16",
             "int8",
             "fp8",
             "nvfp4"
@@ -919,6 +1505,8 @@
           ],
           "runtime.base_storage": [
             "native",
+            "fp16",
+            "bf16",
             "int8",
             "fp8",
             "nvfp4"
@@ -1066,6 +1654,306 @@
           ],
           "runtime.base_storage": [
             "native",
+            "fp16",
+            "bf16",
+            "int8",
+            "fp8",
+            "nvfp4"
+          ]
+        },
+        "objective": "flow_matching",
+        "sampler": "euler",
+        "memory_fields": [
+          "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
+          "runtime.low_vram",
+          "runtime.offload_blocks",
+          "runtime.activation_offload",
+          "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
+          "runtime.auto_offload",
+          "runtime.reuse_base",
+          "runtime.vram_budget_gib",
+          "runtime.vae_tiling",
+          "runtime.text_reserve_gib",
+          "runtime.train_reserve_gib",
+          "runtime.ram_cache_mib"
+        ],
+        "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "极低显存模式需要开启梯度重算"
+          },
+          {
+            "when": {
+              "sample.decode_device": "cuda"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "CPU 训练需要使用 CPU 或自动解码"
+          },
+          {
+            "when": {
+              "runtime.activation_offload": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.base_storage": "int8"
+            },
+            "detail": "Anima 的 INT8 加速需要将底模存储设为 INT8"
+          }
+        ]
+      },
+      {
+        "base_model": "anima",
+        "adapter": "loha",
+        "choices": {
+          "training.precision": [
+            "bf16",
+            "fp32"
+          ],
+          "runtime.device": [
+            "cuda",
+            "cpu"
+          ],
+          "training.optimizer": [
+            "adamw",
+            "adamw8bit",
+            "lion",
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
+          ],
+          "training.schedule": [
+            "constant",
+            "linear",
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
+          ],
+          "runtime.base_storage": [
+            "native",
+            "fp16",
+            "bf16",
+            "int8",
+            "fp8",
+            "nvfp4"
+          ]
+        },
+        "objective": "flow_matching",
+        "sampler": "euler",
+        "memory_fields": [
+          "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
+          "runtime.low_vram",
+          "runtime.offload_blocks",
+          "runtime.activation_offload",
+          "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
+          "runtime.auto_offload",
+          "runtime.reuse_base",
+          "runtime.vram_budget_gib",
+          "runtime.vae_tiling",
+          "runtime.text_reserve_gib",
+          "runtime.train_reserve_gib",
+          "runtime.ram_cache_mib"
+        ],
+        "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "极低显存模式需要开启梯度重算"
+          },
+          {
+            "when": {
+              "sample.decode_device": "cuda"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "CPU 训练需要使用 CPU 或自动解码"
+          },
+          {
+            "when": {
+              "runtime.activation_offload": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.base_storage": "int8"
+            },
+            "detail": "Anima 的 INT8 加速需要将底模存储设为 INT8"
+          }
+        ]
+      },
+      {
+        "base_model": "anima",
+        "adapter": "boft",
+        "choices": {
+          "training.precision": [
+            "bf16",
+            "fp32"
+          ],
+          "runtime.device": [
+            "cuda",
+            "cpu"
+          ],
+          "training.optimizer": [
+            "adamw",
+            "adamw8bit",
+            "lion",
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
+          ],
+          "training.schedule": [
+            "constant",
+            "linear",
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
+          ],
+          "runtime.base_storage": [
+            "native",
+            "fp16",
+            "bf16",
             "int8",
             "fp8",
             "nvfp4"
@@ -1213,6 +2101,8 @@
           ],
           "runtime.base_storage": [
             "native",
+            "fp16",
+            "bf16",
             "int8",
             "fp8",
             "nvfp4"
@@ -1351,6 +2241,288 @@
           ],
           "runtime.base_storage": [
             "native",
+            "fp16",
+            "bf16",
+            "int8",
+            "fp8",
+            "nvfp4"
+          ]
+        },
+        "objective": "flow_matching",
+        "sampler": "euler",
+        "memory_fields": [
+          "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
+          "runtime.low_vram",
+          "runtime.offload_blocks",
+          "runtime.activation_offload",
+          "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
+          "runtime.auto_offload",
+          "runtime.reuse_base",
+          "runtime.vram_budget_gib",
+          "runtime.vae_tiling",
+          "runtime.text_reserve_gib",
+          "runtime.train_reserve_gib",
+          "runtime.ram_cache_mib"
+        ],
+        "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "极低显存模式需要开启梯度重算"
+          },
+          {
+            "when": {
+              "sample.decode_device": "cuda"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "CPU 训练需要使用 CPU 或自动解码"
+          },
+          {
+            "when": {
+              "runtime.activation_offload": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
+          }
+        ]
+      },
+      {
+        "base_model": "krea2",
+        "adapter": "loha",
+        "choices": {
+          "training.precision": [
+            "bf16",
+            "fp32"
+          ],
+          "runtime.device": [
+            "cuda",
+            "cpu"
+          ],
+          "training.optimizer": [
+            "adamw",
+            "adamw8bit",
+            "lion",
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
+          ],
+          "training.schedule": [
+            "constant",
+            "linear",
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
+          ],
+          "runtime.base_storage": [
+            "native",
+            "fp16",
+            "bf16",
+            "int8",
+            "fp8",
+            "nvfp4"
+          ]
+        },
+        "objective": "flow_matching",
+        "sampler": "euler",
+        "memory_fields": [
+          "training.gradient_checkpointing",
+          "runtime.auto_checkpoint",
+          "runtime.low_vram",
+          "runtime.offload_blocks",
+          "runtime.activation_offload",
+          "runtime.activation_cache_mib",
+          "runtime.adaptive_cache",
+          "runtime.adaptive_cache_policy",
+          "runtime.auto_offload",
+          "runtime.reuse_base",
+          "runtime.vram_budget_gib",
+          "runtime.vae_tiling",
+          "runtime.text_reserve_gib",
+          "runtime.train_reserve_gib",
+          "runtime.ram_cache_mib"
+        ],
+        "requirements": [
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_bf16"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "训练加速需要 CUDA 设备"
+          },
+          {
+            "when": {
+              "runtime.compute_mode": "fast_int8"
+            },
+            "requires": {
+              "training.precision": "bf16"
+            },
+            "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "极低显存模式需要 CUDA 设备，使用 CPU 时请关闭极低显存模式"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "极低显存模式需要开启梯度重算"
+          },
+          {
+            "when": {
+              "sample.decode_device": "cuda"
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "CPU 训练需要使用 CPU 或自动解码"
+          },
+          {
+            "when": {
+              "runtime.activation_offload": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "activation_offload 需要开启梯度重算"
+          },
+          {
+            "when": {
+              "runtime.auto_checkpoint": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "自动判断与手动关闭梯度重算不能同时启用，请只选择一种方式"
+          }
+        ]
+      },
+      {
+        "base_model": "krea2",
+        "adapter": "boft",
+        "choices": {
+          "training.precision": [
+            "bf16",
+            "fp32"
+          ],
+          "runtime.device": [
+            "cuda",
+            "cpu"
+          ],
+          "training.optimizer": [
+            "adamw",
+            "adamw8bit",
+            "lion",
+            "lion8bit",
+            "muon",
+            "adafactor",
+            "prodigy"
+          ],
+          "training.schedule": [
+            "constant",
+            "linear",
+            "cosine",
+            "cosine_restarts",
+            "polynomial"
+          ],
+          "runtime.base_storage": [
+            "native",
+            "fp16",
+            "bf16",
             "int8",
             "fp8",
             "nvfp4"
@@ -1491,6 +2663,8 @@
       ],
       "runtime.base_storage": [
         "native",
+        "fp16",
+        "bf16",
         "int8",
         "fp8",
         "nvfp4"
@@ -1962,7 +3136,7 @@
     },
     "data.resolution": {
       "default": 1024,
-      "detail": "分辨率模式的参考边长。像素上限为边长的平方，与 MP 二选一，必须为 16 的倍数",
+      "detail": "单档参考边长。像素上限为边长的平方，必须为 16 的倍数",
       "choices": [],
       "minimum": 64,
       "maximum": 2048,
@@ -1973,7 +3147,7 @@
     },
     "data.megapixels": {
       "default": 1.048576,
-      "detail": "MP 模式的像素上限。1 MP 为 100 万像素，最多 6 位小数。与分辨率二选一，实际尺寸根据原图和分桶向下对齐",
+      "detail": "像素上限。1 MP 为 100 万像素，最多 6 位小数。实际尺寸根据原图和分桶向下对齐",
       "choices": [],
       "minimum": 0.004096,
       "maximum": 4.194304,
@@ -1982,9 +3156,24 @@
       "multiple_of": null,
       "type": "float"
     },
+    "data.resolutions": {
+      "default": [
+        512,
+        768,
+        1024
+      ],
+      "detail": "多分辨率参考边长列表，每档 64～2048。每张训练图按各档处理，不放大小图。同一原图的相同输出尺寸只保留一次，验证图只取最大档，必须为 16 的倍数",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": 16,
+      "type": "list"
+    },
     "data.buckets": {
       "default": true,
-      "detail": "按宽高比选择分桶，关闭时取正方形中心裁切",
+      "detail": "按宽高比自动分桶，关闭时各档按底模步长裁成正方形",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -1992,6 +3181,17 @@
       "required": false,
       "multiple_of": null,
       "type": "bool"
+    },
+    "data.bucket_step": {
+      "default": 0,
+      "detail": "分桶时宽高向下对齐的像素步长。0 跟随底模。步长越大，通常分桶越少，裁切可能越多。不能大于最小档边长或原图短边，必须为 16 的倍数",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 2048,
+      "path": false,
+      "required": false,
+      "multiple_of": 16,
+      "type": "int"
     },
     "data.max_tokens": {
       "default": 0,
@@ -2020,7 +3220,7 @@
     },
     "training.adapter_precision": {
       "default": "auto",
-      "detail": "LoRA 或 LoKr 分支的矩阵计算精度。自动跟随底模输入。微调主权重保留 FP32，优化器状态和正交化精度单独设置。单独使用 FP32 会增加开销，不能复用依赖 BF16 的微调融合算子",
+      "detail": "微调分支的矩阵计算精度。自动跟随底模输入。微调主权重保留 FP32，优化器状态和正交化精度单独设置。单独使用 FP32 会增加开销，不能复用依赖 BF16 的微调融合算子",
       "choices": [
         "auto",
         "bf16",
@@ -2555,7 +3755,7 @@
     },
     "training.save_every": {
       "default": 10,
-      "detail": "每隔几次更新导出 LoRA 或 LoKr 权重。0 关闭步数间隔，结束时仍导出",
+      "detail": "每隔几次更新导出微调权重。0 关闭步数间隔，结束时仍导出",
       "choices": [],
       "minimum": 0,
       "maximum": 100000000,
@@ -2924,7 +4124,7 @@
     },
     "output.export_ema": {
       "default": true,
-      "detail": "启用 EMA 平滑时，在普通 LoRA 或 LoKr 权重旁额外保存 -ema 文件。关闭不影响采样和续训检查点。新建画布节点关闭，旧配置省略此项时跟随平滑设置",
+      "detail": "启用 EMA 平滑时，在普通微调权重旁额外保存 -ema 文件。关闭不影响采样和续训检查点。新建画布节点关闭，旧配置省略此项时跟随平滑设置",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -2935,7 +4135,7 @@
     },
     "output.precision": {
       "default": "bf16",
-      "detail": "LoRA 和 LoKr 导出精度。作用于中间、最终及 EMA 权重。Alpha 和完整续训的主权重始终为 FP32",
+      "detail": "微调权重导出精度。作用于中间、最终及 EMA 权重。Alpha 和完整续训的主权重始终为 FP32",
       "choices": [
         "bf16",
         "fp16",
@@ -3587,7 +4787,7 @@
     },
     "runtime.weight_prefetch": {
       "default": "auto",
-      "detail": "加速训练时提前搬运下一份冻结权重。自动按设备、显存和主存余量决策。优先重叠允许 MOSS 在更多设备上尝试用额外卸载换取门控复用。极低显存模式下尝试 INT8 投影预取，W4A8、W6A8 文本编码可用分块双缓冲。关闭不影响数据批次预读。",
+      "detail": "加速训练时预取冻结权重。自动卸载和自适应显存调度配合自动重算时，先用双缓冲，按实际等待时间决定是否试用三缓冲或增加驻留。优先重叠允许 MOSS 在更多设备上尝试门控复用。极低显存模式可预取 INT8 投影。关闭不影响数据批次预读。",
       "choices": [
         "auto",
         "off",
@@ -3613,7 +4813,7 @@
     },
     "runtime.offload_blocks": {
       "default": 0,
-      "detail": "保留在 CPU、按需传入显卡的冻结 DiT 块数",
+      "detail": "由 CPU 保存、训练时按需换入的冻结 DiT 块数。自动卸载开启时为下限，0 允许引擎自行选择。",
       "choices": [],
       "minimum": 0,
       "maximum": 42,
@@ -3624,9 +4824,11 @@
     },
     "runtime.base_storage": {
       "default": "native",
-      "detail": "仅加载时转换浮点主干投影，保留已编码的权重，不修改文件。原生跟随模型计算精度，INT8 和 FP8 E4M3 按行缩放。NVFP4 每 16 个数共享比例，可进一步节省显存，会增加量化误差与加载耗时。使用 BF16 加速即可，不要求原生四位算力。",
+      "detail": "仅加载时转换浮点主干投影，保留已编码的权重，不修改文件。原生跟随模型计算精度，FP16 和 BF16 只指定存储精度。INT8 和 FP8 E4M3 按行缩放。NVFP4 每 16 个数共享比例，可进一步节省显存，会增加量化误差与加载耗时。使用 BF16 加速即可，不要求原生四位算力。",
       "choices": [
         "native",
+        "fp16",
+        "bf16",
         "int8",
         "fp8",
         "nvfp4"
@@ -3699,7 +4901,7 @@
     },
     "runtime.auto_offload": {
       "default": false,
-      "detail": "以手动卸载块数为下限，按启动时可用显存和预留量增加 CPU 卸载块数。配合自适应显存调度可在更新之间调整部分量化冻结投影的驻留位置。",
+      "detail": "保留手动卸载下限。配合自动梯度重算、自适应显存调度和权重预取，按显存和主存余量选择驻留或流水换入。均衡模式可尝试全流水。显存紧张时，可在更新之间移出部分量化冻结投影。",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -4082,7 +5284,9 @@
       "detail": "训练使用的微调算法",
       "choices": [
         "lora",
-        "lokr"
+        "lokr",
+        "loha",
+        "boft"
       ],
       "minimum": null,
       "maximum": null,
@@ -4132,7 +5336,8 @@
     ],
     [
       "data.resolution",
-      "data.megapixels"
+      "data.megapixels",
+      "data.resolutions"
     ]
   ],
   "requires": {

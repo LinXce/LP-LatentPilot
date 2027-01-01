@@ -1,17 +1,27 @@
-"""A size is either an aligned reference side or an exact decimal pixel budget."""
+"""Resolve reference sides and MP limits into distinct, model-aligned training shapes."""
 
 import math
 
 from ..files import UserError
 
 PIXELS_PER_MP = 1_000_000
-SIZE_FIELDS = ("data.resolution", "data.megapixels")
+SIZE_FIELDS = ("data.resolution", "data.megapixels", "data.resolutions")
 
 
-def inactive_size(fields):
-    if all(key in fields for key in SIZE_FIELDS):
-        raise UserError("data.megapixels 与 data.resolution 只能设置一个，请选择 MP 或分辨率")
-    return "data.resolution" if "data.megapixels" in fields else "data.megapixels"
+def active_size(fields):
+    keys = [key for key in SIZE_FIELDS if key in fields]
+    if len(keys) > 1:
+        raise UserError(" 与 ".join(keys[::-1]) + " 只能设置一个，请选择分辨率、MP 或多分辨率")
+    return keys[0] if keys else SIZE_FIELDS[0]
+
+
+def resolutions(values, stride):
+    if not values:
+        raise UserError("data.resolutions 请至少填写一档分辨率，例如 512、768、1024")
+    for i, side in enumerate(values, 1):
+        if type(side) is not int or not 64 <= side <= 2048 or side % stride:
+            raise UserError(f"data.resolutions 第 {i} 项应为 64～2048 之间的整数，且为 {stride} 的倍数")
+    return sorted(set(values))
 
 
 def mp_pixels(value):
@@ -25,10 +35,37 @@ def mp_pixels(value):
 def pixel_limit(data):
     if "megapixels" in data:
         return mp_pixels(data["megapixels"])
+    if "resolutions" in data:
+        return max(data["resolutions"]) ** 2
     return data["resolution"] ** 2
 
 
-def pixel_bucket(width: int, height: int, *, pixels: int, buckets: bool, stride: int):
+def pixel_limits(data):
+    if "resolutions" in data:
+        return tuple(side ** 2 for side in sorted(set(data["resolutions"]), reverse=True))
+    return (pixel_limit(data),)
+
+
+def bucket_stride(data, stride):
+    """Square crops still use the model stride, independent of the optional bucket grid."""
+    step = data.get("bucket_step", 0) if data["buckets"] else 0
+    if step and (step % stride or step < stride or step ** 2 > min(pixel_limits(data))):
+        raise UserError(f"data.bucket_step 须为 {stride} 的倍数且不大于最小档边长，设为 0 跟随底模")
+    return step or stride
+
+
+def image_buckets(width, height, data, stride, *, name=None):
+    """Largest first for validation. Merge only equal shapes of the same original."""
+    step = bucket_stride(data, stride)
+    if step > stride and min(width, height) < step:
+        source = name or f"{width}×{height}"
+        raise UserError(f"data.bucket_step 分桶步长 {step} 大于原图短边 {min(width, height)}，请减小步长或设为 0。图片 {source}")
+    return list(dict.fromkeys(pixel_bucket(width, height, pixels=limit, buckets=data["buckets"],
+                                           stride=step, coarse=step > stride)
+                              for limit in pixel_limits(data)))
+
+
+def pixel_bucket(width: int, height: int, *, pixels: int, buckets: bool, stride: int, coarse=False):
     """Crop inward to the VAE stride without upscaling or exceeding the area."""
     if min(width, height) < stride:
         raise UserError(f"图像过小 {width}×{height}")
@@ -50,7 +87,14 @@ def pixel_bucket(width: int, height: int, *, pixels: int, buckets: bool, stride:
         scaled_h = math.isqrt(pixels * height // width)
     w = max(stride, scaled_w // stride * stride)
     h = max(stride, scaled_h // stride * stride)
-    if w * h > pixels or max(w, h) ** 2 > 16 * pixels:
+    if max(w, h) ** 2 > 16 * pixels:
+        raise UserError(f"图像宽高比过大 {width}×{height}")
+    if coarse and w * h > pixels:
+        # The short edge rounded up to one grid cell. Trim the long edge to
+        # the remaining whole cells, keeping legacy model-stride crops intact.
+        longest = pixels // (stride * stride) * stride
+        w, h = min(w, longest), min(h, longest)
+    if w * h > pixels:
         raise UserError(f"图像宽高比过大 {width}×{height}")
     return w, h
 

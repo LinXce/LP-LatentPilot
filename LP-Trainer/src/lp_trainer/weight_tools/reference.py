@@ -86,7 +86,7 @@ def identify(layers, metadata, target, config):
 
     def counts(ref):
         names = [ref.aliases.get(layer.prefix) for layer in layers]
-        matching = sum(key is not None and ref.shapes[key] == layer.shape for key, layer in zip(names, layers, strict=True))
+        matching = sum(key is not None and layer.matches(ref.shapes[key]) for key, layer in zip(names, layers, strict=True))
         return sum(key is not None for key in names), matching
 
     scores = {key: counts(ref) for key, ref in refs.items()}

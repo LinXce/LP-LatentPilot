@@ -101,6 +101,26 @@ class MossImage(BaseModel):
                     raise UserError("ConvRot 旋转后的通道位置已改变，请关闭高值通道分离或使用未旋转的底模")
         return resolve_layout(dit, options, cfg.get("training", {}).get("learning_rate", 1e-4))
 
+    def pipeline_placement(self, cfg, part, plan, free, host, initial, *, card=None):
+        from ...kernels.hardware import moss_query_rows, tuned_moss
+        from ...kernels.registry import allows
+        from ..pipeline_plan import select
+        from .memory import cache_plan, prefetch_scales
+        from .policy import first_adapted
+
+        dit = part["config"]
+        runtime = cfg["runtime"]
+        # Preflight has no CUDA context. Reserve the padded view whenever
+        # aligned cuDNN is possible. The worker uses its actual SDPA selection.
+        if (card and tuned_moss(card.get("capability")) and allows(cfg, "attention")
+                and runtime.get("compute_mode") == "fast_int8" and runtime.get("attention_backend", "auto") == "auto"):
+            items = plan.get("microbatch_items", 1)
+            plan = dict(plan, attention_rows=moss_query_rows(plan["microbatch_token_rows"], items),
+                        segmented_attention=items > 1 and runtime.get("kernel_mode") == "experimental")
+        first = first_adapted(cfg[cfg["components"]["adapter"]])
+        return select(cfg, plan, free, host, initial, prefetch_scales(dit),
+                      lambda used: cache_plan(plan, cfg, dit, free, used, first)[-1], fused=True, part=part)
+
     def estimate(self, cfg, parts, samples, trainable, tokens, *, optimizer_bytes=None):
         from .memory import estimate
 

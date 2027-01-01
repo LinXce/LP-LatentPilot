@@ -7,8 +7,10 @@ PACKED_LABELS = {
     "int8_tensorwise": "INT8", "float8_e4m3fn": "FP8 E4M3", "float8_e5m2": "FP8 E5M2",
     "asym_w4a8_int8": "W4A8", "w6a8_int8": "W6A8", "nvfp4": "NVFP4",
 }
-STORAGE_LABELS = {"fp8": "FP8 E4M3", "int8": "INT8", "nvfp4": "NVFP4"}
-STORAGE_MODES = ("native", "int8", "fp8", "nvfp4")
+DENSE_STORAGE = ("fp16", "bf16")
+COMPRESSED_STORAGE = ("int8", "fp8", "nvfp4")
+STORAGE_LABELS = {"fp16": "FP16", "bf16": "BF16", "fp8": "FP8 E4M3", "int8": "INT8", "nvfp4": "NVFP4"}
+STORAGE_MODES = ("native", *DENSE_STORAGE, *COMPRESSED_STORAGE)
 
 
 def encoded_name(layout):
@@ -36,7 +38,7 @@ def after_loading(source, storage, compute="float"):
     for label, count in source.items():
         if label in DENSE_LABELS.values():
             loaded[STORAGE_LABELS.get(storage, compute)] += count
-            if storage != "native":
+            if storage in COMPRESSED_STORAGE:
                 converted += count
         else:
             loaded[label] += count

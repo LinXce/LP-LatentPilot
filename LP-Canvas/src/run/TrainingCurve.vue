@@ -4,12 +4,14 @@ import { computed, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, Logs, X } from '@lucide/vue'
 import { snapshot } from '../client'
 import { points } from './state'
-import type { Run } from './protocol'
+import { duration, type Run } from './protocol'
+import { remainingSeconds } from './readouts'
 import { categories, groupMarkers, type Category } from './curveEvents'
 import { locateEvent, takeJump, useEventHistory } from './eventHistory'
 import { metricLabels, type Metric } from './curves'
 import SparkChart from './SparkChart.vue'
 const props = defineProps<{ run: Run }>()
+const remaining = computed(() => remainingSeconds(props.run))
 const jump = takeJump(props.run.id)
 const metric = ref<Metric>(jump?.metric ?? 'loss')
 const metrics = computed(() => metricLabels(props.run.progress?.slider_mode))
@@ -46,6 +48,9 @@ function toggle(k: Category) {
     <small v-if="run.plan.pending">{{ tx('模型补齐后计算批次和步数') }}</small>
     <small v-else-if="run.plan.steps_per_epoch != null">
       {{ tx('{0} 步 / 轮', run.plan.steps_per_epoch) }}
+    </small>
+    <small v-if="remaining != null && remaining > 0" class="remaining">
+      {{ tx('预计剩余 {0}', duration(remaining)) }}
     </small>
     <small v-if="run.result?.metrics?.peak_allocated_mib">
       {{ tx('峰值显存 {0} GiB', (run.result.metrics.peak_allocated_mib / 1024).toFixed(2)) }}

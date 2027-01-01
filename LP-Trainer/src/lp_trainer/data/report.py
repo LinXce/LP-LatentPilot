@@ -10,7 +10,7 @@ def summarize(samples, data=None):
     reserved = set()
     buckets, folders, resolutions = Counter(), Counter(), Counter()
     texts, images = set(), set()
-    flips = masks = held = 0
+    flips = masks = held = files = training_shapes = 0
     reg = Counter()
     for item in samples:
         if item.get("validation"):
@@ -20,18 +20,24 @@ def summarize(samples, data=None):
         else:
             buckets[tuple(item["bucket"])] += item["repeats"]
             folders[item["directory"]] += item["repeats"]
+            training_shapes += not item["flip"]
+        original = not item["flip"] and not item.get("scale_variant")
+        files += original
         texts.add(item["prompt"])
         if not text_only:
             images.add(item["image_hash"])
             if paired:
                 images.add(item["negative"]["image_hash"])
-            if not item["flip"] and "size" in item:
+            if original and "size" in item:
                 resolutions[tuple(item["size"])] += 2 if paired else 1
         flips += item["flip"]
         masks += item["alpha_mask"] or "external_mask" in item
         if item.get("regularization"):
             reg[item["regularization"]] += item["repeats"]
-    files = len(samples) - flips
+    scales = {}
+    if data and data.get("resolutions"):
+        scales = dict(training_shapes=training_shapes,
+                      merged_shapes=(files - held) * len(data["resolutions"]) - training_shapes)
     if paired:
         slider = dict(slider_mode="paired", pairs=files, training_pairs=files - held,
                       validation_pairs=held, paired_images=2 * files)
@@ -45,7 +51,7 @@ def summarize(samples, data=None):
         texts.add(data["slider_protect"])
         slider["protected"] = True
     longest = max(map(len, texts), default=0)
-    return {**slider, "image_files": files, "unique_images": len(images),
+    return {**slider, **scales, "image_files": files, "unique_images": len(images),
             "training_files": files - held, "validation_files": held,
             "validation_examples": min(len(reserved), (data or {}).get("validation_limit") or len(reserved)),
             "duplicate_files": files - len(images), "flipped_items": flips, "masked_items": masks,

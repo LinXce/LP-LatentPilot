@@ -21,6 +21,7 @@ from lp_trainer.cli import main, sequence
 from lp_trainer.components import registry
 from lp_trainer.components.adapters.base import Adapter
 from lp_trainer.components.adapters.lokr import LOKR
+from lp_trainer.components.adapters.structured import BUTTERFLY, LOHA
 from lp_trainer.components.adapters.lora import LORA
 from lp_trainer.components.base import Field
 from lp_trainer.components.moss_image import MODELS, MossImage
@@ -112,7 +113,7 @@ class AdapterTests(unittest.TestCase):
         self.enterContext(redirect_stdout(io.StringIO()))
 
     def with_scale(self):
-        test = registry.Registry((TEST_MODEL, SFT), default=BASE.id, adapters=(LORA, LOKR, SCALE))
+        test = registry.Registry((TEST_MODEL, SFT), default=BASE.id, adapters=(LORA, LOKR, LOHA, BUTTERFLY, SCALE))
         self.enterContext(patch.object(registry, "REGISTRY", test))
         return test
 
@@ -133,12 +134,12 @@ class AdapterTests(unittest.TestCase):
         for model in MODELS:
             info = config.schema(model.id, "lora")
             matrix = info["components"]["compatibility"]
-            self.assertEqual(info["fields"]["components.adapter"]["choices"], ("lora", "lokr"))
+            self.assertEqual(info["fields"]["components.adapter"]["choices"], ("lora", "lokr", "loha", "boft"))
             self.assertEqual(info["fields"]["lora.rank"]["default"], 16)
             self.assertIn(info["compatibility"], matrix)
             for key, choices in info["compatibility"]["choices"].items():
                 self.assertEqual(list(info["fields"][key]["choices"]), choices)
-        self.assertEqual([item["id"] for item in registry.REGISTRY.catalog()["adapters"]], ["lora", "lokr"])
+        self.assertEqual([item["id"] for item in registry.REGISTRY.catalog()["adapters"]], ["lora", "lokr", "loha", "boft"])
         for value in ("dora", "missing", "", 1, False, ["lora"]):
             with self.subTest(value), self.assertRaisesRegex(UserError, "adapter"):
                 config.load(self.legacy, adapter=value)
@@ -152,7 +153,7 @@ class AdapterTests(unittest.TestCase):
     def test_matrix_controls_schema_and_early_validation(self):
         self.with_scale()
         data = config.schema(BASE.id, "scale")
-        self.assertEqual(data["fields"]["components.adapter"]["choices"], ("lora", "lokr", "scale"))
+        self.assertEqual(data["fields"]["components.adapter"]["choices"], ("lora", "lokr", "loha", "boft", "scale"))
         self.assertEqual(data["fields"]["training.precision"]["default"], "fp32")
         self.assertEqual(data["fields"]["runtime.device"]["choices"], ("cpu",))
         self.assertIn("scale.blocks", data["fields"])

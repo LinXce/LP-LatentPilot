@@ -45,8 +45,8 @@ export const units = [
     get title() {
       return tx('尺寸模式')
     },
-    names: ['分辨率', 'MP'],
-    search: '像素上限',
+    names: ['分辨率', 'MP', '多分辨率'],
+    search: '像素上限 分辨率档位 多档',
     current: sizeKey,
   },
   {

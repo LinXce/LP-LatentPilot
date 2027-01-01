@@ -177,7 +177,7 @@ await withPage(async (page, server) => {
   await button('刷新').click()
   await page.locator('#stage[data-state=running]').waitFor()
   assert.match(await page.locator('#frequency').innerText(), /每 5 秒/)
-  assert.equal(await page.locator('#speed').innerText(), '2.00 s/it')
+  assert.equal(await page.locator('#speed').innerText(), '0.50 it/s')
   assert.equal(await page.locator('#percent').innerText(), '50%')
   assert.ok(await page.locator('#page-hint').isVisible())
   assert.match(await page.title(), /^50% · .+ · 轻量监视 · LP-LatentPilot$/)

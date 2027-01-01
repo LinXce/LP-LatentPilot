@@ -94,7 +94,7 @@ def _indices(folders, warnings):
             if file.suffix.casefold() == ".safetensors":
                 files.setdefault(name, file)
                 if (standalone and name not in _NAMED and not _variant(name)
-                        and not any(token in name for token in ("-of-", "lora", "lokr", "lycoris"))):
+                        and not any(token in name for token in ("-of-", "lora", "lokr", "loha", "boft", "lycoris"))):
                     unknown.append(file)
     return list(dict.fromkeys(anchors))[:16], files, components, packages, model_signatures.identify(unknown, warnings)
 
@@ -119,7 +119,7 @@ def _matches(files, key, model, recognized, warnings):
             explicit[part] = match
     if key.startswith("moss_image_"):
         weights = [file for name, file in files.items() if _variant(name) == model.variant and
-                   not any(word in name for word in ("lora", "lokr", "vae", "text_encoder", "-of-"))]
+                   not any(word in name for word in ("lora", "lokr", "loha", "boft", "vae", "text_encoder", "-of-"))]
     else:
         weights = [explicit.pop("transformer")] if "transformer" in explicit else []
     for family in ((model.variant, "moss") if key.startswith("moss_image_") else (key,)):

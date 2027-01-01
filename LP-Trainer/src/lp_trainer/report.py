@@ -17,7 +17,7 @@ from .phase_memory import encoding_peaks
 from .plan import cursor, exports_ema, save_due
 
 _INVALID = (OSError, ValueError, KeyError, TypeError, SafetensorError, Image.DecompressionBombError)
-_STATISTICS = ("offloaded", "trained_examples", "seconds", "setup_seconds", "update_seconds", "save_seconds",
+_STATISTICS = ("offloaded", "trained_examples", "seconds", "setup_seconds", "update_seconds", "save_seconds", "average_loss",
                "validation_loss", "validation_step", "validation_examples", "best_validation_loss",
                "best_validation_step", "validation_seconds", "preview_seconds", "sample_errors", "cache_reads", "ram_cache_hits",
                "ram_cache_peak_bytes", "ram_cache_limit_bytes", "cache_requests", "cache_evictions",

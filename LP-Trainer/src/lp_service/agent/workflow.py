@@ -2,7 +2,7 @@
 
 from lp_trainer import __version__
 from lp_trainer.components.registry import REGISTRY
-from lp_trainer.data.size import inactive_size
+from lp_trainer.data.size import active_size
 from lp_trainer.data.slider_options import SLIDER_REQUIRED
 from lp_trainer.files import validate_name
 
@@ -122,7 +122,7 @@ def validate_flow(roots, flow):
             key, kind = node["id"], node["kind"]
             params = assemble(branch, node, roots, {})
             if kind == "dataset":
-                inactive_size(params)
+                active_size(params)
             if kind == "model" and not has_model_source(params):
                 missing.append([key, "model.root"])
             if kind == "subset" and "data.directory" not in params:

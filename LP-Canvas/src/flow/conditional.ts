@@ -1,4 +1,5 @@
 import { tx } from '../i18n/core.ts'
+import { projectionPairs } from './methods.ts'
 import { captionAllowed, captionDependents } from './captions.ts'
 import { detachImages } from './datasetEdits.ts'
 import { sliderMode, sliderEnabled, sliderDependents } from './slider.ts'
@@ -139,6 +140,7 @@ export function enabled(
   if (key === 'training.min_lr_ratio' || key === 'training.hold_steps')
     return !['constant', undefined].includes(p['training.schedule'] as string)
   if (key.startsWith('data.slider_')) return sliderEnabled(key, p)
+  if (key === 'data.bucket_step') return p['data.buckets'] !== false
   if (key === 'data.regularization') return !p['data.validation_only']
   if (key === 'data.sampling_share') return !p['data.validation_only']
   if (key === 'data.mask_floor') return !!(p['data.alpha_mask'] || p['data.mask_directory'])
@@ -153,6 +155,7 @@ const dependents: Record<string, string[]> = {
   [sliderMode]: sliderDependents,
   'data.slider_protect': ['data.slider_protect_weight'],
   'data.caption_format': captionDependents,
+  'data.buckets': ['data.bucket_step'],
   'data.validation_only': ['data.regularization', 'data.sampling_share'],
   'data.mask_directory': ['data.mask_invert', 'data.mask_floor'],
   'data.alpha_mask': ['data.mask_floor'],
@@ -164,8 +167,7 @@ const dependents: Record<string, string[]> = {
   'training.muon_batch': ['training.muon_update'],
   'runtime.low_vram': placementKeys,
   'runtime.adaptive_cache': ['runtime.adaptive_cache_policy'],
-  'lora.targets': ['lora.projections'],
-  'lokr.targets': ['lokr.projections'],
+  ...Object.fromEntries(projectionPairs.map(([target, projections]) => [target, [projections]])),
   'lora.down_init': [...svdKeys, ...calibration],
   'lora.svd_drop_loud': ['lora.channel_stats'],
   'lora.mod_rank': ['lora.mod_alpha'],

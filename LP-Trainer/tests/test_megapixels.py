@@ -28,7 +28,7 @@ class PixelLimitTests(unittest.TestCase):
         for base, adapter in REGISTRY.matrix:
             with self.subTest(base=base, adapter=adapter):
                 schema = config.schema(base, adapter)
-                self.assertIn(["data.resolution", "data.megapixels"], schema["exclusive"])
+                self.assertIn(["data.resolution", "data.megapixels", "data.resolutions"], schema["exclusive"])
                 fields = schema["fields"]
                 mp = fields["data.megapixels"]
                 side = fields["data.resolution"]

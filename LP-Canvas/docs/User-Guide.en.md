@@ -1,8 +1,8 @@
 # LP-LatentPilot User Guide
 
-Train a LoRA or LoKr from local images and captions, then use the exported weights in ComfyUI. For a first run, follow [From images to your first weights](#from-images-to-your-first-weights). To change an existing workflow, use the [quick reference](#quick-reference).
+Train LoRA, DoRA, LoKr, LoHa or BOFT from local images and captions, then use the exported weights in ComfyUI. For a first run, follow [From images to your first weights](#from-images-to-your-first-weights). To change an existing workflow, use the [quick reference](#quick-reference).
 
-This guide covers LP-Canvas 0.4.54 and LP-Trainer 0.6.50 on a single GPU. Click the connection status in the bottom bar to check the engine version. The connected engine and preflight report determine which settings are available.
+This guide covers LP-Canvas 0.4.60 and LP-Trainer 0.6.54 on a single GPU. Click the connection status in the bottom bar to check the engine version. The connected engine and preflight report determine which settings are available.
 
 [简体中文](功能与使用指南.md) · [Node reference](Node-Reference.en.md) · [Engine and CLI](Trainer.en.md)
 
@@ -19,7 +19,7 @@ In the trainer, press `Ctrl + ,` to open Settings → Appearance. In the first r
 | Inspect images, captions and crops | [Datasets](#prepare-and-combine-datasets) | Original in the gallery, training frame in the preprocessing preview |
 | Test before a long run | [Trial options](#choose-a-trial) | Updates and scheduled exports |
 | Edit without wiring nodes | [Quick setup or training panel](#choose-an-editor) | Return to the canvas to see the same connections and values |
-| Train LoKr, specific layers or a slider | [Training methods](#choose-a-training-method) | Layers, projections and parameter count |
+| Choose an adapter, specific layers or a slider | [Training methods](#choose-a-training-method) | Layers, projections and parameter count |
 | Adjust duration, batches or optimizer | [Training length and learning rate](#set-training-length-and-learning-rate) | Values and sources in Effective parameters |
 | Lower VRAM usage or measure speed | [Acceleration](#balance-speed-and-vram) | Preflight estimates, then measured peaks and throughput |
 | Export, checkpoint and sample | [Three outputs](#schedule-exports-checkpoints-and-sampling) | Separate event counts on the timeline |
@@ -99,7 +99,9 @@ See [MOSS](MOSS.en.md), [Anima](Anima.en.md), [Krea 2](Krea2.en.md), [file compa
 
 ## Prepare and combine datasets
 
-**Dataset** selects images and captions. **Dataset processing** applies a single resolution or MP limit, aspect ratio buckets and a token limit. A square of 1024 × 1024 is about 1.05 MP. With buckets enabled, the actual frame varies by aspect ratio.
+**Dataset** selects images and captions. **Dataset processing** sets the image sizes, aspect ratio buckets and token limit. Choose **Side** for a single reference side, **MP** for a pixel limit or **Multi** to train each image at multiple sizes. Type `512 768 1024` or select the sizes in the panel. Smaller images stay at or below their original size. Identical output sizes from the same image count only once.
+
+The bucket step follows the model by default. A step of 64 rounds width and height down to multiples of 64. Disable bucketing to crop each size to a square. Check the [preflight counts and examples](Node-Reference.en.md#size-by-resolution-or-mp) before increasing the epoch count.
 
 | Goal | Action |
 | --- | --- |
@@ -136,7 +138,10 @@ Add Optimizer & LR, Acceleration and Batch settings to their matching inputs as 
 | --- | --- |
 | Standard LoRA | Choose LoRA in Adapter or use New LoRA. Start with the template rank, alpha and scope. |
 | LoKr | Switch Adapter to LoKr. If the graph uses New LoRA, replace it with Adapter in a copy. Check factorization before picking the rank. |
-| LoRA+ or DoRA | Set the up-projection learning rate multiplier or enable DoRA. Weight export defaults to the local ComfyUI convention for DoRA. Standard format is available. See [DoRA export](Node-Reference.en.md#train-and-export-dora). |
+| LoHa | Choose LoHa in Adapter. Start with rank 8 and alpha 8. Select projections and review the parameter count in preflight. |
+| BOFT | Choose BOFT in Adapter. Leave block size and stages at 0 for automatic selection. Check the actual blocks in the preflight layer map. |
+| DoRA | Choose DoRA in Adapter or New LoRA. Adjust the magnitude learning rate multiplier if needed. Weight export defaults to the local ComfyUI convention. [Standard export](Node-Reference.en.md#train-and-export-dora) is also available. |
+| LoRA+ | Choose LoRA or DoRA, then turn on LoRA+ below rank and alpha. The initial up projection multiplier is 2. Set it to 1 or switch it off for equal rates. The switch is hidden for the other adapters. |
 | Skip layers or train attention or FFN only | Choose zero-based indices and projections in Layer selection. Use Layer group for different ranks, alpha or learning rates. Assign each projection to one group. |
 | Cap the number of trainable parameters | Choose Allocate rank by parameter budget, review per-layer ranks and edit rows to lock them. Apply allocation before training. Ranks stay fixed during the run. |
 | Change scope over time | Chain Training stage nodes before Training task. Create all needed weights in Adapter, then select subsets and duration per stage. Check LR and optimizer inheritance. |
@@ -163,7 +168,7 @@ See [Optimizer & LR](Node-Reference.en.md#optimizer-and-lr), [LR schedule](Node-
 ## Balance speed and VRAM
 
 1. **Choose a policy.** Start with **Smart auto** in Acceleration. It considers the model, GPU, available budget and matching local benchmarks. Choose **Speed first** or **VRAM first** for a specific goal. Precision first, Compatibility first and Custom are also available. VRAM tier supports automatic, 24, 16, 8 and 4 GB, or a manual budget. The 16 GB tier plans for 13 GiB. Actual peaks depend on the data and other applications.
-2. **Inspect placement.** With adaptive memory scheduling, leave gradient checkpointing on automatic. Review offloading and recomputation during preflight. Gradient checkpointing reduces activation memory by repeating computation during backward and may slow training. **Resume checkpoints** are a separate feature for saving training state to disk.
+2. **Inspect placement.** With adaptive memory scheduling, leave gradient checkpointing on automatic. Review offloading and recomputation during preflight. Set Blocks to offload to 0 with automatic offloading enabled. Balanced mode may stream all blocks to save VRAM. Speed first tends to transfer fewer blocks. Check GPU wait time in the training log and see [Weight transfer](Node-Reference.en.md#weight-transfer). Gradient checkpointing reduces activation memory by repeating computation during backward and may slow training. **Resume checkpoints** are a separate feature for saving training state to disk.
 3. **Compare on this device.** With the device idle, choose **Acceleration → Benchmark**. This performs real updates without exporting weights. Keep model, data, training scope and effective batch fixed. Compare throughput and peak VRAM before applying changes. This short measurement excludes loading, encoding, sampling, validation and saving.
 4. **Verify execution.** **Candidate kernels** in preflight explains the plan. Check **Training queue → Log** for actual calls and fallback reasons. Performance shows update time, throughput and VRAM scheduling. For zero calls, check file format, tensor dimensions and GPU support.
 
@@ -173,9 +178,9 @@ See [Optimizer & LR](Node-Reference.en.md#optimizer-and-lr), [LR schedule](Node-
 | --- | --- | --- |
 | Choose files to download | Models → Download model | Downloads an offered precision for that model |
 | Save a compressed copy | Models → path group → Quantized copy | Preview, then save a separate backbone or text encoder. Requires free disk space and an idle queue and device. Keeps originals. |
-| Reduce memory during loading | Acceleration → Base weight storage | Quantizes eligible floating-point projections in memory. Keeps existing quantized encodings. |
+| Reduce memory during loading | Acceleration → Base weight storage | Choose FP16, BF16, INT8, FP8 or NVFP4 for floating-point projections. Keep existing encodings. See [Training precision](Node-Reference.en.md#training-precision). |
 | Change computation and trainable weight precision | Acceleration, or split Compute & precision and Training precision | Changes training math and memory. Some low-precision files still run BF16 computation. |
-| Change LoRA or LoKr export precision | Weight export → Export precision | Affects regular and EMA exports. Full resume state is separate. |
+| Change adapter export precision | Weight export → Export precision | Affects regular and EMA exports. Full resume state is separate. |
 
 Split kernels when you need a specific comparison. Connect LoRA / LoKr kernels, Low precision, FFN chunks & cache, Attention backend, Norm & position and Weight transfer to Acceleration. Connect Optimizer kernels to Optimizer & LR. Older graphs may keep Fused kernels.
 
@@ -198,6 +203,8 @@ For example, export a LoRA every 100 steps, save a full checkpoint every 500 and
 - **One image now.** Enter a one-off prompt in Training controls, check the count and choose **Sample now**. A blank prompt may use every prompt in the plan. Sampling consumes training time.
 
 ## Monitor and control training
+
+In **Training queue → Metrics**, click a reading with a double arrow to switch between current and average speed, elapsed and estimated total time, or current and mean loss. Current speed matches the log in it/s over up to 20 recent updates. Averages cover all updates in this run, starting at the resume point. After training, compare the final readings with their averages or view time spent on updates alone.
 
 Use the name and short ID to select a run in **Training queue**. Submission captures the workflow and parameters. Editing the open tab afterward leaves queued jobs unchanged. The engine still checks referenced files when starting.
 
@@ -226,7 +233,7 @@ Open **Training queue → Outputs → Open folder**. Runs sharing a name get sep
 
 | Run folder item | Purpose |
 | --- | --- |
-| `exports/*.safetensors` | LoRA or LoKr weights for inference or initialization. EMA exports are separate. |
+| `exports/*.safetensors` | Adapter weights for inference or initialization. EMA exports are separate. |
 | `checkpoints/step_XXXXXXXX/` | Full state including optimizer, random state and data cursor. Keep the whole directory and parent run files. |
 | `workflow.lpflow.json` | Canvas workflow as submitted. Open with Import workflow. |
 | `config.toml` | Native settings for import or command-line use |
@@ -236,7 +243,7 @@ Open **Training queue → Outputs → Open folder**. Runs sharing a name get sep
 
 **Use in ComfyUI.** Verify the weights in Outputs and copy the desired `.safetensors` into the matching LoRA folder, such as `ComfyUI/models/loras`. Preserve the original file and name for history. For external weights, use the weight inspection tool in Models to check structure, rank and alpha. Save a converted copy if necessary. Renaming layer keys cannot change the base architecture.
 
-**Compare under fixed conditions.** When the device and queue are idle, open **Sampling → Compare weights**. Choose a registered base model and local LoRA or LoKr files. You can also reuse an available training run. Two files, two strengths, one prompt and a base control give `2 × 2 + 1 = 5` images. Confirm the count before generating. Columns compare strengths and rows compare files or steps. Single-image sampling can use the base alone.
+**Compare under fixed conditions.** When the device and queue are idle, open **Sampling → Compare weights**. Choose a registered base model and local adapter files. You can also reuse an available training run. Two files, two strengths, one prompt and a base control give `2 × 2 + 1 = 5` images. Confirm the count before generating. Columns compare strengths and rows compare files or steps. Single-image sampling can use the base alone.
 
 For weights from a run, star a result, open Starred and choose the ComfyUI copy action. Select an authorized LoRA folder. Copying preserves the original weights. Set the strength when loading them. If a name already exists at the destination, choose a different name or folder.
 

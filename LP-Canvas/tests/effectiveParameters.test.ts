@@ -98,6 +98,10 @@ test('live placement replaces all related sizes together and old reports keep th
   assert.deepEqual(placementEstimate(estimates), old)
   assert.deepEqual(placementEstimate({ ...estimates, schedule }), projected)
   assert.deepEqual(
+    placementEstimate({ ...estimates, schedule: { ...schedule, pipeline_planned_bytes: 780 } }),
+    { ...projected, need: 780 },
+  )
+  assert.deepEqual(
     placementEstimate({
       ...estimates,
       schedule: { ...schedule, checkpoint_eager: true, eager_planned_bytes: 830 },

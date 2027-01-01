@@ -247,7 +247,7 @@
   "分组 INT8 矩阵乘法需要 CUDA、BF16 加速和融合算子，可关闭该选项": "Grouped INT8 matmul requires CUDA, Fast BF16 and fused kernels. You can turn it off.",
   "NVFP4 补偿前向需要 CUDA、BF16 加速和融合算子，可关闭该选项": "Compensated NVFP4 forward requires CUDA, Fast BF16 and fused kernels. You can turn it off.",
   "NVFP4 反向需要 MOSS、CUDA、INT8 加速和融合算子，可关闭该选项": "NVFP4 backward requires MOSS, CUDA, Fast INT8 and fused kernels. You can turn it off.",
-  "高值通道分离需要 MOSS-Image Base、LoRA、CUDA 和 INT8 融合，请关闭 DoRA": "Outlier separation needs MOSS-Image Base, LoRA, CUDA and INT8 fusion. Disable DoRA.",
+  "高值通道分离需要 MOSS-Image Base、LoRA（不含 DoRA）、CUDA 和 INT8 融合。要保留当前组合，请关闭高值通道分离。": "Outlier separation requires MOSS-Image Base, LoRA without DoRA, CUDA and INT8 fusion. Turn off outlier separation to keep your current setup.",
   "MOSS 输入融合需要 INT8 加速和实验融合，请关闭共享调制层训练": "MOSS input fusion needs Fast INT8 and experimental fusion. Disable shared modulation layer training.",
   "下投影加速需要 MOSS LoRA、INT8 加速、上投影融合及自动或 BF16 适配器精度": "Fast down projection requires MOSS LoRA, Fast INT8, fused up projection and Auto or BF16 adapter precision",
   "下投影加速需要将 LoRA 的所有 Dropout 设为 0": "Fast down projection requires every LoRA dropout rate to be 0",
@@ -532,5 +532,11 @@
   "，还有 {0} 项待绑定，请打开「训练准备」核对": ". Review {0} unlinked items in Setup",
   "，请在预检中核对输入": ". Check inputs in preflight",
   "已匹配 {0} 项本机路径{1}": "Matched {0} local paths{1}",
-  "暂时无法匹配本机资源，已保留原引用，可在「训练准备」中重试": "Local resources could not be matched. Original references are intact. Retry in Setup."
+  "暂时无法匹配本机资源，已保留原引用，可在「训练准备」中重试": "Local resources could not be matched. Original references are intact. Retry in Setup.",
+  "正交块大小请选 0 或 2 到 64 之间的偶数": "Choose 0 or an even block size from 2 to 64",
+  "旋转约束请设为 0 或至少 0.000001": "Set the rotation constraint to 0 or at least 0.000001",
+  "蝶形分块与约束": "Butterfly blocks and constraint",
+  "{0} · {1} 引擎默认值": "{0} · {1} engine defaults",
+  "当前引擎不支持多分辨率。请在任务结束后重启新版引擎，或切回单档分辨率。": "This engine does not support multiple resolutions. Restart with the new engine after jobs finish or switch to a single resolution.",
+  "当前引擎不支持自定义分桶步长。请在任务结束后重启新版引擎，或将分桶步长重置为自动。": "This engine does not support a custom bucket step. Restart with the new engine after jobs finish or reset the bucket step to Auto."
 }

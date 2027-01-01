@@ -5,6 +5,7 @@ from time import perf_counter
 from ..kernels.settings import RUNTIME_FIELDS
 from ..models.projection_storage import STORAGE_MODES
 from ..optimizer_spec import OPTIMIZERS
+from .adapters import PROJECTION_METHODS
 from .base import Field, Requirement, Support
 from .cache_speed import DEFAULT_POLICY, POLICIES
 
@@ -49,10 +50,10 @@ def flow_fields(depth):
             "需要梯度重算，增加内存与传输开销。"
             "不降低分辨率、批量、训练层数或精度。",
         ),
-        "runtime.offload_blocks": Field(0, "保留在 CPU、按需传入显卡的冻结 DiT 块数", (), 0, depth),
+        "runtime.offload_blocks": Field(0, "由 CPU 保存、训练时按需换入的冻结 DiT 块数。自动卸载开启时为下限，0 允许引擎自行选择。", (), 0, depth),
         "runtime.base_storage": Field(
             "native", "仅加载时转换浮点主干投影，保留已编码的权重，不修改文件。原生跟随模型计算精度，"
-            "INT8 和 FP8 E4M3 按行缩放。NVFP4 每 16 个数共享比例，可进一步节省显存，"
+            "FP16 和 BF16 只指定存储精度。INT8 和 FP8 E4M3 按行缩放。NVFP4 每 16 个数共享比例，可进一步节省显存，"
             "会增加量化误差与加载耗时。使用 BF16 加速即可，不要求原生四位算力。", STORAGE_MODES),
         "runtime.activation_cache_mib": Field(
             -1, "加速训练的额外激活缓存预算，单位 MiB。-1 按可用显存自动选择，0 关闭，正数限制计划用量。"
@@ -71,7 +72,9 @@ def flow_fields(depth):
             "速度优先已自动免重算时跳过缩减档测速。"
             "样本不足不作测速决定，显存压力保护始终优先。", tuple(POLICIES)),
         "runtime.activation_offload": Field(False, "将梯度重算需要的块输入保留在 CPU"),
-        "runtime.auto_offload": Field(False, "以手动卸载块数为下限，按启动时可用显存和预留量增加 CPU 卸载块数。配合自适应显存调度可在更新之间调整部分量化冻结投影的驻留位置。"),
+        "runtime.auto_offload": Field(False,
+            "保留手动卸载下限。配合自动梯度重算、自适应显存调度和权重预取，按显存和主存余量选择驻留或流水换入。"
+            "均衡模式可尝试全流水。显存紧张时，可在更新之间移出部分量化冻结投影。"),
         "runtime.reuse_base": Field(True, "队列相邻任务底模和精度一致时，在内存暂存冻结权重，减少重复读取和量化。"
                                         "每次训练独立初始化。极低显存模式、完整续训或可用内存不足时跳过。"),
         "runtime.vram_budget_gib": Field(
@@ -118,7 +121,7 @@ def flow_support():
                        "runtime.adaptive_cache_policy",
                        "runtime.auto_offload", "runtime.reuse_base", "runtime.vram_budget_gib", "runtime.vae_tiling",
                        "runtime.text_reserve_gib", "runtime.train_reserve_gib", "runtime.ram_cache_mib"),
-    ) for method in ("lora", "lokr"))
+    ) for method in PROJECTION_METHODS)
 
 class FlowSession:
     """The architecture supplies its backbone, placement, encoders and preview schedule."""
@@ -126,6 +129,20 @@ class FlowSession:
     keep_caption_lengths = False
     slider = None
     preservation_layers = ()
+
+    def pipeline_placement(self, plan, free, host, initial):
+        """Refine the minimum placement on supported workers before the model is loaded."""
+        if self.device.type != "cuda" or not host:
+            return None
+        import torch
+
+        from .pipeline_plan import eligible
+
+        run = self.run
+        if torch.version.hip or not eligible(run.cfg, plan):
+            return None
+        return run.component.pipeline_placement(
+            run.cfg, run.parts["transformer"], plan, free, host, initial)
 
     def track_prefetch(self, window, *, first=0):
         """Record what was actually installed, including staging fallbacks."""

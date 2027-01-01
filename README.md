@@ -4,7 +4,7 @@
 
 **简体中文**　·　[English](README.en.md)
 
-在本机训练 **LoRA 和 LoKr**，支持 **MOSS-Image、Anima 和 Krea 2**。  
+在本机训练 **LoRA、DoRA、LoKr、LoHa 和 BOFT**，支持 **MOSS-Image、Anima 和 Krea 2**。  
 简洁配置、训练面板和节点画布共用一份工作流。先填常用参数，再按需细调训练层、显存和输出。
 
 [Windows 安装](docs/Windows安装.md)　·　[Linux 安装](docs/Linux安装.md)　·　[第一次训练](#第一次训练)　·　[使用指南](LP-Canvas/docs/功能与使用指南.md)　·　[节点手册](LP-Canvas/docs/用户节点手册.md#节点索引)　·　[源码启动](#从源码启动)
@@ -36,7 +36,7 @@
 | [简洁配置](LP-Canvas/docs/用户节点手册.md#简洁配置) | [分层 Rank 预算](LP-Canvas/docs/用户节点手册.md#按参数预算分配-rank) |
 | --- | --- |
 | [![简洁配置中的本地底模、图片目录、文本标签和分辨率设置](docs/assets/readme/setup-zh.png)](docs/assets/readme/setup-zh.png) | [![按原参数量的 75% 预览分配，锁定第 10、11 层的 Rank，其余层优先分配给后层](docs/assets/readme/rank-zh.png)](docs/assets/readme/rank-zh.png) |
-| 先填底模和数据集，按分辨率或 MP 设置尺寸。需要更多选项时打开训练面板。 | 指定总参数预算，预览每层的 Rank。可以锁定个别层，再把剩余预算分给其他层。 |
+| 先填底模和数据集，选单档、MP 或多分辨率，按需调分桶步长。需要更多选项时打开训练面板。 | 指定总参数预算，预览每层的 Rank。可以锁定个别层，再把剩余预算分给其他层。 |
 | **[训练计划](LP-Canvas/docs/用户节点手册.md#查看训练时间轴)** | **[曲线与事件](LP-Canvas/docs/用户节点手册.md#训练事件与曲线联动)** |
 | [![训练时间轴显示学习率预热、13 次权重导出和 10 次续训检查点保存](docs/assets/readme/plan-zh.png)](docs/assets/readme/plan-zh.png) | [![损失曲线定位到第 480 步，同时查看权重导出与保存检查点事件](docs/assets/readme/curve-zh.png)](docs/assets/readme/curve-zh.png) |
 | 在时间轴上核对学习率预热和保存频率。例中第 40 轮同时触发两种保存。 | 缩放步数轴，点击第 480 步的标记，分别跳到权重和检查点的日志。 |
@@ -51,7 +51,7 @@
 | [Anima Base](LP-Trainer/docs/17-Anima.md) | 注意力投影，Rank 32，Alpha 32 | AdamW |
 | [Krea 2 RAW](LP-Trainer/docs/18-Krea2.md) | 注意力投影，Rank 16，Alpha 16 | AdamW |
 
-四种底模都能训练 LoRA 和 [LoKr](LP-Trainer/docs/08-LoKr训练.md)。LoRA 还支持 [DoRA](LP-Canvas/docs/用户节点手册.md#dora-的训练和导出)、LoRA+ 和 [Slider LoRA](LP-Trainer/docs/20-Slider-LoRA.md)。想让一份权重沿正负方向调节某种属性，可以给 Slider 准备正负配对图片，或用文字描述两个方向。
+四种底模都能训练 LoRA、[LoKr](LP-Trainer/docs/08-LoKr训练.md)、[LoHa 和 BOFT](LP-Trainer/docs/21-微调算法与底模精度.md)。LoRA 还支持 [DoRA](LP-Canvas/docs/用户节点手册.md#dora-的训练和导出)、LoRA+ 和 [Slider LoRA](LP-Trainer/docs/20-Slider-LoRA.md)。想让一份权重沿正负方向调节某种属性，可以给 Slider 准备正负配对图片，或用文字描述两个方向。
 
 - **控制训练范围。** 在[分层训练](LP-Trainer/docs/15-精细化训练与验证.md)里选择层、注意力和 FFN 投影，按组设定 Rank 和学习率。常用组合可以[保存为预设或子工作流](LP-Canvas/docs/用户节点手册.md#保存参数预设和子工作流)。
 - **平衡显存与速度。** 在[训练加速](LP-Canvas/docs/用户节点手册.md#训练加速)选择显存档位和策略。预检会说明卸载块数和梯度重算方案。预算用于规划，实际峰值随模型和批次变化。
@@ -117,10 +117,10 @@ npm --prefix .\LP-Canvas run build
 
 | 组件 | 版本 | 职责 |
 | --- | --- | --- |
-| [LP-Canvas](LP-Canvas/README.md) | 0.4.54 | 画布、简洁配置、训练面板与任务监视。[55 类节点，215 个可配置参数](LP-Canvas/docs/用户节点手册.md#节点索引)。 |
-| [LP-Trainer](LP-Trainer/README.md) | 0.6.50 | 本机训练引擎、命令行和 API。支持原生 TOML 独立运行。 |
+| [LP-Canvas](LP-Canvas/README.md) | 0.4.60 | 画布、简洁配置、训练面板与任务监视。[55 类节点，232 个可配置参数](LP-Canvas/docs/用户节点手册.md#节点索引)。 |
+| [LP-Trainer](LP-Trainer/README.md) | 0.6.54 | 本机训练引擎、命令行和 API。支持原生 TOML 独立运行。 |
 
-引擎 **v0.6.50** · 本地 API v1 · 工作流格式 1 · 配置格式 1。安装包版本可能与源码不同，以底栏连接信息为准。
+引擎 **v0.6.54** · 本地 API v1 · 工作流格式 1 · 配置格式 1。安装包版本可能与源码不同，以底栏连接信息为准。
 
 - **使用与排错**　[常见问题](LP-Canvas/docs/功能与使用指南.md#常见问题) · [诊断与恢复](LP-Trainer/docs/09-诊断与故障恢复.md) · [训练性能分析](LP-Canvas/docs/用户节点手册.md#训练性能分析)
 - **底模指南**　[MOSS](LP-Trainer/docs/05-MOSS训练指南.md) · [Anima](LP-Trainer/docs/17-Anima.md) · [Krea 2](LP-Trainer/docs/18-Krea2.md)

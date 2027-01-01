@@ -2,6 +2,7 @@
 
 import math
 
+from lp_trainer.components.adapters import PROJECTION_METHODS
 from lp_trainer.identity import OPTIONAL_DEFAULTS
 
 # Resolved submissions made before 0.5.2 used the +3% gate. Opening their
@@ -25,7 +26,9 @@ _SECTIONS = {
     "lora": ("rank block_ranks alpha targets blocks projections up_lr_ratio dora dora_lr_ratio mod_rank mod_alpha dropout rank_dropout "
              "module_dropout down_init svd_solver svd_drop_loud svd_slice svd_slice_count calibration_samples"),
     "lokr": "rank alpha factor targets blocks projections dropout rank_dropout module_dropout",
-    "data": ("resolution megapixels buckets max_tokens caption_format caption_dropout flip repeats weight sampling_share "
+    "loha": "rank alpha targets blocks projections dropout module_dropout",
+    "boft": "block_size stages constraint targets blocks projections",
+    "data": ("resolution megapixels resolutions buckets bucket_step max_tokens caption_format caption_dropout flip repeats weight sampling_share "
              "alpha_mask mask_invert mask_floor regularization recursive validation_split validation_every "
              "validation_limit validation_only validation_seed"),
     "runtime": ("compute_mode base_storage kernel_mode weight_prefetch prefetch_batches low_vram auto_offload reuse_base "
@@ -43,11 +46,15 @@ _SECTIONS = {
 # the actual training plan and never compare that inactive value.
 _MODES = {
     "training": (("max_epochs", "max_steps"), ("warmup_ratio", "warmup_steps")),
-    "data": (("megapixels", "resolution"),),
+    "data": (("megapixels", "resolution", "resolutions"),),
 }
 
 
 def _active(settings, keys):
+    if "resolutions" in keys and isinstance(sides := settings.get("resolutions"), list) and sides and all(
+        type(n) is int and 64 <= n <= 2048 for n in sides
+    ):
+        return "resolutions"
     return next((k for k in keys if type(n := settings.get(k)) in (int, float)
                  and 0 < n < 1e12 and math.isfinite(n)), None)
 
@@ -83,7 +90,7 @@ def compare(row, old, current, identity, hashes):
             continue
         previous = previous_settings(section, settings, new)
         skip = set()
-        if section in ("lora", "lokr"):
+        if section in PROJECTION_METHODS:
             before, after = settings.get("block_lr", []), new.get("block_lr", [])
             if before != after:
                 changes.append(dict(key=section + ".block_lr", before=_rates(before), after=_rates(after)))

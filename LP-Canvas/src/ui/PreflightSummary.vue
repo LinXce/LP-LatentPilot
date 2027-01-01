@@ -5,6 +5,8 @@ import { computed } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 import { display, megapixels } from '../flow/labels'
 import { trainingDimensions } from '../flow/size'
+import { loraName } from '../flow/adapterMode'
+import { butterflySummary } from '../flow/trainingReport'
 import type { Check } from '../flow/checkReport'
 
 const props = defineProps<{ check: Check; workflowName?: string }>()
@@ -58,7 +60,9 @@ const model = computed(() => {
   const max = layerRanks?.length ? Math.max(...layerRanks) : 0
   return [
     display(c.components?.base_model),
-    type === 'lora' && c.lora?.dora ? 'DoRA · ' + display(c.output?.dora_format ?? 'comfy') : display(type),
+    type === 'lora' ? loraName(c.lora?.dora, c.lora?.up_lr_ratio) : display(type),
+    type === 'lora' && c.lora?.dora ? display(c.output?.dora_format ?? 'comfy') : '',
+    type === 'boft' ? butterflySummary(props.check.estimates?.layer_map?.ranges) : '',
     min > 0
       ? tx('分层 Rank {0}', min === max ? min : min + '–' + max)
       : Number(rank) > 0 && !props.check.estimates?.groups?.length
@@ -98,6 +102,7 @@ const compute = computed(() => {
 })
 const pixelLimit = computed(() => {
   const data = config.value?.data
+  if (Array.isArray(data?.resolutions)) return data.resolutions.join(' / ') + ' px'
   if (data?.megapixels !== undefined) return tx('像素上限 {0} MP', data.megapixels)
   if (data?.resolution)
     return tx('参考分辨率 {0}（上限约 {1}）', data.resolution, megapixels(Number(data.resolution)))
@@ -176,6 +181,10 @@ const batch = computed(() => {
     <div v-if="dimensions || pixelLimit" class="facts-line">
       <strong v-if="dimensions" class="training-size">{{ dimensions }}</strong>
       <span v-if="pixelLimit">{{ pixelLimit }}</span>
+      <span v-if="config?.data?.buckets === false">{{ tx('方形裁切') }}</span>
+      <span v-else-if="config?.data?.bucket_step">
+        {{ tx('分桶步长 {0} px', config.data.bucket_step) }}
+      </span>
     </div>
     <div v-if="optimizer" class="facts-line">
       <span>{{ optimizer }}</span>

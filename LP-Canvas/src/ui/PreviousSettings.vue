@@ -29,6 +29,8 @@ function modeName(k: string) {
   return tx('图像尺寸')
 }
 function value(k: string, v: unknown) {
+  if (k === 'data.resolutions' && Array.isArray(v)) return v.join(' / ') + ' px'
+  if (k === 'data.bucket_step') return v ? v + ' px' : tx('自动')
   if (isWarmup(k) && v === 0) return tx('关闭')
   if (k === warmupRatio && typeof v === 'number') return Number((v * 100).toPrecision(12)) + '%'
   if (units[k] && typeof v === 'number') return display(v) + ' ' + units[k]

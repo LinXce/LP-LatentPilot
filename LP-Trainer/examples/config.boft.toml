@@ -1,0 +1,37 @@
+schema_version = 1
+
+[components]
+base_model = "moss_image_base"
+adapter = "boft"
+
+[model]
+root = "D:/LP-Demo/models/MOSS-Image-Base"
+offline = true
+
+[data]
+directory = "D:/LP-Demo/datasets/demo-8"
+resolution = 1024
+
+[boft]
+# 0 让引擎逐投影选择可用的块大小和级数。约束填 0 表示不限制旋转范数。
+block_size = 0
+stages = 0
+constraint = 0.0
+targets = "all"
+
+[training]
+optimizer = "muon"
+gradient_checkpointing = true
+max_steps = 20
+save_every = 10
+
+[runtime]
+# native、fp16、bf16、int8、fp8、nvfp4 只指定浮点主干投影的存储方式。
+base_storage = "bf16"
+auto_offload = true
+vae_tiling = true
+cache_dir = "D:/LP-Demo/cache/encoded"
+
+[output]
+parent = "D:/LP-Demo/runs"
+name = "demo-boft"

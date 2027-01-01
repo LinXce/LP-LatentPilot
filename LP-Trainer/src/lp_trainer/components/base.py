@@ -128,7 +128,7 @@ class BaseModel(ABC):
         return None
 
     def export_prefix(self, path: str) -> str:
-        """Map an internal projection to its external LoRA or LoKr key."""
+        """Map an internal projection to its external adapter key."""
         return path
 
     def reference_shapes(self, transformer=None):
@@ -199,6 +199,10 @@ class BaseModel(ABC):
     def estimate(self, cfg, parts, samples, trainable, tokens, *, optimizer_bytes=None):
         """Optional torch-free resource estimates, refined after text encoding."""
         return {"trainable": trainable}
+
+    def pipeline_placement(self, cfg, part, plan, free, host, initial, *, card=None):
+        """Optional torch-free cost model. Only mutate the supplied run-local schedule."""
+        return None
 
     def measure_tokens(self, cfg, parts, samples, *, bind=False, check=None, conditions=None):
         """Optional torch-free counts. Never include previews in training statistics."""

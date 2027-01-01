@@ -44,10 +44,12 @@ class KreaSession(FlowSession):
         physical, free = device_space(device, runtime)
         initial = place(run.resources, runtime, free)
         self.initial_offload = initial[0]
-        count, need, prefetch, pinned, staging = placement(
-            run.resources, runtime, free, available_host_bytes(), initial=initial)
-        self.offloaded = count
         first = first_adapted(cfg[run.adapter.id])
+        host = available_host_bytes()
+        choice = self.pipeline_placement(run.resources, free, host, initial)
+        count, need, prefetch, pinned, staging = choice or placement(
+            run.resources, runtime, free, host, initial=initial)
+        self.offloaded = count
         eager = checkpointing.resolve(run.resources, runtime, free, need, prefetch)
         retained, extra = (0, eager) if eager else retention(run.resources, cfg, first, (free or 0) - need - prefetch)
         run.emit("memory_plan", **run.selection.ids, **run.resources, free_device_bytes=physical,
@@ -78,7 +80,7 @@ class KreaSession(FlowSession):
         if prefetch:
             groups = [tuple(model.get_submodule(projection(i, p)) for p in PATHS) for i in range(count)]
             staged = enable_prefetch(model, count, device, run.emit, groups=groups, staging=staging)
-        staging = self.track_prefetch(staged)
+        staging = self.track_prefetch(staged, first=first)
         run.emit("acceleration", compute_mode=mode, fused_kernels=self.fused, krea2_fused_blocks=blocks,
                  prefetched_blocks=count if staged else 0, staging=staged and staging,
                  retained_attention_blocks=retained)

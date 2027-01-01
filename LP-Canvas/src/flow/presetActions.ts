@@ -47,6 +47,7 @@ export const pinSlot = (key: string) =>
 export function pinnedRows(node: Block) {
   if (!node.bundle?.fields.length) return []
   const slots = new Set(node.bundle.fields.map(pinSlot))
+  if (node.kind === 'adapter' && slots.has('lora.dora')) slots.add('components.adapter')
   return parameterRows(node).filter(
     (row) =>
       slots.has(pinSlot(row.key)) ||

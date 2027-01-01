@@ -35,3 +35,37 @@ def attach_projections(model, layout, build, *, named=False):
 def parameters(targets):
     return {f"{key}.{side}": getattr(adapter, side)
             for key, adapter in targets.items() for side in adapter.export_names}
+
+
+class ProjectionBinding:
+    """Standard training lifecycle for adapters that need only the selected projections."""
+
+    def __init__(self, run, backbone, layout, device, linear):
+        from ..components.adapters.base import uses_dropout
+        from ..components.rates import scaled_groups
+
+        self.run = run
+        options = run.cfg[run.adapter.id]
+        training = run.cfg.get("training", {})
+        precision = training.get("adapter_precision", "auto")
+        self.targets = attach_projections(
+            backbone, layout, lambda base: linear(base, options, device, precision=precision),
+        )
+        self.params = parameters(self.targets)
+        self.optimizer_groups = scaled_groups(self.params, layout, options, training.get("learning_rate", 1.))
+        self.layer_count = len(self.targets)
+        self.preserve_rng = uses_dropout(options)
+
+    def initialize(self, path):
+        from .weights import initialize_weights
+
+        self.run.adapter.check_source(path, self.run.component)
+        initialize_weights(path, self.targets, component=self.run.component)
+
+    def export(self, step, final, ema):
+        from .weights import export_weights
+
+        return export_weights(self.run.directory, self.run.cfg["output"]["name"], self.targets,
+                              step, self.run.run_id, component=self.run.component, method=self.run.adapter.id,
+                              final=final, ema=ema, adapter_revision=self.run.adapter.revision,
+                              precision=self.run.cfg["output"].get("precision", "bf16"))

@@ -47,6 +47,12 @@ LRESULT hit(HWND window, LPARAM point, bool draggable) {
     RECT rect;
     GetClientRect(window, &rect);
     if (!IsZoomed(window)) {
+        // The ready canvas draws its own caption buttons right up to the
+        // client edges. Let the WebView hit-test that area (including its
+        // own resize strips). A non-client hit here would swallow the click.
+        if (!draggable && PtInRect(&rect, pt) &&
+            pt.x >= rect.right - scale(window, 3 * 46) && pt.y < scale(window, 56))
+            return HTCLIENT;
         const int border = scale(window, 5);
         bool left = pt.x < border, right = pt.x >= rect.right - border;
         if (pt.y < border) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;

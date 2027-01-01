@@ -13,7 +13,15 @@ const entries = computed(() => {
   return favorites.value.map((key) => ({
     key,
     owners: active.flatMap(({ node, name, shared, rows }) => {
-      const fields = rows.filter((row) => favoriteKey(row.key) === key)
+      const fields = rows.filter(
+        (row) =>
+          favoriteKey(row.key) === key ||
+          (key === 'lora.dora' &&
+            node.kind === 'adapter' &&
+            row.key === 'components.adapter' &&
+            (row.value === 'lora' || row.value === 'dora') &&
+            !favorites.value.includes('components.adapter')),
+      )
       return fields.length ? [{ node, name, shared, fields }] : []
     }),
   }))

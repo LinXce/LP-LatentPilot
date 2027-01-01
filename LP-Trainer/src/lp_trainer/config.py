@@ -13,7 +13,7 @@ from .components.base import optimizer_field as optimizer_field
 from .components.selection import Selection
 from .config_fields import COMMON_FIELDS, fields_for, parse_value, validate_prompt_rows
 from .config_paths import resolve_path, search_dirs, validate_model_paths, validate_output
-from .data.size import SIZE_FIELDS, inactive_size
+from .data.size import SIZE_FIELDS, active_size, bucket_stride
 from .data.size import mp_pixels as mp_pixels
 from .data.slider_options import SLIDER_REQUIRED, validate_slider
 from .files import UserError, validate_name
@@ -226,10 +226,10 @@ def _explicit_items(raw, fields, *, models_only, data_only):
 
 def _resolve_values(items, fields: dict[str, Field], selected: Selection, base):
     # Defaults apply to the active unit only. Old files keep their exact resolved shape.
-    inactive = inactive_size(items)
+    active = active_size(items)
     config = {}
     for key, field in fields.items():
-        if key == inactive:
+        if key in SIZE_FIELDS and key != active:
             continue
         if field.required and key not in items:
             raise UserError(f"缺少 {key}")
@@ -245,6 +245,10 @@ def _resolve_values(items, fields: dict[str, Field], selected: Selection, base):
             config.setdefault(group, {})[name] = value
         else:
             config[key] = value
+    data = config["data"]
+    bucket_stride(data, selected.model.stride)
+    if not data["buckets"]:
+        data["bucket_step"] = 0
     return config
 
 

@@ -10,7 +10,7 @@ from lp_trainer.components.registry import REGISTRY
 from lp_trainer.data.exposures import batch_detail
 from lp_trainer.data.report import summarize
 from lp_trainer.data.samples import measure_captions, scan, tag_digest
-from lp_trainer.data.size import inactive_size
+from lp_trainer.data.size import SIZE_FIELDS, active_size
 from lp_trainer.files import UserError, sha256
 from lp_trainer.host_memory import available_host_bytes
 from lp_trainer.identity import actual_hashes, input_identity
@@ -149,8 +149,10 @@ def _training_card(cfg, decision):
 def _inspect(roots, comp, scope, emit, check):
     cfg = comp.cfg
     selection = REGISTRY.resolve(cfg)
-    inactive = {inactive_size(comp.sources),
-                "training.max_steps" if cfg["training"]["max_epochs"] else "training.max_epochs"}
+    inactive = set(SIZE_FIELDS) - {active_size(comp.sources)}
+    if not cfg["data"]["buckets"]:
+        inactive.add("data.bucket_step")
+    inactive.add("training.max_steps" if cfg["training"]["max_epochs"] else "training.max_epochs")
     if cfg["training"].get("stages"):
         inactive.update(("training.max_steps", "training.max_epochs"))
     else:
@@ -272,7 +274,8 @@ def _inspect(roots, comp, scope, emit, check):
         runtime = cfg["runtime"]
         host = (available_host_bytes() if scope == "train" and runtime["device"] == "cuda"
                 and runtime.get("weight_prefetch") != "off" and not runtime.get("low_vram") else None)
-        estimates["schedule"] = preview_schedule(cfg, estimates, card if scope == "train" else None, host=host)
+        estimates["schedule"] = preview_schedule(cfg, estimates, card if scope == "train" else None,
+                                                 host=host, model=selection.model, part=transformer)
     if scope == "train" and checked and comp.branch.groups.get("runtime") and result["state"] == "ready":
         if offer := batch_history.select(roots.home, cfg, checked, card, identity, comp.acceleration, check):
             result["batch_offer"] = offer

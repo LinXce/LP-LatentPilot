@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
 import ParamSelect from './ParamSelect.vue'
+import LoraPlus from './LoraPlus.vue'
+import { plusKey } from '../flow/adapterMode'
 import PromptShortcut from '../prompts/PromptShortcut.vue'
 import AdaptiveMode from './AdaptiveMode.vue'
 import { checkpointKey, hasCheckpointMode } from '../flow/checkpointMode'
@@ -22,8 +24,16 @@ import { isUnit } from '../flow/parameterUnits'
 import { isWarmup } from '../flow/warmup'
 import VramPicker from './VramPicker.vue'
 import { budgetKey, vramContext } from '../flow/vramPresets'
-import { isSize, mpKey } from '../flow/size'
-import { commitField, fieldInput, fieldKeydown, rejection, setField, catalogFor } from '../flow/fields'
+import { isSize, mpKey, multiKey, stepKey } from '../flow/size'
+import {
+  commitField,
+  editorText,
+  fieldInput,
+  fieldKeydown,
+  rejection,
+  setField,
+  catalogFor,
+} from '../flow/fields'
 import { unavailability } from '../flow/parameterRows'
 import { current, doc, readonly, select } from '../flow/editor'
 import { specs, snapshot } from '../client'
@@ -50,7 +60,17 @@ const showTier = computed(
   () => props.name === budgetKey && !!vramContext(doc.value, props.node, snapshot.value),
 )
 const caption = computed(() => props.field.editorLabel ?? label(props.name))
-const shortCaption = computed(() => props.field.editorLabel ?? inlineLabel(props.name))
+const shortCaption = computed(() => {
+  if (props.host.kind === 'dataset' || props.host.kind === 'buckets') {
+    if (props.name === stepKey) return tx('步长')
+    if (props.name === 'data.buckets' && props.value) return tx('分桶')
+  }
+  if (props.host.kind === 'adapter' || props.host.kind === 'new_lora') {
+    if (props.name === 'lora.rank') return 'Rank'
+    if (props.name === 'lora.alpha') return 'Alpha'
+  }
+  return props.field.editorLabel ?? inlineLabel(props.name)
+})
 const accessibleName = computed(
   () =>
     caption.value +
@@ -97,7 +117,7 @@ function toggle() {
       @click.capture="focus"
     />
     <button
-      v-else-if="field.path || field.type === 'list'"
+      v-else-if="field.path || (field.type === 'list' && name !== multiKey)"
       class="prop"
       :disabled="readonly && name !== rankKey"
       :aria-haspopup="name === rankKey ? 'dialog' : undefined"
@@ -113,6 +133,17 @@ function toggle() {
       </b>
       <component :is="field.path ? Folder : ChevronRight" :size="13" />
     </button>
+    <div v-else-if="name === plusKey" class="prop inline-setting">
+      <LoraPlus
+        :node="node"
+        :field="field"
+        :value="value"
+        :id="id"
+        :disabled="readonly"
+        compact
+        @focus="focus"
+      />
+    </div>
     <div v-else-if="isValidation(name)" class="prop inline-setting">
       <ValidationMode
         :node="node"
@@ -159,7 +190,7 @@ function toggle() {
       <IntervalMode v-if="interval" :node="node" :interval="interval" compact />
       <VramPicker v-if="showTier" :node="node" compact @focus="focus" />
       <label
-        v-else-if="!interval && (!isUnit(name) || isSize(name))"
+        v-else-if="!interval && name !== multiKey && (!isUnit(name) || isSize(name))"
         :for="field.choices.length ? undefined : id"
         :class="{ 'size-hint': isSize(name), 'size-estimate': isSize(name) && name !== mpKey }"
       >
@@ -199,20 +230,21 @@ function toggle() {
       </ParamSelect>
       <input
         v-else
+        :key="name"
         :id="id"
         :aria-label="accessibleName"
-        :type="field.type === 'str' ? 'text' : 'number'"
-        :class="{ 'size-input': isSize(name) }"
-        :placeholder="placeholder"
-        step="any"
+        :type="field.type === 'str' || name === multiKey ? 'text' : 'number'"
+        :class="{ 'size-input': isSize(name), 'multi-input': name === multiKey }"
+        :placeholder="name === stepKey ? tx('自动') : placeholder"
+        :step="name === stepKey || isSize(name) ? field.multiple_of || 'any' : 'any'"
         :min="isDuration(name) ? 1 : (field.minimum ?? undefined)"
         :max="field.maximum ?? undefined"
         :title="rejection(node, name) || String(value ?? '')"
         :aria-invalid="rejection(node, name) ? true : undefined"
-        :value="value"
+        :value="name === stepKey && !value ? '' : editorText(value, name)"
         :disabled="readonly"
         @focus="focus"
-        @keydown="fieldKeydown($event, node, name, value)"
+        @keydown="fieldKeydown($event, node, name, name === stepKey && !value ? '' : value)"
         @input="fieldInput($event, node, name, value)"
         @change="commitField(node, name, $event)"
       />
@@ -340,7 +372,11 @@ function toggle() {
     display: none;
   }
 }
-@container (max-width: 192px) {
+.inline-setting .multi-input {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 224px) {
   .inline-setting .size-estimate {
     display: none;
   }

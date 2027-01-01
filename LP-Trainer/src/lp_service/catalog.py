@@ -140,7 +140,7 @@ def dependency_nodes():
         result[kind]["inputs"] = [socket("base", "底模")]
     result["train_stage"]["inputs"] = [socket("adapted", "训练模型")]
     result["train_stage"]["fields"] = [*("training." + k for k in TRAINING),
-                                 *(m + "." + k for m in ("lora", "lokr") for k in SCOPE)]
+                                 *(m + "." + k for m in REGISTRY.adapters for k in SCOPE)]
     result["dataset"]["inputs"] = [socket("subset", NAMES["subset"], many=True)]
     result["train"]["inputs"] = [
         socket("adapted", "训练模型"),

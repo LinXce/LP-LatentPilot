@@ -18,7 +18,7 @@ import {
   detailRowPitch,
   type StageBlock,
 } from '../flow/dimensions'
-import { fieldOwner } from '../flow/preparation'
+import { focusSetting } from './setup'
 import { hints } from '../flow/hints'
 import { computed, useId } from 'vue'
 import Observation from '../run/Observation.vue'
@@ -50,6 +50,7 @@ import { fieldsFor } from '../flow/fields'
 const emit = defineEmits<{
   editSettings: [id: string, key?: string]
   toggleDetails: [id: string]
+  toggleFold: [id: string]
   previewSize: [id: string, size?: Pick<StageBlock, 'card_scale' | 'card_width'>]
   previewRows: [id: string, rows?: number]
   resizeRows: [id: string, rows: number, revealAll?: boolean]
@@ -118,9 +119,6 @@ function scrollDetails(e: WheelEvent) {
   const unit = e.deltaMode === 1 ? detailRowPitch : e.deltaMode === 2 ? list.clientHeight : 1
   list.scrollTop += e.deltaY * unit
 }
-function openField(key: string) {
-  jump(fieldOwner(doc.value, n.value, key, specs.value).id, key)
-}
 function chooseTarget() {
   edit({ target: n.value.id })
   jump(n.value.id)
@@ -184,7 +182,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
         class="count"
         :title="warnings.map((h) => h.message).join('，')"
         :aria-label="warnings[0].message"
-        @click="openField(warnings[0].field || '')"
+        @click="focusSetting(n.id, warnings[0].field)"
       >
         {{ warnings.length }}
       </button>
@@ -192,7 +190,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
         v-if="!compact"
         :aria-label="tx('折叠或展开节点')"
         :disabled="readonly"
-        @click="patch(n.id, { folded: !n.folded })"
+        @click="emit('toggleFold', n.id)"
       >
         <component :is="n.folded ? ChevronDown : ChevronUp" :size="15" />
       </button>

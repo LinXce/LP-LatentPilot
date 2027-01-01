@@ -11,7 +11,7 @@ import { issueText } from './fieldIssues'
 import { parameterRows } from './parameterRows'
 import { label } from './labels'
 import { branchIndex } from './branches'
-import { mpKey, mpUpgrade } from './size'
+import { optionalSizeFields, sizeUpgrade } from './size'
 import { computed, ref, shallowRef, watch } from 'vue'
 import type { Workflow, Capabilities } from './types'
 import { connecting, notify, online, snapshot } from '../client'
@@ -224,15 +224,15 @@ export async function preflight(
         }
         return
       }
-      const unsupported = flow.nodes.find(
-        (n) => branch.has(n.id) && mpKey in n.params && fieldsFor(n)[mpKey]?.editorOnly,
-      )
-      if (unsupported) {
+      for (const n of flow.nodes) {
+        if (!branch.has(n.id)) continue
+        const field = optionalSizeFields.find((key) => key in n.params && fieldsFor(n)[key]?.editorOnly)
+        if (!field) continue
         check.value = {
           id: '',
           scope,
           state: 'failed',
-          error: { message: mpUpgrade(), node: unsupported.id, field: mpKey },
+          error: { message: sizeUpgrade(field), node: n.id, field },
         }
         return
       }

@@ -144,7 +144,8 @@ watch(activePage, () => {
   expanded.value = false
 })
 watch([activePage, readonly], closeTuning)
-watch(focus, ({ fit }) => {
+watch(focus, ({ fit, id }) => {
+  if (id) expanded.value = false
   if (parameterMode.value && fit) resumeView.value = false
 })
 function hideLibrary() {

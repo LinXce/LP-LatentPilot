@@ -94,7 +94,7 @@ def measure(part, cfg, samples, *, bind=False, check=None, stride=16, encode=Non
     maximum = 0
     for row in samples:
         size = length(row["prompt"], row["caption"] or row["image"])
-        if not row["flip"]:
+        if not row["flip"] and not row.get("scale_variant"):
             observed.append(size)
         longest = size if row.get("validation") else max(empty, size)
         maximum = max(maximum, longest)

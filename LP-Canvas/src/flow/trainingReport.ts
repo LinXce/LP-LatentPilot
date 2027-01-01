@@ -1,3 +1,6 @@
+import type { AdapterId } from './methods.ts'
+import { tx } from '../i18n/core.ts'
+
 export interface SourceUse {
   index: number
   name: string
@@ -27,6 +30,9 @@ interface Projection {
   name: string
   trainable: number
   factor?: number
+  block_size?: number
+  stages?: number
+  block_count?: number
 }
 export interface LayerRange {
   index: number
@@ -45,11 +51,21 @@ export interface LayerReport {
   depth: number
   names: string[]
   next_step: number
-  method: 'lora' | 'lokr'
+  method: AdapterId
   up_lr_ratio: number
   dora_lr_ratio?: number
   stage?: { index: number; blocks: number[]; projections: string[]; modulation: boolean }
   ranges: LayerRange[]
+}
+
+export function butterflySummary(ranges: LayerRange[] = []) {
+  const shapes = new Set<string>()
+  for (const group of ranges) {
+    for (const { block_size, stages } of group.projections) {
+      if (block_size && stages) shapes.add(tx('块大小 {0} · {1} 级', block_size, stages))
+    }
+  }
+  return [...shapes].join(' / ')
 }
 
 export function layerMatrix(plan: LayerReport) {

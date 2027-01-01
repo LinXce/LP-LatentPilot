@@ -150,13 +150,13 @@ class Stages(unittest.TestCase):
                 self.assertTrue(torch.equal(t, right[key]), (file.name, key))
 
     def test_exact_resume_through_boundaries_and_extend(self):
-        for mode in ("adamw", "muon", "lokr"):
+        for mode in ("adamw", "muon", "lokr", "loha", "boft"):
             with self.subTest(mode=mode):
                 raw = deepcopy(self.raw)
-                if mode == "lokr":
-                    raw["components"] = dict(adapter="lokr")
+                if mode in ("lokr", "loha", "boft"):
+                    raw["components"] = dict(adapter=mode)
                     del raw["lora"]
-                    raw["lokr"] = dict(rank=2, alpha=4.)
+                    raw[mode] = dict(block_size=4, stages=2) if mode == "boft" else dict(rank=2, alpha=4.)
                 else:
                     raw["training"]["optimizer"] = mode
                 raw["training"]["stages"][-1]["schedule"] = "cosine"

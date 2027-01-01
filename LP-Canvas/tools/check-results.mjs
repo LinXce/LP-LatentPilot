@@ -154,7 +154,7 @@ await withPage(async (page, server) => {
   assert.ok((await page.evaluate(() => window.copiedPath)).endsWith('.safetensors'))
   await shot('weight')
   await btn('指标', panel).click()
-  assert.match(await body.locator('.facts').innerText(), /本次训练用时/)
+  assert.match(await body.locator('.facts').innerText(), /已用时/)
   assert.doesNotMatch(await body.locator('.facts').innerText(), /剩余/)
   await btn('查看产物', body).click()
   await btn('展开监视器').click()

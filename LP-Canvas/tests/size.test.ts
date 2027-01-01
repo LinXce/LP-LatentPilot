@@ -5,10 +5,15 @@ import { effective, expandParts, mergeParts } from '../src/flow/modules.ts'
 import { differences, exchange } from '../src/flow/documents.ts'
 import { fieldOwner } from '../src/flow/preparation.ts'
 import { hints } from '../src/flow/hints.ts'
+import { updateMode } from '../src/flow/conditional.ts'
 import {
   alignedSide,
   enableSizeEditor,
   mpKey,
+  multiKey,
+  stepKey,
+  parseResolutions,
+  resolutionList,
   resolutionKey,
   sizeChange,
   sizeKey,
@@ -134,11 +139,74 @@ test('a shared MP replaces a local side, preserves it on detach and cannot be bo
 test('an older catalog exposes a marked editor only, never claims engine support', () => {
   const live = structuredClone(offline)
   const part = live.capabilities.nodes.buckets.module!
-  part.fields = part.fields.filter((k) => k !== mpKey)
-  for (const c of Object.values(live.catalogs)) delete c.fields[mpKey]
+  const unsupported = [mpKey, multiKey, stepKey]
+  part.fields = part.fields.filter((k) => !unsupported.includes(k))
+  for (const c of Object.values(live.catalogs)) for (const key of unsupported) delete c.fields[key]
   enableSizeEditor(live, offline)
   enableSizeEditor(live, offline)
-  assert.equal(part.fields.filter((k) => k === mpKey).length, 1)
-  for (const c of Object.values(live.catalogs)) assert.equal(c.fields[mpKey].editorOnly, true)
-  for (const c of Object.values(offline.catalogs)) assert.equal(c.fields[mpKey].editorOnly, undefined)
+  for (const key of unsupported) {
+    assert.equal(part.fields.filter((k) => k === key).length, 1)
+    for (const c of Object.values(live.catalogs)) assert.equal(c.fields[key].editorOnly, true)
+    for (const c of Object.values(offline.catalogs)) assert.equal(c.fields[key].editorOnly, undefined)
+  }
+})
+
+test('multiple reference sides round trip independently of an exact MP draft and bucket grid', () => {
+  for (const kind of ['dataset', 'buckets', 'value']) {
+    const original = newBlock(kind, 0, 0, { [mpKey]: 1 })
+    const multi = { ...original, ...sizeChange(original, multiKey, fields) }
+    assert.deepEqual(multi.params, { [multiKey]: [512, 768, 1024] })
+    const custom = { ...multi, ...sizeChange(multi, multiKey, fields, [960, 512, 512]) }
+    const single = next(custom, resolutionKey)
+    assert.deepEqual(single.params, { [resolutionKey]: 992 })
+    assert.deepEqual(next(single, mpKey).params, { [mpKey]: 1 })
+    const again = { ...single, ...sizeChange(single, multiKey, fields) }
+    assert.deepEqual(again.params, { [multiKey]: [512, 960] })
+    assert.deepEqual(next(again, mpKey).params, { [mpKey]: 1 })
+    assert.deepEqual(sizeChange(again, multiKey, fields).params, multi.params)
+  }
+  const grid = { [multiKey]: [512, 768, 1024], [stepKey]: 64, 'data.buckets': true }
+  const square = updateMode(grid, {}, 'data.buckets', false, 'dataset', fields)
+  assert.equal(square.params[stepKey], undefined)
+  assert.equal(square.inactive[stepKey], 64)
+  assert.deepEqual(
+    updateMode(square.params, square.inactive, 'data.buckets', true, 'dataset', fields).params,
+    grid,
+  )
+})
+
+test('multiple size parsing, step constraints and invalid workflow imports', () => {
+  const multi = fields[multiKey]
+  assert.deepEqual(parseResolutions('1024，512 768、512; 1024', multi), [512, 768, 1024])
+  for (const input of ['', ' ', '0', '511', '-64', '0x100', '1.5', '64,NaN', '4096', '512x768'])
+    assert.throws(() => parseResolutions(input, multi))
+  for (const bad of [[], [true], ['64'], [64, 15], {}]) assert.throws(() => resolutionList(bad, multi))
+  const w = example()
+  const host = data(w)
+  host.params = { [multiKey]: [64, 128], [stepKey]: 128 }
+  assert.ok(hints(w, host, specs.dataset, fields).some((e) => e.field === stepKey))
+  host.params[stepKey] = 32
+  assert.equal(hints(w, host, specs.dataset, fields).filter((e) => e.field === stepKey).length, 0)
+  host.params[mpKey] = 1
+  assert.throws(() => readWorkflow(JSON.stringify(w)), /只能设置一个/)
+})
+
+test('multi-size providers own the same slot across split, merge and submission', () => {
+  const w = example()
+  const host = data(w)
+  host.params = { [resolutionKey]: 768, [stepKey]: 64 }
+  const src = newBlock('value', 0, 0, { [multiKey]: [512, 1024] }, 'scales')
+  w.nodes.push(src)
+  w.edges.push(link(src.id, host.id, 'value'))
+  assert.equal(fieldOwner(w, host, resolutionKey, specs), src)
+  assert.equal(fieldOwner(w, host, mpKey, specs), src)
+  const draft = readWorkflow(JSON.stringify(w))
+  assert.deepEqual(effective(draft, data(draft)), { [multiKey]: [512, 1024], [stepKey]: 64 })
+  const split = { ...w, ...expandParts(w, host, specs, 'buckets') }
+  const sent = exchange(split, version)
+  assert.deepEqual(data(sent).params, {})
+  assert.deepEqual(sent.nodes.find((n) => n.kind === 'buckets')!.params, { [stepKey]: 64 })
+  const detached = { ...split, edges: split.edges.filter((e) => e.source !== src.id) }
+  const merged = { ...detached, ...mergeParts(detached, data(detached), specs, 'buckets') }
+  assert.deepEqual(effective(merged, data(merged)), host.params)
 })

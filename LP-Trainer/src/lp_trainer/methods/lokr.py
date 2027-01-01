@@ -6,14 +6,11 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from ..components.adapters.base import uses_dropout
 from ..components.adapters.lokr_layout import effective_alpha, factor_shapes
-from ..components.rates import scaled_groups
 from ..kernels import lokr
 from ..kernels.registry import allows
 from .branch import compute_dtype, mask_residual
-from .projections import attach_projections, parameters
-from .weights import export_weights, initialize_weights
+from .projections import ProjectionBinding
 
 
 class LoKrLinear(nn.Module):
@@ -72,27 +69,9 @@ class LoKrLinear(nn.Module):
         return frozen + (delta * self.scale).to(frozen.dtype)
 
 
-class LoKrBinding:
+class LoKrBinding(ProjectionBinding):
     def __init__(self, run, backbone, layout, device):
-        self.run = run
-        options = run.cfg[run.adapter.id]
-        precision = run.cfg.get("training", {}).get("adapter_precision", "auto")
-        self.targets = attach_projections(backbone, layout, lambda base: LoKrLinear(base, options, device, precision=precision))
+        super().__init__(run, backbone, layout, device, LoKrLinear)
         mix, projection = allows(run.cfg, "lokr_mix"), allows(run.cfg, "lokr_projection")
         if mix or projection:
             self.mix_plan = lokr.enable(self.targets.values(), device, run.emit, mix=mix, projection=projection)
-        self.params = parameters(self.targets)
-        self.optimizer_groups = scaled_groups(self.params, layout, options,
-                                              run.cfg.get("training", {}).get("learning_rate", 1.))
-        self.layer_count = len(self.targets)
-        self.preserve_rng = uses_dropout(options)
-
-    def initialize(self, path):
-        self.run.adapter.check_source(path, self.run.component)
-        initialize_weights(path, self.targets, component=self.run.component)
-
-    def export(self, step, final, ema):
-        return export_weights(self.run.directory, self.run.cfg["output"]["name"], self.targets,
-                              step, self.run.run_id, component=self.run.component, method=self.run.adapter.id,
-                              final=final, ema=ema, adapter_revision=self.run.adapter.revision,
-                              precision=self.run.cfg["output"].get("precision", "bf16"))

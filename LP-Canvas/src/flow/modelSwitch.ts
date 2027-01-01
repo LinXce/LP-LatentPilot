@@ -1,4 +1,6 @@
 import { operatorKeys, placementKeys, reconcileFields, swapRates, updateMode } from './conditional.ts'
+import { adapterIds } from './methods.ts'
+import { isRateTable, rateIssue } from './blockRates.ts'
 import { mayPlanBF16 } from './acceleration.ts'
 import { operatorAdapter } from './operatorContext.ts'
 import { providers } from './valueLinks.ts'
@@ -64,26 +66,24 @@ const specific = new Set([
   'training.uniform_mix',
   'lora.mod_rank',
   'lora.mod_alpha',
-  'lora.blocks',
-  'lora.block_lr',
   'lora.block_ranks',
-  'lokr.block_lr',
-  'lora.targets',
-  'lora.projections',
-  'lokr.blocks',
-  'lokr.targets',
-  'lokr.projections',
+  'boft.block_size',
+  'boft.stages',
+  ...adapterIds.flatMap((id) => ['blocks', 'targets', 'projections', 'block_lr'].map((k) => id + '.' + k)),
 ])
 
 function migrate(params: Params, base: string, from: string) {
   const layout = offline.capabilities.components.base_models?.find((m) => m.id === base)?.projections
   if (!layout) return {}
-  const fields = {
-    ...offline.catalogs[base + '/lora']?.fields,
-    ...offline.catalogs[base + '/lokr']?.fields,
-  }
+  const fields: Catalog['fields'] = Object.assign(
+    {},
+    ...adapterIds.map((id) => offline.catalogs[base + '/' + id]?.fields),
+  )
   const next: Params = {}
   for (const [k, v] of Object.entries(params)) {
+    // Do not carry an out-of-range multiplier into a shorter model. Its full
+    // table remains in the original base's draft.
+    if (isRateTable(k) && rateIssue(v, layout.depth)) continue
     if (k === 'lora.block_ranks') {
       // Rank plans are costed against the owning model's actual projection
       // dimensions. Preserve the old draft even if the depths happen to match.
@@ -108,7 +108,7 @@ function migrate(params: Params, base: string, from: string) {
     if (field.choices.length && !field.choices.includes(v as string)) continue
     next[k] = v
   }
-  for (const method of ['lora', 'lokr']) {
+  for (const method of adapterIds) {
     const [target, blocks, projections] = ['targets', 'blocks', 'projections'].map((k) => method + '.' + k)
     const ids = params[blocks]
     const chosen = params[projections]
@@ -149,8 +149,8 @@ function profile(n: Block, from: string, to: string): Block {
   const hidden = 'hidden_' + method
   const inactive = parked || hidden + to in drafts ? update(parked ?? {}, hidden) : undefined
   if (prodigy) swapRates(params, inactive!)
-  if (method) {
-    const other = method === 'lora' ? 'lokr' : 'lora'
+  for (const other of adapterIds) {
+    if (!method || other === method) continue
     if (drafts[other]) drafts[other] = update(drafts[other], other)
     if (drafts['hidden_' + other])
       drafts['hidden_' + other] = update(drafts['hidden_' + other], 'hidden_' + other)

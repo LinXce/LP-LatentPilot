@@ -45,7 +45,7 @@ One batch unit represents a pair. Buckets, membership in training or validation,
 
 The negative endpoint describes what negative adapter strength should produce. The negative sampling prompt is a separate control. Keep the subject and scene alike. Identical endpoints, including distinct strings that encode identically, are rejected.
 
-There is no image dataset or VAE image cache for text mode, but all required base components are checked. The model alignment and resolution or MP budget define square noise. Dynamic budgeting uses the longest condition. Each batch unit uses fresh noise and one epoch contains one update. Use steps, no validation split and zero caption dropout. Image-based calibration requires precomputed statistics.
+There is no image dataset or VAE image cache for text mode, but all required base components are checked. The chosen size limits and alignment define the square noise shapes. Dynamic budgeting uses the longest condition. Each batch unit uses fresh noise. An epoch has one update per distinct noise size. Use steps, no validation split and zero caption dropout. Image-based calibration requires precomputed statistics.
 
 ## Native TOML
 

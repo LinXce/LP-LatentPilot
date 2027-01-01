@@ -4,6 +4,28 @@ import contract from './contract-v1.json' with { type: 'json' }
 import { operatorReport } from '../src/run/operatorEvents.ts'
 import { cacheDiagnosis, diagnosis, executionDiagnosis } from '../src/run/diagnosis.ts'
 
+test('the prefetch report distinguishes final residency and includes one-time copies', () => {
+  const report = operatorReport({
+    event: 'kernel_dispatch',
+    seq: 1,
+    time: 0,
+    operators: {
+      weight_prefetch: {
+        initial_blocks: 0,
+        selected_blocks: 42,
+        prefetched_blocks: 42,
+        staging: false,
+        window_slots: 2,
+        streaming_blocks: 30,
+        retained_blocks: 12,
+        copy_bytes: 1.5 * 2 ** 30,
+        retained_copy_bytes: 2 ** 29,
+      },
+    },
+  })!
+  assert.match(report.lines[0], /结束时 2 槽 · 流水 30 块 · 额外驻留 12 块.*累计 1.50 GiB/)
+})
+
 test('NVFP4 weight decode is distinct from the optional four-bit input gradient', () => {
   const report = operatorReport({
     event: 'kernel_dispatch',

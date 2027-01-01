@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
-import { estimateLoRA, parseLayers, ranges } from '../flow/layers'
+import { estimateBOFT, estimateLoRA, parseLayers, ranges } from '../flow/layers'
 import { notify } from '../notifications'
 import type { Params, ProjectionSchema } from '../flow/types'
 const props = defineProps<{
@@ -43,6 +43,16 @@ const names = computed(() => {
 })
 const count = computed(() => {
   const p = props.params
+  if (method.value === 'loha' && p['loha.rank'])
+    return 2 * estimateLoRA(active.value.length, names.value, Number(p['loha.rank']), props.layout)
+  if (method.value === 'boft' && p['components.adapter'] === 'boft')
+    return estimateBOFT(
+      active.value.length,
+      names.value,
+      Number(p['boft.block_size'] ?? 0),
+      Number(p['boft.stages'] ?? 0),
+      props.layout,
+    )
   if (method.value !== 'lora' || !Object.hasOwn(p, 'lora.rank') || p['lora.groups']?.toString()) return
   const ranks = p['lora.block_ranks'] as number[] | undefined
   const units = active.value.reduce((n, i) => n + (ranks?.[i] || Number(p['lora.rank'])), 0)

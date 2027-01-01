@@ -20,6 +20,7 @@ CARRY = {
     "LP-Canvas/Start-Canvas.ps1", "LP-Canvas/THIRD_PARTY.md", "LP-Canvas/docs/用户节点手册.md",
     "LP-Trainer/pyproject.toml", "LP-Trainer/THIRD_PARTY.md", "LP-Trainer/requirements-mcp.txt",
     "LP-Trainer/tools/serve_mcp.py", "LP-Trainer/docs/19-Agent接入.md", "LP-Trainer/docs/20-Slider-LoRA.md",
+    "LP-Trainer/examples/config.loha.toml", "LP-Trainer/examples/config.boft.toml",
     "LP-Trainer/tools/compare_runs.py", "LP-Trainer/README.md", "LP-Trainer/CHANGELOG.md",
     "LP-Canvas/README.md", "LP-Canvas/CHANGELOG.md",
     *("LP-Trainer/requirements-" + key + ".txt" for key in LOCKS),

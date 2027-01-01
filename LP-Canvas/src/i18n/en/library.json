@@ -612,5 +612,6 @@
   "FP8 存储，使用 BF16 编码文本。": "FP8 storage with BF16 text encoding.",
   "六位分组，使用 BF16 编码文本。": "Six-bit groups with BF16 text encoding.",
   "预览与当前量化选项不一致，请重新核对": "Preview differs from current quantization settings. Check again.",
-  "正在核对底模": "Verifying model"
+  "正在核对底模": "Verifying model",
+  "检查已有的微调权重": "Inspect existing adapter weights"
 }

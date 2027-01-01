@@ -54,7 +54,7 @@ const fmt = (n: number) => n.toLocaleString(uiLocale(), { maximumFractionDigits:
         <div class="counts">
           <span v-if="s.files">
             {{ tx('训练 {0} {1}', s.files, paired ? tx('对') : tx('张')) }}
-            <template v-if="s.variants > s.files">{{ tx('· 翻转后 {0} 份', s.variants) }}</template>
+            <template v-if="s.variants > s.files">{{ tx('· 处理后 {0} 份', s.variants) }}</template>
             {{
               tx(
                 '× {0}{1} 次',

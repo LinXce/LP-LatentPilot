@@ -5,7 +5,7 @@ import { fieldsFor } from '../flow/fields'
 import {
   alignedSide,
   mpKey,
-  mpUpgrade,
+  sizeUpgrade,
   resolutionKey,
   sizeKey,
   rememberedMP,
@@ -25,7 +25,7 @@ const remembered = computed(() => rememberedMP(props.node, props.value, fields.v
       {{ tx('· 切回 MP 恢复 {0}', remembered) }}
     </template>
   </small>
-  <small v-else-if="fields[mpKey]?.editorOnly" class="mp-limit warning">{{ mpUpgrade() }}</small>
+  <small v-else-if="fields[mpKey]?.editorOnly" class="mp-limit warning">{{ sizeUpgrade(mpKey) }}</small>
   <small v-else class="mp-limit" :title="tx('分桶根据原图比例向下对齐，不放大小图')">
     {{
       tx(

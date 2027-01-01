@@ -84,7 +84,7 @@ class PackedInputTests(unittest.TestCase):
         self.assertEqual(report(part), {"count": 6, "source": {"NVFP4": 3, "BF16": 3}})
         with self.assertRaisesRegex(UserError, "NVFP4"):
             validate_int8(part, "int8")
-        for storage in ("native", "int8", "fp8"):
+        for storage in ("native", "fp16", "bf16", "int8", "fp8"):
             model = assign(tiny_moss(), part, "transformer", dtype=torch.bfloat16, storage=storage)
             for i, key in enumerate("qkv", 1):
                 layer = model.layers[0].proj[key]

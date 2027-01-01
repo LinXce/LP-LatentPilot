@@ -5,6 +5,7 @@ from math import prod
 
 from ..optimizer_spec import buffer_bytes, muon_blocks
 from . import checkpointing
+from .adapters.structured import working_set
 from .projection_policy import first_adapted
 from .scheduling import checkpoint_mode, schedule
 
@@ -48,8 +49,10 @@ def prefetch_enabled(runtime):
     return not runtime.get("low_vram") and allows({"runtime": runtime}, "weight_prefetch")
 
 
-def preview_schedule(cfg, plan, card, *, host=None):
-    """Describe the minimum placement. Never bind volatile free memory into run identity."""
+def preview_schedule(cfg, plan, card, *, host=None, model=None, part=None):
+    """Use a detached schedule. Never bind volatile free memory into run identity."""
+    from .pipeline_plan import eligible
+
     runtime = cfg["runtime"]
     result = dict(plan["schedule"], checkpoint=checkpoint_mode(cfg))
     available = device_budget(runtime) or None
@@ -59,8 +62,15 @@ def preview_schedule(cfg, plan, card, *, host=None):
     need = ring = 0
     if available is not None or not result["automatic"]:
         count, need = place(plan, runtime, available)
+        choice = None
+        if model and part and available and host and eligible(cfg, plan):
+            choice = model.pipeline_placement(cfg, part, dict(plan, schedule=result),
+                                              available, host, (count, need), card=card)
+        if choice:
+            count, need, ring, pinned, staging = choice
+            result.update(prefetch_host_bytes=pinned, prefetch_staging=staging)
         result.update(planned_blocks=count, planned_bytes=need)
-        if prefetch_enabled(runtime):
+        if not choice and prefetch_enabled(runtime):
             ring, pinned, staging = prefetch_window(plan, count, available, need, host, 0)
             if host is not None and count >= 2:
                 if ring:
@@ -108,7 +118,7 @@ def budget_updates(plan, largest, kind, *, shapes=(), options=None):
 
 
 def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed, scratch,
-                  *, extra_checkpoint_after=None, optimizer_bytes=None, eager_per_row=0):
+                  *, extra_checkpoint_after=None, optimizer_bytes=None, eager_per_row=0, policy=None):
     """Budget per-bucket activations, caches, trainable tensors, gradients and optimizer."""
 
     args, runtime = cfg["training"], cfg["runtime"]
@@ -162,7 +172,9 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
                  if optimizer_bytes is None else optimizer_bytes)
     ema = weight if args["ema_window"] else 0
     train = 2 * weight + optimizer + (ema if args["ema_device"] == "device" else 0)
-    scratch = max(512 * 2**20, 16 * sequence, scratch)
+    adapter_saved, adapter_peak = working_set(cfg, policy, rows, element)
+    activations += adapter_saved
+    scratch = max(512 * 2**20, 16 * sequence, scratch) + adapter_peak
     # Explicit low-VRAM placement has no layers left to evict. Estimate its
     # actual working set instead of reserving space for a speed-oriented plan.
     reserve = max(int(runtime["train_reserve_gib"] * 2**30), train + activations + scratch)
@@ -177,6 +189,8 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
         "resident_model_bytes": resident, "reserve_bytes": reserve,
         "estimated_device_bytes": resident + reserve,
     }
+    if adapter_saved or adapter_peak:
+        plan.update(adapter_activation_bytes=adapter_saved, adapter_workspace_bytes=adapter_peak)
     if args["batch_size"] > 1:
         # The first full bucket may arrive well after an incomplete first batch.
         # Gradient accumulation never multiplies these simultaneous allocations.

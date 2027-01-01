@@ -87,6 +87,7 @@ export function parameterValue(key: string, field: Field, value: Value, empty: s
   if (value === '') return empty
   if (key === 'data.validation_only') return value ? tx('仅用于验证') : tx('参与训练')
   if (Array.isArray(value)) {
+    if (key === 'data.resolutions') return value.join(' / ') + ' px'
     if (!value.length) return key.endsWith('.blocks') ? tx('全部层') : empty
     return display(value)
   }
@@ -97,6 +98,8 @@ export function parameterValue(key: string, field: Field, value: Value, empty: s
     return text + '（' + Number((Number(value) * 100).toFixed(6)) + '%）'
   if (key === 'data.megapixels') return text + ' MP'
   if (key === 'data.resolution') return text + ' px'
+  if (key === 'data.bucket_step')
+    return value === 0 ? tx('自动（{0} px）', field.multiple_of) : text + ' px'
   if ((isWarmup(key) || key === 'data.validation_split') && value === 0) return tx('0（关闭）')
   if (intervalFor(key)) {
     if (value === -1) return tx('-1（跟随权重）')
@@ -106,6 +109,10 @@ export function parameterValue(key: string, field: Field, value: Value, empty: s
   return text
 }
 export function fieldExplanation(key: string, field: Field) {
+  if (key === 'lora.up_lr_ratio')
+    return tx(
+      'LoRA+ 单独调整上投影学习率。首次开启为下投影的 2 倍，设为 1 即关闭。再次开启会恢复上次的倍率。',
+    )
   if (key === 'lora.targets')
     return tx(
       '选择这组层训练的投影。不同层想分别练 FFN 和注意力时，可将两个「分层训练策略」连到同一个「新建 LoRA」。每个投影只能由一组负责。',

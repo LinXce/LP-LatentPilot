@@ -9,7 +9,7 @@ from torch.nn.attention import SDPBackend, sdpa_kernel
 from torch.utils._python_dispatch import TorchDispatchMode
 
 from . import moss_varlen
-from .hardware import tuned_moss
+from .hardware import moss_query_rows, tuned_moss
 
 _ACTIVE = ContextVar("lp_sdpa_plan", default=None)
 _BACKENDS = {
@@ -86,12 +86,7 @@ class Attention:
 
     def query_rows(self, rows, batch_size=1):
         """Upper bound retained by a cropped SDPA output for this bucket."""
-        if self.optimize_moss and 2048 <= rows <= 65535 * batch_size:
-            # The largest total and the largest number of images can belong
-            # to different buckets. Every image can add up to 63 rows.
-            items = min(batch_size, rows // 2048)
-            return _aligned_rows(rows + 63 * (items - 1))
-        return rows
+        return moss_query_rows(rows, batch_size) if self.optimize_moss else rows
 
     def priority(self):
         order = list(_BACKENDS.values())

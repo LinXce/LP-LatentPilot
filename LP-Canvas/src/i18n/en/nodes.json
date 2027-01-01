@@ -101,5 +101,10 @@
   "训练策略": "Training options",
   "训练算子": "Training kernels",
   "恢复训练": "Resume",
-  "运行结果": "Results"
+  "运行结果": "Results",
+  "选择 LoRA、DoRA、LoKr、LoHa 或 BOFT，并配置微调参数与训练层。": "Select LoRA, DoRA, LoKr, LoHa or BOFT and choose which layers to train.",
+  "连接训练任务右侧的「保存」，设置微调权重的位置、名称、间隔和精度。": "Connect Save on the right of Training to set the adapter output folder, name, interval and precision.",
+  "设置模型计算精度、微调分支计算精度和底模存储精度。导出精度在「权重输出」选择。": "Set model compute, adapter compute and base storage precision. Choose the export precision in Weight Output.",
+  "接入一个或多个数据集。按分辨率、MP 或多分辨率设置尺寸，再选择分桶步长和 Token 上限。": "Connect one or more datasets. Choose a resolution, an MP limit or multiple sizes, then set the bucket step and token limit.",
+  "按单档、MP 或多档处理每张图，设置宽高比分桶与步长，接到「数据集处理」。": "Choose a side, an MP limit or multiple sizes for each image. Set aspect ratio bucketing and grid size, then connect to Dataset processing."
 }

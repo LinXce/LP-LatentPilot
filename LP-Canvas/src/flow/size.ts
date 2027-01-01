@@ -4,7 +4,9 @@ import type { ResolutionUse } from './trainingReport.ts'
 
 export const resolutionKey = 'data.resolution'
 export const mpKey = 'data.megapixels'
-export const sizeKeys = [resolutionKey, mpKey] as const
+export const multiKey = 'data.resolutions'
+export const stepKey = 'data.bucket_step'
+export const sizeKeys = [resolutionKey, mpKey, multiKey] as const
 export type SizeKey = (typeof sizeKeys)[number]
 const perMP = 1_000_000
 
@@ -23,12 +25,34 @@ export function trainingDimensions(rows?: ResolutionUse[], textSlider = false) {
   return tx('训练分桶 {0} 种，最大 {1}', count, size)
 }
 
-// The active field is the mode. A missing pair keeps the original resolution default.
+// The active field is the mode. A missing setting keeps the original resolution default.
 export function isSize(k: string): k is SizeKey {
-  return k === resolutionKey || k === mpKey
+  return k === resolutionKey || k === mpKey || k === multiKey
 }
 export function sizeKey(p: Params): SizeKey {
+  if (Object.hasOwn(p, multiKey)) return multiKey
   return Object.hasOwn(p, mpKey) ? mpKey : resolutionKey
+}
+export function resolutionList(raw: unknown, field: Field) {
+  const step = field.multiple_of || 1
+  if (!Array.isArray(raw) || !raw.length) throw Error(tx('请至少保留一档分辨率，例如 512、768、1024'))
+  if (raw.some((v) => !Number.isSafeInteger(v) || v < 64 || v > 2048 || v % step))
+    throw Error(tx('每档请填 64～2048 之间的整数，且为 {0} 的倍数', step))
+  return [...new Set<number>(raw)].sort((a, b) => a - b)
+}
+export function parseResolutions(text: string, field: Field) {
+  const parts = text.split(/[\s,，、;；]+/u).filter(Boolean)
+  return resolutionList(
+    parts.map((part) => (/^\d+$/.test(part) ? Number(part) : NaN)),
+    field,
+  )
+}
+export function smallestSide(p: Params, fields: Record<string, Field>) {
+  const key = sizeKey(p)
+  const value = p[key] ?? fields[key]?.default
+  if (key === multiKey && Array.isArray(value))
+    return (value as number[]).reduce((a, v) => Math.min(a, v), Infinity)
+  return key === mpKey ? Math.sqrt(Math.round(Number(value) * perMP)) : Number(value)
 }
 export function validMP(value: number) {
   return Number.isFinite(value) && Math.round(value * perMP) / perMP === value
@@ -60,12 +84,33 @@ export function sizeChange(n: Block, key: SizeKey, fields: Record<string, Field>
   const before = sizeKey(n.params)
   const side = fields[resolutionKey]
   const mp = fields[mpKey]
-  const current = Number(n.params[before] ?? fields[before].default)
-  delete params[resolutionKey]
-  delete params[mpKey]
+  const previous = n.params[before] ?? fields[before].default
+  for (const size of sizeKeys) delete params[size]
+  if (key === multiKey) {
+    if (before !== key) inactive[before] = previous
+    const list = value ?? (before !== key ? inactive[key] : undefined) ?? fields[key].default
+    params[key] = resolutionList(list, fields[key])
+    delete inactive[key]
+    return { params, inactive }
+  }
+  let current = Number(previous)
+  let from = before
+  if (before === multiKey) {
+    inactive[multiKey] = previous
+    from =
+      inactive[resolutionKey] !== undefined
+        ? resolutionKey
+        : inactive[mpKey] !== undefined
+          ? mpKey
+          : resolutionKey
+    current = Number(inactive[from] ?? resolutionList(previous, fields[multiKey]).at(-1))
+  }
   delete inactive[resolutionKey]
   delete inactive[mpKey]
-  if (key === before) {
+  if (before === multiKey && from === key) {
+    params[key] = current
+    if (key === resolutionKey && n.inactive?.[mpKey] !== undefined) inactive[mpKey] = n.inactive[mpKey]
+  } else if (key === before) {
     // An explicit resolution edit supersedes the parked MP value. A field reset
     // in MP mode restores the MP default without changing the unit.
     if (value !== undefined || n.kind === 'value' || key === mpKey)
@@ -89,16 +134,23 @@ export function sizeChange(n: Block, key: SizeKey, fields: Record<string, Field>
   return { params, inactive }
 }
 
-// Old API v1 services can still edit and save MP workflows. Mark the extra
-// field explicitly so a check never silently submits a smaller legacy budget.
-export const mpUpgrade = () =>
-  tx('当前引擎不支持 MP。请在任务结束后退出旧服务并重启新版引擎，或切回分辨率。')
+// Keep newer settings editable when connected to an older v1 service. A
+// preflight must never silently replace them with the default resolution.
+export const optionalSizeFields = [mpKey, multiKey, stepKey] as const
+export function sizeUpgrade(key: (typeof optionalSizeFields)[number]) {
+  if (key === multiKey) return tx('当前引擎不支持多分辨率。请在任务结束后重启新版引擎，或切回单档分辨率。')
+  if (key === stepKey)
+    return tx('当前引擎不支持自定义分桶步长。请在任务结束后重启新版引擎，或将分桶步长重置为自动。')
+  return tx('当前引擎不支持 MP。请在任务结束后退出旧服务并重启新版引擎，或切回分辨率。')
+}
 export function enableSizeEditor(live: Snapshot, bundled: Snapshot) {
-  for (const [pair, catalog] of Object.entries(live.catalogs)) {
-    const field = bundled.catalogs[pair]?.fields[mpKey]
-    if (field && catalog.fields[resolutionKey] && !catalog.fields[mpKey])
-      catalog.fields[mpKey] = { ...field, editorOnly: true }
-  }
   const part = live.capabilities.nodes.buckets?.module
-  if (part?.fields.includes(resolutionKey) && !part.fields.includes(mpKey)) part.fields.push(mpKey)
+  for (const key of optionalSizeFields) {
+    for (const [pair, catalog] of Object.entries(live.catalogs)) {
+      const field = bundled.catalogs[pair]?.fields[key]
+      if (field && catalog.fields[resolutionKey] && !catalog.fields[key])
+        catalog.fields[key] = { ...field, editorOnly: true }
+    }
+    if (part?.fields.includes(resolutionKey) && !part.fields.includes(key)) part.fields.push(key)
+  }
 }

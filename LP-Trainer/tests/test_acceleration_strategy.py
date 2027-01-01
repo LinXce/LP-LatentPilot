@@ -202,7 +202,7 @@ class Acceleration(unittest.TestCase):
 
     def test_all_model_adapter_strategy_combinations_round_trip(self):
         bases = ("moss_image_base", "moss_image_sft", "anima", "krea2")
-        for case in itertools.product(bases, ("lora", "lokr"), ACCELERATION, (0., 6., 13.),
+        for case in itertools.product(bases, ("lora", "lokr", "loha", "boft"), ACCELERATION, (0., 6., 13.),
                                       (None, "fast_int8", "deterministic")):
             base, method, policy, budget, mode = case
             with self.subTest(case=case):

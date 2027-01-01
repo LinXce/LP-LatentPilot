@@ -4,16 +4,55 @@ Run from the suite root. Unlike check_close.py this test never starts a worker.
 """
 
 import argparse
+import ctypes as c
 import time
+from ctypes import wintypes as w
 
 from check import endpoint
 from check_close import acknowledge_warning, control, draft_warning
-from check_desktop import Desktop, choose_native, restore_canvas, send, text, user, wait
+from check_desktop import Desktop, choose_native, enumerate_window, restore_canvas, send, text, user, wait
 from check_tray import prepare, submit
 
 
 def alt_f4(hwnd):
     send(hwnd, 0x104, 0x73, 0x203E0001)
+
+
+def click_close_corner(hwnd):
+    """Check both Windows and WebView hit testing, without moving the user's mouse."""
+    user.EnumChildWindows.argtypes = [w.HWND, enumerate_window, w.LPARAM]
+    user.GetClientRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
+    user.ClientToScreen.argtypes = [w.HWND, c.POINTER(w.POINT)]
+    user.SendMessageTimeoutW.argtypes = [
+        w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, c.POINTER(c.c_size_t),
+    ]
+    views = []
+
+    @enumerate_window
+    def view(child, _):
+        if text(child, classname=True) == "Chrome_RenderWidgetHostHWND" and user.IsWindowVisible(child):
+            views.append(child)
+        return True
+
+    def point(x, y):
+        return (x & 0xffff) | ((y & 0xffff) << 16)
+
+    user.EnumChildWindows(hwnd, view, 0)
+    assert len(views) == 1, views
+    renderer = views[0]
+    area = w.RECT()
+    assert user.GetClientRect(renderer, c.byref(area))
+    pos = w.POINT(area.right - 1, 0)
+    local = point(pos.x, pos.y)
+    assert user.ClientToScreen(renderer, c.byref(pos))
+    result = c.c_size_t()
+    assert user.SendMessageTimeoutW(hwnd, 0x84, 0, point(pos.x, pos.y), 2, 2000, c.byref(result))
+    assert result.value == 1, "WM_NCHITTEST intercepted the close button"
+    # UI Automation Invoke bypasses the resize strips and cannot detect this bug.
+    send(renderer, 0x200, 0, local)
+    send(renderer, 0x201, 1, local)
+    time.sleep(0.16)  # Let a pressed animation finish before releasing at the edge.
+    send(renderer, 0x202, 0, local)
 
 
 def check(cycles=1, minimized_seconds=0):
@@ -43,9 +82,10 @@ def check(cycles=1, minimized_seconds=0):
             time.sleep(minimized_seconds)
         assert desk.prove() == key
         restore_canvas(h)
-        ui("关闭窗口")
+        ui("关闭窗口", invoke=False)
+        click_close_corner(h)
         desk.exited(p)
-        print("PASS idle X once after restore, process and service released", flush=True)
+        print("PASS single X corner click after restore, process and service released", flush=True)
         p, h, key = start()
         ui("新建工作流")
         name = "正在编辑的工作流"

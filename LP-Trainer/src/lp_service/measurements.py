@@ -1,6 +1,8 @@
 """Bounded, independent metric windows for the current UI. Raw events stay intact."""
 
 import json
+import math
+from functools import lru_cache
 
 # The data column always comes from store.dump with no space before the colon.
 # Index only measured steps, so an old validation is cheap to find on a long run.
@@ -65,19 +67,52 @@ def markers(store, key, after, before, limit):
     return rows
 
 
+def legacy_totals(store):
+    """Read old runs on demand, once per completed snapshot. Never rewrite their journals."""
+    @lru_cache(maxsize=64)
+    def read(key, through, start, last):
+        if last <= start:
+            return {}
+        # Progress is strictly increasing on ingest. Reject a truncated journal
+        # instead of silently averaging the most recent chart page.
+        with store.connection() as db:
+            count, first, end, losses, mean, times, seconds = db.execute(
+                """SELECT count(*), min(step), max(step), count(loss), avg(loss),
+                          count(duration), sum(duration)
+                   FROM (SELECT json_extract(data,'$.step') AS step,
+                            CASE WHEN json_type(data,'$.loss') IN ('integer','real')
+                                 THEN json_extract(data,'$.loss') END AS loss,
+                            CASE WHEN json_type(data,'$.update_seconds') IN ('integer','real')
+                                      AND json_extract(data,'$.update_seconds') > 0
+                                 THEN json_extract(data,'$.update_seconds') END AS duration
+                         FROM events WHERE run=? AND kind='progress' AND seq<=? AND json_valid(data))""",
+                (key, through),
+            ).fetchone()
+        if (count, first, end) != (last - start, start + 1, last):
+            return {}
+        values = {}
+        if count == losses and math.isfinite(mean):
+            values["average_loss"] = mean
+        if count == times and math.isfinite(seconds):
+            values["total_update_seconds"] = seconds
+        return values
+    return read
+
+
 def performance(store, key, through):
     """A bounded snapshot for reconnecting clients, independent of the log window."""
     rows = []
     with store.connection() as db:
         for kind, limit in (("training", 1), ("kernel_profile", 1),
                             ("activation_policy", 8), ("residency", 8)):
-            for seq, raw in db.execute(
-                "SELECT seq,data FROM events WHERE run=? AND kind=? AND seq<=? ORDER BY seq DESC LIMIT ?",
+            for seq, raw, created in db.execute(
+                "SELECT seq,data,created FROM events WHERE run=? AND kind=? AND seq<=? ORDER BY seq DESC LIMIT ?",
                 (key, kind, through, limit),
             ):
                 data = json.loads(raw)
                 if kind == "training":
                     data = {k: data[k] for k in ("setup_seconds", "kernel_profile") if k in data}
+                    data["time"] = created
                 rows.append({"seq": seq, "event": kind, **data})
     return sorted(rows, key=lambda row: row["seq"])
 

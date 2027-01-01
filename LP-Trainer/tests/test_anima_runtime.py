@@ -1,4 +1,4 @@
-"""Small CPU comparisons with Diffusers and real LoRA/LoKr optimizer updates."""
+"""Small CPU comparisons with Diffusers and projection adapter updates."""
 
 import tempfile
 import unittest
@@ -230,7 +230,7 @@ class AnimaRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, torch.no_grad():
             file = Path(temp) / "tiny.safetensors"
             save_file(state, str(file))
-            for storage in ("native", "int8", "fp8"):
+            for storage in ("native", "fp16", "bf16", "int8", "fp8"):
                 part = {"shards": [str(file)]}
                 loaded = load_dit(part, torch.device("cpu"), torch.float32, 1, storage, spec=SPEC)
                 frozen = sum(isinstance(m, FrozenProjection) for m in loaded.modules())
@@ -244,15 +244,18 @@ class AnimaRuntimeTests(unittest.TestCase):
                 del loaded
 
     def test_native_adapter_update_export_import_and_recomputation(self):
-        for method, ranks in (("lora", []), ("lora", [2, 5]), ("lokr", [])):
+        for method, ranks in (("lora", []), ("lora", [2, 5]), ("lokr", []), ("loha", []), ("boft", [])):
             with self.subTest(method=method, ranks=ranks), tempfile.TemporaryDirectory() as temp:
                 selected = REGISTRY.resolve({}, base_model="anima", adapter=method)
-                opts = dict(rank=2, alpha=2., dropout=.1, targets="custom",
-                            projections=["q", "cross_k", "ffn_down"], blocks=[0, 1])
+                opts = dict(targets="custom", projections=["q", "cross_k", "ffn_down"], blocks=[0, 1])
+                if method != "boft":
+                    opts.update(rank=2, alpha=2., dropout=.1)
                 if ranks:
                     opts["block_ranks"] = ranks
                 if method == "lokr":
                     opts["factor"] = 2
+                if method == "boft":
+                    opts.update(block_size=4, stages=2, constraint=0.)
                 layout = POLICY.layout(opts, 1e-4)
                 layout.export_names = {n: selected.model.export_prefix(n) for n in layout}
                 cfg = {method: opts, "runtime": {}, "output": {"name": method}, "training": {"learning_rate": .01}}

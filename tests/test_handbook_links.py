@@ -53,6 +53,11 @@ class HandbookLinks(unittest.TestCase):
         self.assertIn("README.md", links("README.en.md", linux))
         self.assertEqual(set(links("README.en.md", linux)) - linux.keys(), set())
         self.assertNotIn(b"docs/assets/readme", linux["README.en.md"])
+        for method in ("loha", "boft"):
+            example = f"LP-Trainer/examples/config.{method}.toml"
+            self.assertIn(example, source)
+            self.assertEqual(linux[example], source[example])
+            self.assertTrue(build_portable.include(example) and application(example))
         guides = [name for name in source if name.startswith("LP-Canvas/docs/") and name.endswith(".en.md")]
         self.assertIn("LP-Canvas/docs/Node-Reference.en.md", guides)
         self.assertIn("LP-Canvas/docs/User-Guide.en.md", guides)

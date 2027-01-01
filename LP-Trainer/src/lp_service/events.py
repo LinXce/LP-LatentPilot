@@ -49,7 +49,10 @@ def _numbers(item, keys):
 
 
 def _metrics(data):
-    if "grad_norm" in data and not _numbers(data, ("grad_norm",)):
+    if not _numbers(data, (k for k in ("grad_norm", "average_loss", "total_update_seconds", "elapsed_seconds")
+                           if k in data)):
+        return False
+    if data.get("total_update_seconds", 0) < 0 or data.get("elapsed_seconds", 0) < 0:
         return False
     if "validation_loss" in data:
         if (not _numbers(data, ("validation_loss", "best_validation_loss", "validation_seconds"))

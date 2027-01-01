@@ -6,18 +6,21 @@ from pathlib import Path
 
 from ..files import UserError, fingerprint, sha256
 from .holdout import partition
-from .size import pixel_limit
+from .size import bucket_stride, pixel_limits
 
 
 def text_sample(data, stride):
     # The planner needs a spatial shape, but no pixel or VAE cache is involved.
-    size = math.isqrt(pixel_limit(data)) // stride * stride
-    if size < stride:
+    step = bucket_stride(data, stride)
+    sizes = list(dict.fromkeys(math.isqrt(limit) // step * step for limit in pixel_limits(data)))
+    if min(sizes) < stride:
         raise UserError("文本滑块的分辨率过小")
-    return [dict(directory="Slider LoRA", image="中性提示词", image_hash=fingerprint(
-                    [data[k] for k in ("slider_target", "slider_positive", "slider_negative")]),
-                 caption="", caption_hash="", bucket=[size, size], prompt=data["slider_target"],
-                 weight=1., repeats=1, alpha_mask=False, flip=False, text_slider=True)]
+    source = dict(directory="Slider LoRA", image="中性提示词", image_hash=fingerprint(
+                      [data[k] for k in ("slider_target", "slider_positive", "slider_negative")]),
+                  caption="", caption_hash="", prompt=data["slider_target"],
+                  weight=1., repeats=1, alpha_mask=False, flip=False, text_slider=True)
+    return [dict(source, bucket=[side, side], **({"scale_variant": True} if i else {}))
+            for i, side in enumerate(sizes)]
 
 
 def direction_prompts(data, sample):
@@ -66,9 +69,9 @@ def _shared_prompt(row, other, default):
 
 
 def scan_pairs(data, stride, check):
-    from .samples import scan_images
+    from .samples import expand_sizes, scan_originals
 
-    sides = [{_stem(r["image"]): r for r in scan_images(_source(data, key), stride=stride, check=check)}
+    sides = [{_stem(r["image"]): r for r in scan_originals(_source(data, key), stride=stride, check=check)}
              for key in ("positive", "negative")]
     pos, neg = sides
     if pos.keys() != neg.keys():
@@ -97,13 +100,14 @@ def scan_pairs(data, stride, check):
         for member in (row, row["negative"]):
             if seen.setdefault(member["image_hash"], held) != held:
                 raise UserError("配对后验证集与训练集存在重复图片，请去重或关闭验证集划分")
-    return rows
+    return expand_sizes(rows)
 
 
 def verify_pairs(data, samples):
     """Recheck both directories and optional labels without decoding all images again."""
     from .samples import _pairs
 
+    samples = [row for row in samples if not row.get("scale_variant")]
     for key in ("positive", "negative"):
         files = list(_pairs(_source(data, key)))
         if len(files) != len(samples):

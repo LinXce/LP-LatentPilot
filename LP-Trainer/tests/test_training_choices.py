@@ -72,6 +72,14 @@ class Advice(unittest.TestCase):
             self.assertEqual(v["values"]["runtime.compute_mode"], "fast_bf16")
             self.assertEqual(v["values"]["runtime.base_storage"], "native")
 
+    def test_explicit_float_storage_survives_speed_recommendations(self):
+        for storage in ("fp16", "bf16"):
+            runtime = {"runtime.base_storage": storage}
+            for base in ("moss_image_base", "moss_image_sft", "anima", "krea2"):
+                values = hardware(base, {"BF16": 9, "INT8": 3}, runtime, CARD, "speed")["values"]
+                self.assertEqual(values["runtime.compute_mode"], "fast_bf16")
+                self.assertNotIn("runtime.base_storage", values)
+
     def test_keep_explicit_floating_source_quantization(self):
         for storage, key in (("fp8", "fp8_gemm"), ("nvfp4", "nvfp4_forward")):
             runtime = {"runtime.base_storage": storage}

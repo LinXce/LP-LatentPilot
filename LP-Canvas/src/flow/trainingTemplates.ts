@@ -131,7 +131,8 @@ function mossRecipe(mode: 'standard' | 'speed' | 'regular' | 'trial') {
     Object.assign(options.runtime, {
       'runtime.device': 'cuda',
       'runtime.compute_mode': 'fast_int8',
-      'runtime.offload_blocks': 36,
+      // Only the explicit benchmark pins the reference machine's placement.
+      ...(speed && { 'runtime.offload_blocks': 36 }),
     })
     if (starter) options.runtime['runtime.base_storage'] = 'int8'
   }
@@ -375,7 +376,11 @@ export const smallExample: Recipe = {
     node(w, 'train')!.params['training.ema_device'] = 'cpu'
     const rt = node(w, 'runtime')!
     // Preserve the 512 example's original settings when leaving low VRAM mode.
-    Object.assign(rt.params, { 'runtime.activation_offload': false, 'runtime.train_reserve_gib': 6 })
+    Object.assign(rt.params, {
+      'runtime.activation_offload': false,
+      'runtime.train_reserve_gib': 6,
+      'runtime.offload_blocks': 36,
+    })
     Object.assign(rt, updateMode(rt.params, rt.inactive, 'runtime.low_vram', true))
     rt.params['runtime.vae_encode_cpu'] = true
     node(w, 'dataset')!.params['data.resolution'] = 512

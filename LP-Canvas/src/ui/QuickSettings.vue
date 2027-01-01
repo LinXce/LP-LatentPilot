@@ -13,7 +13,7 @@ import { fieldOwner } from '../flow/preparation'
 import { clearRejection, fieldsFor, setField, parsed, enabled } from '../flow/fields'
 import { trackDraftInput } from '../flow/draftInput'
 import { display, label } from '../flow/labels'
-import { isSize, sizeKey } from '../flow/size'
+import { isSize, sizeKey, multiKey } from '../flow/size'
 import ParameterMode from './ParameterMode.vue'
 import { durationKey, isDuration } from '../flow/duration'
 import SizeNote from './SizeNote.vue'
@@ -64,7 +64,7 @@ const controls = computed(() => {
     const node = host && fieldOwner(doc.value, host, key, specs.value)
     if (node && node.version !== specs.value[node.kind]?.version) return
     const field = fieldsFor(node ?? task)[key]
-    if (!field || !['int', 'float', 'str'].includes(field.type)) return
+    if (!field || (key !== multiKey && !['int', 'float', 'str'].includes(field.type))) return
     if (node && !enabled(key, values(node), node.kind)) return
     const value = node?.params[key] ?? field.default
     result.push({
@@ -172,9 +172,10 @@ function reset(item: Setting, e: KeyboardEvent) {
         </ParamSelect>
         <input
           v-else
+          :key="item.key"
           :aria-label="label(item.key)"
           :disabled="!item.node || item.shared"
-          type="number"
+          :type="item.key === multiKey ? 'text' : 'number'"
           :min="isDuration(item.key) ? 1 : (item.field.minimum ?? undefined)"
           :max="item.field.maximum ?? undefined"
           :step="item.field.multiple_of || (item.field.type === 'int' ? 1 : 'any')"
@@ -190,6 +191,9 @@ function reset(item: Setting, e: KeyboardEvent) {
         {{ tx('{0}，按', errors[item.slot]) }}
         <KeyHint keys="Esc" />
         {{ tx('还原') }}
+      </small>
+      <small v-else-if="item.key === multiKey" class="multi-hint">
+        {{ tx('每档用空格或逗号分隔，相同尺寸自动合并。') }}
       </small>
       <SizeNote
         v-else-if="item.node && isSize(item.key)"
@@ -235,6 +239,13 @@ function reset(item: Setting, e: KeyboardEvent) {
   width: 0;
   padding-inline: 5px;
   appearance: textfield;
+}
+.setting .size-control input[type='text'] {
+  flex-basis: 116px;
+}
+.multi-hint {
+  color: var(--muted);
+  line-height: 1.45;
 }
 .setting .size-control input::-webkit-inner-spin-button {
   appearance: none;

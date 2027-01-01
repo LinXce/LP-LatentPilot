@@ -104,11 +104,11 @@ class LayerTests(unittest.TestCase):
         self.assertEqual(result["next_step"], 2)
         return result
 
-    def test_eight_profiles_and_actual_kronecker_factors(self):
-        for base, method in itertools.product(("moss_image_base", "moss_image_sft", "anima", "krea2"),
-                                              ("lora", "lokr")):
+    def test_all_profiles_and_resolved_projection_shapes(self):
+        for base, method in REGISTRY.matrix:
             with self.subTest(base=base, method=method):
-                result = self.details(base, method, rank=2)
+                options = {"constraint": .1} if method == "boft" else {"rank": 2}
+                result = self.details(base, method, **options)
                 group, = result["ranges"]
                 self.assertEqual(result["depth"], 2 if base.startswith("moss") else 28)
                 self.assertAlmostEqual(group["next_lr"], 4e-5)
@@ -116,6 +116,12 @@ class LayerTests(unittest.TestCase):
                 if method == "lokr":
                     self.assertEqual(group["scale"], 1)
                     self.assertTrue(all(p["factor"] >= 2 for p in group["projections"]))
+                elif method == "boft":
+                    self.assertEqual(group["alpha"], .1)
+                    for p in group["projections"]:
+                        self.assertEqual(p["trainable"], p["block_count"] * p["stages"] * p["block_size"]**2)
+                elif method == "loha":
+                    self.assertEqual(group["scale"], 4)
         dense = self.details("moss_image_base", "lokr", rank=0)
         self.assertEqual(dense["ranges"][0]["scale"], 1)
 

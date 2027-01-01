@@ -113,12 +113,50 @@ class _Window:
         self.consumer = torch.cuda.current_stream(device)
         self.producer = torch.cuda.Stream(device=device)
         self.slots = [_Slot(size, device, self.producer, dtype, staging) for _ in range(2)]
+        self.resident = {}
+        self.streamed = len(sources)
+        self.promotions = 0
         self.staging = staging
         self.current = None
         self.prefix = 0
         self.batch_active = False
         self.profile = None
         self.copies = self.requests = self.hits = self.primed = self.batches = 0
+
+    @property
+    def block_bytes(self):
+        return self.slots[0].data.nbytes
+
+    def resize(self, depth, resident):
+        """Change the lookahead or retain a hot suffix only between updates.
+
+        Keep host bindings immutable. A failed allocation cannot leave a
+        half-moved block or orphan its scales. The copies and every borrowed
+        view of the suffix live on the same compute stream.
+        """
+        device = self.consumer.device
+        if (self.staging or self.batch_active or torch.cuda.current_stream(device) != self.consumer
+                or depth not in (2, 3) or not 0 <= resident <= len(self.sources) - depth):
+            return False
+        first = len(self.sources) - resident
+        data = self.slots[0].data
+        slots = self.slots[:depth]
+        kept = {}
+        with torch.no_grad():
+            try:
+                if len(slots) < depth:
+                    slots.append(_Slot(data.numel(), device, self.producer, data.dtype, False))
+                for i in range(first, len(self.sources)):
+                    kept[i] = (self.resident[i] if i in self.resident
+                               else self.sources[i].to(device, non_blocking=True, copy=True))
+            except (MemoryError, torch.cuda.OutOfMemoryError):
+                return False
+        self.promotions += sum(i not in self.resident for i in kept)
+        self.slots, self.resident, self.streamed = slots, kept, first
+        # Recheck layer IDs after the modulo changed. Slots record their
+        # producer stream so a removed buffer can finish its outstanding DMA.
+        self.current = None
+        return True
 
     def configure(self, first, *, profile=False):
         # Only an immutable, fully pinned host copy may outlive a microbatch.
@@ -140,27 +178,28 @@ class _Window:
         self.batch_active = False
         self.batches += 1
         if self.prefix and more and torch.cuda.current_stream(self.consumer.device) == self.consumer:
-            # Reuse the existing two slots. The producer waits for the final dX
-            # before either slot can be reused. Real requests still check layer IDs.
+            # The producer waits for the final dX before reusing a slot.
             self.current = None
             before = self.copies
             with torch.cuda.stream(self.producer):
-                self._enqueue(0)
-                self._enqueue(1)
+                for layer in range(len(self.slots)):
+                    self._enqueue(layer)
             self.primed += self.copies - before
         if self.profile:
             self.profile.end()
 
     def summary(self):
-        out = dict(copies=self.copies, copy_bytes=self.copies * self.slots[0].data.nbytes,
+        transfers = self.copies + self.promotions
+        out = dict(copies=transfers, copy_bytes=transfers * self.block_bytes,
                    layer_requests=self.requests, slot_hits=self.hits, primed=self.primed,
-                   microbatches=self.batches)
+                   microbatches=self.batches, window_slots=len(self.slots), streaming_blocks=self.streamed,
+                   retained_blocks=len(self.resident), retained_copy_bytes=self.promotions * self.block_bytes)
         if self.profile:
             out.update(self.profile.summary())
         return out
 
     def _enqueue(self, layer):
-        slot = self.slots[layer % 2]
+        slot = self.slots[layer % len(self.slots)]
         if slot.layer != layer:
             source = self.sources[layer]
             if slot.host is not None:
@@ -188,22 +227,27 @@ class _Window:
     def resolve(self, layer, offset, weight, device):
         if device.type != "cuda" or torch.cuda.current_stream(device) != self.consumer:
             return weight.to(device)
+        if layer >= self.streamed:
+            return self.resident[layer].narrow(0, offset, weight.numel()).view_as(weight)
+        depth = len(self.slots)
         if layer != self.current:
             direction = 1 if self.current is None or self.current < layer or layer == 0 else -1
             self.requests += 1
-            self.hits += self.slots[layer % 2].layer == layer
+            self.hits += self.slots[layer % depth].layer == layer
             with torch.cuda.stream(self.producer):
                 slot = self._enqueue(layer)
                 timing = self.profile and self.profile.start("wait", self.consumer)
                 self.consumer.wait_event(slot.ready)
                 if timing:
                     timing.record(self.consumer)
-                future = layer + direction
-                done = self.batch_active and direction < 0 and layer == self.prefix
-                if not done and 0 <= future < len(self.sources):
+                lower = self.prefix if self.batch_active and direction < 0 else 0
+                for ahead in range(1, depth):
+                    future = layer + direction * ahead
+                    if not lower <= future < self.streamed:
+                        break
                     self._enqueue(future)
             self.current = layer
-        buf = self.slots[layer % 2].data
+        buf = self.slots[layer % depth].data
         return buf.narrow(0, offset, weight.numel()).view_as(weight)
 
 

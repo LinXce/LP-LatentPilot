@@ -1,4 +1,7 @@
 import { tx } from '../i18n/core.ts'
+import { projectionPairs } from './methods.ts'
+import { algorithmField, algorithmView, doraKey, magnitudeKey } from './adapterMode'
+import { adapterKey } from './catalog'
 import { canFollowPolicy, mayPlanBF16 } from './acceleration'
 import {
   autoCheckpointKey,
@@ -17,7 +20,7 @@ import { fallback, inherits } from './groupValues'
 import { computeConflicts, muonPrecisionKeys, placementKeys } from './conditional'
 import { enabled, fieldsFor, shortKey } from './fields'
 import { activeUnit, unitSearch } from './parameterUnits'
-import { intervalState, intervalKeys, intervalVisible, type IntervalState } from './intervals'
+import { intervalFor, intervalState, intervalKeys, intervalVisible, type IntervalState } from './intervals'
 import { requiredParameter, editorDefault } from './parameterInfo'
 import { acceptsField, effective, parts } from './modules'
 import { grouped, groupScope, providers, providedKeys } from './valueLinks'
@@ -57,6 +60,8 @@ export function primaryKeys(n: Block, values: Params, interval?: IntervalState) 
   if (n.kind === 'value') return Object.keys(n.params)
   if (n.kind === 'slider') return sliderKeys(values)
   let keys = quick[n.kind] ?? []
+  if ((n.kind === 'adapter' || n.kind === 'new_lora') && !values[doraKey])
+    keys = keys.filter((key) => key !== magnitudeKey)
   if (staged(doc.value, n)) keys = keys.filter((key) => !isDuration(key))
   if (n.kind === 'output' && hasEmaSource(n))
     keys = [...keys.slice(0, 3), 'output.export_ema', 'output.precision']
@@ -149,6 +154,7 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
     .filter(
       ([key]) =>
         (n.kind !== 'value' || Object.hasOwn(n.params, key)) &&
+        !(n.kind === 'adapter' && key === doraKey && fields[adapterKey]) &&
         (n.kind !== 'runtime' || key !== autoCheckpointKey) &&
         (key !== 'runtime.adaptive_cache_policy' ||
           n.kind !== 'runtime' ||
@@ -158,10 +164,15 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
         intervalVisible(interval, key) &&
         (inheritedSize || !['sample.width', 'sample.height'].includes(key)) &&
         (n.kind === 'value' || activeUnit(key, values) === key) &&
+        !(key === 'data.bucket_step' && values['data.buckets'] === false) &&
         !(n.kind === 'subset' && values['data.validation_only'] && key === 'data.repeats') &&
         !(values['runtime.low_vram'] && placementKeys.includes(key)),
     )
-    .map(([key, f]) => {
+    .map(([key, field]) => {
+      const algorithm = algorithmField(n, key)
+        ? algorithmView(w, n, field, values, snapshot.value)
+        : undefined
+      const f = algorithm?.f ?? field
       const inherited = inherits(n, key)
       const position = common.indexOf(key)
       const needsEma = key === 'sample.use_ema' || (key === 'output.export_ema' && n.kind === 'output')
@@ -171,9 +182,10 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
       const preset = resetOverride(key)
       const checkpoint = hasCheckpointMode(n, key, fields)
       const value =
-        key === 'output.export_ema' && !available
+        algorithm?.value ??
+        (key === 'output.export_ema' && !available
           ? false
-          : (n.params[key] ?? (inherited ? '' : checkpointDefault(n, key, f.default)))
+          : (n.params[key] ?? (inherited ? '' : checkpointDefault(n, key, f.default))))
       return {
         key,
         f,
@@ -185,11 +197,13 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
             : (preset ?? checkpointDefault(n, key, editorDefault(key, f))),
         required: requiredParameter(n.kind, key, f, values),
         followsTarget: false,
-        modified: checkpoint
-          ? Object.hasOwn(n.params, checkpointKey) || Object.hasOwn(n.params, autoCheckpointKey)
-          : preset === undefined
-            ? Object.hasOwn(n.params, key)
-            : value !== preset,
+        modified: algorithm
+          ? algorithm.value !== 'lora'
+          : checkpoint
+            ? Object.hasOwn(n.params, checkpointKey) || Object.hasOwn(n.params, autoCheckpointKey)
+            : preset === undefined
+              ? Object.hasOwn(n.params, key)
+              : value !== preset,
         value,
         placeholder: inherited ? fallback(w, n, key, snapshot.value) : undefined,
         allowed: (n.kind === 'value' || enabled(key, values, n.kind, fields, planned)) && available,
@@ -223,9 +237,9 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
   // Requiredness changes with the selected target. Keep the selector and
   // its dependent control together, even when the targets are in Details.
   for (const [parentKey, childKey] of [
-    ['lora.targets', 'lora.projections'],
-    ['lokr.targets', 'lokr.projections'],
+    ...projectionPairs,
     ['runtime.adaptive_cache', 'runtime.adaptive_cache_policy'],
+    ['data.buckets', 'data.bucket_step'],
   ]) {
     const child = rows.findIndex((r) => r.key === childKey)
     if (child < 0) continue
@@ -240,9 +254,22 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
 }
 export type ParameterRow = ReturnType<typeof parameterRows>[number]
 
+// Native validation reports the raw key, including the inactive side of a
+// unit switch. Find the control actually on screen without changing its value.
+export function visibleParameter(n: Block, key: string) {
+  const rows = parameterRows(n)
+  if (rows.some((r) => r.key === key)) return key
+  if (n.kind === 'adapter' && key === doraKey) return adapterKey
+  if (key === autoCheckpointKey && rows.some((r) => r.key === checkpointKey)) return checkpointKey
+  const pair = intervalFor(key)
+  if (pair) return rows.find((r) => r.interval?.steps === pair.steps)?.key ?? key
+  return activeUnit(key, effective(doc.value, n, specs.value))
+}
+
 export function changedParameter(row: ParameterRow) {
   if (!row.modified) return false
-  if (row.key === 'training.max_epochs' || row.key === 'data.megapixels') return true
+  if (row.key === 'training.max_epochs' || row.key === 'data.megapixels' || row.key === 'data.resolutions')
+    return true
   const a = row.value,
     b = row.resetValue
   return Array.isArray(a) && Array.isArray(b)
@@ -292,6 +319,8 @@ export function matchingRows(rows: ParameterRow[], query: string) {
           .toLowerCase()
           .includes(search)) ||
       (key === 'training.optimizer' && matchesOptimizer(search, f.choices)) ||
+      ((key === adapterKey || key === doraKey) &&
+        [doraKey, 'LoRA+', ...f.choices].some((v) => String(v).toLowerCase().includes(search))) ||
       (key === 'training.muon_momentum_precision' && matchesMuonMomentum(search)) ||
       (key === budgetKey && matchesVramTier(search)) ||
       (key === 'data.validation_only' &&

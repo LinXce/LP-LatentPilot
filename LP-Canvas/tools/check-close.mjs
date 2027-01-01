@@ -199,6 +199,33 @@ await withPage(async (page, server) => {
   const { send, response, prompt, button } = await desktop(page, server.url)
   const frame = page.locator('.topbar .window-exit')
   const messages = () => page.evaluate(() => window.closeTests.messages.slice())
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await send('maximized')
+  const beforeCorner = (await messages()).length
+  // Hold the click beyond the 130ms pressed animation at the last pixel.
+  await page.mouse.click(page.viewportSize().width - 1, 0, { delay: 160 })
+  assert.deepEqual((await messages()).slice(beforeCorner), ['window-close'])
+  await send('restored')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  for (const width of [1440, 1040, 640]) {
+    await page.setViewportSize({ width, height: 720 })
+    const narrow = width <= 1100
+    const rail = page.locator('.rail-toggle')
+    if (narrow) await rail.click()
+    const { x, y, width: w, height: h } = await frame.boundingBox()
+    for (const [dx, dy] of [
+      [w / 2, h / 2],
+      [w - 2, 2],
+      [w - 2, h / 2],
+    ]) {
+      const before = (await messages()).length
+      await page.mouse.click(x + dx, y + dy)
+      assert.deepEqual((await messages()).slice(before), ['window-close'], `X at ${width}px, ${dx}/${dy}`)
+      assert.equal(await page.locator('.nav-shade').count(), Number(narrow))
+    }
+    if (narrow) await rail.click()
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
   await page.getByRole('button', { name: '新建工作流', exact: true }).click()
   const title = page.getByRole('textbox', { name: '新工作流名称' })
   await title.fill('保留这个名字')

@@ -1,7 +1,7 @@
 import { tx } from '../i18n/core.ts'
 import { computed, nextTick, ref, watch, useTemplateRef } from 'vue'
 import { current, doc, focus } from '../flow/editor'
-import { focusField } from '../flow/fields'
+import { focusParameter } from '../flow/fieldIssues'
 import { matchingRows, modifiedRows, optionalParameter, changedParameter } from '../flow/parameterRows'
 import { hasSettings } from '../flow/parameterSections'
 import { specs } from '../client'
@@ -116,12 +116,7 @@ export function useTrainingPanel() {
     directed = true
     root.scrollTo({ top, behavior: motion.value && !switching && !instant ? 'smooth' : 'instant' })
     active.value = id
-    if (control) {
-      const field = control.querySelector<HTMLElement>(
-        '.control :is(input,textarea,select,button):not(:disabled)',
-      )
-      focusField(field, id, key)
-    }
+    if (control) focusParameter(control, id, key)
   }
   function scroll() {
     if (directed) return

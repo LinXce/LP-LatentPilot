@@ -16,7 +16,7 @@ import {
   Workflow,
 } from '@lucide/vue'
 import { activePage, doc, focus, jump, readonly } from '../flow/editor'
-import { focusField } from '../flow/fieldIssues'
+import { focusParameter } from '../flow/fieldIssues'
 import { basicField, groupFor, steps, type SimpleStep } from '../flow/simpleConfig'
 import { snapshot } from '../client'
 import { motion } from '../theme'
@@ -140,12 +140,7 @@ watch(focus, async ({ id, field }) => {
     : item
   if (!control) return full(id, field)
   control.scrollIntoView({ block: 'center', behavior: 'instant' })
-  if (field)
-    focusField(
-      control.querySelector('.control :is(input,textarea,select,button):not(:disabled)'),
-      id,
-      field,
-    )
+  if (field) focusParameter(control, id, field)
 })
 </script>
 <template>

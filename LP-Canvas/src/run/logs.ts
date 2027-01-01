@@ -2,7 +2,7 @@ import { engineMessage } from '../i18n/engine.ts'
 import { tx, messageMap } from '../i18n/core.ts'
 import { display } from '../flow/labels.ts'
 import { rotationStatus } from './operatorEvents.ts'
-import { stages, statuses, type EventRow } from './protocol'
+import { speed, stages, statuses, type EventRow } from './protocol'
 const kinds: Record<string, string> = messageMap({
   training: '开始训练',
   prepared: '输入已就绪',
@@ -63,7 +63,18 @@ type MemoryEvent = EventRow & {
   planning_device_bytes?: number | null
   budget_device_bytes?: number
   selected_offload_blocks?: number
-  schedule?: { auto_checkpoint?: boolean; checkpoint_eager?: boolean; checkpoint_reason?: string }
+  schedule?: {
+    auto_checkpoint?: boolean
+    checkpoint_eager?: boolean
+    checkpoint_reason?: string
+    depth?: number
+    pipeline_blocks?: number
+  }
+  pipeline_streamed_blocks?: number
+  pipeline_wait_pct?: number
+  pipeline_copy_gbps?: number
+  pipeline_initial_images_per_sec?: number
+  pipeline_candidate_images_per_sec?: number
   estimated_after_offload_bytes?: number
   retention_bytes?: number
   pinned_bytes?: number
@@ -109,6 +120,20 @@ function peaks(e: MemoryEvent) {
 }
 
 export function memorySummary(e: MemoryEvent) {
+  if (e.event === 'activation_policy' && e.pipeline_streamed_blocks != null && e.message) {
+    const details = [tx('权重调度'), engineMessage(e.message)]
+    if (e.pipeline_wait_pct != null) details.push(tx('等待占比 {0}%', e.pipeline_wait_pct.toFixed(2)))
+    if (e.pipeline_copy_gbps != null) details.push(tx('传输 {0} GB/s', e.pipeline_copy_gbps.toFixed(1)))
+    if (e.pipeline_initial_images_per_sec != null && e.pipeline_candidate_images_per_sec != null)
+      details.push(
+        tx(
+          '原方案 {0} 张/s · 试用 {1} 张/s',
+          e.pipeline_initial_images_per_sec.toFixed(2),
+          e.pipeline_candidate_images_per_sec.toFixed(2),
+        ),
+      )
+    return details.join(' · ')
+  }
   if (e.event === 'completed' || e.event === 'stopped') {
     const values = peaks(e)
     if (values.length) return [kinds[e.event], ...values].join(' · ')
@@ -140,7 +165,13 @@ export function memorySummary(e: MemoryEvent) {
   if (e.event === 'memory_plan' && e.selected_offload_blocks != null) {
     const items = [
       e.free_device_bytes === null ? tx('内存计划') : tx('显存计划'),
-      tx('卸载 {0} 层', e.selected_offload_blocks),
+      e.schedule?.pipeline_blocks != null && e.schedule.depth != null
+        ? tx(
+            '流水 {0} 块 · 驻留 {1} 块',
+            e.selected_offload_blocks,
+            e.schedule.depth - e.selected_offload_blocks,
+          )
+        : tx('卸载 {0} 层', e.selected_offload_blocks),
     ]
     if (e.budget_device_bytes && e.planning_device_bytes != null)
       items.push(tx('可用预算 {0} GiB', (e.planning_device_bytes / 2 ** 30).toFixed(2)))
@@ -296,6 +327,8 @@ export function jobSummary(e: JobEvent) {
     )
 }
 export function eventText(e: EventRow) {
+  if (e.event === 'activation_policy' && 'pipeline_streamed_blocks' in e && e.message)
+    return tx('权重调度') + '　' + engineMessage(e.message)
   if (e.event === 'status' && e.status) {
     const stage = e.stage && (stages[e.stage] || e.stage)
     return statuses[e.status] + (stage && stage !== statuses[e.status] ? ' · ' + stage : '')
@@ -334,12 +367,25 @@ export function eventText(e: EventRow) {
   if (e.event === 'progress') {
     const p = e as EventRow & { loss: number; lr: number; epoch: number; it_per_sec: number }
     return tx(
-      '第 {0} 轮 · 第 {1} 步 · loss {2} · lr {3} · {4} it/s',
+      '第 {0} 轮 · 第 {1} 步 · loss {2} · lr {3} · {4}',
       p.epoch,
       p.step,
       p.loss.toPrecision(6),
       p.lr.toPrecision(4),
-      p.it_per_sec,
+      speed(p.it_per_sec),
+    )
+  }
+  if (
+    e.event === 'activation_policy' &&
+    e.message &&
+    'retry_after_steps' in e &&
+    typeof e.retry_after_steps === 'number'
+  ) {
+    return (
+      tx('动态激活缓存') +
+      '　' +
+      engineMessage(e.message) +
+      tx('。至少等待 {0} 步再尝试恢复此档。', e.retry_after_steps)
     )
   }
   const { event, seq, time, ...more } = e

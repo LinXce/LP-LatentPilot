@@ -45,7 +45,7 @@ class Planning(unittest.TestCase):
 
     def test_policy_is_opt_in_and_old_settings_keep_their_identity(self):
         for name in ("moss_image_base", "moss_image_sft", "anima", "krea2"):
-            for adapter in ("lora", "lokr"):
+            for adapter in ("lora", "lokr", "loha", "boft"):
                 with self.subTest(model=name, adapter=adapter):
                     raw = self.raw(name, adapter)
                     regular = config.parse(raw, self.base)
@@ -88,7 +88,7 @@ class Planning(unittest.TestCase):
 
     def test_capacity_budget_is_optional_in_workflows_and_checkpoints(self):
         for name in ("moss_image_base", "moss_image_sft", "anima", "krea2"):
-            for adapter in ("lora", "lokr"):
+            for adapter in ("lora", "lokr", "loha", "boft"):
                 with self.subTest(model=name, adapter=adapter):
                     raw = self.raw(name, adapter)
                     old = config.parse(raw, self.base)
@@ -152,7 +152,7 @@ class Planning(unittest.TestCase):
     def test_cpu_vae_preserves_legacy_cache_keys_and_only_rebinds_latents(self):
         parts = {k: {"digest": k} for k in ("vae", "tokenizer", "text_encoder", "transformer")}
         for name in ("moss_image_base", "moss_image_sft", "anima", "krea2"):
-            for adapter in ("lora", "lokr"):
+            for adapter in ("lora", "lokr", "loha", "boft"):
                 with self.subTest(model=name, adapter=adapter):
                     cfg = config.parse(self.raw(name, adapter), self.base)
                     model = REGISTRY.resolve(cfg).model

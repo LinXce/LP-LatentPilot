@@ -25,6 +25,36 @@ export function rejection(n: Block, key: string, part?: PromptCell) {
   const issue = findIssue(n.id, key, part)
   if (issue) return issueText(issue)
 }
+
+// A keyboard focus ring alone is easy to miss after a pointer-triggered jump,
+// especially for a disabled conflict. Mark the whole row in each visible editor.
+const highlighted = new Map<string, { row: HTMLElement; timer: number }>()
+export function locateRow(row: HTMLElement) {
+  const surface = row.hasAttribute('data-param') ? 'canvas' : 'form'
+  const prior = highlighted.get(surface)
+  if (prior) {
+    window.clearTimeout(prior.timer)
+    delete prior.row.dataset.located
+  }
+  row.dataset.located = ''
+  const timer = window.setTimeout(() => {
+    delete row.dataset.located
+    highlighted.delete(surface)
+  }, 2600)
+  highlighted.set(surface, { row, timer })
+}
+
+export function focusParameter(row: HTMLElement, id: string, key: string) {
+  locateRow(row)
+  const controls = row.querySelectorAll<HTMLElement>(
+    '.control :is(input:not([type=hidden]),textarea,select,button,[tabindex]):not(:disabled)',
+  )
+  const target =
+    [...controls].find((el) => el.id.endsWith('in-' + key) && el.getClientRects().length) ??
+    [...controls].find((el) => el.getClientRects().length)
+  if (!target) row.tabIndex = -1
+  focusField(target ?? row, id, key)
+}
 // Restore the attempted text only in the editor the user can correct.
 // The draft and the other views of this field keep the valid value.
 export function focusField(el: HTMLElement | null, id: string, key: string) {

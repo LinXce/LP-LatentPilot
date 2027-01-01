@@ -130,6 +130,14 @@ Set `runtime.kernel_profile = true` to collect stage timing. Short jobs may fini
 
 Distinguish dynamic INT8 from ConvRot. Plain INT8 needs no rotation. The presence of rotated projections alone does not establish fused execution. Read forward encodings, inverse rotations and the selected implementation. Gate and LoRA backward counts can overlap other operations.
 
+### Streaming frozen weights
+
+In **Acceleration**, choose accelerated CUDA training, automatic gradient checkpointing and automatic offload. Set Blocks to offload to 0, enable adaptive VRAM, leave weight prefetch on Auto and disable activation offload and ultra-low VRAM mode. Balanced mode may stream all frozen projections when enough RAM is available. Speed first minimizes transfers for the same activation plan. A manual block count remains a lower bound. To fix placement, turn off automatic offload and specify the count.
+
+Preflight shows the size of the source weights in RAM and the GPU prefetch buffers separately. At startup the worker checks available memory, the actual text lengths and kernel support. If RAM is short, the worker can switch to two staging buffers or load weights on demand. Turning off automatic checkpointing, weight prefetch or activation caching disables the new trial.
+
+Check **Weight scheduling** in the training log and the final `kernel_dispatch.operators.weight_prefetch` report. The worker measures the time the GPU waits for transfers. At most one alternative is tested on normal updates, without repeating examples. On an RTX 5080, a short run streamed all 42 MOSS blocks at 1.292 images/s, compared with 1.295 for 30 streamed blocks. Peak allocated VRAM was 1.26 GiB lower with all 42 streamed. These measurements cover one workload. They do not establish a general speedup or equivalent trained weights.
+
 ### Multiple images and adaptive activation caching
 
 The planner considers actual buckets and token lengths. With `runtime.adaptive_cache` the engine checks larger upcoming microbatches, releases optional caches under pressure and requires several successful checks before restoring them. A reduced setting often retains attention and roughly half the gates or whole blocks. Experimental paths can reserve some Q/K/V/O results when the budget fits.

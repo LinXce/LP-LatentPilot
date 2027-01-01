@@ -15,6 +15,10 @@ export interface MemorySchedule {
   dynamic_offload: boolean
   manual_blocks: number
   planned_blocks?: number
+  pipeline_blocks?: number
+  pipeline_reference?: number
+  pipeline_planned_bytes?: number
+  pipeline_window_bytes?: number
   planned_bytes?: number
   prefetch_host_limited?: boolean
   prefetch_host_bytes?: number
@@ -31,7 +35,11 @@ export function placementEstimate(estimate: Check['estimates']) {
   const plan = estimate?.schedule
   const reserve = estimate?.reserve_bytes
   return {
-    need: plan?.eager_planned_bytes ?? plan?.planned_bytes ?? estimate?.estimated_device_bytes,
+    need:
+      plan?.pipeline_planned_bytes ??
+      plan?.eager_planned_bytes ??
+      plan?.planned_bytes ??
+      estimate?.estimated_device_bytes,
     live: plan?.available_bytes != null && plan.planned_bytes != null,
     blocks: plan?.planned_blocks ?? estimate?.offloaded_blocks,
     resident:
@@ -117,6 +125,8 @@ interface Dataset {
   resolutions?: { width: number; height: number; files: number }[]
   resolution_count?: number
   image_files: number
+  training_shapes?: number
+  merged_shapes?: number
   training_files?: number
   validation_files?: number
   validation_examples?: number

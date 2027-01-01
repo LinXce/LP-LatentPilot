@@ -50,7 +50,8 @@ import {
   ScanSearch,
 } from '@lucide/vue'
 import { current, doc, copy, paste, patch, remove, inspector, readonly, edit } from '../flow/editor'
-import { fieldsFor, focusField, setField } from '../flow/fields'
+import { fieldsFor, setField } from '../flow/fields'
+import { focusParameter } from '../flow/fieldIssues'
 import { resetOverride } from '../flow/graph'
 import { specs, notify, online } from '../client'
 import { label, display } from '../flow/labels'
@@ -59,6 +60,7 @@ import { selectedRun, recentFor } from '../run/observers'
 import { observe } from '../run/monitor'
 import { statuses } from '../run/protocol'
 import { hints } from '../flow/hints'
+import { focusSetting } from './setup'
 import { users, isolate, targetFor, branchIndex } from '../flow/branches'
 import { select, focus } from '../flow/editor'
 import { trackDraftInput } from '../flow/draftInput'
@@ -82,19 +84,22 @@ watch(keyForDetails, () => {
 })
 watch(
   focus,
-  async ({ id, field: key }) => {
+  async (request) => {
+    const { id, field: key } = request
     if (!id || !key || id !== current.value?.id) return
     showFavorites.value = false
     needle.value = ''
     await nextTick()
+    if (request !== focus.value || id !== current.value?.id) return
     if (!advanced.value && extra.value.some((row) => row.key === key)) {
       reveal.value = true
       await nextTick()
     }
-    if (id !== current.value?.id) return
-    const item = document.getElementById('in-' + key)
-    item?.scrollIntoView({ block: 'center' })
-    focusField(item, id, key)
+    if (request !== focus.value || id !== current.value?.id) return
+    const row = document.getElementById('field-' + key)
+    if (!row) return
+    row.scrollIntoView({ block: 'center', behavior: 'instant' })
+    focusParameter(row, id, key)
   },
   { immediate: true },
 )
@@ -403,7 +408,13 @@ function duplicateSelection() {
         <p v-if="moduleHost && specs[current.kind]?.module?.host === 'model'" class="tip">
           {{ tx('可指定本地分件，留空时沿用底模的搜索目录和补件设置。') }}
         </p>
-        <p v-for="(h, i) in warnings" :key="'warning' + i" class="warning hint">{{ h.message }}</p>
+        <p v-for="(h, i) in warnings" :key="'warning' + i" class="warning hint">
+          {{ h.message }}
+          <button v-if="h.field" class="locate-hint" @click="focusSetting(current.id, h.field)">
+            <ScanSearch :size="13" />
+            {{ tx('定位参数') }}
+          </button>
+        </p>
         <p v-if="current.kind === 'runtime' && !affected.length" class="warning hint">
           {{ tx('将「加速」输出连到训练任务的「训练加速」输入，设置才会生效。') }}
         </p>

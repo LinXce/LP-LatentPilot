@@ -34,6 +34,39 @@ class TestAdaptive(unittest.TestCase):
         self.assertEqual(self.policy.stats(), {"activation_reductions": 3, "activation_restores": 2,
                                                 "activation_final_level": 0})
 
+    def test_backoff_is_per_tier_bounded_and_only_after_a_failed_restore(self):
+        plenty = Reading(4 * 2**30, 1024 * MIB)
+        critical = Reading(0, 5000 * MIB)
+        decide = self.policy.decide
+        self.assertEqual(decide(critical, updated=1), 0)
+        at = 2
+        for delay in (32, 64, 128, 256, 256):
+            self.assertEqual([decide(plenty, updated=at+i) for i in range(3)], [None, None, 1])
+            at += 3
+            self.assertEqual(decide(critical, updated=at), 0)
+            for step in range(at + 1, at + delay):
+                self.assertIsNone(decide(plenty, updated=step))
+            at += delay
+        self.assertEqual([decide(plenty, updated=at+i) for i in range(3)], [None, None, 1])
+        # Pressure on a higher tier cannot prevent a safe return to the middle one.
+        self.assertEqual([decide(plenty, updated=at+i) for i in range(3, 6)], [None, None, 2])
+        self.assertEqual(decide(critical, updated=at+6), 0)
+        self.assertEqual([decide(plenty, updated=at+i) for i in range(7, 10)], [None, None, 1])
+        self.assertEqual(decide(critical, updated=at+100), 0)
+        self.assertEqual([decide(plenty, updated=at+i) for i in range(101, 104)], [None, None, 1])
+
+    def test_first_post_restore_update_is_checked_and_retry_is_reported(self):
+        with (patch("torch.cuda.mem_get_info", side_effect=[(0, 0)] + [(2**31, 0)] * 3 + [(0, 0)]),
+              patch("torch.cuda.memory_reserved", return_value=2**31),
+              patch("torch.cuda.device"), patch("torch.cuda.empty_cache") as trim):
+            for updated in range(27):
+                self.policy.poll(self.run, "cuda", updated, updated + 1000)
+        rows = [c.kwargs for c in self.run.emit.call_args_list]
+        self.assertEqual([(r["step"], r["level"]) for r in rows], [(1001, 0), (1025, 1), (1026, 0)])
+        self.assertNotIn("retry_after_steps", rows[0])
+        self.assertEqual(rows[-1]["retry_after_steps"], 32)
+        self.assertEqual(trim.call_count, 2)
+
     def test_skip_when_inactive(self):
         cuda = NS(type="cuda")
         self.assertIsNone(controller(self.run, self.session, NS(type="cpu")))

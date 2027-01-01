@@ -4,6 +4,7 @@ No tensor allocation here. Validation, the training process and resume checks al
 derive the active set from the same ordered graph and verified base model layout.
 """
 
+from .components.adapters import PROJECTION_METHODS
 from .components.projection_policy import selected_projections, validate_blocks
 from .files import UserError
 
@@ -23,7 +24,7 @@ def validate_stages(rows, selected, fields):
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_STAGES:
         raise UserError(f"training.stages 需要 1～{MAX_STAGES} 个阶段")
     spec = selected.model.projection_schema()
-    if not spec or selected.adapter.id not in ("lora", "lokr"):
+    if not spec or selected.adapter.id not in PROJECTION_METHODS:
         raise UserError("该底模或微调算法不支持分阶段训练")
     result = []
     for i, row in enumerate(rows, 1):

@@ -10,6 +10,7 @@ from torch.nn import functional as F
 from ...files import UserError
 from ...models.attention import retain_attention, retain_joint_attention
 from ...models.residual import checkpoint_residual
+from ...models.projection_storage import COMPRESSED_STORAGE
 from ...models.weights import assign, tensors
 from .spec import PATHS, dit_key, projection, stage_conditioning
 
@@ -163,7 +164,7 @@ def load_dit(part, device, dtype, offloaded, storage, *, accelerate_compression=
     cpu = tuple(projection(i, p) + ".weight" for i in range(offloaded) for p in PATHS)
     return assign(model, part, "transformer", device=device, dtype=dtype, storage=storage,
                   items=_items(part, text=False, device=device, dtype=dtype, on_cpu=cpu,
-                               compress=storage != "native"),
+                               compress=storage in COMPRESSED_STORAGE),
                   on_cpu=cpu, quantize_if=_is_block_projection,
                   fp32_if=_fp32, accelerate_compression=accelerate_compression, encoder=encoder,
                   stream_if=stage_conditioning if low_vram else None)

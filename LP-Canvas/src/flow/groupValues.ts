@@ -65,6 +65,10 @@ export function fallback(w: Workflow, n: Block, key: string, snapshot: Snapshot 
 
 export function selectionValues(w: Workflow, n: Block, snapshot: Snapshot = offline) {
   const values = effective(w, n)
+  if (n.kind === 'adapter' && values['components.adapter'] === 'loha' && !('loha.rank' in values)) {
+    const rank = inheritedDefault(w, n, 'loha.rank', snapshot)
+    return rank === undefined ? values : { ...values, 'loha.rank': rank }
+  }
   if ('lora.rank' in values) return values
   if (
     n.kind === 'new_lora' ||

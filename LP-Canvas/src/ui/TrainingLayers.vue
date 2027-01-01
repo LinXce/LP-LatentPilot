@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
+import { methodNames } from '../flow/methods.ts'
 import { computed, ref, shallowRef } from 'vue'
 import { ranges } from '../flow/layers'
-import { layerMatrix, type LayerReport, type LayerRange } from '../flow/trainingReport'
+import { loraName } from '../flow/adapterMode'
+import { butterflySummary, layerMatrix, type LayerReport, type LayerRange } from '../flow/trainingReport'
 
 const props = defineProps<{ plan: LayerReport }>()
 const matrix = computed(() => layerMatrix(props.plan))
@@ -39,6 +41,15 @@ const describe = (cell: Cell) => {
   const fields = [tx('第 {0} 层', cell.layer), cell.name]
   if (cell.group && cell.projection) {
     fields.push(groupName(cell.group), tx('{0} 个参数', cell.projection.trainable.toLocaleString()))
+    if (cell.projection.stages)
+      fields.push(
+        tx(
+          '块大小 {0} · {1} 级 · 每级 {2} 组',
+          cell.projection.block_size,
+          cell.projection.stages,
+          cell.projection.block_count,
+        ),
+      )
     if (cell.projection.factor) fields.push(tx('分解因子 {0}', cell.projection.factor))
     if (!active(cell.layer, cell.name)) fields.push(tx('本段冻结'))
     else fields.push(tx('学习率 {0}', fmt(cell.group.next_lr)))
@@ -74,7 +85,9 @@ function move(event: KeyboardEvent, cell: Cell) {
           '训练范围 · {0} / {1} 层 · {2}',
           matrix.count,
           plan.depth,
-          plan.method === 'lokr' ? 'LoKr' : plan.dora_lr_ratio ? 'DoRA' : 'LoRA',
+          plan.method === 'lora'
+            ? loraName(plan.dora_lr_ratio, plan.up_lr_ratio)
+            : methodNames[plan.method],
         )
       }}
       <span v-if="plan.up_lr_ratio !== 1">{{ tx('+ 上投影 × {0}', plan.up_lr_ratio) }}</span>
@@ -150,7 +163,11 @@ function move(event: KeyboardEvent, cell: Cell) {
             <span>{{ tx('{0} 个参数', g.trainable.toLocaleString()) }}</span>
           </span>
           <span class="part">
-            <span>
+            <span v-if="plan.method === 'boft'">
+              {{ butterflySummary([g]) }}
+              · {{ g.alpha ? tx('旋转约束 {0}', fmt(g.alpha)) : tx('无旋转约束') }}
+            </span>
+            <span v-else>
               {{
                 tx(
                   '{0} · 缩放 {1}',

@@ -16,6 +16,7 @@ class TransferProfile:
         self.active = False
         self.samples = 0
         self.events = []
+        self.result = {}
 
     def begin(self, completed):
         self.active = 0 < completed <= 4
@@ -35,17 +36,27 @@ class TransferProfile:
         self.samples += int(self.active)
         self.active = False
 
-    def summary(self):
+    def summary(self, *, wait=True):
+        if self.result:
+            return self.result
         if not self.samples or not self.events or len(self.events) >= 1024:
             return {}
-        # Wait only at final reporting, for each stream's last measured event.
+        # An in-training decision can be postponed. Never stall either stream
+        # to read a measurement, even if the next batch is already being primed.
+        if not wait and (self.samples < 4 or self.active):
+            return {}
         for end in {key: end for key, _, end in self.events}.values():
-            end.synchronize()
+            if wait:
+                end.synchronize()
+            elif not end.query():
+                return {}
         totals = {"copy": 0., "wait": 0.}
         for key, start, end in self.events:
             totals[key] += start.elapsed_time(end)
-        return dict(profile_batches=self.samples,
-                    **{key + "_ms": round(ms / self.samples, 4) for key, ms in totals.items()})
+        self.result = dict(profile_batches=self.samples, profile_copies=sum(k == "copy" for k, _, _ in self.events),
+                           **{key + "_ms": round(ms / self.samples, 4) for key, ms in totals.items()})
+        self.events.clear()
+        return self.result
 
 
 class StepProfile:

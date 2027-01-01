@@ -555,6 +555,23 @@ class QueueTests(unittest.TestCase):
         self.assertFalse(self.store.page(sampling=True, offset=2)["runs"])
         self.assertEqual(self.store.page(), normal)
 
+    def test_legacy_run_totals_include_older_pages_and_exclude_missing_steps(self):
+        from lp_service.measurements import legacy_totals
+        from lp_service.store import append
+
+        key = self.add()
+        read = legacy_totals(self.store)
+        with self.store.connection(write=True) as db:
+            for i in range(1001):
+                append(db, key, "progress", dict(step=i+41, loss=float(i == 0), update_seconds=2.))
+            append(db, key, "validation", dict(step=1041, loss=77.))
+        seq = self.store.get(key)["seq"]
+        self.assertEqual(read(key, seq, 40, 1041), {"average_loss": 1/1001, "total_update_seconds": 2002.})
+        self.assertEqual(read(key, seq, 0, 1041), {})
+        self.assertEqual(read(key, seq - 2, 40, 1041), {})
+        self.assertEqual(read(key, seq, 40, 1041)["total_update_seconds"], 2002.)
+        self.assertEqual(read.cache_info().hits, 1)
+
     def test_performance_reconnect_is_bounded_to_the_task_and_snapshot_cursor(self):
         from lp_service.measurements import performance
         from lp_service.store import append
@@ -617,7 +634,11 @@ class QueueTests(unittest.TestCase):
             + line(step=2, gradients={"layers": [123], "channels": []})
             + line(step=2, validation_loss=0.1, validation_examples=-1)
             + line(step=2, grad_norm=float("inf"))
-            + line(step=2, token="secret", grad_norm=1.5)
+            + line(step=2, average_loss="0.4")
+            + line(step=2, total_update_seconds=-1)
+            + line(step=2, elapsed_seconds=False)
+            + line(step=2, token="secret", grad_norm=1.5, average_loss=0.1,
+                   total_update_seconds=0.4, elapsed_seconds=3)
             + line(event="sample_progress", iteration=999)
         )
         collect(s, key, actor, "train", s.get(key)["plan"], buffer, finished=True)
@@ -625,6 +646,9 @@ class QueueTests(unittest.TestCase):
         self.assertNotIn("secret", str(rows))
         self.assertEqual(s.get(key)["progress"]["step"], 2)
         self.assertEqual(s.get(key)["progress"]["grad_norm"], 1.5)
+        self.assertEqual(s.get(key)["progress"]["average_loss"], 0.1)
+        self.assertEqual(s.get(key)["progress"]["total_update_seconds"], 0.4)
+        self.assertEqual(s.get(key)["progress"]["elapsed_seconds"], 3)
         self.assertEqual([e["step"] for e in s.events(key, metrics=True)], [1, 2])
         self.assertEqual(rows[2:], s.events(key, after=2))
         self.assertEqual(rows[1:3], s.events(key, before=4, limit=2))

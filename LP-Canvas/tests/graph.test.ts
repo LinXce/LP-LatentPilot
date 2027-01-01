@@ -29,16 +29,19 @@ test('new output nodes start with ordinary weights only and old workflows retain
     assert.deepEqual(readWorkflow(JSON.stringify(old)), old)
   }
 })
-test('catalog and native selection cover all eight supported pairs', () => {
-  assert.equal(offline.capabilities.components.compatibility.length, 8)
+test('catalog and native selection cover all sixteen supported pairs', () => {
+  assert.equal(offline.capabilities.components.compatibility.length, 16)
   for (const pair of offline.capabilities.components.compatibility) {
     const catalog = offline.catalogs[pair.base_model + '/' + pair.adapter]
     const expected = pair.base_model.startsWith('moss_image_')
-      ? { lora: pair.base_model === 'moss_image_base' ? 212 : 211, lokr: 195 }
-      : { lora: 202, lokr: 190 }
-    assert.equal(catalog.fields['runtime.fp8_gemm'].default, 'off')
-    assert.equal(catalog.fields['runtime.nvfp4_forward'].default, false)
-    assert.equal(catalog.fields['runtime.grouped_gemm'].default, 'off')
+      ? { lora: pair.base_model === 'moss_image_base' ? 214 : 213, lokr: 197, loha: 195, boft: 194 }
+      : { lora: 204, lokr: 192, loha: 190, boft: 189 }
+    assert.deepEqual(catalog.fields['data.resolutions'].default, [512, 768, 1024])
+    assert.equal(catalog.fields['data.bucket_step'].default, 0)
+    for (const key of ['data.resolutions', 'data.bucket_step']) {
+      assert.equal(catalog.fields[key].owner, 'dataset')
+      assert.equal(catalog.fields[key].multiple_of, catalog.fields['data.resolution'].multiple_of)
+    }
     assert.equal(catalog.fields['sample.enabled'].owner, 'sample')
     assert.equal(catalog.fields['sample.enabled'].default, true)
     assert.equal(catalog.fields['runtime.auto_checkpoint'].owner, 'runtime')
@@ -68,11 +71,16 @@ test('catalog and native selection cover all eight supported pairs', () => {
     }
     assert.equal(catalog.fields['training.extra_steps'].owner, 'state')
     assert.equal(catalog.fields['training.extra_steps'].default, 0)
-    assert.equal(
-      Object.keys(catalog.fields).length,
-      pair.adapter === 'lora' ? expected.lora : expected.lokr,
-    )
+    assert.equal(Object.keys(catalog.fields).length, expected[pair.adapter as keyof typeof expected])
     assert.equal(catalog.fields['components.adapter'].default, pair.adapter)
+    assert.deepEqual(catalog.fields['runtime.base_storage'].choices, [
+      'native',
+      'fp16',
+      'bf16',
+      'int8',
+      'fp8',
+      'nvfp4',
+    ])
     assert.equal(catalog.fields['output.export_ema'].owner, 'output')
     assert.equal(catalog.fields['output.export_ema'].default, true)
     assert.equal(catalog.fields['runtime.low_vram'].owner, 'runtime')
@@ -187,8 +195,11 @@ test('MOSS Muon uses complete epochs, no benchmark target or private inputs and 
 
 test('low VRAM switch parks placement and keeps the selected recipe and output', () => {
   const preset = templates.find((t) => t.title === 'MOSS-Image Base · 常规训练')!.create()
-  const reference = structuredClone(preset)
   const resource = preset.nodes.find((n) => n.kind === 'runtime')!
+  assert.equal(resource.params['runtime.offload_blocks'], undefined)
+  // A saved user minimum is parked and restored even after the starter stops setting one.
+  resource.params['runtime.offload_blocks'] = 36
+  const reference = structuredClone(preset)
   Object.assign(resource, updateMode(resource.params, resource.inactive, 'runtime.low_vram', true))
   assert.deepEqual(readWorkflow(JSON.stringify(preset)), preset)
   assert.equal(resource.params['runtime.low_vram'], true)

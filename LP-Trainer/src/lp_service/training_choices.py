@@ -3,7 +3,7 @@
 from lp_trainer.components.registry import REGISTRY
 from lp_trainer.kernels.hardware import native_bf16
 from lp_trainer.kernels.registry import MOSS
-from lp_trainer.models.projection_storage import DENSE_LABELS
+from lp_trainer.models.projection_storage import DENSE_LABELS, DENSE_STORAGE
 from lp_trainer.models.scope import limited_to
 from lp_trainer.optimizer_spec import BNB_VERSION, bnb_version
 
@@ -40,7 +40,6 @@ def _profile(roots, flow, branch):
         return {}
 
 
-
 def hardware(base, formats, runtime, card, strategy):
     """The proposal is editable. The compiler and worker remain authoritative."""
     result = dict(optimizer="muon" if base in MOSS else "adamw", values={}, reasons=[], budget_mib=0)
@@ -69,9 +68,9 @@ def hardware(base, formats, runtime, card, strategy):
     dense = bool(set(formats).intersection(DENSE_LABELS.values()))
     other = encoded.difference({"INT8", "INT8 ConvRot"})
     # Do not propose a different quantizer on top of a user-selected storage
-    # format. A BF16 fast path can decode both of these without a native MMA.
+    # format. The BF16 path can read all supported projection formats.
     selected = runtime.get("runtime.base_storage")
-    keep_storage = dense and selected in ("fp8", "nvfp4")
+    keep_storage = dense and selected in (*DENSE_STORAGE, "fp8", "nvfp4")
     allow_int8 = strategy != "precision" and not other and not keep_storage
     use_int8 = allow_int8 and (bool(encoded) or small or base in (*MOSS, "krea2"))
     values = result["values"]
@@ -80,7 +79,7 @@ def hardware(base, formats, runtime, card, strategy):
         values["runtime.base_storage"] = "int8" if dense or base == "anima" else "native"
         reasons.append("仅在内存里按行量化未编码的投影。" if dense else "直接使用底模已有的 INT8 投影。")
     elif keep_storage:
-        reasons.append(f"保留已选的 {selected.upper()} 加载时量化，搭配 BF16 加速。")
+        reasons.append(f"保留已选的 {selected.upper()} 底模存储，搭配 BF16 加速。")
     else:
         if other:
             reasons.append("文件含非 INT8 编码投影，保留原编码，使用 BF16 计算。")

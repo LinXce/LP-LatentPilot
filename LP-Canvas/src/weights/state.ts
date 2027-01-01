@@ -20,6 +20,7 @@ export interface Layer {
   rank: number | null
   alpha: number | null
   factor: number | null
+  stages?: number
   shape?: number[]
   expected?: number[]
   dtypes: string[]

@@ -113,7 +113,13 @@ export function reuseSettings(source: Workflow, record: RunSnapshot, dest: Workf
     common || architecture || (staged ? tx('分阶段训练单独指定了训练层') : undefined),
   )
   const ranks = recorded(
-    [method + '.rank', method + '.alpha', method === 'lora' ? 'lora.block_ranks' : 'lokr.factor'],
+    method === 'boft'
+      ? ['boft.block_size', 'boft.stages', 'boft.constraint']
+      : [
+          method + '.rank',
+          method + '.alpha',
+          ...(method === 'lora' ? ['lora.block_ranks'] : method === 'lokr' ? ['lokr.factor'] : []),
+        ],
     'adapter',
   )
   // Full-matrix LoKr cannot use either decomposition-only override.
@@ -121,7 +127,7 @@ export function reuseSettings(source: Workflow, record: RunSnapshot, dest: Workf
   const fullMatrix = method === 'lokr' && ranks['lokr.rank'] === 0
   add(
     'rank',
-    tx('Rank 与 Alpha'),
+    method === 'boft' ? tx('蝶形分块与约束') : tx('Rank 与 Alpha'),
     'adapter',
     fullMatrix ? { ...ranks, 'lokr.alpha': undefined, 'lokr.rank_dropout': undefined } : ranks,
     common ||

@@ -28,6 +28,9 @@ _HISTORY = """
            json_extract(s.data, '$.config.data.directory') AS folder,
            json_extract(s.data, '$.config.data.resolution') AS resolution,
            json_extract(s.data, '$.config.data.megapixels') AS mp,
+           json_extract(s.data, '$.config.data.resolutions') AS resolutions,
+           coalesce(json_extract(s.data, '$.config.data.buckets'), 1) AS buckets,
+           coalesce(json_extract(s.data, '$.config.data.bucket_step'), 0) AS bucket_step,
            json_extract(s.data, '$.config.data.validation_only') AS validation_only,
            json_extract(s.data, '$.config.data.recursive') AS recursive,
            (SELECT json_group_array(json_object(
@@ -94,6 +97,10 @@ def matches(store, roots, branch, device):
         return []
     resolution = data.get("data.resolution", branch.fields["data.resolution"]["default"])
     mp = data.get("data.megapixels", 0)
+    sides = data.get("data.resolutions")
+    reference_sizes = json.dumps(sides, separators=(",", ":")) if sides else None
+    buckets = data.get("data.buckets", True)
+    step = data.get("data.bucket_step", 0) if buckets else 0
     args = dict(model=branch.model, adapter=branch.method, device=device)
     with store.connection() as db:
         rows = db.execute(_HISTORY, args).fetchall()
@@ -112,7 +119,11 @@ def matches(store, roots, branch, device):
                    validation_only=row["validation_only"], recursive=row["recursive"])
         if _directories(old) != folders:
             continue
-        if (row["mp"] or 0) != mp or (not mp and row["resolution"] != resolution):
+        if row["buckets"] != buckets or row["bucket_step"] != step:
+            continue
+        if row["resolutions"] != reference_sizes:
+            continue
+        if (row["mp"] or 0) != mp or (not mp and not sides and row["resolution"] != resolution):
             continue
         item = dict(id=row["id"], name=row["name"], steps=row["steps"], optimizer=row["optimizer"],
                     created=row["created"], starred=bool(row["starred"]), snapshot_digest=row["snapshot_digest"])

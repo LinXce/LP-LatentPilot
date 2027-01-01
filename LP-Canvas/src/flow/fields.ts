@@ -3,7 +3,16 @@ import { errorMessage } from '../format'
 import { inherits } from './groupValues'
 import { canFollowPolicy, followsPolicy, mayPlanBF16 } from './acceleration'
 import { checkpointChange, checkpointKey, hasCheckpointMode } from './checkpointMode'
-import { isSize, mpKey, sizeKey, sizeChange, validMP, type SizeKey } from './size'
+import {
+  isSize,
+  mpKey,
+  multiKey,
+  parseResolutions,
+  sizeKey,
+  sizeChange,
+  validMP,
+  type SizeKey,
+} from './size'
 import {
   durationChange,
   durationConflict,
@@ -26,13 +35,21 @@ import type { Block, Field, Value, PromptList } from './types'
 import type { PromptCell } from './pages'
 import { promptKey } from './promptRows'
 import { clearRejection, rejectField, rejection, rememberIssue } from './fieldIssues'
-import { changeAdapter, changeModel, updateOptimizerPart } from './modelSwitch'
+import { changeModel, updateOptimizerPart } from './modelSwitch'
+import {
+  algorithmField,
+  algorithmValue,
+  changeAlgorithm,
+  plusKey,
+  plusChange,
+  nextPlusRatio,
+} from './adapterMode'
 import { adapterKey, branchCatalog, modelKey, resetOverride } from './graph'
 import { activePage, doc, edit, patch, readonly } from './editor'
 import { trackDraftInput } from './draftInput'
 import { snapshot, notify, specs } from '../client'
 
-export { clearRejection, rejectField, rejection, focusField } from './fieldIssues'
+export { clearRejection, rejectField, rejection } from './fieldIssues'
 export function catalogFor(n: Block) {
   return branchCatalog(doc.value, n, snapshot.value)
 }
@@ -78,6 +95,10 @@ export function switchInterval(n: Block, mode: IntervalMode) {
   const fields = fieldsFor(live)
   const state = intervalState(live, fields, providers(doc.value, live))
   if (state && state.mode !== mode) patch(live.id, intervalChange(live, state, mode, fields))
+}
+export function togglePlus(source: Block) {
+  const live = branchIndex(doc.value).byId.get(source.id)
+  if (live && live.kind === source.kind) setField(live, plusKey, nextPlusRatio(live))
 }
 export function setField(source: Block, key: string, value?: Value) {
   // A blur and click may update two fields of this node in one event turn.
@@ -130,19 +151,32 @@ export function setField(source: Block, key: string, value?: Value) {
   }
   const params = { ...n.params }
   value ??= resetOverride(key)
+  if (key === plusKey) {
+    patch(n.id, plusChange(n, value))
+    return
+  }
+  if (algorithmField(n, key)) {
+    const choice = typeof value === 'string' ? value : value ? 'dora' : 'lora'
+    try {
+      const nodes = changeAlgorithm(doc.value, n, choice)
+      if (nodes !== doc.value.nodes) edit({ nodes })
+    } catch (error) {
+      notify(error)
+    }
+    return
+  }
   if (n.kind === 'value') {
     const f = fieldsFor(n)[key]
     if (!f) return
     patch(n.id, { params: { [key]: value ?? f.default } })
     return
   }
-  if (key === adapterKey || key === modelKey) {
+  if (key === modelKey) {
     const base = String(editorDefault(key, fieldsFor(n)[key]))
     const prev = String(params[key] ?? base),
       next = String(value ?? base)
     if (prev === next) return
-    if (key === modelKey) edit({ nodes: changeModel(doc.value, n, next, snapshot.value) })
-    else edit({ nodes: changeAdapter(doc.value, n, next) })
+    edit({ nodes: changeModel(doc.value, n, next, snapshot.value) })
     return
   }
   // Default only the first directory picked in an unbound dataset. A supplied
@@ -192,6 +226,7 @@ export function setPromptList(n: Block, list: PromptList, remap = (row: number) 
   }
 }
 export function parsed(text: string, f: Field, key: string): Value | undefined {
+  if (key === multiKey) return parseResolutions(text, f)
   if (isDuration(key) && (!text.trim() || !Number.isSafeInteger(Number(text)) || Number(text) < 1))
     throw Error(tx('训练总量必须是大于 0 的整数'))
   if (!text && isSize(key)) throw Error(tx('请填写{0}', key === mpKey ? tx('有效的 MP 值') : tx('分辨率')))
@@ -212,14 +247,15 @@ export function parsed(text: string, f: Field, key: string): Value | undefined {
 
 // Use one editing contract on the canvas, in the inspector and in both forms.
 // Native IME composition and multi-line line breaks always take priority.
-function editorText(value: Value) {
+export function editorText(value: Value, key: string) {
+  if (key === multiKey && Array.isArray(value)) return value.join(' ')
   return Array.isArray(value) ? value.join('\n') : String(value ?? '')
 }
 export function fieldInput(e: Event, n: Block, key: string, previous: Value, part?: PromptCell) {
   trackDraftInput(e)
   // Re-entering the original value does not fire a native change on blur.
   const control = e.target as HTMLInputElement | HTMLTextAreaElement
-  if (rejection(n, key, part) && control.validity.valid && control.value === editorText(previous))
+  if (rejection(n, key, part) && control.validity.valid && control.value === editorText(previous, key))
     clearRejection(n, key, part)
 }
 export function fieldKeydown(e: KeyboardEvent, n: Block, key: string, previous: Value, part?: PromptCell) {
@@ -227,22 +263,32 @@ export function fieldKeydown(e: KeyboardEvent, n: Block, key: string, previous: 
   const control = e.currentTarget as HTMLInputElement | HTMLTextAreaElement
   if (e.key === 'Escape') {
     clearRejection(n, key, part)
-    control.value = editorText(previous)
+    control.value = editorText(previous, key)
   } else if (e.key !== 'Enter' || (control.tagName === 'TEXTAREA' && !e.ctrlKey && !e.metaKey)) return
   e.preventDefault()
   control.blur()
 }
 export function commitField(n: Block, key: string, e: Event) {
   const input = e.target as HTMLInputElement
+  if (algorithmField(n, key)) {
+    setField(n, key, input.value)
+    // A linked field may prevent this change without scheduling a re-render.
+    const current = branchIndex(doc.value).byId.get(n.id)
+    if (current) input.value = algorithmValue(effective(doc.value, current))
+    return
+  }
   const f = fieldsFor(n)[key]
   if (canFollowPolicy(n, key, doc.value) && !input.value) return setField(n, key)
   const previous = followsPolicy(n, key, doc.value)
     ? ''
     : (n.params[key] ?? (inherits(n, key) ? '' : f.default))
   try {
-    if (input.validity.badInput || input.validity.stepMismatch) throw Error(tx('请输入有效数字'))
+    if (input.validity.badInput || (input.validity.stepMismatch && !f.multiple_of))
+      throw Error(tx('请输入有效数字'))
     let v = parsed(input.value, f, key)
-    if (f.type === 'list') {
+    if (key === multiKey && Array.isArray(v)) {
+      input.value = editorText(v, key)
+    } else if (f.type === 'list') {
       const lines = input.value.split('\n').filter((s) => s.trim())
       if (key.endsWith('.blocks') && lines.some((line) => !Number.isSafeInteger(Number(line))))
         throw Error(tx('请每行填写一个整数层号'))
@@ -255,11 +301,11 @@ export function commitField(n: Block, key: string, e: Event) {
       throw Error(tx('请填写必填参数'))
     // A correction to the original display, including an inherited default,
     // must not create an override or discard redo history.
-    if (v === n.params[key] || input.value === editorText(previous)) return clearRejection(n, key)
+    if (v === n.params[key] || input.value === editorText(previous, key)) return clearRejection(n, key)
     setField(n, key, v)
   } catch (err) {
     const issue = errorMessage(err)
     rejectField(n, key, issue, input.value)
-    input.value = editorText(previous)
+    input.value = editorText(previous, key)
   }
 }

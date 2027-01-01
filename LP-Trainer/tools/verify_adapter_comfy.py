@@ -15,7 +15,6 @@ from pathlib import Path
 def manifest(file, target, transformer, count):
     from lp_trainer.components.registry import REGISTRY
     from lp_trainer.weight_tools import inspect_adapter
-    from lp_trainer.weight_tools.layers import layers
 
     inspection = inspect_adapter(file, target, transformer=transformer)
     report = inspection.report
@@ -23,10 +22,10 @@ def manifest(file, target, transformer, count):
         raise ValueError(report["errors"] or report["notes"])
     model = REGISTRY.get(report["model"]["target"])
     cls = {"moss_image": "MOSSImage", "anima": "Anima", "krea2": "Krea2"}[model.architecture]
-    entries, _ = layers(file, inspection.info)
     base, records = {}, []
-    for layer, row in zip(entries, report["layers"], strict=True):
-        path = model.comfy_projection(row["name"])
+    for name, layer in inspection.projections.items():
+        # The matched model supplies the input dimension of BOFT projections.
+        path = model.comfy_projection(name)
         cols, rows = layer.shape
         part = None
         if model.architecture == "moss_image" and path.endswith((".proj.q", ".proj.k", ".proj.v")):

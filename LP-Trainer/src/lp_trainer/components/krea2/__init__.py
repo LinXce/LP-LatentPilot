@@ -100,6 +100,15 @@ class Krea2(BaseModel):
             validate_fast_int8(parts["transformer"], runtime["base_storage"])
         return POLICY.layout(options, cfg["training"]["learning_rate"])
 
+    def pipeline_placement(self, cfg, part, plan, free, host, initial, *, card=None):
+        from ..pipeline_plan import select
+        from ..projection_policy import first_adapted
+        from .memory import prefetch_scales, retention
+
+        first = first_adapted(cfg[cfg["components"]["adapter"]])
+        return select(cfg, plan, free, host, initial, prefetch_scales(),
+                      lambda used: retention(plan, cfg, first, free - used)[1], part=part)
+
     def estimate(self, cfg, parts, samples, trainable, tokens, *, optimizer_bytes=None):
         from .memory import estimate
 

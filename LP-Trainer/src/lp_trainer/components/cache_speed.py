@@ -24,6 +24,40 @@ POLICIES = {
 }
 
 
+def timed_batch(samples, group, elapsed):
+    # Match the microbatch pattern and approximate image cost, including
+    # incomplete buckets. Ignore ordering, not the amount of work.
+    layout = []
+    for indices in group:
+        width, height = samples[indices[0]]["bucket"]
+        layout.append((len(indices), (width * height + 32768) // 65536))
+    count = sum(map(len, group))
+    return tuple(sorted(layout)), count, elapsed
+
+
+def paired_speed(baseline, candidate, minimum):
+    times = defaultdict(lambda: ([], []))
+    for side, window in enumerate((baseline, candidate)):
+        for key, count, seconds in window:
+            times[key][side].append(seconds / count)
+    # Use the same weights for both measurements. Medians resist one-off
+    # library compilation and transient operating-system stalls.
+    pairs = images = 0
+    full = reduced = 0.
+    for key, (first, second) in times.items():
+        size = min(len(first), len(second))
+        if size < 2:
+            continue
+        pairs += size
+        weight = size * sum(n for n, _ in key)
+        images += weight
+        full += weight * median(first)
+        reduced += weight * median(second)
+    if (pairs < minimum or not (0 < full < math.inf and 0 < reduced < math.inf)):
+        return ()
+    return pairs, images / full, images / reduced
+
+
 class CacheTrial:
     """Never re-run a sample or time an export. The memory controller owns safety."""
 
@@ -51,15 +85,8 @@ class CacheTrial:
             return
         if len(self.reduced) >= _WINDOW:
             return
-        # Match the microbatch pattern and approximate image cost, including
-        # incomplete buckets. Ignore ordering, not the amount of work.
-        layout = []
-        for indices in group:
-            width, height = self.samples[indices[0]]["bucket"]
-            layout.append((len(indices), (width * height + 32768) // 65536))
-        count = sum(map(len, group))
         window = self.reduced if self.active else self.full
-        window.append((tuple(sorted(layout)), count, elapsed))
+        window.append(timed_batch(self.samples, group, elapsed))
 
     def ready(self, remaining, interval=8):
         # Memory-first also admits shorter runs if the reduced window, settling
@@ -83,32 +110,16 @@ class CacheTrial:
         """Return paired images/s, or no verdict when the workloads diverge."""
         if not self.active or len(self.reduced) < _WINDOW:
             return None
-        times = defaultdict(lambda: ([], []))
-        for side, window in enumerate((self.full, self.reduced)):
-            for key, count, seconds in window:
-                times[key][side].append(seconds / count)
-        # Use the same weights for both measurements. Medians resist one-off
-        # library compilation and transient operating-system stalls.
-        pairs = images = 0
-        full = reduced = 0.
-        for key, (first, second) in times.items():
-            size = min(len(first), len(second))
-            if size < 2:
-                continue
-            pairs += size
-            weight = size * sum(n for n, _ in key)
-            images += weight
-            full += weight * median(first)
-            reduced += weight * median(second)
+        result = paired_speed(self.full, self.reduced, _MIN_PAIRS)
         self.cancel()
-        if (pairs < _MIN_PAIRS or not (0 < full < math.inf and 0 < reduced < math.inf)):
+        if not result:
             return ()
+        pairs, initial_rate, reduced_rate = result
         # Both timings represent the same weighted image count. Compare the
         # unrounded throughput ratio, not the percentage increase in latency.
-        ratio = full / reduced
+        ratio = reduced_rate / initial_rate
         minimum = self.policy.min_throughput
         self.prefer_reduced = ratio >= minimum or math.isclose(ratio, minimum, rel_tol=1e-12)
-        initial_rate, reduced_rate = images / full, images / reduced
         self.metrics = dict(adaptive_matched_pairs=pairs,
                             adaptive_initial_images_per_sec=initial_rate,
                             adaptive_reduced_images_per_sec=reduced_rate,

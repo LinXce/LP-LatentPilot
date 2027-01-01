@@ -12,15 +12,15 @@ Search by label or by native key, such as `training.learning_rate`. The latter i
 | Edit settings | [Quick setup](#quick-setup) · [Training panel](#edit-on-the-canvas-or-in-the-training-panel) · [Rank allocation](#allocate-rank-by-budget) · [Parameter tables](#read-the-parameter-tables) |
 | Organize files | [Library](#resource-library) · [Image gallery](#dataset-gallery) · [Workflows](#workflow-files) · [Storage](#review-storage-and-clean-shared-caches) |
 | Run training | [Trial copies](#run-a-short-trial) · [Preflight](#check-layer-and-dataset-usage) · [Queue](#queue-and-snapshots) · [Recovery](#recover-an-interrupted-run) |
-| Use outputs | [Files](#run-outputs) · [Inspect weights](#inspect-lora-and-lokr-weights) · [Sampling](#sampling) · [Compare weights](#compare-weights) |
+| Use outputs | [Files](#run-outputs) · [Inspect weights](#inspect-adapter-weights) · [Sampling](#sampling) · [Compare weights](#compare-weights) |
 | Tune performance | [Performance](#training-performance) · [Compact monitor](#reduce-interface-overhead) · [VRAM](#start-with-limited-vram) · [Benchmark](#benchmark-this-device) |
 | Troubleshoot | [Preflight](#preflight-tips) · [Dependencies](#parameter-dependencies) · [Troubleshooting](#troubleshooting) |
 
 ## Node index
 
-For **LP-Canvas 0.4.54** and **LP-Trainer 0.6.50**. Workflow format 1, local API v1.
+For **LP-Canvas 0.4.60** and **LP-Trainer 0.6.54**. Workflow format 1, local API v1.
 
-**55 node types** in 9 groups. There are 3 model families with 3 starter workflows each and 13 additional examples. The 8 model and adapter combinations expose **215 configurable fields** plus 7 managed fields. The 31 components reuse 104 existing fields.
+**55 node types** in 9 groups. There are 3 model families with 3 starter workflows each and 13 additional examples. The 16 model and adapter combinations expose **232 configurable fields** plus 7 managed fields. The 31 components reuse 106 existing fields.
 
 | Library group | Count | Connections and parameters |
 | --- | --- | --- |
@@ -36,14 +36,22 @@ For **LP-Canvas 0.4.54** and **LP-Trainer 0.6.50**. Workflow format 1, local API
 
 | Base model | Adapter | Editable fields | All engine fields |
 | --- | --- | --- | --- |
-| MOSS-Image Base | LoRA | 205 | 212 |
-| MOSS-Image Base | LoKr | 189 | 195 |
-| MOSS-Image SFT | LoRA | 204 | 211 |
-| MOSS-Image SFT | LoKr | 189 | 195 |
-| Anima Base | LoRA | 195 | 202 |
-| Anima Base | LoKr | 184 | 190 |
-| Krea 2 | LoRA | 195 | 202 |
-| Krea 2 | LoKr | 184 | 190 |
+| MOSS-Image Base | LoRA | 207 | 214 |
+| MOSS-Image Base | LoKr | 191 | 197 |
+| MOSS-Image Base | LoHa | 189 | 195 |
+| MOSS-Image Base | BOFT | 188 | 194 |
+| MOSS-Image SFT | LoRA | 206 | 213 |
+| MOSS-Image SFT | LoKr | 191 | 197 |
+| MOSS-Image SFT | LoHa | 189 | 195 |
+| MOSS-Image SFT | BOFT | 188 | 194 |
+| Anima Base | LoRA | 197 | 204 |
+| Anima Base | LoKr | 186 | 192 |
+| Anima Base | LoHa | 184 | 190 |
+| Anima Base | BOFT | 183 | 189 |
+| Krea 2 | LoRA | 197 | 204 |
+| Krea 2 | LoKr | 186 | 192 |
+| Krea 2 | LoHa | 184 | 190 |
+| Krea 2 | BOFT | 183 | 189 |
 
 Each field counts once across all combinations. Conditional settings are counted even when inactive. Each workflow can hold up to 1000 nodes and 4000 links.
 
@@ -58,7 +66,7 @@ Each field counts once across all combinations. Conditional settings are counted
 
 | What flows through the graph | Connect |
 | --- | --- |
-| Trainable model | Base model → Adapter → Training task. Substitute New LoRA when you only need LoRA. |
+| Trainable model | Base model → Adapter → Training task. Use New LoRA for grouped LoRA or DoRA training. |
 | Images | Dataset → Dataset processing → Training task. Connect multiple Dataset nodes to combine sources. |
 | Direction | Slider LoRA → Dataset processing → Training task, with a LoRA model. Use only one slider source. |
 | Update settings | Optimizer & LR → Training task. LR schedule and LR warmup can feed the optimizer. |
@@ -77,6 +85,8 @@ A filled port has a connection. Drag from a compatible port to a blank area and 
 A moving bar means a scan is in progress. Once the total byte count is known, the fill shows verified bytes across shards. The last file name is just one of the parallel reads. Wait for the entire report before submitting.
 
 An invalid edit leaves the previous valid value in the draft. Preflight brings the invalid input back into focus. Correct it or press `Esc` in that field to restore the value. Rerun preflight after changing model links, data, version or settings.
+
+Click an issue in training preparation or follow the link in a preflight error or sidebar warning. The canvas temporarily opens the node that supplies the setting, including a separate operator or shared input. The card and sidebar scroll to the field and briefly highlight it. Your saved layout and training parameters stay unchanged.
 
 ## Canvas and workflows
 
@@ -97,7 +107,7 @@ Click a card title to select it. Edit numeric fields, choices and toggles direct
 | Setting | Modes | Meaning |
 | --- | --- | --- |
 | Training length | Steps / Epochs | One target. Switching back recalls the previous input. |
-| Image size | Resolution / MP | Two ways to express a pixel ceiling. Only the active representation is submitted. |
+| Image size | Side / MP / Multi | Use one pixel limit or train each image at several sizes. Only the selected mode is submitted. |
 | LR warmup | Steps / Ratio | Set the active value to zero to disable warmup. |
 | Dataset use | Training / Validation only | Controls whether a folder contributes updates. |
 | Validation source | Ratio / Separate folder | A group change can be undone as one action. |
@@ -199,7 +209,11 @@ Select trainable layers first. Assign positive learning rate ratios to disjoint 
 
 ### Train and export DoRA
 
-Enable DoRA on a LoRA adapter to train a magnitude per output channel. The LoRA+ up-projection multiplier is separate from the magnitude multiplier. Dedicated plain-LoRA kernels may fall back for DoRA.
+Select **DoRA** in the **Adapter** menu to train a magnitude per output channel. The canvas, inspector, Quick setup and training panel share the same choice. DoRA skips the fused addition used for plain LoRA.
+
+**LoRA+** is a separate switch for both LoRA and DoRA. Turning it on for the first time gives the up projection twice the learning rate of the down projection. Set the multiplier to 1 or turn the switch off for equal rates. Turning it back on restores the last multiplier. The DoRA magnitude multiplier is independent. LoKr, LoHa and BOFT hide both controls.
+
+Existing workflows keep their values. `lora.dora = true` selects DoRA, and a `lora.up_lr_ratio` other than 1 enables LoRA+. Opening a workflow leaves its parameters unchanged.
 
 Use the default ComfyUI-compatible export with loaders that normalize against the original base weight. Choose Standard DoRA for loaders that normalize after applying the update. The direction matrices are shared. The saved magnitude follows the selected convention. Keep the complete resume directory and parent files. Old checkpoints that trained DoRA on NVFP4 projections before the 0.6.42 correction can be incompatible with optimizer restoration.
 
@@ -230,7 +244,9 @@ Check the final log events, recovery suggestions and verified files. When a chec
 
 Each job receives a separate folder under the output root. Keep the original folder for verification. The typical contents are listed in [Run files](User-Guide.en.md#use-and-compare-weights). In particular, `exports/` contains inference weights, `checkpoints/` contains restart state and `samples/` contains generated images when enabled. A snapshot holds configuration and cannot regenerate deleted weight files.
 
-### Inspect LoRA and LoKr weights
+### Inspect adapter weights
+
+The inspector recognizes LoRA, DoRA, LoKr, LoHa and BOFT exports. LoHa needs two complete pairs of matrices. Four-dimensional `oft_blocks` describe output channels only. The matching base supplies the input width. BOFT stores the rotation constraint in Alpha, with 0 meaning no limit.
 
 Inspect a verified run export in Outputs or choose a local file in Models. Check target architecture, key layout, ranks, alpha, algorithm and shapes. A converted copy can change a compatible naming layout. Changing key names cannot adapt an incompatible architecture. Copy the verified file to your authorized ComfyUI LoRA directory and keep the original for history.
 
@@ -250,7 +266,7 @@ Sampling runs outside the training graph when the device and queue are idle. It 
 
 ### Generate one image
 
-Choose a model and path group, then use the base alone or attach local LoRA or LoKr weights. Enter a positive prompt, image size, seed, number of denoising steps and guidance. For a negative prompt use guidance above 1. Review the expected count and confirm. Leaving the page lets generation continue. Stopping the service cancels it.
+Choose a model and path group, then use the base alone or attach local adapter weights. Enter a positive prompt, image size, seed, number of denoising steps and guidance. For a negative prompt use guidance above 1. Review the expected count and confirm. Leaving the page lets generation continue. Stopping the service cancels it.
 
 ### Use a training record
 
@@ -272,6 +288,7 @@ The monitor prefers the running job, then the next waiting job, then a recent fi
 
 ### Minimize and close
 
+- On Windows, click the title bar × once, even with the navigation sidebar open in a narrow window. If a confirmation appears, choose an action there.
 - Use the minimize button to keep the Windows application on the taskbar. During training the app can switch to compact monitoring when safe. An unsaved dialog or pending submission may keep the canvas active. Restore from the taskbar.
 - The desktop × and Alt + F4 request shutdown. With active jobs, cancel to continue, minimize to the tray or confirm stopping. Double-click the tray icon to restore it. Saving is best effort at a safe boundary. There may be no checkpoint before the first update.
 - Let pending saves finish. After restarting, check waiting jobs before resuming a paused queue. Benchmarking, quantization and separate image generation may also require confirmation.
@@ -534,7 +551,7 @@ Select local files only to stay offline. A model-only check lists resolved files
 
 ### New LoRA
 
-Connect [Base model](#base-model) here and send the trainable model to [Training task](#training-task). Set rank and alpha before selecting the training scope. Use one rank or [allocate rank by budget](#allocate-rank-by-budget). For LoKr, use [Adapter](#adapter) instead. Existing six-node workflows remain usable.
+Connect [Base model](#base-model) here and send the trainable model to [Training task](#training-task). Choose LoRA or DoRA and optionally enable LoRA+. Set rank and alpha before selecting the training scope. Use one rank or [allocate rank by budget](#allocate-rank-by-budget). For LoKr, LoHa or BOFT, use [Adapter](#adapter) instead. Existing six-node workflows remain usable.
 
 Choose either a scope or layer groups. Connecting a group keeps the original scope as a draft until you disconnect it. A LoRA+ multiplier of 2 gives each up matrix twice the learning rate of its down matrix.
 
@@ -560,15 +577,19 @@ See [LoRA adapter settings](#adapter) for rank, alpha, dropout, layer learning r
 
 ### Adapter
 
-Choose LoRA or LoKr, then set rank, scaling and target layers. Each algorithm keeps its own draft. Only the active settings are submitted.
+The menu lists **LoRA, DoRA, LoKr, LoHa and BOFT**. LoRA and [DoRA](#train-and-export-dora) share rank, alpha, training scope and the LoRA+ setting. Returning to LoRA stashes the DoRA magnitude multiplier. LoKr, LoHa and BOFT each keep a separate draft. Only the active settings are submitted.
 
 - **Targets.** Train all, attention, feed-forward or only query and value (`qv`). Custom projections require at least one selection. An empty block list means all eligible blocks. Enter unique, in-range indices. See [Layer selection](#layer-selection) and [rank budgets](#allocate-rank-by-budget).
 - **LoRA.** Rank must fit each target matrix. The scale is alpha divided by rank. Rank 16 and alpha 8 give 0.5.
 - **LoKr.** A manual factor must divide both dimensions of every target and cannot be 1. Rank must fit the smaller factored dimension. For a positive rank, alpha 0 uses the rank and yields scale 1. Rank 0 uses a full second matrix and requires both alpha and rank dropout to be zero.
+- **LoHa.** The adapter multiplies two low-rank updates elementwise and scales the result by alpha / rank. Rank and alpha both default to 8. For the same rank, LoHa trains twice as many parameters as plain LoRA. Input and module dropout are available.
+- **BOFT.** Rotate output channels in blocks. Leave block size and stages at 0 for automatic selection per projection. Inspect actual widths, stages and group counts in the preflight layer map. The output width must be divisible by `block size × 2^(stages−1)`. Set the rotation constraint to 0 for no limit.
+- **Layer selection.** Drag across layers for a LoHa or BOFT parameter estimate based on standard model sizes. Preflight uses the actual model layout. A learning-rate table that would exceed the depth of another base stays in the original base’s draft.
+- **Training and export.** Both support layer and projection selection, block learning rates, training stages, EMA, resumable checkpoints and local sampling. See [LoHa TOML](../../LP-Trainer/examples/config.loha.toml) and [BOFT TOML](../../LP-Trainer/examples/config.boft.toml). Both can use low-precision base kernels. LoRA and LoKr fusion stays specific to those methods.
 - **MOSS LoKr acceleration.** Select BF16 or INT8 acceleration with automatic fusion. A factor of 8 or 16, three zero dropout rates and BF16 adapter math allow the mixing kernel on compatible layouts including ranks 16, 32 and 64, and full rank 0. INT8 can also fuse the residual. Check actual calls after training. See [LoKr](LoKr.en.md).
-- **Dropout.** Input dropout masks individual values, rank dropout masks rank channels per sample, and module dropout skips the whole adapter residual for a layer. All apply only during training.
+- **Dropout.** Available controls depend on the method. BOFT has none. Input dropout masks individual values, rank dropout masks rank channels per sample, and module dropout skips the whole adapter residual for a layer. All apply only during training.
 
-`adapter` · LoRA 22–24, LoKr 11 fields including adapter choice
+`adapter` · LoRA 22–24, LoKr 11, LoHa 9, BOFT 8 fields including adapter choice
 
 - **Required inputs**　Model ← [Base model](#base-model)
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
@@ -576,7 +597,7 @@ Choose LoRA or LoKr, then set rank, scaling and target layers. Each algorithm ke
 
 | Control | Native field | Engine default | Type and choices | Purpose |
 | --- | --- | --- | --- | --- |
-| Adapter | `components.adapter` | `lora` | `lora`, `lokr` | Adapter method used for training. |
+| Adapter | `components.adapter` | `lora` | LoRA (`lora`), DoRA, LoKr (`lokr`), LoHa (`loha`), BOFT (`boft`) | Adapter method used for training. DoRA uses `lora` with `lora.dora = true`. |
 
 **LoRA settings**
 
@@ -586,7 +607,7 @@ Choose LoRA or LoKr, then set rank, scaling and target layers. Each algorithm ke
 | Alpha | `lora.alpha` | MOSS-Image Base → `16`, MOSS-Image SFT → `16`, Anima Base → `32`, Krea 2 → `16` | Number, 0.000001–4096 | LoRA scaling numerator. The effective scale is alpha / rank. |
 | Layer rank budget | `lora.block_ranks` | Empty list | List | Ranks indexed by layer starting at 0. Set 1–256 to override. A value of 0 or an omitted entry uses global rank. Manual group ranks take precedence. Unselected layers stay frozen. |
 | Layer LR multipliers | `lora.block_lr` | Empty list | List | Learning rate multipliers for inclusive, non-overlapping layer ranges. Unspecified layers use 1. Applies only to selected layers and multiplies group, stage and projection factors. |
-| Enable DoRA | `lora.dora` | Off | Toggle | DoRA learns magnitude per output channel and direction in the low-rank branch. It computes an extra direction norm and skips LoRA-only fused addition. |
+| Enable DoRA | `lora.dora` | Off | On when DoRA is selected | DoRA learns magnitude per output channel and direction in the low-rank branch. It computes an extra direction norm and skips LoRA-only fused addition. |
 | DoRA magnitude LR multiplier | `lora.dora_lr_ratio` | `1` | Number, 0.000001–1000 | Magnitude learning rate relative to the down projection. Applies only with DoRA. |
 | LoRA+ up LR multiplier | `lora.up_lr_ratio` | `1` | Number, 0.000001–1000 | LoRA+ up-projection learning rate divided by the down-projection rate. Use 1 for equal rates. |
 | Modulation rank | `lora.mod_rank` | `0` | Integer, 0–256 | Only for MOSS. LoRA rank for the shared time modulation layer. Use 0 to leave it frozen. |
@@ -609,6 +630,31 @@ Choose LoRA or LoKr, then set rank, scaling and target layers. Each algorithm ke
 | Target layers | `lokr.targets` | `all` | **MOSS, Krea 2**　All projections `all`, `attention`, Feed-forward `ffn`, Q and V only `qv`, Custom projections `custom`　·　**Anima Base**　All projections `all`, `attention`, Self-attention `self_attention`, Cross-attention `cross_attention`, Feed-forward `ffn`, Custom projections `custom` | **MOSS**　Joint block projections to adapt.　·　**Anima Base, Krea 2**　Projection types to train. |
 | Custom projections | `lokr.projections` | Empty list | Unique projection names | **MOSS**　Choose at least one of q, k, v, o, ffn_up_gate and ffn_down without duplicates.　·　**Anima Base**　Choose at least one of q, k, v, o, cross_q, cross_k, cross_v, cross_o, ffn_up and ffn_down without duplicates.　·　**Krea 2**　Choose at least one of q, k, v, o, attn_gate, ffn_gate, ffn_up and ffn_down without duplicates. |
 | Block indices | `lokr.blocks` | Empty list | Unique layer indices for this model | **MOSS**　Zero-based joint block indices to adapt. An empty list includes all blocks.　·　**Anima Base, Krea 2**　Block indices from 0 to 27. An empty list selects all blocks. |
+
+**LoHa settings**
+
+| Control | Native field | Engine default | Type and choices | Purpose |
+| --- | --- | --- | --- | --- |
+| Rank | `loha.rank` | `8` | Integer, 1–256 | Rank of each LoHa factor pair, capped by the smaller projection dimension. Increasing it costs more compute and VRAM. |
+| Alpha | `loha.alpha` | `8` | Number, 0.000001–4096 | Scale the elementwise product of the two LoHa updates by Alpha / Rank. |
+| Layer LR multipliers | `loha.block_lr` | Empty list | List | Learning rate multipliers for inclusive, non-overlapping layer ranges. Unspecified layers use 1. Applies only to selected layers and multiplies group, stage and projection factors. |
+| Input dropout | `loha.dropout` | `0` | Number, 0–0.95 | Randomly drop adapter input elements during training only. |
+| Module dropout | `loha.module_dropout` | `0` | Number, 0–0.95 | Probability of skipping a layer’s entire adapter residual, keeping the base output. Drawn independently on each forward pass. |
+| Target layers | `loha.targets` | `all` | **MOSS, Krea 2**　All projections `all`, `attention`, Feed-forward `ffn`, Q and V only `qv`, Custom projections `custom`　·　**Anima Base**　All projections `all`, `attention`, Self-attention `self_attention`, Cross-attention `cross_attention`, Feed-forward `ffn`, Custom projections `custom` | **MOSS**　Joint block projections to adapt.　·　**Anima Base, Krea 2**　Projection types to train. |
+| Custom projections | `loha.projections` | Empty list | Unique projection names | **MOSS**　Choose at least one of q, k, v, o, ffn_up_gate and ffn_down without duplicates.　·　**Anima Base**　Choose at least one of q, k, v, o, cross_q, cross_k, cross_v, cross_o, ffn_up and ffn_down without duplicates.　·　**Krea 2**　Choose at least one of q, k, v, o, attn_gate, ffn_gate, ffn_up and ffn_down without duplicates. |
+| Block indices | `loha.blocks` | Empty list | Unique layer indices for this model | **MOSS**　Zero-based joint block indices to adapt. An empty list includes all blocks.　·　**Anima Base, Krea 2**　Block indices from 0 to 27. An empty list selects all blocks. |
+
+**BOFT settings**
+
+| Control | Native field | Engine default | Type and choices | Purpose |
+| --- | --- | --- | --- | --- |
+| Layer LR multipliers | `boft.block_lr` | Empty list | List | Learning rate multipliers for inclusive, non-overlapping layer ranges. Unspecified layers use 1. Applies only to selected layers and multiplies group, stage and projection factors. |
+| Block size | `boft.block_size` | `0` | Integer, 0 or an even value from 2 to 64 | Output channels per rotation block. Choose an even number from 2 to 64, or 0 to pick 8, 4 or 2 automatically for each projection. |
+| Butterfly stages | `boft.stages` | `0` | Integer, 0–16 | Number of butterfly stages. The output width must be divisible by block size × 2^(stages−1). Set 0 to select up to 3 stages automatically. |
+| Rotation constraint | `boft.constraint` | `0` | Number, 0 or 0.000001–4096 | Limit the norm of the skew-symmetric matrices across each projection. Use 0 for no limit. BOFT stores this constraint in Alpha. LoRA uses Alpha for scaling. |
+| Target layers | `boft.targets` | `all` | **MOSS, Krea 2**　All projections `all`, `attention`, Feed-forward `ffn`, Q and V only `qv`, Custom projections `custom`　·　**Anima Base**　All projections `all`, `attention`, Self-attention `self_attention`, Cross-attention `cross_attention`, Feed-forward `ffn`, Custom projections `custom` | **MOSS**　Joint block projections to adapt.　·　**Anima Base, Krea 2**　Projection types to train. |
+| Custom projections | `boft.projections` | Empty list | Unique projection names | **MOSS**　Choose at least one of q, k, v, o, ffn_up_gate and ffn_down without duplicates.　·　**Anima Base**　Choose at least one of q, k, v, o, cross_q, cross_k, cross_v, cross_o, ffn_up and ffn_down without duplicates.　·　**Krea 2**　Choose at least one of q, k, v, o, attn_gate, ffn_gate, ffn_up and ffn_down without duplicates. |
+| Block indices | `boft.blocks` | Empty list | Unique layer indices for this model | **MOSS**　Zero-based joint block indices to adapt. An empty list includes all blocks.　·　**Anima Base, Krea 2**　Block indices from 0 to 27. An empty list selects all blocks. |
 
 [Back to node index](#node-index)
 
@@ -654,7 +700,7 @@ Hover for about 0.35 seconds to see the first matching image, file name and orig
 Start a Slider LoRA workflow for the desired model. Connect this node alone to [Dataset processing](#dataset-processing), then to [Training task](#training-task). Choose LoRA on [Adapter](#adapter). A branch accepts one slider source with no ordinary datasets or LoKr.
 
 - **Paired images.** Match `cool/scene/01.png` to `warm/scene/01.jpg` by relative folder and file stem. Keep dimensions identical and vary one attribute. A shared neutral description overrides matching `.txt` captions. Captions present on both sides must agree. Preflight checks pairs. Both sides share buckets and validation membership.
-- **Text direction.** Use “a potted plant by a window” as neutral, then add “in cool light” and “in warm light” for the two ends. The negative endpoint describes a concept to learn, distinct from a sampling negative prompt. Use a base model that understands the distinction. Disable validation splits and caption dropout. One epoch gives one update, so steps are convenient.
+- **Text direction.** Use “a potted plant by a window” as neutral, then add “in cool light” and “in warm light” for the two ends. The negative endpoint describes a concept to learn, distinct from a sampling negative prompt. Use a base model that understands the distinction. Disable validation splits and caption dropout. One epoch gives one update per distinct noise size. Use steps to set a fixed update count.
 - **Direction.** Swap the endpoints to reverse the effect. Start at multiplier 1. The engine backpropagates once per direction and combines the gradients. In Sampling, compare the exported LoRA at −1, base and +1 using the same seed and neutral prompt. Training does not generate this comparison automatically.
 - **Optional preservation.** A separate concept such as “a green tree” adds a frozen prediction and two differentiable predictions per microbatch. Leaving it blank skips all three. Benchmark again if enabled. A high weight can weaken the intended effect.
 
@@ -691,18 +737,33 @@ Connect one or more [datasets](#dataset), or a single [Slider LoRA](#slider-lora
 
 #### Size by resolution or MP
 
-Click the unit on the node, in its parameters or in setup. Enter a number and press `Enter` or click outside. Editing a shared [Size & buckets](#size-and-buckets) or [Parameter value](#parameter-value) also affects its other branches.
+Choose **Side**, **MP** or **Multi** on the node, in its parameters or in setup. Enter one or more numbers and press `Enter` or click outside. Editing a shared [Size & buckets](#size-and-buckets) or [Parameter value](#parameter-value) also affects its other branches.
 
 | Mode | Input | Pixel limit |
 | --- | --- | --- |
 | Resolution | Reference side, default `1024`. Use 64–2048 in multiples of 16 for current models. | Squared side. `1024` gives 1,048,576 pixels or exactly `1.048576` MP. |
 | MP | For example `0.5`, `1` or `1.5`. Range 0.004096–4.194304, up to six decimal places. | `1 MP` caps the area at 1,000,000 pixels. Dimensions are aligned down after bucketing. |
+| Multi | Starts at `512 768 1024`. Separate sides with spaces or commas, or click presets. The same range and stride apply to each side. | Apply each squared side as a separate pixel limit. Repeated sides and equal output shapes for the same image merge automatically. |
 
 Switching from MP to resolution uses the square root aligned down to the model increment. For 1 MP this displays 992. Switch back without editing to recover 1 MP. Enter 768 first to get 0.589824 MP. Only the local draft keeps the inactive entry. Exports and runs contain the active choice.
 
 Preflight shows the actual bucket, or the count and largest area for several buckets, excluding fully dropped tails. Text direction displays the noise dimensions. Training size is a ceiling. A 256 × 256 image pair remains at 256 even at a reference side of 512. Sample sizes are separate.
 
-[Preview preprocessing](#preview-preprocessing) shows each size. With aspect buckets, a 2000 × 1000 image becomes 1408 × 704 at 1 MP or 1392 × 688 at resolution 992. Disabling buckets crops to a square. Neither mode upscales small images.
+[Preview preprocessing](#preview-preprocessing) shows each size. With aspect buckets, a 2000 × 1000 image becomes 1408 × 704 at 1 MP or 1392 × 688 at resolution 992. Disabling buckets crops to a square. No mode upscales small images.
+
+#### Multiple resolutions and bucket step
+
+Choose **Multi** on Dataset processing or Size & buckets. Enter `512 768 1024`. Edit **Step** beside the bucket switch or use the presets in the panel. The default of `0` follows the model stride, currently 16 px. Choose a multiple of that stride no greater than the smallest reference side or the image’s shorter edge. A larger step usually means fewer buckets and may crop more. Turn buckets off for square crops. Turning them on restores your previous step.
+
+| Training image | 512 | 768 | 1024 | Distinct samples |
+| --- | --- | --- | --- | --- |
+| 2000 × 1000, 64 px grid | 704 × 320 | 1024 × 512 | 1408 × 704 | 3 |
+| Same image, square crops | 512 × 512 | 768 × 768 | 992 × 992 | 3 |
+| 400 × 350, 64 px grid | 384 × 320 | 384 × 320 | 384 × 320 | 1 |
+
+With the grid on, the two images above produce four samples. Two duplicate sizes merge before flips and repeats. Each pair of Slider images shares a size and crop. Validation uses the largest available size once. Distinct files with equal dimensions remain separate samples.
+
+Check the sample count and per-bucket table in preflight. Each microbatch contains one shape. Dropping incomplete batches can skip small buckets entirely. Extra sizes usually mean more steps per epoch and more image cache space. A fixed update target stays the same and may stop before every size appears. For native TOML, set `resolutions = [512, 768, 1024]`, `buckets = true` and `bucket_step = 64`. Omit `resolution` and `megapixels`. Multiple sizes and a custom bucket step require LP-Trainer 0.6.53 or later.
 
 Older workflows continue to use resolution. MP needs `data.megapixels` support, introduced in LP-Trainer 0.4.0.dev16. An older service can still edit and save drafts. Finish running jobs before restarting the service or switch back to resolution.
 
@@ -710,7 +771,7 @@ Older workflows continue to use resolution. MP needs `data.megapixels` support, 
 
 Token counts include model-specific templates and special tokens. A limit of 4097 is valid. Longer encoded captions raise an error without silent truncation. Zero disables this length check, though longer text can consume more VRAM. For tags or layout, supply a local CSV with `name` and `category` columns.
 
-`dataset` · Fields · 10 · 7 available as components
+`dataset` · Fields · 12 · 9 available as components
 
 - **Required inputs**　Dataset ← [Dataset](#dataset) or [Slider LoRA](#slider-lora) (multiple, in order)
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
@@ -720,7 +781,7 @@ Token counts include model-specific templates and special tokens. A limit of 409
 
 | Input port | Component | Settings |
 | --- | --- | --- |
-| Size | [Size & buckets](#size-and-buckets) | Resolution, Pixel limit (MP), Aspect ratio buckets |
+| Size | [Size & buckets](#size-and-buckets) | Resolution, Pixel limit (MP), Multiple resolutions, Aspect ratio buckets, Bucket step |
 | Validation | [Validation set](#validation-set) | Validation split, Validation seed, Validate every (steps), Max validation images |
 
 **Settings kept on this node**
@@ -1044,13 +1105,13 @@ Preflight estimates include manual offload before any automatic additions. The t
 | Control | Native field | Engine default | Type and choices | Purpose |
 | --- | --- | --- | --- | --- |
 | Low VRAM mode | `runtime.low_vram` | Off | Toggle | On CUDA, stream frozen layers and text encoder weights, offload activations, tile the VAE and stage gradients and optimizer state in RAM. Disable extra activation caches and full-layer prefetch. SVD initialization and automatic decoding use CPU. Requires gradient checkpointing and adds RAM and transfer costs. Preserves resolution, batch size, layer selection and precision. |
-| Auto offload | `runtime.auto_offload` | MOSS-Image Base → Off, MOSS-Image SFT → Off, Anima Base → Off, Krea 2 → On | Toggle | Treat the manual block count as a minimum. Increase CPU offload based on free VRAM and the startup reserve. Adaptive VRAM can move individual frozen quantized projections between updates. |
+| Auto offload | `runtime.auto_offload` | MOSS-Image Base → Off, MOSS-Image SFT → Off, Anima Base → Off, Krea 2 → On | Toggle | Respect the manual offload floor. With automatic gradient checkpointing, adaptive VRAM and weight prefetch, choose resident or streamed weights based on available VRAM and system RAM. Balanced mode can try streaming all blocks. Under pressure, some frozen quantized projections can move to RAM between updates. |
 | Gradient checkpointing | `training.gradient_checkpointing` | On | Toggle | Gradient checkpointing recomputes activations during backpropagation to save VRAM and may slow training. Auto checks the largest microbatch and free VRAM. Off disables caches that need recomputation and conflicts with activation offload, low VRAM mode and FFN chunking. |
 | Adaptive VRAM | `runtime.adaptive_cache` | Off | Toggle | In accelerated CUDA training, adapt recomputation to the next batch’s image and text lengths and available VRAM, keeping attention outputs when possible. Auto offload plans for the largest microbatch and can move individual frozen quantized projections. Requires Auto or On for gradient checkpointing with activation offload disabled. Restores one level after three checks with headroom. Preserves batch size and precision. Peak VRAM can still exceed capacity. |
 | VRAM policy | `runtime.adaptive_cache_policy` | `balanced` | `balanced`, Speed first `speed`, VRAM first `memory` | Compare image throughput on similar microbatches when a smaller cache is available. Balanced tolerates a 2% slowdown. Speed first requires a 3% gain and skips testing smaller caches when Auto avoids recomputation. VRAM first allows a 10% slowdown and can test single-image batches. Insufficient samples defer decisions. Memory pressure takes priority. |
 | Activation offload | `runtime.activation_offload` | Off | Toggle | Keep block inputs needed for gradient checkpointing on CPU. |
 | Text reserve (GiB) | `runtime.text_reserve_gib` | `3` | Number, 1–128 | VRAM reserved for activations and incoming layers during text encoding. |
-| Blocks to offload | `runtime.offload_blocks` | `0` | **MOSS**　Integer, 0–42　·　**Anima Base, Krea 2**　Integer, 0–28 | Frozen DiT blocks to keep on CPU and load onto the GPU as needed. |
+| Blocks to offload | `runtime.offload_blocks` | `0` | **MOSS**　Integer, 0–42　·　**Anima Base, Krea 2**　Integer, 0–28 | Number of frozen DiT blocks held in RAM and loaded on demand. With auto offload, this is a minimum. Set it to 0 to let the engine choose. |
 | Activation cache budget (MiB) | `runtime.activation_cache_mib` | `-1` | Integer, ≥ -1 | Extra activation cache in MiB for accelerated training. Use -1 for Auto, 0 to disable or a positive planning limit. Requires Auto or On for gradient checkpointing and no activation offload. Excludes required block inputs, optimizer and workspaces. |
 | Auto checkpointing | `runtime.auto_checkpoint` | Off | Toggle | Auto considers the largest microbatch, layer selection, budget and available VRAM to avoid recomputation in accelerated training. If the full batch does not fit, keep checkpoints and reuse some intermediate results. VRAM first, activation offload and FFN chunking keep recomputation. Shown as part of Gradient checkpointing. |
 | Reuse model between runs | `runtime.reuse_base` | On | Toggle | Keep frozen weights in RAM for adjacent runs with matching models and precision to reduce loading and quantization. Each run initializes independently. Skip in low VRAM mode, on full resume or with insufficient RAM. |
@@ -1068,7 +1129,7 @@ Choose a registered output root and a name up to 120 characters without a folder
 
 The service allocates an exclusive directory like `lake-20261222-001`. Identically named runs get separate directories. An interval of zero disables that periodic trigger. Normal completion still exports final weights. To finish early, request a graceful stop and wait for verification.
 
-**EMA export.** New workflows export regular LoRA or LoKr weights. Set a positive [EMA](#ema-smoothing) window and enable additional EMA export for a second file such as `lake-ema.safetensors` beside `lake.safetensors` in `exports/`. Check the export summary in preflight. EMA sampling is independent. [Checkpoints](#resume-checkpoints) retain EMA state when active. You may change export preference on resume. For compatibility, omitted `output.export_ema` in older files exports EMA when smoothing is active. Explicitly turn it off and save to export regular weights alone.
+**EMA export.** New workflows export regular adapter weights. Set a positive [EMA](#ema-smoothing) window and enable additional EMA export for a second file such as `lake-ema.safetensors` beside `lake.safetensors` in `exports/`. Check the export summary in preflight. EMA sampling is independent. [Checkpoints](#resume-checkpoints) retain EMA state when active. You may change export preference on resume. For compatibility, omitted `output.export_ema` in older files exports EMA when smoothing is active. Explicitly turn it off and save to export regular weights alone.
 
 BF16, FP16 and FP32 export precision applies to intermediate, final and EMA weights. Alpha scalars stay FP32. The Artifacts connection only displays files.
 
@@ -1081,11 +1142,11 @@ With both 2 steps and 1 epoch selected and three updates per epoch, the first tw
 
 | Control | Native field | Engine default | Type and choices | Purpose |
 | --- | --- | --- | --- | --- |
-| Output name | `output.name` | LoRA → `lora`, LoKr → `lokr` | File name, 1–120 characters | Export file name without folder or extension. |
+| Output name | `output.name` | LoRA → `lora`, LoKr → `lokr`, LoHa → `loha`, BOFT → `boft` | File name, 1–120 characters | Export file name without folder or extension. |
 | Output folder | `output.parent` | Blank | Path | Root for automatically named output folders with date and sequence number. |
-| Weight export interval · Save every (steps) | `training.save_every` | `10` | Integer, 0–100000000 | Updates between LoRA or LoKr exports. A value of 0 disables periodic step exports. Weights still export at completion. |
-| Export precision | `output.precision` | `bf16` | `bf16`, `fp16`, `fp32` | Precision for intermediate, final and EMA LoRA or LoKr exports. Alpha and the master weights in full checkpoints stay in FP32. |
-| Also export EMA | `output.export_ema` | On | Toggle | With EMA smoothing, also save a separate -ema file alongside LoRA or LoKr weights. Turning this off leaves sampling and checkpoints intact. New nodes default to off. Older configurations that omit this key follow smoothing. |
+| Weight export interval · Save every (steps) | `training.save_every` | `10` | Integer, 0–100000000 | Export adapter weights every N updates. Set 0 to disable periodic exports by step. The final export still runs. |
+| Export precision | `output.precision` | `bf16` | `bf16`, `fp16`, `fp32` | Precision for intermediate, final and EMA adapter exports. Alpha and master weights in resume checkpoints stay in FP32. |
+| Also export EMA | `output.export_ema` | On | Toggle | Also export a separate -ema file when EMA is active. This does not change sampling or resume checkpoints. New nodes default to off. Older configurations without this switch follow the EMA setting. |
 | Weight export interval · Save every (epochs) | `training.save_every_epochs` | `0` | Integer, 0–1000000 | Epochs between exports. Set the step interval to 0 for epoch-only exports. |
 | DoRA export format | `output.dora_format` | `comfy` | Local ComfyUI `comfy`, Standard DoRA `standard` | Local ComfyUI converts magnitude using the original base channel norms. Standard DoRA normalizes the direction after adding the low-rank update. Both keep the original parameters for full resume. |
 
@@ -1307,18 +1368,20 @@ An alpha mask weights the loss by transparency. The image needs usable alpha dat
 
 ### Size and buckets
 
-Connect to Size on [Dataset processing](#dataset-processing). Choose [resolution or MP](#size-by-resolution-or-mp). Share a component across branches for a common limit such as `0.75 MP`. Use [Preview preprocessing](#preview-preprocessing) to check source and bucket dimensions. Actual MP equals `bucket width × bucket height / 1,000,000`.
+Connect to Size on [Dataset processing](#dataset-processing). Choose [Side or MP](#size-by-resolution-or-mp) or [multiple sizes and a bucket step](#multiple-resolutions-and-bucket-step). Share a component across branches for a common limit such as `0.75 MP`. Use [Preview preprocessing](#preview-preprocessing) to check source and bucket dimensions. Actual MP equals `bucket width × bucket height / 1,000,000`.
 
-`buckets` · Fields · 3 · Shared with the parent node
+`buckets` · Fields · 5 · Shared with the parent node
 
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Output · Size** → [Dataset processing](#dataset-processing) · Size
 
 | Control | Native field | Engine default | Type and choices | Purpose |
 | --- | --- | --- | --- | --- |
-| Resolution | `data.resolution` | `1024` | Integer, 64–2048, multiple of 16 | Reference side length in pixels, divisible by 16. Its square is the pixel limit. Choose either resolution or MP. |
-| Aspect ratio buckets | `data.buckets` | On | Toggle | Choose buckets by aspect ratio. When disabled, use a square center crop. |
-| Pixel limit (MP) | `data.megapixels` | `1.048576` | Number, 0.004096–4.194304 | Pixel ceiling in megapixels, up to six decimal places. 1 MP equals one million pixels. Choose either MP or resolution. Actual dimensions round down to fit the image and bucket alignment. |
+| Resolution | `data.resolution` | `1024` | Integer, 64–2048, multiple of 16 | Single reference side, divisible by 16. Its square sets the pixel limit. |
+| Aspect ratio buckets | `data.buckets` | On | Toggle | Group images by aspect ratio. Turn off to crop each scale to a square aligned to the model stride. |
+| Bucket step | `data.bucket_step` | `0` | Integer, 0–2048, multiple of 16 | Round width and height down to this grid. Use 0 for the model stride. A larger step usually reduces bucket count and may crop more. Use a multiple of 16 no greater than the smallest reference side or the shorter image edge. |
+| Pixel limit (MP) | `data.megapixels` | `1.048576` | Number, 0.004096–4.194304 | Pixel limit, up to six decimal places. 1 MP equals one million pixels. Dimensions round down to fit the source and bucket grid. |
+| Multiple resolutions | `data.resolutions` | `[512,768,1024]` | List, multiple of 16 | Enter reference sides from 64 to 2048, each divisible by 16. Each training image uses each distinct output size once without upscaling. Validation uses the largest available size only. |
 
 [Back to node index](#node-index)
 
@@ -1415,7 +1478,19 @@ Acceleration can change numerical results. Preserve the compute mode and policy 
 
 ### Training precision
 
-Connect to [Compute & precision](#compute-and-precision). Base compute controls model math. Adapter compute controls LoRA or LoKr matrix operations. Auto follows the incoming dtype. Base storage applies to floating-point projections. Quantized files keep their own format. Adapter master weights and full checkpoints retain FP32. Select export precision separately in [Weight export](#weight-export).
+Connect to [Compute & precision](#compute-and-precision). Base compute controls model math. Adapter compute controls the adapter branch. Auto follows the incoming dtype. Base storage applies to floating-point projections. Quantized files keep their own format. Adapter master weights and full checkpoints retain FP32. Select export precision separately in [Weight export](#weight-export).
+
+[All five algorithms](Adapters.en.md) support these base storage formats on MOSS-Image Base and SFT, Anima and Krea 2. Check the source and loaded formats in preflight.
+
+| Base storage | What happens to floating backbone projections |
+| --- | --- |
+| Native | Follows model compute precision. Existing workflows keep their default |
+| FP16 / BF16 | Stores the chosen 16-bit type and reads it in the input dtype. Out-of-range conversions fail before training |
+| INT8 | One scale per row. Fast INT8 requires compatible INT8 projections |
+| FP8 | E4M3 with row scales. Compatible existing E4M3 or E5M2 weights retain their original representation |
+| NVFP4 | One scale per 16 values. Output and input dimensions must be multiples of 128 and 64 respectively. Decoding is available without native 4-bit kernels |
+
+The source file and existing encoded projections stay intact. Accelerated compute uses BF16. Deterministic compute can also use FP32. For FP8 or NVFP4 storage, start with Fast BF16 and check kernel usage for hardware-specific acceleration.
 
 `dtypes` · Fields · 3 · Shared with the parent node
 
@@ -1425,8 +1500,8 @@ Connect to [Compute & precision](#compute-and-precision). Base compute controls 
 | Control | Native field | Engine default | Type and choices | Purpose |
 | --- | --- | --- | --- | --- |
 | Model compute precision | `training.precision` | `bf16` | `bf16`, `fp32` | Accelerated modes use BF16 for base model computation. Deterministic mode also supports FP32. |
-| Adapter precision | `training.adapter_precision` | `auto` | `auto`, `bf16`, `fp32` | Matrix precision for the LoRA or LoKr branch. Auto matches the base model input. Adapter master weights stay in FP32. Optimizer states and orthogonalization have separate settings. Forcing FP32 costs more and disables BF16-only adapter kernels. |
-| Base weight storage | `runtime.base_storage` | `native` | `native`, `int8`, `fp8`, NVFP4 (experimental) `nvfp4` | Convert floating-point backbone projections only at load time. Existing encodings and files stay intact. Native follows model compute precision. INT8 and FP8 E4M3 use row scales. NVFP4 shares a scale across 16 values, saving VRAM at the cost of loading time and quantization error. Fast BF16 works without native four-bit compute. |
+| Adapter precision | `training.adapter_precision` | `auto` | `auto`, `bf16`, `fp32` | Compute precision for the adapter branch. Auto follows the base input. Master weights stay in FP32. Configure optimizer state and orthogonalization separately. Forcing FP32 costs more and disables BF16-only adapter fusion. |
+| Base weight storage | `runtime.base_storage` | `native` | `native`, `fp16`, `bf16`, `int8`, `fp8`, NVFP4 (experimental) `nvfp4` | Convert floating backbone projections in memory at load time. Existing encoded weights and source files stay intact. Native follows compute precision. FP16 and BF16 set storage only. INT8 and FP8 E4M3 use row scales. NVFP4 shares a scale per 16 values to save VRAM at the cost of extra rounding and load time. BF16 acceleration can decode it without native 4-bit hardware. |
 
 [Back to node index](#node-index)
 
@@ -1745,6 +1820,16 @@ Connect to normalization and rotation on Acceleration or Fused kernels. Auto tri
 
 ### Weight transfer
 
+**Start with Acceleration.** For accelerated CUDA training, enable automatic offloading and adaptive VRAM, leave gradient checkpointing and weight prefetch on Auto, and turn off activation offload and ultra-low VRAM mode. Allow a positive or automatic activation cache. Leave Blocks to offload blank or set it to 0. Saved MOSS workflows with a value of 36 keep that lower bound until you clear it.
+
+| Preflight placement | Meaning |
+| --- | --- |
+| Resident | Frozen projections stay on the GPU if the weights and the selected activation plan fit. |
+| Mixed | Some blocks stream from host memory while the rest stay on the GPU. Speed first prefers fewer transfers for the same activation plan. |
+| Streaming all blocks | Balanced mode may start here when many blocks need offloading and sufficient pinned RAM is available. Fixed weights, trainable parameters, activations and prefetch buffers still need VRAM. |
+
+**Read the training log.** Host data and GPU buffer sizes are separate estimates. Transfers can overlap compute. Below 3% measured waiting time, the engine keeps two buffers. Otherwise it can compare one additional buffer or a resident subset using real updates of similar sizes. It drops the trial copies under pressure, when too few batches match, or when throughput improves by less than 3%. Check the final streamed block count in the kernel report.
+
 Connect to Transfer on Acceleration. With automatic offload, Auto considers free VRAM and system RAM before prefetching frozen weights. Disable weight prefetch to reduce pinned memory or compare overhead. Microbatch prefetch controls dataset reading independently.
 
 For an 8 GB target, select the budget and leave transfer on Auto. Check process RAM and throughput in a short run. If RAM is tight, compare with prefetch off. The preset is a planning input.
@@ -1756,7 +1841,7 @@ For an 8 GB target, select the budget and leave transfer on Auto. Check process 
 
 | Control | Native field | Engine default | Type and choices | Purpose |
 | --- | --- | --- | --- | --- |
-| Weight prefetch | `runtime.weight_prefetch` | `auto` | `auto`, `off`, Prefer overlap `overlap` | Transfer the next frozen weights early in accelerated training. Auto checks the device, free VRAM and RAM. Prefer overlap lets more MOSS devices trade offload for gate reuse. Low VRAM mode can prefetch INT8 projections or double-buffer W4A8 and W6A8 text chunks. Independent of batch prefetch. |
+| Weight prefetch | `runtime.weight_prefetch` | `auto` | `auto`, `off`, Prefer overlap `overlap` | Prefetch frozen weights in accelerated training. With automatic offload, adaptive VRAM and automatic checkpointing, start with two buffers. Use measured GPU wait time to decide whether to try a third buffer or keep more weights resident. Prefer overlap lets MOSS try gate reuse on more devices. Ultra-low VRAM mode can prefetch INT8 projections. Switching this off leaves data prefetch unchanged. |
 
 [Back to node index](#node-index)
 
@@ -1884,7 +1969,13 @@ The chart supports training and validation loss, gradient norm, LR, speed, throu
 
 Hover snaps to the nearest measured point. The vertical scale adds significant figures for small changes. Short lines smooth the measured series. Long overviews preserve local peaks and troughs. LR, validation and comparisons retain line segments. Missing validation ranges stay empty. The canvas card shows recent trends. Layer gradients load up to 1000 recent measurements on demand.
 
-After training, expand the phase breakdown for initialization, updates, validation, sampling and saving. Mean speed divides actual new updates by update time in it/s. Resumed runs exclude prior updates. The current reading uses s/it below one update per second. Queue and encoding time are separate.
+Click a reading with a double arrow to switch it. Each choice is remembered separately.
+
+- **Speed** switches between current and average speed in it/s. Current speed matches the log and covers up to 20 recent optimizer updates. Average speed divides updates in this run by time spent updating. Resumed runs exclude previous updates.
+- **Time** switches between elapsed and estimated total time. Elapsed time starts at training setup and excludes queueing and data encoding. The estimate adds remaining update time and excludes future validation, sampling and saves. After training, switch to update time or expand the phase breakdown for details.
+- **Loss** switches between the latest training loss and the arithmetic mean of all updates in this run. Validation and updates before a resume are excluded. A dash indicates insufficient historical data.
+
+For MOSS DoRA, dynamic activation caching reserves memory for backward passes according to the trained projections. Memory pressure triggers an immediate reduction. Repeated failures shortly after a promotion increase the wait before retrying that level. See the log for the delay in steps. Cache changes keep the same training layers.
 
 Expand log entries for original events, estimates and artifact paths. Each save reports weights, state or both. Load 120 earlier entries or return directly to live logs even while a page is pending.
 
@@ -1945,7 +2036,7 @@ The engine’s compatibility catalog supplies these conditions. When multiple ro
 | `sample.decode_device` = `cuda` | `runtime.device` = `cuda` | CPU training requires CPU or automatic decoding |
 | `runtime.activation_offload` = On | `training.gradient_checkpointing` = On | activation_offload requires gradient checkpointing |
 | `runtime.auto_checkpoint` = On | `training.gradient_checkpointing` = On | Choose either automatic checkpointing or manual disabling, not both. |
-| Anima Base / LoRA, Anima Base / LoKr · `runtime.compute_mode` = `fast_int8` | `runtime.base_storage` = `int8` | Anima INT8 acceleration requires INT8 base model storage |
+| Anima Base / LoRA, Anima Base / LoKr, Anima Base / LoHa, Anima Base / BOFT · `runtime.compute_mode` = `fast_int8` | `runtime.base_storage` = `int8` | Anima INT8 acceleration requires INT8 base model storage |
 
 ### Managed fields
 

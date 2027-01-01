@@ -1,4 +1,5 @@
 import { tx } from '../i18n/core.ts'
+import { methodNames, type AdapterId } from '../flow/methods.ts'
 import type { Params, PromptRow, Field } from '../flow/types.ts'
 import { promptList, promptError } from '../flow/promptRows.ts'
 import type { Artifact } from './protocol.ts'
@@ -12,7 +13,7 @@ export interface SampleForm {
 export type ModelChoice = { id: string; revision: number; group: number }
 export type LocalWeight = {
   name: string
-  adapter: 'lora' | 'lokr'
+  adapter: AdapterId
   layers: number
   step: number
   ema: boolean
@@ -130,7 +131,7 @@ export function invalidPlan(p: TrialPlan, fields: Record<string, Field>) {
 export const isBusy = (v?: Trial) => !!v && !['complete', 'failed', 'canceled'].includes(v.phase)
 export const fileLabel = (a: Artifact) => tx('第 {0} 步 · {1}', a.step, a.ema ? 'EMA' : tx('普通'))
 export function localLabel(item: LocalWeight) {
-  return (item.adapter === 'lokr' ? 'LoKr' : 'LoRA') + ' · ' + item.name.replace(/\.safetensors$/i, '')
+  return methodNames[item.adapter] + ' · ' + item.name.replace(/\.safetensors$/i, '')
 }
 export function variantLabel(m: Map<string, Artifact>, v: Variant, assets: string[], source?: LocalSource) {
   if (!v.asset) return tx('底模对照')

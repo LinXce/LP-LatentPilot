@@ -7,9 +7,12 @@ from safetensors import safe_open
 from torch import nn
 from torch.nn import functional as F
 
+from ..components.adapters.structured import HADA, OFT
 from ..files import UserError, file_stamp, plain_path
 from ..sample_weights import scale
 from ..weight_tools.layers import DOWN, MAGNITUDE, UP, W1, W2, W2A, W2B
+from .boft import rotate_output, rotation_delta
+from .loha import hadamard
 
 
 class SampleProjection(nn.Module):
@@ -21,22 +24,30 @@ class SampleProjection(nn.Module):
         self.multiplier = scale(layer, metadata)
         self.strength = 1.
         self.matrices = {}
+        self.rotations = None
         self.gain = None
         self.comfy = metadata.get("lp_dora") == "comfy_base"
         for role, name in layer.keys.items():
             if role == "alpha":
                 continue
-            value = reader.get_tensor(name).to(dtype=torch.float32 if role == MAGNITUDE else dtype)
+            value = reader.get_tensor(name).to(dtype=torch.float32 if role in (MAGNITUDE, OFT) else dtype)
             if not torch.isfinite(value).all():
                 raise UserError(f"权重包含非法数值或精度溢出 {name}")
-            self.matrices[role] = value.to(device=device, copy=True)
+            if role == OFT:
+                self.rotations = rotation_delta(value.to(device), layer.alpha or 0.).to(dtype)
+            else:
+                self.matrices[role] = value.to(device=device, copy=True)
 
     def forward(self, x):
         frozen = self.base(x)
         if not self.strength:
             return frozen
         w = self.matrices
-        if DOWN in w:
+        if self.rotations is not None:
+            return rotate_output(self.base, frozen, self.rotations, self.strength, x.dtype)
+        if HADA[0] in w:
+            delta = hadamard(x, *(w[key].to(x.dtype) for key in HADA))
+        elif DOWN in w:
             delta = F.linear(F.linear(x, w[DOWN].to(x.dtype)), w[UP].to(x.dtype))
             if MAGNITUDE in w:
                 from .dora import apply_direction, comfy_norm, direction_norm, squared_rows

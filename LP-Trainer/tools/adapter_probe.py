@@ -28,7 +28,6 @@ def loader(source):
     return comfy, torch
 
 
-
 def probe(comfy, torch, job):
     cls = getattr(comfy.model_base, job["cls"])
     state = {k: torch.empty(shape, device="meta") for k, shape in job["base"].items()}
@@ -43,12 +42,38 @@ def probe(comfy, torch, job):
     return state, comfy.lora.model_lora_keys_unet(ShapeModel(), {})
 
 
+def butterfly(torch, patch, key, blocks, layer):
+    # The rotation acts on output channels and is independent of input width.
+    # A few random columns exercise every group without a dense model allocation.
+    origin = torch.randn(layer.shape[1], 8, generator=torch.Generator().manual_seed(38))
+    _, groups, width, _ = blocks.shape
+    skew = blocks - blocks.transpose(-1, -2)
+    if layer.alpha:
+        skew *= (layer.alpha / (skew.norm() + 1e-8)).clamp_max(1.)
+    eye = torch.eye(width)
+    residuals = torch.linalg.solve(eye - skew, 2 * skew)
+    for strength in (-1., 0., .75, 1.):
+        w = origin
+        for stage, residual in enumerate(residuals):
+            span = (width // 2) << stage
+            order = torch.arange(len(origin)).reshape(-1, 2, span).transpose(1, 2).reshape(-1)
+            change = residual @ w[order].reshape(groups, width, -1)
+            w = w + strength * change.flatten(0, 1)[order.argsort()]
+        actual = patch.calculate_weight(origin.clone(), key, strength, 1., None, lambda x: x)
+        torch.testing.assert_close(actual, origin + strength * (w - origin), rtol=1e-5, atol=3e-6)
+    return bool(torch.count_nonzero(skew))
+
+
 def numerical(torch, patch, key, state, layer):
 
     def data(role):
         return state[layer.keys[role]].float()
 
-    if layer.adapter == "lora":
+    if layer.adapter == "boft":
+        return butterfly(torch, patch, key, data("oft_blocks"), layer)
+    if layer.adapter == "loha":
+        delta = (data("hada_w1_a") @ data("hada_w1_b")) * (data("hada_w2_a") @ data("hada_w2_b"))
+    elif layer.adapter == "lora":
         delta = data("lora_up.weight") @ data("lora_down.weight")
     else:
         right = data("lokr_w2_a") @ data("lokr_w2_b") if layer.rank else data("lokr_w2")

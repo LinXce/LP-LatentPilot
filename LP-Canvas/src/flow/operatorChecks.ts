@@ -57,7 +57,9 @@ export function operatorIssues(
       )
         issue(
           'moss_int8_split',
-          tx('高值通道分离需要 MOSS-Image Base、LoRA、CUDA 和 INT8 融合，请关闭 DoRA'),
+          tx(
+            '高值通道分离需要 MOSS-Image Base、LoRA（不含 DoRA）、CUDA 和 INT8 融合。要保留当前组合，请关闭高值通道分离。',
+          ),
         )
       if (
         r['runtime.moss_input_fusion'] &&

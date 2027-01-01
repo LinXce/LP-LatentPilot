@@ -4,7 +4,9 @@ import math
 
 from ...models import grouped
 from ...models.nvfp4_headers import note_layout, packed_bytes, table_bytes
+from ...models.projection_storage import COMPRESSED_STORAGE, DENSE_STORAGE
 from ..memory import activation_budget, estimate_flow, place, prefetch_enabled, prefetch_window
+from . import POLICY
 from .spec import DEPTH, FFN, WIDTH, dimensions, dit_key, dit_shapes, projection, stage_conditioning
 
 
@@ -27,10 +29,10 @@ def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=N
             elif entry.get("format", storage) == "nvfp4":
                 total += packed_bytes(rows, cols)
                 packed += 1
-            elif key in quantized or storage != "native":
+            elif key in quantized or storage in COMPRESSED_STORAGE:
                 total += cols * rows + 4 * rows
             else:
-                total += cols * rows * element
+                total += cols * rows * (2 if storage in DENSE_STORAGE else element)
         layers.append(total)
     fixed = sum(math.prod(size) * (4 if ".norm" in name else element)
                 for name, size in shapes.items() if not name.startswith(("text_fusion.", "txt_in.")))
@@ -42,7 +44,7 @@ def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=N
         scratch = max(scratch, 6 * WIDTH * WIDTH * element)
     # Leave room for a non-fused joint attention block even when fast blocks are eligible.
     plan = estimate_flow(cfg, samples, trainable, tokens, stride, WIDTH, DEPTH, layers, fixed - parked, scratch,
-                         optimizer_bytes=optimizer_bytes, eager_per_row=40 * WIDTH * element)
+                         optimizer_bytes=optimizer_bytes, eager_per_row=40 * WIDTH * element, policy=POLICY)
     if parked:
         plan["conditioning_host_bytes"] = parked
         if cfg["runtime"]["compute_mode"] != "deterministic" and cfg["runtime"].get("kernel_mode") != "legacy":
@@ -63,6 +65,10 @@ def retention(plan, cfg, first, spare):
     return blocks, per_block * blocks
 
 
+def prefetch_scales():
+    return 4 * sum(rows for _, rows in dimensions().values())
+
+
 def placement(plan, runtime, free, host, *, initial=None):
     """Honor explicit offload. Optional double buffering must fit on both sides of PCIe."""
     base, need = initial if initial is not None else place(plan, runtime, free)
@@ -70,7 +76,7 @@ def placement(plan, runtime, free, host, *, initial=None):
     if base < 2 or free is None or not prefetch_enabled(runtime):
         return fallback
     layers = plan["layer_bytes"]
-    scale_bytes = 4 * sum(rows for _, rows in dimensions().values())
+    scale_bytes = prefetch_scales()
     # Preserve the initial offload decision for packed weights. Don't evict
     # another layer just to make room for a speculative copy.
     maximum = len(layers) if runtime["auto_offload"] and not plan.get("nvfp4_projections") else base

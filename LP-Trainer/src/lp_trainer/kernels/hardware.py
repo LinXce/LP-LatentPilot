@@ -1,6 +1,21 @@
 """Capability checks shared by CUDA workers and the context-free Canvas planner."""
 
 
+def cuda_driver_version():
+    """Called only by CUDA workers. No driver load on module import."""
+    import ctypes
+    import sys
+
+    try:
+        lib = ctypes.CDLL("nvcuda.dll" if sys.platform == "win32" else "libcuda.so.1")
+        version = ctypes.c_int()
+        if lib.cuDriverGetVersion(ctypes.byref(version)) == 0:
+            return version.value
+    except (OSError, AttributeError):
+        pass
+    return None
+
+
 def _valid(capability):
     return (isinstance(capability, (tuple, list)) and len(capability) == 2
             and all(type(value) is int and value >= 0 for value in capability) and capability[0] > 0)
@@ -13,6 +28,14 @@ def native_bf16(capability):
 def tuned_moss(capability):
     """Optimizations calibrated for the SM 120 memory and compute balance."""
     return _valid(capability) and tuple(capability) == (12, 0)
+
+
+def moss_query_rows(rows, batch_size):
+    """Largest possible storage of cropped MOSS SDPA outputs, including per-image padding."""
+    if 2048 <= rows <= 65535 * batch_size:
+        items = min(batch_size, rows // 2048)
+        return (rows + 63 * items) // 64 * 64
+    return rows
 
 
 def nvfp4_backward(capability):

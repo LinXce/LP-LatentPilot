@@ -149,6 +149,7 @@ class CudaWindow(unittest.TestCase):
                 self.assertIs(session.prefetch_window, window)
                 checks = []
                 for b in range(3):
+                    self.assertEqual(window.resize(*[(3, 0), (2, 3), (2, 0)][b]), not staging)
                     window.begin_batch()
                     for i in (0, 1, 5, 9, 11, 10, 8, 5, 3):
                         checks.append(torch.equal(model[i].matrix(device, torch.bfloat16), source[i]))

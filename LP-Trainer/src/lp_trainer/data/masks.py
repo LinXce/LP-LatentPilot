@@ -39,7 +39,15 @@ def match(paths, name):
     return path
 
 
-def _open(path, size, crop, invert, expected=None):
+def check_variants(sample, channel, label, path):
+    """Do not reject a training-only crop until the validation split is known."""
+    for (w, h), box in sample.get("_smaller", ()):
+        if box != sample["crop"] and not channel.crop(box).getbbox():
+            sample["_crop_error"] = f"{label}在 {w}×{h} 裁切范围内没有有效区域 {path}"
+            break
+
+
+def _open(path, size, crop, invert, expected=None, *, sample=None):
     try:
         stream, digest = image_bytes(path, expected)
         with stream, Image.open(stream) as source:
@@ -53,11 +61,14 @@ def _open(path, size, crop, invert, expected=None):
                 raise UserError(f"请把蒙版透明度另存为黑白灰度图 {path}")
             if image.mode.startswith("I"):
                 raise UserError(f"请将高位深蒙版另存为 8 位灰度图 {path}")
-            region = image.convert("L").crop(crop)
+            gray = image.convert("L")
+            if invert:
+                gray = ImageOps.invert(gray)
+            region = gray.crop(crop)
+            if sample is not None:
+                check_variants(sample, gray, "独立蒙版", path)
     except OSError as exc:
         raise UserError(f"无法解码独立蒙版 {path}，{exc}") from exc
-    if invert:
-        region = ImageOps.invert(region)
     if not region.getbbox():
         raise UserError(f"独立蒙版在裁切范围内没有有效区域，请检查黑白方向 {path}")
     return region, digest
@@ -67,7 +78,7 @@ def attach(sample, subset, paths):
     if subset.get("mask_directory"):
         path = match(paths, sample["image"])
         invert = subset.get("mask_invert", False)
-        _, digest = _open(path, sample["size"], sample["crop"], invert)
+        _, digest = _open(path, sample["size"], sample["crop"], invert, sample=sample)
         sample["external_mask"] = {"path": str(path), "digest": digest, "invert": invert}
     if subset.get("mask_floor"):
         sample["mask_floor"] = subset["mask_floor"]

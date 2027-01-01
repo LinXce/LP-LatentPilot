@@ -137,7 +137,7 @@ def _find_split(folder, part, variant):
     if part == "transformer":
         candidates = [p for p in folder.glob("*.safetensors")
                       if _variant(p.name) == variant and not any(
-                          token in p.name.lower() for token in ("lora", "lokr"))]
+                          token in p.name.lower() for token in ("lora", "lokr", "loha", "boft"))]
         if len(candidates) == 1:
             return candidates[0]
         if len(candidates) > 1:

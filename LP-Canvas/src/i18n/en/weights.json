@@ -70,5 +70,7 @@
   "上一页投影": "Previous projections",
   "下一页投影": "Next projections",
   "未支持的张量 · {0} / {1}": "Unsupported tensors · {0} / {1}",
-  "文件与元数据": "File & metadata"
+  "文件与元数据": "File & metadata",
+  "微调权重文件": "Adapter weight file",
+  "蝶形分块": "Butterfly blocks"
 }

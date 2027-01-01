@@ -30,6 +30,7 @@ PAGES = [
     ("anima", DOCS / "17-Anima.md", "Anima", "Anima 训练", "Anima training"),
     ("krea", DOCS / "18-Krea2.md", "Krea2", "Krea 2 训练", "Krea 2 training"),
     ("slider", DOCS / "20-Slider-LoRA.md", "Slider-LoRA", "Slider LoRA", "Slider LoRA"),
+    ("adapters", DOCS / "21-微调算法与底模精度.md", "Adapters", "微调算法与底模精度", "Adapters and base storage"),
     ("lokr", DOCS / "08-LoKr训练.md", "LoKr", "LoKr 训练", "LoKr training"),
     ("advanced", DOCS / "15-精细化训练与验证.md", "Advanced", "分层训练与验证", "Layers and validation"),
     ("trainer", TRAINER / "README.md", "Trainer", "引擎与命令行", "Engine and CLI"),

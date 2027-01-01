@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tx } from '../i18n/core.ts'
+import { tx, uiLocale } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { readonly } from '../flow/editor'
 import { fieldsFor, switchDuration, switchSize, switchWarmup, switchMixture } from '../flow/fields'
@@ -7,7 +7,7 @@ import { isMixture, shareKey } from '../flow/mixture'
 import { durationValue, isDuration, steps } from '../flow/duration'
 import { isWarmup, warmupValue, warmupRatio } from '../flow/warmup'
 import { unitFor, type UnitKey } from '../flow/parameterUnits'
-import { resolutionKey, mpKey, alignedSide, rememberedMP, mpForSide } from '../flow/size'
+import { resolutionKey, mpKey, multiKey, sizeChange } from '../flow/size'
 import type { Block } from '../flow/types'
 import ModeButtons from './ModeButtons.vue'
 
@@ -18,9 +18,10 @@ const choices = computed(() =>
   unit.value.keys.map((key, index) => {
     const label = tx(unit.value.names[index])
     const available = !!fields.value[key]
+    const short = props.compact || uiLocale() === 'en-US'
     return {
       key,
-      label,
+      label: short && key === multiKey ? tx('多档') : short && key === resolutionKey ? tx('边长') : label,
       name: tx('按{0}设置', label),
       disabled: !available,
       hint: available ? hint(key) : tx('当前服务不支持此单位'),
@@ -54,14 +55,17 @@ function hint(key: UnitKey) {
       ? tx('切换后使用 {0}{1}', value, key === warmupRatio ? tx(' 的预热比例') : tx(' 步预热'))
       : tx('切换后填入预热值，0 关闭')
   }
+  if (key === multiKey) return tx('每张训练图按多档处理，相同尺寸只用一次')
   if (active)
     return key === resolutionKey
       ? tx('按参考边长的平方限制像素数')
       : tx('直接限制总像素数，1 MP 为 100 万像素')
-  if (key === resolutionKey)
-    return tx('切换后向下对齐到 {0} px', alignedSide(Number(props.node.params[mpKey]), f[key]))
-  const side = Number(props.node.params[resolutionKey] ?? f[resolutionKey].default)
-  return tx('切换后使用 {0} MP', rememberedMP(props.node, side, f) ?? mpForSide(side))
+  try {
+    const value = sizeChange(props.node, key, f).params[key]
+    return key === mpKey ? tx('切换后使用 {0} MP', value) : tx('切换后使用 {0} px', value)
+  } catch {
+    return tx('请先修正数据集处理的尺寸设置')
+  }
 }
 </script>
 <template>

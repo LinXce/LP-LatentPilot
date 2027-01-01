@@ -1,4 +1,5 @@
 import { tx, messageMap } from '../i18n/core.ts'
+import { engineMessage } from '../i18n/engine.ts'
 import { stepX, width, margin, type Interval } from './curves.ts'
 
 export const categories = {
@@ -88,7 +89,11 @@ export function marker(row: EventRecord): Marker | undefined {
       return item(
         'memory',
         String(
-          row.message || (event === 'activation_policy' ? tx('激活缓存调整') : tx('权重驻留调整')),
+          row.message
+            ? engineMessage(row.message)
+            : event === 'activation_policy'
+              ? tx('激活缓存调整')
+              : tx('权重驻留调整'),
         ).slice(0, 240),
       )
     case 'live':

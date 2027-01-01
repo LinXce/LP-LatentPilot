@@ -205,7 +205,7 @@ Sample decodeSample(const JsonObject& body) {
     sample.epoch = amount(progress, L"epoch") + L" / " +
         (plan.GetNamedNumber(L"total_epochs", 0) > 0 ? amount(plan, L"total_epochs") : L"—");
     double rate = progress ? progress.GetNamedNumber(L"it_per_sec", 0) : 0;
-    sample.speed = rate <= 0 ? L"—" : rate >= 1 ? format(rate, L"%.2f it/s") : format(1. / rate, L"%.2f s/it");
+    sample.speed = rate <= 0 ? L"—" : rate < 0.01 ? L"<0.01 it/s" : format(rate, L"%.2f it/s");
     double loss = progress ? progress.GetNamedNumber(L"loss", NAN) : NAN;
     sample.loss = std::isfinite(loss) ? format(loss, L"%.5g") : L"—";
     sample.eta = progress && (status == L"running" || status == L"verifying" || status == L"starting")

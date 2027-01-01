@@ -3,12 +3,30 @@
 from .cache_speed import DEFAULT_POLICY, POLICIES, CacheTrial
 from .memory import device_budget
 from .memory_pressure import BatchDemand, Reading
-from .scheduling import checkpoint_mode, checkpoint_stats, dynamic_offload
+from .scheduling import PRESSURE_BYTES, checkpoint_mode, checkpoint_stats, dynamic_offload
 
 _MIB = 2**20
 _INTERVAL = 8
 _STABLE = 3
+_RETRY_WINDOW = 4 * _INTERVAL
+_MAX_RETRY = 8 * _RETRY_WINDOW
 _NAMES = ("关闭", "缩减", "初始")
+
+
+class _RestoreGuard:
+    """Back off only the tier that exhausted memory soon after a promotion."""
+
+    def __init__(self):
+        self.restored_at = None
+        self.delay = self.retry_at = 0
+
+    def rejected(self, updated):
+        if self.restored_at is not None and 0 < updated - self.restored_at <= _RETRY_WINDOW:
+            self.delay = min(_MAX_RETRY, max(_RETRY_WINDOW, self.delay * 2))
+            self.retry_at = updated + self.delay
+        else:
+            self.delay = self.retry_at = 0
+        self.restored_at = None
 
 
 class Retention:
@@ -58,15 +76,17 @@ class Retention:
 
 class AdaptiveCache:
     def __init__(self, retention, budget, trial=None, *, residency=None, samples=None,
-                 resources=None, stride=1, model=None):
+                 resources=None, stride=1, model=None, pipeline=None):
         self.retention = retention
         self.levels = retention.levels() or (0,)
         self.index = len(self.levels) - 1
+        self.guards = [_RestoreGuard() for _ in self.levels]
         self.budget = budget
         self.stable = self.reductions = self.restores = 0
         self.next_check = 1
         self.largest_batch = 0
         self.trial = trial
+        self.pipeline = pipeline
         self.remaining = 0
         self.residency = residency
         self.model = model
@@ -88,10 +108,12 @@ class AdaptiveCache:
             self.largest_batch = size
             self.next_check = min(self.next_check, updated)
         self.remaining = remaining
+        if self.pipeline and self.pipeline.observe(group, elapsed):
+            self.next_check = min(self.next_check, updated)
         if self.trial and not self.trial.finished:
             self.trial.record(group, elapsed)
 
-    def decide(self, reading, reduced=None):
+    def decide(self, reading, reduced=None, *, updated=0):
         """Reduce immediately under pressure. Restore only after sustained headroom."""
         free, reserved = reading
         previous = self.index
@@ -104,6 +126,11 @@ class AdaptiveCache:
             else:
                 self.index = 0 if free < 128 * _MIB else max(0, self.index - 1)
         elif self.index < len(self.levels) - 1:
+            # Count completed updates, not polls. Forecast and emergency polls
+            # can happen at every boundary. A cooldown never delays a reduction.
+            if updated < self.guards[self.index + 1].retry_at:
+                self.stable = 0
+                return None
             if self.trial and self.index == 1 and self.trial.prefer_reduced:
                 return None
             need = self.retention.increment(self.levels[self.index], self.levels[self.index + 1])
@@ -121,8 +148,11 @@ class AdaptiveCache:
             return None
         if self.index < previous:
             self.reductions += 1
+            if reading.pressured(self.budget):
+                self.guards[previous].rejected(updated)
         else:
             self.restores += 1
+            self.guards[self.index].restored_at = updated
         return self.levels[self.index]
 
     def checkpoint_stats(self):
@@ -146,6 +176,49 @@ class AdaptiveCache:
                  message=f"{len(changes)} 块冻结投影{action}，{size / _MIB:.1f} MiB")
         return True
 
+    def _pipeline(self, run, device, updated, step, reading, pressure):
+        """Only one experiment may own the activation level at a time."""
+        pipeline = self.pipeline
+        if pressure:
+            if pipeline.pressure(run, step):
+                import torch
+
+                with torch.cuda.device(device):
+                    torch.cuda.empty_cache()
+            return False
+        if pipeline.finished:
+            return bool(pipeline.changed)
+        before = pipeline.changed
+        can_reduce = (self.levels == (0, 1, 2) and self.retention.reduced is not None
+                      and not (pipeline.spec.get("checkpoint_eager") and pipeline.spec.get("policy") == "speed"))
+        saving = self.retention.increment(1, 2) if can_reduce else 0
+        pipeline.poll(run, step, self.remaining, reading, self.budget, saving)
+        if before != pipeline.changed:
+            # Promotion/rollback uses immutable weights, never optimizer state.
+            if self.trial and not self.trial.finished:
+                self.trial.cancel()
+            self.stable = 0
+            if pipeline.changed and pipeline.changed.reduce:
+                self.index = 1
+                self.reductions += 1
+                self.retention.apply(1)
+            elif before and before.reduce:
+                # A competing process may have consumed memory during the
+                # trial. Roll back transfers now, but never force a larger
+                # activation level until it fits the new headroom.
+                growth = max(0, saving - before.resident * pipeline.window.block_bytes)
+                if (reading.free >= growth + PRESSURE_BYTES
+                        and (not self.budget or reading.reserved + growth <= self.budget)):
+                    self.index = 2
+                    self.restores += 1
+                    self.retention.apply(2)
+                else:
+                    run.emit("activation_policy", step=step, level=1,
+                             message="额外驻留已释放，显存余量恢复后再增加激活缓存")
+            self.next_check = updated + 1
+            return True
+        return bool(pipeline.changed)
+
     def poll(self, run, device, updated, step):
         if updated < self.next_check:
             return
@@ -163,6 +236,23 @@ class AdaptiveCache:
         self.pressures += int(pressure)
         self.anticipated += int(forecast)
         self.minimum = current.free if self.minimum is None else min(self.minimum, current.free)
+        if self.pipeline:
+            held = self.pipeline.changed
+            if self._pipeline(run, device, updated, step, reading, pressure):
+                if reading.free < 1024 * _MIB:
+                    self.next_check = updated + 1
+                return
+            if pressure and held and not self.pipeline.changed:
+                # Re-read after releasing the copies. If still short, reduce
+                # activations or relocate more weights before this very update.
+                self.next_check = updated + 1
+                current = Reading(torch.cuda.mem_get_info(device)[0], torch.cuda.memory_reserved(device))
+                allocated = torch.cuda.memory_allocated(device) if needed else 0
+                reading = current.project(allocated, needed) if needed else current
+                pressure = reading.pressured(self.budget)
+                forecast = pressure and not current.pressured(self.budget)
+                if not pressure:
+                    return
         if not pressure:
             self.warning = False
         if ((self.largest_batch > 1 or self.residency or self.demand)
@@ -194,7 +284,8 @@ class AdaptiveCache:
             # A large upcoming bucket may fit with partial checkpoints even
             # when the full cache would exhaust the device. Check before use.
             reduced = current.project(allocated, self.demand.required(self.retention, 1))
-        level = self.decide(reading, reduced)
+        old_index = self.index
+        level = self.decide(reading, reduced, updated=updated)
         if level is None:
             if pressure and not self.warning:
                 self.warning = True
@@ -203,6 +294,8 @@ class AdaptiveCache:
             return
         self.retention.apply(level)
         if level < previous:
+            if pressure and (delay := self.guards[old_index].delay):
+                details["retry_after_steps"] = delay
             moved = False
             if self.residency and level == 0 and forecast:
                 baseline = current.project(allocated, self.demand.required(self.retention, 0))
@@ -211,6 +304,10 @@ class AdaptiveCache:
             if not moved:
                 with torch.cuda.device(device):
                     torch.cuda.empty_cache()
+        else:
+            # Measure the first update with the new footprint before the
+            # normal eight-update cadence resumes.
+            self.next_check = updated + 1
         if self.trial and self.trial.active:
             details["trigger"] = "trial"
         reason = {"trial": "比较吞吐量", "forecast": "预计下一批显存紧张",
@@ -233,6 +330,8 @@ class AdaptiveCache:
             stats.update(residency_moves=self.residency.moves, residency_peak_host_blocks=self.residency.peak)
         if self.trial:
             stats.update(self.trial.metrics)
+        if self.pipeline:
+            stats.update(self.pipeline.stats())
         return stats
 
 
@@ -259,15 +358,22 @@ def controller(run, session, device):
         retention = eager_retention(session.model, schedule)
     else:
         retention = factory() if enabled and factory else None
-    from .residency import create
+    from .residency import create as make_residency
 
-    residency = create(runtime, session) if dynamic_offload(run.cfg, device.type) else None
-    if not (retention and retention.levels() or residency):
+    residency = make_residency(runtime, session) if dynamic_offload(run.cfg, device.type) else None
+    pipeline = None
+    window = getattr(session, "prefetch_window", None)
+    if (enabled and window and not window.staging and schedule.get("pipeline_blocks")
+            and getattr(run, "inputs", {}).get("samples")):
+        from .pipeline_control import create as make_pipeline
+
+        pipeline = make_pipeline(run, device, window, schedule)
+    if not (retention and retention.levels() or residency or pipeline):
         run.emit("activation_policy", message="当前计算配置没有可动态调整的额外激活缓存或冻结投影")
         return None
     retention = retention or Retention(0)
     scope = "、".join(name for name, active in (("梯度重算与激活缓存调度", retention.levels()),
-                                             ("冻结投影调度", residency)) if active)
+                                             ("冻结投影调度", residency or pipeline)) if active)
     policy = runtime.get("adaptive_cache_policy", DEFAULT_POLICY)
     # A trial on a fully eager model would introduce backward recomputation
     # solely to time it. Keep pressure handling active even when skipping it.
@@ -281,7 +387,7 @@ def controller(run, session, device):
             and retention.levels() == (0, 1, 2)
             and (run.resources.get("microbatch_items", 1) > 1 or policy == "memory")):
         trial = CacheTrial(run.inputs["samples"], policy)
-    return AdaptiveCache(retention, device_budget(runtime), trial, residency=residency,
+    return AdaptiveCache(retention, device_budget(runtime), trial, residency=residency, pipeline=pipeline,
                          samples=getattr(run, "inputs", {}).get("samples"), resources=getattr(run, "resources", {}),
                          stride=getattr(getattr(run, "component", None), "stride", 1),
                          model=getattr(session, "model", None))

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
+import { methodNames } from '../flow/methods.ts'
 import { computed } from 'vue'
 import { FolderOutput } from '@lucide/vue'
 import type { Artifact } from './protocol'
@@ -84,7 +85,7 @@ const facts = computed(() => [
                   {{ source.weights[row.asset].name.replace(/\.safetensors$/i, '') }}
                 </strong>
                 <span class="method">
-                  {{ source.weights[row.asset].adapter === 'lokr' ? 'LoKr' : 'LoRA'
+                  {{ methodNames[source.weights[row.asset].adapter]
                   }}{{ source.weights[row.asset].ema ? ' · EMA' : '' }}
                 </span>
               </span>

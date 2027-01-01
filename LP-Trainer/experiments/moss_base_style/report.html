@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MOSS-Image Base · 画风 LoRA 对照</title>
+<style>
+:root { color-scheme:light dark; --bg:light-dark(#f4f6fa,#12161f);--paper:light-dark(#fff,#1c2330);
+--ink:light-dark(#1b2741,#e8edf7);--dim:light-dark(#52627b,#adbbd3);--rule:light-dark(#dce3ee,#344059);
+--a:light-dark(#a84c15,#ffb07f);--b:light-dark(#254ec4,#8baaff);--up:light-dark(#007561,#5bd3b0);--down:light-dark(#b03948,#ff919f) }
+* { box-sizing:border-box }
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1040px;margin:auto;padding:28px 24px 48px}
+header,section,footer{margin-bottom:18px}
+small,footer,p{color:var(--dim);font-size:13px}
+p{margin:6px 0 4px}
+h1,h2,h3{margin:0;line-height:1.4}
+h1{font-size:clamp(23px,4vw,30px);margin:8px 0}
+h2{font-size:18px}h3{font-size:15px;margin:12px 0 5px}
+.kicker{color:var(--b);font-size:13px;font-weight:600;letter-spacing:.06em}
+section{background:var(--paper);border:1px solid var(--rule);padding:20px 24px;border-radius:14px}
+header,.flex,.tools,.key{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;justify-content:space-between}
+.tools,.key{justify-content:flex-start;gap:10px;margin:12px 0}
+label{color:var(--dim);font-size:13px;display:inline-flex;align-items:center;gap:7px}
+select{background:var(--paper);font:inherit;color:var(--ink);border:1px solid var(--rule);padding:8px;border-radius:6px;max-width:100%}
+strong{font-weight:650}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:14px}
+td,th{padding:9px 7px;border-bottom:1px solid var(--rule);white-space:nowrap}
+th{font-size:13px;color:var(--dim);font-weight:500}td:first-child,th:first-child{text-align:left}
+tr:last-child td{border:none}td:last-child,th:last-child{padding-right:0}td:first-child,th:first-child{padding-left:0}
+.scroller{overflow:auto}
+.positive{color:var(--up)}.negative{color:var(--down)}
+.a{color:var(--a)}.b{color:var(--b)}
+.compare{display:grid;grid-template-columns:52px minmax(36px,1fr) 100px 56px;gap:5px 10px;align-items:center;margin:12px 0;font-size:14px}
+.compare>:nth-child(4n+3),.compare>:nth-child(4n){text-align:right}
+.track{height:23px;position:relative;background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.track:before{position:absolute;left:50%;top:0;bottom:0;width:1px;content:"";background:var(--dim)}
+.track i,.range i{display:block;height:11px;position:absolute;top:6px;background:currentColor}
+.range{position:relative;height:24px;min-width:100px}
+.range i{height:5px;top:4px;min-width:3px}
+.range i.b{top:15px}
+canvas{display:block;width:100%;height:245px}
+#summary{padding-top:6px}
+#reading{font-size:13px;min-height:24px;color:var(--dim)}
+details{margin-top:10px}summary{font-size:14px;color:var(--b)}
+#coverage td:nth-child(2){width:43%}
+footer{line-height:1.8}
+@media(max-width:610px){
+ main{padding:16px 10px 32px}section{padding:14px 12px}.compare{grid-template-columns:38px minmax(28px,1fr) 84px 40px;gap:5px;font-size:12px}
+ .compare small{font-size:11px}td,th{font-size:12px;padding:7px 4px}#coverage td:nth-child(2),#coverage th:nth-child(2){display:none}
+ canvas{height:200px}select{min-height:40px}.tools{gap:8px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><div class="kicker">LP-LatentPilot　/　MOSS-Image Base</div>
+<h1>画风 LoRA 训练对照</h1><p id="meta"></p></div>
+<label>实验与对照<select id="pair"></select></label>
+</header>
+<section>
+<h2>同一张图，预测误差降低了多少</h2>
+<div class="tools">
+<label>样本<select id="role"></select></label>
+<label>指标<select id="measure"><option value="4">总 MSE</option><option value="5">块内变化</option><option value="6">全局均值</option><option value="7">区域均值</option></select></label>
+</div>
+<div id="summary" aria-live="polite"></div>
+<p id="sensitivity" hidden></p>
+<div class="compare" id="bars"></div>
+<small id="sign"></small>
+<details><summary>查看各组均值和裸底模参照</summary><div class="scroller"><table id="means"></table></div></details>
+<details><summary>查看逐张图的差值</summary><div class="scroller"><table id="perImage"></table></div></details>
+<div id="stages" hidden>
+<h3>固定条件下的阶段变化</h3>
+<p>沿用上方的样本和指标。两列均为相对裸底模的误差降幅，取三个噪声点的均值。正值表示误差降低。</p>
+<div class="scroller"><table id="history"></table></div>
+<p id="noise"></p>
+</div>
+</section>
+<section>
+<div class="flex"><h2>实际训练损失</h2><label>显示<select id="mode"><option value="smooth">一轮滑动平均</option><option value="epoch">每轮均值</option><option value="raw">原始单步</option></select></label></div>
+<div id="key" class="key"></div>
+<canvas id="line" role="img" aria-label="各组未加权速度均方误差随更新步数变化"></canvas>
+<div id="reading"></div>
+<p>每组只记录实际训练时的未加权 MSE。两组的单步噪声强度可能不同，判断迁移请看上方固定条件的误差。</p>
+<div id="explanation" hidden>
+<h3>哪些因素能解释单步波动</h3>
+<div class="scroller"><table id="sources"></table></div>
+<p>按连续轮次分 5 份，轮流用其中 4 份预测剩下 1 份。R² 只衡量单步损失的可预测程度。图片编号也包含固定的文字和分桶差异，各列不能相加。</p>
+</div>
+</section>
+<section>
+<h2>每张图在不同噪声段的曝光范围</h2>
+<p>每轮保留原有时间步，只交换分配到的图片。范围表示每张图的最少和最多次数。</p>
+<div class="scroller"><table id="coverage"></table></div>
+</section>
+<section>
+<h2>训练开销</h2>
+<div class="scroller"><table id="runtime"></table></div>
+<p id="time-note"></p>
+</section>
+<footer id="note"></footer>
+</main>
+<script type="application/json" id="data"><!--EXPERIMENT_DATA--></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const {design:d,metrics,curves,fixed,pairs,supplementary}=JSON.parse($("data").textContent);
+const names={A:"A 原始",B:"B 分层",C:"C 短句",D:"D 局部",C0:"C0 短句",D0:"D0 局部",historical:"历史 V2",base:"底模"};
+const fmt=x=>x.toFixed(6),signed=x=>(x>0?"+":"")+fmt(x),mean=a=>a.reduce((v,n)=>v+n,0)/a.length;
+const opts=(el,items)=>items.forEach(([k,v])=>el.add(new Option(v,k)));
+const cells=(r,t="td")=>"<tr>"+r.map(x=>"<"+t+">"+x+"</"+t+">").join("")+"</tr>";
+const makeTable=(head,rows)=>"<thead>"+cells(head,"th")+"</thead><tbody>"+rows.map(r=>cells(r)).join("")+"</tbody>";
+const pair=()=>pairs[Number($("pair").value)];
+opts($("pair"),pairs.map(([x,y],i)=>[i,names[x]+" 对 "+names[y]]));
+opts($("role"),[...(d.held_out.length?[["holdout","留出图"]]:[]),["train","训练图"]]);
+$("meta").textContent=d.images+" 张训练 · "+d.held_out.length+" 张留出 · "+d.epochs+" 轮 · 每组 "+d.steps+" 步";
+$("note").textContent="LP-Trainer "+d.engine+"　·　训练种子 "+d.train_seed+"　·　固定噪声起始种子 "+d.probe_seed+"　·　分配种子 "+d.plan_seed+"。"+(d.held_out.length?"同一图集的留出构图只覆盖有限题材。":"全部图片都参与了训练，历史参照与本次运行的引擎版本可能不同。")+"局部误差只衡量潜空间变化，画风需要另行盲看。";
+function compare(){
+ const [b,a]=pair(),metric=Number($("measure").value),role=$("role").value;
+ const read=(k,t)=>fixed.filter(x=>x[0]===k&&x[1]===role&&x[3]===t).sort((x,y)=>x[2]-y[2]).map(x=>x[metric]);
+ const grp=d.probe_times.map(t=>{const A=read(a,t),B=read(b,t),base=read("base",t);
+ return {t:(t/1000).toString(),gain:A.map((v,i)=>v-B[i]),A:mean(A),B:mean(B),base:mean(base)}});
+ const total=grp[0].gain.map((_,i)=>mean(grp.map(g=>g.gain[i])));
+ const avg=mean(total),peak=Math.max(...grp.map(r=>Math.abs(mean(r.gain))),1e-9);
+ const scale=x=>x>=0?"positive":"negative";
+ $("summary").innerHTML="每图三个噪声点等权平均　<strong class='"+scale(avg)+"'>"+signed(avg)+"</strong>　"+total.filter(x=>x>0).length+" / "+total.length+" 张误差更低";
+ $("bars").innerHTML="<small>σ</small><small style='text-align:center'>0</small><small>平均改善</small><small>降低</small>"+grp.map(r=>{
+  let value=mean(r.gain),width=50*Math.abs(value)/peak;
+  return "<span>"+r.t+"</span><div class='track'><i class='"+scale(value)+"' style='left:"+(value<0?50-width:50)+"%;width:"+width+"%'></i></div><span class='"+scale(value)+"'>"+signed(value)+"</span><span>"+r.gain.filter(v=>v>0).length+"/"+r.gain.length+"</span>";
+ }).join("");
+ $("sign").textContent=names[a]+" 减 "+names[b]+"。正数表示实验组误差更低，负数表示更高。";
+ $("means").innerHTML=makeTable(["σ","裸底模",names[a],names[b]],grp.map(r=>[r.t,fmt(r.base),fmt(r.A),fmt(r.B)]));
+ const ids=fixed.filter(x=>x[0]===a&&x[1]===role&&x[3]===d.probe_times[0]).map(x=>x[2]).sort((x,y)=>x-y);
+ const colored=n=>"<span class='"+scale(n)+"'>"+signed(n)+"</span>";
+ $("perImage").innerHTML=makeTable(["图号",...grp.map(r=>"σ "+r.t),"均值"],ids.map((id,i)=>[id,...grp.map(r=>colored(r.gain[i])),colored(total[i])]));
+ const extra=supplementary?.review[role+metric];
+ $("sensitivity").hidden=$("stages").hidden=!extra;
+ if(extra){
+   const {stats:v,history}=extra,prim=history.filter(r=>r.noise==="primary");
+   const range=(a,b)=>signed(Number(a))+" 至 "+signed(Number(b));
+   $("sensitivity").textContent=total.length>1?"每次剔除一张图后，平均改善在 "+range(v.drop_one_min,v.drop_one_max)+" 之间。按图重采样的中间 95% 范围为 "+range(v.resample_p025,v.resample_p975)+"，仅描述本组图片。":"仅一张图，不估计波动范围。";
+   $("history").innerHTML=makeTable(["轮次","<span class='a'>A 降幅</span>","<span class='b'>B 降幅</span>","B 相对 A","B 更低"],
+    prim.map(r=>[Number(r.epoch),signed(+r.A_vs_base),signed(+r.B_vs_base),colored(+r.gain),Number(r.wins)+"/"+Number(r.images)]));
+   const score=k=>signed(Number(history.find(r=>r.noise===k).gain));
+   $("noise").textContent="最后一轮再换两套噪声，B 相对 A 的改善分别为 "+score("noise_1")+"、"+score("noise_2")+"。三套合并为 "+score("all_noise")+"。上方主结果保留第一套噪声。";
+ }
+}
+if(supplementary){
+ const pct=s=>s===""?"—":(Number(s)*100).toFixed(1)+"%";
+ $("explanation").hidden=false;
+ $("sources").innerHTML=makeTable(["组别","单步标准差","图片 R²","噪声 R²","图片和噪声 R²"],
+  supplementary.losses.map(r=>[r.arm==="A"?names.A:names.B,Number(r.step_std).toFixed(5),pct(r.r2_image),pct(r.r2_sigma),pct(r.r2_image_sigma)]));
+}
+const canvas=$("line"),ctx=canvas.getContext("2d");
+const probe=document.createElement("span");
+probe.hidden=true;
+document.body.appendChild(probe);
+const color=x=>{probe.style.color="var(--"+x+")";return getComputedStyle(probe).color};
+function series(values) {
+ const result=[],n=d.steps_per_epoch,mode=$("mode").value;
+ let sum=0;
+ values.forEach((v,i)=>{
+  sum+=v;
+  if(i>=n)sum-=values[i-n];
+  if(mode==="raw")result.push([i+1,v]);
+  if((mode==="epoch"&&(i+1)%n===0)||(mode==="smooth"&&i>=n-1))result.push([i+1,sum/n]);
+ });
+ return result;
+}
+function plot(point){
+ const list=pair().filter(k=>curves[k]).map(k=>({name:k,v:series(curves[k])})).reverse();
+ if(!list.length)return;
+ const ratio=window.devicePixelRatio||1,w=canvas.clientWidth,h=canvas.clientHeight;
+ if(!w)return;
+ canvas.width=w*ratio;canvas.height=h*ratio;
+ ctx.scale(ratio,ratio);ctx.font="12px system-ui";
+ const values=list.flatMap(s=>s.v.map(x=>x[1]));
+ const lo=Math.min(...values),hi=Math.max(...values),pad=Math.max(.0001,(hi-lo)*.1);
+ const left=62,right=w-12,top=14,bt=h-29,start=list[0].v[0][0];
+ const x=k=>left+(k-start)/Math.max(1,d.steps-start)*(right-left),y=v=>top+(hi+pad-v)/(hi-lo+2*pad)*(bt-top);
+ const rule=(a,b,c,e)=>{ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,e);ctx.stroke()};
+ ctx.strokeStyle=color("rule");ctx.fillStyle=color("dim");ctx.textAlign="right";
+ for(let i=0;i<=4;i++){
+  const v=lo-pad+(hi-lo+2*pad)*i/4;
+  rule(left,y(v),right,y(v));ctx.fillText(v.toFixed(hi-lo<.005?5:3),left-6,y(v)+4);
+ }
+ const count=w<430?2:5;
+ for(let i=0;i<=count;i++){
+  const v=Math.round(start+(d.steps-start)*i/count);
+  if(i&&v===Math.round(start+(d.steps-start)*(i-1)/count))continue;
+  ctx.textAlign=i===0?"left":i===count?"right":"center";ctx.fillText(String(v),x(v),bt+20);
+ }
+ const idx=Math.max(0,Math.min(list[0].v.length-1,Math.round(((point??right)-left)/(right-left)*(list[0].v.length-1))));
+ const active=list[0].v[idx][0];
+ ctx.strokeStyle=color("dim");rule(x(active),top,x(active),bt);
+ let info="第 "+active+" 步";
+ list.forEach(s=>{
+  const sec=s.name===pair()[0]?"b":"a";
+  ctx.strokeStyle=ctx.fillStyle=color(sec);ctx.lineWidth=1.6;ctx.setLineDash(sec==="a"?[6,3]:[]);
+  ctx.beginPath();s.v.forEach(([k,v],i)=>i?ctx.lineTo(x(k),y(v)):ctx.moveTo(x(k),y(v)));ctx.stroke();ctx.setLineDash([]);
+  ctx.beginPath();ctx.arc(x(active),y(s.v[idx][1]),3.6,0,Math.PI*2);ctx.fill();
+  info+="　"+names[s.name]+" "+fmt(s.v[idx][1]);
+ });
+ $("key").innerHTML=list.map(s=>"<span class='"+(s.name===pair()[0]?"b":"a")+"'>"+(s.name===pair()[0]?"━━ ":"┄┄ ")+names[s.name]+"</span>").join("");
+ $("reading").textContent=info;
+}
+const range=v=>v.min===v.max?v.min:v.min+"～"+v.max;
+const largest=Math.max(...d.bands.map(b=>Math.max(b.a.max,b.b.max)),1);
+const line=(v,c)=>"<i class='"+c+"' style='left:"+97*v.min/largest+"%;width:"+97*(v.max-v.min)/largest+"%'></i>";
+$("coverage").innerHTML=makeTable(["σ 区间","每图次数","<span class='a'>原分配</span>","<span class='b'>分层</span>","总数"],
+ d.bands.map((b,i)=>["("+(i?d.bands[i-1].upper/1000:0)+", "+b.upper/1000+"]","<div class='range'>"+line(b.a,"a")+line(b.b,"b")+"</div>",range(b.a),range(b.b),b.total]));
+const gib=n=>n==null?"—":(n/1024).toFixed(2);
+$("runtime").innerHTML=makeTable(["组别","步/秒","分配 GiB","保留 GiB","裁剪步数"],metrics.map(m=>[names[m.arm],m.updates_s?.toFixed(3)??"—",gib(m.allocated_mib),gib(m.reserved_mib),m.clipped]));
+$("time-note").textContent="速度按更新耗时统计，跳过前 "+metrics[0].skipped_updates+" 步，不含加载、验证和保存。显存取训练阶段峰值。";
+$("pair").onchange=()=>{compare();plot()};
+$("role").onchange=$("measure").onchange=compare;
+$("mode").onchange=()=>plot();
+canvas.onpointermove=e=>plot(e.clientX-canvas.getBoundingClientRect().left);
+canvas.onpointerleave=()=>plot();
+new ResizeObserver(()=>plot()).observe(canvas);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>plot());
+compare();plot();
+</script>
+</body>
+</html>

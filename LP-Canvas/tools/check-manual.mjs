@@ -265,6 +265,10 @@ await withPage(async (page, server) => {
           false,
         )
         lines.push(...other.filter((l) => l.key === 'data.megapixels'))
+        await mode.getByRole('button', { name: '按多分辨率设置' }).click()
+        const multi = await inspect()
+        assert.ok(!multi.some((l) => ['data.resolution', 'data.megapixels'].includes(l.key)))
+        lines.push(...multi.filter((l) => l.key === 'data.resolutions'))
         await mode.getByRole('button', { name: '按分辨率设置' }).click()
       }
       const warmup = page.locator('.inspector .warmup-mode')
@@ -292,6 +296,7 @@ await withPage(async (page, server) => {
         .filter(
           ([key, f]) =>
             !hidden.has(key) &&
+            !(kind === 'adapter' && key === 'lora.dora') &&
             !(kind === 'runtime' && key === autoCheckpointKey) &&
             (!key.startsWith('runtime.lokr_') || adapter === 'lokr') &&
             (!(key.startsWith('runtime.lora_') || key === 'runtime.ffn_chunk_rows') ||
@@ -313,12 +318,34 @@ await withPage(async (page, server) => {
         )
         const names = rows.get(key).name.split(' · ')
         assert.equal(names.at(-1), label(key), key)
+        if (kind === 'new_lora' && key === 'lora.dora') {
+          assert.equal(name, label('components.adapter'))
+          assert.equal(value, 'lora')
+          assert.deepEqual(choices, ['lora', 'dora'])
+          assert.equal(scoped.fields[key].default, false)
+          edits.add(key)
+          visible.add(key)
+          continue
+        }
         assert.ok(names.includes(name), key + ' ' + name)
         if (kind === 'layer_group' && ['lora.rank', 'lora.alpha', 'training.learning_rate'].includes(key)) {
           assert.equal(value, '', key)
           continue
         }
         const f = scoped.fields[key]
+        if (kind === 'adapter' && key === 'components.adapter') {
+          assert.equal(value, adapter)
+          assert.deepEqual(choices, ['lora', 'dora', 'lokr', 'loha', 'boft'])
+          assert.deepEqual(f.choices, ['lora', 'lokr', 'loha', 'boft'])
+          if (adapter === 'lora') {
+            assert.equal(scoped.fields['lora.dora'].default, false)
+            edits.add('lora.dora')
+            visible.add('lora.dora')
+          }
+          edits.add(key)
+          visible.add(key)
+          continue
+        }
         // This fixture clears all parameters. The legacy omission default is true,
         // but the output switch cannot be active while the task has no EMA window.
         if (key === 'output.export_ema') {
@@ -361,7 +388,9 @@ await withPage(async (page, server) => {
                   : f.default
         assert.equal(
           value,
-          Array.isArray(shownValue) ? shownValue.join('\n') : String(shownValue),
+          Array.isArray(shownValue)
+            ? shownValue.join(key === 'data.resolutions' ? ' ' : '\n')
+            : String(shownValue),
           kind + '/' + key,
         )
         assert.deepEqual(
@@ -400,14 +429,16 @@ await withPage(async (page, server) => {
         const preset = row.querySelector('.vram-select')
         const role = row.querySelector('.validation-mode [aria-label="仅用于验证"]')
         const modes = row.querySelector('.slider-mode')
-        const input = preset
-          ? row.querySelector('input')
-          : row.querySelector('input:not([type=hidden]),select,button:not([aria-pressed])')
+        const input =
+          preset || row.dataset.param === 'lora.up_lr_ratio'
+            ? row.querySelector('input')
+            : row.querySelector('input:not([type=hidden]),select,button:not([aria-pressed])')
         const kind = row.closest('[data-node]').dataset.node
         return {
           kind,
           key: row.dataset.param,
           preset: preset?.value,
+          placeholder: input?.placeholder,
           value:
             modes?.querySelector('[aria-pressed=true]')?.value ??
             role?.getAttribute('aria-pressed') ??
@@ -431,7 +462,10 @@ await withPage(async (page, server) => {
         assert.equal(ctrl.preset, 'auto')
       const expected = reference.get(ctrl.kind)?.find((f) => f.key === ctrl.key)
       assert.ok(expected, ctrl.kind + '/' + ctrl.key)
-      if (!ctrl.picker) assert.equal(ctrl.value, expected.value, ctrl.kind + '/' + ctrl.key)
+      if (ctrl.key === 'data.bucket_step' && expected.value === '0') {
+        assert.equal(ctrl.value, '')
+        assert.equal(ctrl.placeholder, '自动')
+      } else if (!ctrl.picker) assert.equal(ctrl.value, expected.value, ctrl.kind + '/' + ctrl.key)
       assert.deepEqual(ctrl.choices, expected.choices, ctrl.key)
     }
     await page.getByRole('button', { name: '展开训练面板', exact: true }).click()
