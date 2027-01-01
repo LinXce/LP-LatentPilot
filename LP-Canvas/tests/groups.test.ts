@@ -5,8 +5,49 @@ import { templates } from '../src/flow/templates.ts'
 import { expandParts, mergeParts, effective, inlineParams } from '../src/flow/modules.ts'
 import { inherited, selectionValues } from '../src/flow/groupValues.ts'
 import { exchange } from '../src/flow/documents.ts'
+import { layerPlan, stateSize, parentAdapters } from '../src/flow/layerPlan.ts'
+import { hints } from '../src/flow/hints.ts'
 
 const specs = offline.capabilities.nodes
+
+test('MOSS counts agree with both full model fixtures and include each shared projection once', () => {
+  const speed = templates.find((t) => t.title.includes('INT8 测速'))!.create()
+  const single = speed.nodes.find((n) => n.kind === 'adapter')!
+  assert.deepEqual(layerPlan(speed, single), { count: 192, parameters: 56623104 })
+  assert.deepEqual(stateSize(speed, single, 56623104), [1080])
+  const w = templates.find((t) => t.title.startsWith('分组 LoRA'))!.create()
+  const host = w.nodes.find((n) => n.kind === 'new_lora')!
+  const attn = w.nodes.find((n) => n.id === 'attention')!
+  const ffn = w.nodes.find((n) => n.id === 'ffn')!
+  assert.deepEqual(parentAdapters(w, attn), [host])
+  assert.deepEqual(layerPlan(w, host), { count: 252, parameters: 26836992 })
+  attn.params['lora.blocks'] = [10, 11, 35, 41]
+  ffn.params['lora.blocks'] = [35, 41]
+  host.params['lora.mod_rank'] = 4
+  assert.deepEqual(layerPlan(w, host), { count: 21, parameters: 2150400 })
+  ffn.params['lora.targets'] = 'qv'
+  const warning = '第 1 组和第 2 组重复选择第 35 层的 q'
+  assert.equal(layerPlan(w, host)?.conflict, warning)
+  assert.ok(hints(w, host, specs.new_lora, {}).some((i) => i.message === warning && i.port === 'group'))
+  ffn.params['lora.targets'] = 'custom'
+  ffn.params['lora.projections'] = []
+  assert.equal(layerPlan(w, host), undefined)
+  ffn.params['lora.targets'] = 'constructor'
+  assert.equal(layerPlan(w, host), undefined)
+})
+test('shared adapter state accounts for different optimizers and only device EMA', () => {
+  const w = templates.find((t) => t.title.startsWith('分组 LoRA'))!.create()
+  const host = w.nodes.find((n) => n.kind === 'new_lora')!
+  const args = newBlock('optimizer', 0, 0, { 'training.optimizer': 'muon' }, 'muon')
+  const train = newBlock('train', 0, 0, { 'training.ema_window': 0.2 }, 'other')
+  w.nodes.push(args, train)
+  w.edges.push(link(host.id, train.id, 'adapted'), link(args.id, train.id, 'optimizer'))
+  assert.deepEqual(stateSize(w, host, 2 ** 20), [12, 16])
+  train.params['training.ema_device'] = 'device'
+  assert.deepEqual(stateSize(w, host, 2 ** 20), [16])
+  args.params['training.optimizer'] = 'adamw'
+  assert.deepEqual(stateSize(w, host, 2 ** 20), [16, 20])
+})
 test('group scopes hide only the compact draft and can consume detached selectors', () => {
   const w = templates.find((t) => t.title.startsWith('分组 LoRA'))!.create()
   const host = w.nodes.find((n) => n.kind === 'new_lora')!

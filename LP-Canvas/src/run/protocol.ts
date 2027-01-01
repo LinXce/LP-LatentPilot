@@ -1,3 +1,4 @@
+import { compactPoint } from './traces.ts'
 import type { Plan } from '../flow/preflight'
 import type { Workflow, Params } from '../flow/types'
 
@@ -33,7 +34,20 @@ export const stages: Record<string, string> = {
   train: '训练',
   verify: '核验产物',
 }
+export interface GradientReport {
+  layers: { layer: number; grad: number; weight: number; change: number }[]
+  channels: { projection: string; channel: number; norm: number; ratio: number }[]
+}
 export interface Progress {
+  seq?: number
+  gradient_layers?: number
+  validation_loss?: number
+  validation_examples?: number
+  validation_id?: string
+  validation_seconds?: number
+  best_validation_loss?: number
+  best_validation_step?: number
+  gradients?: GradientReport
   step: number
   epoch: number
   total_steps: number
@@ -97,6 +111,7 @@ export interface Activity {
   event: string
   stage?: string
   items?: number
+  completed?: number
   total?: number
   bytes?: number
   step?: number
@@ -124,6 +139,7 @@ export interface Snapshot {
   signature: string
   input_digest: string
   model_digest?: string | null
+  initialization_digest?: string | null
   flow: Workflow
   target: string
   config: Record<string, Params>
@@ -146,6 +162,9 @@ export const percent = (r: Run) => (r.progress ? (100 * r.progress.step) / r.pla
 export function stageText(r: Run) {
   if (r.status !== 'running') return statuses[r.status]
   const a = r.activity
+  if (a?.event === 'calibrating') return '通道校准 ' + a.completed + ' / ' + a.total
+  if (a?.event === 'initializing') return 'SVD 初始化 ' + a.completed + ' / ' + a.total
+  if (a?.event === 'validating') return '第 ' + a.step + ' 步验证 ' + a.completed + ' / ' + a.total
   if (a?.event === 'saving') return '正在保存第 ' + a.step + ' 步'
   if (a?.event === 'sample_progress') return '采样 ' + a.iteration + ' / ' + a.iterations
   if (a?.event === 'download') return '补齐 ' + a.file
@@ -170,5 +189,9 @@ export function applyEvents(run: Run, rows: EventRow[], points: Progress[]) {
     }
     if (!['warning', 'status', 'stage'].includes(e.event)) next.activity = e
   }
-  return { run: next, points: values.length ? [...points, ...values].slice(-1000) : points }
+  return {
+    run: next,
+    received: values,
+    points: values.length ? [...points, ...values.map(compactPoint)].slice(-1000) : points,
+  }
 }

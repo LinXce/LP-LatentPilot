@@ -16,8 +16,8 @@ except ImportError:
 from lp_service.compiler import compile_branch
 from lp_service.errors import Problem
 from lp_service.inspection import check_inputs, inspect_branch
-from lp_service.native import import_native
 from lp_service.modules import MODULES
+from lp_service.native import import_native
 from lp_service.resources import Roots
 from lp_trainer import config
 from lp_trainer.components.registry import REGISTRY
@@ -41,6 +41,11 @@ class ServiceChecks(unittest.TestCase):
         for name in ("runs", "empty", "cache"):
             (p / name).mkdir()
         shutil.copytree(p / "data", p / "second")
+        from PIL import Image
+        (p / "validation").mkdir()
+        for i, color in enumerate(("purple", "lime")):
+            Image.new("RGB", (64, 64), color).save(p / f"validation/{i}.png")
+            (p / f"validation/{i}.txt").write_text(color, encoding="utf8")
         grants = [
             (k, p / v)
             for k, v in [
@@ -49,6 +54,7 @@ class ServiceChecks(unittest.TestCase):
                 ("models", "model"),
                 ("data", "data"),
                 ("data", "second"),
+                ("data", "validation"),
                 ("cache", "cache"),
                 ("imports", "."),
             ]
@@ -89,6 +95,21 @@ class ServiceChecks(unittest.TestCase):
                     report, _ = inspect_branch(self.roots, compiled)
                     self.assertEqual(report["state"], case["state"])
                     self.assertEqual(report["plan"]["total_steps"], 4)
+                    if case["id"] == "fine_control":
+                        self.assertEqual(report["plan"]["validation_files"], 1)
+                        self.assertEqual(report["estimates"]["trainable"], 1856)
+                        groups = report["estimates"]["groups"]
+                        self.assertEqual([(g["rank"], g["alpha"], g["targets"]) for g in groups],
+                                         [(4, 8, 4), (4, 4, 2)])
+                        for index in range(2):
+                            self.assertEqual(compiled.sources[f"lora.groups.{index}.rank"], "rank")
+                        self.assertEqual(compiled.cfg["lora"]["down_init"], "weight_svd_nodc")
+                        self.assertEqual(compiled.cfg["lora"]["svd_drop_loud"], 1)
+                        self.assertEqual(compiled.cfg["training"]["optimizer"], "muon")
+                        self.assertTrue(compiled.cfg["training"]["dynamic_batch_size"])
+                        self.assertEqual(compiled.cfg["training"]["gradient_every"], 1)
+                        self.assertEqual(self.compile(import_native(self.roots, compiled.native)).cfg,
+                                         compiled.cfg)
 
     def setUp(self):
         self.flow = import_native(self.roots, tomli_w.dumps(self.raw), self.base)
@@ -114,10 +135,11 @@ class ServiceChecks(unittest.TestCase):
                     raw.pop("lora", None)
                     raw["lokr"] = {"rank": 4}
                 raw["model"].update({k: "model/" + k for k in ("transformer", "vae", "text_encoder", "tokenizer")})
-                raw["data"].update(flip=True, caption_format="fixed", fixed_caption="test", buckets=True)
+                raw["data"].update(flip=True, caption_format="fixed", fixed_caption="test", buckets=True,
+                                   validation_split=0.25, validation_every=2, validation_limit=1)
                 raw["training"].update(
                     loss="huber", huber_delta=0.3, weighting="none", timestep="uniform",
-                    ema_window=0.1, schedule="cosine", warmup_steps=1, batch_size=1,
+                    ema_window=0.1, schedule="cosine", warmup_steps=1, batch_size=1, gradient_every=2,
                 )
                 raw["runtime"].update(cache_dir="cache/enc", ram_cache_mib=120)
                 raw["sample"] = dict(prompts=["sky"], negative_prompt="text", at_end=True)
@@ -136,6 +158,39 @@ class ServiceChecks(unittest.TestCase):
                 model = compile_branch(self.roots, w, "model", "model")
                 self.assertEqual(model.sources["model.transformer"], "dit")
                 self.assertEqual(model.cfg["model"], after.cfg["model"])
+
+    def test_statistics_and_plan_preview_are_read_only_and_match_submission(self):
+        w = self.flow
+        def connect(key, kind, upstream):
+            w["nodes"].append(dict(id=key, kind=kind, params={}, version=1))
+            for port, source in upstream.items():
+                w["edges"].append(dict(source=source, target=key, out=port, port=port))
+        batch = self.expand(w, "train", "batch")
+        batch.update({"training.batch_size": 4, "training.dynamic_batch_size": True,
+                      "training.max_batch_tokens": 34})
+        connect("stats","statistics",{"data":"dataset","base":"model","batch":"batch"})
+        connect("plan","plan_preview",{"metrics":"train"})
+        reports = []
+        for k,scope in (("stats","statistics"),("plan","plan_preview"),("train","train")):
+            comp = compile_branch(self.roots,w,k,scope)
+            result, identity = inspect_branch(self.roots,comp,scope)
+            self.assertEqual(result["state"],"ready")
+            self.assertEqual(result["plan"]["peak_tokens"],34)
+            self.assertEqual(result["token_stats"]["p95"],5)
+            if k!="train":
+                self.assertNotIn("native",result)
+            reports.append((result,identity))
+        self.assertEqual(reports[1][0]["plan"], reports[2][0]["plan"])
+        self.assertEqual(reports[1][1]["data"], reports[2][1]["data"])
+        self.assertEqual(reports[1][0]["plan"]["exposure"],12)
+        self.assertEqual(reports[0][0]["dataset"]["resolution_count"],3)
+        self.assertNotIn("models",reports[0][0])
+        w["edges"] = [e for e in w["edges"] if not (e["target"]=="stats" and e["port"]=="base")]
+        with self.assertRaisesRegex(Problem,"连接底模"):
+            inspect_branch(self.roots, compile_branch(self.roots,w,"stats","statistics"), "statistics")
+        w["edges"] = [e for e in w["edges"] if not (e["target"]=="stats" and e["port"]=="batch")]
+        stats,_ = inspect_branch(self.roots,compile_branch(self.roots,w,"stats","statistics"),"statistics")
+        self.assertNotIn("token_stats",stats)
 
     def test_native_groups_share_inputs_round_trip_and_reject_overlap(self):
         raw = copy.deepcopy(self.raw)
@@ -339,6 +394,44 @@ class ServiceChecks(unittest.TestCase):
         with self.assertRaises(Problem):
             self.compile({**w, "edges": []})
 
+    def test_validation_subset_is_roundtrippable_and_cannot_leak(self):
+        raw = copy.deepcopy(self.raw)
+        raw["data"] = dict(resolution=64, validation_every=0, validation_limit=1, subsets=[
+            dict(directory="validation", validation_only=True, flip=True, repeats=5),
+            dict(directory="data"),
+        ])
+        flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        self.assertTrue(blocks(flow)["set0"]["params"]["data.validation_only"])
+        compiled = self.compile(flow)
+        self.assertEqual(compiled.cfg, self.compile(import_native(self.roots, compiled.native)).cfg)
+        report, _ = inspect_branch(self.roots, compiled)
+        self.assertEqual(report["plan"]["examples"], 3)
+        self.assertEqual(report["plan"]["validation_files"], 2)
+        self.assertEqual(report["dataset"]["validation_examples"], 1)
+        self.assertEqual(report["dataset"]["examples_per_subset"], [0, 3])
+        blocks(flow)["dataset"]["params"]["data.validation_split"] = .1
+        with self.assertRaisesRegex(Problem, "不能同时"):
+            self.compile(flow)
+        blocks(flow)["dataset"]["params"].pop("data.validation_split")
+        blocks(flow)["set1"]["params"]["data.validation_only"] = True
+        with self.assertRaisesRegex(Problem, "至少保留"):
+            self.compile(flow)
+        raw["data"]["subsets"][0]["directory"] = "second"
+        other = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        with self.assertRaisesRegex((Problem, UserError), "内容相同"):
+            inspect_branch(self.roots, self.compile(other))
+
+    def test_experiment_field_limits(self):
+        for host, key, value in (("dataset", "data.validation_split", 1.),
+                                 ("dataset", "data.validation_limit", -1),
+                                 ("dataset", "data.validation_every", 2.5),
+                                 ("train", "training.gradient_every", -1),
+                                 ("train", "training.gradient_top_k", 17)):
+            flow = copy.deepcopy(self.flow)
+            blocks(flow)[host]["params"][key] = value
+            with self.subTest(key=key), self.assertRaises(Problem):
+                self.compile(flow)
+
     def test_ordered_subsets_inherit_without_overwriting(self):
         raw = copy.deepcopy(self.raw)
         raw["data"] = dict(
@@ -408,6 +501,56 @@ class ServiceChecks(unittest.TestCase):
                 self.assertGreater(result["models"]["download_bytes"], 2**30)
         self.assertFalse(list((self.folder / "runs").iterdir()))
         self.assertFalse(list((self.folder / "home/cache").iterdir()))
+
+    def test_derive_from_svd_only_disconnects_the_target_initialization(self):
+        from lp_service.history import _from_weights
+
+        contract = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())
+        example = next(item["flow"] for item in contract["cases"] if item["id"] == "fine_control")
+        for shared in (False, True):
+            flow = copy.deepcopy(example)
+            if shared:
+                flow["nodes"].append(dict(id="other", kind="train", params={}, version=1))
+                flow["edges"].append(dict(source="adapter", out="adapted", target="other", port="adapted"))
+            _from_weights(flow, "train")
+            links = flow["edges"]
+            new = next(e["source"] for e in links if e["port"] == "adapted" and e["target"] == "train")
+            self.assertEqual([e["port"] for e in links if e["target"] == new], ["base", "group", "group"])
+            self.assertEqual(blocks(flow)[new]["params"], {"lora.up_lr_ratio": 2})
+            if shared:
+                self.assertNotEqual(new, "adapter")
+                self.assertEqual([e for e in links if e["target"] == "adapter"],
+                                 [e for e in example["edges"] if e["target"] == "adapter"])
+            else:
+                self.assertEqual(new, "adapter")
+
+    def test_custom_calibration_is_bound_to_preflight_and_prepared_run(self):
+        import numpy as np
+        from safetensors.numpy import save_file
+
+        from lp_trainer.run import prepare
+
+        filename = self.folder / "empty" / "calibration.safetensors"
+        self.addCleanup(filename.unlink, missing_ok=True)
+        stats = np.arange(32, dtype=np.float32)
+        save_file({"layers.0.proj.q": stats}, filename)
+        raw = copy.deepcopy(self.raw)
+        raw["lora"].update(down_init="weight_svd", svd_drop_loud=1, targets="custom",
+                           blocks=[0], projections=["q"], channel_stats="empty/calibration.safetensors")
+        branch = self.compile(import_native(self.roots, tomli_w.dumps(raw), self.base))
+        _, identity = inspect_branch(self.roots, branch)
+        self.assertEqual(set(identity["adapter_sources"]), {"channel_stats"})
+        check_inputs(identity, preflight(branch.cfg, verify_files=True))
+        with tempfile.TemporaryDirectory() as directory:
+            cfg = copy.deepcopy(branch.cfg)
+            cfg["output"]["directory"] = str(Path(directory) / "changed")
+            run = prepare(cfg)
+            save_file({"layers.0.proj.q": stats + 1}, filename)
+            with self.assertRaisesRegex(UserError, "初始化文件"):
+                check_inputs(identity, preflight(branch.cfg, verify_files=True))
+            with self.assertRaisesRegex(UserError, "初始化文件"):
+                with run.stage("train"):
+                    self.fail("changed initialization file used")
 
     def test_real_check_pins_content_and_has_no_side_effects(self):
         c = self.compile()

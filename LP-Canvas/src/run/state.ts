@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef, watch } from 'vue'
+import { appendTraces, emptyTraces, historyWindow, type Traces } from './traces'
 import { api, ApiError, notify, online, reconnect, snapshot } from '../client'
 import { checkedFlow, check, dismiss } from '../flow/preflight'
 import {
@@ -15,6 +16,7 @@ import type { Workflow } from '../flow/types'
 
 const storage = 'lp.canvas.observed'
 const retryKey = 'lp.canvas.pending'
+export const comparisonNode = ref('')
 export const connected = computed(
   () => online.value && snapshot.value.capabilities.features.includes('queue'),
 )
@@ -29,6 +31,19 @@ export const canSubmit = computed(
 export const runs = shallowRef<Run[]>([])
 export const target = shallowRef<Run>()
 export const points = shallowRef<Progress[]>([])
+export const traces = shallowRef(emptyTraces())
+export async function readMetrics(row: Run, signal?: AbortSignal) {
+  const page = await api<{ events: Progress[]; previous?: Partial<Traces> }>(
+    '/runs/' +
+      encodeURIComponent(row.id) +
+      '/events?metrics=true&compact=true&limit=1000&before=' +
+      (row.seq + 1),
+    undefined,
+    true,
+    signal,
+  )
+  return historyWindow(page)
+}
 export const logs = shallowRef<EventRow[]>([])
 export const panel = ref(false),
   tab = ref('指标'),
@@ -139,6 +154,7 @@ export async function observe(id: string, open = false) {
   if (key !== id) {
     target.value = undefined
     points.value = []
+    traces.value = emptyTraces()
     logs.value = []
   }
   key = id
@@ -146,12 +162,13 @@ export async function observe(id: string, open = false) {
   try {
     const row = await api<Run>(path)
     const [log, history] = await Promise.all([
-      api<EventPage>(path + '/events?limit=120&before=' + (row.seq + 1)),
-      api<EventPage>(path + '/events?metrics=true&limit=1000&before=' + (row.seq + 1)),
+      api<EventPage>(path + '/events?compact=true&limit=120&before=' + (row.seq + 1)),
+      readMetrics(row),
     ])
     if (turn !== generation) return
     target.value = row
-    points.value = history.events as unknown as Progress[]
+    points.value = history.points
+    traces.value = history.traces
     logs.value = log.events
     rememberKey(row)
     lost.value = false
@@ -168,6 +185,7 @@ export async function observe(id: string, open = false) {
       }
       logs.value = [...logs.value, ...batch.filter((v) => v.seq > target.value!.seq)].slice(-120)
       points.value = next.points
+      traces.value = appendTraces(traces.value, next.received)
       target.value = next.run
     }
     source.addEventListener('closing', () => {

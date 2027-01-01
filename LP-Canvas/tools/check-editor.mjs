@@ -5,6 +5,15 @@ await withPage(async (page, api) => {
   await page.waitForTimeout(260)
   await page.screenshot({ path: 'local/editor.png' })
   assert.equal(await count(), 6)
+  await page.keyboard.press('Space')
+  const search = page.getByPlaceholder('搜索兼容节点')
+  await search.fill('LORA.RANK')
+  assert.deepEqual(
+    (await page.locator('.port-menu button').allInnerTexts()).map((t) => t.trim()).sort(),
+    ['新建 LoRA', '分层训练策略', '微调算法'].sort(),
+  )
+  await search.press('Escape')
+  await search.waitFor({ state: 'hidden' })
   const title = await page.locator('.bar').innerText()
   console.log(api.url, title)
   await page.locator('[data-node=adapter] header strong').click()

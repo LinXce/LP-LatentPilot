@@ -27,9 +27,9 @@ test('every optional module is exposed and has disjoint fields under the correct
       seen.add(key)
     }
   }
-  assert.equal(Object.values(specs).filter((s) => s.module).length, 18)
+  assert.equal(Object.values(specs).filter((s) => s.module).length, 20)
   assert.equal(availableTemplates([]).length, 5)
-  assert.equal(availableTemplates(offline.capabilities.features).length, 10)
+  assert.equal(availableTemplates(offline.capabilities.features).length, 12)
 })
 
 test('all compact inputs split into editable nodes and restore without discarded values or exports of drafts', () => {
@@ -47,7 +47,7 @@ test('all compact inputs split into editable nodes and restore without discarded
   assert.deepEqual(base, original)
   const sent = exchange(expanded, version)
   assert.deepEqual(readWorkflow(JSON.stringify(sent)), sent)
-  assert.equal(expanded.nodes.length, base.nodes.length + 15)
+  assert.equal(expanded.nodes.length, base.nodes.length + 17)
   for (const n of sent.nodes) {
     assert.ok(!n.inactive && !n.drafts)
     for (const p of parts(sent, n)) {

@@ -6,6 +6,7 @@ from lp_trainer import __version__
 
 from .assets import source
 from .errors import require
+from .modules import MODULES
 from .resources import path_role
 
 
@@ -28,12 +29,47 @@ def make_start(store, roots, key, kind, asset):
     return {"id": uuid.uuid4().hex, "kind": kind, "version": 1, "origin": origin, "params": {field: ref}}
 
 
+def _place(flow, block, x, y):
+    while any(abs(x - n.get("x", 0)) < 300 and abs(y - n.get("y", 0)) < 300 for n in flow["nodes"]):
+        y += 320
+    block.update(x=x, y=y)
+    flow["nodes"].append(block)
+
+
+def _from_weights(flow, target):
+    """A warm start replaces fresh initialization only on the derived branch."""
+    modules = {"lora_init", "calibration"}
+    fields = {key for name in modules for key in MODULES[name].fields}
+    nodes = {n["id"]: n for n in flow["nodes"]}
+    edges = flow["edges"]
+    link = next(e for e in edges if e["target"] == target and e["port"] == "adapted")
+    adapter = nodes[link["source"]]
+    source = adapter["id"]
+
+    def initial(e):
+        return (e["port"] in modules
+                or e["port"] == "value" and bool(fields.intersection(nodes[e["source"]]["params"])))
+
+    clean = {k: v for k, v in adapter["params"].items() if k not in fields}
+    if any(e["source"] == source and e is not link for e in edges):
+        # Keep the shared adapter, its values and all other branches unchanged.
+        new_id = uuid.uuid4().hex
+        clone = dict(adapter, id=new_id, params=clean)
+        _place(flow, clone, adapter.get("x", 0), adapter.get("y", 0) + 420)
+        edges.extend([dict(e, target=new_id) for e in edges if e["target"] == source and not initial(e)])
+        link["source"] = new_id
+    else:
+        adapter["params"] = clean
+        flow["edges"] = [e for e in edges if e["target"] != source or not initial(e)]
+
+
 def derive(store, roots, key, kind="copy", asset=None):
     record = store.snapshot(key)
     flow = record["flow"]
     target = record["target"]
     require(flow["format"] == 1, "原工作流版本不可编辑")
     name = record["config"]["output"]["name"]
+    replaced = kind == "weights" and record["config"].get("lora", {}).get("down_init", "kaiming") != "kaiming"
     if kind == "copy":
         note = "副本"
     else:
@@ -44,15 +80,9 @@ def derive(store, roots, key, kind="copy", asset=None):
         used = {e["source"] for e in flow["edges"]}
         flow["nodes"] = [n for n in flow["nodes"] if n["id"] not in old - used]
         anchor = next(n for n in flow["nodes"] if n["id"] == target)
-        x = anchor.get("x", 0) - 314
-        y = anchor.get("y", 0) + 385
-        while any(
-            abs(x - n.get("x", 0)) < 258 and n.get("y", 0) - 196 < y < n.get("y", 0) + 225
-            for n in flow["nodes"]
-        ):
-            y += 230
-        start.update(x=x, y=y)
-        flow["nodes"].append(start)
+        if replaced:
+            _from_weights(flow, target)
+        _place(flow, start, anchor.get("x", 0) - 314, anchor.get("y", 0) + 385)
         flow["edges"].append({"source": start["id"], "target": target, "port": "initial", "out": kind})
     require(len(flow["nodes"]) <= 1000 and len(flow["edges"]) <= 4000, "添加起点后超出画布限制")
     for k in ("view", "viewport"):
@@ -65,7 +95,8 @@ def derive(store, roots, key, kind="copy", asset=None):
         from_run=key,
         engine=record["identity"]["engine"],
     )
-    return {"flow": flow, "version_changed": record["identity"]["engine"] != __version__}
+    return {"flow": flow, "version_changed": record["identity"]["engine"] != __version__,
+            "replaced_initialization": replaced}
 
 
 def register(app, store, roots):

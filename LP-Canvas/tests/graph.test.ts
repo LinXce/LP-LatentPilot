@@ -11,12 +11,12 @@ test('template has one executable six-node branch', () => {
   assert.equal(w.edges.length, 5)
   assert.deepEqual(selection(w), ['moss_image_base', 'lora'])
   assert.deepEqual(readWorkflow(JSON.stringify(w)), w)
-  assert.equal(Object.keys(specs).length, 36)
+  assert.equal(Object.keys(specs).length, 41)
 })
 test('catalog and native selection cover the four supported pairs', () => {
   for (const pair of offline.capabilities.components.compatibility) {
     const catalog = offline.catalogs[pair.base_model + '/' + pair.adapter]
-    assert.equal(Object.keys(catalog.fields).length, pair.adapter === 'lora' ? 116 : 105)
+    assert.equal(Object.keys(catalog.fields).length, pair.adapter === 'lora' ? 130 : 119)
     assert.equal(catalog.fields['components.adapter'].default, pair.adapter)
     for (const f of Object.values(catalog.fields))
       assert.ok(f.owner === 'protocol' || Object.hasOwn(specs, f.owner))

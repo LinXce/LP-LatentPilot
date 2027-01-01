@@ -152,6 +152,45 @@ class PreparationTests(unittest.TestCase):
         with self.assertRaisesRegex(UserError, "改变"):
             reader.tensor(first, "latents", "cpu")
 
+    def test_partial_encoder_batch_rebuild_preserves_slots_and_values(self):
+        from PIL import Image
+
+        from lp_trainer.models.encoders import Images
+        from lp_trainer.prefetch import Lookahead
+
+        for i, name in enumerate(("fig", "sky"),3):
+            Image.new("RGB",(64,64),(43*i,54,92)).save(self.root / f"data/{i}.png")
+            (self.root / f"data/{i}.txt").write_text(name,encoding="utf8")
+        cfg = config.load(self.path)
+        cfg["runtime"].update(vae_batch_size=3,text_encoder_batch_size=3,prefetch_batches=2)
+        cfg["training"].update(batch_size=3,dynamic_batch_size=True,max_batch_tokens=60)
+        run = prepare(cfg)
+        events = []
+        run.emit = lambda kind, **kw: events.append((kind,kw))
+        for kind in ("latents","text"):
+            self.assertEqual(encode(run,kind),0)
+        self.assertEqual(sum(k=="cache" and v["batch_size"]==3 for k,v in events),2)
+        row = run.inputs["samples"][3]
+        reader = Reader(run)
+        originals = reader.load(row,"cpu")
+        for kind in ("latents","text"):
+            path = reader.files[row[kind]][0]
+            path.unlink()
+            events.clear()
+            self.assertEqual(encode(run,kind),0)
+            self.assertEqual([(v["batch_size"],v["encoded"]) for k,v in events if k=="cache"],[(3,1)])
+        rebuilt = Reader(run)
+        for a,b in zip(originals,rebuilt.load(row,"cpu"),strict=True):
+            torch.testing.assert_close(a,b,rtol=0,atol=0)
+        with patch.object(Images, "batch", side_effect=AssertionError("cache miss")):
+            self.assertEqual(encode(run,"latents"),0)
+        with Lookahead(rebuilt,run) as ahead:
+            ahead.schedule([[3],[1],[0],[2]],0)
+            for _,future in ahead.pending:
+                future.result()
+        self.assertEqual(rebuilt.stats()["prefetched"],4)
+        self.assertLessEqual(rebuilt._peak_bytes,rebuilt._limit)
+
     def test_ram_cache_disabled_leaves_old_settings_digest_unchanged(self):
         run = self.cached(0)
         reader = Reader(run)

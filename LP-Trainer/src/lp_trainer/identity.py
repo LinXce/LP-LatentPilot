@@ -1,6 +1,7 @@
 """Versioned execution contracts for snapshots, full resumes and staged workers."""
 
 import re
+from copy import deepcopy
 from importlib import metadata
 
 from . import __version__
@@ -26,14 +27,25 @@ def environment():
 
 
 OPTIONAL_DEFAULTS = {
+    "data": {"validation_only": False, "validation_split": 0., "validation_seed": 42,
+             "validation_every": 100, "validation_limit": 0},
     "lora": {"groups": [], "up_lr_ratio": 1., "mod_rank": 0, "mod_alpha": 0.,
              "projections": [], "down_init": "kaiming", "svd_solver": "auto", "svd_slice": 0,
              "svd_slice_count": 0, "svd_drop_loud": 0, "channel_mean": "", "channel_stats": "",
              "calibration_samples": 8},
-    "training": {"beta1": 0.9, "beta2": -1., "eps": 0., "momentum": 0.95, "nesterov": True,
+    "runtime": {"vae_batch_size": 1, "text_encoder_batch_size": 1, "prefetch_batches": 0},
+    "training": {"dynamic_batch_size": False, "max_batch_tokens": 0, "token_bucketing": False,
+                 "drop_last": False, "gradient_every": 0, "gradient_top_k": 3,
+                 "beta1": 0.9, "beta2": -1., "eps": 0., "momentum": 0.95, "nesterov": True,
                  "ns_steps": 5, "adjust_lr_fn": "match_rms_adamw", "muon_batch": True},
     "lokr": {"projections": []},
 }
+
+
+def snapshot_defaults(cfg):
+    """Fill only the known additive fields in memory, preserving explicit old values."""
+    return {name: {**deepcopy(OPTIONAL_DEFAULTS[name]), **value} if name in OPTIONAL_DEFAULTS else value
+            for name, value in cfg.items()}
 
 
 def settings_digest(cfg):
@@ -48,12 +60,14 @@ def settings_digest(cfg):
     else:
         settings.pop("components", None)
     settings["data"] = {**cfg["data"], "max_tokens": token_limit_key(cfg["data"]["max_tokens"])}
-    settings["runtime"] = {k: v for k, v in cfg["runtime"].items() if k not in ("cache_dir", "ram_cache_mib")}
+    for key in ("validation_every", "validation_limit"):
+        settings["data"].pop(key, None)
+    settings["runtime"] = {k: v for k, v in cfg["runtime"].items() if k not in ("cache_dir", "ram_cache_mib", "prefetch_batches")}
     # v0.3.0 and earlier did not serialize the deterministic default.
     if settings["runtime"].get("compute_mode") == "deterministic":
         settings["runtime"].pop("compute_mode")
     settings["training"] = {k: v for k, v in cfg["training"].items()
-                            if k not in ("save_every", "save_every_epochs")}
+                            if k not in ("save_every", "save_every_epochs", "gradient_every", "gradient_top_k")}
     # New opt-in fields do not invalidate checkpoints from older builds when at their defaults.
     for section, defaults in OPTIONAL_DEFAULTS.items():
         if section in settings:

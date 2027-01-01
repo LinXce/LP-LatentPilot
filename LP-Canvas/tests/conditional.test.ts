@@ -1,6 +1,30 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { enabled, updateMode } from '../src/flow/conditional.ts'
+test('SVD mode changes keep inactive calibration paths local, then restore in dependency order', () => {
+  const original = {
+    'lora.down_init': 'weight_svd_nodc',
+    'lora.channel_mean': '@test/mean.safetensors',
+    'lora.channel_stats': '@test/stats.safetensors',
+    'lora.svd_drop_loud': 3,
+    'lora.calibration_samples': 2,
+    'lora.svd_solver': 'exact',
+  }
+  const plain = updateMode(original, undefined, 'lora.down_init', 'kaiming')
+  assert.deepEqual(plain.params, { 'lora.down_init': 'kaiming' })
+  const svd = updateMode(plain.params, plain.inactive, 'lora.down_init', 'weight_svd')
+  assert.equal(svd.params['lora.channel_mean'], undefined)
+  assert.equal(svd.params['lora.channel_stats'], original['lora.channel_stats'])
+  const off = updateMode(svd.params, svd.inactive, 'lora.svd_drop_loud', 0)
+  assert.equal(off.params['lora.channel_stats'], undefined)
+  const on = updateMode(off.params, off.inactive, 'lora.svd_drop_loud', 3)
+  const restored = updateMode(on.params, on.inactive, 'lora.down_init', 'weight_svd_nodc')
+  assert.deepEqual(restored.params, original)
+  assert.equal(enabled('lora.channel_mean', {}, 'calibration'), true)
+  assert.equal(enabled('lora.channel_stats', {}, 'calibration'), false)
+  assert.equal(enabled('lora.channel_stats', { 'lora.svd_drop_loud': 3 }, 'calibration'), true)
+})
+
 for (const [mode, from, to, dep, value] of [
   ['training.max_epochs', 0, 3, 'training.max_steps', 35],
   ['training.schedule', 'cosine', 'constant', 'training.min_lr_ratio', 0.2],

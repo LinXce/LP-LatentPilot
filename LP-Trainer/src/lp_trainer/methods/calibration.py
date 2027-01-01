@@ -1,11 +1,11 @@
 """Per-projection input moments. Only the training worker imports torch."""
 
-from pathlib import Path
 import random
+from pathlib import Path
 
+import torch
 from safetensors import SafetensorError, safe_open
 from safetensors.torch import save_file
-import torch
 
 from ..files import UserError, atomic_file, fingerprint, plain_path
 
@@ -81,9 +81,12 @@ def moments(run, reader, session, targets, device):
     if not need:
         return {}
     seed = run.cfg["training"]["seed"]
-    items = run.inputs["samples"]
+    items = [row for row in run.inputs["samples"] if not row.get("validation")]
     samples = random.Random(seed).sample(items, min(len(items), opts["calibration_samples"]))
-    key = fingerprint([1, run.identity["components"], run.identity["base_model"], seed,
+    # Kernel paths can produce different activation summaries even with the same
+    # quantized weights. Keep them separate, including the native fallback.
+    key = fingerprint([2, run.identity["components"], run.identity["base_model"], seed,
+                       run.identity["execution"], device.type, getattr(session, "fused", False),
                        run.cfg["training"]["precision"], run.cfg["runtime"]["base_storage"],
                        [(s["latents"], s["text"]) for s in samples], sorted(targets)])
     cache = Path(run.cfg["runtime"]["cache_dir"] or run.directory / "cache")

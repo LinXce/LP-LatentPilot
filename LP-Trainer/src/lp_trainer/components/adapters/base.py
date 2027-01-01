@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import ClassVar, Protocol
 
 from ..base import BaseModel, Field
 
@@ -33,6 +33,16 @@ class Adapter(ABC):
     @abstractmethod
     def fields(self) -> dict[str, Field]:
         """Fields relative to the adapter's own configuration table."""
+
+    initialization_paths: ClassVar[tuple[str, ...]] = ()
+
+    def initialization_files(self, options: dict) -> dict[str, str]:
+        """Files consumed only when starting fresh, never for restore or export."""
+        return {key: options[key] for key in self.initialization_paths if options.get(key)}
+
+    def check_initialization(self, options: dict, layout: Layout) -> None:
+        """Check optional input files against the selected projections during preflight."""
+        return None
 
     def validate_options(self, options: dict, explicit: set[str]) -> None:
         """Validate interactions among method-specific options before resolving models."""

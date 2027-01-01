@@ -10,8 +10,8 @@ from lp_trainer.data.report import summarize
 from lp_trainer.data.samples import scan, tag_digest
 from lp_trainer.files import UserError, fingerprint, sha256
 from lp_trainer.models.scope import limited_to
-from lp_trainer.plan import training_plan
-from lp_trainer.validation import preflight, resume_digest
+from lp_trainer.plan import exposure, training_plan, uses_tokens
+from lp_trainer.validation import adapter_digests, preflight, resume_digest
 
 from .compiler import located
 
@@ -34,6 +34,10 @@ def model_identity(plan):
 
 
 def input_identity(samples, tags):
+    # Token lengths are derived from the separately pinned tokenizer after scanning.
+    if samples and "text_tokens" in samples[0]:
+        samples = [{k:v for k,v in row.items() if k not in ("text_tokens","budget_text","image_tokens")}
+                   for row in samples]
     return fingerprint([tags, samples])
 
 
@@ -68,6 +72,8 @@ def check_inputs(identity, checked):
     if any(hashes.get(p) != digest for p, digest in identity["hashes"].items()):
         raise UserError("预检后模型内容发生变化，请重新预检")
     check_data(identity, checked.samples, checked.manifest["tag_csv"])
+    if checked.adapter_sources != identity.get("adapter_sources"):
+        raise UserError("预检后微调初始化文件发生变化，请重新预检")
     if checked.resume_source != identity["resume"]:
         raise UserError("预检后恢复来源发生变化，请重新预检")
 
@@ -95,15 +101,16 @@ def _model_check(selection, cfg, plan, result, identity, emit, check):
         parts = selection.model.resolve(cfg["model"], full=True, acquire=False, emit=emit, plan=plan)
         identity["hashes"] = actual_hashes(parts)
         return
-    checked = preflight(cfg, verify_files=True, emit=emit, model_plan=plan, check=check)
+    checked = preflight(cfg, verify_files=True, emit=emit, model_plan=plan, check=check, token_report=True)
     identity.update(
         hashes=actual_hashes(checked.parts),
-        resume=checked.resume_source,
+        resume=checked.resume_source, adapter_sources=checked.adapter_sources,
         data=input_identity(checked.samples, checked.manifest["tag_csv"]),
     )
     result.update(
-        dataset=summarize(checked.samples),
-        plan=asdict(checked.plan),
+        dataset=summarize(checked.samples, cfg["data"]),
+        plan=dict(**asdict(checked.plan), exposure=exposure(cfg["training"],checked.samples,checked.plan)),
+        token_stats=checked.token_stats,
         targets=checked.target_count,
         estimates=checked.estimates,
         start_step=checked.state["step"] if checked.state else 0,
@@ -135,19 +142,38 @@ def _inspect(roots, comp, scope, emit, check):
         output = cfg["output"]
         preview = f"{output['name']}-{date.today():%Y%m%d}-NNN"
         result.update(native=comp.native, preview=str(Path(output["parent"]) / preview))
-    if scope not in ("dataset", "preview"):
+    if scope not in ("dataset", "preview", "statistics"):
         with limited_to(authorized(roots)):
             plan = selection.model.plan(cfg["model"])
             _model_check(selection, cfg, plan, result, identity, emit, check)
     if scope != "model" and "dataset" not in result:
         tags = tag_digest(cfg["data"])
         rows = scan(cfg["data"], stride=selection.model.stride, check=check)
-        result.update(dataset=summarize(rows), plan=asdict(training_plan(cfg["training"], rows)))
+        result["dataset"] = summarize(rows, cfg["data"])
+        args = cfg["training"]
+        if scope == "statistics" and comp.branch.groups["model"]:
+            with limited_to(authorized(roots)):
+                assets = selection.model.plan(cfg["model"])
+                files = assets.sources.get("tokenizer", [])
+                if not files or any(not p.is_file() for p in files):
+                    raise UserError("model.tokenizer 本机缺少分词器，统计不会下载文件")
+                tokenizer = {"files": [{"path": str(p)} for p in files]}
+                result["token_stats"] = selection.model.measure_tokens(
+                    cfg, {"tokenizer": tokenizer}, rows, bind=uses_tokens(args), check=check)
+        if uses_tokens(args) and "text_tokens" not in rows[0]:
+            if scope == "statistics":
+                raise UserError("Token 批次需要底模组件提供本地分词器，请连接底模")
+            result["plan_pending"] = "模型补齐后才能核对基于 Token 的批次计划"
+        else:
+            result["plan"] = asdict(training_plan(args, rows))
         if scope == "preview":
             from .preview import thumbnails
 
             result["examples"] = thumbnails(rows, check)
-        identity.update(data=input_identity(rows, tags), resume=resume_digest(cfg))
+        identity.update(data=input_identity(rows, tags), resume=resume_digest(cfg),
+                        adapter_sources=adapter_digests(cfg, selection))
+    if scope == "plan_preview" and result["state"] == "download":
+        result.update(state="blocked", reason="计划预览不下载模型，请先用训练预检补齐缺件")
     if scope == "train":
         for kind in ("state", "weights"):
             if comp.branch.groups.get(kind):

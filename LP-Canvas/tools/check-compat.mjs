@@ -25,10 +25,24 @@ await withPage(async (page, server) => {
   // A previous engine advertises only its original compact nodes and sockets.
   const legacy = structuredClone(caps)
   legacy.features = legacy.features.filter(
-    (f) => !['control', 'modules', 'preview', 'lora_design', 'layer_groups'].includes(f),
+    (f) =>
+      ![
+        'control',
+        'modules',
+        'preview',
+        'lora_design',
+        'layer_groups',
+        'batch_planning',
+        'experiments',
+      ].includes(f),
   )
   for (const [kind, spec] of Object.entries(legacy.nodes)) {
-    if (spec.module || ['new_lora', 'layer_group', 'preview', 'value'].includes(kind))
+    if (
+      spec.module ||
+      ['new_lora', 'layer_group', 'statistics', 'plan_preview', 'comparison', 'preview', 'value'].includes(
+        kind,
+      )
+    )
       delete legacy.nodes[kind]
     else spec.inputs = spec.inputs.filter((p) => !p.module && p.id !== 'value')
   }

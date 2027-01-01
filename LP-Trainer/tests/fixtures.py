@@ -14,7 +14,7 @@ DIT = dict(_class_name="MOSSImageTransformer", latent_channels=8, dim=32,
            rope_base=10000.0)
 
 
-def tiny_pipeline(root: Path):
+def tiny_pipeline(root: Path, *, depth=2):
     from diffusers import AutoencoderKLFlux2
     from transformers import Qwen2Tokenizer
     from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5TextConfig, Qwen3_5TextModel
@@ -23,8 +23,9 @@ def tiny_pipeline(root: Path):
     model = root / "model"
     for name in ("transformer", "vae", "text_encoder", "tokenizer"):
         (model / name).mkdir(parents=True)
-    (model / "transformer/config.json").write_text(json.dumps(DIT), encoding="utf8")
-    save_file(MossDiT(DIT).state_dict(), model / "transformer/model.safetensors")
+    dit = dict(DIT, num_layers=depth)
+    (model / "transformer/config.json").write_text(json.dumps(dit), encoding="utf8")
+    save_file(MossDiT(dit).state_dict(), model / "transformer/model.safetensors")
     vae_cfg = dict(_class_name="AutoencoderKLFlux2", block_out_channels=[8] * 4,
                    decoder_block_out_channels=[8] * 4, latent_channels=2, norm_num_groups=4,
                    layers_per_block=1, mid_block_add_attention=False)

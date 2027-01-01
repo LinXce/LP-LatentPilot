@@ -10,7 +10,7 @@ from lp_trainer.config import parse_value
 from .catalog import NODES, SPECIAL, SUBSET, catalog
 from .compiler import field_object
 from .errors import require
-from .resources import path_role
+from .resources import path_role, required_at_binding
 
 POSITIONS = {
     "model": (0, 0),
@@ -38,7 +38,7 @@ def _ref(roots, key, value, base):
         require(base and not p.anchor, f"{key} 使用相对路径，请先绑定原配置所在目录", field=key)
         p = base / p
     return roots.reference(
-        p, path_role(key), exists=key not in ("runtime.cache_dir", "model.cache_dir", "output.parent")
+        p, path_role(key), exists=required_at_binding(key)
     )
 
 

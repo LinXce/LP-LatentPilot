@@ -1,7 +1,14 @@
 import type { Catalog, Params, Value } from './types.ts'
 const stepKey = 'training.max_steps',
   epochsKey = 'training.max_epochs'
-export function enabled(key: string, p: Params) {
+const svdKeys = ['lora.svd_solver', 'lora.svd_slice', 'lora.svd_slice_count']
+const calibration = [
+  'lora.svd_drop_loud',
+  'lora.calibration_samples',
+  'lora.channel_mean',
+  'lora.channel_stats',
+]
+export function enabled(key: string, p: Params, kind?: string) {
   if (key === 'lora.mod_alpha') return Number(p['lora.mod_rank']) > 0
   const muon = p['training.optimizer'] === 'muon'
   if (['training.beta1', 'training.beta2'].includes(key)) return !muon
@@ -16,8 +23,14 @@ export function enabled(key: string, p: Params) {
   )
     return muon
   if (key === 'training.eps') return p['training.optimizer'] !== 'lion'
-  if (['lora.svd_solver', 'lora.svd_slice', 'lora.svd_slice_count'].includes(key))
-    return ['weight_svd', 'weight_svd_nodc'].includes(String(p['lora.down_init']))
+  if (svdKeys.includes(key) || calibration.includes(key)) {
+    // A detached calibration can feed several LoRAs with separate initialization nodes.
+    const method = p['lora.down_init']
+    if (kind !== 'calibration' && method !== 'weight_svd' && method !== 'weight_svd_nodc') return false
+    if (key === 'lora.channel_mean') return kind === 'calibration' || method === 'weight_svd_nodc'
+    if (key === 'lora.channel_stats') return Number(p['lora.svd_drop_loud']) > 0
+    return true
+  }
   if (key.endsWith('.projections')) return p[key.split('.')[0] + '.targets'] === 'custom'
   if (key === 'training.huber_delta') return p['training.loss'] === 'huber'
   if (key === stepKey) return !(Number(p[epochsKey]) > 0)
@@ -49,16 +62,19 @@ export function updateMode(values: Params, draft: Params | undefined, key: strin
           (k) => 'training.' + k,
         )
       : key === 'lora.down_init'
-        ? ['lora.svd_solver', 'lora.svd_slice', 'lora.svd_slice_count']
-        : key === 'lora.mod_rank'
-          ? ['lora.mod_alpha']
-          : [dependents[key]]
+        ? [...svdKeys, ...calibration]
+        : key === 'lora.svd_drop_loud'
+          ? ['lora.channel_stats']
+          : key === 'lora.mod_rank'
+            ? ['lora.mod_alpha']
+            : [dependents[key]]
   for (const dependent of dependentKeys) {
     if (!dependent) continue
-    if (!enabled(dependent, params) && dependent in params) {
+    const usable = enabled(dependent, params, key === 'lora.svd_drop_loud' ? 'calibration' : undefined)
+    if (!usable && dependent in params) {
       inactive[dependent] = params[dependent]
       delete params[dependent]
-    } else if (enabled(dependent, params) && dependent in inactive) {
+    } else if (usable && dependent in inactive) {
       params[dependent] = inactive[dependent]
       delete inactive[dependent]
     }

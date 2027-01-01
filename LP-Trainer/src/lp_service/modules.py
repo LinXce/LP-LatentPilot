@@ -22,7 +22,8 @@ MODULES = {
         "lora.blocks", "lora.targets", "lora.projections",
     )),
     "batch": Module("train", "训练批次", "批次", (
-        "training.batch_size", "training.gradient_accumulation_steps",
+        "training.batch_size", "training.gradient_accumulation_steps", "training.max_batch_tokens",
+        "training.dynamic_batch_size", "training.token_bucketing", "training.drop_last",
     )),
     "dit": Module("model", "DiT 加载器", "DiT", ("model.transformer",)),
     "text_encoder": Module("model", "文本编码器", "文本编码器", ("model.text_encoder",)),
@@ -33,7 +34,13 @@ MODULES = {
     )),
     "augment": Module("subset", "图像增强", "增强", ("data.flip", "data.alpha_mask")),
     "buckets": Module("dataset", "分辨率与分桶", "尺寸", ("data.resolution", "data.buckets")),
-    "cache": Module("runtime", "编码缓存", "缓存", ("runtime.cache_dir", "runtime.ram_cache_mib")),
+    "validation": Module("dataset", "验证集", "验证", (
+        "data.validation_split", "data.validation_seed", "data.validation_every", "data.validation_limit",
+    )),
+    "cache": Module("runtime", "编码缓存", "缓存", (
+        "runtime.cache_dir", "runtime.ram_cache_mib", "runtime.vae_batch_size",
+        "runtime.text_encoder_batch_size", "runtime.prefetch_batches",
+    )),
     "precision": Module("runtime", "计算与精度", "计算", (
         "runtime.device", "runtime.compute_mode", "training.precision", "runtime.base_storage",
     )),
@@ -48,6 +55,9 @@ MODULES = {
         "training.loss", "training.weighting", "training.huber_delta",
     )),
     "ema": Module("train", "EMA 平滑", "EMA", ("training.ema_window", "training.ema_device")),
+    "grad_monitor": Module("train", "梯度监控", "梯度监控", (
+        "training.gradient_every", "training.gradient_top_k",
+    )),
     "prompts": Module("sample", "采样提示词", "提示词", (
         "sample.prompts", "sample.negative_prompt", "sample.seed",
     )),

@@ -9,11 +9,11 @@ import tomli_w
 from lp_trainer import config
 from lp_trainer.files import UserError, fingerprint
 
+from .catalog import accepts, shareable
 from .errors import Problem, require
 from .graph import Branch
 from .modules import MODULES
-from .catalog import accepts, shareable
-from .resources import path_role
+from .resources import path_role, required_at_binding
 
 
 @dataclass
@@ -44,7 +44,7 @@ def _bind(roots, key, value, field):
         require(isinstance(value, list), "附加搜索目录需要列表")
         return [str(roots.resolve(ref, ["models"])) for ref in value]
     if field["path"]:
-        exists = key not in ("runtime.cache_dir", "model.cache_dir", "output.parent")
+        exists = required_at_binding(key)
         return str(roots.resolve(value, path_role(key), must_exist=exists))
     return value
 
@@ -260,7 +260,7 @@ def compile_branch(roots, flow, target, scope="train"):
     flat.update({"components.base_model": branch.model, "components.adapter": branch.method})
     if scope != "model":
         _source_data(branch, roots, flat, sources)
-    data_only = scope in ("dataset", "preview")
+    data_only = scope in ("dataset", "preview") or (scope == "statistics" and not branch.groups["model"])
     if not data_only:
         model = branch.groups["model"][0]
         require(

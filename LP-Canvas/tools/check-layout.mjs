@@ -9,6 +9,17 @@ await withPage(async (page) => {
         box: el.getBoundingClientRect(),
       }))
       const hits = new Set()
+      for (const el of stage.querySelectorAll(
+        '.block.new_lora,.block.statistics,.block.plan_preview,.block.comparison',
+      )) {
+        const props = el.querySelector('.properties')?.getBoundingClientRect()
+        if (!props) continue
+        for (const label of el.querySelectorAll('.pin.in:not(.part) span')) {
+          const b = label.getBoundingClientRect()
+          if (b.width && b.bottom > props.top && b.right > props.left)
+            hits.add(el.dataset.node + ' ' + label.textContent + ' overlaps controls')
+        }
+      }
       for (const edge of stage.querySelectorAll('g[data-edge]')) {
         const [u, , v] = edge.dataset.edge.split(':')
         const path = edge.querySelector('path')
@@ -39,6 +50,8 @@ await withPage(async (page) => {
     ['MOSS 损失与时间步', 'strategy'],
     ['新建 LoRA · 分层训练', 'new-lora'],
     ['分组 LoRA · ATTN 与 FFN', 'groups'],
+    ['批次规划 · Token 预算', 'budget'],
+    ['实验对比 · Rank 与验证集', 'experiments'],
   ]) {
     await page.locator('.flowname').click()
     await page.locator('.file-menu').getByText(name, { exact: true }).click()

@@ -1,0 +1,97 @@
+import { branchIndex, users } from './branches.ts'
+import { effective } from './modules.ts'
+import { estimateLoRA, layerIds, presets, projections } from './layers.ts'
+import type { Block, Params, Workflow } from './types.ts'
+
+type Plan = { count: number; parameters: number; conflict?: string }
+
+function projectionSet(p: Params) {
+  const mode = String(p['lora.targets'] ?? 'all')
+  const names = mode === 'custom' ? p['lora.projections'] : Object.hasOwn(presets, mode) && presets[mode]
+  if (!Array.isArray(names) || !names.length || names.length > projections.length) return
+  const unique = new Set(names.map(String))
+  if (unique.size === names.length && [...unique].every((k) => projections.includes(k))) return [...unique]
+}
+
+function rankOf(v: unknown, minimum = 1) {
+  return typeof v === 'number' && Number.isInteger(v) && v >= minimum && v <= 256
+}
+
+// The editor can count standard 42-block MOSS projections without model files.
+// Actual model dimensions, allocator reserves and activations belong to preflight.
+export function layerPlan(w: Workflow, host: Block): Plan | undefined {
+  if (host.kind !== 'new_lora' && host.kind !== 'adapter') return
+  const p = effective(w, host)
+  if ((p['components.adapter'] ?? 'lora') !== 'lora') return
+  const { incoming, byId } = branchIndex(w)
+  const groups = (incoming.get(host.id) ?? []).filter((edge) => edge.port === 'group')
+  const mod = p['lora.mod_rank'] ?? 0
+  if (!rankOf(mod, 0)) return
+  const plan: Plan = { count: mod ? 1 : 0, parameters: Number(mod) * 3072 * 7 }
+  const owner = new Map<string, number>()
+  for (let i = 0; i < Math.max(1, groups.length); i++) {
+    const group = groups.length ? byId.get(groups[i].source) : host
+    if (!group || (groups.length && group.kind !== 'layer_group')) return
+    const item = group === host ? p : effective(w, group)
+    const rank = item['lora.rank'] ?? p['lora.rank'] ?? 16
+    const names = projectionSet(item)
+    const blocks = item['lora.blocks'] ?? []
+    if (!rankOf(rank) || !names || !Array.isArray(blocks) || blocks.length > layerIds.length) return
+    const ids = blocks.length ? blocks.map(Number) : layerIds
+    if (!ids.every((id) => Number.isInteger(id) && id >= 0 && id < 42) || new Set(ids).size !== ids.length)
+      return
+    if (groups.length > 1) {
+      for (const layer of ids) {
+        for (const name of names) {
+          const key = layer + '/' + name
+          const prev = owner.get(key)
+          if (prev)
+            return {
+              count: 0,
+              parameters: 0,
+              conflict: '第 ' + prev + ' 组和第 ' + (i + 1) + ' 组重复选择第 ' + layer + ' 层的 ' + name,
+            }
+          owner.set(key, i + 1)
+        }
+      }
+    }
+    plan.count += names.length * ids.length
+    plan.parameters += estimateLoRA(ids.length, names, Number(rank))
+  }
+  return plan
+}
+
+export function stateSize(w: Workflow, host: Block, parameters: number) {
+  const { incoming, byId } = branchIndex(w)
+  const targets = users(w, host.id)
+  if (!targets.length) return
+  const copies = new Set<number>()
+  for (const train of targets) {
+    const edge = incoming.get(train.id)?.find((e) => e.port === 'optimizer')
+    const optimizer = edge && byId.get(edge.source)
+    const kind = (optimizer && effective(w, optimizer)['training.optimizer']) ?? 'adamw'
+    if (!['adamw', 'lion', 'muon'].includes(String(kind))) return
+    const options = effective(w, train)
+    const withEMA =
+      options['training.ema_device'] === 'device' && Number(options['training.ema_window']) > 0
+    // FP32 parameters + gradients + optimizer buffers + device-resident EMA.
+    copies.add(2 + (kind === 'adamw' ? 2 : 1) + Number(withEMA))
+  }
+  return [...copies].sort().map((n) => (parameters * n * 4) / 2 ** 20)
+}
+
+export function parentAdapters(w: Workflow, n: Block) {
+  const { byId, outgoing } = branchIndex(w)
+  const owners = new Set<Block>()
+  const addParents = (child: Block, port: string) => {
+    for (const e of outgoing.get(child.id) ?? []) {
+      const dest = byId.get(e.target)
+      if (e.port !== port || !dest) continue
+      if (dest.kind === 'new_lora') owners.add(dest)
+      else if (port === 'layers' && dest.kind === 'layer_group') addParents(dest, 'group')
+    }
+  }
+  if (n.kind === 'layer_group') addParents(n, 'group')
+  if (n.kind === 'layers') addParents(n, 'layers')
+  return [...owners]
+}

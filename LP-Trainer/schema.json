@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.4.0.dev3",
+  "engine_version": "0.4.0.dev6",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -759,6 +759,61 @@
       "multiple_of": null,
       "type": "bool"
     },
+    "data.validation_only": {
+      "default": false,
+      "detail": "将整个子集留作验证，排除在更新、翻转和校准之外",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "data.validation_split": {
+      "default": 0.0,
+      "detail": "按图片内容划出验证集的比例，0 关闭，与独立验证子集互斥",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 1.0,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "data.validation_seed": {
+      "default": 42,
+      "detail": "验证集划分和验证噪声的固定种子，独立于训练随机序列",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 4294967295,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "data.validation_every": {
+      "default": 100,
+      "detail": "每隔多少次更新验证，0 仅在最后一次更新后验证",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 100000000,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "data.validation_limit": {
+      "default": 0,
+      "detail": "每次验证固定抽取的最大图片数，0 使用全部不同图片",
+      "choices": [],
+      "minimum": 0,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
     "data.caption_dropout": {
       "default": 0.0,
       "detail": "训练时随机使用空提示的概率",
@@ -1020,7 +1075,7 @@
     },
     "training.batch_size": {
       "default": 1,
-      "detail": "Batch Size，每个分桶的微批大小，尾批保留",
+      "detail": "Batch Size，每个分桶的微批大小上限",
       "choices": [],
       "minimum": 1,
       "maximum": 64,
@@ -1029,12 +1084,78 @@
       "multiple_of": null,
       "type": "int"
     },
+    "training.max_batch_tokens": {
+      "default": 0,
+      "detail": "每批图文 Token 预算，含图像和批内补齐。0 关闭，不截断文本",
+      "choices": [],
+      "minimum": 0,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "training.dynamic_batch_size": {
+      "default": false,
+      "detail": "按图文 Token 预算缩小微批，需要正数预算",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "training.token_bucketing": {
+      "default": false,
+      "detail": "同分辨率内再按每 64 个文本 Token 一档分桶",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "training.drop_last": {
+      "default": false,
+      "detail": "丢弃各桶不足一批的尾部样本，可能使小桶整轮不参与训练",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
     "training.gradient_accumulation_steps": {
       "default": 1,
       "detail": "每次更新的微批数，轮末可不足",
       "choices": [],
       "minimum": 1,
       "maximum": 65536,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "training.gradient_every": {
+      "default": 0,
+      "detail": "每隔多少次更新记录分层梯度和权重范数，0 关闭",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 100000000,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "training.gradient_top_k": {
+      "default": 3,
+      "detail": "记录梯度最集中的 LoRA Down 输入通道，每投影至多一项，0 关闭通道统计",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 16,
       "path": false,
       "required": false,
       "multiple_of": null,
@@ -1130,6 +1251,39 @@
       "required": false,
       "multiple_of": null,
       "type": "str"
+    },
+    "runtime.vae_batch_size": {
+      "default": 1,
+      "detail": "VAE 编码时一次最多处理的同尺寸图片数",
+      "choices": [],
+      "minimum": 1,
+      "maximum": 64,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "runtime.text_encoder_batch_size": {
+      "default": 1,
+      "detail": "文本编码时一次最多处理的相同 Token 长度的字幕数",
+      "choices": [],
+      "minimum": 1,
+      "maximum": 64,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "runtime.prefetch_batches": {
+      "default": 0,
+      "detail": "按训练顺序提前读入内存缓存的微批数，0 关闭，不预占 GPU",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 32,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
     },
     "runtime.ram_cache_mib": {
       "default": 256,
@@ -1928,6 +2082,7 @@
     "recursive",
     "repeats",
     "suffix",
+    "validation_only",
     "weight"
   ]
 }

@@ -39,6 +39,8 @@ class TrainingSession(Protocol):
 
     def enable_training(self, *, preserve_rng: bool) -> None: ...
     def loss(self, reader, indices, generator): ...
+    def validation_settings(self) -> dict: ...
+    def validation_loss(self, reader, index: int, generator): ...
     def preview(self, reader, step: int, epoch: int) -> int: ...
 
 
@@ -142,6 +144,13 @@ class BaseModel(ABC):
     def estimate(self, cfg, parts, samples, trainable, tokens):
         """Optional torch-free resource estimates, refined after text encoding."""
         return {"trainable": trainable}
+
+    def measure_tokens(self, cfg, parts, samples, *, bind=False, check=None):
+        """Optional torch-free caption counts. Dynamic runs require exact lengths."""
+        if bind:
+            from ..files import UserError
+            raise UserError("当前底模不支持基于 Token 的训练批次")
+        return None
 
     def validate_prompts(self, sample: dict, parts: dict) -> None:
         """Check model-dependent prompt restrictions without encoding or executing templates."""

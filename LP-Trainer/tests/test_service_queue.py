@@ -149,6 +149,47 @@ class QueueTests(unittest.TestCase):
             Scheduler(s).tick()
         self.assertEqual(s.state(key), "interrupted")
 
+    def test_independent_metric_windows_keep_sparse_measurements_and_lazy_details(self):
+        from lp_service.measurements import earlier
+        from lp_service.store import append, dump
+        key = self.add()
+        report = dict(layers=[dict(layer=i, grad=.015, weight=.03, change=.00001) for i in range(42)],
+                      channels=[])
+        with self.store.connection(True) as db:
+            for step in range(1, 2401):
+                data = dict(step=step, loss=.3)
+                if step in (1, 602, 1078, 1955):
+                    data.update(gradients=report)
+                if step in (32, 800, 920):
+                    data.update(validation_loss=.245)
+                append(db, key, "progress", data)
+        before = self.store.get(key)["seq"] + 1
+        for limit in (2, 1000):
+            page = self.store.events(key, limit=limit, before=before, metrics=True, compact=True)
+            self.assertNotIn('"gradients":', dump(page))
+            extra = earlier(self.store, key, page, limit)
+            self.assertEqual([r["step"] for r in extra["validation"]], [32, 800, 920][-limit:])
+            marks = extra["gradients"] + [p for p in page if "gradient_layers" in p]
+            self.assertEqual([r["step"] for r in marks], [1, 602, 1078, 1955][-limit:])
+            for mark in marks:
+                self.assertEqual(mark["gradient_layers"], 42)
+                full, = self.store.events(key, limit=1, before=mark["seq"]+1)
+                self.assertEqual(full["step"], mark["step"])
+                self.assertEqual(full["gradients"], report)
+        older = self.store.events(key, limit=3, before=1000, metrics=True, compact=True)
+        earlier_rows = earlier(self.store, key, older, 3)
+        self.assertEqual([r["step"] for r in earlier_rows["gradients"]], [1, 602])
+        self.assertNotIn("gradients", older[0])
+
+    def test_comparison_history_scopes_before_paginating(self):
+        key = self.add()
+        row = self.store.get(key)
+        self.assertEqual(self.store.page(workflow="different")["total"], 0)
+        self.assertEqual(self.store.page(workflow=row["workflow"], target="other")["total"], 0)
+        result = self.store.page(limit=1, offset=1, workflow=row["workflow"], target=row["target"])
+        self.assertEqual((result["total"], result["runs"]), (1, []))
+        self.assertEqual(self.store.page(workflow=row["workflow"], target=row["target"])["runs"][0]["id"], key)
+
     def test_progress_cursor_is_durable_and_checked(self):
         key = self.add()
         s = self.store
@@ -179,13 +220,17 @@ class QueueTests(unittest.TestCase):
             + line(step=2, loss=float("inf"))
             + line(step=3, epoch=1)
             + line(step=2, stage="cache-text")
-            + line(step=2, token="secret")
+            + line(step=2, gradients={"layers": [123], "channels": []})
+            + line(step=2, validation_loss=0.1, validation_examples=-1)
+            + line(step=2, grad_norm=float("inf"))
+            + line(step=2, token="secret", grad_norm=1.5)
             + line(event="sample_progress", iteration=999)
         )
         collect(s, key, actor, "train", s.get(key)["plan"], buffer, finished=True)
         rows = s.events(key)
         self.assertNotIn("secret", str(rows))
         self.assertEqual(s.get(key)["progress"]["step"], 2)
+        self.assertEqual(s.get(key)["progress"]["grad_norm"], 1.5)
         self.assertEqual([e["step"] for e in s.events(key, metrics=True)], [1, 2])
         self.assertEqual(rows[2:], s.events(key, after=2))
         self.assertEqual(rows[1:3], s.events(key, before=4, limit=2))

@@ -1,8 +1,10 @@
 import { withPage } from './with-engine.mjs'
 import assert from 'node:assert/strict'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, stat, mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 const fixture = process.env.LP_FIXTURE
+// A newly generated tiny_pipeline has no runs yet. Resource grants require it to exist.
+if (fixture) await mkdir(resolve(fixture, 'runs'), { recursive: true })
 const args = fixture
   ? [
       '--imports',

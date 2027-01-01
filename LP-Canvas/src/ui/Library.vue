@@ -4,11 +4,10 @@ import PixelGlyph from './PixelGlyph.vue'
 import { current } from '../flow/editor'
 import { Search, ChevronDown, PanelLeftClose, Plus, History, Workflow } from '@lucide/vue'
 import { groups, color, icons } from '../flow/visual'
-import { specs, notify, snapshot } from '../client'
+import { specs, notify, snapshot, matchesNode } from '../client'
 import { library, replace, readonly } from '../flow/editor'
 import { availableTemplates } from '../flow/templates'
 import { getRecent, recent } from '../flow/storage'
-import { label } from '../flow/labels'
 function openRecent(k: string) {
   try {
     replace(getRecent(k))
@@ -16,13 +15,6 @@ function openRecent(k: string) {
     notify(e)
   }
 }
-const index = computed(() => {
-  const names: Record<string, string> = {}
-  for (const c of Object.values(snapshot.value.catalogs))
-    for (const [key, f] of Object.entries(c.fields))
-      names[f.owner] = (names[f.owner] || '') + ' ' + key + ' ' + label(key)
-  return names
-})
 const emit = defineEmits<{ place: [kind: string] }>()
 const needle = ref(''),
   closed = ref(new Set<string>())
@@ -30,19 +22,7 @@ const found = computed(() =>
   groups
     .map((g) => ({
       ...g,
-      kinds: g.kinds.filter(
-        (k) =>
-          specs.value[k] &&
-          (
-            k +
-            specs.value[k].title +
-            (index.value[k] || '') +
-            (specs.value[k]?.module?.fields.map((f) => f + ' ' + label(f)).join(' ') ?? '') +
-            (k === 'adapter' ? 'lora lokr' : k === 'model' ? 'moss sft base' : '')
-          )
-            .toLowerCase()
-            .includes(needle.value.toLowerCase()),
-      ),
+      kinds: g.kinds.filter((k) => matchesNode.value(k, needle.value)),
     }))
     .filter((g) => g.kinds.length),
 )

@@ -18,10 +18,14 @@ class ExampleTests(unittest.TestCase):
         examples = Path(__file__).resolve().parents[1] / "examples"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            tiny_pipeline(root)
+            # Keep all selectable block indices while using tiny random projections.
+            tiny_pipeline(root, depth=42)
+            # Real MOSS wraps even the empty condition used for caption dropout.
+            (root / "model/tokenizer/chat_template.jinja").write_text(
+                "user:{{ messages[0]['content'] }}", encoding="utf8")
             base = root / "models/MOSS-Image-Base"
             shutil.copytree(root / "model", base)
-            for folder in ("demo-8", "subject", "landscape"):
+            for folder in ("demo-8", "subject", "landscape", "study"):
                 shutil.copytree(root / "data", root / "datasets" / folder)
             for src, dst in (("transformer", "diffusion_models/mossImage_sft_qkv_pruned_int8c"),
                              ("text_encoder", "text_encoders/qwen3.5_9b_w4a8_gptq"),

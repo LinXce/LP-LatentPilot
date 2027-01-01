@@ -33,13 +33,25 @@ class Images:
         self.mean = self.vae.bn.running_mean.view(1, -1, 1, 1)
         self.std = (self.vae.bn.running_var + args.get("batch_norm_eps", 1e-4)).sqrt().view(1, -1, 1, 1)
 
-    @torch.inference_mode()
     def __call__(self, sample):
-        x = read_pixels(sample).to(self.device)
+        return self.batch([sample])[0]
+
+    @staticmethod
+    def batch_key(sample):
+        return tuple(sample["bucket"])
+
+    @torch.inference_mode()
+    def batch(self, samples):
+        pixels = {}
+        for sample in samples:
+            if id(sample) not in pixels:
+                pixels[id(sample)] = read_pixels(sample)
+        tensors = [pixels[id(sample)] for sample in samples]
+        x = (tensors[0] if len(tensors) == 1 else torch.cat(tensors)).to(self.device)
         # Flux2 mode is deterministic. Pixel-unshuffle retains the (C, dy, dx) order.
         z = self.vae.encode(x).latent_dist.mode()
         latent = (F.pixel_unshuffle(z, 2) - self.mean) / self.std
-        return latent.squeeze(0).float().contiguous().cpu()
+        return latent.float().contiguous().cpu().unbind(0)
 
 
     @torch.inference_mode()
@@ -145,13 +157,26 @@ class Captions:
                 raise UserError(f"{label} 分词结果为空，请检查提示词和分词器")
             raise UserError(f"{label} 含模板共 {length} 个 token，超出 data.max_tokens={self.limit}。"
                             "可以调大该值或设为 0 取消限制")
+        if "text_tokens" in sample and length != sample["text_tokens"]:
+            raise UserError("model.tokenizer 实际编码长度与训练批次预检不符，请重新检查分词器或停用动态批次")
         return ids
 
-    @torch.inference_mode()
+    def batch_key(self, sample):
+        return self.tokens[sample["text"]].shape[-1]
+
     def __call__(self, sample):
-        ids = self.tokens.pop(sample["text"], None)
-        if ids is None:
-            ids = self._tokenize(sample)
+        return self.batch([sample])[0]
+
+    @torch.inference_mode()
+    def batch(self, samples):
+        unique = {}
+        for sample in samples:
+            key = sample["text"]
+            if key not in unique:
+                value = self.tokens.pop(key, None)
+                unique[key] = self._tokenize(sample) if value is None else value
+        ids = [unique[s["text"]] for s in samples]
+        ids = ids[0] if len(ids) == 1 else torch.cat(ids)
         if self.model is None:
             self._load()
         # Embedding the small token list on CPU avoids keeping the vocabulary in VRAM.
@@ -160,4 +185,4 @@ class Captions:
             hidden = self.model(inputs_embeds=embedded, use_cache=False, return_dict=True).last_hidden_state
         if grouped is not None and grouped.calls:
             self.emit("text_attention", tokens=ids.shape[-1], grouped_layers=grouped.calls)
-        return hidden[0].to(device="cpu", dtype=torch.bfloat16).contiguous()
+        return hidden.to(device="cpu", dtype=torch.bfloat16).contiguous().unbind(0)

@@ -40,6 +40,7 @@ class MossSession:
         model.gradient_checkpointing = args["gradient_checkpointing"]
         model.activation_offload = runtime["activation_offload"]
         self.model = model
+        self.fused = kernels is not None
         if kernels is not None:
             from .policy import first_adapted
             first = first_adapted(cfg[run.adapter.id])
@@ -64,6 +65,21 @@ class MossSession:
     def loss(self, reader, indices, generator):
         values = batch(reader, self.run.inputs, indices, self.device, generator,
                        self.run.cfg["data"]["caption_dropout"])
+        return objectives.flow_loss(self.model, **values, generator=generator,
+                                    settings=self.run.cfg["training"])
+
+    def validation_settings(self):
+        cfg = self.run.cfg
+        fields = ("timestep", "sigma_mu", "sigma_std", "sigma_cutoff", "uniform_mix", "full_noise_prob",
+                  "time_shift", "loss", "huber_delta", "weighting", "precision")
+        return {**{k: cfg["training"][k] for k in fields}, "base_storage": cfg["runtime"]["base_storage"],
+                "compute_mode": cfg["runtime"].get("compute_mode", "deterministic"),
+                "device": self.device.type, "fused": self.fused}
+
+    def validation_loss(self, reader, index, generator):
+        values = batch(reader, self.run.inputs, [index], self.device, generator, 0.)
+        # Equal weight per unique image, preserving spatial masks and the configured objective.
+        values["weights"] = None
         return objectives.flow_loss(self.model, **values, generator=generator,
                                     settings=self.run.cfg["training"])
 

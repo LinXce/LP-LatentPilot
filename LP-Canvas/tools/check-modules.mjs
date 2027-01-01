@@ -34,7 +34,7 @@ await withPage(async (page, server) => {
     await page.locator('.flowname').click()
     await page.locator('.file-menu').getByText(name, { exact: true }).click()
   }
-  assert.equal(await page.locator('.library .entry').count(), 36)
+  assert.equal(await page.locator('.library .entry').count(), 41)
   await click('深色主题')
   await page.reload()
   await page.locator('.connection i.lit').waitFor()

@@ -260,6 +260,81 @@ function groupedLoRA() {
   return { ...w, nodes: layout(w) }
 }
 
+function budgetTemplate() {
+  const w = example()
+  w.name = '批次规划 · Token 预算'
+  w.nodes.push(
+    newBlock(
+      'batch',
+      0,
+      0,
+      {
+        'training.batch_size': 4,
+        'training.gradient_accumulation_steps': 2,
+        'training.max_batch_tokens': 8192,
+        'training.dynamic_batch_size': true,
+        'training.token_bucketing': true,
+      },
+      'batch',
+    ),
+    newBlock('statistics', 0, 0, {}, 'statistics'),
+    newBlock('plan_preview', 0, 0, {}, 'plan_preview'),
+  )
+  w.edges.push(
+    link('batch', 'train', 'batch'),
+    link('batch', 'statistics', 'batch'),
+    link('model', 'statistics', 'base'),
+    link('dataset', 'statistics', 'data'),
+    link('train', 'plan_preview', 'metrics'),
+  )
+  return { ...w, nodes: layout(w) }
+}
+
+export function experimentTemplate() {
+  const w = blank('实验对比 · Rank 与验证集')
+  w.target = 'train-a'
+  w.nodes = [
+    newBlock('model', 0, 0, { 'components.base_model': 'moss_image_base' }, 'model'),
+    newBlock('subset', 0, 0, {}, 'subset'),
+    newBlock(
+      'validation',
+      0,
+      0,
+      { 'data.validation_split': 0.2, 'data.validation_every': 5, 'data.validation_seed': 42 },
+      'validation',
+    ),
+    newBlock('dataset', 0, 0, {}, 'dataset'),
+    newBlock('grad_monitor', 0, 0, { 'training.gradient_every': 5 }, 'grad_monitor'),
+    newBlock('comparison', 0, 0, {}, 'comparison'),
+  ]
+  w.edges.push(link('subset', 'dataset', 'subset'), link('validation', 'dataset', 'validation'))
+  for (const [tag, rank] of [
+    ['a', 8],
+    ['b', 16],
+  ] as const) {
+    const task = 'train-' + tag,
+      algo = 'lora-' + tag,
+      output = 'output-' + tag
+    w.nodes.push(
+      newBlock('new_lora', 0, 0, { 'lora.rank': rank, 'lora.alpha': rank }, algo),
+      newBlock('output', 0, 0, { 'output.name': 'moss-rank-' + rank }, output),
+      {
+        ...newBlock('train', 0, 0, { 'training.max_steps': 20, 'training.seed': 42 }, task),
+        label: tag.toUpperCase() + ' · Rank ' + rank,
+      },
+    )
+    w.edges.push(
+      link('model', algo, 'base'),
+      link(algo, task, 'adapted'),
+      link('dataset', task, 'data'),
+      link(output, task, 'output'),
+      link('grad_monitor', task, 'grad_monitor'),
+      link(task, 'comparison', 'metrics'),
+    )
+  }
+  return { ...w, nodes: layout(w) }
+}
+
 export const templates: { title: string; create: () => Workflow; requires?: string }[] = [
   { title: 'MOSS 单任务', create: example },
   { title: 'MOSS 16 GB · 1024', create: preset },
@@ -271,6 +346,8 @@ export const templates: { title: string; create: () => Workflow; requires?: stri
   { title: 'MOSS 损失与时间步', create: strategyTemplate, requires: 'modules' },
   { title: '新建 LoRA · 分层训练', create: newLoRA, requires: 'lora_design' },
   { title: '分组 LoRA · ATTN 与 FFN', create: groupedLoRA, requires: 'layer_groups' },
+  { title: '批次规划 · Token 预算', create: budgetTemplate, requires: 'batch_planning' },
+  { title: '实验对比 · Rank 与验证集', create: experimentTemplate, requires: 'experiments' },
 ]
 export function availableTemplates(features: string[]) {
   return templates.filter((t) => !t.requires || features.includes(t.requires))

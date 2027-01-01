@@ -41,6 +41,20 @@ def summarize(folder: Path, warmup=1):
     if not math.isclose(sum(times), elapsed, abs_tol=0.001 + count * 0.0000005):
         raise ValueError("进度记录与结果中的更新耗时不一致")
 
+    batches = result.get("microbatch_counts")
+    if batches is not None:
+        if (not isinstance(batches, list)
+                or not all(isinstance(row, dict) and all(type(row.get(k)) is int and row[k] > 0
+                                                        for k in ("size", "batches")) for row in batches)
+                or len({row["size"] for row in batches}) != len(batches)
+                or sum(row["batches"] for row in batches) < count
+                or sum(row["batches"] * row["size"] for row in batches) != examples):
+            raise ValueError("微批统计与本次更新的实际样本数不一致")
+    validation_seconds = result.get("validation_seconds", 0.)
+    if (type(validation_seconds) not in (int, float) or not math.isfinite(validation_seconds)
+            or validation_seconds < 0 or validation_seconds > result["seconds"] + .001):
+        raise ValueError("验证耗时无效")
+
     def rate(n, seconds):
         return round(n / seconds, 5) if seconds > 0 else None
 
@@ -57,6 +71,7 @@ def summarize(folder: Path, warmup=1):
         "steady_median_seconds": statistics.median(steady) if steady else None,
         "epoch_it_s": {k: rate(n, s) for k, (n, s) in epochs.items()},
         "train_stage_seconds": result["seconds"], "train_stage_it_s": rate(count, result["seconds"]),
+        "microbatch_counts": batches, "validation_seconds": validation_seconds,
         "setup_seconds": result["setup_seconds"], "save_seconds": result["save_seconds"],
         "preview_seconds": result["preview_seconds"], "peak_allocated_mib": result.get("peak_allocated_mib"),
     }

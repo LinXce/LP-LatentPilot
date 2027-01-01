@@ -4,9 +4,9 @@ from importlib.metadata import version
 
 from ...data.tokens import token_limit_key, valid_token_count
 from ...files import UserError
-from .policy import resolve_layout
 from ..base import BaseModel, CacheKeys, Requirement, Support
 from . import settings
+from .policy import resolve_layout
 
 _FAST_REQUIREMENTS = tuple(
     Requirement("runtime.compute_mode", mode, key, value, message)
@@ -77,6 +77,16 @@ class MossImage(BaseModel):
 
         return estimate(cfg, parts["transformer"], samples, trainable, tokens, self.stride)
 
+    def measure_tokens(self, cfg, parts, samples, *, bind=False, check=None):
+        from ...models.token_plan import Unsupported, measure
+
+        try:
+            return measure(parts["tokenizer"], cfg, samples, bind=bind, check=check, stride=self.stride)
+        except Unsupported as exc:
+            if bind:
+                raise
+            return {"unavailable": str(exc)}
+
     def validate_prompts(self, sample, parts):
         if self.preview_prompts(sample).get("negative") == "":
             from ...models.tokenizer import validate_empty_condition
@@ -94,12 +104,16 @@ class MossImage(BaseModel):
         runtime = cfg["runtime"]
         pillow = version("pillow")
         common = (runtime["device"], version("torch"))
+        def batch_key(key):
+            size = runtime.get(key, 1)
+            return ("batch-v1", size) if size > 1 else ()
+
         return CacheKeys(
             latents=("flux2-mode-v2", *common, parts["vae"]["digest"], version("diffusers"),
-                     pillow, runtime["vae_tiling"]),
+                     pillow, runtime["vae_tiling"], *batch_key("vae_batch_size")),
             text=("qwen-chat-v2", *common, parts["text_encoder"]["digest"],
                   parts["tokenizer"]["digest"], version("transformers"),
-                  token_limit_key(cfg["data"]["max_tokens"])),
+                  token_limit_key(cfg["data"]["max_tokens"]), *batch_key("text_encoder_batch_size")),
             mask=("alpha-v1", pillow),
         )
 
@@ -113,7 +127,8 @@ class MossImage(BaseModel):
             channels = dit["latent_channels"] if kind == "latents" else 1
             return list(shape) == [channels, h // self.stride, w // self.stride]
         return (len(shape) == 2 and shape[1] == dit["text_dim"]
-                and valid_token_count(shape[0], cfg["data"]["max_tokens"]))
+                and valid_token_count(shape[0], cfg["data"]["max_tokens"])
+                and shape[0] == sample.get("text_tokens", shape[0]))
 
     def encoder(self, kind, run, device, pending):
         from ...models.encoders import Captions, Images

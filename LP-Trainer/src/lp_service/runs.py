@@ -7,6 +7,7 @@ import time
 from fastapi import Query, Request
 from fastapi.responses import StreamingResponse
 
+from . import measurements
 from .errors import require
 from .store import FINAL, dump
 from .submission import submit
@@ -18,9 +19,12 @@ def register(app, checks, scheduler):
 
     @app.get(root)
     def page(
-        limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0, le=10000000), active: bool = False
+        limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0, le=10000000), active: bool = False,
+        workflow: str | None = Query(None, min_length=1, max_length=96),
+        target: str | None = Query(None, min_length=1, max_length=96),
     ):
-        return store.page(limit, offset, active=active)
+        require(target is None or workflow is not None, "指定训练分支时须同时选择工作流")
+        return store.page(limit, offset, active=active, workflow=workflow, target=target)
 
     @app.post(root, status_code=202)
     def enqueue(body: dict):
@@ -67,6 +71,8 @@ def register(app, checks, scheduler):
         from lp_trainer.files import fingerprint
 
         identity = rec["identity"]
+        sources = [identity.get("resume"), identity.get("adapter_sources")]
+        info["initialization_digest"] = fingerprint(sources) if any(sources) else None
         resolved = identity.get("hashes", {})
         # Include the actual bytes, so two different checkpoints with the same
         # display name can never be silently treated as the same experiment.
@@ -90,9 +96,14 @@ def register(app, checks, scheduler):
         limit: int = Query(100, ge=1, le=1000),
         before: int = Query(0, ge=0, le=2**53),
         metrics: bool = False,
+        compact: bool = False,
     ):
         seq, _ = store.cursor(key)
-        return {"seq": seq, "events": store.events(key, after, limit, before=before, metrics=metrics)}
+        rows = store.events(key, after, limit, before=before, metrics=metrics, compact=compact)
+        result = {"seq": seq, "events": rows}
+        if compact and metrics and before:
+            result["previous"] = measurements.earlier(store, key, rows, limit)
+        return result
 
     @app.get(root + "/{key}/stream")
     async def live(request: Request, key: str, after: int = Query(0, ge=0, le=2**53)):

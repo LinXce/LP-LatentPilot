@@ -1,8 +1,8 @@
 """Static LoRA options and checks. Only bind() imports the PyTorch implementation."""
 
 from ...files import UserError
+from ...methods.init_options import INIT, check_basis, check_files, check_options
 from ..base import Field
-from ...methods.init_options import INIT, check_basis, check_options, check_files
 from .base import Adapter
 from .weights import ProjectionExport, check_source
 
@@ -20,6 +20,8 @@ class LoRA(Adapter):
             "dropout": Field(0.0, "训练时 LoRA 分支的输入丢弃率", (), 0, 0.95),
         }
 
+    initialization_paths = ("channel_mean", "channel_stats")
+
     def validate_options(self, options, explicit):
         check_options(options)
         if options.get("mod_alpha") and not options.get("mod_rank"):
@@ -28,10 +30,13 @@ class LoRA(Adapter):
     def check_source(self, path, model):
         check_source(path, model, self)
 
-    def check_layout(self, options, layout, weights):
+    def check_initialization(self, options, layout):
         policies = getattr(layout, "overrides", {})
         check_files(options, {n: dims for n, dims in layout.items()
                               if not policies.get(n, {}).get("modulation")})
+
+    def check_layout(self, options, layout, weights):
+        policies = getattr(layout, "overrides", {})
         for name, dims in layout.items():
             policy = policies.get(name, options)
             rank = policy["rank"]

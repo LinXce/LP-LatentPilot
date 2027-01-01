@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { points } from './state'
+import { ref, computed } from 'vue'
+import { metrics, type Metric } from './curves'
+import GradientDetails from './GradientDetails.vue'
+import { points, traces } from './state'
 import { speed, duration, type Run } from './protocol'
 import SparkChart from './SparkChart.vue'
 defineProps<{ run: Run }>()
-const metric = ref<'loss' | 'lr' | 'it_per_sec'>('loss')
+const metric = ref<Metric>('loss')
+const validation = computed(() => traces.value.validation.at(-1))
+const chart = computed(() => (metric.value === 'validation_loss' ? traces.value.validation : points.value))
 </script>
 <template>
   <div class="progress-metrics scroll">
@@ -34,20 +38,32 @@ const metric = ref<'loss' | 'lr' | 'it_per_sec'>('loss')
         <b>{{ run.progress?.lr?.toPrecision(4) ?? '—' }}</b>
       </span>
     </div>
+    <div class="evaluation" v-if="validation">
+      <span>
+        验证损失
+        <b>{{ validation.validation_loss?.toPrecision(6) }}</b>
+        · 第 {{ validation.step }} 步 · {{ validation.validation_examples }} 张
+      </span>
+      <span>
+        本次最低
+        <b>{{ validation.best_validation_loss?.toPrecision(6) }}</b>
+        · 第 {{ validation.best_validation_step }} 步
+      </span>
+      <span>累计验证 {{ validation.validation_seconds?.toFixed(2) }} 秒</span>
+    </div>
     <p v-if="run.error" class="error">{{ run.error }}</p>
     <div class="flex-row">
       <select v-model="metric" aria-label="曲线指标">
-        <option value="loss">损失曲线</option>
-        <option value="lr">学习率</option>
-        <option value="it_per_sec">训练速度</option>
+        <option v-for="(label, key) in metrics" :key="key" :value="key">{{ label }}</option>
       </select>
       <small>{{ run.plan.steps_per_epoch }} 步 / 轮</small>
-      <small v-if="points.length >= 1000">最近 1000 步</small>
+      <small v-if="chart.length >= 1000">最近 1000 个记录点</small>
       <small v-if="run.result?.metrics?.peak_allocated_mib">
         峰值显存 {{ (run.result.metrics.peak_allocated_mib / 1024).toFixed(2) }} GiB
       </small>
     </div>
-    <SparkChart :points="points" :metric="metric" />
+    <SparkChart :points="chart" :metric="metric" />
+    <GradientDetails :traces="traces" :run="run.id" :key="run.id" />
   </div>
 </template>
 <style scoped>
@@ -56,6 +72,19 @@ const metric = ref<'loss' | 'lr' | 'it_per_sec'>('loss')
   flex-direction: column;
   gap: 10px;
   color: var(--muted);
+}
+.evaluation,
+.progress-metrics .flex-row {
+  flex-wrap: wrap;
+}
+.evaluation {
+  display: flex;
+  gap: 2px 18px;
+  font-size: 12px;
+}
+.evaluation b {
+  color: var(--fg);
+  font-weight: 550;
 }
 .facts {
   display: grid;

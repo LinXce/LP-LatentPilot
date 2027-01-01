@@ -10,6 +10,24 @@ export interface Plan {
   steps_per_epoch: number
   total_steps: number
   total_epochs: number
+  batch_counts?: { size: number; batches: number }[]
+  batch_min?: number
+  batch_max?: number
+  exposure?: number
+  dropped?: number
+  peak_tokens?: number
+  validation_files?: number
+}
+export interface TokenStats {
+  minimum: number
+  median: number
+  p95: number
+  maximum: number
+  average: number
+  count: number
+  empty: number
+  limit: number
+  bins: { from: number; to: number; files: number }[]
 }
 interface ModelInfo {
   files: Record<string, string[]>
@@ -23,7 +41,12 @@ interface ModelInfo {
   remaining_bytes: number
 }
 interface Dataset {
+  resolutions?: { width: number; height: number; files: number }[]
+  resolution_count?: number
   image_files: number
+  training_files?: number
+  validation_files?: number
+  validation_examples?: number
   unique_images: number
   unique_captions: number
   duplicate_files: number
@@ -43,6 +66,7 @@ export interface Check {
     weight: number
     flip: boolean
     alpha_mask: boolean
+    validation?: boolean
   }[]
   id: string
   state: CheckState
@@ -55,6 +79,8 @@ export interface Check {
   start_step?: number
   initial?: { mode: 'state' | 'weights'; origin?: Origin }
   plan?: Plan
+  token_stats?: TokenStats | { unavailable: string }
+  plan_pending?: string
   models?: ModelInfo
   dataset?: Dataset
   estimates?: {

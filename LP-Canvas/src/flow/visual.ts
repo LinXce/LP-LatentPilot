@@ -19,6 +19,9 @@ import {
   Box,
   Boxes,
   ChartSpline,
+  ChartNoAxesCombined,
+  ChartLine,
+  TestTubeDiagonal,
   Database,
   Images,
   Layers3,
@@ -38,10 +41,13 @@ export const groups = [
   { name: '参数与范围', kinds: ['layers', 'layer_group', 'lora_init', 'calibration', 'batch', 'value'] },
   { name: '训练配置', kinds: ['train', 'optimizer', 'runtime', 'sample', 'output'] },
   { name: '模型分件', kinds: ['dit', 'text_encoder', 'tokenizer', 'vae'] },
-  { name: '数据处理', kinds: ['caption', 'augment', 'buckets', 'preview'] },
-  { name: '训练策略', kinds: ['precision', 'cache', 'schedule', 'noise', 'loss', 'ema', 'prompts'] },
+  { name: '数据处理', kinds: ['caption', 'augment', 'buckets', 'validation', 'preview', 'statistics'] },
+  {
+    name: '训练策略',
+    kinds: ['precision', 'cache', 'schedule', 'noise', 'loss', 'ema', 'grad_monitor', 'prompts'],
+  },
   { name: '恢复训练', kinds: ['state', 'weights'] },
-  { name: '运行结果', kinds: ['chart', 'gallery', 'artifacts'] },
+  { name: '运行结果', kinds: ['plan_preview', 'chart', 'comparison', 'gallery', 'artifacts'] },
 ]
 export const icons: Record<string, Component> = {
   dit: CircuitBoard,
@@ -52,6 +58,8 @@ export const icons: Record<string, Component> = {
   augment: FlipHorizontal2,
   buckets: Ratio,
   preview: ScanEye,
+  statistics: ChartSpline,
+  plan_preview: Workflow,
   cache: HardDrive,
   precision: Microchip,
   schedule: Spline,
@@ -78,6 +86,9 @@ export const icons: Record<string, Component> = {
   weights: FileInput,
   train: Workflow,
   chart: ChartSpline,
+  grad_monitor: ChartLine,
+  comparison: ChartNoAxesCombined,
+  validation: TestTubeDiagonal,
   gallery: Images,
   artifacts: Boxes,
   unknown: GitBranch,
@@ -85,11 +96,11 @@ export const icons: Record<string, Component> = {
 const palette = [
   ['model base dit text_encoder tokenizer vae', '#5140af', '#b5a8ff'],
   ['adapter adapted new_lora group layer_group layers lora_init calibration', '#6932a7', '#d3a6ff'],
-  ['subset dataset data caption augment buckets preview', '#006497', '#82d3ff'],
+  ['subset dataset data caption augment buckets validation preview statistics', '#006497', '#82d3ff'],
   ['optimizer runtime cache precision schedule batch value', '#985316', '#f6bc80'],
   ['output artifacts', '#926000', '#ffd16b'],
   ['sample prompts gallery previews', '#ae3562', '#ffabba'],
-  ['noise loss ema metrics chart', '#006862', '#71d9ce'],
+  ['noise loss ema grad_monitor metrics chart comparison plan_preview', '#006862', '#71d9ce'],
 ]
 const colors = new Map(
   palette.flatMap(([keys, light, dark]) => keys.split(' ').map((key) => [key, [light, dark]] as const)),
@@ -110,36 +121,40 @@ export const height = (n: Block) =>
           ? 136
           : n.kind === 'train'
             ? 420
-            : n.kind === 'preview'
-              ? 210
-              : ['dit', 'text_encoder', 'tokenizer', 'vae'].includes(n.kind)
-                ? 136
-                : [
-                      'model',
-                      'subset',
-                      'optimizer',
-                      'runtime',
-                      'sample',
-                      'output',
-                      'precision',
-                      'schedule',
-                      'noise',
-                      'loss',
-                      'caption',
-                      'prompts',
-                    ].includes(n.kind)
-                  ? 208
-                  : 176
+            : n.kind === 'statistics'
+              ? 282
+              : ['preview', 'plan_preview', 'batch', 'cache'].includes(n.kind)
+                ? 210
+                : ['dit', 'text_encoder', 'tokenizer', 'vae'].includes(n.kind)
+                  ? 136
+                  : [
+                        'model',
+                        'subset',
+                        'optimizer',
+                        'runtime',
+                        'sample',
+                        'output',
+                        'precision',
+                        'schedule',
+                        'noise',
+                        'loss',
+                        'caption',
+                        'validation',
+                        'prompts',
+                      ].includes(n.kind)
+                    ? 208
+                    : 176
 export const socketY = (n: Block, side: 'in' | 'out', index: number, id?: string) => {
   if (id === 'value' && side === 'in') return n.folded ? 3 : 23
   if (n.folded) {
-    if (n.kind === 'train') return 6 + index * 4
+    if (n.kind === 'train') return side === 'in' ? 6 + index * 3.5 : 9 + index * 15
     if (side === 'in' && n.kind === 'new_lora') return 10 + index * 8
     if (side === 'in' && n.kind === 'model') return 9 + index * 10
-    if (side === 'in' && ['dataset', 'subset', 'runtime'].includes(n.kind)) return 16 + index * 16
+    if (side === 'in' && ['statistics', 'dataset'].includes(n.kind)) return 9 + index * 15
+    if (side === 'in' && ['subset', 'runtime'].includes(n.kind)) return 16 + index * 16
     return 24
   }
-  if (n.kind === 'train') return 67 + index * 26
+  if (n.kind === 'train') return 67 + index * (side === 'in' ? 23 : 26)
   if (side === 'in') return 68 + index * 36
   return 68
 }
@@ -224,15 +239,19 @@ function singleRun(w: Graph): Block[] | undefined {
     'sample',
     'state',
     'weights',
+    'batch',
     'noise',
     'loss',
     'ema',
+    'grad_monitor',
   ].filter((k) => byKind.has(k))
   const extra = lower.length - 1
-  if (extra > 4) return
-  const spacing = 305
+  if (extra > 6) return
+  const expanded = extra === 6
+  const lanes = expanded ? 5 : 4
+  const spacing = expanded ? 280 : 305
   const shift = sets.length > 1 || extra < 2 ? 1 : 0
-  const trainX = (shift + Math.min(extra, 3) + 1) * spacing + 58
+  const trainX = (shift + Math.min(extra + 1, lanes)) * spacing + (expanded ? 75 : 58)
   const places = new Map<string, Point>()
   function put(kind: string, x: number, y: number) {
     const n = byKind.get(kind)
@@ -241,16 +260,14 @@ function singleRun(w: Graph): Block[] | undefined {
   put('model', extra ? spacing : 0, 0)
   put('adapter', extra ? 2 * spacing : spacing, 0)
   put('dataset', spacing, 235)
-  // Keep the batch input in the open space between the model and the lower strategy lane.
-  if (byKind.has('batch')) {
-    if (extra >= 2) put('batch', (shift + Math.min(extra, 3)) * spacing, 234)
-    else put('batch', 0, extra ? 0 : -210)
-  }
   put('train', trainX, Math.min(265, 115 + extra * 60))
   sets.forEach((n, i) => places.set(n.id, { x: 0, y: 235 + i * 238 }))
-  lower.forEach((kind, i) =>
-    put(kind, (shift + Math.min(i, 3)) * spacing, (shift ? 452 : 477) + i * 96 + (i === 4 ? 145 : 0)),
-  )
+  lower.forEach((kind, i) => {
+    const col = Math.min(i, lanes - 1)
+    const baseline = expanded ? 458 : shift ? 452 : 477
+    const stagger = expanded ? 86 : 96
+    put(kind, (shift + col) * spacing, baseline + col * stagger + (i - col) * 235)
+  })
   const views = ['chart', 'gallery', 'artifacts'].filter((k) => byKind.has(k))
   views.forEach((k, i) =>
     put(
@@ -270,10 +287,10 @@ export function layout(w: Graph): Block[] {
     'dit text_encoder tokenizer vae caption augment' + (withGroups ? ' layers' : ''),
     'model lora_init calibration ' +
       (withGroups ? 'layer_group' : 'layers') +
-      ' subset buckets schedule precision cache prompts',
-    'new_lora adapter dataset output optimizer runtime sample state weights noise loss ema batch',
-    'train preview',
-    'gallery artifacts chart',
+      ' subset buckets validation schedule precision cache prompts',
+    'new_lora adapter dataset output optimizer runtime sample state weights noise loss ema batch grad_monitor',
+    'statistics train preview',
+    'gallery artifacts chart plan_preview comparison',
   ]
   let x = 0
   const positioned = new Map<string, Block>()
@@ -291,6 +308,27 @@ export function layout(w: Graph): Block[] {
       y += height(n) + 42
     }
     x += Math.max(...items.map(width)) + 102
+  }
+  // A statistics node can consume both the dataset and its model's tokenizer.
+  // Route the longer base cable through the gap below the first adapter.
+  const stats = w.nodes.filter((n) => n.kind === 'statistics')
+  const base = stats.length === 1 && w.edges.find((e) => e.target === stats[0].id && e.port === 'base')
+  if (base) {
+    const src = positioned.get(base.source),
+      dst = positioned.get(base.target)
+    const cards = [...positioned.values()]
+    if (src && dst && src.kind === 'model') {
+      const middle = cards.filter((n) => n.x > src.x && n.x < dst.x)
+      if (middle.length && middle.every((n) => n.x === middle[0].x)) {
+        const line = middle[0].y + height(middle[0]) + 21
+        const shiftSource = line - src.y - socketY(src, 'out', 0)
+        const shiftTarget = line - dst.y - socketY(dst, 'in', 1)
+        for (const card of cards) {
+          if (card.x === src.x) card.y += shiftSource
+          if (card.x === dst.x) card.y += shiftTarget
+        }
+      }
+    }
   }
   return w.nodes.map((n) => positioned.get(n.id)!)
 }

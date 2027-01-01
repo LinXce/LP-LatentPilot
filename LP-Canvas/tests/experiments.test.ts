@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { example, link, newBlock, offline } from '../src/flow/graph.ts'
+import { hints } from '../src/flow/hints.ts'
+import { appendTraces, historyWindow, type Traces } from '../src/run/traces.ts'
+import { geometry, closest, margin, width } from '../src/run/curves.ts'
+import { comparisonIssues, parameterRows, type Experiment } from '../src/run/experiments.ts'
+import { type Snapshot, type Progress, type Run, stageText } from '../src/run/protocol.ts'
+
+const value = (step: number, validation_loss?: number) => ({ step, validation_loss, loss: 1 }) as Progress
+
+test('live and restored measurement windows retain sparse validation and fetch layer detail by sequence', () => {
+  const table = { layers: [{ layer: 0, grad: 0.5, weight: 1, change: 0 }], channels: [] }
+  const rows = Array.from({ length: 1000 }, (_, i) => ({ ...value(2001 + i), seq: 2501 + i }))
+  const past: Traces = {
+    validation: [value(99, 0)],
+    gradients: [{ seq: 151, step: 100, gradient_layers: 1 }],
+  }
+  const { points, traces } = historyWindow({ events: rows, previous: past })
+  assert.equal(traces.gradients[0].seq, 151)
+  assert.equal(traces.validation[0].step, 99)
+  assert.equal(points.length, 1000)
+  const now = appendTraces(traces, [{ ...value(3001, 0.6), gradients: table, seq: 3501 }])
+  assert.equal(now.latest?.gradients, table)
+  assert.equal(now.validation.at(-1)?.gradients, undefined)
+  assert.equal(now.gradients.at(-1)?.gradient_layers, 1)
+  const last = appendTraces(
+    now,
+    rows.map((p, i) => ({ ...p, step: 3002 + i, validation_loss: i, gradients: table })),
+  )
+  assert.deepEqual([last.validation.length, last.gradients.length], [1000, 1000])
+  assert.equal(last.gradients[0].step, 3002)
+})
+
+test('sparse validation curves use actual steps with shared bounds and no missing-value interpolation', () => {
+  const a = [value(1), value(10, 3), value(11), value(40, 2)]
+  const b = [value(15, 1), value(20, 3)]
+  const chart = geometry([a, b], 'validation_loss')!
+  assert.deepEqual([chart.min, chart.max, chart.start, chart.end], [1, 3, 10, 40])
+  const [first, second] = chart.lines
+  assert.equal(first.points[0].x, margin)
+  assert.equal(first.points[1].x, width - margin)
+  assert.equal(second.points[1].x, margin + (width - 2 * margin) / 3)
+  assert.equal(closest(first.points, width / 2 - 1)?.step, 10)
+  assert.equal(closest(second.points, width)?.step, 20)
+  assert.equal(closest([], 4), undefined)
+  assert.equal(geometry([[value(2), value(4, NaN)]], 'validation_loss'), undefined)
+  assert.equal(geometry([[value(1, 0)]], 'validation_loss')!.lines[0].points[0].x, width / 2)
+  assert.equal(
+    stageText({
+      status: 'running',
+      activity: { event: 'validating', step: 52, total: 21, completed: 12 },
+    } as Run),
+    '第 52 步验证 12 / 21',
+  )
+})
+
+test('comparison keeps nested strategy differences, hides paths and flags incompatible readings', () => {
+  const experiment = (rank: number, id: string) =>
+    ({
+      row: { id },
+      points: [{ validation_id: 'v' + rank, validation_loss: 1 }],
+      snapshot: {
+        input_digest: 'dataset',
+        model_digest: 'model',
+        engine: 'v',
+        config: {
+          training: { seed: 42 },
+          output: { name: id },
+          lora: { groups: [{ blocks: [11, 12], rank }] },
+          data: { subsets: [{ directory: 'C:/private/images' }] },
+        },
+      },
+    }) as unknown as Experiment
+  const a = experiment(8, 'a'),
+    b = experiment(16, 'b')
+  assert.deepEqual(comparisonIssues(a, experiment(8, 'other')), [])
+  assert.match(comparisonIssues(a, b).join(''), /验证图片/)
+  b.snapshot.config.training.seed = 11
+  b.snapshot.model_digest = null
+  b.snapshot.input_digest = 'other'
+  assert.equal(comparisonIssues(a, b).length, 4)
+  b.snapshot.initialization_digest = 'other-stats'
+  assert.match(comparisonIssues(a, b).join(''), /通道校准文件/)
+  const rows = parameterRows(a.snapshot, b.snapshot)
+  assert.deepEqual(
+    rows.filter((r) => r.diff).map((r) => r.key),
+    ['lora.groups.0.rank', 'training.seed'],
+  )
+  assert.ok(!JSON.stringify(rows).includes('private'))
+  assert.equal(rows.find((r) => r.key.endsWith('blocks'))!.left, '11, 12')
+  assert.deepEqual(parameterRows({ config: {} } as Snapshot, { config: {} } as Snapshot), [])
+})
+
+test('exclusive holdout choices are checked with split modules and shared fields', () => {
+  const specs = offline.capabilities.nodes,
+    fields = offline.catalogs['moss_image_base/lora'].fields
+  const w = example(),
+    dataset = w.nodes.find((n) => n.kind === 'dataset')!
+  const held = newBlock('subset', 0, 0, { 'data.validation_only': true }, 'test')
+  const rule = newBlock('validation', 0, 0, { 'data.validation_split': 0.2 }, 'rule')
+  w.nodes.push(held, rule)
+  w.edges.push(link('rule', 'dataset', 'validation'), link('test', 'dataset', 'subset'))
+  assert.match(hints(w, dataset, specs.dataset, fields)[0].message, /比例设为 0/)
+  const source = newBlock('value', 0, 0, { 'data.validation_split': 0 }, 'source')
+  const linked = { ...w, nodes: [...w.nodes, source], edges: [...w.edges, link('source', 'rule', 'value')] }
+  assert.deepEqual(hints(linked, dataset, specs.dataset, fields), [])
+  const invalid = {
+    ...w,
+    nodes: w.nodes.filter((n) => n.id !== 'subset'),
+    edges: w.edges.filter((e) => e.source !== 'subset'),
+  }
+  assert.match(hints(invalid, dataset, specs.dataset, fields)[0].message, /保留一个训练子集/)
+})

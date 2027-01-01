@@ -1,40 +1,32 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Progress } from './protocol'
+import { width, height, margin, metrics, geometry, closest, type Metric } from './curves'
 const props = withDefaults(
-  defineProps<{ points: Progress[]; small?: boolean; metric?: 'loss' | 'lr' | 'it_per_sec' }>(),
+  defineProps<{ points: Progress[]; overlay?: Progress[]; small?: boolean; metric?: Metric }>(),
   { metric: 'loss' },
 )
-const hover = ref(-1)
-const width = 680,
-  height = 129,
-  margin = 6
-const geometry = computed(() => {
-  const rows = props.points,
-    values = rows.map((p) => p[props.metric])
-  const min = Math.min(...values),
-    max = Math.max(...values)
-  const points = values.map((y, i) => [
-    margin + ((width - 2 * margin) * i) / Math.max(1, values.length - 1),
-    margin + (height - 2 * margin) * (1 - (max === min ? 0.5 : (y - min) / (max - min))),
-  ])
-  const d = points.map(([x, y]) => x.toFixed(1) + ',' + y.toFixed(1)).join(' ')
-  return { d, points, min, max }
-})
+const x = ref<number>()
+const chart = computed(() =>
+  geometry(props.overlay ? [props.points, props.overlay] : [props.points], props.metric),
+)
+const selected = computed(() =>
+  x.value == null ? [] : (chart.value?.lines.map((l) => closest(l.points, x.value!)) ?? []),
+)
 function cursor(e: PointerEvent) {
-  const element = (e.currentTarget as HTMLElement).querySelector('svg')
-  if (!element) return
-  const rect = element.getBoundingClientRect()
-  hover.value = Math.min(
-    props.points.length - 1,
-    Math.max(0, Math.round(((e.clientX - rect.left) / rect.width) * (props.points.length - 1))),
-  )
+  const box = (e.currentTarget as SVGElement).getBoundingClientRect()
+  if (box.width) x.value = ((e.clientX - box.left) * width) / box.width
 }
 </script>
 <template>
-  <div class="spark" :class="{ small }" @pointermove="!small && cursor($event)" @pointerleave="hover = -1">
-    <template v-if="points.length">
-      <svg :viewBox="'0 0 ' + width + ' ' + height" preserveAspectRatio="none">
+  <div class="spark" :class="{ small }" @pointerleave="x = undefined">
+    <template v-if="chart">
+      <svg
+        :viewBox="'0 0 ' + width + ' ' + height"
+        preserveAspectRatio="none"
+        :aria-label="metrics[metric]"
+        @pointermove="!small && cursor($event)"
+      >
         <g v-if="!small" stroke="#879aba30" stroke-width="1" stroke-dasharray="4 5">
           <line
             v-for="i in 3"
@@ -45,43 +37,62 @@ function cursor(e: PointerEvent) {
             :y2="(height * i) / 4"
           />
         </g>
-        <polyline
-          :points="geometry.d"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.65"
-          stroke-linejoin="round"
-          vector-effect="non-scaling-stroke"
-        />
-        <circle
-          v-if="points.length === 1"
-          :cx="margin"
-          :cy="geometry.points[0][1]"
-          r="3.2"
-          fill="currentColor"
-        />
-        <line
-          v-if="geometry.points[hover]"
-          :x1="geometry.points[hover][0]"
-          :x2="geometry.points[hover][0]"
-          y1="0"
-          :y2="height"
-          stroke="currentColor"
-        />
+        <g v-for="(line, i) in chart.lines" :key="i" :class="{ second: i === 1 }">
+          <polyline
+            v-if="line.points.length"
+            :points="line.d"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.65"
+            :stroke-dasharray="i === 1 ? '7 3' : undefined"
+            stroke-linejoin="round"
+            vector-effect="non-scaling-stroke"
+          />
+          <template v-if="line.points.length <= 30 && (!small || line.points.length === 1)">
+            <circle
+              v-for="point in line.points"
+              :key="point.step"
+              :cx="point.x"
+              :cy="point.y"
+              :r="line.points.length === 1 ? 3.2 : 2"
+              fill="currentColor"
+            />
+          </template>
+          <line
+            v-if="selected[i]"
+            :x1="selected[i]!.x"
+            :x2="selected[i]!.x"
+            y1="0"
+            :y2="height"
+            stroke="currentColor"
+          />
+        </g>
       </svg>
       <div v-if="!small" class="range">
-        <span>{{ geometry.max.toPrecision(4) }}</span>
-        <span>{{ geometry.min.toPrecision(4) }}</span>
+        <span>{{ chart.max.toPrecision(4) }}</span>
+        <span>{{ chart.min.toPrecision(4) }}</span>
       </div>
       <div v-if="!small" class="steps">
-        <span>步 {{ points[0].step }}</span>
-        <span>{{ points.at(-1)!.step }}</span>
+        <span>步 {{ chart.start }}</span>
+        <span>{{ chart.end }}</span>
       </div>
-      <span v-if="points[hover] && !small" class="value">
-        步 {{ points[hover].step }} · {{ points[hover][metric].toPrecision(6) }}
+      <span v-if="selected.length && !small" class="value">
+        <template v-for="(p, i) in selected" :key="i">
+          <span v-if="p">
+            {{ overlay ? (i ? 'B · ' : 'A · ') : '' }}步 {{ p.step }} · {{ p.value.toPrecision(6) }}
+          </span>
+        </template>
       </span>
     </template>
-    <span v-else>等待训练更新</span>
+    <span v-else>
+      {{
+        metric === 'validation_loss'
+          ? '尚无验证记录'
+          : points.length
+            ? '此区间没有记录该指标'
+            : '等待训练更新'
+      }}
+    </span>
   </div>
 </template>
 <style scoped>
@@ -131,7 +142,13 @@ function cursor(e: PointerEvent) {
   bottom: 2px;
   right: 8px;
 }
+.second {
+  color: var(--warn);
+}
 .value {
+  display: grid;
+  gap: 2px;
+  left: 74px;
   position: absolute;
   top: 8px;
   background: #2d3441e6;

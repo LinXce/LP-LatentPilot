@@ -9,6 +9,9 @@ from .store import append, dump, owned
 MAX_LINE = 262144
 TRAIN = {
     "progress",
+    "validating",
+    "calibrating",
+    "initializing",
     "training",
     "saving",
     "checkpoint",
@@ -29,9 +32,43 @@ ACTIVITY = {
     "model_verified",
     "training",
     "progress",
+    "validating",
+    "calibrating",
+    "initializing",
     "export",
     "sample_error",
 }
+
+
+def _numbers(item, keys):
+    return (isinstance(item, dict)
+            and all(type(item.get(k)) in (int, float) and math.isfinite(item[k]) for k in keys))
+
+
+def _metrics(data):
+    if "grad_norm" in data and not _numbers(data, ("grad_norm",)):
+        return False
+    if "validation_loss" in data:
+        if (not _numbers(data, ("validation_loss", "best_validation_loss", "validation_seconds"))
+                or type(data.get("validation_examples")) is not int or data["validation_examples"] <= 0
+                or type(data.get("best_validation_step")) is not int
+                or not 0 < data["best_validation_step"] <= data["step"]
+                or not isinstance(data.get("validation_id"), str) or len(data["validation_id"]) != 64
+                or data.get("validation_step") != data["step"]):
+            return False
+    if "gradients" not in data:
+        return True
+    report = data["gradients"]
+    if not isinstance(report, dict):
+        return False
+    layers, channels = report.get("layers"), report.get("channels")
+    return (isinstance(layers, list) and 0 < len(layers) <= 1024
+            and all(_numbers(row, ("grad", "weight", "change")) and type(row.get("layer")) is int
+                    and row["layer"] >= -1 for row in layers)
+            and isinstance(channels, list) and len(channels) <= 16
+            and all(_numbers(row, ("norm", "ratio")) and type(row.get("channel")) is int
+                    and row["channel"] >= 0 and isinstance(row.get("projection"), str)
+                    and 0 < len(row["projection"]) <= 256 for row in channels))
 
 
 def parse(line, key, stage, plan):
@@ -65,10 +102,7 @@ def parse(line, key, stage, plan):
                 or msg["epoch"] != (msg["step"] - 1) // plan["steps_per_epoch"] + 1
             ):
                 return None
-            if not all(
-                type(msg.get(k)) in (int, float) and math.isfinite(msg[k])
-                for k in ("loss", "lr", "it_per_sec", "eta_seconds")
-            ):
+            if not _numbers(msg, ("loss", "lr", "it_per_sec", "eta_seconds")) or not _metrics(msg):
                 return None
         data = {
             k: v

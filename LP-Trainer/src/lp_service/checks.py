@@ -29,7 +29,7 @@ class Checks:
         target = body.get("target")
         scope = body.get("scope", "train")
         flow = body.get("flow")
-        require(scope in ("train", "dataset", "model", "preview"), "预检目标类型无效")
+        require(scope in ("train", "dataset", "model", "preview", "statistics", "plan_preview"), "预检目标类型无效")
         try:
             fingerprint(flow)
         except (ValueError, RecursionError) as exc:

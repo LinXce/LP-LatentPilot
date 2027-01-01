@@ -9,7 +9,7 @@ from .components.selection import Selection
 from .data.samples import build_manifest, scan, tag_digest
 from .files import UserError, plain_path, sha256
 from .identity import execution_identity, training_identity, verify_identity
-from .plan import TrainingPlan, cursor, training_plan
+from .plan import TrainingPlan, cursor, training_plan, uses_tokens
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,26 @@ class Preflight:
     estimates: dict
     resume_source: dict | None
     manifest: dict | None
+    token_stats: dict | None = None
+    adapter_sources: dict | None = None
+
+
+def adapter_digests(cfg, selection):
+    if any(cfg["resume"].values()):
+        return None
+    files = selection.adapter.initialization_files(cfg[selection.adapter.id])
+    hashes = {}
+    for key, name in files.items():
+        path = plain_path(Path(name))
+        if not path.is_file():
+            raise UserError(f"{selection.adapter.id}.{key} 初始化文件不存在")
+        hashes[key] = sha256(path)
+    return hashes or None
+
+
+def verify_adapter_sources(cfg, selection, expected):
+    if adapter_digests(cfg, selection) != expected:
+        raise UserError("准备后微调初始化文件发生变化，请重新准备任务")
 
 
 def resume_digest(cfg):
@@ -47,18 +67,20 @@ def check_resume_source(cfg, expected):
 
 
 def preflight(cfg, *, acquire=False, emit=None, check=None, resume_sha256=None,
-              verify_files=False, model_plan=None) -> Preflight:
+              verify_files=False, model_plan=None, token_report=False) -> Preflight:
     """Use identical inputs and selection for a dry check and actual preparation."""
     selection = registry.REGISTRY.resolve(cfg)
     selection.validate_choices(cfg)
     tags = tag_digest(cfg["data"])
     samples = scan(cfg["data"], stride=selection.model.stride, check=check)
-    plan = training_plan(cfg["training"], samples)
+    bind_tokens = uses_tokens(cfg["training"])
+    plan = None if bind_tokens else training_plan(cfg["training"], samples)
     if acquire:
         from .models.scope import verify_scan
 
         verify_scan(samples, tags)
     pinned = resume_digest(cfg)
+    adapter_sources = adapter_digests(cfg, selection)
     if resume_sha256 is not None and (not pinned or resume_sha256 not in pinned.values()):
         raise UserError("续训来源与管理器提交时记录的 SHA-256 不一致，拒绝使用已替换的文件")
     state = _validate_resume(cfg, plan)
@@ -73,13 +95,25 @@ def preflight(cfg, *, acquire=False, emit=None, check=None, resume_sha256=None,
     options = {"plan": model_plan} if model_plan is not None else {}
     parts = selection.model.resolve(cfg["model"], full=full, acquire=acquire, emit=emit, **options)
     selection.model.validate_prompts(cfg["sample"], parts)
+    token_stats = None
+    measure_batches = bind_tokens or cfg["runtime"].get("text_encoder_batch_size", 1) > 1
+    if measure_batches or token_report:
+        token_stats = selection.model.measure_tokens(cfg, parts, samples, bind=measure_batches, check=check)
+    if bind_tokens:
+        plan = training_plan(cfg["training"], samples)
+        if state:
+            _validate_position(cfg["training"], state, plan)
     targets = selection.layout(cfg, parts, weights=weights)
-    estimates = selection.estimate(cfg, parts, samples, targets)
+    if adapter_sources:
+        selection.adapter.check_initialization(cfg[selection.adapter.id], targets)
+    estimates = selection.estimate(cfg, parts, samples, targets, tokens=(token_stats or {}).get("longest"))
     manifest = build_manifest(cfg, parts, samples, scanned_tags=tags) if full else None
     if state is not None:
         verify_identity(state["identity"], execution_identity(cfg, parts, manifest))
     check_resume_source(cfg, pinned)
-    result = Preflight(selection, samples, plan, parts, len(targets), state, estimates, pinned, manifest)
+    verify_adapter_sources(cfg, selection, adapter_sources)
+    result = Preflight(selection, samples, plan, parts, len(targets), state, estimates, pinned, manifest,
+                       token_stats, adapter_sources)
     if acquire:
         from .models.scope import verify_inputs
 
@@ -95,11 +129,15 @@ def _validate_resume(cfg, plan):
         if state["state_version"] != STATE_VERSION or state["identity"].get("execution") == "deterministic-v1":
             raise UserError("旧保存点请使用原引擎恢复，或用 resume.weights 从导出的权重新建任务")
         verify_identity(state["identity"], training_identity(cfg), preflight=True)
-        args = cfg["training"]
-        if (state["epoch"], state["offset"]) != cursor(state["step"], plan.batches,
-                                                       args["gradient_accumulation_steps"]):
-            raise UserError("保存点的数据游标与步数不一致")
-        if state["step"] >= plan.total_steps:
-            raise UserError("已达到更新目标，请使用 resume.weights 开始新任务")
+        if plan is not None:
+            _validate_position(cfg["training"], state, plan)
         return state
     return None
+
+
+def _validate_position(args, state, plan):
+    if (state["epoch"], state["offset"]) != cursor(state["step"], plan.batches,
+                                                   args["gradient_accumulation_steps"]):
+        raise UserError("保存点的数据游标与步数不一致")
+    if state["step"] >= plan.total_steps:
+        raise UserError("已达到更新目标，请使用 resume.weights 开始新任务")

@@ -3,7 +3,7 @@
 import math
 import random
 from array import array
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -17,22 +17,104 @@ class TrainingPlan:
     steps_per_epoch: int
     total_steps: int
     total_epochs: int
+    dropped: int
+    batch_min: int
+    batch_max: int
+    batch_counts: list[dict]
+    peak_tokens: int
+    validation_files: int
+
+
+def uses_tokens(args):
+    return bool(args.get("max_batch_tokens") or args.get("token_bucketing") or args.get("dynamic_batch_size"))
+
+
+@dataclass
+class Bucket:
+    size: int
+    indices: array | None
+    count: int = 0
+    longest: int = 0
+    dropped: int = 0
+
+    @property
+    def kept(self):
+        return self.count - self.dropped
+
+
+def buckets(args, samples, *, expand=False):
+    """Identical partitions for preflight, memory estimates, shuffle and restore.
+
+    A sample's capacity is computed before shuffling. Equal capacities remain
+    safe after padding to the longest text and arbitrary within-bucket shuffles.
+    """
+    limit = args.get("max_batch_tokens", 0)
+    dynamic = args.get("dynamic_batch_size")
+    measured = uses_tokens(args)
+    if dynamic and not limit:
+        raise UserError("training.dynamic_batch_size 需要设置正数 training.max_batch_tokens")
+    groups = {}
+    for i, sample in enumerate(samples):
+        size, tokens, band = args["batch_size"], 0, 0
+        if measured:
+            text, image = sample.get("budget_text"), sample.get("image_tokens")
+            if type(text) is not int or type(image) is not int or min(text,image) < 1:
+                raise UserError("计算 Token 批次需使用本地分词器，请进行完整训练预检")
+            tokens = image + text
+            if limit and tokens > limit:
+                raise UserError(f"第 {i+1} 个样本单张需要 {tokens} 个 Token，"
+                                f"超过 training.max_batch_tokens={limit}。可调大预算或降低分辨率")
+            if dynamic:
+                size = min(size, limit // tokens)
+            if args.get("token_bucketing"):
+                band = (text - 1) // 64
+        if sample.get("validation"):
+            continue
+        key = (*sample["bucket"], band, size)
+        group = groups.get(key)
+        if group is None:
+            group = groups[key] = Bucket(size, array("I") if expand else None)
+        group.count += sample["repeats"]
+        group.longest = max(group.longest, tokens)
+        if expand:
+            group.indices.extend(array("I", [i]) * sample["repeats"])
+    for g in groups.values():
+        if args.get("drop_last"):
+            g.dropped = g.count % g.size
+        required = min(g.size, g.kept) * g.longest
+        if limit and required > limit:
+            raise UserError(f"固定微批最多需要 {required} 个 Token，超过 training.max_batch_tokens={limit}。"
+                            "请启用动态批次或减小 Batch Size")
+    return groups.values()
 
 
 def training_plan(args, samples):
     counts = Counter()
-    for item in samples:
-        counts[tuple(item["bucket"])] += item["repeats"]
-    batches = sum(math.ceil(n / args["batch_size"]) for n in counts.values())
+    peak = dropped = 0
+    for group in buckets(args, samples):
+        dropped += group.dropped
+        full, tail = divmod(group.kept, group.size)
+        if full:
+            counts[group.size] += full
+        if tail:
+            counts[tail] += 1
+        peak = max(peak, group.longest * min(group.size, group.kept))
+    batches = sum(counts.values())
     per_epoch = math.ceil(batches / args["gradient_accumulation_steps"])
     if not per_epoch:
+        if dropped:
+            raise UserError("training.drop_last 丢弃了全部样本，请关闭丢尾或减小 Batch Size")
         raise UserError("没有可用训练样本")
     target = per_epoch * args["max_epochs"] if args["max_epochs"] else args["max_steps"]
     if args["warmup_steps"] > target:
         raise UserError(f"预热步数不能超过总更新次数 {target}")
     if target > 100000000:
         raise UserError("总更新次数超过 1 亿，请调整轮次或重复数")
-    return TrainingPlan(sum(counts.values()), batches, per_epoch, target, math.ceil(target / per_epoch))
+    examples = sum(size*n for size,n in counts.items())
+    return TrainingPlan(examples, batches, per_epoch, target, math.ceil(target / per_epoch),
+                        dropped, min(counts), max(counts),
+                        [dict(size=size, batches=n) for size,n in sorted(counts.items())], peak,
+                        len({s["image_hash"] for s in samples if s.get("validation")}))
 
 
 @dataclass(frozen=True)
@@ -55,27 +137,42 @@ class EpochBatches(Sequence):
         return self.samples[self.offsets[batch]:self.offsets[batch + 1]].tolist()
 
 
-def epoch_batches(samples, batch_size, seed, epoch):
+def epoch_batches(samples, batch_size, seed, epoch, *, settings=None):
     """Preserve the original shuffle calls and the exact order of short tails."""
     rng = random.Random(seed + epoch)
-    groups = defaultdict(lambda: array("I"))
-    for i, sample in enumerate(samples):
-        groups[tuple(sample["bucket"])].extend(array("I", [i]) * sample["repeats"])
+    groups = buckets(settings or {"batch_size": batch_size}, samples, expand=True)
     indices = array("I")
     if batch_size == 1:
-        for group in groups.values():
-            indices.extend(group)
+        for group in groups:
+            indices.extend(group.indices)
         rng.shuffle(indices)
         return EpochBatches(indices)
     offsets = array("Q", [0])
-    for group in groups.values():
-        rng.shuffle(group)
-        offsets.extend(len(indices) + i for i in range(batch_size, len(group), batch_size))
-        indices.extend(group)
+    for group in groups:
+        if not group.kept:
+            continue
+        rng.shuffle(group.indices)
+        if group.dropped:
+            del group.indices[group.kept:]
+        offsets.extend(len(indices) + i for i in range(group.size, group.kept, group.size))
+        indices.extend(group.indices)
         offsets.append(len(indices))
     order = array("I" if len(offsets) <= 2**32 else "Q", range(len(offsets) - 1))
     rng.shuffle(order)
     return EpochBatches(indices, offsets, order)
+
+
+def exposure(args, samples, plan):
+    """Exact exposure for a partial final epoch; avoid expanding fully completed epochs."""
+    full, remainder = divmod(plan.total_steps, plan.steps_per_epoch)
+    result = full * plan.examples
+    if not remainder:
+        return result
+    stop = remainder * args["gradient_accumulation_steps"]
+    if plan.batch_min == plan.batch_max:
+        return result + stop * plan.batch_min
+    batches = epoch_batches(samples, args["batch_size"], args["seed"], full, settings=args)
+    return result + sum(batches.offsets[b+1] - batches.offsets[b] for b in batches.order[:stop])
 
 
 def cursor(step, count, accumulation):

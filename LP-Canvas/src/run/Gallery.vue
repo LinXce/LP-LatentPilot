@@ -78,6 +78,7 @@ watch([selected, alternate], async ([a, b]) => {
           l.config.model.root !== r.config.model.root)
     )
       diff.push('底模')
+    if ((l.initialization_digest ?? null) !== (r.initialization_digest ?? null)) diff.push('初始化文件')
     if (l.input_digest !== r.input_digest) diff.push('训练数据')
     if (l.config.training.seed !== r.config.training.seed) diff.push('训练种子')
     if (

@@ -4,6 +4,8 @@ import { fallback, inheritedKeys } from '../flow/groupValues'
 import { hints } from '../flow/hints'
 import { computed } from 'vue'
 import Observation from '../run/Observation.vue'
+import { comparisonNode } from '../run/state'
+import { branchIndex } from '../flow/branches'
 import InlineField from './InlineField.vue'
 import {
   ChevronDown,
@@ -15,7 +17,7 @@ import {
   FoldHorizontal,
   ScanEye,
 } from '@lucide/vue'
-import { specs, roots } from '../client'
+import { specs, roots, online } from '../client'
 import { ranges } from '../flow/layers'
 import { providers } from '../flow/valueLinks'
 import { parts } from '../flow/modules'
@@ -53,9 +55,11 @@ const rows = computed(() => {
   const keys =
     n.value.kind === 'value'
       ? Object.keys(n.value.params)
-      : n.value.kind === 'caption' && n.value.params['data.caption_format'] === 'fixed'
-        ? ['data.caption_format', 'data.fixed_caption', 'data.prefix']
-        : (quick[n.value.kind] ?? [])
+      : n.value.kind === 'subset' && ownerFor('data.validation_only').params['data.validation_only']
+        ? ['data.directory', 'data.caption_format', 'data.validation_only']
+        : n.value.kind === 'caption' && n.value.params['data.caption_format'] === 'fixed'
+          ? ['data.caption_format', 'data.fixed_caption', 'data.prefix']
+          : (quick[n.value.kind] ?? [])
   return keys
     .filter((k) => !grouped(doc.value, n.value) || !groupScope.includes(k))
     .map((k) => {
@@ -213,6 +217,28 @@ function chooseTarget() {
             </template>
           </button>
         </template>
+      </div>
+      <div v-else-if="n.kind === 'comparison'" class="properties">
+        <span class="prop">
+          {{ branchIndex(doc).incoming.get(n.id)?.length ?? 0 }} 个分支 · 指标与提交参数
+        </span>
+        <button class="prop" @click="comparisonNode = n.id">
+          对比运行记录
+          <ChevronsRight :size="15" />
+        </button>
+      </div>
+      <div v-else-if="['statistics', 'plan_preview'].includes(n.kind)" class="properties">
+        <div class="sample-placeholder">
+          <ScanEye :size="20" />
+          <span>{{ n.kind === 'statistics' ? '分辨率 · 重复图 · Token' : '微批 · 更新次数 · 用时' }}</span>
+        </div>
+        <button
+          class="outline"
+          :disabled="!online || readonly || !!warnings.length"
+          @click="preflight(n.kind, n.id)"
+        >
+          {{ n.kind === 'statistics' ? '统计数据集' : '预览训练计划' }}
+        </button>
       </div>
       <div v-else-if="n.kind === 'preview'" class="properties">
         <button

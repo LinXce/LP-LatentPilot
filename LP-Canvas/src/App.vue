@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ComparisonDialog from './run/ComparisonDialog.vue'
+import { comparisonNode } from './run/state'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import {
   Undo2,
@@ -334,6 +336,7 @@ function togglePanel() {
     <ServiceSettings v-if="settings" @close="settings = false" />
     <NativeImport v-if="importDialog" />
     <CheckDialog v-if="showCheck" />
+    <ComparisonDialog v-if="comparisonNode" />
     <div v-if="toast" class="toast" role="status" @click="toast = ''">{{ toast }}</div>
   </div>
 </template>

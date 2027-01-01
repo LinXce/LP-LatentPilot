@@ -14,8 +14,17 @@ ROLES = ("models", "data", "output", "cache", "imports", "restore")
 LABELS = dict(zip(ROLES, ("模型", "数据集", "训练输出", "缓存", "配置文件", "恢复来源"), strict=True))
 
 
+INITIAL_INPUTS = ("lora.channel_stats", "lora.channel_mean")
+
+
+def required_at_binding(key):
+    # New-run checks belong to the engine after it resolves the start mode.
+    # All paths must still lie inside a matching authorized root.
+    return key not in ("runtime.cache_dir", "model.cache_dir", "output.parent", *INITIAL_INPUTS)
+
+
 def path_role(key):
-    if key in ("lora.channel_stats", "lora.channel_mean"):
+    if key in INITIAL_INPUTS:
         return ("models",)
     if key in ("model.cache_dir", "runtime.cache_dir"):
         return ("cache",)

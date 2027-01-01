@@ -177,10 +177,13 @@ def scan(data, *, stride=None, check=None):
                       "size": list(size), "bucket": [w, h], "crop": crop, "prompt": prompt,
                       "weight": subset["weight"], "repeats": subset["repeats"],
                       "alpha_mask": subset["alpha_mask"], "flip": False}
+            if subset.get("validation_only"):
+                sample["validation"] = True
             samples.append(sample)
-            if subset["flip"]:
+            if subset["flip"] and not sample.get("validation"):
                 samples.append({**sample, "flip": True})
-    return samples
+    from .holdout import partition
+    return partition(samples, data)
 
 
 def manifest_digest(manifest):
@@ -194,6 +197,10 @@ def build_manifest(config, parts, samples=None, *, scanned_tags=None):
         scanned_tags = tag_digest(data)
     samples = ([dict(row) for row in samples] if samples is not None
                else scan(data, stride=component.stride))
+    from ..plan import uses_tokens
+    bind = uses_tokens(config.get("training", {})) or config["runtime"].get("text_encoder_batch_size", 1) > 1
+    if bind and any("text_tokens" not in s for s in samples):
+        component.measure_tokens(config, parts, samples, bind=True)
     keys = component.cache_keys(config, parts)
     csv_hash = tag_digest(data)
     if csv_hash != scanned_tags:
@@ -215,6 +222,8 @@ def build_manifest(config, parts, samples=None, *, scanned_tags=None):
     conds.update(component.preview_prompts(sample))
     conditions = {label: {"image": f"sample/{label}", "caption": f"sample/{label}",
                           "prompt": prompt, "text": key(prompt)} for label, prompt in conds.items()}
+    from .encoding_plan import bind_batches
+    bind_batches(config, samples, conditions)
     manifest = {"samples": samples, "conditions": conditions, "tag_csv": csv_hash}
     manifest["digest"] = manifest_digest(manifest)
     return manifest

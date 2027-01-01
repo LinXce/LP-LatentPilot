@@ -7,12 +7,13 @@ const props = defineProps<{ field: string; ids: number[]; params: Params; disabl
 const emit = defineEmits<{ change: [ids: number[]] }>()
 const active = computed(() => (props.ids.length ? props.ids : layerIds))
 const method = computed(() => props.field.split('.')[0])
-const names = computed(
-  () =>
-    presets[String(props.params[method.value + '.targets'] ?? 'all')] ??
-    (props.params[method.value + '.projections'] as string[]) ??
-    [],
-)
+const names = computed(() => {
+  const methodKey = method.value
+  const preset = String(props.params[methodKey + '.targets'] ?? 'all')
+  if (Object.hasOwn(presets, preset)) return presets[preset]
+  const ids = props.params[methodKey + '.projections']
+  return preset === 'custom' && Array.isArray(ids) ? ids.map(String) : []
+})
 function choose(ids: number[]) {
   if (!ids.length) {
     notify('请保留至少一层。空列表在引擎中代表全部层。')

@@ -17,6 +17,7 @@ def thumbnails(rows, check):
         items.append({
             "jpeg": base64.b64encode(buf.getvalue()).decode("ascii"),
             "name": sample["image"],
+            "validation": bool(sample.get("validation")),
             "prompt": sample["prompt"][:512] + ("…" if len(sample["prompt"]) > 512 else ""),
             **{k: sample[k] for k in ("size", "bucket", "flip", "alpha_mask", "repeats", "weight")},
         })

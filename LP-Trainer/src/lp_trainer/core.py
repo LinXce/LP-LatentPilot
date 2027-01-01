@@ -2,6 +2,7 @@
 
 import random
 import time
+from collections import Counter
 from pathlib import Path
 
 import torch
@@ -9,18 +10,22 @@ import torch
 from . import checkpoint
 from .cache import Reader
 from .components.base import TrainingSession
+from .evaluation import Validation
 from .files import UserError, plain_path, write_json
+from .gradients import Gradients
 from .optimization import Average, make_optimizer
 from .plan import cursor, epoch_batches, learning_rate, preview_due, training_plan
+from .prefetch import Lookahead
 from .runtime import Meter, peak, select_device, training_math
-from .validation import check_resume_source
 
 
-def update(session: TrainingSession, params, optimizer, args, reader, group, device, generator):
+def update(session: TrainingSession, params, optimizer, args, reader, group, device, generator, *, schedule=None, monitor=None):
     optimizer.zero_grad(set_to_none=True)
     reduced = torch.zeros((), device=device)
     count = sum(len(indices) for indices in group)
-    for indices in group:
+    for pos, indices in enumerate(group):
+        if schedule:
+            schedule(pos)
         loss = session.loss(reader, indices, generator)
         if not torch.isfinite(loss):
             raise UserError("损失出现非有限值，训练已停止")
@@ -28,6 +33,8 @@ def update(session: TrainingSession, params, optimizer, args, reader, group, dev
         factor = len(indices) / count
         (loss * factor).backward()
         reduced.add_(loss.detach(), alpha=factor)
+    if monitor is not None:
+        monitor.before()
     norm = torch.nn.utils.clip_grad_norm_(list(params.values()),
                                          args["max_grad_norm"] or float("inf"),
                                          error_if_nonfinite=True)
@@ -41,6 +48,11 @@ def train(run):
         run.emit("stopped", stage="train", saved=False)
         return 130
     reader = Reader(run)
+    with Lookahead(reader, run) as ahead:
+        return _train(run, reader, ahead, started)
+
+
+def _train(run, reader, ahead, started):
     cfg, samples = run.cfg, run.inputs["samples"]
     args, sample = cfg["training"], cfg["sample"]
     plan = training_plan(args, samples)
@@ -76,11 +88,15 @@ def train(run):
     elif cfg["resume"]["weights"]:
         adapter.initialize(Path(cfg["resume"]["weights"]))
 
-    check_resume_source(cfg, run.resume_source)
+    run.check_initialization()
+    validation = Validation(run, session, device)
+    interval = args.get("gradient_every", 0)
+    monitor = Gradients(params, args["gradient_top_k"]) if interval else None
     start_step = step
     info = {**run.selection.ids, "layers": adapter.layer_count, "start_step": step,
             "offloaded": session.offloaded, "compute_mode": mode,
             "trainable": sum(p.numel() for p in params.values()), "examples": plan.examples,
+            "validation_files": plan.validation_files, "validation_examples": len(validation.indices),
             "batches": plan.batches, "steps_per_epoch": plan.steps_per_epoch,
             "total_steps": target, "total_epochs": plan.total_epochs}
     setup_seconds = time.monotonic() - started
@@ -90,6 +106,7 @@ def train(run):
         return 130
     write_json(run.directory / "training.started", {"run_id": run.run_id, **info}, replace=False)
     meter = Meter()
+    microbatches = Counter()
     saved = None
     exports = []
     save_seconds = preview_seconds = 0.
@@ -126,22 +143,39 @@ def train(run):
         return errors
 
     sample_errors = preview(epoch + int(offset > 0)) if sample["at_start"] else 0
-    batches = epoch_batches(samples, args["batch_size"], seed, epoch)
+    batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
     while step < target and not run.stopping():
         start = time.perf_counter()
         group = batches[offset:offset + accumulation]
         lr = learning_rate(args, step + 1, target)
         for group_options in optimizer.param_groups:
             group_options["lr"] = lr * group_options.get("lr_scale", 1.)
+        schedule = ((lambda pos, rows=batches, start_at=offset: ahead.schedule(rows, start_at + pos))
+                    if ahead.depth else None)
+        record = monitor if interval and (step + 1 == target or (step + 1) % interval == 0) else None
         with training_math(accelerated):
-            loss, norm, count = update(session, params, optimizer, args, reader, group, device, generator)
+            loss, norm, count = update(session, params, optimizer, args, reader, group, device, generator,
+                                       schedule=schedule, monitor=record)
         average.update(params)
         step += 1
         finished_epoch = epoch + 1
         epoch, offset = cursor(step, plan.batches, accumulation)
+        stats = meter.update(start, target - step, count)
+        microbatches.update(map(len, group))
+        if record is not None:
+            stats["gradients"] = record.after()
+        if validation.due(step, target) and not run.stopping():
+            optimizer.zero_grad(set_to_none=True)
+            try:
+                with training_math(accelerated):
+                    stats.update(validation.evaluate(reader, step))
+            except Exception:
+                # The update is already complete. Preserve it even when scoring fails.
+                save()
+                raise
         run.emit("progress", step=step, total_steps=target, examples=count,
                  epoch=finished_epoch, total_epochs=plan.total_epochs, grad_norm=norm,
-                 loss=loss, lr=lr, **meter.update(start, target - step, count))
+                 loss=loss, lr=lr, **stats)
         if ((args["save_every"] and step % args["save_every"] == 0)
                 or (not offset and args["save_every_epochs"] and epoch % args["save_every_epochs"] == 0)
                 or step == target or run.stopping()):
@@ -149,18 +183,19 @@ def train(run):
         if not run.stopping() and preview_due(sample, step, finished_epoch, not offset, target):
             sample_errors += preview(finished_epoch)
         if not offset and step < target and not run.stopping():
-            batches = epoch_batches(samples, args["batch_size"], seed, epoch)
+            batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
 
     # A stop arriving while rendering a preview must still save this exact update.
     save()
     # An interrupted final preview is still a stopped task with a valid final export.
     complete = step == target and saved == target and not run.stopping()
     report = {**run.selection.ids, "step": step, "updated": step - start_step,
+              "microbatch_counts": [{"size": size, "batches": n} for size, n in sorted(microbatches.items())],
               "trained_examples": meter.examples, "setup_seconds": round(setup_seconds, 4),
               "update_seconds": round(meter.elapsed, 4), "save_seconds": round(save_seconds, 4),
               "preview_seconds": round(preview_seconds, 4), "seconds": round(time.monotonic() - started, 4),
               "saved": saved == step, "exports": exports, "sample_errors": sample_errors,
-              **reader.stats(), **peak(device)}
+              **validation.summary, **reader.stats(), **peak(device)}
     status = "completed" if complete else "stopped"
     write_json(run.directory / "result.json", {"run_id": run.run_id, "status": status, **report},
                replace=False)

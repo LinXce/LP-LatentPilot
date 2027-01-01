@@ -6,7 +6,8 @@ import type { Workflow } from '../flow/types'
 import type { Snapshot } from './protocol'
 import { panel, target } from './state'
 export const creating = ref(false)
-export const requestSnapshot = (run: string) => api<Snapshot>('/runs/' + run + '/snapshot')
+export const requestSnapshot = (run: string, signal?: AbortSignal) =>
+  api<Snapshot>('/runs/' + run + '/snapshot', undefined, true, signal)
 export function viewGraph(run: string, info: Snapshot, keepPanel = false) {
   try {
     const w = readWorkflow(JSON.stringify(info.flow))
@@ -37,7 +38,11 @@ export async function derive(run: string, mode: 'copy' | 'state' | 'weights' = '
   const was = doc.value
   creating.value = true
   try {
-    const result = await api<{ flow: Workflow; version_changed: boolean }>('/runs/' + run + '/derive', {
+    const result = await api<{
+      flow: Workflow
+      version_changed: boolean
+      replaced_initialization?: boolean
+    }>('/runs/' + run + '/derive', {
       mode,
       asset,
     })
@@ -48,18 +53,23 @@ export async function derive(run: string, mode: 'copy' | 'state' | 'weights' = '
     panel.value = false
     const start = flow.edges.find((e) => e.target === flow.target && e.port === 'initial')
     if (mode !== 'copy' && start) selected.value = [start.source]
+    const message =
+      mode === 'state'
+        ? '已创建续训草稿，保留原总步数'
+        : mode === 'weights'
+          ? result.replaced_initialization
+            ? '已用权重替代本分支的 SVD 初始化和校准，将从第 0 步训练'
+            : '已导入权重，将从第 0 步重新训练'
+          : '已复制为新工作流'
     notify(
       result.version_changed
-        ? '原任务使用引擎 ' +
+        ? message +
+            '。请核对原引擎 ' +
             flow.engine +
-            '，请核对与 ' +
+            ' 与 ' +
             snapshot.value.capabilities.engine_version +
             ' 的默认值差异'
-        : mode === 'state'
-          ? '已创建续训草稿，保留原总步数'
-          : mode === 'weights'
-            ? '已导入权重，将从第 0 步重新训练'
-            : '已复制为新工作流',
+        : message,
     )
   } catch (e) {
     notify(e)

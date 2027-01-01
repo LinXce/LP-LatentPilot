@@ -1,6 +1,6 @@
 # LP-Trainer
 
-**LP-Trainer 0.4.0.dev3** 支持单卡上的 MOSS-Image Base、SFT 和 LoRA、LoKr 四种组合。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
+**LP-Trainer 0.4.0.dev6** 支持单卡上的 MOSS-Image Base、SFT 和 LoRA、LoKr 四种组合。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
 
 [版本说明](CHANGELOG.md) · [训练指南](docs/05-MOSS训练指南.md) · [选择底模](docs/06-底模组件.md) · [微调算法与保存点](docs/07-微调算法与保存点.md) · [LoKr 训练](docs/08-LoKr训练.md) · [诊断与故障恢复](docs/09-诊断与故障恢复.md) · [训练加速验证](experiments/0.3.1-dev1训练加速验证.md) · [0.3.0 开发与复查](experiments/0.3.0独立画布联调与复查.md) · [MOSS 实测](experiments/MOSS训练与采样验证.md) · [配置字段](schema.json) · [支持范围](docs/01-项目范围.md)
 
@@ -32,6 +32,12 @@ adapter = "lora"
 
 `lp-trainer components` 列出已注册底模、微调算法和兼容矩阵。`lp-trainer schema --base-model moss_image_sft --adapter lora` 查看所选组合的参数表。未指定算法时默认使用 LoRA。旧配置的 `[lora]`、`architecture`、`variant` 及本地路径推断继续可用。命令行选择与配置中的显式选择须一致。详见[微调算法与保存点](docs/07-微调算法与保存点.md)。
 
+### 精细化训练与对比
+
+[原生配置和验证方法](docs/15-精细化训练与验证.md) · [六步联调示例](examples/config.precision.toml) · [16 GB 实机记录](experiments/0.4.0-dev6精细化训练验证.md)
+
+保留现有基础配置即可沿用原行为。需要按投影控制训练时，可指定 `lora.groups`、`lora.down_init` 和 `training.optimizer`。批次按 `training.batch_size`、梯度累积及可选的图文预算编排。设置 `data.validation_split` 或为数据子集指定 `validation_only = true` 后，会把验证图片排除在训练与通道校准之外。设置 `training.gradient_every` 可按步记录分层信息。
+
 ## 开始一次训练
 
 新环境先按[安装与检查](#安装与检查)准备依赖。解压本地交付包后可在 `verification.json` 查看验收结果，在 `SHA256SUMS.txt` 核对包内文件摘要。包内未附带 Python、PyTorch、模型或训练数据。
@@ -43,6 +49,7 @@ adapter = "lora"
 | 完整管线，或希望本地优先并自动补齐 | [Base 单数据集](examples/config.native.toml) |
 | 16 GB 单卡、Base INT8 与 Qwen W4A8 | [1024 档离线示例](examples/config.16gb.toml) |
 | 已有独立的 DiT、Qwen3.5、Flux2 VAE | [SFT 分件与严格离线](examples/config.comfy.toml) |
+| 分组 LoRA、去均值 SVD、Muon、验证集与梯度监控 | [六步示例](examples/config.precision.toml) |
 | Kronecker 分解微调 | [LoKr 配置](examples/config.lokr.toml) |
 | 多目录、重复次数、固定字幕、EMA | [混合数据集](examples/config.subsets.toml) |
 | 暂时没有数据集，先检查或安装模型 | [独立模型配置](examples/model.sft.toml) |

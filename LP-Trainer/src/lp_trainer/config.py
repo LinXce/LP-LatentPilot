@@ -33,6 +33,11 @@ COMMON_FIELDS = {
     "data.weight": Field(1.0, "该数据集的损失倍率", (), 0.0001, 100),
     "data.flip": Field(False, "同时训练水平翻转版本，含方向或文字的图片慎用"),
     "data.alpha_mask": Field(False, "使用图像透明度作为损失区域权重"),
+    "data.validation_only": Field(False, "将整个子集留作验证，排除在更新、翻转和校准之外"),
+    "data.validation_split": Field(0., "按图片内容划出验证集的比例，0 关闭，与独立验证子集互斥", (), 0, 1.),
+    "data.validation_seed": Field(42, "验证集划分和验证噪声的固定种子，独立于训练随机序列", (), 0, 2**32 - 1),
+    "data.validation_every": Field(100, "每隔多少次更新验证，0 仅在最后一次更新后验证", (), 0, 100000000),
+    "data.validation_limit": Field(0, "每次验证固定抽取的最大图片数，0 使用全部不同图片", minimum=0),
     "data.caption_dropout": Field(0.0, "训练时随机使用空提示的概率", (), 0, 1),
     "data.resolution": Field(1024, "目标面积的平方根", (), 64, 2048),
     "data.buckets": Field(True, "按宽高比选择分桶，关闭时取正方形中心裁切"),
@@ -56,8 +61,14 @@ COMMON_FIELDS = {
     "training.learning_rate": Field(0.0001, "每次更新的学习率", (), 1e-12, 1.0),
     "training.weight_decay": Field(0.01, "解耦权重衰减", (), 0, 1),
     "training.max_grad_norm": Field(1.0, "梯度范数上限，0 表示不裁剪", (), 0, 1000),
-    "training.batch_size": Field(1, "Batch Size，每个分桶的微批大小，尾批保留", (), 1, 64),
+    "training.batch_size": Field(1, "Batch Size，每个分桶的微批大小上限", (), 1, 64),
+    "training.max_batch_tokens": Field(0, "每批图文 Token 预算，含图像和批内补齐。0 关闭，不截断文本", minimum=0),
+    "training.dynamic_batch_size": Field(False, "按图文 Token 预算缩小微批，需要正数预算"),
+    "training.token_bucketing": Field(False, "同分辨率内再按每 64 个文本 Token 一档分桶"),
+    "training.drop_last": Field(False, "丢弃各桶不足一批的尾部样本，可能使小桶整轮不参与训练"),
     "training.gradient_accumulation_steps": Field(1, "每次更新的微批数，轮末可不足", (), 1, 65536),
+    "training.gradient_every": Field(0, "每隔多少次更新记录分层梯度和权重范数，0 关闭", (), 0, 100000000),
+    "training.gradient_top_k": Field(3, "记录梯度最集中的 LoRA Down 输入通道，每投影至多一项，0 关闭通道统计", (), 0, 16),
     "training.gradient_checkpointing": Field(True, "反向时重算模型模块以节省显存"),
     "training.max_steps": Field(100, "包含续训已完成步数的全程更新目标", (), 1, 100000000),
     "training.max_epochs": Field(0, "按完整轮次训练，正数时请省略 max_steps", (), 0, 1000000),
@@ -66,6 +77,9 @@ COMMON_FIELDS = {
     "training.seed": Field(42, "固定初始化、噪声与每轮样本顺序", (), 0, 2**32 - 1),
     "runtime.device": Field("cuda", "单设备执行", ("cuda", "cpu")),
     "runtime.cache_dir": Field("", "可选跨任务编码缓存，只复用校验通过的相同内容", path=True),
+    "runtime.vae_batch_size": Field(1, "VAE 编码时一次最多处理的同尺寸图片数", (), 1, 64),
+    "runtime.text_encoder_batch_size": Field(1, "文本编码时一次最多处理的相同 Token 长度的字幕数", (), 1, 64),
+    "runtime.prefetch_batches": Field(0, "按训练顺序提前读入内存缓存的微批数，0 关闭，不预占 GPU", (), 0, 32),
     "runtime.ram_cache_mib": Field(256, "训练时复用最近读取的图文张量，按主存 MiB 计。0 关闭", minimum=0),
     "sample.prompts": Field([], "采样正向提示列表，空列表关闭采样"),
     "sample.negative_prompt": Field("", "CFG 的负向提示"),
@@ -106,7 +120,7 @@ def fields_for(selection: Selection) -> dict[str, Field]:
 
 
 SUBSET_FIELDS = {"directory", "caption_format", "fixed_caption", "caption_extension",
-                 "prefix", "suffix", "recursive", "repeats", "weight", "flip", "alpha_mask"}
+                 "prefix", "suffix", "recursive", "repeats", "weight", "flip", "alpha_mask", "validation_only"}
 
 
 class SubsetError(UserError):
@@ -117,6 +131,8 @@ class SubsetError(UserError):
 
 
 def _validate_data(data, base, fields):
+    if data["validation_split"] >= 1:
+        raise UserError("data.validation_split 必须小于 1，需保留训练样本")
     if bool(data["directory"]) == bool(data["subsets"]):
         raise UserError("data.directory 与 data.subsets 需要且只能指定一个")
     dirs = []
@@ -146,6 +162,11 @@ def _validate_data(data, base, fields):
             if subset["prefix"] or subset["suffix"] or subset["flip"]:
                 field = next(k for k in ("prefix", "suffix", "flip") if subset[k])
                 raise SubsetError(index, field, "布局字幕含空间信息，不支持前后缀和水平翻转")
+    held = [s.get("validation_only", data["validation_only"]) for s in (data["subsets"] or [data])]
+    if all(held):
+        raise UserError("data.validation_only 至少保留一个训练子集")
+    if any(held) and data["validation_split"]:
+        raise UserError("data.validation_split 与独立验证子集不能同时使用")
     if data["tag_csv"] and (not uses_tags or not Path(data["tag_csv"]).is_file()):
         raise UserError("标签分类表必须是 layout_json 或 tags 使用的本地 CSV 文件")
     return dirs
@@ -167,6 +188,10 @@ def _validate_training(config, items):
     train = config["training"]
     if config.get("lora", {}).get("down_init", "kaiming") != "kaiming" and config["resume"]["weights"]:
         raise UserError("resume.weights 已提供初始权重，请移除 SVD 初始化设置")
+    if train["dynamic_batch_size"] and not train["max_batch_tokens"]:
+        raise UserError("training.dynamic_batch_size 需要设置正数 training.max_batch_tokens")
+    if config["runtime"]["prefetch_batches"] and not config["runtime"]["ram_cache_mib"]:
+        raise UserError("runtime.prefetch_batches 需要启用 runtime.ram_cache_mib 内存缓存")
     if train["beta2"] < 0 and train["beta2"] != -1:
         raise UserError("training.beta2 请选择 -1 或非负系数")
     if 0 < train["eps"] < 1e-30:
@@ -268,6 +293,11 @@ def parse(raw, base, *, models_only=False, data_only=False, base_model=None, ada
                 raise UserError(f"{key} 不能使用驱动器相对路径")
             dest = base / dest
             if key.startswith("output.") or key in ("model.cache_dir", "runtime.cache_dir"):
+                value = str(plain_path(dest))
+            elif (items.get("resume.state") and key.startswith(selected.adapter.id + ".")
+                  and key.split(".", 1)[1] in selected.adapter.initialization_paths):
+                # The checkpoint already contains the initialized matrices. Keep the
+                # original path in its settings digest, even if the file was archived.
                 value = str(plain_path(dest))
             elif key == "model.root":
                 value = str(dest.resolve())

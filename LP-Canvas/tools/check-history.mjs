@@ -7,7 +7,9 @@ import { createHash } from 'node:crypto'
 
 const opts = await fixture()
 opts.native =
-  opts.native.replace('[training]', '[training]\nema_window = 0.25') +
+  opts.native
+    .replace('[lora]', '[lora]\ndown_init = "weight_svd_nodc"\nsvd_drop_loud = 1')
+    .replace('[training]', '[training]\nema_window = 0.25') +
   '\n[sample]\nprompts = ["blue"]\nnegative_prompt = "red"\nwidth = 64\nheight = 64\nsteps = 6\nskip_layer = -1\nevery_steps = 2\nat_end = true\nuse_ema = true\n'
 console.log('history', opts.home)
 await withPage(async (page, server) => {
@@ -103,6 +105,10 @@ await withPage(async (page, server) => {
     const next = await done()
     assert.equal(next.start_step, mode === 'state' ? 2 : 0)
     assert.notEqual(next.directory, original.directory)
+    const derived = await api('/runs/' + next.id + '/snapshot')
+    assert.equal(derived.config.lora.down_init, mode === 'state' ? 'weight_svd_nodc' : 'kaiming')
+    assert.equal(derived.config.lora.svd_drop_loud, mode === 'state' ? 1 : 0)
+    assert.ok(derived.initialization_digest)
     const events = await api('/runs/' + next.id + '/events?metrics=true')
     assert.deepEqual(
       events.events.map((e) => e.step),

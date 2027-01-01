@@ -9,6 +9,8 @@ from contextlib import contextmanager
 from lp_trainer.files import fingerprint, plain_path
 
 from .errors import require
+from .measurements import INDEXES
+from .measurements import compact as compact_event
 
 LIVE = ("starting", "running", "stopping", "verifying")
 FINAL = ("succeeded", "failed", "stopped", "canceled", "interrupted")
@@ -26,6 +28,7 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE INDEX IF NOT EXISTS by_state ON runs(status,created);
 CREATE INDEX IF NOT EXISTS by_time ON runs(created DESC);
+CREATE INDEX IF NOT EXISTS by_branch ON runs(workflow,target);
 CREATE TABLE IF NOT EXISTS submissions (
  id TEXT PRIMARY KEY REFERENCES runs(id), data TEXT NOT NULL, digest TEXT NOT NULL
 );
@@ -89,7 +92,7 @@ class Store:
             with self.connection() as db:
                 require(db.execute("PRAGMA user_version").fetchone()[0] in (0, 1), "任务库来自更高版本")
                 db.execute("PRAGMA journal_mode=WAL")
-                db.executescript(_SCHEMA)
+                db.executescript(_SCHEMA + INDEXES)
             plain_path(home / "jobs").mkdir(exist_ok=True)
 
     @contextmanager
@@ -163,32 +166,45 @@ class Store:
         with self.connection() as db:
             return decode(db.execute(f"SELECT {PUBLIC},result FROM runs WHERE id=?", (key,)).fetchone())
 
-    def page(self, limit=30, offset=0, *, active=False):
+    def page(self, limit=30, offset=0, *, active=False, workflow=None, target=None):
+        busy = "status IN ('queued','starting','running','stopping','verifying')"
+        filters = [busy] if active else []
+        params = []
+        if workflow is not None:
+            filters.append("workflow=?")
+            params.append(workflow)
+        if target is not None:
+            filters.append("target=?")
+            params.append(target)
+        where = ("WHERE " + " AND ".join(filters)) if filters else ""
         with self.connection() as db:
-            busy = "WHERE status IN ('queued','starting','running','stopping','verifying')"
-            where = busy if active else ""
             rows = db.execute(
-                f"SELECT {PUBLIC} FROM runs {where} ORDER BY rowid DESC LIMIT ? OFFSET ?", (limit, offset)
+                f"SELECT {PUBLIC} FROM runs {where} ORDER BY rowid DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
             ).fetchall()
             return {
                 "runs": [decode(r) for r in rows],
                 "paused": self._paused(db),
-                "total": db.execute("SELECT count(*) FROM runs " + where).fetchone()[0],
-                "active": db.execute("SELECT count(*) FROM runs " + busy).fetchone()[0],
+                "total": db.execute("SELECT count(*) FROM runs " + where, params).fetchone()[0],
+                "active": db.execute("SELECT count(*) FROM runs WHERE " + busy).fetchone()[0],
             }
 
-    def events(self, key, after=0, limit=100, *, before=0, metrics=False):
+    def events(self, key, after=0, limit=100, *, before=0, metrics=False, compact=False):
         where = " AND kind='progress'" if metrics else ""
         op, order, cursor = ("<", "DESC", before) if before else (">", "ASC", after)
         with self.connection() as db:
-            rows = db.execute(
+            records = db.execute(
                 f"SELECT seq,created,kind,data FROM events WHERE run=? AND seq{op}? {where} "
                 f"ORDER BY seq {order} LIMIT ?",
                 (key, cursor, limit),
-            ).fetchall()
+            )
+            rows = []
+            for seq, created, kind, raw in records:
+                row = {"seq": seq, "time": created, "event": kind, **json.loads(raw)}
+                rows.append(compact_event(row) if compact else row)
         if before:
             rows.reverse()
-        return [{"seq": r[0], "time": r[1], "event": r[2], **json.loads(r[3])} for r in rows]
+        return rows
 
     def _paused(self, db):
         return bool(db.execute("SELECT 1 FROM options WHERE key='paused' AND value='1'").fetchone())

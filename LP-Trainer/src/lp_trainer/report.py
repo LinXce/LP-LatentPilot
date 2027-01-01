@@ -14,7 +14,8 @@ from .files import UserError, plain_path, read_json, sha256
 
 _INVALID = (OSError, ValueError, KeyError, TypeError, SafetensorError, Image.DecompressionBombError)
 _STATISTICS = ("trained_examples", "seconds", "setup_seconds", "update_seconds", "save_seconds",
-               "preview_seconds", "sample_errors", "cache_reads", "ram_cache_hits",
+               "validation_loss", "validation_step", "validation_examples", "best_validation_loss",
+               "best_validation_step", "validation_seconds", "preview_seconds", "sample_errors", "cache_reads", "ram_cache_hits",
                "ram_cache_peak_bytes", "peak_allocated_mib", "peak_reserved_mib", "peak_process_mib")
 
 

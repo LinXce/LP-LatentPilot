@@ -26,11 +26,11 @@ from .files import (
     unchanged,
     validate_name,
 )
-from .identity import execution_identity, snapshot_config, verify_identity
+from .identity import execution_identity, snapshot_config, snapshot_defaults, verify_identity
 from .plan import training_plan
 from .runtime import event, event_record
 from .snapshots import publish, read_inputs
-from .validation import check_resume_source, preflight
+from .validation import check_resume_source, preflight, verify_adapter_sources
 
 
 def reserve(output, managed):
@@ -69,6 +69,7 @@ class Run:
     interrupted: bool = False
     journal_failed: bool = False
     resume_source: dict | None = None
+    adapter_sources: dict | None = None
 
     selection: Selection = field(init=False, repr=False)
     resources: dict = field(init=False, repr=False, default_factory=dict)
@@ -79,7 +80,11 @@ class Run:
 
     def __post_init__(self):
         self.selection = registry.REGISTRY.resolve(self.cfg)
-        self._configuration = fingerprint([self.cfg, self.parts, self.resume_source])
+        self._configuration = fingerprint([self.cfg, self.parts, self.resume_source, self.adapter_sources])
+
+    def check_initialization(self):
+        check_resume_source(self.cfg, self.resume_source)
+        verify_adapter_sources(self.cfg, self.selection, self.adapter_sources)
 
     @property
     def component(self):
@@ -125,7 +130,7 @@ class Run:
         if name not in STAGES:
             raise UserError(f"未知任务阶段 {name}")
         with lock(self.directory):
-            if (fingerprint([self.cfg, self.parts, self.resume_source]) != self._configuration
+            if (fingerprint([self.cfg, self.parts, self.resume_source, self.adapter_sources]) != self._configuration
                     or manifest_digest(self.inputs) != self.inputs["digest"]):
                 raise UserError("组件或配置在任务绑定后发生变化，拒绝启动阶段")
             if self._snapshot != fingerprint(read_json(plain_path(self.directory / "resolved.json"))):
@@ -149,7 +154,7 @@ class Run:
                         if sig is not None:
                             old[sig] = signal.signal(sig, interrupt)
                     if name == "train":
-                        check_resume_source(self.cfg, self.resume_source)
+                        self.check_initialization()
                     unchanged(self.parts)
                     check_data(self.cfg["data"], self.inputs)
                     yield
@@ -194,14 +199,15 @@ def prepare(cfg, *, run_id=None, managed=False, control=None, stage_request=None
     manifest = checked.manifest
     directory = reserve(out, managed)
     ctrl = external or control_dir(directory, key, None)
-    run = Run(directory, key, cfg, parts, manifest, ctrl, resume_source=checked.resume_source)
+    run = Run(directory, key, cfg, parts, manifest, ctrl, resume_source=checked.resume_source,
+              adapter_sources=checked.adapter_sources)
     # An exclusive marker protects races with managed, pre-created directories.
     identity = run.identity
     with lock(directory):
         run._snapshot = publish(directory, {
             "engine_version": __version__, "run_id": key, "config": cfg,
             "directory": str(directory), **selection.ids, "components": parts,
-            "resume_source": run.resume_source,
+            "resume_source": run.resume_source, "adapter_sources": run.adapter_sources,
             "identity": identity, "contract": identity["contract"], "control": str(ctrl),
         }, manifest)
     run.emit("prepared", **selection.ids, directory=str(directory), items=len(manifest["samples"]),
@@ -227,7 +233,7 @@ def reopen(cfg, directory, run_id, control=None, *, refresh=False):
 def _open(cfg, directory, run_id, control, *, refresh):
     data = read_json(plain_path(directory / "resolved.json"))
     key = validate_name(run_id, "run_id")
-    original = snapshot_config(data)
+    original = snapshot_defaults(snapshot_config(data))
     if "ram_cache_mib" not in original["runtime"]:
         amount = COMMON_FIELDS["runtime.ram_cache_mib"].default
         original = {**original, "runtime": {**original["runtime"], "ram_cache_mib": amount}}
@@ -244,12 +250,12 @@ def _open(cfg, directory, run_id, control, *, refresh):
         raise UserError("准备后的模型文件清单损坏或发生改变")
     manifest = read_inputs(directory, data, recover=refresh)
     run = Run(directory, key, cfg, data["components"], manifest, ctrl,
-              resume_source=data.get("resume_source"))
+              resume_source=data.get("resume_source"), adapter_sources=data.get("adapter_sources"))
     verify_identity(data["identity"], run.identity)
     run._snapshot = fingerprint(data)
     if refresh:
         unchanged(run.parts)
-        check_resume_source(cfg, run.resume_source)
+        run.check_initialization()
         inputs = build_manifest(cfg, run.parts)
         training_plan(cfg["training"], inputs["samples"])
         run.inputs = inputs

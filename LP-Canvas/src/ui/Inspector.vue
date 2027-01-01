@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import LayerPicker from './LayerPicker.vue'
+import LayerSummary from './LayerSummary.vue'
 import SharedInputs from './SharedInputs.vue'
 import ProjectionPicker from './ProjectionPicker.vue'
 import { fallback, inheritedKeys, selectionValues } from '../flow/groupValues'
@@ -154,7 +155,7 @@ const fields = computed(() => {
       placeholder:
         n.kind === 'layer_group' && inheritedKeys.includes(k) ? fallback(doc.value, n, k) : undefined,
       allowed:
-        (n.kind === 'value' || enabled(k, values)) &&
+        (n.kind === 'value' || enabled(k, values, n.kind)) &&
         (k !== 'sample.use_ema' ||
           !affected.value.length ||
           affected.value.some((t) => Number(effective(doc.value, t)['training.ema_window'] ?? 0) > 0)),
@@ -164,6 +165,14 @@ const fields = computed(() => {
     .sort((a, b) => a.order - b.order)
 })
 const layerParams = computed(() => (current.value ? selectionValues(doc.value, current.value) : {}))
+const microbatch = computed(() => {
+  const n = current.value
+  if (!n || !['train', 'batch'].includes(n.kind)) return
+  const p = effective(doc.value, n)
+  const size = Number(p['training.batch_size'] ?? 1),
+    steps = Number(p['training.gradient_accumulation_steps'] ?? 1)
+  return { size, steps, total: size * steps }
+})
 const askReset = ref(false)
 const cleared = computed(() =>
   Object.keys(current.value?.params || {}).filter(
@@ -228,6 +237,24 @@ function duplicateSelection() {
       </label>
       <div class="scroll" :key="current.id">
         <SharedInputs :host="current" />
+        <LayerSummary
+          v-if="['adapter', 'new_lora', 'layers', 'layer_group'].includes(current.kind)"
+          :flow="doc"
+          :node="current"
+        />
+        <p v-if="microbatch" class="tip batch-upper">
+          每次更新最多 {{ microbatch.size }} × {{ microbatch.steps }} =
+          {{ microbatch.total }} 个样本。实际数量受分桶、动态批次和尾批影响。
+        </p>
+        <p class="tip" v-if="current.kind === 'validation'">
+          按图片内容固定划分。也可以在数据子集启用「仅用于验证」，此处比例保持 0。每次使用同一批图片和噪声。
+        </p>
+        <p class="tip" v-if="current.kind === 'grad_monitor'">
+          间隔设为正数后，可在训练曲线的指标面板查看分层梯度与权重变化。仅 LoRA 支持输入通道统计。
+        </p>
+        <p class="tip" v-if="current.kind === 'comparison'">
+          接收多个训练任务的指标，也可对比同一分支的历史记录。比较时读取提交快照，草稿修改不会改变历史。
+        </p>
         <p class="tip" v-if="current.kind === 'layer_group'">
           未填的 Rank 和 Alpha 沿用「新建 LoRA」，学习率跟随各任务的优化器。同一层的同一投影只能分给一组。
         </p>
@@ -403,7 +430,7 @@ function duplicateSelection() {
                 v-else-if="o.f.path || o.key === 'model.search_dirs'"
                 :field="o.key"
                 :value="o.value"
-                :disabled="readonly"
+                :disabled="readonly || !o.allowed"
                 @change="setField(current!, o.key, $event)"
               />
               <LayerPicker
@@ -442,7 +469,23 @@ function duplicateSelection() {
             </div>
           </div>
         </div>
-        <template v-if="current.kind === 'preview'">
+        <template v-if="['plan_preview', 'statistics'].includes(current.kind)">
+          <p class="tip">
+            {{
+              current.kind === 'statistics'
+                ? '连接数据集即可统计分辨率与重复文件。接入底模读取本地分词器，接入批次对照每轮分布。'
+                : '接入训练任务的指标端口。预览会核对数据和模型，不下载文件，也不会将训练加入队列。'
+            }}
+          </p>
+          <button
+            class="primary"
+            :disabled="!online || readonly || !!warnings.length"
+            @click="preflight(current.kind, current.id)"
+          >
+            {{ current.kind === 'statistics' ? '统计数据集' : '预览训练计划' }}
+          </button>
+        </template>
+        <template v-else-if="current.kind === 'preview'">
           <p class="tip">
             {{
               canPreview

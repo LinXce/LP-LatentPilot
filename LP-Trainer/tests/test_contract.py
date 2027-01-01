@@ -82,6 +82,66 @@ class ContractTests(unittest.TestCase):
             with self.subTest(field), self.assertRaises(UserError):
                 verify_identity(changed, first.identity)
 
+    def test_channel_file_only_needed_for_new_training(self):
+        import tomllib
+
+        from lp_trainer.recovery import recover_exports
+        from lp_trainer.report import summarize_run
+
+        file = self.root / "manual.safetensors"
+        raw = tomllib.loads(self.path.read_text(encoding="utf8"))
+        raw["lora"].update(targets="custom", blocks=[0], projections=["q"],
+                           down_init="weight_svd", svd_drop_loud=1, channel_stats=file.name)
+        save_file({"layers.0.proj.q": torch.arange(32).to(torch.bfloat16)}, file)
+
+        def fit():
+            run = prepare(config.parse(raw, self.root))
+            for kind in ("latents", "text"):
+                with run.stage("cache-" + kind):
+                    self.assertEqual(encode(run, kind), 0)
+            with run.stage("train"):
+                self.assertEqual(train(run), 0)
+            return run
+
+        first = fit()
+        saved = first.directory / "checkpoints/step_00000002"
+        file.unlink()
+        with self.assertRaisesRegex(UserError, "channel_stats"):
+            config.parse(raw, self.root)
+        summary = summarize_run(first.directory)
+        self.assertEqual(summary["integrity"], "verified", summary)
+        self.assertTrue(recover_exports(saved, self.root / "recovered-svd")["exports"])
+        raw["resume"] = {"state": str(saved)}
+        self.assert_equal_trajectory(first, fit())
+
+    def test_reopen_031_with_explicit_opt_in_defaults_preserves_snapshot(self):
+        from lp_trainer.identity import OPTIONAL_DEFAULTS
+
+        first = prepare(config.load(self.path))
+        source = first.directory / "resolved.json"
+        snapshot = read_json(source)
+        snapshot["engine_version"] = snapshot["identity"]["version"] = "0.3.1.dev1"
+        snapshot.pop("adapter_sources", None)
+        original = snapshot["config"]
+        for section, additions in OPTIONAL_DEFAULTS.items():
+            for option in additions:
+                original.get(section, {}).pop(option, None)
+        write_json(source, snapshot)
+        before = sha256(source)
+        for cfg in (original, config.load(self.path)):
+            opened = reopen(cfg, first.directory, first.run_id)
+            self.assertEqual(opened.cfg, first.cfg)
+            self.assertEqual(opened.identity, first.identity)
+        for section, option, value in (("data", "validation_split", .2),
+                                       ("training", "gradient_every", 5),
+                                       ("lora", "down_init", "weight_svd")):
+            cfg = config.load(self.path)
+            cfg[section][option] = value
+            with self.subTest(option=option), self.assertRaisesRegex(UserError, "配置"):
+                reopen(cfg, first.directory, first.run_id)
+        self.assertNotIn("down_init", original["lora"])
+        self.assertEqual(sha256(source), before)
+
     def test_reopen_030_snapshot_without_changing_its_default_or_files(self):
         first = self.fit()
         source = first.directory / "resolved.json"

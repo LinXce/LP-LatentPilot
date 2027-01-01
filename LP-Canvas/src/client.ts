@@ -1,5 +1,6 @@
 import { computed, ref, shallowRef } from 'vue'
 import { offline } from './flow/graph'
+import { nodeSearch } from './flow/nodeSearch'
 import type { Capabilities, Catalog, Issue, Place, Snapshot } from './flow/types'
 
 const prefix = '/api/v1'
@@ -7,6 +8,7 @@ let token = ''
 let session: Promise<string> | undefined
 export const snapshot = shallowRef<Snapshot>(offline)
 export const specs = computed(() => snapshot.value.capabilities.nodes)
+export const matchesNode = computed(() => nodeSearch(snapshot.value))
 export const online = ref(false)
 export const connecting = ref(false)
 export const reason = ref('')

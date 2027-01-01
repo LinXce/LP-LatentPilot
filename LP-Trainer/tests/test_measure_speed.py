@@ -35,6 +35,25 @@ class MeasurementTests(unittest.TestCase):
         self.assertIsNone(self.measure(3)["steady_it_s"])
         self.assertEqual(self.measure(0)["steady_it_s"], 0.5)
 
+    def test_microbatches_are_not_optimizer_steps_and_validation_time_is_separate(self):
+        old = self.measure()
+        self.assertIsNone(old["microbatch_counts"])
+        self.assertEqual(old["validation_seconds"], 0.)
+        counts = [{"size": 1, "batches": 3}, {"size": 2, "batches": 1}]
+        self.report.update(microbatch_counts=counts, seconds=13.5, validation_seconds=1.5)
+        result = self.measure()
+        self.assertEqual(result["microbatch_counts"], counts)
+        self.assertEqual(result["validation_seconds"], 1.5)
+        self.assertEqual(result["update_it_s"], .5)
+        for bad in ([], [{"size": 5, "batches": 1}], [{"size": True, "batches": 5}],
+                    [{"size": 1, "batches": 2}, {"size": 1, "batches": 3}]):
+            self.report.update(microbatch_counts=bad)
+            with self.assertRaisesRegex(ValueError, "微批统计"):
+                self.measure()
+        self.report.update(microbatch_counts=counts, validation_seconds=float("nan"))
+        with self.assertRaisesRegex(ValueError, "验证耗时"):
+            self.measure()
+
     def test_damaged_history_is_not_a_benchmark(self):
         for changes in ({"run_id": "other"}, {"step": 9}, {"update_seconds": 4}, {"examples": 99}):
             old = self.events[-1]

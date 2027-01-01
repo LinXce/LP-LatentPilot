@@ -1,5 +1,6 @@
 """Optional LoRA down projection initialization, validated before model loading."""
 
+import json
 from pathlib import Path
 
 from ..components.base import Field
@@ -30,9 +31,23 @@ def check_options(options):
         raise UserError("lora.channel_mean 只用于 weight_svd_nodc")
     if options.get("channel_stats") and not options.get("svd_drop_loud"):
         raise UserError("lora.channel_stats 需要 svd_drop_loud 大于 0")
-    for key in ("channel_mean", "channel_stats"):
-        if options.get(key) and not Path(options[key]).is_file():
-            raise UserError(f"lora.{key} 请选择本地 safetensors 文件")
+
+
+def _bf16_vector(file, header, name, size):
+    """NumPy lacks BF16. Read the selected vector only, after safe_open verified the file."""
+    import numpy as np
+
+    if not header:
+        length = int.from_bytes(file.read(8), "little")
+        if length > 100_000_000:
+            raise UserError("校准文件头过大")
+        header.update(offset=8 + length, tensors=json.loads(file.read(length)))
+    start, end = header["tensors"][name]["data_offsets"]
+    if start < 0 or end - start != 2 * size:
+        raise UserError(f"校准文件的 BF16 向量长度不符 {name}")
+    file.seek(header["offset"] + start)
+    bits = np.frombuffer(file.read(2 * size), dtype="<u2", count=size).astype("<u4")
+    return (bits << 16).view("<f4")
 
 
 def check_files(options, layout):
@@ -42,12 +57,20 @@ def check_files(options, layout):
             continue
         from safetensors import SafetensorError, safe_open
         try:
-            with safe_open(path, framework="numpy") as src:
+            import numpy as np
+
+            header = {}
+            with safe_open(path, framework="numpy") as src, Path(path).open("rb") as file:
                 for name, (cols, _) in layout.items():
                     info = src.get_slice(name)
                     if info.get_shape() != [cols] or info.get_dtype() not in ("F16", "BF16", "F32", "F64"):
                         raise UserError(f"lora.{key} 的通道数或精度不匹配 {name}")
-        except (SafetensorError, KeyError, OSError) as exc:
+                    with np.errstate(over="ignore", invalid="ignore"):
+                        values = (_bf16_vector(file, header, name, cols) if info.get_dtype() == "BF16"
+                                  else src.get_tensor(name).astype(np.float32, copy=False))
+                    if not np.isfinite(values).all() or (key == "channel_stats" and (values < 0).any()):
+                        raise UserError(f"lora.{key} 含无效统计值 {name}")
+        except (SafetensorError, KeyError, OSError, TypeError, OverflowError) as exc:
             raise UserError(f"lora.{key} 缺少目标投影或文件不完整 {exc}") from exc
 
 

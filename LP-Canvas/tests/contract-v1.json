@@ -31,6 +31,57 @@
       }
     },
     {
+      "id": "fine_control",
+      "state": "ready",
+      "flow": {
+        "format": 1,
+        "id": "flow_layers",
+        "revision": 1,
+        "name": "分层 LoRA 与验证集",
+        "target": "train",
+        "nodes": [
+          {"id":"model","kind":"model","version":1,"x":332,"y":0,"params":{"components.base_model":"moss_image_base","model.root":"@models_pipeline","model.offline":true}},
+          {"id":"rank","kind":"value","version":1,"x":0,"y":224,"params":{"lora.rank":4}},
+          {"id":"layers","kind":"layers","version":1,"x":0,"y":448,"params":{"lora.blocks":[0,1],"lora.targets":"custom","lora.projections":["q","v"]}},
+          {"id":"attn","kind":"layer_group","version":1,"x":332,"y":240,"params":{"lora.alpha":8,"training.learning_rate":0.00003}},
+          {"id":"ffn","kind":"layer_group","version":1,"x":332,"y":496,"params":{"lora.blocks":[1],"lora.targets":"ffn","lora.alpha":4}},
+          {"id":"init","kind":"lora_init","version":1,"x":332,"y":754,"params":{"lora.down_init":"weight_svd_nodc"}},
+          {"id":"channels","kind":"calibration","version":1,"x":332,"y":980,"params":{"lora.svd_drop_loud":1,"lora.calibration_samples":2}},
+          {"id":"adapter","kind":"new_lora","version":1,"x":675,"y":180,"params":{"lora.up_lr_ratio":2}},
+          {"id":"subset","kind":"subset","version":1,"x":675,"y":640,"params":{"data.directory":"@data_synthetic"}},
+          {"id":"validation","kind":"validation","version":1,"x":675,"y":858,"params":{"data.validation_split":0.33,"data.validation_every":1}},
+          {"id":"dataset","kind":"dataset","version":1,"x":1010,"y":570,"params":{"data.resolution":64}},
+          {"id":"output","kind":"output","version":1,"x":1010,"y":0,"params":{"output.name":"tiny-group","output.parent":"@output_runs","training.save_every":2}},
+          {"id":"runtime","kind":"runtime","version":1,"x":1010,"y":830,"params":{"runtime.device":"cpu","training.precision":"fp32","runtime.prefetch_batches":1}},
+          {"id":"optimizer","kind":"optimizer","version":1,"x":1010,"y":1080,"params":{"training.optimizer":"muon"}},
+          {"id":"batch","kind":"batch","version":1,"x":1010,"y":1350,"params":{"training.batch_size":2,"training.max_batch_tokens":200,"training.dynamic_batch_size":true}},
+          {"id":"monitor","kind":"grad_monitor","version":1,"x":1010,"y":1630,"params":{"training.gradient_every":1}},
+          {"id":"train","kind":"train","version":1,"x":1355,"y":408,"params":{"training.max_steps":4,"training.seed":42}},
+          {"id":"compare","kind":"comparison","version":1,"x":1698,"y":530,"params":{}}
+        ],
+        "edges": [
+          {"source":"model","target":"adapter","out":"base","port":"base"},
+          {"source":"layers","target":"attn","out":"layers","port":"layers"},
+          {"source":"rank","target":"attn","out":"value","port":"value"},
+          {"source":"rank","target":"ffn","out":"value","port":"value"},
+          {"source":"attn","target":"adapter","out":"group","port":"group"},
+          {"source":"ffn","target":"adapter","out":"group","port":"group"},
+          {"source":"init","target":"adapter","out":"lora_init","port":"lora_init"},
+          {"source":"channels","target":"adapter","out":"calibration","port":"calibration"},
+          {"source":"adapter","target":"train","out":"adapted","port":"adapted"},
+          {"source":"subset","target":"dataset","out":"subset","port":"subset"},
+          {"source":"validation","target":"dataset","out":"validation","port":"validation"},
+          {"source":"dataset","target":"train","out":"data","port":"data"},
+          {"source":"output","target":"train","out":"output","port":"output"},
+          {"source":"runtime","target":"train","out":"runtime","port":"runtime"},
+          {"source":"optimizer","target":"train","out":"optimizer","port":"optimizer"},
+          {"source":"batch","target":"train","out":"batch","port":"batch"},
+          {"source":"monitor","target":"train","out":"grad_monitor","port":"grad_monitor"},
+          {"source":"train","target":"compare","out":"metrics","port":"metrics"}
+        ]
+      }
+    },
+    {
       "id": "valid",
       "state": "ready",
       "flow": {

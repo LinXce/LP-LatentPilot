@@ -44,11 +44,24 @@ def estimate(cfg, part, samples, trainable, tokens, stride):
              2 * dim * dit["latent_channels"] + dim * dit["freq_dim"] +
              (depth + 2) * (2 * dim + 2 * (dim // dit["num_heads"])) +
              2 * (5 * dim + 2 * hidden) + 13 * dim) * element
-    groups = Counter()
-    for sample in samples:
-        groups[tuple(sample["bucket"])] += sample["repeats"]
-    rows = max((w // stride * (h // stride) + (tokens or 0)) * min(n, args["batch_size"])
-               for (w, h), n in groups.items())
+    from ...plan import buckets, uses_tokens
+    if uses_tokens(args):
+        groups = buckets(args, samples)
+        rows = max(g.longest * min(g.kept, g.size) for g in groups)
+        rows = max(rows, max((s["image_tokens"] + s["budget_text"] for s in samples
+                              if s.get("validation")), default=0))
+        tokens = max(s["budget_text"] for s in samples)
+    else:
+        counts = Counter()
+        for sample in samples:
+            if not sample.get("validation"):
+                counts[tuple(sample["bucket"])] += sample["repeats"]
+        for sample in samples:
+            if sample.get("validation"):
+                bucket = tuple(sample["bucket"])
+                counts[bucket] = max(1, counts[bucket])
+        rows = max((w // stride * (h // stride) + (tokens or 0)) * min(n, args["batch_size"])
+                   for (w, h), n in counts.items())
     sequence = rows * dim * element
     saved = sequence * depth if args["gradient_checkpointing"] else 0
     paged = runtime["activation_offload"] and runtime["device"] == "cuda"

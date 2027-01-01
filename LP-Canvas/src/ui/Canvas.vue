@@ -8,7 +8,7 @@ import DenseCards from './DenseCards.vue'
 import { color, icons, bounds } from '../flow/visual'
 import type { Block } from '../flow/types'
 import { branchIndex } from '../flow/branches'
-import { specs } from '../client'
+import { matchesNode, specs } from '../client'
 import BlockCard from './BlockCard.vue'
 import BlankGraph from './BlankGraph.vue'
 const {
@@ -58,7 +58,7 @@ const options = computed(() => {
   const from = popup.value?.origin
   const kind = doc.value.nodes.find((n) => n.id === from?.node)?.kind ?? ''
   return Object.entries(specs.value).filter(([k, s]) => {
-    if (!(s.title + k).toLowerCase().includes(needle.value.toLowerCase())) return false
+    if (!matchesNode.value(k, needle.value)) return false
     if (!from) return true
     if (from.side === 'out') return s.inputs.some((i) => i.types.includes(from.id))
     const types = specs.value[kind]?.inputs.find((i) => i.id === from.id)?.types ?? []

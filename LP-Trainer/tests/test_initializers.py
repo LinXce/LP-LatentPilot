@@ -5,9 +5,9 @@ import unittest
 import torch
 
 from lp_trainer.files import UserError
-from lp_trainer.methods.lora import LoRALinear
-from lp_trainer.methods.svd import initialize_matrix, base_weight
 from lp_trainer.methods.init_options import check_basis, check_options
+from lp_trainer.methods.lora import LoRALinear
+from lp_trainer.methods.svd import base_weight, initialize_matrix
 from lp_trainer.models.quant import FrozenProjection, rotate_groups
 from lp_trainer.optimization import make_optimizer
 
@@ -40,6 +40,32 @@ class Initialization(unittest.TestCase):
         q = torch.randint(-100, 100, (16, 16), dtype=torch.int8)
         frozen = FrozenProjection(q, scale=torch.ones(16), rotation=4, dtype=torch.float32)
         torch.testing.assert_close(base_weight(frozen, torch.device("cpu")), rotate_groups(q.float(), 4))
+
+    def test_manual_vectors_checked_in_float32_before_loading_a_model(self):
+        import tempfile
+        from pathlib import Path
+
+        from safetensors.torch import save_file
+
+        from lp_trainer.methods.init_options import check_files
+
+        with tempfile.TemporaryDirectory() as root:
+            file = Path(root) / "examples.safetensors"
+            layout = {"a": (3, 8), "b": (4, 8)}
+            for dtype in (torch.float16, torch.bfloat16, torch.float32, torch.float64):
+                with self.subTest(dtype=dtype):
+                    data = {"a": torch.arange(3, dtype=dtype), "b": torch.arange(-2, 2, dtype=dtype)}
+                    save_file(data, file)
+                    check_files({"channel_mean": str(file)}, layout)
+                    with self.assertRaisesRegex(UserError, "channel_stats.*无效"):
+                        check_files({"channel_stats": str(file)}, layout)
+                    data["b"][2] = float("nan")
+                    save_file(data, file)
+                    with self.assertRaisesRegex(UserError, "channel_mean.*无效"):
+                        check_files({"channel_mean": str(file)}, layout)
+            save_file({"a": torch.full((3,), 1e120, dtype=torch.float64)}, file)
+            with self.assertRaisesRegex(UserError, "无效统计值"):
+                check_files({"channel_mean": str(file)}, {"a": layout["a"]})
 
     def test_invalid_windows_and_calibration(self):
         for bad in ({"svd_drop_loud": 3}, {"down_init": "weight_svd", "svd_slice_count": 1, "svd_slice": 1}):

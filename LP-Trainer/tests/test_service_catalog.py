@@ -14,9 +14,9 @@ from lp_trainer.config import schema
 class ServiceCatalog(unittest.TestCase):
     def test_four_contracts_cover_native_schema_and_ports(self):
         snap = snapshot()
-        self.assertEqual((len(snap["catalogs"]), len(NODES)), (4, 36))
-        self.assertEqual(len(NODES["train"]["inputs"]), 12)
-        self.assertEqual(len(MODULES), 18)
+        self.assertEqual((len(snap["catalogs"]), len(NODES)), (4, 41))
+        self.assertEqual(len(NODES["train"]["inputs"]), 13)
+        self.assertEqual(len(MODULES), 20)
         for kind, module in MODULES.items():
             inputs = {p["id"]: p for p in NODES[module.host]["inputs"]}
             self.assertTrue(inputs[kind]["module"])

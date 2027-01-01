@@ -26,6 +26,9 @@ export function eventText(e: EventRow) {
   if (e.event === 'status' && e.status) return statuses[e.status] + (e.stage ? ' · ' + stages[e.stage] : '')
   if (e.event === 'cache')
     return stages[e.stage!] + ' ' + e.items + ' / ' + e.total + ' · 共享命中 ' + e.shared_hits
+  if (e.event === 'validating') return '第 ' + e.step + ' 步验证 ' + e.completed + ' / ' + e.total
+  if (e.event === 'calibrating') return '通道校准 ' + e.completed + ' / ' + e.total
+  if (e.event === 'initializing') return 'SVD 初始化 ' + e.completed + ' / ' + e.total
   if (e.event === 'sample_progress')
     return '第 ' + e.step + ' 步 · 采样 ' + e.iteration + ' / ' + e.iterations
   if (e.event === 'stage') return stages[e.stage!] + (String(e.status) === 'completed' ? ' 完成' : ' 开始')

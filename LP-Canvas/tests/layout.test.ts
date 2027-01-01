@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { example, link, newBlock, offline } from '../src/flow/graph.ts'
-import { resizedView, layout, width, height, curve, pinAt } from '../src/flow/visual.ts'
+import { fit, resizedView, layout, width, height, curve, pinAt } from '../src/flow/visual.ts'
 import type { Workflow } from '../src/flow/types.ts'
 
 function checkGeometry(w: Workflow) {
@@ -53,6 +53,28 @@ test('TOML layout and optional branches leave each train input unobstructed and 
       assert.deepEqual(layout({ ...w, nodes }), nodes)
       checkGeometry({ ...w, nodes })
     }
+})
+
+test('expanded training inputs stay clear of each other and keep controls visible on a desktop', () => {
+  const w = example()
+  for (const kind of ['runtime', 'batch', 'noise', 'loss', 'ema', 'grad_monitor']) {
+    w.nodes.push(newBlock(kind, 0, 0, {}, kind))
+    w.edges.push(link(kind, 'train', kind))
+  }
+  w.nodes = layout(w)
+  checkGeometry(w)
+  for (const a of w.nodes)
+    for (const b of w.nodes) {
+      if (a !== b)
+        assert.ok(
+          a.x + width(a) <= b.x ||
+            b.x + width(b) <= a.x ||
+            a.y + height(a) <= b.y ||
+            b.y + height(b) <= a.y,
+          a.kind + ' overlaps ' + b.kind,
+        )
+    }
+  assert.ok(fit(w.nodes, 920, 805).zoom >= 0.46)
 })
 
 test('opening and closing the monitor keeps a small off-centre graph visible, magnified views keep their centre', () => {

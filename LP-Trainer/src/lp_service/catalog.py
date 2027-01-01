@@ -25,9 +25,12 @@ NAMES = {
     "weights": "权重初始化",
     "train": "训练任务",
     "chart": "训练曲线",
+    "comparison": "实验对比",
     "gallery": "采样对比",
     "artifacts": "保存点与权重",
     "preview": "预处理预览",
+    "statistics": "数据集统计",
+    "plan_preview": "训练计划预览",
 }
 OUTPUTS = {
     "model": ("base", "底模"),
@@ -71,6 +74,7 @@ SUBSET = {
     "weight",
     "flip",
     "alpha_mask",
+    "validation_only",
 }
 SPECIAL = {"schema_version", "architecture", "variant"}
 ROOT_FIELDS = {
@@ -129,6 +133,10 @@ def nodes():
         result[key]["inputs"] = [socket(*spec)]
         result["train"]["outputs"].append(socket(*spec))
     result["preview"]["inputs"] = [socket("data", "数据集")]
+    result["statistics"]["inputs"] = [socket("data", "数据集"), socket("base", "底模", optional=True),
+                                       socket("batch", "批次", optional=True)]
+    result["comparison"]["inputs"] = [socket("metrics", "训练任务", many=True)]
+    result["plan_preview"]["inputs"] = [socket("metrics", "训练任务")]
     for kind, part in MODULES.items():
         result[kind] = dict(
             title=part.title, version=1, inputs=[], outputs=[socket(kind, part.label)],
@@ -138,9 +146,9 @@ def nodes():
     result["layer_group"]["inputs"].append(dict(socket("layers", "训练范围", optional=True), module=True))
     result["layer_group"]["fields"] = [*MODULES["layers"].fields, "lora.rank", "lora.alpha",
                                       "training.learning_rate"]
-    result["new_lora"]["inputs"].append(socket("group", "分组", many=True, optional=True))
+    result["new_lora"]["inputs"].insert(1, socket("group", "分组", many=True, optional=True))
     for kind, item in result.items():
-        if kind not in {"value", "model", "state", "weights", "preview", "dit", "text_encoder",
+        if kind not in {"value", "model", "state", "weights", "preview", "statistics", "plan_preview", "comparison", "dit", "text_encoder",
                         "tokenizer", "vae", *OBSERVERS}:
             item["inputs"].append(socket("value", "共享参数", many=True, optional=True))
     return result
@@ -176,6 +184,9 @@ def capabilities():
             "preview",
             "lora_design",
             "layer_groups",
+            "batch_planning",
+            "experiments",
+            "metric_windows",
         ],
         limits={"nodes": 1000, "edges": 4000},
     )

@@ -4,7 +4,13 @@ import { readFile } from 'node:fs/promises'
 await withPage(async (page, server) => {
   const read = async () => page.evaluate(() => JSON.parse(localStorage.getItem('lp.canvas.workflow.v1')))
   await page.locator('.library input').fill('gradient_accumulation')
-  assert.equal(await page.locator('.library .entry').count(), 1)
+  const kinds = () =>
+    page.locator('.library .entry').evaluateAll((nodes) => nodes.map((n) => n.dataset.kind).sort())
+  assert.deepEqual(await kinds(), ['batch', 'train'])
+  await page.locator('.library input').fill('lora.rank')
+  assert.deepEqual(await kinds(), ['adapter', 'layer_group', 'new_lora'])
+  await page.locator('.library input').fill('lora.svd_drop_loud')
+  assert.deepEqual(await kinds(), ['adapter', 'calibration', 'new_lora'])
   await page.locator('.library input').fill('')
   const header = page.locator('[data-node=model] header strong')
   await header.click()

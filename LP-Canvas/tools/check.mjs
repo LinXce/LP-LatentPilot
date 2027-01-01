@@ -21,6 +21,8 @@ const checks = [
   'check-modules',
   'check-lora',
   'check-groups',
+  'check-budget',
+  'check-experiments',
   'check-dense',
   'check-layout',
   'check-file',
@@ -38,6 +40,8 @@ if (
   !pick.length ||
   suite.includes('check-logpages') ||
   suite.includes('check-modules') ||
+  suite.includes('check-budget') ||
+  suite.includes('check-experiments') ||
   suite.includes('check-groups') ||
   suite.includes('check-lora')
 ) {

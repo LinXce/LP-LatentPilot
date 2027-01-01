@@ -43,5 +43,5 @@ export function estimateLoRA(count: number, names: string[], rank: number) {
     ffn_up_gate: 19456,
     ffn_down: 11264,
   }
-  return count * rank * names.reduce((n, key) => n + (size[key] ?? 0), 0)
+  return count * rank * names.reduce((n, key) => n + (Object.hasOwn(size, key) ? size[key] : 0), 0)
 }

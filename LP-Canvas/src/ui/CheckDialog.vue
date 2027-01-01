@@ -11,6 +11,7 @@ import {
   ArrowUpRight,
   CloudDownload,
 } from '@lucide/vue'
+import BatchReport from './BatchReport.vue'
 import Modal from './Modal.vue'
 import { check as info, dismiss, bytes, checkedFlow } from '../flow/preflight'
 import { download, jump } from '../flow/editor'
@@ -25,13 +26,17 @@ const which = computed(() => {
     : ''
 })
 const heading = computed(() =>
-  info.value?.scope === 'preview'
-    ? '预处理预览'
-    : info.value?.scope === 'model'
-      ? '模型检查'
-      : info.value?.scope === 'dataset'
-        ? '数据集检查'
-        : '训练预检',
+  info.value?.scope === 'statistics'
+    ? '数据集统计'
+    : info.value?.scope === 'plan_preview'
+      ? '训练计划预览'
+      : info.value?.scope === 'preview'
+        ? '预处理预览'
+        : info.value?.scope === 'model'
+          ? '模型检查'
+          : info.value?.scope === 'dataset'
+            ? '数据集检查'
+            : '训练预检',
 )
 const stateText = {
   checking: '正在读取本地文件',
@@ -149,7 +154,7 @@ function saveNative() {
       <div v-if="tab === '概览'">
         <p v-if="info.reason" class="error">{{ info.reason }}</p>
         <p v-if="info.state === 'download'">以下文件有缺失，完整模型、目标层和显存检查需要在补齐后进行。</p>
-        <div v-if="info.plan && info.scope === 'train'" class="totals">
+        <div v-if="info.plan && ['train', 'plan_preview'].includes(info.scope)" class="totals">
           <span>
             图片
             <strong>{{ info.dataset?.image_files }}</strong>
@@ -168,12 +173,21 @@ function saveNative() {
           </span>
         </div>
         <div v-if="info.dataset && !info.examples">
-          <h4>训练数据 · {{ info.dataset.image_files }} 张图片</h4>
+          <h4>
+            {{ info.dataset.validation_files ? '全部数据' : '训练数据' }} ·
+            {{ info.dataset.image_files }} 张图片
+          </h4>
           <p>
             {{ info.dataset.examples_per_subset.length }} 个子集 ·
-            <template v-if="info.scope === 'train'">每轮 {{ info.plan?.batches }} 批 ·</template>
+            <template v-if="info.plan && ['train', 'statistics', 'plan_preview'].includes(info.scope)">
+              每轮 {{ info.plan?.batches }} 批 ·
+            </template>
             {{ info.dataset.unique_captions }} 条不同字幕 · 最长
             {{ info.dataset.longest_caption_chars }} 字符
+          </p>
+          <p v-if="info.dataset.validation_files" class="validation-summary">
+            训练 {{ info.dataset.training_files }} 张 · 验证 {{ info.dataset.validation_files }} 张 ·
+            每次验证 {{ info.dataset.validation_examples }} 张不同图片
           </p>
           <p v-if="info.dataset.duplicate_files" class="caution">
             按图片内容发现 {{ info.dataset.duplicate_files }} 个重复文件。
@@ -185,9 +199,11 @@ function saveNative() {
             </p>
           </details>
         </div>
+        <BatchReport v-if="['train', 'plan_preview', 'statistics'].includes(info.scope)" :info="info" />
         <section v-if="info.examples?.length" class="dataset-preview">
           <div class="preview-overview">
             <strong>{{ info.dataset?.image_files }} 张图片</strong>
+            <span v-if="info.dataset?.validation_files">验证 {{ info.dataset.validation_files }} 张</span>
             <span>{{ info.dataset?.examples_per_subset.length }} 个子集</span>
             <span>{{ info.dataset?.buckets.length }} 个分桶</span>
             <span>{{ info.dataset?.unique_captions }} 条不同字幕</span>
@@ -204,7 +220,8 @@ function saveNative() {
                   {{ item.name }}{{ item.flip ? ' · 水平翻转' : '' }}{{ item.alpha_mask ? ' · 蒙版' : '' }}
                 </strong>
                 <small>{{ item.size.join(' × ') }} → {{ item.bucket.join(' × ') }}</small>
-                <small>重复 {{ item.repeats }} 次 · 权重 {{ item.weight }}</small>
+                <small v-if="item.validation">仅用于验证 · 按图片内容去重</small>
+                <small v-else>重复 {{ item.repeats }} 次 · 权重 {{ item.weight }}</small>
                 <span>{{ item.prompt || '空字幕' }}</span>
               </figcaption>
             </figure>
@@ -246,6 +263,12 @@ function saveNative() {
           <p>
             {{ info.targets }} 个目标投影 · {{ info.estimates.trainable.toLocaleString() }} 个可训练参数 ·
             预估设备内存 {{ bytes(info.estimates.estimated_device_bytes) }}（含预留）
+          </p>
+          <p
+            v-if="String(info.effective?.runtime?.compute_mode ?? 'deterministic') !== 'deterministic'"
+            class="caution"
+          >
+            加速模式下相同种子也可能出现数值差异。需要复现实验时，请从第一次更新开始使用确定性模式。
           </p>
           <p v-for="g in info.estimates.groups" :key="g.index" class="group-estimate">
             <strong>{{ g.index ? '分组 ' + g.index : '调制层' }}</strong>

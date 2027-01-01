@@ -1,5 +1,6 @@
 import type { Block, Field, Spec, Workflow } from './types.ts'
 import { providers, shareable, grouped, groupScope } from './valueLinks.ts'
+import { layerPlan } from './layerPlan.ts'
 import { branchIndex, users } from './branches.ts'
 import { acceptsField, effective, parts } from './modules.ts'
 
@@ -18,6 +19,10 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   if (attached.some((e) => !spec.inputs.some((p) => p.id === e.port)))
     items.push({ message: '未知输入端口' })
   const p = effective(w, n)
+  if (grouped(w, n)) {
+    const overlap = layerPlan(w, n)?.conflict
+    if (overlap) items.push({ message: overlap, port: 'group' })
+  }
   if (n.kind === 'value' && Object.keys(n.params).length !== 1)
     items.push({ message: '请选择一个共享参数' })
   if (n.kind === 'value' && Object.keys(n.params).some((k) => !fields[k] || !shareable(k, fields[k])))
@@ -33,6 +38,34 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
     (Number(p['lora.svd_drop_loud']) > 0 || p['lora.channel_mean'] || p['lora.channel_stats'])
   )
     items.push({ field: 'lora.down_init', message: '使用通道校准时请选择 SVD 初始化' })
+  if (n.kind === 'adapter' || n.kind === 'new_lora') {
+    if (p['lora.channel_mean'] && p['lora.down_init'] === 'weight_svd')
+      items.push({ field: 'lora.down_init', message: '输入均值文件需要去均值 SVD' })
+    if (p['lora.channel_stats'] && !(Number(p['lora.svd_drop_loud']) > 0))
+      items.push({ field: 'lora.svd_drop_loud', message: '使用绝对均值文件时，排除通道数须大于 0' })
+  }
+  if (n.kind === 'train' && attached.some((e) => e.port === 'initial' && e.out === 'weights')) {
+    const adapter = branchIndex(w).byId.get(attached.find((e) => e.port === 'adapted')?.source ?? '')
+    if (adapter && (effective(w, adapter)['lora.down_init'] ?? 'kaiming') !== 'kaiming')
+      items.push({ port: 'initial', message: '已连接初始权重，请先移除 SVD 初始化和通道校准' })
+  }
+  if (Number(p['data.validation_split']) >= 1)
+    items.push({ field: 'data.validation_split', message: '验证集比例必须小于 1' })
+  if (n.kind === 'dataset') {
+    const subsets = attached
+      .filter((e) => e.port === 'subset')
+      .map((e) => branchIndex(w).byId.get(e.source))
+      .filter((s) => !!s)
+    const held = subsets.filter((s) => effective(w, s)['data.validation_only'] === true)
+    if (held.length && held.length === subsets.length)
+      items.push({ port: 'subset', message: '至少保留一个训练子集' })
+    if (held.length && Number(p['data.validation_split']) > 0)
+      items.push({ field: 'data.validation_split', message: '使用独立验证子集时，请将验证集比例设为 0' })
+  }
+  if (p['training.dynamic_batch_size'] && !p['training.max_batch_tokens'])
+    items.push({ field: 'training.max_batch_tokens', message: '动态批次需要正数 Token 预算' })
+  if (p['runtime.prefetch_batches'] && p['runtime.ram_cache_mib'] === 0)
+    items.push({ field: 'runtime.ram_cache_mib', message: '启用预取时需要非零内存缓存' })
   function missing(field: string, message: string) {
     if (!p[field]) items.push({ field, message })
   }

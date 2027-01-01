@@ -1,0 +1,86 @@
+# 六步联调示例。先改模型、数据、缓存和输出目录。至少准备两张内容不同的带字幕图片。
+# 参数用于看清分组和恢复行为。正式训练前按数据集调整步数、验证频率和预算。
+schema_version = 1
+
+[components]
+base_model = "moss_image_base"
+adapter = "lora"
+
+[model]
+root = "D:/ComfyUI/models/MOSS-Image-Base"
+transformer = "D:/ComfyUI/models/diffusion_models/moss-image-base-dit-int8-convrot.safetensors"
+text_encoder = "D:/ComfyUI/models/text_encoders/qwen3.5_9b_w4a8_gptq.safetensors"
+offline = true
+
+[data]
+directory = "D:/LP-Demo/datasets/study"
+caption_format = "text"
+resolution = 1040
+buckets = true
+max_tokens = 0
+validation_split = 0.15
+validation_seed = 42
+validation_every = 3
+validation_limit = 2
+
+[lora]
+rank = 16
+alpha = 16
+down_init = "weight_svd_nodc"
+svd_solver = "auto"
+svd_drop_loud = 3
+calibration_samples = 2
+up_lr_ratio = 2.0
+mod_rank = 4
+mod_alpha = 0
+
+# 同一个块可分开配置互不重叠的投影。没有列入分组的块投影不训练。
+[[lora.groups]]
+blocks = [10, 11, 35, 41]
+targets = "attention"
+rank = 16
+alpha = 32
+learning_rate = 0.00003
+
+[[lora.groups]]
+blocks = [35, 41]
+targets = "ffn"
+rank = 8
+alpha = 16
+learning_rate = 0.00005
+
+[training]
+precision = "bf16"
+optimizer = "muon"
+muon_batch = true
+learning_rate = 0.00005
+schedule = "cosine"
+warmup_steps = 1
+min_lr_ratio = 0.1
+batch_size = 2
+max_batch_tokens = 5000
+dynamic_batch_size = true
+token_bucketing = true
+gradient_accumulation_steps = 1
+max_steps = 6
+save_every = 3
+seed = 0
+ema_window = 0.1
+ema_device = "device"
+gradient_every = 2
+gradient_top_k = 3
+
+[runtime]
+compute_mode = "deterministic"
+activation_offload = false
+auto_offload = true
+offload_blocks = 36
+train_reserve_gib = 6.0
+vae_tiling = true
+cache_dir = "D:/LP-Demo/cache/precision"
+ram_cache_mib = 256
+prefetch_batches = 2
+
+[output]
+parent = "D:/LP-Demo/runs"
+name = "moss-study"

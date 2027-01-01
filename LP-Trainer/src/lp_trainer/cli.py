@@ -94,12 +94,12 @@ def check(cfg):
     out = cfg["output"]["directory"]
     if out and os.path.lexists(out):
         raise UserError(f"输出目录已存在 {out}")
-    checked = preflight(cfg, emit=lambda kind, **kw: event("check", kind, **kw))
+    checked = preflight(cfg, token_report=True, emit=lambda kind, **kw: event("check", kind, **kw))
     event("check", "checked", **checked.selection.ids,
           items=len(checked.samples), **asdict(checked.plan),
           buckets=sorted({tuple(s["bucket"]) for s in checked.samples}),
           target_layers=checked.target_count, estimates=checked.estimates,
-          dataset=summarize(checked.samples))
+          dataset=summarize(checked.samples, cfg["data"]), token_stats=checked.token_stats)
 
 
 def sequence(run, path, debug):
@@ -223,12 +223,14 @@ def execute(args):
     if args.command == "dataset":
         from .data.report import summarize
         from .data.samples import scan
-        from .plan import training_plan
+        from .plan import training_plan, uses_tokens
 
         selection = registry.REGISTRY.resolve(cfg)
         samples = scan(cfg["data"], stride=selection.model.stride)
         event("dataset", "dataset_checked", **selection.ids, items=len(samples),
-              **asdict(training_plan(cfg["training"], samples)), dataset=summarize(samples))
+              **({"plan_pending": "请用 check 读取本地分词器，计算精确批次"}
+                 if uses_tokens(cfg["training"]) else asdict(training_plan(cfg["training"], samples))),
+              dataset=summarize(samples, cfg["data"]))
         return 0
     if args.command in ("plan", "fetch", "verify"):
         selection = registry.REGISTRY.resolve(cfg)
