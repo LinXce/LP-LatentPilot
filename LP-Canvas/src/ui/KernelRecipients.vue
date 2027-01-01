@@ -1,33 +1,68 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ArrowUpRight } from '@lucide/vue'
+import { specs } from '../client'
 import { doc, jump } from '../flow/editor'
 import { effective } from '../flow/modules'
 import { branchIndex } from '../flow/branches'
 import { display } from '../flow/labels'
 import type { Block } from '../flow/types'
 const props = defineProps<{ node: Block }>()
+const muon = computed(() => props.node.kind === 'muon_kernel')
+const destination = computed(() =>
+  muon.value ? 'optimizer' : props.node.kind === 'transfer' ? 'runtime' : 'precision',
+)
+const key = computed(() => (muon.value ? 'training.optimizer' : 'runtime.compute_mode'))
 const connections = computed(() => {
-  const { outgoing, byId } = branchIndex(doc.value)
-  return (outgoing.get(props.node.id) ?? []).flatMap((edge) => {
-    const parent = byId.get(edge.target)
-    if (edge.port !== 'kernels' || parent?.kind !== 'precision') return []
-    const mode = effective(doc.value, parent)['runtime.compute_mode'] ?? 'deterministic'
-    return [{ parent, mode }]
+  const w = doc.value
+  const { outgoing, byId } = branchIndex(w)
+  const found = new Map<string, Block>()
+  // Only the typed kernel host may add an intermediate hop.
+  function visit(source: Block, nested: boolean) {
+    for (const edge of outgoing.get(source.id) ?? []) {
+      if (edge.port !== source.kind || edge.out !== source.kind) continue
+      const parent = byId.get(edge.target)
+      if (parent?.kind === destination.value) found.set(parent.id, parent)
+      else if (!nested && parent?.kind === 'kernels') visit(parent, true)
+    }
+  }
+  visit(props.node, false)
+  return [...found.values()].map((parent) => {
+    const p = effective(w, parent, specs.value)
+    const mode = p[key.value] ?? (muon.value ? 'adamw' : 'deterministic')
+    const label = muon.value
+      ? display(mode)
+      : mode === 'deterministic'
+        ? '确定性 · 不启用'
+        : p['runtime.kernel_mode'] === 'legacy' && props.node.kind !== 'transfer'
+          ? '原有算子'
+          : display(mode)
+    return { parent, label }
   })
 })
 </script>
 <template>
   <section class="kernel-targets">
-    <p class="tip">只在加速模式下生效。不会自动更换设备或精度，实际启用和回退情况可在训练日志中查看。</p>
-    <button
-      v-for="({ parent, mode }, i) in connections"
-      :key="parent.id"
-      @click="jump(parent.id, 'runtime.compute_mode')"
-    >
+    <p v-if="muon" class="tip">同形分组可单独开启。融合更新还需要使用加速模式。</p>
+    <p v-else-if="node.kind === 'kernels'" class="tip">
+      融合只在加速模式下生效。训练日志会记录实际使用和回退次数。
+    </p>
+    <p v-else-if="node.kind === 'ffn_kernel'" class="tip">
+      MOSS LoRA 分块行数设为 -1 自动选择，设为 0 关闭。
+    </p>
+    <p v-else-if="node.kind === 'lora_kernel' || node.kind === 'int8_kernel'" class="tip">
+      需要 INT8 加速。未通过本机校验的形状沿用原有算子。
+    </p>
+    <p v-else-if="node.kind === 'transfer'" class="tip">
+      预取会增加系统内存占用。可在日志中核对实际搬运情况。
+    </p>
+    <p v-else class="tip">优先尝试所选后端。训练日志会显示抽样记录。</p>
+    <button v-for="({ parent, label }, i) in connections" :key="parent.id" @click="jump(parent.id, key)">
       <ArrowUpRight :size="14" />
-      <span>{{ parent.label || '计算与精度' + (connections.length > 1 ? ' ' + (i + 1) : '') }}</span>
-      <strong>{{ mode === 'deterministic' ? '确定性 · 不启用' : display(mode) }}</strong>
+      <span>
+        {{ parent.label || specs[parent.kind].title + (connections.length > 1 ? ' ' + (i + 1) : '') }}
+      </span>
+      <strong>{{ label }}</strong>
     </button>
   </section>
 </template>

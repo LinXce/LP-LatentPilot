@@ -36,7 +36,12 @@ await withPage(async (page, server) => {
   const { api } = await http(server)
   const cap = await api('/capabilities')
   const kinds = Object.keys(cap.nodes)
-  await page.setViewportSize({ width: 2270, height: 1550 })
+  // Fit one instance of every type above the detailed-card zoom threshold.
+  // Adding a row to the catalog must not turn the entire fixture into an overview.
+  const columns = 8
+  const rowPitch = 425
+  const height = Math.max(1550, Math.ceil(Math.ceil(kinds.length / columns) * rowPitch * 0.55) + 200)
+  await page.setViewportSize({ width: 2270, height })
   await page.addInitScript(() => {
     const w = localStorage.getItem('qa-flow')
     if (w) localStorage.setItem('lp.canvas.workflow.v1', w)
@@ -50,8 +55,8 @@ await withPage(async (page, server) => {
     for (const kind of kinds)
       if (!w.nodes.some((n) => n.kind === kind)) w.nodes.push(newBlock(kind, 0, 0, {}, kind))
     for (const [i, n] of w.nodes.entries()) {
-      n.x = (i % 6) * 310
-      n.y = Math.floor(i / 6) * 425
+      n.x = (i % columns) * 310
+      n.y = Math.floor(i / columns) * rowPitch
       n.params = {}
       if (n.kind === 'model') n.params['components.base_model'] = base_model
       if (n.kind === 'adapter') n.params['components.adapter'] = adapter
@@ -61,6 +66,7 @@ await withPage(async (page, server) => {
     await page.reload()
     await page.locator('.connection i.lit').waitFor()
     await page.locator('button[title="适应视图 (F)"]').click()
+    await page.locator('.block [data-param]').first().waitFor({ state: 'visible' })
     assert.equal(await page.locator('article.block[data-node]').count(), kinds.length)
     const reference = new Map()
     const edits = new Set()

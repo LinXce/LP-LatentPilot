@@ -8,6 +8,7 @@ from unittest.mock import patch
 import torch
 from torch.utils.checkpoint import checkpoint
 
+from lp_trainer.kernels import lora_grad
 from lp_trainer.methods import lora_int8
 from lp_trainer.methods.lora import LoRABinding, LoRALinear
 from lp_trainer.models import cuda_ops, int8_kernels
@@ -33,6 +34,23 @@ class LoRASelectionTests(unittest.TestCase):
         LoRABinding.report_execution(binding)
         self.assertEqual([key for key, _ in events], ["lora_up_fallback", "lora_up_summary"])
         self.assertEqual(events[-1][1], dict(decisions=3, fused_calls=2, fallback_calls=3))
+
+    def test_late_gradient_layout_rejection_counts_once_and_limits_examples(self):
+        plan = lora_grad.Plan({16: object()})
+        weight = torch.ones((16, 128))
+        grad = torch.ones((17, 16), dtype=torch.bfloat16)
+        dx = torch.ones((128, 17), dtype=torch.bfloat16).T
+        with patch.object(lora_grad, "_matches", return_value=True):
+            plan.add_input(dx, plan.prepare(grad, weight))
+        self.assertTrue(torch.all(dx == 17))
+        self.assertEqual(plan.summary(), dict(signatures=1, calls=1, used=0, fallbacks={"layout": 1}))
+        with patch.object(lora_grad, "_matches", return_value=False):
+            for rows in range(18, 24):
+                low = torch.ones((rows, 16), dtype=torch.bfloat16)
+                plan.add_input(torch.zeros((rows, 128), dtype=low.dtype), plan.prepare(low, weight))
+        self.assertEqual(plan.summary()["fallbacks"], {"layout": 1, "mismatch": 6})
+        self.assertEqual(plan.summary()["mismatch_shapes"],
+                         [dict(rows=r, columns=128, rank=16) for r in range(18, 21)])
 
     def test_rank_filter_compile_failure_and_cpu(self):
         base = FrozenProjection(torch.ones(2048, 128, dtype=torch.int8), scale=torch.ones(1))
@@ -183,8 +201,46 @@ class LoRAEpilogueTests(unittest.TestCase):
         self.assertEqual([e[0] for e in events], ["lora_up", "lora_up_fallback"])
         self.assertEqual(events[-1][1]["rows"], 70)
 
+    def test_input_gradient_accumulation_and_rejected_probes(self):
+        for rank, width, rows in ((16, 3072, 257), (32, 16384, 128), (64, 3072, 129)):
+            layer = self.layer(rank, width, 256, True)
+            x = torch.randn((1, rows, 3072), device=self.device, dtype=torch.bfloat16, requires_grad=True)
+            grad = torch.randn((1, rows, width), device=self.device, dtype=x.dtype)
+
+            def run():
+                out = checkpoint(layer, x, use_reentrant=False)
+                return torch.autograd.grad(out, (x, layer.up, layer.down), grad)
+
+            reference = run()
+            plan = lora_grad.enable([layer], self.device, {}, lambda *a, **k: None)
+            for compute, expected in zip(run(), reference, strict=True):
+                self.assertTrue(torch.equal(compute, expected))
+            self.assertEqual(plan.summary()["calls"], 1)
+            again = lora_grad.enable([layer], self.device, {}, lambda *a, **k: None)
+            with patch.object(lora_grad, "_matches", return_value=False):
+                for compute, expected in zip(run(), reference, strict=True):
+                    self.assertTrue(torch.equal(compute, expected))
+            self.assertEqual(again.summary()["fallbacks"], {"mismatch": 1})
+            self.assertEqual(again.summary()["mismatch_shapes"],
+                             [dict(rows=rows, columns=3072, rank=rank)])
+            # prepare_input already detached the projection. A subsequent
+            # frozen hook must still restore the native gradient edge.
+            with patch.object(lora_int8, "supported", return_value=False):
+                got = run()
+                with patch.object(layer, "int8_up", None):
+                    ref = run()
+                for compute, expected in zip(got, ref, strict=True):
+                    self.assertTrue(torch.equal(compute, expected))
+
+    def test_gradient_plan_ignores_dropout_and_legacy(self):
+        layer = self.layer(32, 3072, 256, True, .25)
+        self.assertIsNone(lora_grad.enable([layer], self.device, {}, print))
+        layer.dropout = 0.
+        self.assertIsNone(lora_grad.enable([layer], self.device, {"lora_backward": "legacy"}, print))
+
     def test_shared_input_gradient_order_and_one_quantization(self):
         layers = torch.nn.ModuleList([self.layer(32, 3072, 256, True) for _ in range(3)])
+        plan = lora_grad.enable(layers, self.device, {}, lambda *a, **k: None)
         for layer in layers:
             layer.base.kernels = layers[0].base.kernels
         x = torch.randn((1, 127, 3072), dtype=torch.bfloat16, device=self.device, requires_grad=True)
@@ -198,6 +254,7 @@ class LoRAEpilogueTests(unittest.TestCase):
         with patch.object(cuda_ops, "_encode", wraps=cuda_ops._encode) as encode:
             actual = run()
             self.assertEqual(sum(not c.args[2] for c in encode.call_args_list), 1)
+        self.assertEqual(plan.summary()["calls"], 0)
         for layer in layers:
             layer.int8_up = None
         expected = run()

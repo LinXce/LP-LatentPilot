@@ -1,6 +1,7 @@
 import type { Block, Field, Workflow } from './types.ts'
 import { branchIndex } from './branches.ts'
 import { upstream } from './graph.ts'
+import { operatorIssues } from './operatorChecks.ts'
 import { hints, type Hint } from './hints.ts'
 import { parts, type Specs } from './modules.ts'
 import { providers, providerFor } from './valueLinks.ts'
@@ -73,6 +74,10 @@ export function reviewBranch(
       )
         sink.issues.push(issue)
     }
+  }
+  for (const { host, ...issue } of operatorIssues(w, task, specs)) {
+    const dest = fieldOwner(w, host, issue.field, specs)
+    entries.get(dest.id)?.issues.push(issue)
   }
   const rank = (item: ReviewItem) => (item.path ? order.indexOf(item.node.kind) : order.length)
   return [...entries.values()].sort((a, b) => rank(a) - rank(b))

@@ -7,6 +7,7 @@ const checks = [
   'check-editor',
   'check-parameters',
   'check-muon',
+  'check-operators',
   'check-low-vram',
   'check-parameter-panel',
   'check-node-actions',
@@ -58,6 +59,7 @@ if (
   !pick.length ||
   suite.includes('check-parameters') ||
   suite.includes('check-muon') ||
+  suite.includes('check-operators') ||
   suite.includes('check-low-vram') ||
   suite.includes('check-prepare') ||
   suite.includes('check-results') ||

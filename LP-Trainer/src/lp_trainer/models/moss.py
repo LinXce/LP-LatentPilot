@@ -13,8 +13,10 @@ from torch.nn import functional as F
 from torch.utils.checkpoint import checkpoint
 
 from ..files import UserError
+from ..kernels.attention import sdpa
+from ..kernels.ffn import checkpoint_chunks, partition
 from . import cuda_ops
-from .attention import retain_attention as _retain_attention
+from .attention import joint_scope, retain_joint_attention as _retain_attention
 from .attention import rotate as rotate
 from .norm_rope import normalized_rotary
 from .weights import assign
@@ -78,8 +80,9 @@ class AttentionBlock(nn.Module):
         q = normalized_rotary(q.unflatten(-1, shape), self.q_norm, angles, kernels)
         k = normalized_rotary(k.unflatten(-1, shape), self.k_norm, angles, kernels)
         v = v.unflatten(-1, shape)
-        out = F.scaled_dot_product_attention(*(t.transpose(1, 2) for t in (q, k, v)),
-                                             attn_mask=mask)
+        query, key, value = (t.transpose(1, 2) for t in (q, k, v))
+        with joint_scope():
+            out = sdpa(query, key, value, attn_mask=mask)
         return out.transpose(1, 2).flatten(2)
 
 
@@ -136,7 +139,10 @@ class JointBlock(AttentionBlock):
         x = self.attention_residual(x, angles, mod, mask, fast)
         return x, *self._feed_input(x, mod, fast)
 
-    def forward(self, x, angles, mod, mask=None, *, cache_gate=None, split_rng=None):
+    def forward(self, x, angles, mod, mask=None, *, cache_gate=None, split_rng=None,
+                ffn_width=0, retain=False):
+        if ffn_width:
+            return checkpoint_chunks(self, x, angles, mod, mask, ffn_width, retain)
         if cache_gate is not None:
             from .moss_ffn import checkpoint_ffn
 
@@ -196,6 +202,8 @@ class MossDiT(nn.Module):
         self.uncheckpointed_prefix = 0
         self.cached_gates = 0
         self.split_checkpoint = False
+        self.ffn_chunk_rows = 0
+        self.chunked_blocks = 0
 
     def adapter_layout(self, targets, blocks, dropout):
         from .moss_layout import projections
@@ -237,11 +245,19 @@ class MossDiT(nn.Module):
         text, angles, mask = self._condition(context, h, w, dtype, context_mask, preview_cache)
         sequence = torch.cat((image, text), dim=1)
         mask = F.pad(mask, (h*w, 0), value=True) if mask is not None else None
+        chunk = (partition(batch, sequence.size(1), self.ffn_chunk_rows)
+                 if self.training and not self.preserve_rng else 0)
         for index, block in enumerate(self.layers):
             if index == skip_layer:
                 continue
             if (self.gradient_checkpointing and torch.is_grad_enabled()
                     and index >= self.uncheckpointed_prefix):
+                if chunk:
+                    offload = self.activation_offload and sequence.is_cuda
+                    with torch.autograd.graph.save_on_cpu(pin_memory=self.pin_checkpoints) if offload else nullcontext():
+                        sequence = block(sequence, angles, mod, mask, ffn_width=chunk, retain=self.retain_attention)
+                    self.chunked_blocks += 1
+                    continue
                 if self.cached_gates and self.training and not self.activation_offload:
                     keep = index - self.uncheckpointed_prefix < self.cached_gates
                     sequence = block(sequence, angles, mod, mask, cache_gate=keep)

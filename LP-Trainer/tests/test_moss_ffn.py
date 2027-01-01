@@ -8,6 +8,7 @@ import torch
 from torch.nn.attention import SDPBackend, sdpa_kernel
 from torch.utils.checkpoint import checkpoint
 
+from lp_trainer.kernels import lora_grad
 from lp_trainer.methods import lora_int8
 from lp_trainer.methods.lora import LoRALinear
 from lp_trainer.models import cuda_ops, int8_kernels, moss_ffn
@@ -51,6 +52,67 @@ class FFNCheckpoints(unittest.TestCase):
         lora_int8.enable(block.proj.values(), self.device, silent)
         int8_kernels.enable(block, self.device, silent)
         return block
+
+    def test_lokr_fusion_and_gate_replay_preserve_block_gradients(self):
+        from lp_trainer.kernels import int8_gemm, lokr
+        from lp_trainer.methods.lokr import LoKrLinear
+        from lp_trainer.runtime import training_math
+
+        self.enterContext(torch.random.fork_rng(devices=[self.device.index]))
+        self.enterContext(training_math(True))
+        self.enterContext(sdpa_kernel(SDPBackend.MATH))
+        torch.manual_seed(782)
+        block = self.block()
+        gemm = int8_gemm.Plan(self.device, silent, False)
+        for key, original in block.proj.items():
+            layer = LoKrLinear(original.base, dict(factor=8, rank=32, alpha=80, dropout=0.), self.device)
+            layer.base.gemm_plan = gemm
+            with torch.no_grad():
+                layer.lokr_w2_a.normal_(std=.01)
+            block.proj[key] = layer
+        x = torch.randn(2, 65, 3072, device=self.device, dtype=torch.bfloat16, requires_grad=True)
+        phase = torch.randn(2, 65, 1, 64, device=self.device, dtype=x.dtype)
+        mod = torch.randn(2, 6, 3072, device=self.device, dtype=x.dtype)
+        dy = torch.randn_like(x)
+        inputs = (x, (phase.cos(), phase.sin()), mod, None)
+        params = (x, *(p for p in block.parameters() if p.requires_grad))
+        ref = block(*inputs)
+        expected = torch.autograd.grad(ref, params, dy)
+        self.assertFalse(moss_ffn.eligible(block))
+        plan = lokr.enable(block.proj.values(), self.device, silent)
+        self.assertTrue(moss_ffn.eligible(block))
+        for cache in (None, False, True):
+            with self.subTest(cache=cache):
+                actual = block(*inputs, cache_gate=cache)
+                gradients = torch.autograd.grad(actual, params, dy)
+                torch.testing.assert_close(actual, ref, rtol=0, atol=0)
+                for grad, target in zip(gradients, expected, strict=True):
+                    torch.testing.assert_close(grad, target, rtol=0, atol=0)
+        self.assertGreater(plan.summary()["used"], 0)
+        self.assertGreater(plan.summary()["fused_projections"], 0)
+
+    def test_gradient_fusion_with_cache_and_chunk_replay(self):
+        from lp_trainer.runtime import training_math
+
+        with training_math(True), sdpa_kernel(SDPBackend.MATH):
+            torch.manual_seed(567)
+            block = self.block()
+            x = torch.randn(2, 65, 3072, device=self.device, dtype=torch.bfloat16, requires_grad=True)
+            phase = torch.randn(2, 65, 1, 64, device=self.device, dtype=x.dtype)
+            mod = torch.randn(2, 6, 3072, device=self.device, dtype=x.dtype)
+            dy = torch.randn_like(x)
+            inputs = (x, (phase.cos(), phase.sin()), mod, None)
+            targets = (x, *(p for p in block.parameters() if p.requires_grad))
+            for kwargs in (dict(cache_gate=False), dict(cache_gate=True), dict(ffn_width=33)):
+                for layer in block.proj.values():
+                    layer.base.lora_grad = None
+                ref = torch.autograd.grad(block(*inputs, **kwargs), targets, dy)
+                plan = lora_grad.enable(block.proj.values(), self.device, {}, silent)
+                actual = torch.autograd.grad(block(*inputs, **kwargs), targets, dy)
+                self.assertGreater(plan.summary()["calls"], 0)
+                self.assertGreater(plan.summary()["used"], 0)
+                for got, expected in zip(actual, ref, strict=True):
+                    torch.testing.assert_close(got, expected, atol=0, rtol=0)
 
     def test_split_skips_only_frozen_replay_and_keeps_all_adapter_gradients(self):
         self.enterContext(torch.random.fork_rng(devices=[self.device.index]))

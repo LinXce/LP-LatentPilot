@@ -16,7 +16,7 @@ await withPage(async (page) => {
   const before = await graph()
   assert.equal(initial, 6)
   assert.equal(await selected.getAttribute('data-node'), 'train')
-  assert.equal(await library.locator('.choice-add').count(), 42)
+  assert.equal(await library.locator('.choice-add').count(), 48)
   assert.equal(await plus.getAttribute('aria-label'), '添加底模组件')
   await name.dblclick()
   await name.locator('svg').click()

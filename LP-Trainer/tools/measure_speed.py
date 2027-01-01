@@ -34,6 +34,12 @@ def summarize(folder: Path, warmup=1):
                     "projections", "ranks", "vector_decode", "vector_gradient", "convrot_projections",
                     "convrot_impl", "head_width", "cached_gates", "split_down", "retention_bytes"
                 ) if k in event}
+            if event["event"] in ("kernel_plan", "kernel_profile", "kernel_dispatch"):
+                kernels[event["event"]] = {k: event[k] for k in (
+                    "candidates", "updates", "clock", "skipped", "truncated", "mean_ms", "operators"
+                ) if k in event}
+            if event["event"] == "ffn_summary":
+                kernels["ffn_summary"] = {k: event[k] for k in ("rows", "blocks")}
             if event["event"] == "lora_up_summary":
                 kernels["lora_up_summary"] = {k: event[k] for k in ("decisions", "fused_calls", "fallback_calls")}
             if event["event"] != "progress":

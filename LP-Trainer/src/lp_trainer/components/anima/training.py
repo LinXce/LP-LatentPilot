@@ -3,6 +3,7 @@
 import torch
 
 from ... import sampling
+from ...kernels.registry import allows
 from ...models import norm_rope
 from ...models.cuda_ops import build_kernels
 from ...models.paging import available_host_bytes, enable_prefetch
@@ -75,7 +76,7 @@ class AnimaSession(FlowSession):
         fast = mode != "deterministic"
         int8 = mode == "fast_int8"
         kernels = build_kernels(device, int8, run.emit) if fast else None
-        if kernels and runtime.get("kernel_mode", "auto") != "legacy":
+        if kernels and allows(cfg, "norm_rope"):
             kernels = norm_rope.extend(kernels, device, run.emit)
         self.fused = bool(kernels)
         physical, free = device_space(device, runtime)
@@ -85,8 +86,9 @@ class AnimaSession(FlowSession):
         retain = staging = False
         prefetch = pinned = keep = extra = modulation = 0
         if fast and free is not None and not runtime.get("low_vram"):
-            prefetch, pinned, staging = prefetch_window(plan, self.offloaded, free, need,
-                                                        available_host_bytes(), 13 * BASE.width * 4)
+            if runtime.get("weight_prefetch") != "off":
+                prefetch, pinned, staging = prefetch_window(plan, self.offloaded, free, need,
+                                                            available_host_bytes(), 13 * BASE.width * 4)
             retain, keep, extra = _retain(plan, cfg, BASE.depth - first, free - need - prefetch)
             remaining = activation_budget(runtime, free - need - prefetch) - extra
             modulation = _modulation_bytes(cfg, BASE.depth - first - keep, remaining + 256 * _MIB)

@@ -1,6 +1,7 @@
 """Common flow-matching fields and session methods. Static catalogs never import torch."""
 
 from .base import Field, Requirement, Support
+from ..kernels.settings import RUNTIME_FIELDS
 
 FAST_MODES = ("fast_bf16", "fast_int8")
 
@@ -26,12 +27,14 @@ def flow_fields(depth):
         "runtime.kernel_mode": Field(
             "auto",
             "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。"
-            "INT8 加速可并行量化逐通道梯度。MOSS LoRA 可按缓存预算减少前馈层重算。"
+            "MOSS LoKr 在实际分解因子为 8 时尝试加速因子混合，INT8 加速还可合并残差。"
+            "INT8 加速可并行量化逐通道梯度。MOSS LoRA 和 LoKr 可按缓存预算减少前馈层重算。"
             "256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。"
             "实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，"
             "可能影响训练轨迹。完整续训沿用原策略。",
             ("auto", "legacy", "experimental"),
         ),
+        **RUNTIME_FIELDS,
         "runtime.low_vram": Field(
             False, "显存优先。CUDA 上逐层换入冻结权重和文本编码器，开启激活卸载、VAE 分块，关闭额外激活缓存"
             "和整层预取，梯度与优化器状态暂存到内存。SVD 初始化与自动解码用 CPU。"
@@ -106,16 +109,26 @@ class FlowSession:
     def enable_training(self, *, preserve_rng):
         runtime = self.run.cfg["runtime"]
         if self.device.type == "cuda" and runtime.get("compute_mode", "deterministic") != "deterministic":
+            from ..kernels.registry import allows
             from ..models import fp8_decode, int8_kernels
 
             fp8_decode.enable(self.model, self.device, self.run.emit)
             policy = runtime.get("kernel_mode", "auto")
-            if runtime["compute_mode"] == "fast_int8" and policy != "legacy":
+            if allows(self.run.cfg, "int8_decode"):
                 int8_kernels.enable(self.model, self.device, self.run.emit, experimental=policy == "experimental")
+            if allows(self.run.cfg, "int8_gemm"):
+                from ..kernels import int8_gemm
+
+                self.gemm_plan = int8_gemm.enable(self.model, self.device, runtime, self.run.emit)
         if runtime.get("low_vram") and self.device.type == "cuda":
             from ..models.paging import enable_direct
 
             self.model.pin_checkpoints = enable_direct(self.model, self.device, self.run.resources, self.run.emit)
+            if (runtime.get("compute_mode") == "fast_int8" and runtime.get("weight_prefetch") != "off"
+                    and runtime.get("kernel_mode") != "legacy"):
+                from ..kernels.transfer import install
+
+                self.projection_stream = install(self.model, self.device, self.run.resources, self.run.emit)
         self.model.preserve_rng = preserve_rng
         self.model.train()
 

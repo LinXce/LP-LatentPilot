@@ -21,14 +21,33 @@ export const placementKeys = [
   'runtime.text_reserve_gib',
   'runtime.vae_tiling',
 ]
+const int8Keys = [
+  'runtime.int8_gemm',
+  'runtime.lora_forward',
+  'runtime.lora_backward',
+  'runtime.ffn_gate_cache',
+]
+export const operatorKeys = ['runtime.attention_backend', 'runtime.ffn_chunk_rows', ...int8Keys]
+const fast = (p: Params) =>
+  p['runtime.compute_mode'] === 'fast_int8' || p['runtime.compute_mode'] === 'fast_bf16'
 export function enabled(key: string, p: Params, kind?: string) {
   if (p['runtime.low_vram'] && placementKeys.includes(key)) return false
-  if (key === 'runtime.kernel_mode')
+  if (key === 'runtime.kernel_mode') return kind === 'kernels' || fast(p)
+  // A separate provider can feed several recipients with different compute modes.
+  if (operatorKeys.includes(key)) {
+    if (p['runtime.kernel_mode'] === 'legacy') return false
+    // The same gate switch can also serve a downstream LoKr branch.
+    if (key === 'runtime.lora_backward' && p['runtime.lora_forward'] === 'legacy') return false
+    if (kind === 'kernels' || kind?.endsWith('_kernel')) return true
+    return int8Keys.includes(key) ? p['runtime.compute_mode'] === 'fast_int8' : fast(p)
+  }
+  // Weight transfer and the optimizer live outside the precision component.
+  // The compact parent may receive its compute mode via another input.
+  if (key === 'training.muon_update')
     return (
-      kind === 'kernels' ||
-      p['runtime.compute_mode'] === 'fast_bf16' ||
-      p['runtime.compute_mode'] === 'fast_int8'
+      (kind === 'muon_kernel' || p['training.optimizer'] === 'muon') && p['training.muon_batch'] !== false
     )
+  if (key === 'training.muon_batch' && kind === 'muon_kernel') return true
   if (key === 'lora.mod_alpha') return Number(p['lora.mod_rank']) > 0
   const muon = p['training.optimizer'] === 'muon'
   if (['training.beta1', 'training.beta2'].includes(key)) return !muon
@@ -63,7 +82,10 @@ export function enabled(key: string, p: Params, kind?: string) {
 }
 const dependents: Record<string, string[]> = {
   'data.caption_format': captionDependents,
-  'runtime.compute_mode': ['runtime.kernel_mode'],
+  'runtime.compute_mode': ['runtime.kernel_mode', ...operatorKeys],
+  'runtime.kernel_mode': operatorKeys,
+  'runtime.lora_forward': ['runtime.lora_backward'],
+  'training.muon_batch': ['training.muon_update'],
   'runtime.low_vram': placementKeys,
   'lora.targets': ['lora.projections'],
   'lokr.targets': ['lokr.projections'],
@@ -79,6 +101,7 @@ const dependents: Record<string, string[]> = {
     'ns_steps',
     'adjust_lr_fn',
     'muon_batch',
+    'muon_update',
   ].map((k) => 'training.' + k),
   'training.loss': ['training.huber_delta'],
   'training.schedule': ['training.min_lr_ratio'],
@@ -87,14 +110,20 @@ const dependents: Record<string, string[]> = {
   [epochsKey]: [stepKey],
 }
 // Only an intentional mode change parks an explicit override. Imported conflicts remain visible.
-export function updateMode(values: Params, draft: Params | undefined, key: string, value?: Value) {
+export function updateMode(
+  values: Params,
+  draft: Params | undefined,
+  key: string,
+  value?: Value,
+  kind?: string,
+) {
   const params = { ...values },
     inactive = { ...draft }
   if (value === undefined || value === '') delete params[key]
   else params[key] = value
   delete inactive[key]
   for (const dependent of dependents[key] ?? []) {
-    const usable = enabled(dependent, params, key === 'lora.svd_drop_loud' ? 'calibration' : undefined)
+    const usable = enabled(dependent, params, key === 'lora.svd_drop_loud' ? 'calibration' : kind)
     if (!usable && dependent in params) {
       inactive[dependent] = params[dependent]
       delete params[dependent]

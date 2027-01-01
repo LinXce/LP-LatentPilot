@@ -10,6 +10,7 @@ from torch.utils.checkpoint import checkpoint
 
 from ...files import UserError
 from ...models import cuda_ops
+from ...kernels.attention import sdpa
 from ...models.attention import retain_attention
 from ...models.norm_rope import normalized_rotary
 from ...models.weights import assign, tensors
@@ -112,8 +113,7 @@ class _Attention(nn.Module):
                 k, v = F.pad(k, pad), F.pad(v, pad)
             if save:
                 cache.entries[self] = (k, v) if cache.padded or padding <= 0 else projected
-        out = F.scaled_dot_product_attention(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2),
-                                             attn_mask=mask)
+        out = sdpa(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2), attn_mask=mask)
         return self.output_proj(out.transpose(1, 2).flatten(2))
 
 

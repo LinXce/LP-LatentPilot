@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { templates } from '../src/flow/templates.ts'
 import { filterTemplates, previousPlacement } from '../src/flow/templateSearch.ts'
 import { loadNative, http, waitUntil } from './flows.mjs'
+import { splitOperatorNodes } from './operator-flow.mjs'
 import { withPage } from './with-engine.mjs'
 
 const file = process.argv[2]
@@ -24,6 +25,7 @@ const {
   lowVram: requestedLowVram,
   kernelMode,
   libraryRoundTrip,
+  splitOperators,
 } = JSON.parse(await readFile(resolve(file), 'utf8'))
 // Resolve historical manifests to their base recipe, then apply the requested
 // placement through the same runtime selector as an interactive user.
@@ -74,6 +76,11 @@ function checkRecipe(config) {
 }
 assert.ok(model && adapter && steps > 0 && Number.isSafeInteger(steps))
 assert.ok(roots.models?.length && roots.data?.length && roots.output?.length)
+if (splitOperators)
+  assert.ok(
+    !libraryRoundTrip && moss && adapter === 'lora' && kernelMode === 'auto',
+    'splitOperators uses a separate accelerated MOSS LoRA Muon run',
+  )
 if (libraryRoundTrip)
   assert.ok(['auto', 'legacy', 'experimental'].includes(kernelMode), 'libraryRoundTrip requires kernelMode')
 const args = Object.entries(roots).flatMap(([role, values]) => {
@@ -262,6 +269,11 @@ await withPage(
     if (template) await loadTemplate(page, api)
     else await loadNative(page, content, false)
     if (libraryRoundTrip) await useLibrary(page)
+    if (splitOperators) {
+      await splitOperatorNodes(page)
+      await page.locator('.block.kernels header strong').click()
+      await page.screenshot({ path: resolve(home, 'expanded-operators.png') })
+    }
     await page.locator('.topbar .primary').click()
     await page.locator('.check-tag.ready,.check-tag.failed').waitFor({ timeout: 180000 })
     assert.equal(
@@ -375,6 +387,48 @@ await withPage(
         await page.screenshot({ path: resolve(home, 'operators.png') })
         await click('指标')
       }
+    }
+    if (splitOperators) {
+      const selected = [
+        'lora_kernel',
+        'int8_kernel',
+        'ffn_kernel',
+        'attention_kernel',
+        'muon_kernel',
+        'transfer',
+      ]
+      for (const kind of selected)
+        assert.equal(snapshot.flow.nodes.filter((n) => n.kind === kind).length, 1, kind)
+      assert.equal(actual.training.optimizer, 'muon')
+      assert.equal(actual.runtime.kernel_profile, true)
+      const events = (await readFile(resolve(row.directory, 'events.jsonl'), 'utf8'))
+        .trim()
+        .split('\n')
+        .map((s) => JSON.parse(s))
+      const report = events.find((e) => e.event === 'kernel_dispatch')?.operators
+      assert.ok(report?.attention && report.weight_prefetch)
+      const profile = events.find((e) => e.event === 'kernel_profile')
+      assert.ok(profile && profile.mean_ms.forward > 0 && profile.mean_ms.backward > 0)
+      await click('日志')
+      const dispatch = page.locator('.log-line.kernel_dispatch')
+      await dispatch.locator('summary').first().click()
+      const details = await dispatch.locator('.operator-lines').innerText()
+      for (const key of ['int8_gemm', 'lora_backward', 'muon_update']) {
+        const item = report[key]
+        if (!item) continue
+        assert.ok(details.includes(item.used + ' / ' + item.calls + ' 次'), key + ' counts')
+        assert.equal(item.used + Object.values(item.fallbacks).reduce((a, b) => a + b, 0), item.calls)
+        if (key === 'lora_backward' && item.fallbacks.mismatch) {
+          assert.ok(item.mismatch_shapes.length > 0 && item.mismatch_shapes.length <= 3)
+          for (const shape of item.mismatch_shapes) {
+            assert.ok(details.includes(shape.rows + '×' + shape.columns + ' (Rank ' + shape.rank + ')'))
+          }
+        }
+      }
+      await dispatch.scrollIntoViewIfNeeded()
+      await page.screenshot({ path: resolve(home, 'kernel-dispatch.png') })
+      await click('指标')
+      console.log('PASS operator nodes, worker and observed log counts', JSON.stringify(report))
     }
     const result = JSON.parse(await readFile(resolve(row.directory, 'result.json'), 'utf8'))
     assert.equal(result.updated, steps)

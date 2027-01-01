@@ -12,17 +12,22 @@ from lp_trainer.config import schema
 
 
 class ServiceCatalog(unittest.TestCase):
-    def test_four_contracts_cover_native_schema_and_ports(self):
+    def test_eight_contracts_cover_native_schema_and_ports(self):
         snap = snapshot()
-        self.assertEqual((len(snap["catalogs"]), len(NODES)), (8, 42))
+        self.assertEqual((len(snap["catalogs"]), len(NODES)), (8, 48))
         self.assertEqual(len(NODES["train"]["inputs"]), 13)
-        self.assertEqual(len(MODULES), 21)
+        self.assertEqual(len(MODULES), 27)
         for kind, module in MODULES.items():
             inputs = {p["id"]: p for p in NODES[module.host]["inputs"]}
             self.assertTrue(inputs[kind]["module"])
             self.assertFalse(inputs[kind]["required"])
             self.assertFalse(inputs[kind]["many"])
             self.assertEqual(NODES[kind]["module"]["fields"], module.fields)
+        for key in ("runtime.lora_forward", "runtime.lora_backward", "runtime.int8_gemm",
+                    "runtime.ffn_chunk_rows", "runtime.ffn_gate_cache", "runtime.attention_backend"):
+            self.assertIn(key, MODULES["precision"].fields)
+            self.assertIn(key, MODULES["kernels"].fields)
+            self.assertEqual([s.host for s in MODULES.values() if key in s.fields].count("kernels"), 1)
         outputs = {p["id"] for n in NODES.values() for p in n["outputs"]}
         for spec in NODES.values():
             for pin in spec["inputs"]:

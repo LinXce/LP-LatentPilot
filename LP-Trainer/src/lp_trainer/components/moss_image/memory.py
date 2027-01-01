@@ -5,6 +5,7 @@ import math
 from ...files import UserError
 from ...models.inputs import canonical_key
 from ...models.moss_layout import PROJECTIONS
+from ...kernels.registry import allows
 from ..memory import activation_budget, estimate_flow, prefetch_window
 from ..memory import place as place
 
@@ -52,10 +53,12 @@ def estimate(cfg, part, samples, trainable, tokens, stride):
         # conservative estimate. At most one conditioning matrix is live.
         parked = (2 * projections + 9 * dim * dim + dim * dit["text_dim"] + dim * dit["freq_dim"]) * element
         scratch = max(scratch, 6 * dim * dim * element)
-    plan = estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed - parked, scratch)
+    from ...kernels.ffn import chunk_limit
+    threshold = 0 if parked else (chunk_limit(cfg) or None)
+    plan = estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed - parked, scratch,
+                         extra_checkpoint_after=threshold)
     if parked:
         plan["conditioning_host_bytes"] = parked
-        plan["checkpoint_host_bytes"] *= 2
     return plan
 
 
@@ -89,7 +92,7 @@ def retention(plan, cfg, dit, free, need, *, fused):
 
     Keep attention outputs first. An eager block retains RMS inputs, QKV, gates
     and adapter activations. Use a conservative per-layer allowance for LoRA and
-    avoid this second tier with LoKr, dropout, or unusual projection shapes.
+    avoid eager LoKr blocks. LoKr can spend spare memory on gates directly.
     """
     runtime = cfg["runtime"]
     if (runtime.get("compute_mode", "deterministic") == "deterministic" or free is None
@@ -104,12 +107,16 @@ def retention(plan, cfg, dit, free, need, *, fused):
     # BF16 output and FP32 log-sum-exp. Account for the maximum training bucket.
     attention = rows * (2 * width + 4 * dit["num_heads"])
     # The placement estimate already includes the user's full training reserve
-    # and both staging buffers. Never evict extra blocks to fund this cache.
+    # and both staging buffers. The caller compares eligible placements.
     spare = activation_budget(runtime, free - need)
     if spare < attention * depth:
         return False, 0, 0
     keep = 0
     reserved = attention * depth
+    if fused and method == "lokr":
+        gates, cost = gate_retention(plan, cfg, dit, 0, spare)
+        if gates:
+            reserved = cost
     if (fused and method == "lora" and max_rank(opts) <= 64 and not opts["dropout"]
             and width == 3072 and dit["ffn_dim"] == 8192 and dit["num_heads"] == 24):
         # The saved block input and attention output are already budgeted.
@@ -129,22 +136,30 @@ def gate_retention(plan, cfg, dit, keep, reserved):
     Count both even in blocks where only the down projection is split.
     """
     runtime = cfg["runtime"]
-    if (not keep or runtime.get("compute_mode") != "fast_int8"
-            or runtime.get("kernel_mode", "auto") == "legacy"
-            or cfg["components"]["adapter"] != "lora" or runtime["activation_offload"]
+    method = cfg.get("components", {}).get("adapter", "lora")
+    if ((not keep and method != "lokr") or not allows(cfg, "ffn_gate") or runtime["activation_offload"]
             or not cfg["training"]["gradient_checkpointing"]):
         return 0, reserved
     from .policy import first_adapted, max_rank
-    opts = cfg["lora"]
+    opts = cfg[method]
     depth = dit["num_layers"] - first_adapted(opts)
     width, channels = dit["dim"], 2 * dit["ffn_dim"]
+    if method == "lokr":
+        blocks = opts.get("blocks") or range(dit["num_layers"])
+        if (opts.get("rank") not in (16, 32, 64) or opts.get("factor", 0) not in (0, 8)
+                or opts.get("projections") or opts.get("targets", "all") not in ("all", "ffn")
+                or set(blocks) != set(range(first_adapted(opts), dit["num_layers"]))):
+            return 0, reserved
     # If most blocks already fit, recomputing Q/K/V can cost more than it saves.
     if (keep * 2 > depth or opts.get("mod_rank") or opts["dropout"]
             or (width, channels, dit["num_heads"]) != (3072, 16384, 24)):
         return 0, reserved
     rows = plan["microbatch_token_rows"]
+    # Each LoKr branch saves eight reduced rows per token but only one
+    # shared W2 projection with 1/8 of the output channels.
+    factor = 8 if method == "lokr" else 1
     fixed = depth * (rows * (2 * width + 4 * dit["num_heads"])
-                     + 2 * max_rank(opts) * (2 * rows + channels + width))
+                     + 2 * max_rank(opts) * (2 * rows * factor + (channels + width) // factor))
     gate = 2 * rows * channels
     count = min(depth, (reserved - fixed) // gate) if gate else 0
     return (count, fixed + count * gate) if count > 0 else (0, reserved)
@@ -154,3 +169,48 @@ def prefetch_budget(plan, dit, free, need, offloaded, host):
     """Budget both slots and the per-row scale tables of the six joint projections."""
     scale_bytes = (5 * dit["dim"] + 2 * dit["ffn_dim"]) * 4
     return prefetch_window(plan, offloaded, free, need, host, scale_bytes)
+
+
+def balance(plan, cfg, dit, free, host, count, need):
+    """Exchange a minimal number of resident weights for reusable FFN gates.
+
+    Only consider extra offload with a double-buffered, fully pinned source
+    and a dense trainable suffix. Preserve both the user's offload floor and
+    the full training reserve. The session checks actual kernel eligibility.
+    """
+    runtime = cfg["runtime"]
+    opts = cfg.get(cfg.get("components", {}).get("adapter", "lora"), {})
+    rows = plan["microbatch_token_rows"]
+    if (free is None or not runtime["auto_offload"] or runtime.get("weight_prefetch") == "off"
+            or runtime["activation_offload"] or runtime.get("activation_cache_mib", -1) >= 0
+            or not allows(cfg, "ffn_gate")
+            or not cfg["training"]["gradient_checkpointing"] or rows < 2048
+            or opts.get("mod_rank") or opts.get("dropout") or opts.get("groups")
+            or opts.get("rank") not in (16, 32, 64) or opts.get("targets", "all") not in ("all", "ffn")
+            or opts.get("projections") or runtime.get("ffn_chunk_rows", -1) > 0):
+        return count, need
+    depth = dit["num_layers"]
+    blocks = opts.get("blocks") or range(depth)
+    if set(blocks) != set(range(min(blocks), depth)):
+        return count, need
+    best = initial = 0
+    result = count, need
+    cost = need
+    for candidate in range(count, depth + 1):
+        if candidate != count:
+            cost -= plan["layer_bytes"][candidate - 1]
+        window, _, staging = prefetch_budget(plan, dit, free, cost, candidate, host)
+        if candidate != count and (not window or staging):
+            continue
+        _, keep, extra = retention(plan, cfg, dit, free, cost + window, fused=True)
+        if candidate == count and keep * 2 > len(blocks):
+            return result
+        gates, _ = gate_retention(plan, cfg, dit, keep, extra)
+        if candidate == count:
+            initial = best = gates
+        elif gates > best and gates >= initial + 4:
+            best = gates
+            result = candidate, cost
+        if gates == len(blocks):
+            break
+    return result

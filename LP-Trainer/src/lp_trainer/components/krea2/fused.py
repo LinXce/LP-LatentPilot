@@ -6,6 +6,7 @@ import torch
 from torch.autograd.function import once_differentiable
 from torch.utils.checkpoint import checkpoint
 
+from ...kernels.attention import sdpa
 from ...models.cuda_ops import share_input
 from ...models.nvrtc import compile_kernel
 from ...models.quant import FrozenProjection, rotate_groups
@@ -159,7 +160,7 @@ def _attention(attn, q, k, v, mask):
             from torch.nn.attention import SDPBackend
 
             if selected in (int(SDPBackend.FLASH_ATTENTION), int(SDPBackend.CUDNN_ATTENTION)):
-                out = torch.nn.functional.scaled_dot_product_attention(query, key, value, mask, enable_gqa=True)
+                out = sdpa(query, key, value, mask, enable_gqa=True)
                 return out.transpose(1, 2)
         except torch.cuda.OutOfMemoryError:
             raise

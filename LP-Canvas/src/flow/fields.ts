@@ -62,7 +62,7 @@ export function setField(source: Block, key: string, value?: Value) {
     else patch(n.id, changeMethod(n, next))
     return
   }
-  const next = updateMode(params, n.inactive, key, value)
+  const next = updateMode(params, n.inactive, key, value, n.kind)
   if (n.origin && key === 'resume.' + n.kind && params[key] !== next.params[key])
     patch(n.id, { ...next, origin: undefined })
   else patch(n.id, next)

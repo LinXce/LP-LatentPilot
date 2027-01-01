@@ -1,0 +1,163 @@
+"""SM80+ INT8 tensor-core projection with a BF16 (LoRA or LoKr) epilogue.
+
+The caller checks contiguous operands, 16-byte alignment, whole output tiles
+and K steps. Only the token dimension is ragged. No global INT32 output.
+"""
+from ..models.cuda_sources import _CONVERT, _MMA
+
+SOURCE = _CONVERT + _MMA + r"""
+// One 128x128 tile, four warps. Each shared row contains four 16-byte
+// vectors. XOR the vector number so eight consecutive rows use all 32 banks.
+__device__ __forceinline__ int swizzle(int row, int vec) {
+    return row * 4 + (vec ^ ((row >> 1) & 3));
+}
+
+__device__ __forceinline__ void stage(unsigned sm, const int4 *a, const int4 *b,
+                                       int rows, int k4, int tile) {
+    int t = threadIdx.x;
+    int off = (t & 3) + tile * 4;
+    #pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        int row = (t >> 2) + j * 32;
+        unsigned dst = sm + swizzle(row, t & 3) * 16;
+        int n = row < rows ? 16 : 0;
+        asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;"
+                     :: "r"(dst), "l"(a + (row < rows ? row : 0) * k4 + off), "r"(n));
+        asm volatile("cp.async.cg.shared.global [%0], [%1], 16;"
+                     :: "r"(dst + 8192), "l"(b + row * k4 + off));
+    }
+}
+
+__device__ __forceinline__ uint4 fragment(unsigned addr) {
+    uint4 v;
+    asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
+                 : "=r"(v.x), "=r"(v.y), "=r"(v.z), "=r"(v.w) : "r"(addr));
+    return v;
+}
+
+__device__ __forceinline__ void imul(int *d, uint4 a, unsigned b0, unsigned b1) {
+    asm volatile("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 "
+                 "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+                 : "+r"(d[0]), "+r"(d[1]), "+r"(d[2]), "+r"(d[3])
+                 : "r"(a.x), "r"(a.y), "r"(a.z), "r"(a.w), "r"(b0), "r"(b1));
+}
+
+__device__ __forceinline__ unsigned pack(float x, float y) {
+    unsigned u;
+    asm("cvt.rn.bf16x2.f32 %0, %1, %2;" : "=r"(u) : "f"(y), "f"(x));
+    return u;
+}
+
+extern "C" __global__ void __launch_bounds__(128) lp_int8_gemm(
+        const int4 *a, const int4 *b, const float *s, const float *weights,
+        unsigned *out, int rows, int cols, int k4, int count
+#if RANK
+        , const unsigned *low, const unsigned *up, double alpha
+#elif LOKR
+        , double alpha
+#endif
+        ) {
+    int t = threadIdx.x, lane = t & 31;
+    // Reuse the same projection weights across adjacent token tiles.
+    int id = blockIdx.y * gridDim.x + blockIdx.x;
+    int r = (id % gridDim.y) * 128, c = (id / gridDim.y) * 128;
+    int wm = (t >> 6) * 64, wn = ((t >> 5) & 1) * 64;
+    a += r * k4;
+    b += c * k4;
+    __shared__ int4 buf[3 * 1024];
+    unsigned sm = (unsigned)__cvta_generic_to_shared(buf);
+    int d[4][8][4] = {};
+    #pragma unroll
+    for (int j = 0; j < 2; ++j) {
+        stage(sm + j * 16384, a, b, rows - r, k4, j);
+        asm volatile("cp.async.commit_group;");
+    }
+    int ld = swizzle(lane & 15, lane >> 4) * 16;
+    #pragma unroll 1
+    for (int k = 0; k < k4 / 4; ++k) {
+        asm volatile("cp.async.wait_group 1;");
+        __syncthreads();
+        if (k + 2 < k4 / 4)
+            stage(sm + ((k + 2) % 3) * 16384, a, b, rows - r, k4, k + 2);
+        asm volatile("cp.async.commit_group;");
+        #pragma unroll
+        for (int h = 0; h < 2; ++h) {
+            unsigned src = sm + (k % 3) * 16384 + (ld ^ (h * 32));
+            uint4 x[4], y[4];
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                x[i] = fragment(src + 64 * (wm + i * 16));
+                y[i] = fragment(src + 8192 + 64 * (wn + i * 16));
+            }
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                #pragma unroll
+                for (int j = 0; j < 4; ++j) {
+                    imul(d[i][2*j], x[i], y[j].x, y[j].z);
+                    imul(d[i][2*j+1], x[i], y[j].y, y[j].w);
+                }
+            }
+        }
+    }
+
+    // Recycle both input tiles for a bank-swizzled 128x128 BF16 tile.
+    __syncthreads();
+    int group = lane >> 2, pair = lane & 3;
+    #pragma unroll
+    for (int j = 0; j < 8; ++j) {
+        int col = c + wn + 8*j;
+        int pos = col/2 + pair;
+        float2 w = count > 1 ? ((const float2 *)weights)[pos] : make_float2(1.f, 1.f);
+        if (count == 1) w = make_float2(weights[0], weights[0]);
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            int row = r + wm + group + 16*i;
+#if RANK
+            float u[4] = {};
+            #pragma unroll
+            for (int t = 0; t < RANK/2; t += 8) {
+                int p = row * (RANK/2) + pair + t;
+                int q = (col + group) * (RANK/2) + pair + t;
+                mma(u, row < rows ? low[p] : 0, row+8 < rows ? low[p+4*RANK] : 0,
+                    row < rows ? low[p+4] : 0, row+8 < rows ? low[p+4*RANK+4] : 0,
+                    up[q], up[q+4]);
+            }
+#endif
+            #pragma unroll
+            for (int h = 0; h < 2; ++h) {
+                int m = row + h * 8;
+                if (m < rows) {
+                    float step = s[m];
+                    float x = (float)d[i][j][2*h] * step * w.x;
+                    float y = (float)d[i][j][2*h+1] * step * w.y;
+#if LOKR
+                    // Each CTA owns its output tile. Read the native BF16
+                    // projection before the block barrier and final store.
+                    unsigned base = pack(x, y);
+                    unsigned low = out[m * (cols/2) + pos];
+                    unsigned delta = pack(read_bf(low) * (float)alpha, read_bf(low >> 16) * (float)alpha);
+                    x = read_bf(base) + read_bf(delta);
+                    y = read_bf(base >> 16) + read_bf(delta >> 16);
+#elif RANK
+                    unsigned base = pack(x, y);
+                    x = read_bf(base) + u[2*h] * (float)alpha;
+                    y = read_bf(base >> 16) + u[2*h+1] * (float)alpha;
+#endif
+                    int dest = (m-r)*64 + ((pos-c/2) ^ (((m-r)&7)*4));
+                    ((unsigned *)buf)[dest] = pack(x, y);
+                }
+            }
+        }
+    }
+    // Store full 16-byte vectors, including an incomplete final token tile.
+    __syncthreads();
+    #pragma unroll
+    for (int y = 0; y < 128; y += 8) {
+        int row = y + t/16;
+        if (r + row < rows) {
+            int4 v = buf[row*16 + ((t&15) ^ (row&7))];
+            ((int4 *)out)[(r+row)*(cols/8) + c/8 + (t&15)] = v;
+        }
+    }
+}
+"""

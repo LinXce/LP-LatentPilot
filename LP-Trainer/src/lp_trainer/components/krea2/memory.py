@@ -64,7 +64,7 @@ def placement(plan, runtime, free, host):
     fallback = base, need, 0, 0, False
     # Packed NVFP4 uses an independent group scale tensor. A weight-only
     # staging window would not supply its complete projection.
-    if base < 2 or free is None or plan.get("nvfp4_projections"):
+    if base < 2 or free is None or plan.get("nvfp4_projections") or runtime.get("weight_prefetch") == "off":
         return fallback
     layers = plan["layer_bytes"]
     scale_bytes = 4 * sum(rows for _, rows in dimensions().values())

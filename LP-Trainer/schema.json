@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.4.0.dev22",
+  "engine_version": "0.4.0.dev29",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -1863,6 +1863,21 @@
       "multiple_of": null,
       "type": "str"
     },
+    "training.muon_update": {
+      "default": "auto",
+      "detail": "Muon 分组更新时融合动量与权重写回，保留原有的 Newton–Schulz 迭代。自动优先处理高矩阵。优先融合也尝试宽矩阵，校验失败则沿用原有分组更新。",
+      "choices": [
+        "auto",
+        "legacy",
+        "fused"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
     "training.muon_batch": {
       "default": true,
       "detail": "Muon 将同形状的矩阵分组更新，关闭时逐矩阵更新",
@@ -2719,11 +2734,119 @@
     },
     "runtime.kernel_mode": {
       "default": "auto",
-      "detail": "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。INT8 加速可并行量化逐通道梯度。MOSS LoRA 可按缓存预算减少前馈层重算。256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，可能影响训练轨迹。完整续训沿用原策略。",
+      "detail": "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。MOSS LoKr 在实际分解因子为 8 时尝试加速因子混合，INT8 加速还可合并残差。INT8 加速可并行量化逐通道梯度。MOSS LoRA 和 LoKr 可按缓存预算减少前馈层重算。256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，可能影响训练轨迹。完整续训沿用原策略。",
       "choices": [
         "auto",
         "legacy",
         "experimental"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "runtime.kernel_profile": {
+      "default": false,
+      "detail": "记录预热后最多 32 次更新的前向、反向、优化器和 EMA 耗时。诊断会增加少量开销，可在续训时切换。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "runtime.lora_forward": {
+      "default": "auto",
+      "detail": "INT8 加速下，尝试把 LoRA 上投影与底模输出相加合并计算。关闭后也停用 LoRA 的输入梯度融合和门控缓存，不影响 LoKr。",
+      "choices": [
+        "auto",
+        "legacy"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "runtime.lora_backward": {
+      "default": "auto",
+      "detail": "LoRA 上投影融合启用时，尝试将低秩分支的输入梯度直接累加到独占的底模梯度。参数梯度仍由原算子计算。",
+      "choices": [
+        "auto",
+        "legacy"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "runtime.int8_gemm": {
+      "default": "auto",
+      "detail": "INT8 加速下，将矩阵乘法和反量化合并，省去完整的 INT32 中间结果。自动只选已验证的设备和形状。MOSS LoKr 可在输出缓冲区内合并缩放与相加。优先融合会尝试更多形状，仍须通过本机数值校验。",
+      "choices": [
+        "auto",
+        "legacy",
+        "fused"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "runtime.ffn_chunk_rows": {
+      "default": -1,
+      "detail": "MOSS LoRA 使用梯度重算时的前馈分块行数。-1 自动，0 关闭，正数按微批内的总 Token 行数分块，每个样本至少一行。只切分前馈计算，保留完整注意力。过小会增加重算和搬运开销。",
+      "choices": [],
+      "minimum": -1,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "runtime.ffn_gate_cache": {
+      "default": true,
+      "detail": "MOSS 在 INT8 加速下复用前馈门控激活，减少重算。需要 LoRA 上投影融合或 LoKr 残差融合、梯度重算和可用的激活缓存。LoKr 支持分解因子 8、Rank 16/32/64 和连续末段前馈投影。分块或卸载激活时不复用门控。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "runtime.attention_backend": {
+      "default": "auto",
+      "detail": "加速训练使用的 PyTorch 注意力后端优先级。设备、数据类型或掩码不支持时会自动换用可用实现。数学实现处理长序列会占用更多显存。",
+      "choices": [
+        "auto",
+        "flash",
+        "cudnn",
+        "efficient",
+        "math"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "runtime.weight_prefetch": {
+      "default": "auto",
+      "detail": "加速训练时提前搬运下一份冻结权重。自动按设备、显存和主存余量决策。优先重叠允许 MOSS 在更多设备上尝试用额外卸载换取门控复用。显存优先下仅尝试 INT8 投影预取。关闭不影响数据批次预读。",
+      "choices": [
+        "auto",
+        "off",
+        "overlap"
       ],
       "minimum": null,
       "maximum": null,

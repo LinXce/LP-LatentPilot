@@ -1,16 +1,18 @@
 # LP-Trainer
 
-**LP-Trainer 0.4.0.dev22** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
+**LP-Trainer 0.4.0.dev29** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
 
-[版本说明](CHANGELOG.md) · [MOSS](docs/05-MOSS训练指南.md) · [Anima](docs/17-Anima.md) · [Krea 2](docs/18-Krea2.md) · [选择底模](docs/06-底模组件.md) · [微调算法与保存点](docs/07-微调算法与保存点.md) · [LoKr 训练](docs/08-LoKr训练.md) · [诊断与故障恢复](docs/09-诊断与故障恢复.md) · [MOSS 算子与显存指标](docs/05-MOSS训练指南.md#moss-ffn) · [早期融合算子实测](experiments/0.4.0-dev9融合算子实测.md) · [多底模与显存验证](experiments/0.4.0-dev8多底模与显存验证.md) · [MOSS 早期加速验证](experiments/0.3.1-dev1训练加速验证.md) · [0.3.0 开发与复查](experiments/0.3.0独立画布联调与复查.md) · [MOSS 实测](experiments/MOSS训练与采样验证.md) · [配置字段](schema.json) · [支持范围](docs/01-项目范围.md)
+[版本说明](CHANGELOG.md) · [MOSS](docs/05-MOSS训练指南.md) · [Anima](docs/17-Anima.md) · [Krea 2](docs/18-Krea2.md) · [选择底模](docs/06-底模组件.md) · [微调算法与保存点](docs/07-微调算法与保存点.md) · [LoKr 训练](docs/08-LoKr训练.md) · [诊断与故障恢复](docs/09-诊断与故障恢复.md) · [算子设置与显存指标](docs/05-MOSS训练指南.md#moss-ffn) · [早期融合算子实测](experiments/0.4.0-dev9融合算子实测.md) · [多底模与显存验证](experiments/0.4.0-dev8多底模与显存验证.md) · [MOSS 早期加速验证](experiments/0.3.1-dev1训练加速验证.md) · [0.3.0 开发与复查](experiments/0.3.0独立画布联调与复查.md) · [MOSS 实测](experiments/MOSS训练与采样验证.md) · [配置字段](schema.json) · [支持范围](docs/01-项目范围.md)
 
 在 CUDA 上使用 BF16 训练时，可通过 `runtime.compute_mode` 选择 `fast_bf16` 或实验性 `fast_int8`。默认 `deterministic` 保留旧配置的计算方式。加速会改变浮点计算顺序，INT8 还会量化冻结投影的输入与反向梯度。融合算子默认按本机能力自动选择，用 `runtime.kernel_mode = "legacy"` 保留上一版路径，`"experimental"` 可额外试用 ConvRot 蝶形变换。请按[训练计算模式](docs/05-MOSS训练指南.md#训练计算模式)设置底模和显存选项。
+
+可以[按算子单独控制](docs/05-MOSS训练指南.md#operator-options) LoRA 前向与反向、INT8 矩阵融合、前馈分块和缓存、注意力优先级、权重预取与 Muon 更新。需要诊断时在 `[runtime]` 设置 `kernel_profile = true`，训练结束后从日志或 `tools/measure_speed.py` 查看阶段均值。
 
 ## 显存优先
 
 需要降低显存峰值时，在已有 TOML 的 `[runtime]` 下加入 `low_vram = true`。适用于 CUDA、开启梯度重算的训练。使用更多系统内存和传输，训练速度会下降。默认关闭。参见[设置与取舍](docs/05-MOSS训练指南.md#low-vram)。
 
-在 `[runtime]` 中设置 `auto_offload = true` 和 `vram_budget_gib = 6.0`，可按 6 GiB 预算规划卸载。预算默认 0，跟随可用量。正值只影响显存规划，不能保证实际峰值。CPU 和显存优先模式忽略预算。在画布中先按底模和用途选择模板，再到「运行资源 → 显存档位」选择显卡容量。
+在 `[runtime]` 中设置 `auto_offload = true` 和 `vram_budget_gib = 6.0`，可按 6 GiB 预算规划卸载。预算默认 0，跟随可用量。正值只影响显存规划，不能保证实际峰值。CPU 和显存优先模式忽略预算。显存紧张时，在画布的「运行资源」里选择合适的显存档位。
 
 若在图像准备阶段显存不足，可单独设置 `runtime.vae_encode_cpu = true`。图片改用 CPU 和 FP32 编码，训练、文本编码和采样解码设备各自保持原设置。「MOSS · 512 试训」默认启用 CPU 图像编码，使用 512 分辨率、Rank 16 和 Alpha 64。详见[节点手册](../LP-Canvas/docs/用户节点手册.md#low-vram)。
 
@@ -20,7 +22,7 @@
 
 ## 使用独立画布
 
-配套 LP-Canvas 0.2.0-dev.28 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和命名工作流保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
+配套 LP-Canvas 0.2.0-dev.30 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和命名工作流保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
 
 Windows 总项目安装环境、构建画布后可双击 `LP-Training-Suite.exe`，在独立窗口打开桌面画布。默认服务目录为当前用户的 `.lp-trainer`。`--monitor` 直接打开原生轻量监视，`--no-open` 仅启动服务。`--gpu-ui` 允许编辑器使用硬件加速，与引擎训练设备和显存策略无关。下面的独立 CLI 示例通过 `--open` 明确要求打开浏览器，且指定了不同的服务目录。如需用 EXE 连接该实例，请传入同一目录的绝对路径和相同端口。
 

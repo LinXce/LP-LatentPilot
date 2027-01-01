@@ -24,6 +24,14 @@ class MeasurementTests(unittest.TestCase):
         (self.folder / "events.jsonl").write_text("\n".join(map(json.dumps, self.events)), encoding="utf8")
         return summarize(self.folder, warmup)
 
+    def test_profile_and_decisions_are_independent_of_throughput(self):
+        for key, data in (("kernel_plan", {"candidates": {"int8_decode": "candidate"}}),
+                          ("kernel_profile", {"updates": 2, "clock": "cuda", "mean_ms": {"optimizer": 6.}}),
+                          ("kernel_dispatch", {"operators": {"lora_backward": {"used": 2}}})):
+            self.events.append(dict(run_id="one", event=key, **data))
+            self.assertEqual(self.measure()["kernels"][key], data)
+        self.assertEqual(self.measure()["update_it_s"], 0.5)
+
     def test_resume_excludes_old_steps_and_counts_actual_examples(self):
         result = self.measure()
         self.assertEqual(result["mode"], "fast_int8")

@@ -145,7 +145,13 @@ auto_offload = true
 - 手工卸载的冻结块仍保留在 CPU。BF16 与 INT8 加速在满足内存条件时用两块显存缓冲预取相邻层，减少等待传输的时间。完整锁定 36 个标准 INT8 块约需 3.8 GiB 主存。主存较紧时只锁定两块作为暂存，再不足时继续按需换入。不同 CPU、PCIe 和显卡之间的收益可能不同。
 - 同一随机种子下，加速模式也可能产生不同的梯度和权重。完整续训必须沿用原计算模式和算子策略。切换模式请用 `resume.weights` 初始化新任务，重新开始优化器、步数和学习率计划。
 
-#### 融合算子策略
+#### 查看算子与训练耗时
+
+在「融合算子」打开「训练阶段计时」、在 `[runtime]` 设置 `kernel_profile = true` 或在启动训练进程前设置环境变量 `LP_KERNEL_PROFILE=1`，完成后用 `python tools/measure_speed.py <任务目录>` 查看 `kernels.kernel_profile`。默认关闭。使用同一条计算流上的 CUDA 事件或 CPU 单调时钟统计，通常跳过首步后最多记录 32 次更新。前向包含取批次与损失，反向包含激活重算，显存优先将分组裁剪、更新和状态搬运合并记为 `paged_update`。分段计时包含相应等待，其他流的拷贝时间可能与计算重叠。超长累积遇到事件上限会标出 `truncated` 并省略均值。正式吞吐对照时关闭计时，使用 `update_it_s` 和 `steady_it_s`。
+
+`kernel_plan` 的 `candidate` 表示模式、模型和微调算法允许尝试。实际使用情况以加载后的实现、按形状的自检与执行统计为准。
+
+## 融合算子策略
 
 在「计算与精度」或「运行资源」里选择。旧任务缺少 `runtime.kernel_mode` 时按 `auto` 读取。确定性模式不启用新算子，保持默认即可。
 
@@ -165,6 +171,39 @@ LoRA 上投影融合适用于 Rank 16、32、64，输出宽度至少 2048 且可
 - 日志 `moss_ffn.cached_gates` 表示保留门控结果的层数，`split_down` 表示跳过前馈下投影重算的层数。关闭额外激活缓存、启用激活卸载、投影不连续或算子不可用时保持原有重算策略。切换到原有算子不会重现某个特定历史版本的全部实现。
 - `int8_kernels.vector_gradient` 标识具备并行梯度量化能力。通道数、输入布局和权重缩放满足条件时，按四个相邻通道读取。前馈层的宽投影按行分块，LoRA 上投影对照失败时仍使用原始完整形状的 addmm。
 - 用 `tools/measure_speed.py` 对照 `peak_allocated_mib` 与 `peak_reserved_mib`。前者是活跃张量的峰值，后者包括 PyTorch 为重用保留的内存。两项均不涵盖其他进程与 CUDA 驱动的显存。
+
+<a id="operator-options"></a>
+
+### 按算子单独控制
+
+在紧凑工作流中可以直接搜索参数名。只有需要在分支间共享设置或做单项对照时才需要拆出独立组件。以 MOSS LoRA、CUDA、BF16 与 `fast_int8` 为例，以下是默认选择。手动修改已有 TOML 时，把字段放入现有分节，每个字段只填一次。
+
+```toml
+[training]
+optimizer = "muon"
+muon_batch = true
+muon_update = "auto"
+
+[runtime]
+kernel_mode = "auto"
+kernel_profile = false
+lora_forward = "auto"
+lora_backward = "auto"
+int8_gemm = "auto"
+ffn_chunk_rows = -1
+ffn_gate_cache = true
+attention_backend = "auto"
+weight_prefetch = "auto"
+```
+
+- `muon_update` 可改为 `legacy`，保持同形矩阵分组并使用原有更新。自动模式先让行数大于列数的矩阵尝试融合。选 `fused` 时也会尝试其他形状。关闭分组后使用 PyTorch 的逐矩阵 Muon。
+- `lora_forward` 和 `lora_backward` 都可设为 `legacy` 做对照。上投影融合停用时，依赖它的输入梯度和门控复用一起停用。参数梯度仍由原生计算。LoKr 使用独立微调路径。
+- `int8_gemm` 可选 `auto`、`legacy`、`fused`。自动按设备和形状选择，优先融合仍要通过布局和本机数值检查。单次校验只覆盖特定输入和实现，无法保证整轮训练逐位一致。
+- `ffn_chunk_rows` 设为 0 关闭。正数指定整个微批每段的目标行数，每张图至少保留一行。自动模式只对显存优先的大输入尝试分块。手动分块需要 MOSS LoRA 加速、梯度重算且 dropout 和 mod_rank 均为 0。使用分块会放弃相应的门控缓存，通常建议先从自动开始。
+- `attention_backend` 可优先尝试 `flash`、`cudnn`、`efficient` 或 `math`，仍保留兼容实现。长输入使用数学实现可能显著增加峰值。查看实际抽样后端再判断。
+- `weight_prefetch` 可选 `auto`、`off`、`overlap`。合适时可多卸载部分层，利用异步搬运留出显存复用门控，系统内存可能增加。手动激活预算和卸载下限继续生效。这里的预取独立于数据批次预读。
+
+选择 8 GB、16 GB 等档位只影响规划。检查峰值时同时留意其他程序、驱动和系统内存。
 
 详见[训练加速实测和复测步骤](../experiments/0.3.1-dev1训练加速验证.md)。
 

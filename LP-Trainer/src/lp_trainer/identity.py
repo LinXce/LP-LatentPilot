@@ -36,11 +36,15 @@ OPTIONAL_DEFAULTS = {
              "calibration_samples": 8},
     "runtime": {"low_vram": False, "vram_budget_gib": 0.0, "vae_encode_cpu": False, "vae_batch_size": 1,
                 "text_encoder_batch_size": 1, "prefetch_batches": 0,
-                "activation_cache_mib": -1, "kernel_mode": "auto"},
+                "activation_cache_mib": -1, "kernel_mode": "auto",
+                "kernel_profile": False, "int8_gemm": "auto", "lora_forward": "auto",
+                "lora_backward": "auto", "ffn_chunk_rows": -1, "ffn_gate_cache": True,
+                "weight_prefetch": "auto", "attention_backend": "auto"},
     "training": {"warmup_ratio": 0., "dynamic_batch_size": False, "max_batch_tokens": 0, "token_bucketing": False,
                  "drop_last": False, "gradient_every": 0, "gradient_top_k": 3,
                  "beta1": 0.9, "beta2": -1., "eps": 0., "momentum": 0.95, "nesterov": True,
-                 "ns_steps": 5, "adjust_lr_fn": "match_rms_adamw", "muon_batch": True},
+                 "ns_steps": 5, "adjust_lr_fn": "match_rms_adamw", "muon_batch": True,
+                 "muon_update": "auto"},
     "lokr": {"projections": []},
 }
 
@@ -74,7 +78,7 @@ def settings_digest(cfg):
     for key in ("validation_every", "validation_limit"):
         settings["data"].pop(key, None)
     settings["runtime"] = {k: v for k, v in cfg["runtime"].items() if k not in (
-        "cache_dir", "ram_cache_mib", "prefetch_batches", "activation_cache_mib",
+        "cache_dir", "ram_cache_mib", "prefetch_batches", "activation_cache_mib", "kernel_profile",
     )}
     if settings["runtime"].get("device") == "cpu":
         settings["runtime"].pop("vae_encode_cpu", None)

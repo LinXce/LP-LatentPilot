@@ -1,0 +1,54 @@
+import { before, selection } from './graph.ts'
+import { effective, type Specs } from './modules.ts'
+import type { Block, Workflow } from './types.ts'
+
+// Evaluate on the receiving task. A shared policy can be valid for one branch
+// while another uses deterministic compute or a different model.
+export function operatorIssues(w: Workflow, task: Block, specs: Specs) {
+  const issues: { host: Block; field: string; message: string }[] = []
+  if (task.kind !== 'train') return issues
+  const runtime = before(w, task.id, 'runtime')
+  const optimizer = before(w, task.id, 'optimizer')
+  const r = runtime ? effective(w, runtime, specs) : {}
+  const mode = r['runtime.compute_mode']
+  const fast = ['fast_int8', 'fast_bf16'].includes(String(mode)) && r['runtime.kernel_mode'] !== 'legacy'
+  if (runtime) {
+    const issue = (field: string, message: string) =>
+      issues.push({ host: runtime, field: 'runtime.' + field, message })
+    if (r['runtime.int8_gemm'] === 'fused' && (!fast || mode !== 'fast_int8'))
+      issue('int8_gemm', '矩阵优先融合需要 INT8 加速和启用融合算子，可先恢复自动')
+    if (r['runtime.attention_backend'] && r['runtime.attention_backend'] !== 'auto' && !fast)
+      issue('attention_backend', '指定注意力优先级需要加速和启用融合算子，可先恢复自动')
+    if (r['runtime.weight_prefetch'] === 'overlap' && !fast)
+      issue('weight_prefetch', '优先重叠需要加速和启用融合算子，可先恢复自动')
+    if (Number(r['runtime.ffn_chunk_rows']) > 0) {
+      const [base, method] = selection(w, task)
+      const adapter = before(w, task.id, 'adapted')
+      const a = adapter ? effective(w, adapter, specs) : {}
+      if (!base.startsWith('moss_image_') || method !== 'lora')
+        issue('ffn_chunk_rows', '手动前馈分块仅适用于 MOSS LoRA，改为 -1 可自动选择')
+      else if (!fast || r['training.gradient_checkpointing'] === false)
+        issue('ffn_chunk_rows', '手动前馈分块需要加速、启用融合算子和梯度重算')
+      else if (a['lora.dropout'] || a['lora.mod_rank'])
+        issue('ffn_chunk_rows', '手动前馈分块需要将 LoRA dropout 和 mod_rank 设为 0')
+    }
+  }
+  if (optimizer) {
+    const t = effective(w, optimizer, specs)
+    const muon = t['training.optimizer'] === 'muon'
+    const changed = t['training.muon_update'] && t['training.muon_update'] !== 'auto'
+    if (!muon && (changed || t['training.muon_batch'] === false))
+      issues.push({
+        host: optimizer,
+        field: changed ? 'training.muon_update' : 'training.muon_batch',
+        message: '当前优化器未使用 Muon，请恢复 Muon 更新默认值或断开组件',
+      })
+    else if (t['training.muon_update'] === 'fused' && (!fast || t['training.muon_batch'] === false))
+      issues.push({
+        host: optimizer,
+        field: 'training.muon_update',
+        message: 'Muon 优先融合需要加速、启用融合算子和同形矩阵分组',
+      })
+  }
+  return issues
+}

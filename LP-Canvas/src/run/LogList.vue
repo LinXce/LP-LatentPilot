@@ -4,10 +4,17 @@ import { api, notify } from '../client'
 import { logs, target } from './state'
 import type { EventRow, EventPage } from './protocol'
 import { eventText, memorySummary } from './logs'
+import { operatorReport } from './operatorEvents'
 const previous = shallowRef<EventRow[]>(),
   area = ref<HTMLElement>(),
   loading = ref(false)
 const rows = computed(() => previous.value || logs.value)
+const displayRows = computed(() =>
+  rows.value.map((e) => {
+    const operator = operatorReport(e)
+    return { e, summary: operator?.title ?? memorySummary(e), lines: operator?.lines }
+  }),
+)
 async function earlier() {
   if (!target.value) return
   const id = target.value.id
@@ -49,12 +56,21 @@ watch(
       <button v-if="previous" @click="showLatest">返回最新</button>
     </div>
     <div v-if="!rows.length && !loading" class="tip">暂无日志，收到新事件后会在此显示。</div>
-    <div v-for="e in rows" :key="e.seq" class="log-line" :class="e.event">
+    <div v-for="{ e, summary, lines } in displayRows" :key="e.seq" class="log-line" :class="e.event">
       <small>{{ e.seq }}</small>
       <time>{{ new Date(e.time * 1000).toLocaleTimeString('zh-CN', { hour12: false }) }}</time>
-      <details v-if="memorySummary(e)">
-        <summary>{{ memorySummary(e) }}</summary>
-        <span>{{ eventText(e) }}</span>
+      <details v-if="summary">
+        <summary>{{ summary }}</summary>
+        <template v-if="lines?.length">
+          <ul class="operator-lines">
+            <li v-for="line in lines" :key="line">{{ line }}</li>
+          </ul>
+          <details class="raw-event">
+            <summary>原始记录</summary>
+            <span>{{ eventText(e) }}</span>
+          </details>
+        </template>
+        <span v-else>{{ eventText(e) }}</span>
       </details>
       <span v-else>{{ eventText(e) }}</span>
     </div>
@@ -99,6 +115,17 @@ watch(
 .log-line summary {
   color: var(--a);
   cursor: pointer;
+}
+.operator-lines {
+  list-style: none;
+  margin: 6px 0;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--line);
+  font-family: var(--sans);
+  line-height: 1.9;
+}
+.log-line .raw-event summary {
+  color: var(--sub);
 }
 .log-line details span {
   display: block;

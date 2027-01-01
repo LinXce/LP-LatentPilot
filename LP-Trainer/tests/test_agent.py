@@ -278,6 +278,37 @@ class AgentTests(unittest.TestCase):
         )
         self.assertEqual(updated["revision"], 4)
 
+    def test_nested_operator_edits_and_shared_policy_are_explicit(self):
+        # A runtime can delegate the same values through three typed inputs.
+        path = ("train", "runtime", "precision", "kernels", "int8_kernel")
+        leaf = "runtime.int8_gemm"
+        row = self.save({
+            "kind": "workflow", "name": "独立算子",
+            "nodes": {key: {"kind": key, "x": -300 * i, "y": 650} for i, key in enumerate(path[1:])},
+            "connect": [{"source": b, "target": a, "port": b} for a, b in zip(path, path[1:])],
+        })
+        row = self.save({
+            "kind": "workflow", **ref(row),
+            "nodes": {"runtime": {"params": {"runtime.compute_mode": "fast_int8",
+                                             "runtime.kernel_profile": True, leaf: "fused"}}},
+        })
+        nodes = {n["kind"]: n["params"] for n in self.library.read(row["id"])["payload"]["nodes"]}
+        self.assertEqual(nodes["precision"]["runtime.compute_mode"], "fast_int8")
+        self.assertTrue(nodes["kernels"]["runtime.kernel_profile"])
+        self.assertEqual(nodes["int8_kernel"], {leaf: "fused"})
+        self.assertNotIn(leaf, nodes["runtime"])
+        row = self.save({
+            "kind": "workflow", **ref(row),
+            "nodes": {"another": {"kind": "precision", "x": -120, "y": 840}},
+            "connect": [{"source": "kernels", "target": "another", "port": "kernels"}],
+        })
+        with self.assertRaisesRegex(Problem, "共享"):
+            self.invoke("plan", {"kind": "workflow", **ref(row),
+                                 "nodes": {"runtime": {"params": {leaf: "legacy"}}}})
+        row = self.save({"kind": "workflow", **ref(row), "nodes": {"int8_kernel": {"params": {leaf: "legacy"}}}})
+        nodes = {n["id"]: n["params"] for n in self.library.read(row["id"])["payload"]["nodes"]}
+        self.assertEqual(nodes["int8_kernel"], {leaf: "legacy"})
+
     def test_cli_actual_utf8_pipe_and_workspace_boundaries(self):
         def cli(home, action, raw, *args):
             proc = subprocess.run(

@@ -134,7 +134,7 @@ test('every module is exposed, siblings are disjoint, and child fields belong to
       seen.add(pair)
     }
   }
-  assert.equal(Object.values(specs).filter((s) => s.module).length, 21)
+  assert.equal(Object.values(specs).filter((s) => s.module).length, 27)
   assert.equal(availableTemplates([]).length, 5)
   assert.equal(availableTemplates(offline.capabilities.features).length, 17)
 })
@@ -176,7 +176,7 @@ test('all compact inputs split into editable nodes and restore without discarded
   assert.deepEqual(base, original)
   const sent = exchange(expanded, version)
   assert.deepEqual(readWorkflow(JSON.stringify(sent)), sent)
-  assert.equal(expanded.nodes.length, base.nodes.length + 17)
+  assert.equal(expanded.nodes.length, base.nodes.length + 19)
   for (const n of sent.nodes) {
     assert.ok(!n.inactive && !n.drafts)
     for (const p of parts(sent, n)) {

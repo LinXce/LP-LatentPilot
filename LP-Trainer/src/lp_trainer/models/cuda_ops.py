@@ -186,6 +186,11 @@ def share_input(x):
         _active.reset(token)
 
 
+def shared(x):
+    current = _active.get()
+    return current is not None and current.input is x
+
+
 def _activation(x, module, scale):
     # Forward quantization is per input row and does not depend on output
     # width or weight scales. Never share dY, which depends on both.
@@ -267,8 +272,12 @@ def _tiled_result(codes, rhs, steps, scale, backward, kernels, rotation):
     return out
 
 
-def int8_product(x, module, backward):
-    codes, rhs, steps, scale = int8_operands(x, module, backward)
+def int8_product(x, module, backward, *, parts=None):
+    codes, rhs, steps, scale = parts if parts is not None else int8_operands(x, module, backward)
+    if module.training and (plan := getattr(module, "gemm_plan", None)) is not None:
+        out = plan.project((codes, rhs, steps, scale), module, backward)
+        if out is not None:
+            return out.view(*x.shape[:-1], -1)
     if (getattr(module, "low_vram", False) and codes.is_cuda
             and codes.size(0) * rhs.size(1) > 2**22):
         result = _tiled_result(codes, rhs, steps, scale, backward, module.kernels,

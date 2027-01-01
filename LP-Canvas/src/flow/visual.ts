@@ -11,6 +11,12 @@ import {
   HardDrive,
   Microchip,
   Zap,
+  ArrowLeftRight,
+  Grid2x2,
+  Rows3,
+  Focus,
+  RefreshCw,
+  MemoryStick,
   Spline,
   Waves,
   Scale,
@@ -45,7 +51,19 @@ export const groups = [
   { name: '数据处理', kinds: ['caption', 'augment', 'buckets', 'validation', 'preview', 'statistics'] },
   {
     name: '训练策略',
-    kinds: ['precision', 'kernels', 'cache', 'schedule', 'noise', 'loss', 'ema', 'grad_monitor', 'prompts'],
+    kinds: ['precision', 'cache', 'schedule', 'noise', 'loss', 'ema', 'grad_monitor', 'prompts'],
+  },
+  {
+    name: '训练算子',
+    kinds: [
+      'kernels',
+      'lora_kernel',
+      'int8_kernel',
+      'ffn_kernel',
+      'attention_kernel',
+      'muon_kernel',
+      'transfer',
+    ],
   },
   { name: '恢复训练', kinds: ['state', 'weights'] },
   { name: '运行结果', kinds: ['plan_preview', 'chart', 'comparison', 'gallery', 'artifacts'] },
@@ -64,6 +82,12 @@ export const icons: Record<string, Component> = {
   cache: HardDrive,
   precision: Microchip,
   kernels: Zap,
+  lora_kernel: ArrowLeftRight,
+  int8_kernel: Grid2x2,
+  ffn_kernel: Rows3,
+  attention_kernel: Focus,
+  muon_kernel: RefreshCw,
+  transfer: MemoryStick,
   schedule: Spline,
   noise: Waves,
   loss: Scale,
@@ -99,7 +123,12 @@ const palette = [
   ['model base dit text_encoder tokenizer vae', '#5140af', '#b5a8ff'],
   ['adapter adapted new_lora group layer_group layers lora_init calibration', '#6932a7', '#d3a6ff'],
   ['subset dataset data caption augment buckets validation preview statistics', '#006497', '#82d3ff'],
-  ['optimizer runtime cache precision kernels schedule batch value', '#985316', '#f6bc80'],
+  [
+    'optimizer runtime cache precision kernels schedule batch value muon_kernel transfer',
+    '#985316',
+    '#f6bc80',
+  ],
+  ['lora_kernel int8_kernel ffn_kernel attention_kernel', '#985316', '#f6bc80'],
   ['output artifacts', '#926000', '#ffd16b'],
   ['sample prompts gallery previews', '#ae3562', '#ffabba'],
   ['noise loss ema grad_monitor metrics chart comparison plan_preview', '#006862', '#71d9ce'],
@@ -112,48 +141,29 @@ export const color = (k: string) => {
   return colors.get(k)?.[dark ? 1 : 0] ?? (dark ? '#93acff' : '#002fa7')
 }
 export const width = (n: Block) => (n.kind === 'train' ? 270 : 236)
-export const height = (n: Block) =>
-  n.folded
-    ? 48
-    : n.kind === 'new_lora'
-      ? 244
-      : n.kind === 'layer_group' || n.kind === 'layers'
-        ? 208
-        : n.kind === 'value'
-          ? 136
-          : n.kind === 'train'
-            ? 420
-            : n.kind === 'statistics'
-              ? 282
-              : ['preview', 'plan_preview', 'batch', 'cache'].includes(n.kind)
-                ? 210
-                : ['dit', 'text_encoder', 'tokenizer', 'vae', 'kernels'].includes(n.kind)
-                  ? 136
-                  : [
-                        'model',
-                        'subset',
-                        'optimizer',
-                        'runtime',
-                        'sample',
-                        'output',
-                        'precision',
-                        'schedule',
-                        'noise',
-                        'loss',
-                        'caption',
-                        'validation',
-                        'prompts',
-                      ].includes(n.kind)
-                    ? 208
-                    : 176
+// Use the same dimensions for hit testing, automatic layout and SVG sockets.
+const heights = new Map<string, number>()
+for (const [px, kinds] of [
+  [136, 'value dit text_encoder tokenizer vae int8_kernel attention_kernel transfer'],
+  [
+    208,
+    'layer_group layers kernels model subset optimizer runtime sample output precision schedule noise loss caption validation prompts',
+  ],
+  [210, 'preview plan_preview batch cache'],
+  [244, 'new_lora'],
+  [282, 'statistics'],
+  [420, 'train'],
+] as const)
+  for (const kind of kinds.split(' ')) heights.set(kind, px)
+export const height = (n: Block) => (n.folded ? 48 : (heights.get(n.kind) ?? 176))
 export const socketY = (n: Block, side: 'in' | 'out', index: number, id?: string) => {
   if (id === 'value' && side === 'in') return n.folded ? 3 : 23
   if (n.folded) {
     if (n.kind === 'train') return side === 'in' ? 6 + index * 3.5 : 9 + index * 15
     if (side === 'in' && n.kind === 'new_lora') return 10 + index * 8
-    if (side === 'in' && n.kind === 'model') return 9 + index * 10
-    if (side === 'in' && ['statistics', 'dataset'].includes(n.kind)) return 9 + index * 15
-    if (side === 'in' && ['subset', 'runtime'].includes(n.kind)) return 16 + index * 16
+    if (side === 'in' && ['model', 'kernels'].includes(n.kind)) return 9 + index * 10
+    if (side === 'in' && ['statistics', 'dataset', 'runtime'].includes(n.kind)) return 9 + index * 15
+    if (side === 'in' && ['subset', 'optimizer'].includes(n.kind)) return 16 + index * 16
     return 24
   }
   if (n.kind === 'train') return 67 + index * (side === 'in' ? 23 : 26)
@@ -317,10 +327,11 @@ export function layout(w: Graph): Block[] {
   const withGroups = w.nodes.some((n) => n.kind === 'layer_group')
   const order = [
     'value',
+    'lora_kernel int8_kernel ffn_kernel attention_kernel',
     'dit text_encoder tokenizer vae caption augment kernels' + (withGroups ? ' layers' : ''),
     'model lora_init calibration ' +
       (withGroups ? 'layer_group' : 'layers') +
-      ' subset buckets validation schedule precision cache prompts',
+      ' subset buckets validation schedule muon_kernel precision cache transfer prompts',
     'new_lora adapter dataset output optimizer runtime sample state weights noise loss ema batch grad_monitor',
     'statistics train preview',
     'gallery artifacts chart plan_preview comparison',

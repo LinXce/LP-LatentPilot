@@ -46,7 +46,8 @@ def budget_updates(plan, largest):
                 estimated_device_bytes=plan["resident_model_bytes"] + reserve)
 
 
-def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed, scratch):
+def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed, scratch,
+                  *, extra_checkpoint_after=None):
     """Budget per-bucket activations, caches, trainable tensors, gradients and optimizer."""
     from collections import Counter
 
@@ -72,6 +73,9 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
                    for (w, h), n in counts.items())
     sequence = rows * dim * element
     saved = sequence * depth if args["gradient_checkpointing"] else 0
+    # Splitting attention from the feed-forward block also saves its residual.
+    if extra_checkpoint_after is not None and rows > extra_checkpoint_after:
+        saved *= 2
     compact = runtime.get("low_vram", False)
     paged = (compact or runtime["activation_offload"]) and runtime["device"] == "cuda"
     host_activations = saved if paged else 0

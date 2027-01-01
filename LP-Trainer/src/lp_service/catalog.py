@@ -54,7 +54,7 @@ OBSERVERS = {
 }
 OPTIM = {
     "optimizer",
-    "beta1", "beta2", "eps", "momentum", "nesterov", "ns_steps", "adjust_lr_fn", "muon_batch",
+    "beta1", "beta2", "eps", "momentum", "nesterov", "ns_steps", "adjust_lr_fn", "muon_batch", "muon_update",
     "learning_rate",
     "weight_decay",
     "max_grad_norm",

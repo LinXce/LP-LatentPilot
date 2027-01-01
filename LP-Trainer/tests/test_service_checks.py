@@ -158,7 +158,11 @@ class ServiceChecks(unittest.TestCase):
                     loss="huber", huber_delta=0.3, weighting="none", timestep="uniform",
                     ema_window=0.1, schedule="cosine", warmup_steps=1, batch_size=1, gradient_every=2,
                 )
-                raw["runtime"].update(cache_dir="cache/enc", ram_cache_mib=120, kernel_mode="auto")
+                raw["training"].update(optimizer="muon", muon_batch=True, muon_update="legacy")
+                raw["runtime"].update(cache_dir="cache/enc", ram_cache_mib=120, kernel_mode="auto",
+                                      kernel_profile=True, lora_forward="legacy", lora_backward="legacy",
+                                      int8_gemm="legacy", ffn_chunk_rows=0, ffn_gate_cache=False,
+                                      attention_backend="auto", weight_prefetch="off")
                 raw["sample"] = dict(prompts=["sky"], negative_prompt="text", at_end=True)
                 w = import_native(self.roots, tomli_w.dumps(raw), self.base)
                 before = self.compile(w)
@@ -169,6 +173,11 @@ class ServiceChecks(unittest.TestCase):
                     self.assertTrue(self.expand(w, host, kind), kind)
                 after = self.compile(w)
                 self.assertEqual((after.native, after.cfg, after.key), (before.native, before.cfg, before.key))
+                for key, kind in (("runtime.kernel_profile", "kernels"), ("runtime.lora_backward", "lora_kernel"),
+                                  ("runtime.int8_gemm", "int8_kernel"), ("runtime.ffn_gate_cache", "ffn_kernel"),
+                                  ("runtime.attention_backend", "attention_kernel"),
+                                  ("training.muon_update", "muon_kernel"), ("runtime.weight_prefetch", "transfer")):
+                    self.assertEqual(after.sources[key], kind)
                 self.assertEqual(after.sources["training.huber_delta"], "loss")
                 self.assertEqual(after.sources["data.flip"], "augment")
                 self.assertEqual(self.compile(import_native(self.roots, after.native)).cfg, after.cfg)
@@ -228,6 +237,31 @@ class ServiceChecks(unittest.TestCase):
         with self.assertRaises(Problem) as exc:
             self.compile()
         self.assertEqual(exc.exception.info["node"], "kernels")
+
+    def test_accelerated_subnodes_keep_one_source_and_route_conflicts(self):
+        raw = copy.deepcopy(self.raw)
+        raw["runtime"].update(device="cuda", compute_mode="fast_int8", int8_gemm="fused", attention_backend="cudnn",
+                              kernel_profile=True, weight_prefetch="overlap", ffn_chunk_rows=2112)
+        raw["training"].update(precision="bf16", optimizer="muon", muon_update="fused", gradient_checkpointing=True)
+        flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        before = self.compile(flow)
+        for kind in ("precision", "kernels", "int8_kernel", "ffn_kernel", "attention_kernel", "transfer", "muon_kernel"):
+            self.expand(flow, MODULES[kind].host, kind)
+        after = self.compile(flow)
+        self.assertEqual((before.native, before.key, before.cfg), (after.native, after.key, after.cfg))
+        self.assertEqual(tomllib.loads(after.native)["runtime"]["ffn_chunk_rows"], 2112)
+        self.assertEqual(tomllib.loads(after.native)["training"]["muon_update"], "fused")
+        for host in ("runtime", "precision", "kernels"):
+            params = blocks(flow)[host]["params"]
+            params["runtime.int8_gemm"] = "legacy"
+            with self.assertRaisesRegex(Problem, "重复设置") as problem:
+                self.compile(flow)
+            self.assertEqual(problem.exception.info["node"], host)
+            del params["runtime.int8_gemm"]
+        blocks(flow)["ffn_kernel"]["params"]["runtime.ffn_chunk_rows"] = -2
+        with self.assertRaises(Problem) as problem:
+            self.compile(flow)
+        self.assertEqual(problem.exception.info["node"], "ffn_kernel")
 
     def test_statistics_and_plan_preview_are_read_only_and_match_submission(self):
         w = self.flow

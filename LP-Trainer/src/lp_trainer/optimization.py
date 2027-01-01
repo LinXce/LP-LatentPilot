@@ -58,11 +58,14 @@ def make_optimizer(parameters, args, *, fused=False):
 class Average:
     """EMA seeded from the first completed update. CPU shadow by default."""
 
-    def __init__(self, args, target, device):
+    def __init__(self, args, target, device, *, accelerated=False):
         self.enabled = args["ema_window"] > 0
         self.rate = 1. / max(1., args["ema_window"] * target)
         self.device = device if args["ema_device"] == "device" else torch.device("cpu")
         self.shadow = {}
+        self.fast = accelerated and device.type == "cuda"
+        self.source = device
+        self.transfer = None
 
     @torch.no_grad()
     def update(self, params):
@@ -71,6 +74,19 @@ class Average:
         if not self.shadow:
             self.shadow = {key: p.detach().to(self.device, copy=True) for key, p in params.items()}
             return
+        if self.fast:
+            if self.device.type == "cuda" and hasattr(torch, "_foreach_lerp_"):
+                torch._foreach_lerp_([self.shadow[k] for k in params], list(params.values()), self.rate)
+                return
+            if self.device.type == "cpu":
+                from .kernels.ema import build
+
+                if self.transfer is None:
+                    self.transfer = build(params, self.source)
+                if self.transfer is not None:
+                    self.transfer.update(params, self.shadow, self.rate)
+                    return
+            self.fast = False
         for key, p in params.items():
             self.shadow[key].lerp_(p.detach().to(self.device), self.rate)
 

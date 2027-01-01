@@ -12,6 +12,7 @@ from .components.base import Field
 from .components.selection import Selection
 from .data.size import SIZE_FIELDS, inactive_size, mp_pixels
 from .files import UserError, plain_path, validate_name
+from .kernels.settings import MUON_UPDATE, validate_requests
 
 COMMON_FIELDS = {
     "schema_version": Field(1, "配置格式版本", (1,), required=True),
@@ -57,6 +58,7 @@ COMMON_FIELDS = {
     "training.ns_steps": Field(5, "Muon 的 Newton–Schulz 迭代次数", (), 1, 99),
     "training.adjust_lr_fn": Field("match_rms_adamw", "Muon 按矩阵形状缩放更新",
                                    ("match_rms_adamw", "original")),
+    "training.muon_update": MUON_UPDATE,
     "training.muon_batch": Field(True, "Muon 将同形状的矩阵分组更新，关闭时逐矩阵更新"),
     "training.schedule": Field("constant", "学习率曲线", ("constant", "linear", "cosine")),
     "training.warmup_steps": Field(0, "线性预热更新次数，使用预热比例时设为 0", (), 0, 100000000),
@@ -213,7 +215,7 @@ def _validate_training(config, items):
         raise UserError("training.eps 过小，请设为 0 或至少 1e-30")
     kind = train["optimizer"]
     prohibited = (("beta1", "beta2") if kind == "muon" else
-                  ("momentum", "nesterov", "ns_steps", "adjust_lr_fn", "muon_batch"))
+                  ("momentum", "nesterov", "ns_steps", "adjust_lr_fn", "muon_batch", "muon_update"))
     for k in (*prohibited, *(("eps",) if kind == "lion" else ())):
         if train[k] != COMMON_FIELDS["training." + k].default:
             raise UserError(f"training.{k} 不用于 {kind} 优化器")
@@ -377,6 +379,7 @@ def parse(raw, base, *, models_only=False, data_only=False, base_model=None, ada
         config["runtime"].update(auto_offload=True, activation_offload=True,
                                  activation_cache_mib=0, vae_tiling=True)
     selected.validate_choices(config)
+    validate_requests(config)
     selected.model.validate_config(config, set(items))
     selected.adapter.validate_options(config[selected.adapter.id], set(items))
     if resume["state"] and resume["weights"]:

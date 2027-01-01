@@ -22,6 +22,8 @@ def matrix_batches(params):
 class MatrixMuon(torch.optim.Muon):
     """Store optimizer state with torch.optim.Muon's names for unbatched restores."""
 
+    kernel_plan = None
+
     @torch.no_grad()
     def step(self, closure=None):
         loss = None
@@ -42,12 +44,19 @@ class MatrixMuon(torch.optim.Muon):
             if "momentum_buffer" not in self.state[p]:
                 self.state[p]["momentum_buffer"] = torch.zeros_like(p)
             velocity.append(self.state[p]["momentum_buffer"])
-        grads = torch.stack([p.grad for p in tensors])
-        buffer = torch.stack(velocity).lerp_(grads, 1 - momentum)
-        torch._foreach_copy_(velocity, buffer.unbind())
-        direction = grads.lerp_(buffer, momentum) if options["nesterov"] else buffer
+        plan = self.kernel_plan
+        fused = plan is not None and plan.eligible(tensors, velocity, options)
+        if fused:
+            direction = plan.direction(tensors, velocity, options)
+        else:
+            grads = torch.stack([p.grad for p in tensors])
+            buffer = torch.stack(velocity).lerp_(grads, 1 - momentum)
+            torch._foreach_copy_(velocity, buffer.unbind())
+            direction = grads.lerp_(buffer, momentum) if options["nesterov"] else buffer
+            del grads, buffer
         # Left Gram matrix on the shorter dimension. Every matrix has its own norm.
         x = (direction if rows <= cols else direction.mT).bfloat16()
+        del direction
         x.div_(torch.linalg.vector_norm(x, dim=(-2, -1), keepdim=True).clamp_min_(options["eps"]))
         a, b, c = options["ns_coefficients"]
         for _ in range(options["ns_steps"]):
@@ -55,6 +64,10 @@ class MatrixMuon(torch.optim.Muon):
             x = torch.baddbmm(x, torch.baddbmm(g, g, g, beta=b, alpha=c), x, beta=a)
         factor = (0.2 * math.sqrt(max(rows, cols)) if options["adjust_lr_fn"] == "match_rms_adamw"
                   else math.sqrt(max(1., rows / cols)))
-        torch._foreach_mul_(tensors, 1 - lr * options["weight_decay"])
-        delta = (x if rows <= cols else x.mT).to(tensors[0].dtype)
-        torch._foreach_add_(tensors, delta.unbind(), alpha=-lr * factor)
+        decay = 1 - lr * options["weight_decay"]
+        delta = x if rows <= cols else x.mT
+        if fused:
+            plan.apply(tensors, delta, decay, -lr * factor)
+        else:
+            torch._foreach_mul_(tensors, decay)
+            torch._foreach_add_(tensors, delta.to(tensors[0].dtype).unbind(), alpha=-lr * factor)

@@ -22,7 +22,7 @@ __device__ __forceinline__ unsigned signs(int index) {
 }
 
 __device__ __forceinline__ unsigned read_pair(const unsigned *x, int i, float s) {
-#if REVERSE
+#if REVERSE == 1
     int2 z = ((const int2 *)x)[i];
     return write_bf(z.x * s) | ((unsigned)write_bf(z.y * s) << 16);
 #else
@@ -45,7 +45,7 @@ extern "C" __global__ void lp_convrot_mma(
     int row = tile * 16 + group;
     int offset = blockIdx.x * (width / 2) + row * 128 + pair;
     bool second = row + 8 < width / 256;
-    float step = REVERSE ? steps[blockIdx.x] : 0.f;
+    float step = REVERSE == 1 ? steps[blockIdx.x] : 0.f;
     unsigned lo = signs(group ^ (2 * pair)), hi = signs(group ^ (2 * pair) ^ 8);
     float acc[COLUMNS / 8][4] = {};
     #pragma unroll
@@ -79,6 +79,10 @@ extern "C" __global__ void lp_convrot_mma(
     float scale = fmaxf(peak, 1.e-30f) / 127.f;
     if (!t) steps[blockIdx.x] = scale;
     float inv = 1.f / scale;
+#elif REVERSE == 2
+    // The INT8 GEMM already wrote BF16. Two warps read the same input
+    // fragment. Finish both reads before rotating that buffer in place.
+    __syncthreads();
 #endif
     #pragma unroll
     for (int n = 0; n < COLUMNS / 8; ++n) {
@@ -98,11 +102,13 @@ extern "C" __global__ void lp_convrot_mma(
 """
 
 
-def build(reverse):
+def build(reverse, *, inplace=False):
     # SM 12.x can reuse the same input registers across the whole 256-wide
     # encoding tile. The inverse reads INT32 and benefits from two warps.
     columns = 128 if reverse else (256 if torch.cuda.get_device_capability()[0] == 12 else 64)
-    defines = f"#define REVERSE {int(reverse)}\n#define COLUMNS {columns}\n"
+    if inplace and not reverse:
+        raise ValueError("only the BF16 inverse can be in-place")
+    defines = f"#define REVERSE {2 if inplace else int(reverse)}\n#define COLUMNS {columns}\n"
     kernel = compile_kernel(defines + _SOURCE, "lp_convrot_mma")
 
     def launch(x, steps, out):

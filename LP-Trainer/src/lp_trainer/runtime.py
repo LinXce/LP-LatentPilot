@@ -62,13 +62,14 @@ def select_device(cfg, *, image_encoding=False):
 
 
 @contextmanager
-def training_math(accelerated):
+def training_math(accelerated, attention=None):
     """Only loosen kernel selection for one opted-in optimizer update."""
     if not accelerated:
         yield
         return
     import torch
-    from torch.nn.attention import SDPBackend, sdpa_kernel
+    from torch.nn.attention import sdpa_kernel
+    from .kernels.attention import Attention
 
     previous = torch.are_deterministic_algorithms_enabled()
     warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
@@ -76,8 +77,7 @@ def training_math(accelerated):
         torch.use_deterministic_algorithms(False)
         # Prefer fused kernels when the device and input support them. Mixed
         # caption lengths and unsupported shapes can still use native SDPA.
-        with sdpa_kernel([SDPBackend.FLASH_ATTENTION, SDPBackend.CUDNN_ATTENTION,
-                          SDPBackend.EFFICIENT_ATTENTION, SDPBackend.MATH], set_priority=True):
+        with attention.select() if attention else sdpa_kernel(Attention().priority(), set_priority=True):
             yield
     finally:
         torch.use_deterministic_algorithms(previous, warn_only=warn_only)

@@ -43,15 +43,20 @@ class _TransferBuffers:
     def resolve(self, layer, offset, weight, device):
         if device.type != "cuda":
             return weight.to(device)
+        result = torch.empty_like(weight, device=device)
+        self.upload(weight, result)
+        return result
+
+    def upload(self, weight, result):
         buf, ready = self.slots[self.cursor]
         self.cursor = (self.cursor + 1) % len(self.slots)
         if not ready.query():
             ready.synchronize()
         source = buf[:weight.nbytes].view(weight.dtype).view_as(weight)
         source.copy_(weight)
-        result = source.to(device, non_blocking=True)
+        result.copy_(source, non_blocking=True)
         ready.record()
-        return result
+        return ready
 
 
 def _direct_buffers(projections, spare, emit):

@@ -269,7 +269,13 @@ function duplicateSelection() {
           仅训练各分组选择的范围。断开所有分组后恢复本节点的训练范围。
         </p>
         <ModuleInputs :host="current" />
-        <KernelRecipients v-if="current.kind === 'kernels' && specs.kernels" :node="current" />
+        <KernelRecipients
+          v-if="
+            specs[current.kind]?.module?.host === 'kernels' ||
+            ['kernels', 'muon_kernel', 'transfer'].includes(current.kind)
+          "
+          :node="current"
+        />
         <p v-if="moduleHost" class="module-note">
           <template v-if="connectedHosts">
             已接入 {{ connectedHosts }} 个「{{ moduleHost }}」{{

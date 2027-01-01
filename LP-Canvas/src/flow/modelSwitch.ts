@@ -1,4 +1,4 @@
-import { placementKeys } from './conditional.ts'
+import { operatorKeys, placementKeys } from './conditional.ts'
 import { branchIndex } from './branches.ts'
 import { adapterKey, before, modelKey, offline } from './graph.ts'
 import type { Block, Params, Workflow } from './types.ts'
@@ -40,6 +40,9 @@ const specific = new Set([
   modelKey,
   'runtime.compute_mode',
   'runtime.kernel_mode',
+  ...operatorKeys,
+  'runtime.weight_prefetch',
+  'training.muon_update',
   'runtime.base_storage',
   'runtime.low_vram',
   ...placementKeys,
@@ -76,6 +79,7 @@ function migrate(params: Params, base: string) {
     const field = fields[k]
     if (
       paths.has(k) ||
+      (k.startsWith('runtime.ffn_') && !base.startsWith('moss_image_')) ||
       !field ||
       (typeof v === 'number' &&
         ((field.maximum !== null && v > field.maximum) || (field.minimum !== null && v < field.minimum)))

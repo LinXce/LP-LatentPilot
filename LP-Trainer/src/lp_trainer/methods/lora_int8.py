@@ -40,6 +40,10 @@ def _matches_addmm(kernel, accum, out, rank, alpha):
     # No second full projection. Limit the BF16 comparison to 8 MiB.
     # Zero row steps isolate the up projection even when the real LoRA is
     # initialized to zero. Never change the actual activations or weights.
+    if accum is None:
+        # Fused GEMM has no global integer matrix. Only the addmm probe needs
+        # an INT32 source, zero-valued and bounded independently of the batch.
+        accum = out.new_zeros((min(rows, 128), cols), dtype=torch.int32)
     sample = out[:min(accum.size(0), max(1, 2**22 // cols))]
     check = torch.empty_like(sample)
     steps = out.new_zeros(sample.size(0), dtype=torch.float32)
@@ -58,7 +62,7 @@ class _Plan:
         self.reported = set()
         self.fused_calls = self.fallback_calls = 0
 
-    def accepts(self, accum, out, rank, alpha):
+    def accepts(self, accum, out, rank, alpha, *, count=True):
         rows, cols = out.shape
         key = (rows, cols, alpha, torch.are_deterministic_algorithms_enabled())
         if key not in self.decisions:
@@ -69,6 +73,8 @@ class _Plan:
                 # and keep the full call counts for the run summary.
                 self.reported.add(cols)
                 self.emit("lora_up_fallback", rank=rank, rows=rows, columns=cols, scale=alpha)
+        if not count:
+            return self.decisions[key]
         if self.decisions[key]:
             self.fused_calls += 1
             return True
@@ -150,21 +156,25 @@ def _project_tiles(parts, low, up, base, alpha, plan, cache_rows):
     return out
 
 
-def fused(x, frozen_input, low, up, base, alpha, plan, cache_rows=0):
+def fused(x, frozen_input, low, up, base, alpha, plan, cache_rows=0, down=None):
     # Keep the original tensor identity for share_input. The view is only the
     # autograd edge for dX. No copy or separate quantization for each sibling.
     with torch.no_grad():
         parts = cuda_ops.int8_operands(x, base, False)
-    return Up.apply(frozen_input, low, up, base, alpha, plan, parts, cache_rows)
+    return Up.apply(frozen_input, low, up, base, alpha, plan, parts, cache_rows, down)
 
 
 class Up(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x, low, up, base, alpha, plan, parts, cache_rows):
+    def forward(ctx, x, low, up, base, alpha, plan, parts, cache_rows, down):
         ctx.base, ctx.alpha = base, alpha
-        ctx.save_for_backward(low, up)
+        ctx.save_for_backward(low, up, down)
         cols = up.size(0)
         rows = parts[0].size(0)
+        if (gemm := getattr(base, "gemm_plan", None)) is not None:
+            out = gemm.project(parts, base, False, (low, up, alpha, plan), 0 if base.low_vram else cache_rows)
+            if out is not None:
+                return out.view(*x.shape[:-1], cols)
         if (base.low_vram and rows * cols > 2**22) or (cols == 16384 and (cache_rows or rows > 1280)):
             out = _project_tiles(parts, low, up, base, alpha, plan, 0 if base.low_vram else cache_rows)
             return out.view(*x.shape[:-1], cols)
@@ -186,15 +196,18 @@ class Up(torch.autograd.Function):
     @staticmethod
     @once_differentiable
     def backward(ctx, grad):
-        low, up = ctx.saved_tensors
+        low, up, down = ctx.saved_tensors
         grad2 = grad.flatten(0, -2)
         dx = dlow = dup = None
-        # The low projection remains a regular linear op, including its dropout.
-        # The two dX contributions meet at the original input in autograd.
+        # Low remains the ordinary autograd edge to the trainable down matrix.
         if ctx.needs_input_grad[1]:
             dlow = (grad2 @ up).mul_(ctx.alpha).view_as(low)
         if ctx.needs_input_grad[2]:
             dup = (grad2.T @ low.flatten(0, -2)).mul_(ctx.alpha)
         if ctx.needs_input_grad[0]:
+            if down is not None:
+                prepared = ctx.base.lora_grad.prepare(dlow, down)
             dx = cuda_ops.int8_product(grad, ctx.base, True)
-        return dx, dlow, dup, None, None, None, None, None
+            if down is not None:
+                ctx.base.lora_grad.add_input(dx, prepared)
+        return dx, dlow, dup, None, None, None, None, None, None

@@ -1,4 +1,4 @@
-import { enabled } from './conditional.ts'
+import { enabled, operatorKeys } from './conditional.ts'
 import { branchIndex } from './branches.ts'
 import { link, newBlock, offline } from './graph.ts'
 import { height, width } from './visual.ts'
@@ -7,6 +7,12 @@ import type { Block, Params, Spec, Workflow } from './types.ts'
 
 export type Specs = Record<string, Spec>
 const bundled = offline.capabilities.nodes
+const conditionalOperators = new Set([
+  'runtime.kernel_mode',
+  ...operatorKeys,
+  'training.muon_batch',
+  'training.muon_update',
+])
 
 export { acceptsField } from './valueLinks.ts'
 import { providers, providedKeys, withValues } from './valueLinks.ts'
@@ -163,13 +169,17 @@ export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string
     }
     Object.assign(params, child.params)
     Object.assign(inactive, pick(child.inactive, fields))
-    if (
-      kind === 'kernels' &&
-      'runtime.kernel_mode' in params &&
-      !enabled('runtime.kernel_mode', withValues(w, { ...host, params }))
-    ) {
-      inactive['runtime.kernel_mode'] = params['runtime.kernel_mode']
-      delete params['runtime.kernel_mode']
+    // Restore compact mode semantics on merge. Only park fields the user
+    // just merged, without changing sibling providers or shared nodes.
+    const switches = fields.filter((key) => conditionalOperators.has(key) && key in params)
+    if (switches.length) {
+      const merged = withValues(w, { ...host, params })
+      for (const key of switches) {
+        if (!enabled(key, merged, host.kind)) {
+          inactive[key] = params[key]
+          delete params[key]
+        }
+      }
     }
     for (const [key, values] of Object.entries(child.drafts ?? {})) {
       const profile = { ...drafts[key] }

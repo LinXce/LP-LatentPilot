@@ -11,6 +11,16 @@ class Module:
     fields: tuple[str, ...]
 
 
+KERNEL_PARTS = {
+    "lora_kernel": Module("kernels", "LoRA 前向与反向", "LoRA", ("runtime.lora_forward", "runtime.lora_backward")),
+    "int8_kernel": Module("kernels", "INT8 矩阵融合", "INT8", ("runtime.int8_gemm",)),
+    "ffn_kernel": Module("kernels", "前馈分块与缓存", "前馈", ("runtime.ffn_chunk_rows", "runtime.ffn_gate_cache")),
+    "attention_kernel": Module("kernels", "注意力后端", "注意力", ("runtime.attention_backend",)),
+}
+KERNEL_FIELDS = ("runtime.kernel_mode", "runtime.kernel_profile",
+                 *(key for part in KERNEL_PARTS.values() for key in part.fields))
+
+
 MODULES = {
     "lora_init": Module("new_lora", "LoRA 初始化", "初始化", (
         "lora.down_init", "lora.svd_solver", "lora.svd_slice", "lora.svd_slice_count",
@@ -42,9 +52,12 @@ MODULES = {
         "runtime.text_encoder_batch_size", "runtime.prefetch_batches",
     )),
     "precision": Module("runtime", "计算与精度", "计算", (
-        "runtime.device", "runtime.compute_mode", "runtime.kernel_mode", "training.precision", "runtime.base_storage",
+        "runtime.device", "runtime.compute_mode", *KERNEL_FIELDS, "training.precision", "runtime.base_storage",
     )),
-    "kernels": Module("precision", "融合算子", "算子", ("runtime.kernel_mode",)),
+    "kernels": Module("precision", "融合算子", "算子", KERNEL_FIELDS),
+    **KERNEL_PARTS,
+    "transfer": Module("runtime", "权重搬运", "搬运", ("runtime.weight_prefetch",)),
+    "muon_kernel": Module("optimizer", "Muon 更新", "Muon", ("training.muon_batch", "training.muon_update")),
     "schedule": Module("optimizer", "学习率调度", "调度", (
         "training.schedule", "training.warmup_steps", "training.warmup_ratio", "training.min_lr_ratio",
     )),

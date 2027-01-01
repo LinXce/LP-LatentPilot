@@ -79,6 +79,22 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(plan["activation_device_bytes"], paged["checkpoint_host_bytes"])
         self.assertEqual(paged["activation_device_bytes"], 0)
 
+    def test_split_residual_budget_on_both_devices(self):
+        cfg = copy.deepcopy(CFG)
+        rt = cfg["runtime"]
+        rt.update(compute_mode="fast_bf16", ffn_chunk_rows=0)
+        ref = estimate(cfg, PART, SAMPLES, 500, 8192, 16)
+        rt["ffn_chunk_rows"] = ref["microbatch_token_rows"]
+        self.assertEqual(estimate(cfg, PART, SAMPLES, 500, 8192, 16), ref)
+        rt["ffn_chunk_rows"] -= 1
+        doubled = 2 * ref["activation_device_bytes"]
+        self.assertEqual(estimate(cfg, PART, SAMPLES, 500, 8192, 16)["activation_device_bytes"], doubled)
+        for low in (False, True):
+            rt.update(activation_offload=True, low_vram=low)
+            plan = estimate(cfg, PART, SAMPLES, 500, 8192, 16)
+            self.assertEqual(plan["activation_device_bytes"], 0)
+            self.assertEqual(plan["checkpoint_host_bytes"], doubled)
+
     def test_partial_qkv_quantization_and_large_adapter(self):
         floating = estimate(CFG, PART, SAMPLES, 1, 1, 16)
         qkv = {"model.diffusion_model.layers.0.proj.qkv.weight": {"shape": [96, 32]}}

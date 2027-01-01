@@ -1,0 +1,145 @@
+"""LoKr worker eligibility, memory and CUDA contracts."""
+import os
+import unittest
+from unittest.mock import patch
+
+import torch
+
+from lp_trainer.components.moss_image.memory import MIB, gate_retention, retention
+from lp_trainer.kernels import int8_gemm, lokr
+from lp_trainer.kernels.registry import describe
+from lp_trainer.methods.lokr import LoKrLinear
+from lp_trainer.models import cuda_ops
+from lp_trainer.models.quant import FrozenProjection
+from lp_trainer.runtime import training_math
+
+
+def silent(*args, **kwargs):
+    pass
+
+
+class LoKrPolicy(unittest.TestCase):
+    def setUp(self):
+        self.opts = dict(factor=0, rank=32, dropout=0., targets="all", blocks=list(range(10, 42)))
+        self.rt = dict(compute_mode="fast_int8", activation_offload=False, device="cuda")
+        self.cfg = dict(runtime=self.rt, training=dict(gradient_checkpointing=True),
+                        components=dict(adapter="lokr", base_model="moss_image_base"), lokr=self.opts)
+
+    def test_only_opted_in_moss_training(self):
+        for model in ("moss_image_base", "moss_image_sft"):
+            self.cfg["components"]["base_model"] = model
+            for key in ("lokr_mix", "lokr_projection", "ffn_gate"):
+                self.assertEqual(describe(self.cfg)[key], "candidate")
+        for key, value in (("compute_mode", "deterministic"), ("device", "cpu"), ("kernel_mode", "legacy")):
+            with patch.dict(self.rt, {key: value}):
+                self.assertNotIn("candidate", describe(self.cfg).values())
+        for model in ("anima", "krea2"):
+            with patch.dict(self.cfg["components"], base_model=model):
+                self.assertEqual(describe(self.cfg)["lokr_mix"], "model")
+        for key, value in (("factor", 4), ("dropout", .2), ("rank", 7)):
+            with patch.dict(self.opts, {key: value}):
+                self.assertEqual(describe(self.cfg)["lokr_mix"], key)
+        with patch.dict(self.rt, int8_gemm="legacy"):
+            self.assertEqual(describe(self.cfg)["lokr_mix"], "candidate")
+            self.assertEqual(describe(self.cfg)["lokr_projection"], "disabled")
+            self.assertEqual(describe(self.cfg)["ffn_gate"], "forward_disabled")
+
+    def test_gate_budget_counts_all_eight_rows_and_respects_opt_out(self):
+        plan = dict(microbatch_token_rows=4300)
+        dit = dict(dim=3072, ffn_dim=8192, num_heads=24, num_layers=42)
+
+        def count(cap=5800):
+            self.rt["activation_cache_mib"] = cap
+            _, keep, budget = retention(plan, self.cfg, dit, 10000*MIB, 0, fused=True)
+            gates, cost = gate_retention(plan, self.cfg, dit, keep, budget)
+            self.assertEqual(keep, 0)
+            self.assertLessEqual(cost, budget)
+            self.assertLessEqual(budget, cap*MIB)
+            if gates:
+                self.assertEqual(cost, 32*(4300*(6144+96)+64*(16*4300+2432))+gates*2*4300*16384)
+            return gates
+
+        self.assertEqual(count(), 32)
+        self.assertTrue(0 < count(3300) < 32)
+        self.assertEqual(count(0), 0)
+        with patch.dict(self.rt, lora_forward="legacy"):
+            self.assertEqual(count(), 32)
+        for key, value in (("ffn_gate_cache", False), ("low_vram", True), ("int8_gemm", "legacy"),
+                           ("activation_offload", True), ("compute_mode", "fast_bf16")):
+            with patch.dict(self.rt, {key: value}):
+                self.assertEqual(count(), 0)
+        for key, value in (("blocks", [10, 30]), ("targets", "attention"), ("factor", 4),
+                           ("rank", 0), ("rank", 128), ("dropout", .1)):
+            with patch.dict(self.opts, {key: value}):
+                self.assertEqual(count(), 0)
+
+
+@unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available(), "CUDA opt-in")
+class LoKrCUDA(unittest.TestCase):
+    def setUp(self):
+        if torch.version.hip or torch.cuda.get_device_capability()[0] < 8:
+            self.skipTest("SM80+")
+        self.device = torch.device("cuda", torch.cuda.current_device())
+        self.enterContext(torch.random.fork_rng(devices=[self.device.index]))
+        self.enterContext(training_math(True))
+        torch.manual_seed(113)
+        w = torch.randint(-120, 120, (3072, 3072), device=self.device, dtype=torch.int8)
+        self.base = FrozenProjection(w, scale=torch.rand(3072, 1, device=self.device)*.0002)
+        self.base.kernels = cuda_ops.build_kernels(self.device, True, silent)
+        self.base.gemm_plan = int8_gemm.Plan(self.device, silent, False)
+
+    def layer(self, rank):
+        opts = dict(rank=rank, alpha=0 if not rank else 1.25*rank, factor=8, dropout=0.)
+        layer = LoKrLinear(self.base, opts, self.device)
+        with torch.no_grad():
+            (layer.lokr_w2_a if rank else layer.lokr_w2).normal_(std=.015)
+        return layer
+
+    def test_full_and_low_rank_tails_on_current_stream(self):
+        stream = torch.cuda.Stream(device=self.device)
+        stream.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(stream):
+            for rank in (0, 16, 32, 64):
+                with self.subTest(rank=rank):
+                    layer = self.layer(rank)
+                    x = torch.randn(1, 131, 3072, device=self.device, dtype=torch.bfloat16, requires_grad=True)
+                    dy = torch.randn_like(x)
+                    params = (x, *(p for p in layer.parameters() if p.requires_grad))
+                    ref = layer(x)
+                    gradients = torch.autograd.grad(ref, params, dy)
+                    state = torch.cuda.get_rng_state()
+                    plan = lokr.enable([layer], self.device, silent)
+                    actual = layer(x)
+                    self.assertTrue(torch.equal(torch.cuda.get_rng_state(), state))
+                    self.assertTrue(torch.equal(actual, ref))
+                    for a, b in zip(torch.autograd.grad(actual, params, dy), gradients, strict=True):
+                        torch.testing.assert_close(a, b, rtol=0, atol=0)
+                    self.assertEqual(plan.summary()["used"], 1)
+                    self.assertEqual(plan.summary()["fused_projections"], 1)
+        stream.synchronize()
+
+    def test_rejection_keeps_native_gradients_and_no_sampling_dispatch(self):
+        layer = self.layer(16)
+        x = torch.randn(1, 129, 3072, device=self.device, dtype=torch.bfloat16, requires_grad=True)
+        params = (x, *[p for p in layer.parameters() if p.requires_grad])
+        ref = layer(x)
+        dy = torch.randn_like(ref)
+        grads = torch.autograd.grad(ref, params, dy)
+        plan = lokr.enable([layer], self.device, silent)
+        with patch.object(lokr, "_matches", return_value=False) as probe:
+            for _ in range(2):
+                y = layer(x)
+                self.assertTrue(torch.equal(y, ref))
+                for a, b in zip(torch.autograd.grad(y, params, dy), grads, strict=True):
+                    torch.testing.assert_close(a, b, rtol=0, atol=0)
+            self.assertEqual(probe.call_count, 1)
+        self.assertEqual(plan.summary()["fallbacks"], {"mismatch": 2})
+        self.assertEqual(plan.fused_calls, 0)
+        with torch.no_grad():
+            layer.eval()(x)
+        self.assertEqual(plan.summary()["calls"], 2)
+        with patch.object(lokr, "_compile", side_effect=OSError("no compiler")):
+            self.assertIsNone(lokr.enable([self.layer(16)], self.device, silent))
+        with patch.object(lokr, "_compile", side_effect=torch.cuda.OutOfMemoryError()):
+            with self.assertRaises(torch.cuda.OutOfMemoryError):
+                lokr.enable([self.layer(16)], self.device, silent)
