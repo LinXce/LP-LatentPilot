@@ -1,6 +1,7 @@
+import { captureSave } from './save-picker.mjs'
 import { withPage } from './with-engine.mjs'
 import assert from 'node:assert/strict'
-import { readFile, stat, mkdir } from 'node:fs/promises'
+import { stat, mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 const fixture = process.env.LP_FIXTURE
 // A newly generated tiny_pipeline has no runs yet. Resource grants require it to exist.
@@ -44,7 +45,7 @@ await withPage(
     await page.getByRole('button', { name: '选用当前目录', exact: true }).click()
     await page.getByText('转为工作流').click()
     await page.locator('[data-node=runtime]').waitFor()
-    await page.getByRole('button', { name: '展开更多参数' }).click()
+    await page.getByRole('button', { name: '收起更多参数' }).waitFor()
     const duration = page.locator('.inspector .duration-mode')
     assert.equal(await page.locator('[id="in-training.max_epochs"]').count(), 0)
     await duration.getByRole('button', { name: '按轮次设置' }).click()
@@ -63,9 +64,9 @@ await withPage(
     assert.ok(origins.length && origins.every((name) => name === '引擎默认'))
     await filter.fill('training.max_epochs')
     assert.match(await page.locator('.source-row').innerText(), /5/)
-    const promise = page.waitForEvent('download')
+    const readSaved = await captureSave(page)
     await page.getByText('导出 TOML').click()
-    const text = await readFile(await (await promise).path(), 'utf8')
+    const text = (await readSaved()).content
     assert.ok(text.includes('max_epochs = 5') && !text.includes('max_steps'))
     await close()
     await duration.getByRole('button', { name: '按步数设置' }).click()
@@ -77,6 +78,14 @@ await withPage(
     const goals = shared.locator('option[value="training.max_steps"],option[value="training.max_epochs"]')
     assert.equal(await goals.count(), 1)
     assert.match(await goals.innerText(), /训练总量/)
+    for (const [first, second, title] of [
+      ['data.resolution', 'data.megapixels', '分辨率 / MP'],
+      ['training.warmup_steps', 'training.warmup_ratio', '步数 / 比例'],
+    ]) {
+      const options = shared.locator('option[value="' + first + '"],option[value="' + second + '"]')
+      assert.equal(await options.count(), 1)
+      assert.ok((await options.innerText()).includes(title))
+    }
     await duration.getByRole('button', { name: '按轮次设置' }).click()
     assert.equal(await shared.inputValue(), 'training.max_epochs')
     assert.equal(await page.locator('[id="in-training.max_epochs"]').inputValue(), '5')
@@ -114,7 +123,7 @@ await withPage(
     await close()
     await page.locator('[data-node=runtime] header').click()
     const field = (name) => page.locator('[id="in-' + name + '"]')
-    await page.getByRole('button', { name: '展开更多参数' }).click()
+    await page.getByRole('button', { name: '收起更多参数' }).waitFor()
     const mode = field('runtime.compute_mode')
     const kernels = field('runtime.kernel_mode')
     assert.ok(await kernels.isDisabled())

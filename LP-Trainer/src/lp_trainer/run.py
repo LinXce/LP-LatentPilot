@@ -77,6 +77,7 @@ class Run:
     _activity: tuple | None = field(init=False, repr=False, default=None)
     _snapshot: str | None = field(init=False, repr=False, default=None)
     stage_request: StageRequest | None = field(init=False, repr=False, default=None)
+    boundary: object | None = field(init=False, repr=False, default=None)
 
     def __post_init__(self):
         self.selection = registry.REGISTRY.resolve(self.cfg)

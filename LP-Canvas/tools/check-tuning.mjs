@@ -42,6 +42,8 @@ await withPage(async (page, server) => {
   })
   assert.equal(check.state, 'ready', JSON.stringify(check.error))
   assert.equal(check.effective.runtime.prefetch_batches, 2)
+  assert.equal(check.forecast.source, 'probe')
+  assert.ok(check.forecast.rate > 0)
   assert.match(check.native, /prefetch_batches = 2/)
   await page.keyboard.press('Control+z')
   await waitUntil(async () => (await prefetch()) === 0, 5000)

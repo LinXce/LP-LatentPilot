@@ -8,7 +8,7 @@ from .components import registry
 from .components.selection import Selection
 from .data.samples import build_manifest, measure_captions, scan, tag_digest
 from .files import UserError, plain_path, sha256
-from .identity import execution_identity, training_identity, verify_identity
+from .identity import execution_identity, training_identity, verify_resume
 from .plan import TrainingPlan, cursor, training_plan, uses_tokens
 
 
@@ -106,7 +106,7 @@ def preflight(cfg, *, acquire=False, emit=None, check=None, resume_sha256=None,
     estimates = selection.estimate(cfg, parts, samples, targets, tokens=(token_stats or {}).get("longest"))
     manifest = build_manifest(cfg, parts, samples, scanned_tags=tags, conditions=conditions) if full else None
     if state is not None:
-        verify_identity(state["identity"], execution_identity(cfg, parts, manifest))
+        verify_resume(state, execution_identity(cfg, parts, manifest), cfg, plan=plan)
     check_resume_source(cfg, pinned)
     verify_adapter_sources(cfg, selection, adapter_sources)
     result = Preflight(selection, samples, plan, parts, len(targets), state, estimates, pinned, manifest,
@@ -125,7 +125,7 @@ def _validate_resume(cfg, plan):
         state = inspect_state(Path(source["state"]))
         if state["state_version"] != STATE_VERSION or state["identity"].get("execution") == "deterministic-v1":
             raise UserError("旧保存点请使用原引擎恢复，或用 resume.weights 从导出的权重新建任务")
-        verify_identity(state["identity"], training_identity(cfg), preflight=True, cfg=cfg)
+        verify_resume(state, training_identity(cfg), cfg)
         if plan is not None:
             _validate_position(cfg["training"], state, plan)
         return state
@@ -133,8 +133,11 @@ def _validate_resume(cfg, plan):
 
 
 def _validate_position(args, state, plan):
+    delta = args.get("extra_steps", 0) - state.get("extra_steps", 0)
+    if delta and state["step"] != plan.total_steps - delta:
+        raise UserError("仅可从原计划终点追加训练")
     if (state["epoch"], state["offset"]) != cursor(state["step"], plan.batches,
                                                    args["gradient_accumulation_steps"]):
         raise UserError("保存点的数据游标与步数不一致")
     if state["step"] >= plan.total_steps:
-        raise UserError("已达到更新目标，请使用 resume.weights 开始新任务")
+        raise UserError("已达到更新目标，请从终点检查点追加训练，或使用 resume.weights 开始新任务")

@@ -70,6 +70,7 @@ def training_math(accelerated, attention=None):
         return
     import torch
     from torch.nn.attention import sdpa_kernel
+
     from .kernels.attention import Attention
 
     previous = torch.are_deterministic_algorithms_enabled()

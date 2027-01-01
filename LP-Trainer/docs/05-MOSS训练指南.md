@@ -66,7 +66,8 @@
 | 优化器 | `adamw` 默认保留两组矩估计。`lion` 使用一组动量和符号更新。`muon` 适用于矩阵参数，可批量处理同形矩阵。切换优化器时建议单独验证学习率 |
 | 学习率 | `schedule` 可选 `constant`、`linear`、`cosine`，`warmup_steps` 按更新次数预热，`warmup_ratio` 按总更新次数的比例线性预热，两项不能同时为正。`min_lr_ratio` 控制衰减下限。`max_grad_norm = 0` 关闭裁剪，仍检查非有限梯度 |
 | 平滑权重 | `ema_window` 默认 0。大于 0 时用首次更新初始化，后续每次按 `1 / max(1, ema_window × 总步数)` 向新值移动。`ema_device` 默认 `cpu`，也可用 `device` |
-| 保存 | `save_every` 按更新次数，`save_every_epochs` 按完整轮次。0 关闭对应间隔。正常结束或收到停止请求后，有新更新便保存，同一步去重 |
+| 权重输出 | `save_every` 按更新次数，`save_every_epochs` 按完整轮次。0 关闭该间隔。正常完成时始终导出最终权重 |
+| 续训检查点 | `checkpoint_every` 和 `checkpoint_every_epochs` 控制完整状态。`-1` 跟随对应导出间隔，`0` 关闭该间隔。`checkpoint_at_end` 控制正常完成时的最后一步 |
 
 ### MOSS Base 按轮训练示例
 
@@ -221,7 +222,39 @@ weight_prefetch = "auto"
 
 源码环境可用 `python tools/measure_speed.py "运行目录"` 读取已结束任务的结果和事件。`update_it_s` 包含第一步，`steady_it_s` 默认跳过首步，`train_stage_it_s` 额外计入装载、保存和预览，三者都不含单独的编码缓存阶段。可提供多个目录逐项对照。`kernel_mode` 标明所选策略，`kernels` 列出当次注册的算子，包含 `mma`（Tensor Core）或 `butterfly`（蝶形）等信息。旧日志中没有记录时保持为空。
 
+<a id="sampling-outputs"></a>
+
+## 权重、续训检查点和采样
+
+下面的例子每 100 次更新导出 LoRA 或 LoKr 权重，每 500 次更新保存一次完整状态。把这些字段合并到原配置对应的段，保留其他训练参数。第 500 步两者都有，同类产物只写一份。
+
+```toml
+[training]
+save_every = 100
+save_every_epochs = 0
+checkpoint_every = 500
+checkpoint_every_epochs = 0
+checkpoint_at_end = true
+
+[output]
+export_ema = false
+
+[sample]
+prompts = [
+    { prompt = "foggy pine forest", width = 768, height = 1024 },
+    { prompt = "sunset over a lake", width = 1024, height = 768 },
+]
+every_steps = 100
+at_end = true
+```
+
+`output.export_ema = false` 只导出普通权重。需要对比时，设置 `training.ema_window` 为正数并将 `output.export_ema` 设为 `true`。周期导出、最终导出、正常停止和从检查点重新导出都遵守这个选择。省略该项的原生配置保持旧行为，启用平滑后同时导出 `-ema` 文件。关闭额外导出不会关闭平滑运算，也不影响 `sample.use_ema` 或完整检查点里的 EMA 状态。
+
+若只想导出模型，将两个检查点间隔设为 0，设 `checkpoint_at_end = false`。即使最后一步恰好命中检查点间隔，正常完成也只导出权重。主动正常停止时，有新更新仍会尝试保存可续训状态。没有指定检查点参数的旧配置继续按权重导出时机保存。
+
 ## 训练中采样
+
+提示词按列表顺序出图。带尺寸的每项各自指定宽高，按所选底模的尺寸倍数校验。旧的纯文本项共用 `sample.width` 和 `sample.height`。负向提示词和采样参数由同一组图片共用。
 
 `sample.prompts` 非空时默认在结束时出图。`at_start`、`every_steps` 和 `every_epochs` 可增加触发点。多个条件同时命中只生成一组。第一个提示词使用 `seed`，后续依次加一。每次预览重复使用同一组种子，便于纵向比较。
 

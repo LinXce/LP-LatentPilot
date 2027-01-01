@@ -18,6 +18,12 @@ from .submission import allocate
 
 def stage_process(store, key, actor, record, stage):
     folder = job(store.home, key)
+    plan = record["plan"]
+    if stage == "train" and plan.get("pending"):
+        # Preparation has now verified the tokenizer and exact bucket sizes.
+        plan = store.get(key)["plan"]
+        if plan.get("pending"):
+            raise UserError("模型补齐后未能确认训练计划，已停止启动")
     log = plain_path(folder / (stage + ".log"))
     problem = ""
     with log.open("xb") as output:
@@ -26,7 +32,7 @@ def stage_process(store, key, actor, record, stage):
         try:
             while True:
                 done = child.poll() is not None
-                error = collect(store, key, actor, stage, record["plan"], stream, finished=done)
+                error = collect(store, key, actor, stage, plan, stream, finished=done)
                 problem = error or problem
                 if done:
                     break

@@ -6,7 +6,6 @@ import { online, snapshot } from '../client'
 import AppearanceSettings from './AppearanceSettings.vue'
 import ServiceSettings from './ServiceSettings.vue'
 import MenuTabs from './MenuTabs.vue'
-import Modal from './Modal.vue'
 
 const version = __CANVAS_VERSION__
 const StorageSettings = defineAsyncComponent(() => import('./StorageSettings.vue'))
@@ -42,88 +41,80 @@ const shortcuts = [
 ]
 </script>
 <template>
-  <Modal class="settings-dialog" :title="confirming ? '退出本机训练服务' : '设置'" @close="emit('close')">
-    <MenuTabs v-if="!confirming" id="settings" v-model="page" label="设置页面" :items="pages" />
-    <div
-      :key="page"
-      class="settings-panel"
-      :class="{ 'storage-page': page === 'storage' }"
-      :tabindex="page === 'shortcuts' ? 0 : undefined"
-      id="settings-panel"
-      :role="confirming ? undefined : 'tabpanel'"
-      :aria-labelledby="confirming ? undefined : 'settings-' + page"
-    >
-      <AppearanceSettings v-if="page === 'appearance'" />
-      <StorageSettings v-else-if="page === 'storage'" />
-      <ServiceSettings
-        v-else-if="page === 'service'"
-        @close="emit('close')"
-        @confirm="confirming = $event"
-      />
-      <template v-else>
-        <dl class="shortcuts">
-          <div v-for="[action, keys] in shortcuts" :key="keys">
-            <dt>{{ action }}</dt>
-            <dd>
-              <KeyHint :keys="keys" />
-            </dd>
-          </div>
-        </dl>
-        <p>在画布上使用这些快捷键。编辑输入框时保留文本快捷键。</p>
-      </template>
-    </div>
-    <template v-if="!confirming" #footer>
-      <div class="versions">
+  <section class="workspace-page settings-page" aria-label="设置">
+    <div class="settings-content">
+      <h2 v-if="confirming">退出本机训练服务</h2>
+      <MenuTabs v-if="!confirming" id="settings" v-model="page" label="设置页面" :items="pages" />
+      <div
+        :key="page"
+        class="settings-panel"
+        :tabindex="page === 'shortcuts' ? 0 : undefined"
+        id="settings-panel"
+        :role="confirming ? undefined : 'tabpanel'"
+        :aria-labelledby="confirming ? undefined : 'settings-' + page"
+      >
+        <AppearanceSettings v-if="page === 'appearance'" />
+        <StorageSettings v-else-if="page === 'storage'" />
+        <ServiceSettings
+          v-else-if="page === 'service'"
+          @close="emit('close')"
+          @confirm="confirming = $event"
+        />
+        <template v-else>
+          <dl class="shortcuts">
+            <div v-for="[action, keys] in shortcuts" :key="keys">
+              <dt>{{ action }}</dt>
+              <dd>
+                <KeyHint :keys="keys" />
+              </dd>
+            </div>
+          </dl>
+          <p>在画布上使用这些快捷键。编辑输入框时保留文本快捷键。</p>
+        </template>
+      </div>
+      <div v-if="!confirming" class="versions">
         <span>LP-Canvas {{ version }}</span>
         <span v-if="online">LP-Trainer {{ snapshot.capabilities.engine_version }}</span>
       </div>
-      <button class="outline" @click="emit('close')">关闭</button>
-    </template>
-  </Modal>
+    </div>
+  </section>
 </template>
 <style scoped>
-.settings-dialog {
-  width: min(92vw, 680px);
-}
-.settings-dialog :deep(.modal-content) {
-  padding: 0;
+.settings-content {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  max-width: 960px;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+  align-self: center;
+  padding: clamp(12px, 3cqi, 32px) clamp(18px, 4cqi, 40px) 0;
+}
+.settings-content h2 {
+  font-size: 16px;
+  margin: 0;
 }
 .menu-tabs {
   flex: none;
-  margin-inline: 21px;
+}
+.menu-tabs :deep(button) {
+  min-height: 44px;
+  font-size: 14px;
+  padding-inline: 18px;
 }
 .settings-panel {
-  padding: 16px 21px;
+  flex: 1;
+  padding: 24px 4px;
   overflow: auto;
   overscroll-behavior: contain;
   outline-offset: -3px;
 }
-.settings-panel[role='tabpanel'] {
-  height: 352px;
-}
-.settings-panel.storage-page {
-  height: auto;
-  min-height: min(352px, 46dvh);
-  max-height: 62dvh;
-}
-@media (max-width: 520px) {
-  .menu-tabs :deep(button svg) {
-    display: none;
-  }
-  .menu-tabs :deep(button) {
-    padding-inline: 3px;
-    font-size: 12px;
-    flex: 1;
-  }
-}
 .versions {
+  border-top: 1px solid var(--line);
+  padding-block: 14px;
   display: flex;
   flex-wrap: wrap;
   gap: 3px 18px;
-  margin-right: auto;
   color: var(--muted);
   font-size: 12px;
 }
@@ -146,16 +137,25 @@ const shortcuts = [
   margin: 0;
   color: var(--a);
 }
-@media (max-width: 560px) {
-  .menu-tabs {
-    margin-inline: 12px;
+@container (max-width: 560px) {
+  .settings-content {
+    padding: 8px 10px 0;
+  }
+  .menu-tabs :deep(button svg) {
+    display: none;
+  }
+  .menu-tabs :deep(button) {
+    flex: 1;
+    padding-inline: 2px;
+    font-size: 12px;
   }
   .settings-panel {
-    padding: 14px 12px;
+    padding: 14px 4px;
   }
   .versions {
-    flex-direction: column;
     font-size: 11px;
+    gap: 2px 12px;
+    padding-block: 8px;
   }
   .shortcuts {
     grid-template-columns: minmax(0, 1fr);

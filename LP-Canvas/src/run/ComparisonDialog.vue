@@ -68,8 +68,10 @@ const stats = computed(() => {
           <small v-if="!a.points.length || !b.points.length">至少一侧尚无更新</small>
         </div>
         <SparkChart
-          :points="metric === 'validation_loss' ? (a.validation ?? a.points) : a.points"
-          :overlay="metric === 'validation_loss' ? (b.validation ?? b.points) : b.points"
+          :run="a.row.id"
+          :other-run="b.row.id"
+          :points="a.points"
+          :overlay="b.points"
           :metric="metric"
         />
         <table class="metric-comparison">

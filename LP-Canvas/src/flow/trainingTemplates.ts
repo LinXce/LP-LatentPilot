@@ -10,12 +10,18 @@ export type Template = {
   requires?: string | string[]
   profiles?: string[]
   keywords?: string
-  previousTitle?: string
+  aliases?: string[]
+  start?: { purpose: Purpose; detail: string; variant?: MossVariant }
+  // Historical memory-tier names resolve to the same training recipe as before.
   baseRecipe?: boolean
 }
 
 export const sampleTitle = 'MOSS · 训练中采样'
 export const speedTitle = 'MOSS · INT8 测速'
+
+const trialSteps = 20
+const mossPlan = { epochs: 50, interval: 4 }
+const attentionPlan = { epochs: 10, interval: 2 }
 
 // Keep the short demo, fixed benchmark and full epoch-based recipe independent.
 // Only the benchmark preserves the two measured 672x1568 buckets at 1040.
@@ -41,11 +47,13 @@ function mossRecipe(mode: 'standard' | 'speed' | 'muon') {
       ? {
           'output.name': 'moss-muon',
           'training.save_every': 0,
-          'training.save_every_epochs': 4,
+          'training.save_every_epochs': mossPlan.interval,
         }
       : { 'output.name': speed ? 'moss-int8-speed' : 'demo', 'training.save_every': speed ? 76 : 10 },
     train: {
-      ...(muon ? { 'training.max_epochs': 50 } : { 'training.max_steps': speed ? 152 : 20 }),
+      ...(muon
+        ? { 'training.max_epochs': mossPlan.epochs }
+        : { 'training.max_steps': speed ? 152 : trialSteps }),
       'training.seed': accelerated ? 0 : 42,
       'training.gradient_accumulation_steps': accelerated ? 1 : 2,
       'training.batch_size': 1,
@@ -89,11 +97,11 @@ function mossRecipe(mode: 'standard' | 'speed' | 'muon') {
     })
     if (muon) options.runtime['runtime.base_storage'] = 'int8'
   } else {
-    options.sample = {
-      'sample.prompts': ['an orange grid on a pale blue background'],
+    options.prompts = {
+      'sample.prompts': [{ prompt: 'an orange grid on a pale blue background', width: 768, height: 768 }],
       'sample.negative_prompt': 'blurry, text, watermark, low quality',
-      'sample.width': 768,
-      'sample.height': 768,
+    }
+    options.sample = {
       'sample.steps': 12,
       'sample.guidance': 3,
       'sample.every_steps': 10,
@@ -101,11 +109,18 @@ function mossRecipe(mode: 'standard' | 'speed' | 'muon') {
     }
   }
   for (const n of w.nodes) Object.assign(n.params, options[n.kind])
-  for (const port of ['optimizer', 'runtime', 'sample']) {
+  for (const port of ['optimizer', 'runtime']) {
     if (!options[port]) continue
     const node = newBlock(port, 0, 0, options[port], port)
     w.nodes.push(node)
     w.edges.push(link(port, 'train', port))
+  }
+  if (options.sample) {
+    w.nodes.push(
+      newBlock('sample', 0, 0, options.sample, 'sample'),
+      newBlock('prompts', 0, 0, options.prompts, 'prompts'),
+    )
+    w.edges.push(link('train', 'sample', 'sample'), link('prompts', 'sample', 'prompts'))
   }
   return w
 }
@@ -116,19 +131,25 @@ export function preset(mode: 'standard' | 'speed' = 'standard') {
   return { ...w, nodes: layout(w) }
 }
 
-function familyTemplate(base: 'anima' | 'krea2') {
+function familyTemplate(base: 'anima' | 'krea2', trial: boolean) {
   const w = example()
   const options: Record<string, Params> = {
     model: { 'components.base_model': base, 'model.offline': true },
     dataset: { 'data.resolution': 1024 },
-    train: { 'training.max_steps': 20 },
-    output: { 'output.name': base + '-study', 'training.save_every': 10 },
+    train: trial ? { 'training.max_steps': trialSteps } : { 'training.max_epochs': attentionPlan.epochs },
+    output: trial
+      ? { 'output.name': base + '-study', 'training.save_every': 10 }
+      : {
+          'output.name': base + '-lora',
+          'training.save_every': 0,
+          'training.save_every_epochs': attentionPlan.interval,
+        },
   }
   for (const n of w.nodes) {
     if (n.kind === 'adapter') {
       n.kind = 'new_lora'
       n.params = {}
-    } else if (options[n.kind]) n.params = options[n.kind]
+    } else if (options[n.kind]) Object.assign(n.params, options[n.kind])
   }
   const runtime: Params = {
     'runtime.auto_offload': true,
@@ -156,43 +177,84 @@ function familyTemplate(base: 'anima' | 'krea2') {
 }
 
 const families = {
-  moss_image_base: { name: 'MOSS', rank: 32, alpha: 128, output: 'moss-muon' },
-  moss_image_sft: { name: 'MOSS SFT', rank: 32, alpha: 128, output: 'moss-sft-muon' },
-  anima: { name: 'Anima Base', rank: 32, alpha: 32 },
-  krea2: { name: 'Krea 2 RAW', rank: 16, alpha: 16 },
-}
+  moss_image_base: { name: 'MOSS-Image Base', variant: 'Base', output: 'moss-muon' },
+  moss_image_sft: { name: 'MOSS-Image SFT', variant: 'SFT', output: 'moss-sft-muon' },
+  anima: { name: 'Anima Base', rank: 32 },
+  krea2: { name: 'Krea 2 RAW', rank: 16 },
+} as const
 type Base = keyof typeof families
+export type MossVariant = 'Base' | 'SFT'
+type Purpose = '快速试训' | '常规训练'
 
-// A template defines the training goal. Hardware placement is picked on the
-// runtime node. The small example also changes image size and adapter rank.
-export function trainingTemplate(base: Base): Template {
+function mossTrial(base: 'moss_image_base' | 'moss_image_sft') {
+  const w = example()
+  node(w, 'model')!.params['model.offline'] = true
+  node(w, 'train')!.params['training.max_steps'] = trialSteps
+  node(w, 'output')!.params['output.name'] =
+    base === 'moss_image_base' ? 'moss-base-trial' : 'moss-sft-trial'
+  return w
+}
+
+// Keep historical recipes available by their exact names, including the
+// original 20-step attention runs and both 50-epoch MOSS workflows.
+export function trainingTemplate(
+  base: Base,
+  purpose: Purpose = base.startsWith('moss_') ? '常规训练' : '快速试训',
+): Template {
   const family = families[base]
-  const moss = 'output' in family
-  const precision = base === 'anima' ? 'BF16' : 'BF16 + INT8'
-  const scope = moss ? '第 10–41 层，50 轮' : '注意力层，20 步'
-  const note = moss
-    ? '5% 预热后保持 0.00005，每 4 轮保存。'
-    : base === 'anima'
-      ? '可调节自注意力与交叉注意力。'
-      : '自动卸载，预留 6 GiB。使用 RAW 或兼容的 INT8 权重。'
-  const title = family.name + (moss ? ' · 50 轮' : ' · 分层 LoRA')
-  return {
+  const moss = 'variant' in family
+  const trial = purpose === '快速试训'
+  const title = family.name + ' · ' + purpose
+  const { epochs, interval } = moss ? mossPlan : attentionPlan
+  const detail = trial ? `${trialSteps} 步，检查模型和数据` : `${epochs} 轮，每 ${interval} 轮保存 LoRA`
+  const plan = `按完整数据集训练 ${epochs} 轮，每 ${interval} 轮保存。`
+  const common = {
     title,
-    baseRecipe: true,
-    previousTitle: moss
-      ? family.name + ' · Muon 50 轮'
-      : base === 'krea2'
-        ? 'Krea 2 RAW · 16 GB'
-        : undefined,
-    summary: `${moss ? 'Muon' : 'AdamW'} · 1024 · Rank ${family.rank} / Alpha ${family.alpha} · CUDA + ${precision}。${scope}。${note}`,
-    keywords: 'LoRA 优化器 标准 ' + (base === 'moss_image_base' ? 'MOSS Base' : family.name),
-    requires: moss ? 'warmup_ratio' : 'model_projections',
+    start: { purpose, detail, variant: moss ? family.variant : undefined },
     profiles: [base + '/lora'],
+    keywords: [
+      base,
+      moss ? 'MOSS ' + family.variant : family.name,
+      'LoRA',
+      trial ? '入门 试跑 测试' : '按轮 正式 标准',
+    ].join(' '),
+  }
+  if (base === 'moss_image_base' || base === 'moss_image_sft') {
+    const old = base === 'moss_image_base' ? 'MOSS' : 'MOSS SFT'
+    return {
+      ...common,
+      baseRecipe: !trial,
+      aliases: trial ? [] : [old + ' · 50 轮', old + ' · Muon 50 轮'],
+      requires: trial ? undefined : 'warmup_ratio',
+      summary: trial
+        ? `第一次用这套数据时，先用本地 ${family.name} 跑 ${trialSteps} 步，确认能读取图片、文本标签并保存 LoRA。`
+        : plan +
+          'Muon · 1024 · Rank 32 / Alpha 128 · 第 10–41 层。CUDA + BF16 + INT8，5% 预热后保持 0.00005。',
+      create: () => {
+        const w = trial ? mossTrial(base) : mossRecipe('muon')
+        w.name = title
+        node(w, 'model')!.params['components.base_model'] = base
+        if (!trial) node(w, 'output')!.params['output.name'] = families[base].output
+        return { ...w, nodes: layout(w) }
+      },
+    }
+  }
+  const { rank } = families[base]
+  const precision =
+    base === 'anima' ? 'BF16，先核对两套分词器。' : 'BF16 + INT8，使用 RAW 或兼容的 INT8 权重。'
+  return {
+    ...common,
+    baseRecipe: trial,
+    aliases: trial
+      ? [family.name + ' · 分层 LoRA', ...(base === 'krea2' ? ['Krea 2 RAW · 16 GB'] : [])]
+      : [],
+    requires: 'model_projections',
+    summary:
+      (trial ? `先跑 ${trialSteps} 步检查模型、数据和权重输出。` : plan) +
+      `注意力层 LoRA · AdamW · 1024 · Rank ${rank} / Alpha ${rank}。CUDA + ${precision}`,
     create: () => {
-      const w = base === 'anima' || base === 'krea2' ? familyTemplate(base) : mossRecipe('muon')
+      const w = familyTemplate(base, trial)
       w.name = title
-      node(w, 'model')!.params['components.base_model'] = base
-      if (moss) node(w, 'output')!.params['output.name'] = family.output
       return { ...w, nodes: layout(w) }
     },
   }
@@ -200,7 +262,7 @@ export function trainingTemplate(base: Base): Template {
 
 export const smallExample: Template = {
   title: 'MOSS · 512 试训',
-  previousTitle: 'MOSS · 极限样例',
+  aliases: ['MOSS · 极限样例'],
   summary:
     'Muon · 512 · Rank 16 / Alpha 64 · CUDA + BF16 + INT8。第 10–41 层，50 轮。CPU 编码图像，逐层换入。尺寸和秩减半可能损失细节。',
   keywords: 'MOSS Base LoRA 小图 极限样例 显存优先 ultralowvram 极低显存 最低显存',

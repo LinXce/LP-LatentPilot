@@ -113,6 +113,7 @@ def training_plan(args, samples):
             raise UserError("training.drop_last 丢弃了全部样本，请关闭丢尾或减小 Batch Size")
         raise UserError("没有可用训练样本")
     target = per_epoch * args["max_epochs"] if args["max_epochs"] else args["max_steps"]
+    target += args.get("extra_steps", 0)
     warmup = warmup_updates(args, target)
     if warmup > target:
         raise UserError(f"预热步数不能超过总更新次数 {target}")
@@ -193,6 +194,26 @@ def exposure(args, samples, plan):
 def cursor(step, count, accumulation):
     groups = math.ceil(count / accumulation)
     return step // groups, (step % groups) * accumulation
+
+
+def exports_ema(cfg):
+    """Older configs always exported both variants when averaging was active."""
+    return bool(cfg["training"].get("ema_window")) and cfg["output"].get("export_ema", True)
+
+
+def save_due(args, step, epoch, boundary, target):
+    """Return (adapter weights, resumable state). A legacy schedule pairs both."""
+    if step == target:
+        return True, args.get("checkpoint_at_end", True)
+
+    def due(steps, epochs):
+        return (steps > 0 and step % steps == 0) or (boundary and epochs > 0 and epoch % epochs == 0)
+
+    steps, epochs = args.get("save_every", 10), args.get("save_every_epochs", 0)
+    state_steps = args.get("checkpoint_every", -1)
+    state_epochs = args.get("checkpoint_every_epochs", -1)
+    return due(steps, epochs), due(steps if state_steps < 0 else state_steps,
+                                  epochs if state_epochs < 0 else state_epochs)
 
 
 def learning_rate(args, step, target):

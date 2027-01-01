@@ -1,4 +1,5 @@
 import { branchIndex } from './branches'
+import { placeCard } from './dimensions'
 import { fit, resizedView } from './visual'
 import { encodePages, makePage, modified, type Page, type Binding } from './pages'
 import { computed, ref, shallowRef, watch } from 'vue'
@@ -19,6 +20,7 @@ import { notify, snapshot, specs } from '../client'
 import { archiveDraft, persistDraft, restorableDraft, restore } from './storage'
 import { draftFilesAvailable, queueDraft } from './draftFiles'
 import { exchange } from './documents'
+import { encodeWorkflow } from './workflowSize'
 import { parkHistory, resumeHistory } from './trayHistory'
 import { makePart, parts } from './modules'
 const restored = restore()
@@ -65,9 +67,9 @@ function persist() {
     saved.value = persistDraft(current, edited, () => encodePages(pages.value, page), pagesChanged)
     if (edited && modified(page) && restorableDraft()) queueDraft(page.key, current)
     if (saved.value) edited = pagesChanged = false
-  } catch {
+  } catch (error) {
     saved.value = false
-    notify('页签草稿未能完整缓存，请保存工作流或导出文件')
+    notify(error instanceof RangeError ? error.message : '页签草稿未能完整缓存，请保存工作流或导出文件')
   }
 }
 watch(
@@ -180,7 +182,7 @@ export function groupSelection(remove = false) {
     notify('请先选择两个或更多节点')
     return
   }
-  edit({ nodes: doc.value.nodes.map((n) => (picked.has(n.id) ? { ...n, group } : n)) })
+  edit({ nodes: doc.value.nodes.map((n) => (picked.has(n.id) ? { ...n, group, bundle: undefined } : n)) })
 }
 function historyFlags() {
   canUndo.value = undoStack.length > 0
@@ -238,9 +240,14 @@ function rememberPages() {
   persist()
 }
 
-export function switchPage(page: Page) {
+export function switchPage(page: Page, archivePrevious = false) {
   if (readonly.value || activePage.value === page || !pages.value.includes(page)) return
-  activePage.value.flow = draft()
+  const leaving = activePage.value
+  leaving.flow = draft()
+  if (pages.value.includes(leaving) && restorableDraft()) {
+    if (archivePrevious) archiveDraft(leaving.flow, leaving.key)
+    else if (edited && modified(leaving)) queueDraft(leaving.key, leaving.flow)
+  }
   activePage.value = page
   undoStack = page.undo
   redoStack = page.redo
@@ -271,9 +278,8 @@ export function openPage(w: Workflow, binding?: Binding) {
     binding,
     !binding && (w.nodes.length > 0 || w.name !== '未命名工作流' || w.revision > 1),
   )
-  if (!found) archiveDraft(draft(), activePage.value.key)
   pages.value = found ? pages.value.map((p) => (p === found ? page : p)) : [...pages.value, page]
-  switchPage(page)
+  switchPage(page, !found)
   return '已打开「' + w.name + '」'
 }
 
@@ -309,17 +315,23 @@ function setPageIdentity(page: Page, oldName: string, binding: Binding, stored: 
   page.binding = { id: binding.id, revision: binding.revision }
   // Giving a new document its permanent name must not make the next undo
   // revert to the template name or to the id of the original copy.
-  if (page.flow.id !== stored.id || oldName !== stored.name) {
+  if (page.flow.id !== stored.id || oldName !== stored.name || !page.flow.engine) {
     for (const stack of [page.undo, page.redo]) {
       for (const [index, w] of stack.entries())
-        stack[index] = { ...w, id: stored.id, name: w.name === oldName ? stored.name : w.name }
+        stack[index] = {
+          ...w,
+          id: stored.id,
+          name: w.name === oldName ? stored.name : w.name,
+          engine: w.engine || stored.engine,
+        }
     }
   }
   const next = {
     ...page.flow,
     name: page.flow.name === oldName ? stored.name : page.flow.name,
     id: stored.id,
-    engine: stored.engine,
+    // An undo during a save may already have restored the previous engine.
+    engine: page.flow.engine || stored.engine,
     canvas: stored.canvas,
   }
   page.flow = next
@@ -372,15 +384,11 @@ export function updateParams(key: string, change: Params) {
   const n = node(doc.value, key)
   if (n) patch(key, { params: { ...n.params, ...change } })
 }
-export function add(kind: string, at: Point, origin?: Pin) {
+export function add(kind: string, at: Point, origin?: Pin, visible = doc.value.nodes) {
   if (readonly.value) return
   const spec = specs.value[kind]
   if (!spec) return
   const position = { x: Math.round(at.x), y: Math.round(at.y) }
-  while (doc.value.nodes.some((n) => Math.abs(n.x - position.x) < 22 && Math.abs(n.y - position.y) < 22)) {
-    position.x += 30
-    position.y += 36
-  }
   const host =
     origin?.side === 'in' && spec.module && origin.id === kind ? node(doc.value, origin.node) : undefined
   const slot = host && parts(doc.value, host, specs.value).find((p) => p.kind === kind)
@@ -392,7 +400,12 @@ export function add(kind: string, at: Point, origin?: Pin) {
     host && slot
       ? makePart(slot.source ?? host, kind, slot.fields, position.x, position.y)
       : newBlock(kind, position.x, position.y, kind === 'value' ? { 'training.batch_size': 1 } : {})
+  const occupied = visible === doc.value.nodes ? visible : [...doc.value.nodes, ...visible]
+  Object.assign(block, placeCard(occupied, block))
   const next = { ...doc.value, nodes: [...doc.value.nodes, block] }
+  if (kind === 'checkpoint') {
+    block.params = { 'training.checkpoint_every': 0, 'training.checkpoint_every_epochs': 1 }
+  }
   if (origin) {
     const side = origin.side === 'in' ? 'out' : 'in'
     const sockets = side === 'out' ? spec.outputs : spec.inputs
@@ -408,6 +421,17 @@ export function add(kind: string, at: Point, origin?: Pin) {
       notify('未找到对应端口')
       return
     }
+  }
+  if (
+    kind === 'sample' &&
+    specs.value.prompts &&
+    snapshot.value.capabilities.features.includes('training_sinks') &&
+    !next.edges.some((edge) => edge.target === block.id && edge.port === 'prompts')
+  ) {
+    const prompts = newBlock('prompts', block.x - 318, block.y + 40)
+    Object.assign(prompts, placeCard([...occupied, block], prompts))
+    next.nodes.push(prompts)
+    next.edges = [...next.edges, { source: prompts.id, target: block.id, out: 'prompts', port: 'prompts' }]
   }
   if (edit(next)) {
     select(block.id)
@@ -457,6 +481,10 @@ export function copy() {
 }
 export function paste(offset = { x: 42, y: 50 }) {
   if (!clip?.nodes.length || readonly.value) return
+  if (insertFragment(clip, offset)) copy()
+}
+export function insertFragment(clip: Pick<Workflow, 'nodes' | 'edges'>, offset: Point) {
+  if (!clip.nodes.length || readonly.value) return false
   const keys = new Map(clip.nodes.map((n) => [n.id, id()]))
   if (doc.value.nodes.length + keys.size > 1000 || doc.value.edges.length + clip.edges.length > 4000) {
     notify('复制后会超出画布容量')
@@ -476,20 +504,44 @@ export function paste(offset = { x: 42, y: 50 }) {
     return next
   })
   const links = clip.edges.map((e) => ({ ...e, source: keys.get(e.source)!, target: keys.get(e.target)! }))
-  edit({ nodes: [...doc.value.nodes, ...extra], edges: [...doc.value.edges, ...links] })
+  if (!edit({ nodes: [...doc.value.nodes, ...extra], edges: [...doc.value.edges, ...links] })) return false
+  selectionEdge.value = ''
   selected.value = extra.map((n) => n.id)
-  copy()
+  return true
 }
-export function download(filename: string, content: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 5000)
+export const exportText = shallowRef<{ filename: string; content: string }>()
+type SavePicker = (opts: {
+  suggestedName: string
+}) => Promise<{ createWritable(): Promise<WritableStream<string>> }>
+export async function saveText(filename: string, content: string) {
+  const host = window as Window & { showSaveFilePicker?: SavePicker }
+  const suggestedName = filename.replace(/[\\/:*?"<>|]/g, '_')
+  if (host.showSaveFilePicker) {
+    try {
+      const handle = await host.showSaveFilePicker({ suggestedName })
+      const stream = await handle.createWritable()
+      const writer = stream.getWriter()
+      try {
+        await writer.write(content)
+        await writer.close()
+      } catch (e) {
+        await writer.abort().catch(() => {})
+        throw e
+      }
+      return
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return
+    }
+  }
+  // The embedded WebView may disallow file pickers. Never silently place files in Downloads.
+  exportText.value = { filename: suggestedName, content }
 }
 export function exportWorkflow() {
   persist()
   const w = exchange(draft(), snapshot.value.capabilities.engine_version)
-  download(w.name + '.lpflow.json', JSON.stringify(w, null, 2))
+  try {
+    void saveText(w.name + '.lpflow.json', encodeWorkflow(w, true))
+  } catch (error) {
+    notify(error instanceof Error ? error.message : '工作流导出失败')
+  }
 }

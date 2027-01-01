@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 
 const props = defineProps<{
-  side: 'left' | 'right' | 'corner' | 'bottom' | 'edge'
+  side: 'left' | 'right' | 'top' | 'corner' | 'bottom' | 'edge'
   pitch?: number
   label: string
   value: number
@@ -15,7 +15,7 @@ const emit = defineEmits<{
   reset: []
 }>()
 const active = ref(false)
-const divider = computed(() => props.side === 'left' || props.side === 'right')
+const divider = computed(() => ['left', 'right', 'top'].includes(props.side))
 const unit = computed(() => (props.side === 'corner' ? '%' : props.side === 'bottom' ? ' 行' : ' px'))
 const action = computed(() =>
   props.side !== 'bottom'
@@ -47,7 +47,10 @@ function start(e: PointerEvent) {
   const el = e.currentTarget as HTMLElement
   let dx = props.side === 'left' ? -1 : 1,
     dy = 0
-  if (props.side === 'bottom' || props.side === 'edge') {
+  if (props.side === 'top') {
+    dx = 0
+    dy = -1
+  } else if (props.side === 'bottom' || props.side === 'edge') {
     const card = el.parentElement!
     const scale = card.getBoundingClientRect().width / card.offsetWidth
     if (props.side === 'edge') dx = 1 / scale
@@ -148,8 +151,13 @@ function keyboard(e: KeyboardEvent) {
     emit('reset')
     return
   }
-  const decrease = e.key === 'ArrowLeft' || (corner && e.key === 'ArrowDown')
-  const increase = e.key === 'ArrowRight' || (corner && e.key === 'ArrowUp')
+  const vertical = props.side === 'top'
+  if (vertical && e.key === 'End') {
+    if (props.value !== props.max) emit('change', props.max)
+    return
+  }
+  const decrease = (!vertical && e.key === 'ArrowLeft') || ((corner || vertical) && e.key === 'ArrowDown')
+  const increase = (!vertical && e.key === 'ArrowRight') || ((corner || vertical) && e.key === 'ArrowUp')
   if (!decrease && !increase) return
   const sign = decrease === (props.side === 'left') ? 1 : -1
   const value = limit(props.value + sign * (e.shiftKey ? 1 : corner ? 5 : 10))
@@ -161,7 +169,7 @@ onBeforeUnmount(cancel)
   <div
     :class="['resize-grip', 'nodrag', side, { active }]"
     :role="divider ? 'separator' : 'slider'"
-    :aria-orientation="side === 'corner' || side === 'edge' ? 'horizontal' : 'vertical'"
+    :aria-orientation="['corner', 'edge', 'top'].includes(side) ? 'horizontal' : 'vertical'"
     :aria-label="label"
     :aria-valuemin="min"
     :aria-valuemax="max"
@@ -277,6 +285,33 @@ span {
   left: 16px;
   right: auto;
 }
+.resize-grip.top {
+  inset: -5px 6px auto;
+  cursor: row-resize;
+  height: 10px;
+  display: grid;
+  place-items: center;
+}
+.top::before {
+  width: 52px;
+  height: 3px;
+  transition: width 130ms var(--ease);
+}
+.top:is(:hover, :focus-visible, .active)::before {
+  width: 84px;
+}
+.top:is(:hover, :focus-visible, .active)::after {
+  content: '';
+  position: absolute;
+  width: 100%;
+  height: 1px;
+  background: currentColor;
+}
+.top span {
+  right: auto;
+  bottom: 12px;
+}
+.top::before,
 .bottom::before,
 .edge::before {
   content: '';

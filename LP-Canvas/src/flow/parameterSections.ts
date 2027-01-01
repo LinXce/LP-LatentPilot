@@ -2,7 +2,8 @@ import type { Block, Workflow } from './types.ts'
 import type { Specs } from './modules.ts'
 import { branchIndex, users } from './branches.ts'
 import { upstream, newBlock } from './graph.ts'
-import { freeColumnY, height } from './dimensions.ts'
+import { freeColumnY, height, width } from './dimensions.ts'
+import { sinks } from './outputLinks.ts'
 import { label } from './labels.ts'
 
 const sections = [
@@ -49,9 +50,10 @@ const sections = [
     'attention_kernel',
     'transfer',
     'cache',
-    'sample',
-    'prompts',
     'output',
+    'checkpoint',
+    'prompts',
+    'sample',
   ],
   ['共享参数', 'value'],
 ]
@@ -66,16 +68,22 @@ export function hasSettings(n: Block, specs: Specs) {
 
 export function optionalSettings(w: Workflow, specs: Specs, task?: Block) {
   if (!task || task.kind !== 'train' || specs.train?.version !== task.version) return []
-  const links = branchIndex(w).incoming.get(task.id)
-  return ['optimizer', 'runtime', 'sample'].filter(
+  const links = branchIndex(w).parents.get(task.id)
+  return ['optimizer', 'runtime', 'sample', 'checkpoint'].filter(
     (kind) =>
       specs[kind]?.version === 1 &&
-      specs.train.inputs.some((p) => p.id === kind && !p.required && p.types.includes(kind)) &&
+      (sinks.includes(kind) ? specs.train.outputs : specs.train.inputs).some(
+        (p) => p.id === kind && !p.required && p.types.includes(kind),
+      ) &&
       !links?.some((e) => e.port === kind),
   )
 }
 
 export function inputPosition(w: Workflow, task: Block, kind: string) {
+  if (sinks.includes(kind)) {
+    const x = task.x + width(task) + 90
+    return { x, y: freeColumnY(w.nodes, newBlock(kind, x, task.y, {}, 'candidate')) }
+  }
   // Follow existing input columns. New controls must not cover wires which
   // already span the free space between a dataset and the training task.
   const { byId, incoming } = branchIndex(w)

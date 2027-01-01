@@ -1,5 +1,6 @@
 """An optional request-local search boundary. CLI discovery remains unrestricted."""
 
+import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -11,7 +12,16 @@ _SCOPE = ContextVar("model_scope", default=None)
 
 @contextmanager
 def limited_to(roots, check_plan=None, check_inputs=None, check_data=None):
-    token = _SCOPE.set((tuple(plain_path(Path(r)) for r in roots), check_plan, check_inputs, check_data))
+    paths = {plain_path(Path(r)) for r in roots}
+    # Config parsing expands Windows 8.3 names. Keep both validated spellings
+    # of the same directory without granting a parent or following a link.
+    if os.name == "nt":
+        for path in tuple(paths):
+            if "~" in str(path) and path.is_dir():
+                expanded = plain_path(path.resolve(strict=True))
+                if expanded.samefile(path):
+                    paths.add(expanded)
+    token = _SCOPE.set((tuple(paths), check_plan, check_inputs, check_data))
     try:
         yield
     finally:

@@ -162,7 +162,7 @@ class ServiceChecks(unittest.TestCase):
                 )
                 raw["training"].update(optimizer="muon", muon_batch=True, muon_update="legacy")
                 raw[adapter].update(rank_dropout=0.1, module_dropout=0.15)
-                raw["output"]["precision"] = "fp16"
+                raw["output"].update(precision="fp16", export_ema=False)
                 raw["runtime"].update(cache_dir="cache/enc", ram_cache_mib=120, kernel_mode="auto",
                                       kernel_profile=True, lora_forward="legacy", lora_backward="legacy",
                                       int8_gemm="legacy", ffn_chunk_rows=0, ffn_gate_cache=False,
@@ -171,7 +171,7 @@ class ServiceChecks(unittest.TestCase):
                 w = import_native(self.roots, tomli_w.dumps(raw), self.base)
                 before = self.compile(w)
                 for kind, part in MODULES.items():
-                    if part.host=="new_lora":
+                    if part.host=="new_lora" or kind == "prompts":
                         continue  # Dedicated LoRA creation is checked separately.
                     host = "set0" if part.host == "subset" else part.host
                     self.assertTrue(self.expand(w, host, kind), kind)
@@ -188,6 +188,8 @@ class ServiceChecks(unittest.TestCase):
                 self.assertEqual(after.sources["training.adapter_precision"], "dtypes")
                 self.assertEqual(after.sources["training.weight_decay"], "update_limits")
                 self.assertEqual(after.sources["output.precision"], "output")
+                self.assertEqual(after.sources["output.export_ema"], "output")
+                self.assertFalse(after.cfg["output"]["export_ema"])
                 self.assertEqual(after.sources["data.flip"], "augment")
                 self.assertEqual(self.compile(import_native(self.roots, after.native)).cfg, after.cfg)
                 model = compile_branch(self.roots, w, "model", "model")
@@ -735,6 +737,7 @@ class ServiceChecks(unittest.TestCase):
 
     def test_live_progress_visible_while_file_is_open_and_identity_is_unchanged(self):
         import threading
+
         from lp_service.checks import Checks
         from lp_trainer.files import sha256
 
@@ -806,7 +809,7 @@ class ServiceChecks(unittest.TestCase):
         flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
         with self.assertRaisesRegex(Problem, "negative_prompt") as err:
             inspect_branch(self.roots, self.compile(flow))
-        self.assertEqual(err.exception.info["node"], "sample")
+        self.assertEqual(err.exception.info["node"], "prompts")
         blocks(flow)["sample"]["params"]["sample.guidance"] = 1.0
         result, _ = inspect_branch(self.roots, self.compile(flow))
         self.assertEqual(result["state"], "ready")
@@ -820,6 +823,52 @@ class ServiceChecks(unittest.TestCase):
                 self.compile(flow)
             self.assertEqual(error.exception.info["node"], kind)
             self.assertEqual(error.exception.info["field"], "resume." + kind)
+
+    def test_inactive_native_sampling_and_missing_node_are_distinct(self):
+        raw = copy.deepcopy(self.raw)
+        raw["sample"] = dict(at_end=False, width=80, height=96)
+        flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        params = blocks(flow)["sample"]["params"]
+        sample = self.compile(flow).cfg["sample"]
+        self.assertEqual((sample["width"], sample["height"], sample["prompts"]), (80, 96, []))
+        params["sample.every_steps"] = 1
+        with self.assertRaisesRegex(Problem, "sample.prompts"):
+            self.compile(flow)
+        params.clear()
+        with self.assertRaisesRegex(Problem, "请连接"):
+            self.compile(flow)
+
+    def test_sample_and_checkpoint_are_downstream_with_separate_prompt_rows(self):
+        raw = copy.deepcopy(self.raw)
+        spec = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())["training_sinks"]
+        raw["training"].update({key.split(".")[1]: value for key, value in spec["checkpoint"].items()})
+        rows = spec["prompts"]
+        raw.update(sample=dict(prompts=rows, negative_prompt="noise", every_steps=1))
+        flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        links = {e["port"]: (e["source"], e["target"]) for e in flow["edges"]}
+        for sink in spec["ports"]:
+            self.assertEqual(links[sink], ("train", sink))
+        self.assertEqual(links["prompts"], ("prompts", "sample"))
+        compiled = self.compile(flow)
+        self.assertEqual(compiled.cfg["sample"]["prompts"], rows)
+        self.assertEqual(compiled.sources["training.checkpoint_every"], "checkpoint")
+        self.assertEqual(compiled.sources["sample.prompts"], "prompts")
+        self.assertEqual(tomllib.loads(compiled.native)["sample"]["prompts"], rows)
+        self.assertEqual(self.compile(import_native(self.roots, compiled.native)).cfg, compiled.cfg)
+        for row in ([], [""], [dict(prompt="x", width=64)], [dict(rows[0], height=77)],
+                    [dict(rows[0], width=True)], [dict(rows[0], extra="x")]):
+            blocks(flow)["prompts"]["params"]["sample.prompts"] = row
+            with self.subTest(row=row), self.assertRaises(Problem) as issue:
+                self.compile(flow)
+            self.assertEqual(issue.exception.info["node"], "prompts")
+        original = blocks(flow)["prompts"]["params"]
+        original["sample.prompts"] = ["a", "b"]
+        blocks(flow)["sample"]["params"].update(original)
+        flow["nodes"] = [n for n in flow["nodes"] if n["kind"] != "prompts"]
+        flow["edges"] = [e for e in flow["edges"] if e["port"] != "prompts"]
+        edge = next(e for e in flow["edges"] if e["port"] == "sample")
+        edge.update(source="sample", target="train")
+        self.assertEqual(self.compile(flow).cfg["sample"]["prompts"], ["a", "b"])
 
     def test_downstream_output_and_legacy_input_compile_identically(self):
         current = self.compile()

@@ -8,8 +8,8 @@ from torch.nn import functional as F
 
 from ..components.adapters.base import uses_dropout
 from ..files import UserError
-from .branch import compute_dtype, mask_residual
 from ..kernels.registry import allows
+from .branch import compute_dtype, mask_residual
 from .projections import attach_projections, parameters
 
 

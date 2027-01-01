@@ -4,6 +4,8 @@ import { withPage } from './with-engine.mjs'
 import { example, newBlock, link } from '../src/flow/graph.ts'
 import { http } from './flows.mjs'
 import { label } from '../src/flow/labels.ts'
+import { intervals } from '../src/flow/intervals.ts'
+import { minCardWidth } from '../src/flow/dimensions.ts'
 const manual = await readFile('docs/用户节点手册.md', 'utf8')
 // Read the same tables that ship with Canvas. The appendix lists service-owned fields.
 const appendix = manual.split('<!-- lp:auto internal -->')[1].split('<!-- lp:end -->')[0]
@@ -23,10 +25,13 @@ function readFields(fields) {
     const key = row.dataset.parameter
     const prefix = row.id.slice(0, -(key.length + 6))
     const inp = document.getElementById(prefix + 'in-' + key)
+    const role = key === 'data.validation_only' ? inp?.querySelector('[aria-label="仅用于验证"]') : null
     return {
       key,
       name: row.querySelector('label').textContent.trim(),
-      value: inp?.getAttribute('aria-checked') ?? inp?.value ?? '',
+      value: role?.getAttribute('aria-pressed') ?? inp?.getAttribute('aria-checked') ?? inp?.value ?? '',
+      detail: row.querySelector('.field-head [aria-expanded]')?.title?.split('\n')[0],
+      required: !!row.querySelector('.mandatory'),
       choices: inp?.options ? [...inp.options].map((o) => o.value) : [],
     }
   })
@@ -57,17 +62,66 @@ await withPage(async (page, server) => {
     for (const [i, n] of w.nodes.entries()) {
       n.x = (i % columns) * 310
       n.y = Math.floor(i / columns) * rowPitch
+      n.card_width = minCardWidth(n)
       n.params = {}
       if (n.kind === 'model') n.params['components.base_model'] = base_model
       if (n.kind === 'adapter') n.params['components.adapter'] = adapter
     }
-    w.edges.push(...['runtime', 'optimizer', 'sample'].map((k) => link(k, 'train', k)))
+    w.edges.push(
+      ...['runtime', 'optimizer'].map((k) => link(k, 'train', k)),
+      link('train', 'sample', 'sample'),
+      link('train', 'checkpoint', 'checkpoint'),
+    )
     await page.evaluate((w) => localStorage.setItem('qa-flow', JSON.stringify(w)), w)
     await page.reload()
     await page.locator('.connection i.lit').waitFor()
     await page.locator('button[title="适应视图 (F)"]').click()
     await page.locator('.block [data-param]').first().waitFor({ state: 'visible' })
     assert.equal(await page.locator('article.block[data-node]').count(), kinds.length)
+    const issues = await page.locator('article.block[data-node]').evaluateAll((cards) => {
+      const problems = []
+      for (const card of cards) {
+        const name = card.dataset.node
+        const fields = [...card.querySelectorAll('.properties,.train-meta,.observer')].map((el) =>
+          el.getBoundingClientRect(),
+        )
+        for (const pin of card.querySelectorAll('.pin:not(.part) span')) {
+          const box = pin.getBoundingClientRect()
+          if (
+            fields.some(
+              (f) =>
+                box.left < f.right && box.right > f.left && box.bottom > f.top + 0.5 && box.top < f.bottom,
+            )
+          )
+            problems.push(name + ' port ' + pin.textContent)
+        }
+        for (const el of card.querySelectorAll(
+          'header strong,.prop > label,.prop[role=switch] > span,.parameter-mode button,.details-toggle',
+        )) {
+          if (el.clientWidth && el.scrollWidth > el.clientWidth + 1)
+            problems.push(name + ' clipped ' + el.innerText)
+        }
+      }
+      return problems
+    })
+    assert.deepEqual(issues, [], base_model + '/' + adapter)
+    if (!visible.size) {
+      // The overview uses larger titles. Check every built-in name at minimum card width.
+      const compact = page.locator('article.block.compact')
+      for (let i = 0; i < 5 && !(await compact.count()); i++)
+        await page.locator('.tools [aria-label="缩小"]').click()
+      assert.equal(await compact.count(), kinds.length)
+      const clipped = await compact
+        .locator('header strong')
+        .evaluateAll((titles) =>
+          titles
+            .filter((t) => t.scrollWidth > t.clientWidth + 1 || t.scrollHeight > t.clientHeight + 1)
+            .map((t) => t.textContent),
+        )
+      assert.deepEqual(clipped, [])
+      await page.locator('button[title="适应视图 (F)"]').click()
+      await page.locator('.block [data-param]').first().waitFor()
+    }
     const reference = new Map()
     const edits = new Set()
     let controls = 0
@@ -115,6 +169,27 @@ await withPage(async (page, server) => {
         lines.push(...other.filter((l) => l.key === 'data.megapixels'))
         await mode.getByRole('button', { name: '按分辨率设置' }).click()
       }
+      const warmup = page.locator('.inspector .warmup-mode')
+      if (lines.some((l) => l.key === 'training.warmup_steps')) {
+        await warmup.getByRole('button', { name: '按比例设置' }).click()
+        const other = await inspect()
+        assert.ok(!other.some((l) => l.key === 'training.warmup_steps'))
+        lines.push(...other.filter((l) => l.key === 'training.warmup_ratio'))
+        await page.keyboard.press('Control+z')
+      }
+      const interval = intervals.find((pair) => pair.kind === kind)
+      const singleMode = interval && !lines.some((l) => l.key === interval.epochs)
+      if (singleMode) {
+        const mode = page.locator('.inspector .interval-mode')
+        assert.equal(await mode.locator('[aria-pressed=true]').innerText(), '步数')
+        await mode.getByRole('button', { name: '同时' }).click()
+        const second = (await inspect()).find((l) => l.key === interval.epochs)
+        assert.equal(second.value, '1')
+        assert.match(second.detail, /默认值 0（关闭）/)
+        lines.push(second)
+        await page.keyboard.press('Control+z')
+        assert.deepEqual(await inspect(), reference.get(kind))
+      }
       const expected = Object.entries(scoped.fields)
         .filter(
           ([key, f]) =>
@@ -129,22 +204,34 @@ await withPage(async (page, server) => {
         )
         .map((x) => x[0])
       assert.deepEqual(lines.map((l) => l.key).sort(), expected.sort(), kind)
-      for (const { key, name, value, choices } of lines) {
-        const duration = key === 'training.max_epochs' || key === 'training.max_steps'
-        assert.equal(name, duration ? '训练总量' : label(key))
+      for (const { key, name, value, choices, required, detail } of lines) {
+        assert.ok(
+          detail?.startsWith((required ? '必填' : '选填') + ' · 默认值 ') && !detail.endsWith('默认值 '),
+          key,
+        )
+        const names = rows.get(key).name.split(' · ')
+        assert.equal(names.at(-1), label(key), key)
+        assert.ok(names.includes(name), key + ' ' + name)
         if (kind === 'layer_group' && ['lora.rank', 'lora.alpha', 'training.learning_rate'].includes(key)) {
           assert.equal(value, '', key)
           continue
         }
-        assert.equal(rows.get(key)?.name, label(key), key)
         const f = scoped.fields[key]
+        // This fixture clears all parameters. The legacy omission default is true,
+        // but the output switch cannot be active while the task has no EMA window.
+        if (key === 'output.export_ema') {
+          assert.equal(f.default, true)
+          assert.ok(await page.locator('[id="in-output.export_ema"]').isDisabled())
+        }
+        const shownValue =
+          key === 'output.export_ema'
+            ? false
+            : key === 'training.max_epochs' || (singleMode && key === interval.epochs)
+              ? 1
+              : f.default
         assert.equal(
           value,
-          key === 'training.max_epochs'
-            ? '1'
-            : Array.isArray(f.default)
-              ? f.default.join('\n')
-              : String(f.default),
+          Array.isArray(shownValue) ? shownValue.join('\n') : String(shownValue),
           kind + '/' + key,
         )
         assert.deepEqual(choices, f.choices.map(String), key)
@@ -173,18 +260,19 @@ await withPage(async (page, server) => {
       rows.map((row) => {
         // The budget row includes a batch-edit selector and the native GiB input.
         const preset = row.querySelector('.vram-select')
-        const input = row.querySelector(
-          preset || row.querySelector('.parameter-mode') ? 'input' : 'input,select,button',
-        )
+        const role = row.querySelector('.validation-mode [aria-label="仅用于验证"]')
+        const input = preset
+          ? row.querySelector('input')
+          : row.querySelector('input:not([type=hidden]),select,button:not([aria-pressed])')
         const kind = row.closest('[data-node]').dataset.node
         return {
           kind,
           key: row.dataset.param,
           preset: preset?.value,
-          value: input?.getAttribute('aria-checked') ?? input?.value,
+          value: role?.getAttribute('aria-pressed') ?? input?.getAttribute('aria-checked') ?? input?.value,
           choices: input?.options ? [...input.options].map((o) => o.value) : [],
           linked: row.classList.contains('provided'),
-          picker: input?.tagName === 'BUTTON' && !input.hasAttribute('aria-checked'),
+          picker: !role && input?.tagName === 'BUTTON' && !input.hasAttribute('aria-checked'),
         }
       }),
     )

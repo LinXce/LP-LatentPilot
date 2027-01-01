@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { cardSettings, detailRows } from '../flow/cardProperties'
+import { parameterSlot } from '../flow/parameterRows'
 import {
   cardHeight,
   cardScale,
@@ -34,7 +35,7 @@ import {
   ScanEye,
 } from '@lucide/vue'
 import { specs, online } from '../client'
-import { providers } from '../flow/valueLinks'
+import type { ValueInput } from '../flow/valuePorts'
 import { effective, parts } from '../flow/modules'
 import DatasetPreviewButton from '../library/DatasetPreviewButton.vue'
 import { toggleParts } from '../flow/moduleActions'
@@ -58,6 +59,7 @@ const props = defineProps<{
   resizable?: boolean
   animate?: boolean
   wireTypes?: { side: string; types: string[] }
+  sharedInput?: ValueInput
 }>()
 const n = computed(() => props.n)
 const spec = computed(() => specs.value[n.value.kind])
@@ -67,7 +69,6 @@ const preview = computed(() => (n.value.kind === 'preview' ? previewFor(n.value.
 const modules = computed(() => parts(doc.value, n.value, specs.value))
 const expanded = computed(() => modules.value.every((p) => p.source))
 const connected = computed(() => new Set(modules.value.filter((p) => p.source).map((p) => p.kind)))
-const shared = computed(() => providers(doc.value, n.value))
 const warnings = computed(() => hints(doc.value, n.value, spec.value, fieldsFor(n.value)))
 const fields = computed(() => cardSettings(n.value))
 const rows = computed(() => fields.value.common)
@@ -152,7 +153,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
   >
     <header>
       <component :is="icons[n.kind] || icons.unknown" :size="19" />
-      <strong :title="compact ? undefined : title">{{ title }}</strong>
+      <strong :title="compact && !n.label ? undefined : title">{{ title }}</strong>
       <DatasetPreviewButton
         v-if="!compact && editable && n.kind === 'subset'"
         icon-only
@@ -168,7 +169,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
         <Settings2 :size="15" />
       </button>
       <button
-        v-if="modules.length && !compact && !readonly"
+        v-if="modules.length && n.kind !== 'sample' && !compact && !readonly"
         class="split"
         :title="expanded ? '合并组件' : '拆分组件'"
         :aria-label="expanded ? '合并组件' : '拆分组件'"
@@ -195,36 +196,40 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
       </button>
     </header>
     <template v-for="side in ['in', 'out'] as const" :key="side">
-      <button
-        v-for="(s, i) in side === 'in' ? spec?.inputs : spec?.outputs"
-        :key="s.id"
-        :class="[
-          'pin',
-          side,
-          {
-            part: s.module || (s.id === 'value' && side === 'in'),
-            plugged: s.id === 'value' ? shared.size > 0 : connected.has(s.id),
-            suggested: wireTypes?.side === side && s.types.some((t) => wireTypes?.types.includes(t)),
-          },
-        ]"
-        :title="
-          training && side === 'out' && s.id === 'output'
-            ? '保存 · 设置写入位置、间隔和导出精度'
-            : training && side === 'out' && s.id === 'artifacts'
-              ? '产物 · 查看或下载已生成的保存点与权重'
-              : s.label + (side === 'in' ? ' 输入' : ' 输出')
-        "
-        :style="{ top: localSocketY(n, side, i, s.id) - 1 + 'px', '--wire': color(s.id) }"
-        :aria-label="title + ' ' + s.label + (side === 'in' ? ' 输入' : ' 输出')"
-        :data-pin="s.id"
-        :data-owner="n.id"
-        :data-side="side"
-      >
-        <span v-if="(!compact || animate) && !n.folded && (s.id !== 'value' || side !== 'in')">
-          {{ s.label }}
-          <b v-if="s.required && (side === 'in' || (training && s.id === 'output'))">*</b>
-        </span>
-      </button>
+      <template v-for="(s, i) in side === 'in' ? spec?.inputs : spec?.outputs" :key="s.id">
+        <button
+          v-if="side !== 'in' || s.id !== 'value' || sharedInput"
+          :class="[
+            'pin',
+            side,
+            {
+              part: (s.module && s.id !== 'prompts') || (s.id === 'value' && side === 'in'),
+              plugged: s.id === 'value' ? sharedInput?.connected : connected.has(s.id),
+              suggested:
+                side === 'in' && s.id === 'value'
+                  ? sharedInput?.suggested
+                  : wireTypes?.side === side && s.types.some((t) => wireTypes?.types.includes(t)),
+            },
+          ]"
+          :title="
+            training && side === 'out' && s.id === 'output'
+              ? '保存 · 设置写入位置、间隔和导出精度'
+              : training && side === 'out' && s.id === 'artifacts'
+                ? '产物 · 查看续训检查点与权重路径'
+                : s.label + (side === 'in' ? ' 输入' : ' 输出')
+          "
+          :style="{ top: localSocketY(n, side, i, s.id) - 1 + 'px', '--wire': color(s.id) }"
+          :aria-label="title + ' ' + s.label + (side === 'in' ? ' 输入' : ' 输出')"
+          :data-pin="s.id"
+          :data-owner="n.id"
+          :data-side="side"
+        >
+          <span v-if="(!compact || animate) && !n.folded && (s.id !== 'value' || side !== 'in')">
+            {{ s.label }}
+            <b v-if="s.required && (side === 'in' || (training && s.id === 'output'))">*</b>
+          </span>
+        </button>
+      </template>
     </template>
     <Transition name="card-detail" :css="!!animate">
       <div
@@ -235,11 +240,12 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
         <div v-if="rows.length" :class="training ? 'train-meta' : 'properties'">
           <InlineField
             v-for="r in rows"
-            :key="r.owner.id + '-' + r.key"
+            :key="r.owner.id + '-' + (r.interval?.steps ?? parameterSlot(r.key))"
             :host="n"
             :node="r.owner"
             :name="r.key"
             :field="r.field"
+            :interval="r.interval"
             :value="r.value"
             :placeholder="r.placeholder"
             :hint="r.hint"
@@ -331,11 +337,12 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
         >
           <InlineField
             v-for="r in details"
-            :key="r.key"
+            :key="r.interval?.steps ?? parameterSlot(r.key)"
             :host="n"
             :node="r.owner"
             :name="r.key"
             :field="r.field"
+            :interval="r.interval"
             :value="r.value"
             :placeholder="r.placeholder"
             :hint="r.hint"

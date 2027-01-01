@@ -3,7 +3,7 @@
 from ...files import UserError
 from ...methods.init_options import INIT, check_basis, check_files, check_options
 from ..base import Field
-from .base import Adapter, DROPOUT_FIELDS
+from .base import DROPOUT_FIELDS, Adapter
 from .weights import ProjectionExport, check_source
 
 

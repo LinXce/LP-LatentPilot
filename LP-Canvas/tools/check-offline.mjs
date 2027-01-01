@@ -54,6 +54,34 @@ await withPage(async (page) => {
   assert.deepEqual((await read()).nodes.at(-1).params, { foreign: 12 })
   console.log('PASS offline blank to six nodes, edges saved, forward version never overwrites original')
 
+  const priorBytes = await page.evaluate(() => {
+    const key = 'lp.canvas.workflow.v1'
+    const w = JSON.parse(localStorage.getItem(key))
+    w.name = '测试'
+    w.note = ''
+    const size = () => new TextEncoder().encode(JSON.stringify(w)).length
+    w.note = '图'.repeat(Math.floor((2 ** 21 - 50 - size()) / 3))
+    localStorage.setItem(key, JSON.stringify(w))
+    return size()
+  })
+  await page.reload()
+  await page.getByText('离线编辑', { exact: true }).waitFor()
+  await page.locator('.page-tab[aria-selected=true]').dblclick()
+  const name = page.locator('.workflow-pages').getByLabel('重命名工作流')
+  await name.fill('图'.repeat(48))
+  await name.press('Enter')
+  await page.locator('.toast').filter({ hasText: '超过 2 MiB' }).waitFor()
+  assert.equal(
+    await page.evaluate(
+      () => new TextEncoder().encode(localStorage.getItem('lp.canvas.workflow.v1')).length,
+    ),
+    priorBytes,
+  )
+  await page.keyboard.press('Control+z')
+  await page.reload()
+  await page.getByRole('tab', { name: '测试', exact: true }).waitFor()
+  console.log('PASS oversized UTF-8 drafts cannot replace the last recoverable workflow')
+
   // Reopen an existing v1 tab whose selected edge pointed into the task.
   const legacy = structuredClone(previous)
   const policy = legacy.nodes.find((n) => n.kind === 'output')

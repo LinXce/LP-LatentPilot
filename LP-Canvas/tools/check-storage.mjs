@@ -77,9 +77,7 @@ for i,kind in enumerate(("latents","text","mask"),1):
   await page.screenshot({ path: 'local/storage-dark.png' })
   for (const selector of ['.menu-tabs', '.settings-panel', '.storage']) {
     assert.ok(
-      await page
-        .locator('.settings-dialog ' + selector)
-        .evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+      await page.locator('.settings-page ' + selector).evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
       selector,
     )
   }

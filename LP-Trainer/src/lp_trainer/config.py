@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import __version__
 from .components import registry
-from .components.base import Field, LR_SCHEDULES
+from .components.base import LR_SCHEDULES, Field
 from .components.selection import Selection
 from .data.size import SIZE_FIELDS, inactive_size, mp_pixels
 from .files import UserError, plain_path, validate_name
@@ -87,8 +87,12 @@ COMMON_FIELDS = {
     "training.gradient_checkpointing": Field(True, "反向时重算模型模块以节省显存"),
     "training.max_steps": Field(100, "包含续训已完成步数的全程更新目标", (), 1, 100000000),
     "training.max_epochs": Field(0, "按完整轮次训练，正数时请省略 max_steps", (), 0, 1000000),
-    "training.save_every": Field(10, "按更新次数保存完整状态与微调权重，0 关闭间隔保存", (), 0, 100000000),
-    "training.save_every_epochs": Field(0, "按完整轮次保存，0 关闭此项。只按轮次保存时，请将每隔步数保存设为 0", (), 0, 1000000),
+    "training.extra_steps": Field(0, "完整续训时在原目标上累计追加的更新步数，仅从原计划终点增加", (), 0, 100000000),
+    "training.save_every": Field(10, "每隔几次更新导出 LoRA 或 LoKr 权重。0 关闭步数间隔，结束时仍导出", (), 0, 100000000),
+    "training.save_every_epochs": Field(0, "每隔几轮导出权重。只按轮次导出时，将步数间隔设为 0", (), 0, 1000000),
+    "training.checkpoint_every": Field(-1, "每隔几次更新保存完整续训状态。0 关闭此间隔，-1 跟随权重步数", (), -1, 100000000),
+    "training.checkpoint_every_epochs": Field(-1, "每隔几轮保存完整续训状态。0 关闭此间隔，-1 跟随权重轮次", (), -1, 1000000),
+    "training.checkpoint_at_end": Field(True, "完成目标时保存完整续训状态，关闭后最后一步只导出权重。主动停止仍保存续训状态"),
     "training.seed": Field(42, "固定初始化、噪声与每轮样本顺序", (), 0, 2**32 - 1),
     "runtime.device": Field("cuda", "单设备执行", ("cuda", "cpu")),
     "runtime.cache_dir": Field("", "可选跨任务编码缓存，只复用校验通过的相同内容", path=True),
@@ -100,11 +104,11 @@ COMMON_FIELDS = {
     "runtime.text_encoder_batch_size": Field(1, "每次编码时最多一起处理多少条 Token 长度相同的文本标签", (), 1, 64),
     "runtime.prefetch_batches": Field(0, "按训练顺序提前读入内存缓存的微批数，0 关闭，不预占 GPU", (), 0, 32),
     "runtime.ram_cache_mib": Field(256, "训练时复用最近读取的图文张量，按主存 MiB 计。0 关闭", minimum=0),
-    "sample.prompts": Field([], "采样正向提示列表，空列表关闭采样"),
+    "sample.prompts": Field([], "按顺序出图。每项包含 prompt、width、height，旧版字符串沿用默认采样尺寸"),
     "sample.negative_prompt": Field("", "CFG 的负向提示"),
     "sample.seed": Field(42, "各次采样沿用同一组独立种子", (), 0, 2**32 - 1),
-    "sample.width": Field(1024, "采样宽度", (), 64, 2048),
-    "sample.height": Field(1024, "采样高度", (), 64, 2048),
+    "sample.width": Field(1024, "纯文本提示词的默认采样宽度", (), 64, 2048),
+    "sample.height": Field(1024, "纯文本提示词的默认采样高度", (), 64, 2048),
     "sample.every_steps": Field(0, "每隔多少次优化器更新出图，0 关闭", (), 0, 100000000),
     "sample.every_epochs": Field(0, "每隔多少个完整轮次出图，0 关闭", (), 0, 1000000),
     "sample.use_ema": Field(False, "使用移动平均权重采样，首次更新前使用初始权重"),
@@ -115,6 +119,8 @@ COMMON_FIELDS = {
     "output.directory": Field("", "显式指定尚未创建的独占目录", path=True),
     "output.parent": Field("", "自动分配名称、日期与序号的输出根目录", path=True),
     "output.name": Field("lora", "导出文件名，不含目录或扩展名"),
+    "output.export_ema": Field(True, "启用 EMA 平滑时，在普通 LoRA 或 LoKr 权重旁额外保存 -ema 文件。"
+                               "关闭不影响采样和续训检查点。新建画布节点关闭，旧配置省略此项时跟随平滑设置"),
     "output.precision": Field("bf16", "LoRA 和 LoKr 导出精度。作用于中间、最终及 EMA 权重。"
                                "Alpha 和完整续训的主权重始终为 FP32", ("bf16", "fp16", "fp32")),
 }
@@ -198,9 +204,21 @@ def _validate_data(data, base, fields):
     return dirs
 
 
-def _validate_sample(sample):
-    if any(not isinstance(p, str) or not p.strip() or "\0" in p for p in sample["prompts"]):
-        raise UserError("sample.prompts 需要非空字符串列表")
+def validate_prompt_rows(rows, width, height):
+    for index, row in enumerate(rows, 1):
+        key = f"sample.prompts 第 {index} 项"
+        if isinstance(row, dict):
+            if set(row) != {"prompt", "width", "height"}:
+                raise UserError(f"{key} 只允许并需要 prompt、width、height")
+            parse_value(f"{key} 宽度", width, row["width"])
+            parse_value(f"{key} 高度", height, row["height"])
+            row = row["prompt"]
+        if not isinstance(row, str) or not row.strip() or "\0" in row:
+            raise UserError(f"{key} 需要非空提示词")
+
+
+def _validate_sample(sample, fields):
+    validate_prompt_rows(sample["prompts"], fields["sample.width"], fields["sample.height"])
     if "\0" in sample["negative_prompt"]:
         raise UserError("sample.negative_prompt 含非法字符")
     triggers = sample["every_steps"] or sample["every_epochs"] or sample["at_start"]
@@ -387,7 +405,7 @@ def parse(raw, base, *, models_only=False, data_only=False, base_model=None, ada
     if models_only:
         return config
     directories = _validate_data(data, base, fields)
-    _validate_sample(config["sample"])
+    _validate_sample(config["sample"], fields)
     _validate_training(config, items)
     if config["runtime"].get("low_vram"):
         # Resolve the policy before preflight, cache identity and worker snapshots.
@@ -398,6 +416,8 @@ def parse(raw, base, *, models_only=False, data_only=False, base_model=None, ada
     validate_requests(config)
     selected.model.validate_config(config, set(items))
     selected.adapter.validate_options(config[selected.adapter.id], set(items))
+    if config["training"]["extra_steps"] and not resume["state"]:
+        raise UserError("training.extra_steps 仅适用于完整续训，请先选择已达目标的检查点")
     if resume["state"] and resume["weights"]:
         raise UserError("resume.state 和 resume.weights 只能选择一种")
     if out["directory"] and out["parent"]:
@@ -407,7 +427,16 @@ def parse(raw, base, *, models_only=False, data_only=False, base_model=None, ada
     target = Path(out["directory"] or out["parent"])
     protected = directories.copy()
     protected.extend(v for k, v in model.items() if fields["model." + k].path and v)
-    protected.extend(v for v in resume.values() if v)
+    if resume["state"]:
+        protected.append(resume["state"])
+    if resume["weights"]:
+        # An individual initialization file can sit next to a new run. Keep
+        # directory inputs and historical run trees protected independently.
+        weights = Path(resume["weights"])
+        if not weights.is_file() or weights.suffix.lower() != ".safetensors":
+            raise UserError("resume.weights 需要已有的 .safetensors 权重文件")
+        if target.is_relative_to(weights) or (out["directory"] and weights.is_relative_to(target)):
+            raise UserError("权重文件不能与独占输出目录重叠")
     for ck in (config["runtime"]["cache_dir"], model["cache_dir"]):
         if not ck:
             continue

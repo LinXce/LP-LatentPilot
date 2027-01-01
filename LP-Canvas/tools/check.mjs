@@ -7,6 +7,7 @@ const checks = [
   'check-editor',
   'check-resizing',
   'check-parameters',
+  'check-parameter-modes',
   'check-card-details',
   'check-muon',
   'check-operators',
@@ -27,6 +28,8 @@ const checks = [
   'check-manual',
   'check-wires',
   'check-checks',
+  'check-quick-run',
+  'check-engine-version',
   'check-progress',
   'check-offline',
   'check-queue',
@@ -37,6 +40,14 @@ const checks = [
   'check-shutdown',
   'check-artifacts',
   'check-history',
+  'check-live',
+  'check-presets',
+  'check-forecast',
+  'check-trials',
+  'check-sampling',
+  'check-weights',
+  'check-recovery',
+  'check-extend',
   'check-branches',
   'check-workspace',
   'check-modules',
@@ -58,6 +69,7 @@ const checks = [
   'check-file',
   'check-compat',
   'check-logpages',
+  'check-insights',
 ]
 if (process.platform === 'win32') checks.push('check-launcher')
 const pick = process.argv.slice(2)
@@ -69,14 +81,25 @@ if (suite.some((name) => !['check-file', 'check-catalog'].includes(name)) && !pr
 if (
   !pick.length ||
   suite.includes('check-parameters') ||
+  suite.includes('check-parameter-modes') ||
   suite.includes('check-tuning') ||
   suite.includes('check-card-details') ||
   suite.includes('check-muon') ||
   suite.includes('check-operators') ||
   suite.includes('check-low-vram') ||
   suite.includes('check-prepare') ||
+  suite.includes('check-quick-run') ||
+  suite.includes('check-engine-version') ||
   suite.includes('check-results') ||
   suite.includes('check-monitor') ||
+  suite.includes('check-live') ||
+  suite.includes('check-presets') ||
+  suite.includes('check-forecast') ||
+  suite.includes('check-trials') ||
+  suite.includes('check-sampling') ||
+  suite.includes('check-weights') ||
+  suite.includes('check-recovery') ||
+  suite.includes('check-extend') ||
   suite.includes('check-logpages') ||
   suite.includes('check-modules') ||
   suite.includes('check-megapixels') ||

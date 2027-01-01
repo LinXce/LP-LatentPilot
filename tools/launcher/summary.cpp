@@ -109,6 +109,7 @@ wstring stageName(const JsonObject& run, const wstring& status) {
     if (stage == L"cache-text") cache = L"文本缓存";
     if (a) {
         auto event = a.GetNamedString(L"event", L"");
+        if (event == L"training_paused") return L"训练已暂停";
         auto fraction = amount(a, L"completed") + L" / " + amount(a, L"total");
         if (event == L"calibrating") return L"通道校准 " + fraction;
         if (event == L"initializing") return L"SVD 初始化 " + fraction;
@@ -171,8 +172,9 @@ Sample decodeSample(const JsonObject& body) {
     double total = plan.GetNamedNumber(L"total_steps");
     sample.percent = total > 0 ? std::clamp(100 * step / total, 0., 100.) : 0;
     sample.percentText = format(floor(sample.percent * 10) / 10, L"%.4g%%");
-    sample.step = L"Step  " + integer(step) + L" / " + integer(total);
-    sample.epoch = amount(progress, L"epoch") + L" / " + amount(plan, L"total_epochs");
+    sample.step = L"Step  " + integer(step) + L" / " + (total > 0 ? integer(total) : L"—");
+    sample.epoch = amount(progress, L"epoch") + L" / " +
+        (plan.GetNamedNumber(L"total_epochs", 0) > 0 ? amount(plan, L"total_epochs") : L"—");
     double rate = progress ? progress.GetNamedNumber(L"it_per_sec", 0) : 0;
     sample.speed = rate <= 0 ? L"—" : rate >= 1 ? format(rate, L"%.2f it/s") : format(1. / rate, L"%.2f s/it");
     double loss = progress ? progress.GetNamedNumber(L"loss", NAN) : NAN;

@@ -3,7 +3,7 @@
 import re
 from collections import defaultdict
 
-from .catalog import DEPENDENCIES, NODES, catalog
+from .catalog import DEPENDENCIES, NAMES, NODES, OUTPUTS, SINKS, catalog
 from .errors import Problem, require
 
 
@@ -13,13 +13,14 @@ def identifier(key):
 
 def orient_output(edge, index, *, downstream):
     """v1 accepts both directions. Reverse only the known pair, never mutate a stored workflow."""
-    if edge.get("out") != "output" or edge.get("port") != "output":
+    sink = edge.get("out")
+    if sink not in SINKS or edge.get("port") != sink:
         return edge
     source, target = edge.get("source"), edge.get("target")
     if not identifier(source) or not identifier(target):
         return edge
     kinds = index.get(source, {}).get("kind"), index.get(target, {}).get("kind")
-    if kinds == (("output", "train") if downstream else ("train", "output")):
+    if kinds == ((sink, "train") if downstream else ("train", sink)):
         return {**edge, "source": target, "target": source}
     return edge
 
@@ -40,7 +41,7 @@ class Graph:
         )
         self.index = {}
         self.incoming = defaultdict(list)
-        self.invalid_saves = set()
+        self.invalid_sinks = {}
         self.visited = set()
         self.order = []
         for n in nodes:
@@ -55,10 +56,12 @@ class Graph:
             # preflight, including its parameter inputs. Do not traverse other jobs
             # that share this policy or observers that consume training results.
             dependency = orient_output(link, self.index, downstream=False)
-            if dependency is link and "output" in (link.get("out"), link.get("port")):
+            if dependency is link:
                 source = link.get("source")
                 if identifier(source) and self.index.get(source, {}).get("kind") == "train":
-                    self.invalid_saves.add(source)
+                    for port in SINKS:
+                        if port in (link.get("out"), link.get("port")):
+                            self.invalid_sinks[source] = port
             self.incoming[dependency["target"]].append(dependency)
 
     def validate_draft(self):
@@ -71,7 +74,8 @@ class Graph:
             return
         n = self.index.get(key)
         require(n and identifier(n.get("kind")) and n["kind"] in NODES, "缺失节点或未知节点", node=key)
-        require(key not in self.invalid_saves, "「保存」端口必须连接到「保存与输出」", node=key, port="output")
+        if port := self.invalid_sinks.get(key):
+            raise Problem(f"「{OUTPUTS[port][1]}」端口必须连接到「{NAMES[port]}」", node=key, port=port)
         spec = DEPENDENCIES[n["kind"]]
         require(
             type(n.get("version")) is int and n["version"] == spec["version"],
@@ -89,8 +93,8 @@ class Graph:
             detail = dict(node=key, port=port)
             pin = pins[port]
             require(source not in attached[port], "同一端口存在重复连线", **detail)
-            if port == "output" and attached[port]:
-                raise Problem("每个训练任务只能连接一个「保存与输出」", **detail)
+            if port in SINKS and attached[port]:
+                raise Problem(f"每个训练任务只能连接一个「{NAMES[port]}」", **detail)
             require(not attached[port] or pin["many"], "输入端口只能连接一个来源", **detail)
             self._visit(source, pending, draft=draft)
             origin = self.index[source]["kind"]
@@ -102,7 +106,7 @@ class Graph:
             attached[port].add(source)
         for name, pin in pins.items():
             if not draft and pin["required"] and not attached[name]:
-                message = ("请从右侧「保存」连接到「保存与输出」" if name == "output"
+                message = ("请从右侧「保存」连接到「权重输出」" if name == "output"
                            else f"请连接{pin['label']}")
                 raise Problem(message, node=key, port=name)
         pending.remove(key)

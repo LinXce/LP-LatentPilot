@@ -15,6 +15,7 @@ import ParameterMode from './ParameterMode.vue'
 import { durationKey, isDuration } from '../flow/duration'
 import SizeNote from './SizeNote.vue'
 import { optionalSettings, inputPosition } from '../flow/parameterSections'
+import { parameterSlot } from '../flow/parameterRows'
 import { focusSetting, review, runTarget } from './setup'
 import type { Block, Field } from '../flow/types'
 
@@ -117,7 +118,7 @@ function reset(item: Setting, e: KeyboardEvent) {
 </script>
 <template>
   <div ref="quick" class="quick" v-if="controls.length" :key="runTarget?.id">
-    <div v-for="item in controls" :key="item.key" class="setting" :data-setting="item.key">
+    <div v-for="item in controls" :key="parameterSlot(item.key)" class="setting" :data-setting="item.key">
       <button
         v-if="item.node"
         class="field-link"
@@ -132,7 +133,7 @@ function reset(item: Setting, e: KeyboardEvent) {
       <div class="setting-input" :class="{ 'size-control': isSize(item.key) || isDuration(item.key) }">
         <ParameterMode
           v-if="item.node && (isSize(item.key) || isDuration(item.key))"
-          :duration="isDuration(item.key)"
+          :name="item.key"
           :node="item.node"
           :disabled="item.shared || !!errors[item.key]"
           compact
@@ -203,10 +204,10 @@ function reset(item: Setting, e: KeyboardEvent) {
   flex-wrap: wrap;
   gap: 4px;
 }
-.size-control :deep(.parameter-mode) {
-  border: 1px solid var(--line);
-  padding: 2px;
-  background: var(--raised);
+.size-control :deep(.parameter-mode.compact button) {
+  padding-inline: 6px;
+  min-height: 28px;
+  font-size: 12px;
 }
 .setting .size-control input {
   flex: 1 0 75px;

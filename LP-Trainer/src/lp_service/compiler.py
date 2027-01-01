@@ -62,7 +62,10 @@ def _block(n, fields, roots, sources):
         )
         try:
             value = config.parse_value(key, field_object(field), value)
-            if field["type"] == "list" and not key.endswith(".blocks"):
+            if key == "sample.prompts":
+                config.validate_prompt_rows(value, field_object(fields["sample.width"]),
+                                            field_object(fields["sample.height"]))
+            elif field["type"] == "list" and not key.endswith(".blocks"):
                 require(all(isinstance(v, str) for v in value), f"{key} 仅支持字符串列表")
             values[key] = _bind(roots, key, value, field)
         except (ValueError, OSError) as exc:
@@ -225,6 +228,11 @@ def compile_branch(roots, flow, target, scope="train", *, tuning=False):
         if n["kind"] in ("subset", "value", "layer_group") or n["kind"] in MODULES:
             continue
         params = _assemble(branch, n, roots, sources)
+        if n["kind"] == "sample" and n["params"].get("sample.prompts") != []:
+            # A connected prompt node must produce a non-empty list. Old native
+            # profiles with prompts=[] and no sampling triggers remain inert.
+            require(params.get("sample.prompts"), "请连接「采样提示词」并填写至少一项提示词与尺寸",
+                    node=_field_node(branch, n, "sample.prompts"), field="sample.prompts", port="prompts")
         if n["kind"] in ("state", "weights"):
             field = "resume." + n["kind"]
             require(params.get(field), "请先选择恢复来源，不能忽略已连接的起点", node=key, field=field)
@@ -245,11 +253,13 @@ def compile_branch(roots, flow, target, scope="train", *, tuning=False):
                         origin["run_id"],
                         n["kind"],
                         origin.get("asset"),
+                        extra=n["params"].get("training.extra_steps") if n["kind"] == "state" else None,
                     )
                 except ValueError as exc:
                     raise Problem(str(exc), node=key, field=field) from exc
                 require(
-                    pinned["params"] == n["params"] and origin == pinned["origin"],
+                    pinned["params"] == {k: v for k, v in n["params"].items()
+                                         if k != "training.extra_steps" or v != 0} and origin == pinned["origin"],
                     "原始恢复来源已改变，请重新选择",
                     node=key,
                     field=field,

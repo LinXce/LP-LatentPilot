@@ -24,13 +24,27 @@ from lp_trainer.methods.branch import mask_residual
 from lp_trainer.methods.lokr import LoKrLinear
 from lp_trainer.methods.lora import LoRALinear
 from lp_trainer.methods.weights import export_tensor
-from lp_trainer.plan import learning_rate, training_plan
+from lp_trainer.plan import learning_rate, save_due, training_plan
 from lp_trainer.recovery import recover_exports
 from lp_trainer.run import prepare, reopen
 from tests.fixtures import tiny_pipeline
 
 
 class ControlTests(unittest.TestCase):
+    def test_output_cadences_use_completed_epochs_and_explicit_final_switch(self):
+        legacy = dict(save_every=4, save_every_epochs=2)
+        for step in range(1, 13):
+            due = save_due(legacy, step, step // 3, step % 3 == 0, 12)
+            self.assertEqual(due, (step in (4, 6, 8, 12),) * 2)
+        cfg = dict(legacy, checkpoint_every=0, checkpoint_every_epochs=1, checkpoint_at_end=False)
+        for step in range(1, 13):
+            due = save_due(cfg, step, step // 3, step % 3 == 0, 12)
+            self.assertEqual(due, (step in (4, 6, 8, 12), step in (3, 6, 9)))
+        cfg.update(checkpoint_every=-1, checkpoint_every_epochs=0)
+        self.assertEqual(save_due(cfg, 4, 1, False, 12), (True, True))
+        self.assertEqual(save_due(cfg, 6, 2, True, 12), (True, False))
+        self.assertEqual(save_due(cfg, 12, 4, True, 12), (True, False))
+
     def test_warmup_hold_decay_and_restarts(self):
         args = dict(learning_rate=1., warmup_steps=2, warmup_start_ratio=.2, hold_steps=2,
                     min_lr_ratio=.2, schedule="polynomial", lr_power=2.)
@@ -165,11 +179,12 @@ class ControlPipelineTests(unittest.TestCase):
         for k in ("hold_steps", "lr_cycles", "lr_power", "warmup_start_ratio", "adapter_precision"):
             previous["training"].pop(k)
         previous["output"].pop("precision")
+        previous["output"].pop("export_ema")
         for k in ("rank_dropout", "module_dropout"):
             previous["lora"].pop(k)
         self.assertEqual(snapshot_defaults(previous), cfg)
         self.assertEqual(settings_digest(previous), settings_digest(cfg))
-        cfg["output"]["precision"] = "fp16"
+        cfg["output"].update(precision="fp16", export_ema=False)
         self.assertEqual(settings_digest(previous), settings_digest(cfg))
         cfg["lora"]["module_dropout"] = .1
         self.assertNotEqual(settings_digest(previous), settings_digest(cfg))
@@ -183,6 +198,8 @@ class ControlPipelineTests(unittest.TestCase):
             ("lora", "rank_dropout=1.0"),
             ("lora", "module_dropout=-0.1"),
             ("output", 'precision="int8"'),
+            ("output", 'export_ema="false"'),
+            ("output", "export_ema=1"),
         ):
             with self.subTest(arg=arg), self.assertRaises(UserError):
                 self.load(self.source.replace(f"[{section}]", f"[{section}]\n{arg}"))

@@ -3,6 +3,42 @@ import test from 'node:test'
 import { example, link, newBlock, offline } from '../src/flow/graph.ts'
 import { fit, resizedView, layout, width, height, curve, pinAt } from '../src/flow/visual.ts'
 import type { Workflow } from '../src/flow/types.ts'
+import { detailHeight, placeCard, type StageBlock } from '../src/flow/dimensions.ts'
+
+test('switching the resume mode keeps the card footprint and clearance below it', () => {
+  const weights = newBlock('weights', 0, 0)
+  const resume = { ...weights, kind: 'state' }
+  assert.equal(height(resume), height(weights))
+  assert.equal(width(resume), width(weights))
+})
+
+test('inserting at a free point preserves it, repeated adds avoid scaled, expanded and folded cards', () => {
+  const cards: StageBlock[] = [
+    { ...newBlock('model', 0, 0), card_width: 312, card_scale: 1.15, [detailHeight]: 450 },
+    { ...newBlock('state', 0, -90), folded: true },
+    { ...newBlock('train', -300, -20), card_width: 260 },
+  ]
+  const original = cards.map((n) => [n.x, n.y])
+  assert.deepEqual(placeCard(cards, newBlock('weights', 640, -300)), { x: 640, y: -300 })
+  for (let i = 0; i < 18; i++) {
+    const child = newBlock(['int8_kernel', 'state', 'weights', 'train'][i % 4], 42, 65)
+    Object.assign(child, placeCard(cards, child))
+    assert.ok(
+      cards.every(
+        (n) =>
+          n.x + width(n) + 24 <= child.x ||
+          child.x + width(child) + 24 <= n.x ||
+          n.y + height(n) + 24 <= child.y ||
+          child.y + height(child) + 24 <= n.y,
+      ),
+    )
+    cards.push(child)
+  }
+  assert.deepEqual(
+    cards.slice(0, 3).map((n) => [n.x, n.y]),
+    original,
+  )
+})
 
 function checkGeometry(w: Workflow) {
   const { nodes } = offline.capabilities

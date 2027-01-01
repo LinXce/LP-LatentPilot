@@ -35,8 +35,14 @@
   border-color: var(--line);
   background: var(--surface);
 }
-.inspector .expand-parameters:hover {
-  border-color: var(--border);
+.inspector :is(.expand-parameters, button.outline, .reset, .inspect-check, .dataset-order button):enabled {
+  border: 1px solid var(--border);
+  color: var(--a);
+}
+.inspector
+  :is(.expand-parameters, button.outline, .reset, .inspect-check, .dataset-order button):enabled:hover {
+  border-color: var(--a);
+  background: var(--raised);
 }
 .inspector .scroll {
   padding: 0 17px 19px;
@@ -135,12 +141,43 @@
   flex: 1;
   min-width: 0;
 }
+.field .interval-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.field .field-value {
+  display: contents;
+}
+.interval-control .field-value {
+  display: flex;
+  flex: 1 0 116px;
+  align-items: center;
+  gap: 6px;
+}
+.field .interval-control input {
+  flex: 1;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.interval-control .interval-unit {
+  flex: none;
+  color: var(--muted);
+}
 .field .mp-limit {
   margin-top: 5px;
 }
 .field-head button {
   color: var(--sub);
   padding: 1px;
+}
+.field-head .mandatory {
+  color: var(--error);
+  font-weight: 600;
+}
+.field-head button[aria-expanded='true'] {
+  color: var(--a);
 }
 .field-head button.modified {
   color: var(--a);
@@ -214,6 +251,19 @@
 .inspector .inspect-check {
   color: var(--a);
   margin-bottom: 0;
+}
+.inspector .prompt-jump {
+  width: 100%;
+  margin-block: 6px;
+  padding: 8px;
+  gap: 6px;
+}
+.inspector
+  .module-box
+  :is(.module-bar button:not([aria-expanded]), .module-entry button[data-module]):enabled {
+  border: 1px solid var(--border);
+  padding: 3px 6px;
+  margin-block: 3px;
 }
 .module-box {
   padding: 4px 7px;

@@ -1,3 +1,4 @@
+import { captureSave } from './save-picker.mjs'
 import { withPage } from './with-engine.mjs'
 import { fixture, submitNative, http, waitUntil } from './flows.mjs'
 import assert from 'node:assert/strict'
@@ -88,10 +89,10 @@ await withPage(async (page, server) => {
     ['导出任务工作流', record.flow],
     ['导出训练参数', record.native],
   ]) {
-    const download = page.waitForEvent('download')
+    const readSaved = await captureSave(page)
     await button(label).click()
-    const file = await download
-    const text = await readFile(await file.path(), 'utf8')
+    const file = await readSaved()
+    const text = file.content
     assert.deepEqual(typeof content === 'string' ? text : JSON.parse(text), content)
   }
   await button('查看只读画布').click()
@@ -116,7 +117,7 @@ await withPage(async (page, server) => {
     await page.locator('.task-documents').getByText('config.toml').waitFor()
     const group = page.locator('.artifact-item')
     if (mode === 'state') {
-      assert.ok(await button('已达目标').isDisabled())
+      assert.ok(await button('追加训练').isEnabled())
       await button('从此续训').click()
     } else {
       await group

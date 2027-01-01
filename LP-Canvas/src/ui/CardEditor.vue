@@ -12,13 +12,17 @@ import { users } from '../flow/branches'
 import Modal from './Modal.vue'
 import PathPicker from './PathPicker.vue'
 import ParameterFields from './ParameterFields.vue'
+import { parameterSlot } from '../flow/parameterUnits'
 import TuningButton from './TuningButton.vue'
 const props = defineProps<{ node: Block; field?: string }>()
 defineEmits<{ close: []; open: [id: string] }>()
 const needle = ref('')
 const title = (node: Block) => node.label || specs.value[node.kind]?.title || node.kind
 const all = computed(() => parameterRows(props.node))
-const single = computed(() => (props.field ? all.value.find((o) => o.key === props.field) : undefined))
+const single = computed(() => {
+  const key = props.field && parameterSlot(props.field)
+  return key ? all.value.find((o) => parameterSlot(o.key) === key) : undefined
+})
 const fields = computed(() => (single.value ? [single.value] : matchingRows(all.value, needle.value)))
 const shared = computed(() => users(doc.value, props.node.id).length)
 const sources = computed(() => {

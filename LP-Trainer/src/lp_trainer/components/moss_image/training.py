@@ -3,8 +3,8 @@
 import torch
 
 from ... import sampling
-from ...kernels.registry import allows
 from ...kernels.ffn import chunk_limit, partition
+from ...kernels.registry import allows
 from ...models import norm_rope
 from ...models.cuda_ops import build_kernels
 from ...models.moss import Norm, load_dit

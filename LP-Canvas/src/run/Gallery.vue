@@ -2,16 +2,17 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { Images, RefreshCw, X, ArrowLeftRight } from '@lucide/vue'
 import Modal from '../ui/Modal.vue'
+import ImageComparison from './ImageComparison.vue'
 import { api, notify } from '../client'
 import { target, runs } from './state'
 import { type Artifact, type Snapshot } from './protocol'
 import { fileUrl, images, data, error, loading, loadAssets, lookup } from './assets'
 import { display } from '../flow/labels'
+import { promptTextAt } from '../flow/promptRows'
 const left = ref(''),
   right = ref(''),
   other = ref(''),
   open = ref(false),
-  split = ref(50),
   side = ref(false)
 const comparison = shallowRef<Artifact[]>([])
 const second = computed(() =>
@@ -19,15 +20,12 @@ const second = computed(() =>
 )
 const selected = computed(() => images.value.find((i) => i.id === left.value))
 const alternate = computed(() => second.value.find((i) => i.id === right.value))
-const warning = ref(''),
-  screenshotError = ref('')
+const warning = ref('')
 function view(item: Artifact) {
   left.value = item.id
   right.value = ''
   other.value = target.value!.id
-  split.value = 50
   open.value = true
-  screenshotError.value = ''
 }
 watch(
   () => target.value?.id,
@@ -56,20 +54,21 @@ watch(other, async (k) => {
     notify(e)
   }
 })
-watch([selected, alternate], async ([a, b]) => {
+watch([selected, alternate], async ([a, b], _, cleanup) => {
   warning.value = ''
-  screenshotError.value = ''
   if (!a || !b || !target.value) return
   const diff = []
   if (a.step !== b.step) diff.push('步数')
   if (a.seed !== b.seed) diff.push('采样种子')
   if (a.width !== b.width || a.height !== b.height) diff.push('尺寸')
   if (a.ema !== b.ema) diff.push('EMA')
+  const stop = new AbortController()
+  cleanup(() => stop.abort())
   try {
-    const [l, r] = await Promise.all(
-      [target.value.id, other.value].map((k) => api<Snapshot>('/runs/' + k + '/snapshot')),
-    )
-    if (a !== selected.value || b !== alternate.value) return
+    const load = (id: string) => api<Snapshot>('/runs/' + id + '/snapshot', undefined, true, stop.signal)
+    const first = load(target.value.id)
+    const [l, r] = await Promise.all([first, other.value === target.value.id ? first : load(other.value)])
+    if (stop.signal.aborted) return
     if (
       l.config.components.base_model !== r.config.components.base_model ||
       (l.model_digest && r.model_digest
@@ -82,7 +81,8 @@ watch([selected, alternate], async ([a, b]) => {
     if (l.input_digest !== r.input_digest) diff.push('训练数据')
     if (l.config.training.seed !== r.config.training.seed) diff.push('训练种子')
     if (
-      (l.config.sample.prompts as string[])[a.index!] !== (r.config.sample.prompts as string[])[b.index!] ||
+      (a.prompt ?? promptTextAt(l.config.sample.prompts, a.index)) !==
+        (b.prompt ?? promptTextAt(r.config.sample.prompts, b.index)) ||
       l.config.sample.negative_prompt !== r.config.sample.negative_prompt
     )
       diff.push('提示词')
@@ -90,11 +90,22 @@ watch([selected, alternate], async ([a, b]) => {
       diff.push('采样设置')
     warning.value = diff.length ? '对比条件有差异 · ' + diff.join('、') : ''
   } catch {
-    warning.value = '无法核对对比条件'
+    if (!stop.signal.aborted) warning.value = '无法核对对比条件'
   }
 })
+function dimensions(a: Artifact) {
+  return a.width && a.height ? a.width + ' × ' + a.height : ''
+}
 function describe(a: Artifact) {
-  return '步 ' + a.step + ' · 提示 ' + ((a.index ?? 0) + 1) + ' · 种子 ' + a.seed + (a.ema ? ' · EMA' : '')
+  return (
+    '步 ' +
+    a.step +
+    (a.manual ? ' · 临时采样 ' + (a.prompt ?? '').slice(0, 80) : ' · 提示 ' + ((a.index ?? 0) + 1)) +
+    (dimensions(a) ? ' · ' + dimensions(a) : '') +
+    ' · 种子 ' +
+    a.seed +
+    (a.ema ? ' · EMA' : '')
+  )
 }
 </script>
 <template>
@@ -121,7 +132,10 @@ function describe(a: Artifact) {
           loading="lazy"
           decoding="async"
         />
-        <span>步 {{ i.step }} · 提示 {{ (i.index ?? 0) + 1 }}</span>
+        <span :title="i.prompt">
+          步 {{ i.step }} · {{ i.manual ? '临时采样' : '提示 ' + ((i.index ?? 0) + 1) }}
+        </span>
+        <small v-if="dimensions(i)">{{ dimensions(i) }}</small>
       </button>
     </div>
     <Modal v-if="open && selected" class="lightbox" title="采样对比" @close="open = false">
@@ -145,24 +159,13 @@ function describe(a: Artifact) {
         <button v-if="alternate" title="单独查看" @click="right = ''"><X :size="14" /></button>
       </div>
       <p v-if="warning" class="warning">{{ warning }}</p>
-      <p v-if="screenshotError" class="error">{{ screenshotError }}</p>
-      <div class="comparison" :class="{ side: alternate && side }">
-        <img
-          :src="fileUrl(target.id, selected)"
-          :alt="describe(selected)"
-          @error="screenshotError = '样图不存在或校验未通过'"
-        />
-        <template v-if="alternate">
-          <img
-            :src="fileUrl(other, alternate)"
-            :alt="describe(alternate)"
-            :style="{ clipPath: side ? 'none' : 'inset(0 0 0 ' + split + '%)' }"
-            @error="screenshotError = '样图不存在或校验未通过'"
-          />
-          <i v-if="!side" :style="{ left: split + '%' }"></i>
-          <input v-if="!side" type="range" min="0" max="100" v-model.number="split" aria-label="对比位置" />
-        </template>
-      </div>
+      <ImageComparison
+        :left="fileUrl(target.id, selected)"
+        :left-label="describe(selected)"
+        :right="alternate ? fileUrl(other, alternate) : undefined"
+        :right-label="alternate ? describe(alternate) : undefined"
+        :side="side"
+      />
     </Modal>
   </div>
 </template>
@@ -198,45 +201,5 @@ function describe(a: Artifact) {
   flex: 1;
   min-width: 130px;
   max-width: 100%;
-}
-.comparison {
-  isolation: isolate;
-  position: relative;
-  display: grid;
-  background: #11141a;
-  height: 58dvh;
-  grid-template-columns: 1fr;
-  overflow: hidden;
-}
-.comparison img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  min-height: 0;
-  min-width: 0;
-  grid-area: 1 / 1;
-}
-.comparison.side {
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-}
-.side img:last-child {
-  grid-column: 2;
-}
-.comparison i {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  border-left: 2px solid white;
-  box-shadow: 0 0 8px #000b;
-}
-.comparison input[type='range'] {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: ew-resize;
 }
 </style>

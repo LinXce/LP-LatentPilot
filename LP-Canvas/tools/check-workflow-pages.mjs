@@ -1,5 +1,5 @@
+import { captureSave } from './save-picker.mjs'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { withPage } from './with-engine.mjs'
 import { http } from './flows.mjs'
 
@@ -297,11 +297,11 @@ await withPage(async (page, server) => {
   }
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.locator('.flowname').click()
-  const file = page.waitForEvent('download')
+  const readSaved = await captureSave(page)
   await button('导出工作流').click()
-  const downloaded = await file
-  assert.equal(JSON.parse(await readFile(await downloaded.path(), 'utf8')).name, 'MOSS 延迟保存')
-  assert.equal(downloads, 1)
+  const downloaded = await readSaved()
+  assert.equal(JSON.parse(downloaded.content).name, 'MOSS 延迟保存')
+  assert.equal(downloads, 0)
   await page.locator('button[title="打开参数"]').click()
   await change(201)
   const library = page.locator('.resource-window')
@@ -358,5 +358,45 @@ await withPage(async (page, server) => {
   await page.locator('.blank-graph').waitFor()
   console.log(
     'PASS close unsaved pages safely, light/dark, compact screens, explicit export and last-tab close',
+  )
+  await page.setViewportSize({ width: 1920, height: 960 })
+  for (let i = 1; i <= 5; i++) {
+    if (i > 1) {
+      await button('新建工作流页签').click()
+      await button('空白画布', picker).click()
+      await button('创建空白画布', picker).click()
+      await picker.waitFor({ state: 'detached' })
+    }
+    await rename('MOSS-Image ' + (i % 2 ? 'Base' : 'SFT') + ' · 训练工作流 · 特别长的页签标题 ' + i)
+    assert.equal(await tabs.getByRole('tab').count(), i)
+    const gap = await tabs.evaluate(
+      (root) =>
+        root.querySelector('.new-page').getBoundingClientRect().left -
+        root.querySelector('.workflow-page:last-child').getBoundingClientRect().right,
+    )
+    assert.ok(Math.abs(gap - 3) < 1, 'Unexpected gap after ' + i + ' tabs: ' + gap)
+  }
+  for (const width of [1140, 960, 420, 320]) {
+    await page.setViewportSize({ width, height: 740 })
+    await active.focus()
+    await key('Home')
+    await key('End')
+    await page.waitForFunction(() => {
+      const list = document.querySelector('.page-list').getBoundingClientRect()
+      const tab = document.querySelector('.workflow-page.current').getBoundingClientRect()
+      const plus = document.querySelector('.new-page').getBoundingClientRect()
+      return (
+        plus.left >= list.right &&
+        plus.right <= window.innerWidth &&
+        tab.left >= list.left - 1 &&
+        tab.right <= list.right + 1
+      )
+    })
+  }
+  await button('新建工作流页签').click()
+  await picker.waitFor()
+  await key('Escape')
+  console.log(
+    'PASS clipped workflow names leave a constant gap before the plus, which stays reachable on overflow',
   )
 })

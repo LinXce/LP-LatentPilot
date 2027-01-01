@@ -54,16 +54,25 @@ class Anima(BaseModel):
     def projection_schema(self):
         return _POLICY.describe()
 
+    def reference_shapes(self, transformer=None):
+        return _POLICY.layout({"targets": "all"}, 0.)
+
+    def inspect_transformer(self, paths):
+        from ...models.asset_sets import inspect_part
+
+        return inspect_part("transformer", paths, assets.inspect)
+
     def targets(self, cfg, parts, options):
         return _POLICY.layout(options, cfg["training"]["learning_rate"])
 
     def export_prefix(self, path):
         return "lora_unet_" + path.replace(".", "_")
 
-    def plan(self, model):
+    def plan(self, model, *, transformer_only=False):
         from ...models.asset_sets import plan_assets
 
-        return plan_assets(model, assets.REPO, weights=assets.WEIGHTS, tokenizers=assets.TOKENIZERS)
+        return plan_assets(model, assets.REPO, weights=assets.WEIGHTS, tokenizers=assets.TOKENIZERS,
+                           transformer_only=transformer_only)
 
     def resolve(self, model, *, full, acquire=False, emit=None, plan=None):
         from ...models.asset_sets import resolve_assets

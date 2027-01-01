@@ -45,7 +45,7 @@ function open() {
       <SparkChart v-if="points.length" small :points="points" />
       <span>
         {{ run.id.slice(0, 6) }} · {{ stageText(run) }} · {{ currentStep(run) || '—' }} /
-        {{ run.plan.total_steps }} 步
+        {{ run.plan.total_steps || '—' }} 步
       </span>
     </template>
     <span v-else>{{ source ? '选择该分支的运行记录' : '请连接训练任务' }}</span>

@@ -1,20 +1,26 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { FileBox, History, Download, RefreshCw, Copy } from '@lucide/vue'
-import { notify, online } from '../client'
+import { computed, ref } from 'vue'
+import { FileBox, History, RefreshCw, Copy, FileSearch } from '@lucide/vue'
+import { available as canInspect, inspectWeights } from '../weights/state'
+import { notify, online, snapshot } from '../client'
+import Modal from '../ui/Modal.vue'
 import { creating, derive } from './history'
 import { bytes } from '../flow/preflight'
-import { data, error, loading, loadAssets, fileUrl } from './assets'
+import { data, error, loading, loadAssets } from './assets'
 import { target, tab } from './state'
 import { finished } from './protocol'
 import { fullWeightPath, resultFiles } from './resultInfo'
 const latest = computed(() => resultFiles(data.value, target.value?.plan.total_steps ?? 0))
 const weight = computed(() => latest.value.weight)
+const extension = ref<{ run: string; asset: string; step: number; per: number }>()
+const rounds = ref(1),
+  byEpoch = ref(true)
+const extra = computed(() => rounds.value * (byEpoch.value ? (extension.value?.per ?? 0) : 1))
 const resume = computed(() => (target.value?.status !== 'succeeded' ? latest.value.resume : undefined))
 const weightPath = computed(() => fullWeightPath(target.value?.directory ?? '', weight.value?.path ?? ''))
 const sections = computed(() => [
   { title: '导出权重', icon: FileBox, items: data.value?.exports ?? [], state: false },
-  { title: '完整保存点', icon: History, items: data.value?.checkpoints ?? [], state: true },
+  { title: '续训检查点', icon: History, items: data.value?.checkpoints ?? [], state: true },
 ])
 async function copy(path: string, label: string) {
   if (!path) return
@@ -74,10 +80,6 @@ async function copy(path: string, label: string) {
             <Copy :size="14" />
             复制权重路径
           </button>
-          <a :href="fileUrl(target.id, weight)" download class="outline" aria-label="下载最新权重">
-            <Download :size="15" />
-            下载最新权重
-          </a>
         </div>
       </div>
       <p v-if="!weight && !resume && !loading && !data.checkpoints.length && !data.exports.length">
@@ -107,9 +109,41 @@ async function copy(path: string, label: string) {
           </small>
           <small v-if="!group.state && item.bytes">{{ bytes(item.bytes) }}</small>
           <small class="digest" :title="item.sha256">{{ item.sha256?.slice(0, 10) }}</small>
+          <button
+            v-if="!group.state && item.id && canInspect"
+            :title="'检查权重 · ' + item.path"
+            :aria-label="'检查第 ' + item.step + ' 步' + (item.ema ? ' EMA' : '') + ' 权重'"
+            @click="
+              inspectWeights({ run: target.id, asset: item.id, filename: item.path.split('/').at(-1) })
+            "
+          >
+            <FileSearch :size="14" />
+            检查
+          </button>
 
           <button
-            v-if="item.id && !item.inspect_only"
+            v-if="
+              item.id &&
+              !item.inspect_only &&
+              group.state &&
+              item.step === target.plan.total_steps &&
+              snapshot.capabilities.features.includes('extend_training')
+            "
+            class="outline"
+            :disabled="!online || creating"
+            @click="
+              extension = {
+                run: target.id,
+                asset: item.id,
+                step: item.step,
+                per: target.plan.steps_per_epoch,
+              }
+            "
+          >
+            追加训练
+          </button>
+          <button
+            v-else-if="item.id && !item.inspect_only"
             :disabled="!online || creating || (group.state && item.step >= target.plan.total_steps)"
             @click="derive(target.id, group.state ? 'state' : 'weights', item.id)"
           >
@@ -121,18 +155,61 @@ async function copy(path: string, label: string) {
                 : '用此权重初始化'
             }}
           </button>
-          <a
-            v-if="!group.state && item.id"
-            :href="fileUrl(target.id, item)"
-            download
-            title="下载已校验权重"
-            :aria-label="'下载第 ' + item.step + ' 步' + (item.ema ? ' EMA' : '') + ' 权重'"
+          <button
+            v-if="!group.state && item.id && fullWeightPath(target.directory ?? '', item.path)"
+            :title="'复制权重路径 · ' + item.path"
+            :aria-label="'复制第 ' + item.step + ' 步' + (item.ema ? ' EMA' : '') + ' 权重路径'"
+            @click="copy(fullWeightPath(target.directory ?? '', item.path), '权重路径')"
           >
-            <Download :size="15" />
-          </a>
+            <Copy :size="14" />
+          </button>
         </div>
       </div>
     </template>
+    <Modal v-if="extension" title="追加训练" @close="extension = undefined">
+      <p>从第 {{ extension.step }} 步的完整检查点开始，保留优化器、数据顺序、随机状态和已有 EMA。</p>
+      <div class="flex-row">
+        <button
+          class="outline"
+          :aria-pressed="byEpoch"
+          :class="{ primary: byEpoch }"
+          @click="byEpoch = true"
+        >
+          轮次
+        </button>
+        <button
+          class="outline"
+          :aria-pressed="!byEpoch"
+          :class="{ primary: !byEpoch }"
+          @click="byEpoch = false"
+        >
+          步数
+        </button>
+        <input type="number" min="1" aria-label="追加数量" v-model.number="rounds" style="width: 8em" />
+      </div>
+      <p v-if="Number.isSafeInteger(extra) && extra > 0">
+        追加 {{ extra }} 步，目标 {{ extension.step + extra }} 步。每轮 {{ extension.per }} 步。
+      </p>
+      <p class="warning">
+        下一步按新总步数计算学习率与 EMA 窗口，学习率可能回升。旧任务保持原样，创建草稿后需要重新预检。
+      </p>
+      <template #footer>
+        <button @click="extension = undefined">返回</button>
+        <button
+          class="primary"
+          :disabled="
+            !Number.isSafeInteger(rounds) ||
+            extra < 1 ||
+            extension.step + extra > 100000000 ||
+            creating ||
+            extension.run !== target.id
+          "
+          @click="derive(extension.run, 'extend', extension.asset, extra)"
+        >
+          创建追加训练草稿
+        </button>
+      </template>
+    </Modal>
   </div>
 </template>
 <style scoped>
@@ -195,7 +272,7 @@ async function copy(path: string, label: string) {
   color: var(--muted);
   user-select: all;
 }
-.recent-result :is(a, button) {
+.recent-result button {
   color: var(--a);
   display: inline-flex;
   align-items: center;
@@ -239,7 +316,7 @@ async function copy(path: string, label: string) {
   font-size: 12px;
 }
 .digest {
-  font-family: Consolas, monospace;
+  font-family: var(--mono);
 }
 @media (max-width: 600px) {
   .digest {

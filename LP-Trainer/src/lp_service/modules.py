@@ -82,7 +82,7 @@ MODULES = {
     "grad_monitor": Module("train", "梯度监控", "梯度监控", (
         "training.gradient_every", "training.gradient_top_k",
     )),
-    "prompts": Module("sample", "采样提示词", "提示词", (
+    "prompts": Module("sample", "采样提示词", "提示词列表", (
         "sample.prompts", "sample.negative_prompt", "sample.seed",
     )),
 }

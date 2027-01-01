@@ -29,7 +29,7 @@ onBeforeUnmount(() => {
     :aria-busy="closeLocked || undefined"
     @cancel.prevent="!closeLocked && emit('close')"
     @keydown="!inline && $event.stopPropagation()"
-    @click.self="!inline && !closeLocked && emit('close')"
+    @click.self="!inline && !closeLocked && $event.detail <= 1 && emit('close')"
   >
     <header v-if="!inline">
       <strong>{{ title }}</strong>

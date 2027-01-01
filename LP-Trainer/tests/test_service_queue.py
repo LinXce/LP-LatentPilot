@@ -1,13 +1,15 @@
 import copy
 import io
 import json
+import sqlite3
 import tempfile
 import time
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 try:
     from lp_service.checks import Checks
@@ -20,6 +22,7 @@ from lp_service.events import collect
 from lp_service.monitor import summary
 from lp_service.native import import_native
 from lp_service.resources import Roots
+from lp_service.runs import _wait_for_finish
 from lp_service.scheduler import Scheduler
 from lp_service.store import Store
 from lp_service.submission import allocate, submit, verify_config
@@ -57,6 +60,62 @@ class QueueTests(unittest.TestCase):
 
     def add(self, body=None):
         return submit(self.store, self.inspector, body or self.body)
+
+    def test_interactive_commands_only_apply_once_at_update_boundaries(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from lp_service.live import Boundary
+        from lp_service.live import submit as control
+
+        key = self.add()
+        store = self.store
+        pause = {"action": "pause", "revision": 0}
+        with self.assertRaises(Problem):
+            control(store, key, pause)
+        actor = store.claim(key)
+        self.assertTrue(store.begin_stage(key, actor, "train"))
+        for invalid in ({"action": "continue"}, {"action": "stop_at", "step": True},
+                        {"action": "sample", "prompt": 1}, {"action": "save", "revision": False}):
+            with self.assertRaises(Problem):
+                control(store, key, {"revision": 0, **invalid})
+        control(store, key, {"action": "save", "revision": 0})
+        with self.assertRaises(Problem):
+            control(store, key, {"action": "save", "revision": 1})
+        saved, sample = Mock(), Mock(side_effect=RuntimeError("bad preview"))
+        run = SimpleNamespace(stopping=lambda: False)
+        with store.connection() as db:
+            boundary = Boundary(store, key, actor, db)
+            boundary(run, 1, saved, sample)
+            boundary(run, 1, saved, sample)
+            saved.assert_called_once_with()
+            with self.assertRaises(Problem):
+                control(store, key, pause)
+            control(store, key, {"action": "sample", "prompt": "blue", "revision": 2})
+            boundary(run, 1, saved, sample)
+            self.assertIn("bad preview", store.get(key)["live"]["message"])
+            with self.assertRaises(Problem):
+                control(store, key, {"action": "stop_at", "step": 1, "revision": 4})
+            saved.side_effect = OSError("disk full")
+            control(store, key, {"action": "save", "revision": 4})
+            boundary(run, 1, saved, sample)
+            self.assertIn("disk full", store.get(key)["live"]["message"])
+            control(store, key, {"action": "park", "revision": 6})
+            self.assertTrue(store.page()["paused"])
+            self.assertEqual(store.get(key)["status"], "stopping")
+
+    def test_live_retry_only_on_busy_and_stop_safely_on_permanent_failure(self):
+        from lp_service.live import Boundary
+
+        db, run = Mock(), Mock(interrupted=False)
+        run.stopping.side_effect = lambda: run.interrupted
+        busy = sqlite3.OperationalError("database is locked")
+        busy.sqlite_errorcode = sqlite3.SQLITE_BUSY | 512
+        db.execute.side_effect = [busy, sqlite3.OperationalError("no such table")]
+        Boundary(None, "job", None, db)(run, 2, Mock(), Mock())
+        self.assertTrue(run.interrupted)
+        self.assertEqual(db.execute.call_count, 2)
+        run.emit.assert_called_once()
 
     def test_concurrent_retries_response_loss_and_expiry(self):
         with ThreadPoolExecutor(6) as pool:
@@ -112,6 +171,28 @@ class QueueTests(unittest.TestCase):
         s.control(second, "cancel")
         self.assertEqual(summary(s)["run"]["status"], "canceled")
         self.assertEqual(summary(s)["active"], 0)
+
+    def test_deferred_plan_event_matches_v1_and_preserves_initial_snapshot(self):
+        sample = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())["deferred_plan"]
+        initial = self.add()
+        source = self.store.snapshot(initial)
+        self.store.control(initial, "cancel")
+        source.update(plan=sample["pending"], approved=True)
+        key = self.store.enqueue("deferred-plan", "digest", source)
+        actor = self.store.claim(key)
+        self.store.begin_stage(key, actor, "prepare")
+        change = sample["confirmed"]
+        plan = change["plan"]
+        for malformed, start in (({**plan, "total_epochs": 4}, 2), (plan, 6)):
+            with self.assertRaises(Problem):
+                self.store.confirm_plan(key, actor, malformed, start)
+            self.assertEqual(self.store.get(key)["plan"], sample["pending"])
+        self.store.confirm_plan(key, actor, plan, change["start_step"])
+        event = self.store.events(key)[-1]
+        self.assertEqual({k: v for k, v in event.items() if k not in ("time", "seq")}, change)
+        self.assertEqual(self.store.snapshot(key)["plan"], sample["pending"])
+        self.assertEqual(self.store.get(key)["start_step"], 2)
+        self.assertEqual(summary(self.store)["run"]["plan"]["total_steps"], 6)
 
     def test_changed_plan_and_snapshot_separation(self):
         first = self.add()
@@ -278,6 +359,23 @@ class QueueTests(unittest.TestCase):
         self.assertEqual((result["total"], result["runs"]), (1, []))
         self.assertEqual(self.store.page(workflow=row["workflow"], target=row["target"])["runs"][0]["id"], key)
 
+    def test_sampling_picker_omits_busy_jobs_before_paginating_and_excludes_heavy_columns(self):
+        first, second, canceled, live = [self.add({**self.body, "request_id": uuid.uuid4().hex})
+                                         for _ in range(4)]
+        with self.store.connection(True) as db:
+            for key, state in [(first, "stopped"), (second, "succeeded"), (canceled, "canceled")]:
+                db.execute("UPDATE runs SET status=? WHERE id=?", (state, key))
+        normal = self.store.page()
+        self.assertEqual((normal["total"], normal["active"], normal["runs"][0]["id"]), (4, 1, live))
+        self.assertIn("plan", normal["runs"][0])
+        for i, key in enumerate([second, first]):
+            short = self.store.page(sampling=True, limit=1, offset=i)
+            self.assertEqual((short["total"], short["active"], short["runs"][0]["id"]), (2, 1, key))
+            self.assertEqual(set(short["runs"][0]),
+                             {"id", "name", "adapter", "base_model", "created", "status", "directory"})
+        self.assertFalse(self.store.page(sampling=True, offset=2)["runs"])
+        self.assertEqual(self.store.page(), normal)
+
     def test_progress_cursor_is_durable_and_checked(self):
         key = self.add()
         s = self.store
@@ -323,6 +421,67 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(rows[2:], s.events(key, after=2))
         self.assertEqual(rows[1:3], s.events(key, before=4, limit=2))
         self.assertEqual(rows[-1]["seq"], s.get(key)["seq"])
+
+    def test_unavailable_job_directory_fails_only_its_queued_run(self):
+        first = self.add()
+        second = self.add({**self.body, "request_id": uuid.uuid4().hex})
+        with (patch("lp_service.scheduler.occupied", return_value=False),
+              patch("lp_service.scheduler.job", side_effect=UserError("任务目录不可用")),
+              patch("lp_service.scheduler.spawn") as spawn):
+            Scheduler(self.store).tick()
+        spawn.assert_not_called()
+        self.assertEqual(self.store.state(first), "failed")
+        self.assertIn("任务目录不可用", self.store.get(first)["error"])
+        self.assertEqual(self.store.schedule()["id"], second)
+
+    def test_failed_shutdown_commit_reopens_queue_without_changing_workers(self):
+        store = self.store
+        first = self.add()
+        store.claim(first)
+        second = self.add({**self.body, "request_id": uuid.uuid4().hex})
+        connect = store.connection
+
+        @contextmanager
+        def failed_commit(write):
+            with connect(write) as db:
+                yield db
+                raise sqlite3.OperationalError("test rollback")
+
+        with patch.object(store, "connection", failed_commit), self.assertRaises(sqlite3.OperationalError):
+            store.shutdown([first, second])
+        self.assertFalse(store.closing)
+        self.assertFalse(store.page()["paused"])
+        self.assertEqual(store.state(first), "starting")
+        self.assertEqual(store.state(second), "queued")
+        third = self.add({**self.body, "request_id": uuid.uuid4().hex})
+        store.shutdown([first, second, third])
+        with self.assertRaises(Problem):
+            store.shutdown([first, second, third])
+        self.assertTrue(store.closing)
+        self.assertEqual(store.state(first), "stopping")
+        self.assertTrue(store.page()["paused"])
+
+    def test_exit_rechecks_queue_claim_even_when_ids_have_not_changed(self):
+        key = self.add()
+        self.store.claim(key)
+        for ids, queued in (([key], 1), ([key], False), ([key, key], 0)):
+            with self.assertRaisesRegex(Problem, "已变化"):
+                self.store.shutdown(ids, queued=queued)
+            self.assertFalse(self.store.closing)
+            self.assertEqual(self.store.state(key), "starting")
+            self.assertFalse(self.store.page()["paused"])
+        self.store.shutdown([key], queued=0)
+        self.assertEqual(self.store.state(key), "stopping")
+
+    def test_exit_wait_retries_a_locked_database_and_waits_through_verification(self):
+        scheduler, callback = Mock(), Mock()
+        scheduler.closed.wait.side_effect = [False, False, False, True]
+        scheduler.store.schedule.side_effect = [sqlite3.OperationalError("database is locked"),
+                                                {"status": "verifying"}, None]
+        with self.assertLogs(level="WARNING"):
+            _wait_for_finish(scheduler, callback)
+        self.assertEqual(scheduler.store.schedule.call_count, 3)
+        callback.assert_called_once_with()
 
     def test_exit_verifies_reviewed_runs_before_stopping(self):
         s = self.store

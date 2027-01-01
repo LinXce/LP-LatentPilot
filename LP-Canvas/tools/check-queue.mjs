@@ -1,3 +1,4 @@
+import { captureSave } from './save-picker.mjs'
 import { withPage } from './with-engine.mjs'
 import { fixture, http, loadNative, waitUntil } from './flows.mjs'
 import { readFile, readdir } from 'node:fs/promises'
@@ -59,9 +60,9 @@ await withPage(async (page, server) => {
   assert.equal(await page.locator('.artifacts [title="复制输出目录"]').count(), 0)
   await button('工作流与参数').click()
   await button('导出任务工作流').waitFor()
-  const download = page.waitForEvent('download')
+  const readSaved = await captureSave(page)
   await button('导出训练参数').click()
-  assert.equal(await readFile(await (await download).path(), 'utf8'), prior.native)
+  assert.equal((await readSaved()).content, prior.native)
   await button('指标').click()
   await page.locator('[data-run="' + id + '"]').click()
   const release = Promise.withResolvers()

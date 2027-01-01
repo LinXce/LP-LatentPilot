@@ -2,6 +2,7 @@
 import { computed, ref, watch, nextTick } from 'vue'
 import { FilePlus2, Search, ArrowRight, Workflow, FolderOpen, FileInput, Save } from '@lucide/vue'
 import { blank } from '../flow/graph'
+import type { MossVariant } from '../flow/trainingTemplates'
 import { useTemplateFilter } from './templateFilter'
 import TemplateChoices from './TemplateChoices.vue'
 import { activePage, doc, readonly, openPage } from '../flow/editor'
@@ -13,6 +14,11 @@ import MenuTabs from './MenuTabs.vue'
 import LocalWorkflows from './LocalWorkflows.vue'
 import ImportWorkflow from './ImportWorkflow.vue'
 
+const emit = defineEmits<{ opened: [] }>()
+function openedLocal() {
+  close()
+  emit('opened')
+}
 const sources = [
   { id: 'templates', label: '工作流模板', icon: Workflow },
   { id: 'local', label: '本地工作流', icon: FolderOpen },
@@ -30,7 +36,7 @@ const empty = {
   summary: '从零搭建工作流。可以从节点库拖入节点，或双击画布搜索。',
   create: blank,
 }
-const { query, hint, filtered, reset } = useTemplateFilter(empty)
+const { query, hint, filtered, reset, catalog, variant, expanded } = useTemplateFilter(empty)
 const name = ref('')
 const list = ref<HTMLDivElement>()
 const selected = ref('')
@@ -42,6 +48,12 @@ const choice = computed(
 )
 // Generate a private preview only for the selected template, never for the whole list.
 const graph = computed(() => choice.value?.create())
+function switchVersion(version: MossVariant) {
+  const purpose = choice.value?.start?.purpose
+  variant.value = version
+  const options = filtered.value.filter((t) => t.start?.variant === version)
+  selected.value = (options.find((t) => t.start?.purpose === purpose) ?? options[0])?.title ?? ''
+}
 watch(
   query,
   () => {
@@ -81,7 +93,7 @@ function create() {
   >
     <MenuTabs id="start" v-model="source" label="选择工作流来源" :items="sources" />
     <div id="start-panel" role="tabpanel" :aria-labelledby="'start-' + source">
-      <LocalWorkflows v-if="source === 'local'" ref="local" @opened="close" />
+      <LocalWorkflows v-if="source === 'local'" ref="local" @opened="openedLocal" />
       <ImportWorkflow v-else-if="source === 'import'" />
       <div v-else class="start-grid">
         <div class="catalog" @keydown="move">
@@ -99,9 +111,12 @@ function create() {
           <div class="choices scroll" ref="list" role="group" aria-label="选择起点">
             <TemplateChoices
               v-if="choice"
-              :items="filtered"
+              :catalog="catalog"
+              :searching="!!query.trim()"
               :selection="choice.title"
               @choose="selected = filtered[$event].title"
+              @variant="switchVersion"
+              @toggle="expanded = !expanded"
             />
             <p v-else>
               没有找到模板。
@@ -129,7 +144,7 @@ function create() {
             工作流名称
             <input v-model="name" :placeholder="graph.name" aria-label="新工作流名称" />
           </label>
-          <small>工作流名称用于区分草稿。权重名称在「保存与输出」中设置。</small>
+          <small>工作流名称用于区分草稿。权重名称在「权重输出」中设置。</small>
         </div>
       </div>
     </div>
@@ -238,7 +253,7 @@ function create() {
   border-color: var(--a);
 }
 .choices {
-  max-height: min(448px, 50dvh);
+  max-height: clamp(210px, 88dvh - 214px, 448px);
   scrollbar-width: thin;
   margin-top: 8px;
   padding: 2px;
@@ -309,7 +324,7 @@ small,
     gap: 12px;
   }
   .choices {
-    max-height: 164px;
+    max-height: clamp(164px, 32dvh, 210px);
     border-bottom: 1px solid var(--line);
   }
   .intro p {

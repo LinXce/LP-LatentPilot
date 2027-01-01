@@ -15,6 +15,24 @@
 .editing-deck[inert] {
   visibility: hidden;
 }
+.workspace-page {
+  grid-area: 2 / 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  color: var(--fg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.workspace-page :where(p) {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.7;
+  margin: 7px 0 12px;
+  overflow-wrap: anywhere;
+}
 .page-title {
   color: var(--fg);
   margin-left: 6px;
@@ -256,6 +274,11 @@
 .nav-tail button {
   width: 100%;
 }
+.nav-rail .nav-tail .settings-trigger[aria-current],
+.nav-rail .nav-tail .settings-trigger[aria-current]:hover {
+  color: white;
+  background: var(--klein);
+}
 .nav-tail .key-hint {
   margin-left: auto;
 }
@@ -323,6 +346,14 @@
 .window-edge[data-edge$='e'] {
   right: 0;
 }
+/* Keep the workspace at its final width even on the first narrow frame.
+   The visible rail can still animate over it without squeezing the page. */
+@media (max-width: 1100px) {
+  .nav-anchor {
+    width: var(--rail-slim);
+    transition: none;
+  }
+}
 @media (max-width: 899px) {
   .brand {
     height: 52px;
@@ -362,6 +393,17 @@
     display: none;
   }
 }
+@media (max-width: 400px) {
+  .desktop .topbar:has(.check-run) .window-commands {
+    margin-left: 2px;
+  }
+  .desktop .topbar:has(.check-run) .window-commands button {
+    width: 30px;
+  }
+  .desktop .topbar:has(.check-run) :is(.primary, .check-run) {
+    padding-inline: 5px;
+  }
+}
 .template-hint {
   margin: 6px 4px;
   font-size: 12px;
@@ -390,7 +432,7 @@
   background: var(--line);
 }
 
-@media (max-height: 475px) {
+@media (max-height: 620px) {
   .nav-anchor {
     --row-height: 33px;
     --row-space: 3px;

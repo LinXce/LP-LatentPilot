@@ -15,13 +15,15 @@ export const width = (n: Block) => cardWidth(n) * cardScale(n)
 // Use the same dimensions for hit testing, automatic layout and SVG sockets.
 const heights = new Map<string, number>()
 for (const [px, kinds] of [
-  [136, 'value dit text_encoder tokenizer vae int8_kernel attention_kernel transfer'],
+  [136, 'value dit text_encoder tokenizer vae attention_kernel transfer'],
+  // The two start modes share a footprint so a switch cannot cover the next card.
+  [176, 'int8_kernel state weights'],
   [
     208,
-    'adapter layer_group layers kernels model subset runtime sample schedule noise loss caption validation prompts dtypes warmup',
+    'adapter layer_group layers kernels model subset runtime checkpoint schedule noise loss caption validation prompts dtypes warmup',
   ],
   [210, 'preview plan_preview batch cache'],
-  [244, 'new_lora optimizer output precision'],
+  [244, 'new_lora optimizer output precision sample'],
   [282, 'statistics'],
   [420, 'train'],
 ] as const)
@@ -57,4 +59,45 @@ export function freeColumnY(nodes: Block[], child: Block) {
     y = Math.max(y, n.y + height(n) + 30)
   }
   return y
+}
+
+// A cell's top left cannot fall inside any of these expanded rectangles.
+// Project onto nearby edges only when the requested drop point is occupied.
+export function placeCard(nodes: readonly Block[], child: Block) {
+  const gap = 24
+  const w = width(child),
+    h = height(child)
+  const boxes = nodes.map((n) => ({
+    left: Math.floor(n.x - w - gap),
+    right: Math.ceil(n.x + width(n) + gap),
+    top: Math.floor(n.y - h - gap),
+    bottom: Math.ceil(n.y + height(n) + gap),
+  }))
+  const { x, y } = child
+  if (!boxes.some((b) => x > b.left && x < b.right && y > b.top && y < b.bottom)) return { x, y }
+  boxes.sort((a, b) => a.top - b.top)
+  const columns = new Set([x, ...boxes.flatMap((b) => [b.right, b.left])])
+  let best = { x, y },
+    distance = Infinity
+  for (const col of [...columns].sort((a, b) => Math.abs(a - x) - Math.abs(b - x))) {
+    const dx = (col - x) ** 2
+    if (dx >= distance) break
+    // The free interval nearest y ends either just above or just below the
+    // contiguous set of obstacles covering y in this column.
+    let above = y,
+      below = y
+    for (const b of boxes)
+      if (col > b.left && col < b.right && below > b.top && below < b.bottom) below = b.bottom
+    for (let i = boxes.length - 1; i >= 0; i--) {
+      const b = boxes[i]
+      if (col > b.left && col < b.right && above > b.top && above < b.bottom) above = b.top
+    }
+    const row = below - y <= y - above ? below : above
+    const score = dx + (row - y) ** 2
+    if (score < distance) {
+      distance = score
+      best = { x: col, y: row }
+    }
+  }
+  return best
 }

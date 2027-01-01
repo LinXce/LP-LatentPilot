@@ -1,5 +1,5 @@
+import { captureSave } from './save-picker.mjs'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { withPage } from './with-engine.mjs'
 import { templates } from '../src/flow/templates.ts'
 
@@ -21,7 +21,7 @@ await withPage(async (page) => {
     await field('components.base_model').selectOption(model)
   }
   await select('runtime')
-  await page.getByRole('button', { name: '展开更多参数' }).click()
+  await page.getByRole('button', { name: '收起更多参数' }).waitFor()
   const budget = field('runtime.activation_cache_mib')
   assert.equal(await budget.inputValue(), '-1')
   await page.getByRole('button', { name: '激活缓存预算 (MiB) 参数详情' }).click()
@@ -32,7 +32,7 @@ await withPage(async (page) => {
   await budget.fill('0')
   await budget.blur()
   await select('new_lora')
-  await page.getByRole('button', { name: '展开更多参数' }).click()
+  await page.getByRole('button', { name: '收起更多参数' }).waitFor()
   assert.equal(await field('lora.mod_rank').count(), 0)
   assert.equal(await field('lora.rank').inputValue(), '32')
   await select('optimizer')
@@ -51,11 +51,11 @@ await withPage(async (page) => {
   await field('lora.targets').selectOption('attention')
   assert.match(await page.locator('.layer-result').innerText(), /140 个投影/)
   await select('new_lora')
-  await page.getByRole('button', { name: '展开更多参数' }).click()
+  await page.getByRole('button', { name: '收起更多参数' }).waitFor()
   assert.equal(await field('lora.rank').inputValue(), '16')
   await change('moss_image_base')
   await select('new_lora')
-  await page.getByRole('button', { name: '展开更多参数' }).click()
+  await page.getByRole('button', { name: '收起更多参数' }).waitFor()
   await field('lora.mod_rank').fill('4')
   await field('lora.mod_rank').blur()
   await select('layers')
@@ -67,15 +67,15 @@ await withPage(async (page) => {
   await page.screenshot({ path: 'local/model-layers.png' })
   await page.keyboard.press('Control+z')
   await select('new_lora')
-  await page.getByRole('button', { name: '展开更多参数' }).click()
+  await page.getByRole('button', { name: '收起更多参数' }).waitFor()
   assert.equal(await field('lora.mod_rank').inputValue(), '4')
   await page.keyboard.press('Control+y')
   await select('model')
   assert.equal(await field('components.base_model').inputValue(), 'anima')
-  const save = page.waitForEvent('download')
+  const readSaved = await captureSave(page)
   await page.locator('.flowname').click()
   await page.locator('.export-workflow').click()
-  const raw = await readFile(await (await save).path(), 'utf8')
+  const raw = (await readSaved()).content
   const graph = JSON.parse(raw)
   assert.doesNotMatch(raw, /drafts|inactive|lora\.mod_rank/)
   assert.equal(graph.nodes.find((n) => n.kind === 'model').params['components.base_model'], 'anima')

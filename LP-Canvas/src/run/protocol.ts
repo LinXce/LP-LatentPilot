@@ -60,6 +60,8 @@ export interface Progress {
   images_per_sec: number
 }
 export interface Artifact {
+  manual?: boolean
+  prompt?: string
   step: number
   path: string
   id: string
@@ -86,7 +88,16 @@ export interface Report {
   step: number
   metrics?: Record<string, number>
 }
+export interface LiveControls {
+  step?: number
+  revision: number
+  paused: boolean
+  pending: string
+  message: string
+  stop_step: number | null
+}
 export interface Run {
+  live?: LiveControls
   id: string
   created: number
   updated: number
@@ -109,6 +120,7 @@ export interface Run {
   result?: Report | null
 }
 export interface Activity {
+  live?: LiveControls
   event: string
   stage?: string
   items?: number
@@ -125,7 +137,7 @@ export interface Activity {
   shared_hits?: number
   encoding_device?: 'cpu' | 'cuda' | null
 }
-export type EventRow = Activity & { seq: number; time: number }
+export type EventRow = Activity & { seq: number; time: number; plan?: Plan; start_step?: number }
 export interface EventPage {
   events: EventRow[]
   seq: number
@@ -168,15 +180,17 @@ export function speed(n?: number) {
   if (!n || n <= 0 || !Number.isFinite(n)) return '—'
   return n >= 1 ? n.toFixed(2) + ' it/s' : (1 / n).toFixed(2) + ' s/it'
 }
-type StepView = { progress: Pick<Progress, 'step'> | null; start_step: number }
-export const currentStep = (r: StepView) => r.progress?.step ?? r.start_step ?? 0
+type StepView = { progress: Pick<Progress, 'step'> | null; start_step: number; live?: LiveControls }
+export const currentStep = (r: StepView) =>
+  Math.max(r.live?.step ?? 0, r.progress?.step ?? r.start_step ?? 0)
 export function percent(r: StepView & { plan: Pick<Plan, 'total_steps'> }) {
   const total = r.plan.total_steps
   return total > 0 ? Math.min(100, Math.max(0, (100 * currentStep(r)) / total)) : 0
 }
-export function stageText(r: Pick<Run, 'stage' | 'status' | 'activity'>) {
+export function stageText(r: Pick<Run, 'stage' | 'status' | 'activity' | 'live'>) {
   if (r.status !== 'running') return statuses[r.status]
   const a = r.activity
+  if (a?.event === 'training_paused' || (r.live?.paused && !r.live.pending)) return '训练已暂停'
   if (a?.event === 'calibrating') return '通道校准 ' + a.completed + ' / ' + a.total
   if (a?.event === 'initializing') return 'SVD 初始化 ' + a.completed + ' / ' + a.total
   if (a?.event === 'validating') return '第 ' + a.step + ' 步验证 ' + a.completed + ' / ' + a.total
@@ -194,6 +208,15 @@ export function applyEvents(run: Run, rows: EventRow[], points: Progress[]) {
     if (e.seq <= next.seq) continue
     if (e.seq !== next.seq + 1) return undefined
     next.seq = e.seq
+    if (e.event === 'live' && e.live) {
+      next.live = e.live
+      continue
+    }
+    if (e.event === 'plan' && e.plan) {
+      next.plan = e.plan
+      next.start_step = e.start_step ?? next.start_step
+      continue
+    }
     if (e.event === 'status' && e.status && e.status in statuses) next.status = e.status!
     if (e.stage && e.stage !== next.stage && (e.event === 'stage' || e.event === 'status')) {
       next.stage = e.stage

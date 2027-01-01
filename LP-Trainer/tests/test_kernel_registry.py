@@ -1,6 +1,6 @@
 import unittest
-from unittest.mock import patch
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from lp_trainer.kernels.profile import StepProfile
 from lp_trainer.kernels.registry import allows, describe

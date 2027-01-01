@@ -1,5 +1,5 @@
+import { captureSave } from './save-picker.mjs'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { withPage } from './with-engine.mjs'
 
 await withPage(async (page, server) => {
@@ -71,6 +71,13 @@ await withPage(async (page, server) => {
   assert.equal(await board.evaluate((el) => el === document.querySelector('.stage')), true)
   lookups = 0
   await settings.click()
+  const preferences = page.getByRole('region', { name: '设置', exact: true })
+  await preferences.waitFor()
+  assert.equal(await page.locator('dialog[open]').count(), 0)
+  assert.equal(await settings.getAttribute('aria-current'), 'page')
+  assert.ok(await settings.evaluate((el) => el.closest('.nav-tail') !== null))
+  assert.equal(await page.locator('.editing-deck').evaluate((el) => el.inert), true)
+  assert.equal(await page.locator('.device-summary').count(), 0)
   await selected('外观')
   assert.ok(await grid.isChecked())
   assert.ok(await minimap.isChecked())
@@ -98,7 +105,13 @@ await withPage(async (page, server) => {
   await press('Delete')
   await press('Escape')
   await focused(settings)
+  await preferences.waitFor({ state: 'hidden' })
   assert.equal(lookups, 0, 'Display preferences should not query resources')
+  await button('模型管理').click()
+  await settings.click()
+  await button('返回模型管理').click()
+  await page.getByRole('region', { name: '模型管理', exact: true }).waitFor()
+  await press('Escape')
   assert.equal(await page.locator('.block').count(), baseline)
   await page.reload()
   await page.locator('.bar .connection i.lit').waitFor()
@@ -117,14 +130,15 @@ await withPage(async (page, server) => {
   assert.equal(await button('跟随系统').getAttribute('aria-pressed'), 'true')
   await grid.check()
   await minimap.check()
-  await page.locator('.hud.mini').waitFor()
+  await page.locator('.hud.mini').waitFor({ state: 'attached' })
   assert.match(
     await page.locator('.stage').evaluate((el) => getComputedStyle(el).backgroundImage),
     /gradient/,
   )
   await tab('资源与服务').click()
   await button('导出诊断').waitFor()
-  await button('关闭').click()
+  await button('返回画布').click()
+  await page.locator('.hud.mini').waitFor()
   await page.locator('.bar .connection').click()
   await selected('资源与服务')
   await button('退出服务').click()
@@ -132,20 +146,31 @@ await withPage(async (page, server) => {
   await button('取消').click()
   await focused(page.locator('.connection'))
 
-  // A long queue stays within the dialog. Dismissing it does not send a shutdown.
-  const preview = /\/api\/v1\/runs\?active=true&limit=100$/
-  const jobs = Array.from({ length: 34 }, (_, i) => ({
+  // A long queue stays within the service settings page. Dismissing it does not send a shutdown.
+  const preview = /\/api\/v1\/runs\?active=true&limit=100(?:&offset=\d+)?$/
+  const jobs = Array.from({ length: 103 }, (_, i) => ({
     id: 'test-' + i,
     name: 'x'.repeat(135),
     status: 'queued',
   }))
-  await page.route(preview, (route) => route.fulfill({ json: { total: jobs.length, runs: jobs } }))
+  let changePage = true
+  await page.route(preview, (route) => {
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset'))
+    const total = changePage && offset ? jobs.length - 1 : jobs.length
+    return route.fulfill({
+      json: { total, active: total, paused: true, runs: jobs.slice(offset, offset + 100) },
+    })
+  })
   await page.setViewportSize({ width: 320, height: 568 })
   await page.locator('.connection').click()
   await button('退出服务').click()
+  await page.getByText('活动任务已变化，请重新检查退出清单').waitFor()
+  assert.equal(await button('正常停止并退出服务').count(), 0)
+  changePage = false
+  await button('退出服务').click()
   await button('正常停止并退出服务').waitFor()
   assert.equal(await page.locator('.service-jobs li').count(), jobs.length)
-  await checkBounds('.settings-dialog,.settings-panel,.service-jobs')
+  await checkBounds('.settings-page,.settings-panel,.service-jobs')
   await focused(button('取消'))
   await press('Escape')
   await page.unroute(preview)
@@ -171,12 +196,12 @@ await withPage(async (page, server) => {
   assert.equal(await saveForm.getByLabel('名称', { exact: true }).inputValue(), '自定义项目')
   await saveForm.getByRole('button', { name: '保存', exact: true }).click()
   await saveForm.waitFor({ state: 'detached' })
-  const download = page.waitForEvent('download')
+  const readSaved = await captureSave(page)
   await files.click()
   await page.locator('.export-workflow').click()
-  const file = await download
-  assert.equal(file.suggestedFilename(), '自定义项目.lpflow.json')
-  const exported = JSON.parse(await readFile(await file.path(), 'utf8'))
+  const file = await readSaved()
+  assert.equal(file.name, '自定义项目.lpflow.json')
+  const exported = JSON.parse(file.content)
   assert.equal(exported.name, '自定义项目')
   for (const key of ['theme', 'grid', 'minimap']) assert.ok(!(key in exported))
   await files.click()
@@ -187,46 +212,48 @@ await withPage(async (page, server) => {
   await files.click()
   const filter = page.getByLabel('筛选模板', { exact: true })
   const sectionNames = () => page.locator('.workflow-list .template-heading').allTextContents()
-  assert.deepEqual(await sectionNames(), [
-    'MOSS',
-    'MOSS SFT',
-    'Anima',
-    'Krea 2',
-    '数据与续训',
-    '微调与对比',
-  ])
+  assert.deepEqual(await sectionNames(), ['MOSS-Image', 'Anima', 'Krea 2'])
   const cards = page.locator('.workflow-list .template-choices button')
   const titles = () => cards.evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')))
-  assert.ok((await titles()).slice(0, 8).every((t) => t.startsWith('MOSS')))
-  assert.deepEqual((await cards.allTextContents()).slice(0, 6), [
-    '单任务',
-    '50 轮',
-    '512 试训',
-    '训练中采样',
-    '分件训练',
-    '损失与时间步',
-  ])
   const all = await titles()
+  assert.deepEqual(
+    await cards.locator('strong').allTextContents(),
+    Array(3).fill(['快速试训', '常规训练']).flat(),
+  )
+  const base = page.getByRole('radio', { name: 'Base', exact: true })
+  const sft = page.getByRole('radio', { name: 'SFT', exact: true })
+  assert.ok(await base.isChecked())
+  await base.press('ArrowRight')
+  await focused(sft)
+  assert.ok(await sft.isChecked())
+  assert.deepEqual((await titles()).slice(0, 2), ['MOSS-Image SFT · 快速试训', 'MOSS-Image SFT · 常规训练'])
+  await sft.press('ArrowLeft')
+  await focused(base)
+  const extra = page.locator('.workflow-picker .more-examples')
+  await extra.click()
+  assert.equal(await extra.getAttribute('aria-expanded'), 'true')
+  assert.ok((await titles()).includes('MOSS 分件训练'))
+  await extra.click()
   const checkList = async () => {
     assert.equal(await page.locator('.tier-filter').count(), 0)
     assert.deepEqual(await titles(), all)
     assert.ok(await cards.evaluateAll((items) => items.every((b) => b.scrollWidth <= b.clientWidth + 1)))
   }
-  assert.equal(all.length, 17)
-  assert.equal(new Set(all).size, 17)
+  assert.equal(all.length, 6)
+  assert.equal(new Set(all).size, 6)
   assert.ok(all.every((title) => !/(24|16|8|4) GB|低显存/.test(title)))
   await checkList()
   await page.locator('.workflow-picker').screenshot({ path: 'local/template-menu-all.png' })
   await filter.fill('MOSS · 16 GB Muon')
-  assert.deepEqual(await titles(), ['MOSS · 50 轮'])
+  assert.deepEqual(await titles(), ['MOSS-Image Base · 常规训练'])
   assert.match(
     await page.locator('.workflow-picker .template-hint').innerText(),
     /运行资源.*显存档位.*16 GB/,
   )
   await filter.fill('Krea 2 4GB')
-  assert.deepEqual(await titles(), ['Krea 2 RAW · 分层 LoRA'])
+  assert.deepEqual(await titles(), ['Krea 2 RAW · 快速试训'])
   await filter.fill('Krea 2 RAW · 16 GB')
-  assert.deepEqual(await titles(), ['Krea 2 RAW · 分层 LoRA'])
+  assert.deepEqual(await titles(), ['Krea 2 RAW · 快速试训'])
   assert.equal(await page.locator('.workflow-picker .template-hint').count(), 0)
   await filter.fill('找不到模板')
   await button('清空筛选').click()
@@ -244,7 +271,7 @@ await withPage(async (page, server) => {
   assert.deepEqual(await sectionNames(), ['Anima'])
   assert.match(await page.locator('.workflow-list').innerText(), /Anima/)
   await filter.fill('MOSS · Muon 50 轮')
-  assert.deepEqual(await titles(), ['MOSS · 50 轮'])
+  assert.deepEqual(await titles(), ['MOSS-Image Base · 常规训练'])
   assert.match(await cards.first().getAttribute('title'), /Muon/)
   await filter.fill('lokr 对照')
   await filter.press('Enter')
@@ -289,9 +316,9 @@ await withPage(async (page, server) => {
     if (width === 360) await page.screenshot({ path: 'local/menu-mobile.png' })
     await press('Escape')
     await settings.click()
-    await checkBounds('.settings-dialog,.settings-panel,.settings-dialog .menu-tabs')
+    await checkBounds('.settings-page,.settings-panel,.settings-page .menu-tabs')
     await tab('资源与服务').click()
-    await checkBounds('.settings-dialog,.settings-panel')
+    await checkBounds('.settings-page,.settings-panel')
     await press('Escape')
   }
 

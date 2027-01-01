@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import KeyHint from './KeyHint.vue'
+import BundleInspector from './BundleInspector.vue'
+import { selectedBundle } from '../flow/presetActions'
+import { folds, rememberDetails } from '../theme'
 import ParameterFields from './ParameterFields.vue'
 import { captionHint } from '../flow/captions'
 import {
@@ -12,11 +15,15 @@ import {
 import LayerSummary from './LayerSummary.vue'
 import SharedInputs from './SharedInputs.vue'
 import { grouped } from '../flow/valueLinks'
+import { roleKey } from '../flow/validationMode'
+import { hasInterval } from '../flow/intervals'
 import { showLibrary } from '../library/state'
 import DatasetPreviewButton from '../library/DatasetPreviewButton.vue'
 import TuningButton from './TuningButton.vue'
 import { resolved } from '../flow/resources'
-import { LibraryBig } from '@lucide/vue'
+import { LibraryBig, FileSearch } from '@lucide/vue'
+import { available as canInspect, inspectWeights } from '../weights/state'
+import { inspectionSource } from '../weights/branch'
 import KernelRecipients from './KernelRecipients.vue'
 import Modal from './Modal.vue'
 import ModuleInputs from './ModuleInputs.vue'
@@ -38,6 +45,7 @@ import {
 } from '@lucide/vue'
 import { current, doc, copy, paste, patch, remove, inspector, readonly, edit } from '../flow/editor'
 import { fieldsFor, setField } from '../flow/fields'
+import { resetOverride } from '../flow/graph'
 import { specs, notify, online } from '../client'
 import { label, display } from '../flow/labels'
 import { icons, color } from '../flow/visual'
@@ -49,16 +57,20 @@ import { users, isolate, targetFor, branchIndex } from '../flow/branches'
 import { select, focus } from '../flow/editor'
 defineEmits<{ expand: [] }>()
 const needle = ref('')
-const advanced = ref(false)
+const keyForDetails = computed(() => JSON.stringify([doc.value.id, current.value?.id]))
+// Jumping to a field may temporarily reveal it without changing the user's preference.
+const reveal = ref(false)
+const advanced = computed(() => reveal.value || !folds.value.split('\n').includes(keyForDetails.value))
+function toggleDetails() {
+  rememberDetails(keyForDetails.value, !advanced.value)
+  reveal.value = false
+}
 const fieldHelp = ref('')
-watch(
-  () => current.value?.id,
-  () => {
-    needle.value = ''
-    advanced.value = false
-    fieldHelp.value = ''
-  },
-)
+watch(keyForDetails, () => {
+  needle.value = ''
+  reveal.value = false
+  fieldHelp.value = ''
+})
 watch(
   focus,
   async ({ id, field: key }) => {
@@ -66,7 +78,7 @@ watch(
     needle.value = ''
     await nextTick()
     if (!advanced.value && extra.value.some((row) => row.key === key)) {
-      advanced.value = true
+      reveal.value = true
       await nextTick()
     }
     if (id !== current.value?.id) return
@@ -160,16 +172,24 @@ const microbatch = computed(() => {
   return { size, steps, total: size * steps }
 })
 const askReset = ref(false)
-const cleared = computed(() =>
-  Object.keys(current.value?.params || {}).filter(
+const cleared = computed(() => {
+  const n = current.value
+  if (!n) return []
+  const fields = fieldsFor(n)
+  // Legacy imports can use an implicit engine default that differs from a new node.
+  const keys = new Set(Object.keys(n.params))
+  for (const row of editable.value) if (row.modified) keys.add(row.key)
+  return [...keys].filter(
     (k) =>
       !bound.value.has(k) &&
       !k.startsWith('components.') &&
+      !(k === roleKey && n.params[k] === true) &&
       k !== 'output.name' &&
+      (n.params[k] ?? fields[k]?.default) !== resetOverride(k) &&
       k !== 'model.search_dirs' &&
-      !fieldsFor(current.value!)[k]?.path,
-  ),
-)
+      !fields[k]?.path,
+  )
+})
 function reset() {
   const n = current.value!
   if (n.kind === 'value') {
@@ -178,10 +198,18 @@ function reset() {
     askReset.value = false
     return
   }
-  const keep = Object.entries(n.params).filter(([k]) => !cleared.value.includes(k))
+  const params = { ...n.params }
+  for (const key of cleared.value) {
+    const preset = resetOverride(key)
+    if (preset === undefined) delete params[key]
+    else params[key] = preset
+  }
   const hidden = Object.entries(n.inactive ?? {}).filter(([k]) => bound.value.has(k))
+  const drafts = { ...n.drafts }
+  if (hasInterval(n)) delete drafts.interval
   patch(n.id, {
-    params: Object.fromEntries(keep),
+    params,
+    drafts: Object.keys(drafts).length ? drafts : undefined,
     inactive: hidden.length ? Object.fromEntries(hidden) : undefined,
   })
   askReset.value = false
@@ -207,7 +235,8 @@ function duplicateSelection() {
       </button>
       <button title="收起参数" @click="inspector = false"><PanelRightClose :size="17" /></button>
     </div>
-    <template v-if="current">
+    <BundleInspector v-if="selectedBundle" />
+    <template v-else-if="current">
       <div class="identity">
         <i :style="{ '--tint': color(current.kind) }">
           <component :is="icons[current.kind] || icons.unknown" :size="20" />
@@ -255,6 +284,14 @@ function duplicateSelection() {
           :params="effective(doc, current, specs)"
         />
         <TuningButton v-if="current.kind === 'runtime'" :node="current" />
+        <button
+          v-if="current.kind === 'weights' && canInspect"
+          class="outline"
+          @click="inspectWeights(inspectionSource(doc, current))"
+        >
+          <FileSearch :size="15" />
+          检查权重
+        </button>
         <SharedInputs :host="current" />
         <LayerSummary
           v-if="['adapter', 'new_lora', 'layers', 'layer_group'].includes(current.kind)"
@@ -367,7 +404,7 @@ function duplicateSelection() {
           class="optional-parameters outline"
           :aria-label="advanced ? '收起更多参数' : '展开更多参数'"
           :aria-expanded="advanced"
-          @click="advanced = !advanced"
+          @click="toggleDetails"
         >
           <ChevronDown :size="15" />
           {{ advanced ? '收起' : '展开' }}详细设置 · {{ extra.length }} 项
@@ -436,9 +473,10 @@ function duplicateSelection() {
       </button>
       <Modal v-if="askReset" title="恢复节点默认值" @close="askReset = false">
         <p>仅重置当前组件的参数，保留资源绑定、输出名称和其他组件草稿。可撤销。</p>
+        <p v-if="current.params[roleKey]">此目录仍仅用于验证。需要改回训练时，请在「数据集用途」中切换。</p>
         <p v-for="k in cleared" :key="k">
-          {{ label(k) }}　{{ display(current.params[k]) }}　→　{{
-            display(fieldsFor(current)[k]?.default) || '空'
+          {{ label(k) }}　{{ display(current.params[k] ?? fieldsFor(current)[k]?.default) }}　→　{{
+            display(resetOverride(k) ?? fieldsFor(current)[k]?.default) || '空'
           }}
         </p>
         <template #footer>

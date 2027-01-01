@@ -8,8 +8,8 @@ from .cuda_ops import PackedGate, share_input
 
 
 def eligible(block):
-    from ..methods.lora import LoRALinear
     from ..methods.lokr import LoKrLinear
+    from ..methods.lora import LoRALinear
 
     if not block.kernels or "gate" not in block.kernels or "gate_grad" not in block.kernels:
         return False

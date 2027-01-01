@@ -121,6 +121,19 @@ class BaseModel(ABC):
         """Map an internal projection to its external LoRA or LoKr key."""
         return path
 
+    def reference_shapes(self, transformer=None):
+        """Supported matrix names and (in, out) sizes, without loading a pipeline."""
+        return {}
+
+    def inspect_transformer(self, paths):
+        from ..files import UserError
+
+        raise UserError("当前底模不支持独立的 DiT 核对")
+
+    def comfy_projection(self, path):
+        """Name on the ComfyUI side before flattening into a lora_unet_ key."""
+        return path
+
     def describe(self) -> dict:
         return {"id": self.id, "label": self.label, "architecture": self.architecture,
                 "variant": self.variant, "stride": self.stride, "revision": self.revision,
@@ -145,7 +158,7 @@ class BaseModel(ABC):
         return {}
 
     @abstractmethod
-    def plan(self, model: dict) -> AssetPlan:
+    def plan(self, model: dict, *, transformer_only=False) -> AssetPlan:
         """Compute a read-only plan including local sources and missing files."""
 
     @abstractmethod
@@ -173,7 +186,8 @@ class BaseModel(ABC):
 
     def preview_prompts(self, sample: dict) -> dict[str, str]:
         """Extra text conditions to cache for previews, independent of training."""
-        return {str(i): text for i, text in enumerate(sample["prompts"])}
+        return {str(i): row["prompt"] if isinstance(row, dict) else row
+                for i, row in enumerate(sample["prompts"])}
 
     @abstractmethod
     def cache_keys(self, cfg: dict, parts: dict) -> CacheKeys:

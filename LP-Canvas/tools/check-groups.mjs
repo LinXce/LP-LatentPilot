@@ -34,7 +34,7 @@ await withPage(async (page, server) => {
     await field(k).blur()
   }
   await select('new_lora')
-  await page.getByRole('button', { name: '展开更多参数' }).click()
+  await page.getByRole('button', { name: '收起更多参数' }).waitFor()
   const plan = page.locator('.layer-plan')
   assert.match(await plan.innerText(), /252 个投影/)
   assert.match(await plan.innerText(), /409\.5 MiB/)

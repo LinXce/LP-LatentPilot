@@ -60,9 +60,7 @@
 }
 .modal pre,
 .code {
-  font:
-    12px/1.63 Consolas,
-    monospace;
+  font: 12px/1.63 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;

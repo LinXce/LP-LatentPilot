@@ -32,7 +32,7 @@ std::string requestBody(const Sample& confirmed) {
         if (body.back() != '[') body += ',';
         body += '"' + winrt::to_string(id) + '"';
     }
-    return body + "]}";
+    return body + "],\"queued\":" + std::to_string(confirmed.queued) + "}";
 }
 }
 

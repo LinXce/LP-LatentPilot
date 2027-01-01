@@ -1,5 +1,5 @@
+import { captureSave } from './save-picker.mjs'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { withPage } from './with-engine.mjs'
 import { http } from './flows.mjs'
 
@@ -33,10 +33,10 @@ await withPage(async (page, server) => {
     assert.deepEqual(issues, [], String(page.viewportSize().width))
   }
   const original = '从画布保存'
-  const download = page.waitForEvent('download')
+  const readSaved = await captureSave(page)
   await trigger.click()
   await page.locator('.export-workflow').click()
-  const base = JSON.parse(await readFile(await (await download).path(), 'utf8'))
+  const base = JSON.parse((await readSaved()).content)
   const save = (title, id, revision) =>
     api('/library/save', {
       kind: 'workflow',

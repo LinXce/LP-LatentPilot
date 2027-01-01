@@ -5,7 +5,7 @@ import {
   doc,
   pageDraft,
   edit,
-  download,
+  saveText,
   focus,
   openPage,
   select,
@@ -16,6 +16,7 @@ import {
 } from '../flow/editor'
 import { workflowForm } from './workflowSave'
 import { exchange, readWorkflowFile } from '../flow/documents'
+import { encodeWorkflow } from '../flow/workflowSize'
 import { readWorkflow, modelKey, id } from '../flow/graph'
 import { selectedItem } from './collections'
 import { appendSubsets, datasetResource, emptySlot, newDataset } from './subsets'
@@ -128,7 +129,7 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
   function exported(row: Item) {
     try {
       const w = readWorkflow(JSON.stringify(row.payload))
-      download(row.name + '.lpflow.json', JSON.stringify(exchange(w, engine()), null, 2))
+      saveText(row.name + '.lpflow.json', encodeWorkflow(exchange(w, engine()), true))
     } catch (e) {
       error.value = message(e)
     }

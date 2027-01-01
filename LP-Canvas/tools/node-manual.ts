@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import catalog from '../src/catalog.json' with { type: 'json' }
 import { offline } from '../src/flow/graph.ts'
 import { display, label, quick } from '../src/flow/labels.ts'
+import { parameterCaption } from '../src/flow/parameterInfo.ts'
 import { templates } from '../src/flow/templates.ts'
 import { groups } from '../src/flow/visual.ts'
 import type { Field, Scalar, Socket, Value } from '../src/flow/types.ts'
@@ -54,7 +55,7 @@ function index() {
   return section([
     `<!-- lp-catalog ${stamp} -->`,
     `适用版本为 **LP-Canvas ${version}** 和 **LP-Trainer ${caps.engine_version}**。工作流格式 ${caps.workflow}，本机 API v${caps.api}。`,
-    `节点库共有 **${groups.length} 组、${entries.length} 类节点**，可从 ${templates.length} 个模板开始。${modules.length} 个可选组件复用已有的 ${providers.size} 个字段。按原生字段名去重，全部组合合计 **${editable.length} 个可配置参数**，另有 ${Object.keys(internal).length} 个由服务、连线或兼容逻辑处理的字段。`,
+    `节点库共有 **${groups.length} 组、${entries.length} 类节点**，默认显示 ${new Set(templates.filter((t) => t.start).map((t) => t.group)).size} 组底模，每组 2 个训练入口。另有 ${templates.filter((t) => !t.start).length} 个专项示例。${modules.length} 个组件复用已有的 ${providers.size} 个字段。按原生字段名去重，全部组合合计 **${editable.length} 个可配置参数**，另有 ${Object.keys(internal).length} 个由服务、连线或兼容逻辑处理的字段。`,
     table(
       ['节点库分组', '数量', '点击节点名查看接线和参数'],
       groups.map((g) => [g.name, String(g.kinds.length), g.kinds.map(nodeLink).join(' · ')]),
@@ -110,7 +111,7 @@ function constraint(key: string, f: Field) {
   if (key.endsWith('.blocks')) return '整数列表，按底模层号范围选择，不重复'
   if (key === 'model.search_dirs') return '目录列表'
   if (key === 'output.name') return '文件名，1–120 字符'
-  if (key === 'sample.prompts') return '文本列表，每行一条'
+  if (key === 'sample.prompts') return '有序列表，每项含 prompt、width 和 height，兼容旧版字符串'
   if (key === 'lokr.factor') return '整数，0 或 ≥ 2'
   if (key === 'lokr.alpha') return '数值，0 或 0.000001–' + f.maximum
   if (f.minimum !== null && f.maximum !== null) parts.push(`${f.minimum}–${f.maximum}`)
@@ -156,7 +157,7 @@ function parameterTable(keys: string[]) {
   return table(
     [visible(keys[0]) ? '界面名称' : '字段含义', '原生字段', '引擎默认值', '类型与可选值', '作用'],
     keys.map((k) => {
-      const name = internal[k] ?? label(k)
+      const name = internal[k] ?? parameterCaption(k)
       return [
         name,
         code(k),
@@ -177,8 +178,8 @@ function connection(kind: string) {
       p.label +
       '」接 ' +
       sources.map(([k]) => nodeLink(k)).join(' 或 ') +
-      (p.id === 'output'
-        ? '（多个任务可共用同一保存节点）'
+      (['output', 'sample', 'checkpoint'].includes(p.id)
+        ? '（多个任务可共用）'
         : p.many
           ? p.id === 'value'
             ? '（每个字段一个来源）'
@@ -188,7 +189,7 @@ function connection(kind: string) {
   }
   const lines: string[] = []
   for (const required of [true, false]) {
-    const pins = inputs.filter((p) => p.required === required && !p.module)
+    const pins = inputs.filter((p) => p.required === required && (!p.module || required))
     if (pins.length)
       lines.push((required ? '- **必接输入**　' : '- **可选输入**　') + pins.map(incoming).join('，'))
   }
@@ -250,13 +251,17 @@ function nodeInfo(kind: string) {
               all.filter((k) => !direct.includes(k)),
               kind === 'new_lora' ? 'lora' : undefined,
             ) +
-            ' 项可拆分'
+            (kind === 'sample' ? ' 项由采样提示词提供' : ' 项可拆分')
           : spec.module
             ? '，与原节点共用'
             : '')
   const result = [code(kind) + ' · ' + count, connection(kind)]
   if (groups.length) {
-    result.push('**可拆分的参数**　未接入组件时，以下参数在本节点编辑。点击组件名可查默认值和限制。')
+    result.push(
+      kind === 'sample'
+        ? '**采样输入**　新建时自动连接下列组件。旧工作流支持内嵌提示词。'
+        : '**可拆分的参数**　未接入组件时，以下参数在本节点编辑。点击组件名可查默认值和限制。',
+    )
     result.push(
       table(
         ['输入端口', '组件', '可设置的参数'],

@@ -9,8 +9,8 @@ from torch.nn import functional as F
 from torch.utils.checkpoint import checkpoint
 
 from ...files import UserError
-from ...models import cuda_ops
 from ...kernels.attention import sdpa
+from ...models import cuda_ops
 from ...models.attention import retain_attention
 from ...models.norm_rope import normalized_rotary
 from ...models.weights import assign, tensors

@@ -1,3 +1,4 @@
+import { captureSave } from './save-picker.mjs'
 import { withPage } from './with-engine.mjs'
 import assert from 'node:assert/strict'
 await withPage(async (page, api) => {
@@ -28,10 +29,15 @@ await withPage(async (page, api) => {
   assert.equal(await count(), 7)
   await page.keyboard.press('Control+z')
   assert.equal(await count(), 6)
-  const download = page.waitForEvent('download')
+  const readSaved = await captureSave(page)
   await page.locator('.flowname').click()
   await page.locator('.export-workflow').click()
-  const file = await (await download).path()
+  const savedFile = await readSaved()
+  const file = {
+    name: savedFile.name,
+    mimeType: 'application/json',
+    buffer: Buffer.from(savedFile.content),
+  }
   await page.locator('input[type=file]').first().setInputFiles(file)
   await page.waitForTimeout(460)
   await page.reload()

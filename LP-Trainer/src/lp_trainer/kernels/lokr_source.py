@@ -1,7 +1,6 @@
 """Eight-way LoKr mixing in [token, factor, channel] layout."""
 from ..models.cuda_sources import _CONVERT, _MMA
 
-
 MIX = _CONVERT + _MMA + r"""
 __device__ __forceinline__ unsigned pair_bf(unsigned short a, unsigned short b) {
     return (unsigned)a | ((unsigned)b << 16);

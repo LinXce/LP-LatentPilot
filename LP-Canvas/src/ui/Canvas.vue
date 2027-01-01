@@ -1,17 +1,32 @@
 <script setup lang="ts">
-import { computed, ref, watch, nextTick } from 'vue'
-import { Minus, Plus, Maximize, LayoutDashboard, MousePointer2, Hand, Group, Ungroup } from '@lucide/vue'
-import { useStage } from '../flow/useStage'
+import { computed, ref, watch, nextTick, defineAsyncComponent, onUnmounted } from 'vue'
+import { presetRequest, setCompact } from '../flow/presetActions'
+import NodeMenu from './NodeMenu.vue'
+import BundleCard from './BundleCard.vue'
+const PresetDialog = defineAsyncComponent(() => import('./PresetDialog.vue'))
+import {
+  Minus,
+  Plus,
+  Maximize,
+  LayoutDashboard,
+  MousePointer2,
+  Hand,
+  Group,
+  Ungroup,
+  Search,
+} from '@lucide/vue'
+import { addMenuSize, useStage } from '../flow/useStage'
 import { grid, minimap, motion } from '../theme'
 import { dismissOutside } from './menuDismiss'
 import { active, selected, selectionEdge, view, doc, groupSelection, readonly, jump } from '../flow/editor'
 import OverviewMap from './OverviewMap.vue'
 import DenseCards from './DenseCards.vue'
-import { useNodeBrowse } from './nodeBrowse'
+import { nodeSections, useNodeBrowse } from './nodeBrowse'
 import NodeChoice from './NodeChoice.vue'
 import { bounds } from '../flow/visual'
 import type { Block } from '../flow/types'
 import { branchIndex } from '../flow/branches'
+import { newBlock, valueInputIssue } from '../flow/graph'
 import { matchesNode, specs } from '../client'
 import BlockCard from './BlockCard.vue'
 import CardEditor from './CardEditor.vue'
@@ -35,12 +50,14 @@ const {
   resizeRows,
   toggleDetails,
   visible,
+  visibleBundles,
   items,
   moving,
   wires,
   compact,
   trace,
   pin,
+  sharedInputs,
   popup,
   tool,
   transform,
@@ -82,12 +99,19 @@ const wireTypes = computed(() => {
 })
 const options = computed(() => {
   const from = popup.value?.origin
-  const kind = doc.value.nodes.find((n) => n.id === from?.node)?.kind ?? ''
-  return Object.entries(specs.value).filter(([k, s]) => {
+  const source = from && branchIndex(doc.value).byId.get(from.node)
+  return nodeSections((k) => {
+    const s = specs.value[k]
     if (!matchesNode.value(k, needle.value)) return false
     if (!from) return true
-    if (from.side === 'out') return s.inputs.some((i) => i.types.includes(from.id))
-    const types = specs.value[kind]?.inputs.find((i) => i.id === from.id)?.types ?? []
+    if (!source) return false
+    if (from.side === 'out') {
+      if (!s.inputs.some((i) => i.types.includes(from.id))) return false
+      return (
+        from.id !== 'value' || !valueInputIssue(doc.value, source, newBlock(k, 0, 0, {}, ''), specs.value)
+      )
+    }
+    const types = specs.value[source.kind]?.inputs.find((i) => i.id === from.id)?.types ?? []
     return s.outputs.some((o) => types.includes(o.id))
   })
 })
@@ -98,9 +122,39 @@ const clusters = computed(() => {
       if (!map.has(n.group)) map.set(n.group, [])
       map.get(n.group)!.push(n)
     }
-  return [...map].map(([key, nodes]) => ({ key, ...bounds(nodes), count: nodes.length }))
+  return [...map].map(([key, nodes]) => ({
+    key,
+    ...bounds(nodes),
+    count: nodes.length,
+    name:
+      nodes.length > 1 && nodes.every((n) => n.bundle && !n.bundle.compact)
+        ? nodes[0].bundle?.name
+        : undefined,
+  }))
 })
-const grouped = computed(() => items.value.some((n) => n.group && selectedIds.value.has(n.id)))
+const grouped = computed(() => doc.value.nodes.some((n) => n.group && selectedIds.value.has(n.id)))
+const nodeMenu = ref<{ x: number; y: number }>()
+function contextMenu(e: MouseEvent) {
+  const el = e.target as Element
+  if (readonly.value || el.closest('input,textarea,select,.port-menu,.hud')) return
+  const node = el.closest<HTMLElement>('[data-node]')?.dataset.node
+  const group = el.closest<HTMLElement>('[data-cluster]')?.dataset.cluster
+  if (!node && !group) {
+    menu(local(e))
+    return
+  }
+  cancel()
+  selectionEdge.value = ''
+  if (group) selected.value = doc.value.nodes.filter((n) => n.group === group).map((n) => n.id)
+  else if (node && !selected.value.includes(node)) selected.value = [node]
+  nodeMenu.value = { x: e.clientX, y: e.clientY }
+}
+function dismissPresets() {
+  nodeMenu.value = undefined
+  presetRequest.value = undefined
+}
+watch(() => doc.value.id, dismissPresets)
+onUnmounted(dismissPresets)
 const participants = computed(() => {
   const set = new Set(active.value)
   for (const edge of branchIndex(doc.value).outgoing.get(doc.value.target) ?? []) set.add(edge.target)
@@ -159,7 +213,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
     @pointerup="end"
     @pointercancel="cancel"
     @dblclick.capture="doubleClick"
-    @contextmenu.prevent="menu(local($event))"
+    @contextmenu.prevent="contextMenu"
     @dragover.prevent
     @drop.prevent="dropNode"
   >
@@ -175,7 +229,16 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
           height: g.h + 70 + 'px',
         }"
       >
-        <button :data-cluster="g.key" title="拖动分组">分组 {{ i + 1 }} · {{ g.count }}</button>
+        <button :data-cluster="g.key" title="拖动分组">
+          {{ g.name || '分组 ' + (i + 1) }} · {{ g.count }}
+        </button>
+        <button
+          v-if="g.name && !readonly"
+          style="left: auto; right: 8px; color: var(--a)"
+          @click="setCompact(g.key, true)"
+        >
+          收起子工作流
+        </button>
       </div>
       <svg class="wires" aria-hidden="true">
         <g
@@ -200,6 +263,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
         :moving="moving"
         :picked="selectedIds"
         :participants="participants"
+        :shared-inputs="sharedInputs"
         :size="size"
       />
       <BlockCard
@@ -219,6 +283,16 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
         @resize-rows="resizeRows"
         @toggle-details="toggleDetails"
         :wire-types="wireTypes"
+        :shared-input="sharedInputs.get(n.id)"
+      />
+      <BundleCard
+        v-for="{ group, proxy } in visibleBundles"
+        :key="group.group"
+        :bundle="group"
+        :proxy="proxy"
+        :chosen="group.nodes.some((n) => selectedIds.has(n.id))"
+        :compact="compact"
+        @edit-settings="editSettings"
       />
     </div>
     <div
@@ -258,15 +332,36 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
       v-if="popup"
       ref="popover"
       class="port-menu pop"
-      :style="{ left: popup.client.x + 'px', top: popup.client.y + 'px' }"
+      tabindex="-1"
+      role="group"
+      aria-label="添加节点"
+      :style="{
+        left: popup.client.x + 'px',
+        top: popup.client.y + 'px',
+        width: addMenuSize.width + 'px',
+        '--picker-height': addMenuSize.height + 'px',
+      }"
       @keydown="browse"
       @contextmenu.stop.prevent
     >
-      <input ref="query" v-model="needle" placeholder="搜索兼容节点" aria-label="搜索兼容节点" />
-      <NodeChoice v-for="[k] in options" :kind="k" :key="k" v-model="preview" @add="place" />
-      <p v-if="!options.length">没有匹配的节点</p>
+      <label class="filter">
+        <Search :size="15" />
+        <input ref="query" v-model="needle" placeholder="搜索兼容节点" aria-label="搜索兼容节点" />
+      </label>
+      <div class="node-results scroll">
+        <section v-for="section in options" :key="section.name">
+          <h4 v-if="options.length > 1">
+            {{ section.name }}
+            <small>{{ section.kinds.length }}</small>
+          </h4>
+          <NodeChoice v-for="k in section.kinds" :kind="k" :key="k" v-model="preview" @add="place" />
+        </section>
+        <p v-if="!options.length">没有匹配的节点</p>
+      </div>
     </div>
   </div>
+  <NodeMenu v-if="nodeMenu" :x="nodeMenu.x" :y="nodeMenu.y" @close="nodeMenu = undefined" />
+  <PresetDialog v-if="presetRequest" :request="presetRequest" @close="presetRequest = undefined" />
   <CardEditor
     v-if="editedNode"
     :key="editedNode.id"

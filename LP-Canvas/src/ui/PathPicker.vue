@@ -13,6 +13,7 @@ const props = defineProps<{
   value?: Value
   disabled?: boolean
   role?: string
+  includeModels?: boolean
   pastePath?: boolean
   direct?: boolean
   controlId?: string
@@ -25,7 +26,12 @@ const values = computed<string[]>(() =>
 )
 const role = computed(() => props.role || roleFor(props.field))
 const list = computed(() =>
-  roots.value.filter((r) => r.role === role.value || (role.value === 'restore' && r.role === 'output')),
+  roots.value.filter(
+    (r) =>
+      r.role === role.value ||
+      (role.value === 'restore' && r.role === 'output') ||
+      (props.includeModels && r.role === 'models'),
+  ),
 )
 const absolute = ref('')
 const canPaste = computed(
@@ -199,7 +205,12 @@ function drop(v: string) {
         {{ multi ? '添加目录' : suffix(field) ? '选择本地资源' : '选择本地目录' }}
       </button>
     </template>
-    <Modal v-if="open" :title="'选择' + roles[role] + '资源'" class="paths" @close="dismiss">
+    <Modal
+      v-if="open"
+      :title="includeModels ? '选择 LoRA / LoKr 权重' : '选择' + roles[role] + '资源'"
+      class="paths"
+      @close="dismiss"
+    >
       <div v-if="current" class="path-crumb">
         <button title="返回上级" :disabled="busy" @click="go(current.split('/').slice(0, -1).join('/'))">
           <ArrowUp :size="16" />
@@ -217,7 +228,10 @@ function drop(v: string) {
           <FolderOpen :size="15" />
           <span>当前{{ multi ? '待替换的目录' : '绑定' }}　{{ resolved(existing!) }}</span>
         </button>
-        <p>从已授权的{{ roles[role] }}目录选择。{{ multi && existing ? '选中后仅替换这一项。' : '' }}</p>
+        <p v-if="includeModels">从已授权的模型、恢复来源或训练输出目录选择 .safetensors 文件。</p>
+        <p v-else>
+          从已授权的{{ roles[role] }}目录选择。{{ multi && existing ? '选中后仅替换这一项。' : '' }}
+        </p>
       </template>
       <div v-if="canPaste && !current" class="flex-row paste-path">
         <input
@@ -231,7 +245,7 @@ function drop(v: string) {
         </button>
       </div>
       <p v-if="err" role="alert" class="error">{{ err }}</p>
-      <p v-if="busy" role="status">正在读取{{ roles[role] }}目录…</p>
+      <p v-if="busy" role="status">正在读取{{ includeModels ? '权重' : roles[role] }}目录…</p>
       <div v-if="current">
         <div class="path-tools" v-if="extended || count > 8">
           <label>

@@ -4,6 +4,7 @@ import os
 import sqlite3
 import sys
 import threading
+from dataclasses import asdict
 from pathlib import Path
 
 from lp_trainer.cli import main
@@ -15,6 +16,7 @@ from lp_trainer.runtime import event
 from .documents import publish_documents
 from .errors import require
 from .inspection import authorized, check_data, check_inputs, check_plan
+from .live import Boundary
 from .processes import job, locks
 from .store import Store, owned
 from .submission import verify_config
@@ -63,15 +65,22 @@ def execute(store, key, stage, actor, token):
     )
 
     def stage_ready(run):
+        if stage == "train":
+            run.boundary = Boundary(store, key, actor, connection)
         if stage == STAGES[0] and record.get("documents"):
             publish_documents(run, key, directory, record)
 
+    def verify(checked):
+        check_inputs(identity, checked)
+        if stage == STAGES[0] and record["approved"] and (record["plan"].get("pending") or checked.state):
+            store.confirm_plan(key, actor, asdict(checked.plan), checked.state["step"] if checked.state else 0)
+
     watcher.start()
     try:
-        with limited_to(
+        with store.connection() as connection, limited_to(
             authorized(roots),
             lambda plan: check_plan(identity, plan, record["approved"]),
-            lambda checked: check_inputs(identity, checked),
+            verify,
             lambda rows, tags: check_data(identity, rows, tags),
         ):
             code = main(args, stage_ready=stage_ready)

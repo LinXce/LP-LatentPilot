@@ -2,22 +2,15 @@
 import { ref, computed } from 'vue'
 import PixelGlyph from './PixelGlyph.vue'
 import NodeChoice from './NodeChoice.vue'
-import { useNodeBrowse } from './nodeBrowse'
-import { Search, ChevronDown, PanelLeftClose } from '@lucide/vue'
-import { groups } from '../flow/visual'
+import { useNodeBrowse, nodeSections } from './nodeBrowse'
+import { Search, ChevronDown, PanelLeftClose, BookMarked } from '@lucide/vue'
+import { openPresets, canUsePresets } from '../flow/presetActions'
 import { matchesNode } from '../client'
 import { library, current, readonly } from '../flow/editor'
 const emit = defineEmits<{ place: [kind: string] }>()
 const needle = ref(''),
   closed = ref(new Set<string>())
-const found = computed(() =>
-  groups
-    .map((g) => ({
-      ...g,
-      kinds: g.kinds.filter((k) => matchesNode.value(k, needle.value)),
-    }))
-    .filter((g) => g.kinds.length),
-)
+const found = computed(() => nodeSections((k) => matchesNode.value(k, needle.value)))
 const { preview, browse } = useNodeBrowse(needle)
 function toggle(name: string) {
   if (needle.value) return
@@ -36,6 +29,15 @@ function toggle(name: string) {
       <Search :size="15" />
       <input v-model="needle" placeholder="搜索节点" aria-label="搜索节点" aria-describedby="node-usage" />
     </label>
+    <button
+      v-if="canUsePresets && !readonly"
+      class="my-presets"
+      title="我的预设"
+      @click="openPresets('insert', [])"
+    >
+      <BookMarked :size="14" />
+      我的预设
+    </button>
     <div id="node-usage" class="node-usage">
       {{ readonly ? '只读快照 · 可查看节点' : '点名称查看 · 点 + 添加' }}
     </div>

@@ -42,7 +42,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.enterContext(redirect_stdout(io.StringIO()))
         self.enterContext(patch("socket.socket.connect", side_effect=AssertionError("network")))
 
-    def task(self, method="lora", *, sample=False):
+    def task(self, method="lora", *, sample=False, export_ema=None):
         path = self.path
         if method == "lokr":
             cfg = self.path.read_text(encoding="utf8").replace(
@@ -52,6 +52,8 @@ class DiagnosticsTests(unittest.TestCase):
             path.write_text(cfg, encoding="utf8")
         cfg = config.load(path)
         cfg["training"].update(ema_window=0.5, max_steps=3)
+        if export_ema is not None:
+            cfg["output"]["export_ema"] = export_ema
         if sample:
             cfg["sample"].update(prompts=["blue"], negative_prompt="red",
                                  width=64, height=64, steps=2, skip_layer=-1)
@@ -86,6 +88,22 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertEqual(report["status"], "running")
             self.assertEqual(report["stage"], "cache-text")
             self.assertFalse(report["artifacts_checked"])
+
+    def test_recovery_respects_normal_only_exports_but_still_checks_ema_state(self):
+        for method in ("lora", "lokr"):
+            with self.subTest(method):
+                task = self.task(method, export_ema=False)
+                report = summarize_run(task.directory)
+                self.assertEqual(report["issues"], [])
+                self.assertEqual(sorted((e["step"], e["ema"]) for e in report["exports"]),
+                                 [(2, False), (3, False)])
+                state = task.directory / "checkpoints/step_00000003"
+                destination = self.root / f"normal-only-{method}"
+                info = recover_exports(state, destination)
+                self.assertEqual(info["exports"], [next(e["path"] for e in report["exports"] if e["final"])])
+                self.assertFalse(list(destination.rglob("*-ema*.safetensors")))
+                (state / "ema.safetensors").unlink()
+                self.assertEqual(summarize_run(task.directory)["integrity"], "failed")
 
     def test_validate_and_recover_both_export_families_without_a_backbone(self):
         for method in ("lora", "lokr"):

@@ -6,10 +6,11 @@ import stat
 import threading
 from pathlib import Path
 
-from lp_trainer.files import plain_path, read_json
+from lp_trainer.files import plain_path
 
 from .cache_cleanup import KINDS, Cleanup
 from .errors import require
+from .output_location import matches_run
 
 _GROUPS = (*KINDS, "models", "private", "checkpoints", "exports", "samples", "other")
 _RUN_GROUPS = {"cache": "private", "checkpoints": "checkpoints", "exports": "exports", "samples": "samples"}
@@ -78,8 +79,7 @@ def overview(roots, store):
             folder = plain_path(Path(row["directory"]))
             roots.reference(folder, ("output",))
             # Don't walk an unrelated directory if a historical folder was replaced.
-            record = plain_path(folder / "resolved.json")
-            if record.stat().st_size > 4 * 2**20 or read_json(record).get("run_id") != row["id"]:
+            if not matches_run(folder, row["id"]):
                 budget["skipped"] += 1
                 continue
         except (OSError, ValueError, RecursionError):

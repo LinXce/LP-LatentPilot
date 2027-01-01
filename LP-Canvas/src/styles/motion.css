@@ -20,7 +20,7 @@ textarea,
 button:active:not(:disabled, .nav-shade, .rail-link, .grab, .job, .flowname, .stage button) {
   scale: 0.96;
 }
-button.primary:active:not(:disabled) {
+button:is(.primary, .check-run):active:not(:disabled) {
   box-shadow: 0 0 var(--offset);
 }
 :is(

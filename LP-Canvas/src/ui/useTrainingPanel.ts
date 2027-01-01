@@ -1,10 +1,17 @@
 import { computed, nextTick, ref, watch, useTemplateRef } from 'vue'
 import { add, current, doc, focus, readonly } from '../flow/editor'
-import { parameterRows, matchingRows, optionalParameter, changedParameter } from '../flow/parameterRows'
+import {
+  parameterRows,
+  matchingRows,
+  modifiedRows,
+  optionalParameter,
+  changedParameter,
+} from '../flow/parameterRows'
 import { hasSettings, inputPosition, optionalSettings, parameterSections } from '../flow/parameterSections'
 import { specs } from '../client'
 import { runTarget, review } from './setup'
 import { motion } from '../theme'
+import { sinks } from '../flow/outputLinks'
 
 export const modes = [
   { id: 'common', name: '常用' },
@@ -29,7 +36,11 @@ export function useTrainingPanel() {
   async function attach(kind: string) {
     const task = runTarget.value
     if (!task || !available.value.includes(kind)) return
-    const n = add(kind, inputPosition(doc.value, task, kind), { node: task.id, id: kind, side: 'in' })
+    const n = add(kind, inputPosition(doc.value, task, kind), {
+      node: task.id,
+      id: kind,
+      side: sinks.includes(kind) ? 'out' : 'in',
+    })
     if (!n) return
     search.value = ''
     if (mode.value === 'changed') mode.value = 'common'
@@ -61,7 +72,7 @@ export function useTrainingPanel() {
           ? rows
           : matchingRows(rows, q)
         : mode.value === 'changed'
-          ? rows.filter((r) => r.modified)
+          ? modifiedRows(rows)
           : mode.value === 'all' || showAll
             ? rows
             : rows.filter((r) => !optionalParameter(r))

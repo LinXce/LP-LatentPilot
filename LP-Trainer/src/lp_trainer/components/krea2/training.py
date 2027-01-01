@@ -82,8 +82,11 @@ class KreaSession(FlowSession):
         self.model = model
 
     def preview(self, reader, step, epoch):
-        sample = self.run.cfg["sample"]
         stride = self.run.component.stride
-        tokens = (sample["width"] // stride) * (sample["height"] // stride)
+
+        def schedule_for(sample):
+            tokens = (sample["width"] // stride) * (sample["height"] // stride)
+            return lambda n, shift: sigmas(n, shift, tokens)
+
         return sampling.preview(self.run, self.model, reader, self.device, step, epoch,
-                                image_factory=Images, schedule=lambda n, shift: sigmas(n, shift, tokens))
+                                image_factory=Images, schedule_for=schedule_for)

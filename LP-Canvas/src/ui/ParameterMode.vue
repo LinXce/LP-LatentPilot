@@ -1,121 +1,66 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { readonly } from '../flow/editor'
-import { fieldsFor, switchDuration, switchSize } from '../flow/fields'
-import { durationKey, durationValue, epochs, isDuration, steps, type DurationKey } from '../flow/duration'
-import {
-  sizeKey,
-  resolutionKey,
-  mpKey,
-  alignedSide,
-  rememberedMP,
-  mpForSide,
-  type SizeKey,
-} from '../flow/size'
+import { fieldsFor, switchDuration, switchSize, switchWarmup } from '../flow/fields'
+import { durationValue, isDuration, steps } from '../flow/duration'
+import { isWarmup, warmupValue, warmupRatio } from '../flow/warmup'
+import { unitFor, type UnitKey } from '../flow/parameterUnits'
+import { resolutionKey, mpKey, alignedSide, rememberedMP, mpForSide } from '../flow/size'
 import type { Block } from '../flow/types'
+import ModeButtons from './ModeButtons.vue'
 
-const props = defineProps<{ node: Block; disabled?: boolean; compact?: boolean; duration?: boolean }>()
-const mode = computed(() => (props.duration ? durationKey(props.node.params) : sizeKey(props.node.params)))
+const props = defineProps<{ node: Block; name: string; disabled?: boolean; compact?: boolean }>()
+const unit = computed(() => unitFor(props.name)!)
+const fields = computed(() => fieldsFor(props.node))
 const choices = computed(() =>
-  props.duration
-    ? ([
-        { key: steps, label: '步数' },
-        { key: epochs, label: '轮次' },
-      ] as const)
-    : ([
-        { key: resolutionKey, label: '分辨率' },
-        { key: mpKey, label: 'MP' },
-      ] as const),
+  unit.value.keys.map((key, index) => {
+    const label = unit.value.names[index]
+    const available = !!fields.value[key]
+    return {
+      key,
+      label,
+      name: '按' + label + '设置',
+      disabled: !available,
+      hint: available ? hint(key) : '当前服务不支持此单位',
+    }
+  }),
 )
-function select(key: SizeKey | DurationKey) {
+function select(key: UnitKey) {
   if (isDuration(key)) switchDuration(props.node, key)
+  else if (isWarmup(key)) switchWarmup(props.node, key)
   else switchSize(props.node, key)
 }
-function hint(key: SizeKey | DurationKey) {
+function hint(key: UnitKey) {
+  const active = key === props.name
+  const f = fields.value
   if (isDuration(key)) {
-    if (!fieldsFor(props.node)[key]) return '当前服务不支持此单位'
-    if (key === mode.value) return key === steps ? '每次优化器更新计 1 步' : '完整遍历一次训练数据计 1 轮'
-    return (
-      '切换后使用 ' +
-      durationValue(props.node, key, fieldsFor(props.node)) +
-      (key === steps ? ' 步' : ' 轮')
-    )
+    if (active) return key === steps ? '每次优化器更新计 1 步' : '完整遍历一次训练数据计 1 轮'
+    return '切换后使用 ' + durationValue(props.node, key, f) + (key === steps ? ' 步' : ' 轮')
   }
-  if (key === mode.value)
+  if (isWarmup(key)) {
+    if (active)
+      return key === warmupRatio ? '按总步数的比例预热，0.05 表示 5%' : '按优化器更新次数预热，0 关闭'
+    const value = warmupValue(props.node, key, f)
+    return value
+      ? '切换后使用 ' + value + (key === warmupRatio ? ' 的预热比例' : ' 步预热')
+      : '切换后填入预热值，0 关闭'
+  }
+  if (active)
     return key === resolutionKey ? '按参考边长的平方限制像素数' : '直接限制总像素数，1 MP 为 100 万像素'
-  const fields = fieldsFor(props.node)
   if (key === resolutionKey)
-    return '切换后向下对齐到 ' + alignedSide(Number(props.node.params[mpKey]), fields[key]) + ' px'
-  const side = Number(props.node.params[resolutionKey] ?? fields[resolutionKey].default)
-  return '切换后使用 ' + (rememberedMP(props.node, side, fields) ?? mpForSide(side)) + ' MP'
+    return '切换后向下对齐到 ' + alignedSide(Number(props.node.params[mpKey]), f[key]) + ' px'
+  const side = Number(props.node.params[resolutionKey] ?? f[resolutionKey].default)
+  return '切换后使用 ' + (rememberedMP(props.node, side, f) ?? mpForSide(side)) + ' MP'
 }
 </script>
 <template>
-  <div
-    class="parameter-mode"
-    :class="[duration ? 'duration-mode' : 'size-mode', { compact }]"
-    role="group"
-    :aria-label="duration ? '训练总量单位' : '尺寸模式'"
-  >
-    <button
-      v-for="choice in choices"
-      :key="choice.key"
-      type="button"
-      :disabled="readonly || disabled || !fieldsFor(node)[choice.key]"
-      :aria-label="'按' + choice.label + '设置'"
-      :aria-pressed="mode === choice.key"
-      :title="hint(choice.key)"
-      @click="select(choice.key)"
-    >
-      {{ choice.label }}
-    </button>
-  </div>
+  <ModeButtons
+    :class="unit.id + '-mode'"
+    :active="name as UnitKey"
+    :title="unit.title"
+    :choices="choices"
+    :compact="compact"
+    :disabled="readonly || disabled"
+    @choose="select"
+  />
 </template>
-<style scoped>
-.parameter-mode {
-  flex: none;
-  display: inline-flex;
-  padding: 2px;
-  background: var(--raised);
-  border: 1px solid var(--line);
-  align-items: stretch;
-  gap: 1px;
-}
-.parameter-mode button {
-  display: block;
-  min-height: 27px;
-  padding: 0 9px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
-  border: 0;
-  white-space: nowrap;
-}
-.parameter-mode button:hover:not(:disabled) {
-  color: var(--a);
-  background: var(--tint-bg);
-}
-.parameter-mode button[aria-pressed='true'] {
-  color: var(--a);
-  background: var(--surface);
-  font-weight: 600;
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 9%, transparent);
-}
-.parameter-mode.compact {
-  border: 0;
-  padding: 0;
-  background: transparent;
-}
-.parameter-mode.compact button {
-  min-height: 22px;
-  padding: 0 5px;
-  font-size: 11.5px;
-}
-.duration-mode.compact button {
-  padding-inline: 3px;
-}
-.duration-mode.compact button[aria-pressed='true'] {
-  background: var(--klein);
-  color: white;
-}
-</style>

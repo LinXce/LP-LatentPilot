@@ -1,5 +1,5 @@
+import { captureSave } from './save-picker.mjs'
 import { browser } from './chrome.mjs'
-import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
@@ -70,16 +70,34 @@ try {
   await page.keyboard.press('Control+s')
   await page.getByText(/已备份到最近草稿/).waitFor()
   assert.equal(downloads, 0)
-  const file = page.waitForEvent('download')
+  const readSaved = await captureSave(page)
   await page.locator('.flowname').click()
   assert.ok(await page.getByRole('button', { name: '导入原生配置', exact: true }).isDisabled())
   await page.locator('.export-workflow').click()
-  assert.ok((await file).suggestedFilename().endsWith('.lpflow.json'))
-  const graph = JSON.parse(await readFile(await (await file).path(), 'utf8'))
+  assert.ok((await readSaved()).name.endsWith('.lpflow.json'))
+  const graph = JSON.parse((await readSaved()).content)
   const data = graph.nodes.find((n) => n.kind === 'dataset')
   assert.equal(data.params['data.megapixels'], 0.777777)
   assert.ok(!Object.hasOwn(data.params, 'data.resolution'))
   assert.equal(data.inactive, undefined)
+  await page.evaluate(() => {
+    window.showSaveFilePicker = async () => {
+      throw new DOMException('cancel', 'AbortError')
+    }
+  })
+  await page.locator('.flowname').click()
+  await page.locator('.export-workflow').click()
+  const text = page.getByLabel('待导出内容')
+  assert.equal(await text.count(), 0)
+  await page.evaluate(() => {
+    window.showSaveFilePicker = undefined
+  })
+  await page.locator('.flowname').click()
+  await page.locator('.export-workflow').click()
+  assert.equal(JSON.parse(await text.inputValue()).id, graph.id)
+  await page.keyboard.press('Escape')
+  await text.waitFor({ state: 'hidden' })
+  assert.equal(downloads, 0)
   await page.keyboard.press('Control+o')
   const local = page.locator('dialog.new-workflow')
   await local.getByText('连接本机引擎后可查看已保存的工作流。').waitFor()

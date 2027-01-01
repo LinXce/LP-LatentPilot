@@ -56,6 +56,15 @@ _BLOCK = {
 _ORIGINAL = re.compile(r"^(blocks|txtfusion\.(?:layerwise|refiner)_blocks)\.(\d+)\.(.+)$")
 
 
+def original_projection(name):
+    """ComfyUI's Krea model uses the original module paths internally."""
+    prefix, index, stem = name.split(".", 2)
+    if prefix != "transformer_blocks":
+        raise ValueError("不支持的 Krea 2 投影名")
+    suffix = next(original for original, value in _BLOCK.items() if value == stem)
+    return f"blocks.{index}.{suffix}"
+
+
 def dit_key(key):
     """Accept original single-file or Diffusers naming. Leave unknown keys for strict validation."""
     key = key.removeprefix("model.diffusion_model.").removeprefix("diffusion_model.")

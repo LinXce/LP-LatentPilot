@@ -55,8 +55,8 @@ class Scheduler:
         if not item:
             return 3
         key = item["id"]
-        directory = job(self.store.home, key)
         if item["status"] != "queued":
+            directory = job(self.store.home, key)
             # The durable owner changes state while holding its own lock. A dead
             # supervisor may leave a worker. Wait for that worker as well.
             if any(lock_held(directory / f) for f in ("supervisor.lock", "worker.lock")):
@@ -74,6 +74,7 @@ class Scheduler:
         actor = self.store.claim(key)
         if actor:
             try:
+                directory = job(self.store.home, key)
                 directory.mkdir(exist_ok=True)
                 with plain_path(directory / "supervisor.log").open("ab") as log:
                     self.active = spawn("runner", self.store.home, key, actor, log)

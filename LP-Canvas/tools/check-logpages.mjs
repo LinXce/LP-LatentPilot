@@ -50,6 +50,16 @@ await withPage(async (page, server) => {
     assert.ok(entries.length <= 120)
     pages.unshift(...entries)
   }
+  const heights = await page
+    .locator('.log-line[data-event="stage"]')
+    .evaluateAll((rows) => rows.map((el) => el.getBoundingClientRect().height))
+  assert.ok(heights.length && heights.every((height) => height < 80), 'stage rows must size to their text')
+  assert.equal(await page.locator('.log-line.stage').count(), 0)
+  const ready = page.locator('.log-line[data-event="prepared"]')
+  assert.ok((await ready.boundingBox()).height < 80)
+  await ready.locator('summary').click()
+  assert.match(await ready.locator('span').innerText(), /estimates/)
+  await ready.locator('summary').click()
   assert.deepEqual(
     pages,
     Array.from({ length: row.seq }, (_, i) => i + 1),

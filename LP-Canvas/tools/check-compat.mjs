@@ -1,3 +1,4 @@
+import { captureSave } from './save-picker.mjs'
 import { withPage } from './with-engine.mjs'
 import { fixture, loadNative, http } from './flows.mjs'
 import assert from 'node:assert/strict'
@@ -10,9 +11,9 @@ await withPage(async (page, server) => {
   const button = (name) => page.getByRole('button', { name, exact: true })
   await loadNative(page, opts.native.replace('name = "same"', 'name = "private-name-qa"'))
   await page.locator('.connection').click()
-  const save = page.waitForEvent('download')
+  const readSaved = await captureSave(page)
   await button('导出诊断').click()
-  const text = await readFile(await (await save).path(), 'utf8')
+  const text = (await readSaved()).content
   const report = JSON.parse(text)
   assert.equal(report.canvas, pkg.version)
   assert.equal(report.environment.engine_version, builtIn.capabilities.engine_version)
@@ -60,7 +61,7 @@ await withPage(async (page, server) => {
   await page.getByText('请连接支持存储管理的本机引擎。').waitFor()
   assert.equal(await button('预览清理').count(), 0)
   await page.keyboard.press('Escape')
-  await page.locator('.settings-dialog').waitFor({ state: 'hidden' })
+  await page.locator('.settings-page').waitFor({ state: 'hidden' })
   await button('新建工作流').click()
   const picker = page.locator('dialog.new-workflow')
   assert.equal(await picker.locator('.tier-filter').count(), 0)
@@ -135,6 +136,9 @@ await withPage(async (page, server) => {
       ![
         'control',
         'output_sink',
+        'training_sinks',
+        'prompt_sizes',
+        'device_monitor',
         'modules',
         'preview',
         'lora_design',
@@ -152,6 +156,14 @@ await withPage(async (page, server) => {
   legacy.nodes.train.inputs.splice(2, 0, policy)
   legacy.nodes.output.inputs = legacy.nodes.output.inputs.filter((p) => p.id !== 'output')
   legacy.nodes.output.outputs = [policy]
+  const sample = legacy.nodes.train.outputs.find((p) => p.id === 'sample')
+  legacy.nodes.train.outputs = legacy.nodes.train.outputs.filter(
+    (p) => !['sample', 'checkpoint'].includes(p.id),
+  )
+  legacy.nodes.train.inputs.push(sample)
+  legacy.nodes.sample.inputs = legacy.nodes.sample.inputs.filter((p) => p.id !== 'sample')
+  legacy.nodes.sample.outputs = [sample]
+  delete legacy.nodes.checkpoint
   delete legacy.components.base_models
   legacy.components.compatibility = legacy.components.compatibility.filter((pair) =>
     pair.base_model.startsWith('moss_'),
@@ -171,6 +183,9 @@ await withPage(async (page, server) => {
   await page.reload()
   await page.locator('.connection i.lit').waitFor()
   assert.equal(await page.locator('.library .entry').count(), 14)
+  assert.equal(await page.locator('.device-summary').count(), 0)
+  assert.equal(await page.locator('.block.train [data-pin=checkpoint]').count(), 0)
+  await page.locator('.block.train [data-pin=sample][data-side=out]').waitFor()
   assert.equal(await page.locator('.block button.split').count(), 0)
   const filter = page.locator('.library input')
   for (const text of ['anima', 'krea2']) {

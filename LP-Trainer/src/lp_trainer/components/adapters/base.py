@@ -1,9 +1,10 @@
 """Contracts shared by low-rank and future projection-based fine-tuning methods."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar, Iterable, Protocol
+from typing import ClassVar, Protocol
 
 from ..base import BaseModel, Field
 

@@ -8,7 +8,7 @@ from lp_trainer.components.registry import REGISTRY
 from lp_trainer.config import parse_value
 from lp_trainer.data.size import inactive_size
 
-from .catalog import NODES, SPECIAL, SUBSET, catalog
+from .catalog import MODULES, NODES, SINKS, SPECIAL, SUBSET, catalog
 from .compiler import field_object
 from .errors import require
 from .resources import path_role, required_at_binding
@@ -24,12 +24,14 @@ POSITIONS = {
     "train": (708, 80),
     "optimizer": (0, 716),
     "runtime": (332, 716),
-    "sample": (668, 716),
-    "weights": (666, 484),
-    "state": (666, 484),
+    "checkpoint": (1078, 356),
+    "sample": (1078, 682),
+    "prompts": (706, 746),
+    "weights": (334, 462),
+    "state": (334, 462),
 }
 DEST = {"model": "adapter", "subset": "dataset", "dataset": "train", "adapter": "train",
-        "layer_group": "adapter"}
+        "layer_group": "adapter", "prompts": "sample"}
 
 
 def _ref(roots, key, value, base):
@@ -63,6 +65,8 @@ def _split(raw, base, roots, fields):
                 "请将 output.directory 改为 output.parent，画布为每次任务创建新目录",
             )
             value = parse_value(key, field_object(spec), value)
+            if key == "training.extra_steps" and not value:
+                continue
             if spec["path"]:
                 value = _ref(roots, key, value, base)
             if key == "model.search_dirs":
@@ -103,6 +107,13 @@ def import_native(roots, content, base_ref=None):
     selected = REGISTRY.resolve(raw, base=base or roots.home)
     fields = catalog(selected.model.id, selected.adapter.id)["fields"]
     grouped, subsets, defaults = _split(raw, base, roots, fields)
+    sample = grouped.get("sample", {})
+    if sample.get("sample.prompts"):
+        grouped["prompts"] = {k: sample.pop(k) for k in MODULES["prompts"].fields if k in sample}
+    elif sample:
+        # Resolved v1 TOML may include a whole inactive [sample] section.
+        # An explicit empty inline list preserves that state without inventing a prompt.
+        sample.setdefault("sample.prompts", [])
     inactive_size(grouped.get("dataset", {}))
     groups = raw.get("lora", {}).get("groups", [])
     require(isinstance(groups, list), "lora.groups 必须是列表")
@@ -125,8 +136,8 @@ def import_native(roots, content, base_ref=None):
         spec = NODES[kind]
         block = dict(id=key, kind=kind, version=spec["version"], params=params, x=x, y=y + offset)
         blocks.append(block)
-        if kind == "output":
-            edges.append(dict(source="train", target=key, port="output", out="output"))
+        if kind in SINKS:
+            edges.append(dict(source="train", target=key, port=kind, out=kind))
         elif kind != "train":
             out = spec["outputs"][0]["id"]
             port = "initial" if kind in ("state", "weights") else out
@@ -134,7 +145,7 @@ def import_native(roots, content, base_ref=None):
         return block
 
     for kind, params in grouped.items():
-        offset = max(0, len(items) - 2) * 238 if kind in ("optimizer", "runtime", "sample") else 0
+        offset = max(0, len(items) - 2) * 238 if kind in ("optimizer", "runtime", "sample", "prompts") else 0
         if groups and kind == "adapter":
             for k in ("components.adapter", "lora.blocks", "lora.targets", "lora.projections"):
                 params.pop(k, None)

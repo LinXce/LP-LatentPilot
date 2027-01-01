@@ -8,12 +8,16 @@ import {
   type DurationKey,
 } from './duration'
 import { branchIndex } from './branches'
+import { isUnit } from './parameterUnits'
+import { intervalState, intervalEdit, intervalChange, intervalFor, type IntervalMode } from './intervals'
+import { editorDefault } from './parameterInfo'
+import { isWarmup, warmupChange, warmupConflict, warmupKey, warmupValue, type WarmupKey } from './warmup'
 import { providers } from './valueLinks'
 import { updateMode } from './conditional'
 export { enabled } from './conditional'
 import type { Block, Field, Value } from './types'
 import { changeMethod, changeModel } from './modelSwitch'
-import { adapterKey, modelKey, offline, selection } from './graph'
+import { adapterKey, modelKey, offline, resetOverride, selection } from './graph'
 import { doc, edit, patch, readonly } from './editor'
 import { snapshot, notify } from '../client'
 export function catalogFor(n: Block) {
@@ -52,6 +56,19 @@ export function switchSize(n: Block, next: SizeKey) {
     notify(error)
   }
 }
+export function switchWarmup(n: Block, key: WarmupKey) {
+  const live = branchIndex(doc.value).byId.get(n.id)
+  if (readonly.value || !live || (!warmupConflict(live.params) && warmupKey(live.params) === key)) return
+  const fields = fieldsFor(live)
+  if (fields[key]) patch(n.id, warmupChange(live, key, fields, warmupValue(live, key, fields)))
+}
+export function switchInterval(n: Block, mode: IntervalMode) {
+  const live = branchIndex(doc.value).byId.get(n.id)
+  if (readonly.value || !live || live.kind !== n.kind) return
+  const fields = fieldsFor(live)
+  const state = intervalState(live, fields, providers(doc.value, live))
+  if (state && state.mode !== mode) patch(live.id, intervalChange(live, state, mode, fields))
+}
 export function setField(source: Block, key: string, value?: Value) {
   // A blur and click may update two fields of this node in one event turn.
   const n = branchIndex(doc.value).byId.get(source.id)
@@ -64,7 +81,19 @@ export function setField(source: Block, key: string, value?: Value) {
     patch(n.id, sizeChange(n, key, fieldsFor(n), value))
     return
   }
+  if (isWarmup(key)) {
+    patch(n.id, warmupChange(n, key, fieldsFor(n), value))
+    return
+  }
+  if (intervalFor(key)) {
+    const state = intervalState(n, fieldsFor(n), providers(doc.value, n))
+    if (state && (state.steps === key || state.epochs === key)) {
+      patch(n.id, intervalEdit(n, state, key, value))
+      return
+    }
+  }
   const params = { ...n.params }
+  value ??= resetOverride(key)
   if (n.kind === 'value') {
     const f = fieldsFor(n)[key]
     if (!f) return
@@ -72,7 +101,7 @@ export function setField(source: Block, key: string, value?: Value) {
     return
   }
   if (key === adapterKey || key === modelKey) {
-    const base = key === adapterKey ? 'lora' : 'moss_image_base'
+    const base = String(editorDefault(key, fieldsFor(n)[key]))
     const prev = String(params[key] ?? base),
       next = String(value ?? base)
     if (prev === next) return
@@ -109,6 +138,7 @@ export function parsed(text: string, f: Field, key: string): Value | undefined {
     if (f.maximum !== null && value > f.maximum) throw Error('最大值为 ' + f.maximum)
     if (f.multiple_of && value % f.multiple_of !== 0) throw Error('请输入 ' + f.multiple_of + ' 的倍数')
     if (key === mpKey && !validMP(value)) throw Error('MP 最多保留 6 位小数')
+    if (key === 'data.validation_split' && value >= 1) throw Error('验证集比例必须小于 1')
     return value
   }
   return text
@@ -137,7 +167,7 @@ export function commitField(n: Block, key: string, e: Event) {
         throw Error('请每行填写一个整数层号')
       v = lines.length ? (key.endsWith('.blocks') ? lines.map(Number) : lines) : undefined
     }
-    if ((isSize(key) || isDuration(key)) && v === n.params[key]) return
+    if (isUnit(key) && v === n.params[key]) return
     setField(n, key, v)
   } catch (err) {
     const issue = err instanceof Error ? err.message : String(err)

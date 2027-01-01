@@ -1,0 +1,239 @@
+"""Read-only workload forecast. All schedule counts are O(1) in the number of updates."""
+
+import json
+import logging
+import math
+import shutil
+import sqlite3
+import time
+from pathlib import Path
+from statistics import median
+
+from lp_trainer.files import fingerprint
+from lp_trainer.plan import exports_ema, preview_due
+
+
+def _ticks(start, end, steps, period):
+    """Count the union of both period schedules in (start, end]."""
+    def count(every):
+        return end // every - start // every if every > 0 and start < end else 0
+
+    return count(steps) + count(period) - (count(math.lcm(steps, period)) if steps and period else 0)
+
+
+def workload(cfg, plan, start):
+    last = plan["total_steps"]
+    per = plan["steps_per_epoch"]
+    args = cfg["training"]
+    sample = cfg["sample"]
+    steps, epochs = args["save_every"], args["save_every_epochs"]
+    ss, se = args["checkpoint_every"], args["checkpoint_every_epochs"]
+    # A terminal save overrides cadence, even when terminal checkpoints are disabled.
+    weight = _ticks(start, last - 1, steps, epochs * per) + 1
+    state = _ticks(start, last - 1, steps if ss < 0 else ss, (epochs if se < 0 else se) * per)
+    state += int(args["checkpoint_at_end"])
+    prompts = sample["prompts"]
+    previews = 0
+    if prompts:
+        previews = int(sample["at_start"]) + _ticks(start, last - 1, sample["every_steps"], sample["every_epochs"] * per)
+        previews += int(preview_due(sample, last, last // per, last % per == 0, last))
+    checks = 0
+    if plan.get("validation_files"):
+        checks = _ticks(start, last - 1, cfg["data"]["validation_every"], 0) + 1
+    return {"remaining": last - start, "weights": weight * (2 if exports_ema(cfg) else 1),
+            "states": state, "images": previews * len(prompts), "validation": checks}
+
+
+def _prompt_pixels(sample):
+    return sum(row["width"] * row["height"] if isinstance(row, dict)
+               else sample["width"] * sample["height"] for row in sample["prompts"])
+
+
+def cache_space(model, checked):
+    """Private cache size, using the same content keys as encode(). No extra filesystem pass."""
+    cfg = checked.parts["transformer"]["config"]
+    items = checked.manifest
+    sizes = {"F32": 4, "F16": 2, "BF16": 2}
+    latents = masks = tokens = 0
+    shapes, text, alpha = set(), set(), set()
+    average = (checked.token_stats or {}).get("average")
+    approximate = False
+    for row in items["samples"]:
+        w, h = row["bucket"]
+        area = (w // model.stride) * (h // model.stride)
+        if row["latents"] not in shapes:
+            latents += area * cfg["latent_channels"]
+            shapes.add(row["latents"])
+        if "mask" in row and row["mask"] not in alpha:
+            masks += area
+            alpha.add(row["mask"])
+    for group in (items["samples"], items["conditions"].values()):
+        for row in group:
+            if row["text"] in text:
+                continue
+            text.add(row["text"])
+            if not row.get("text_tokens"):
+                approximate = True
+            tokens += row.get("text_tokens") or average or 0
+    latent_bytes = latents * sizes[model.cache_dtype("latents")] + masks * sizes[model.cache_dtype("mask")]
+    text_bytes = round(tokens * cfg["text_dim"] * sizes[model.cache_dtype("text")])
+    return dict(bytes=latent_bytes + text_bytes, text_estimated=approximate,
+                text_unknown=approximate and not average)
+
+
+def output_space(cfg, estimate, counts):
+    sample = cfg["sample"]
+    trainable = estimate["trainable"]
+    width = 4 if cfg["output"]["precision"] == "fp32" else 2
+    weights = trainable * width * counts["weights"]
+    # Full optimizer slots, the FP32 trainable tensors and optional EMA are separate.
+    states = counts["states"] * (4 * trainable + estimate["optimizer_bytes"] + estimate["ema_bytes"])
+    images = counts["images"] * _prompt_pixels(sample) * 3 // max(1, len(sample["prompts"]))
+    disk = dict(weights_bytes=weights, states_bytes=states, images_bytes=images, total_bytes=weights + states + images)
+    path = Path(cfg["output"]["parent"])
+    try:
+        volume = next(p for p in (path, *path.parents) if p.is_dir())
+        disk["free_bytes"] = shutil.disk_usage(volume).free
+    except (OSError, StopIteration):
+        pass
+    return disk
+
+
+def profile(cfg):
+    """Ignore output names, target length, sampling and optimizer scalar hyperparameters."""
+    runtime = {k: v for k, v in cfg["runtime"].items() if k not in ("cache_dir", "kernel_profile")}
+    args, data = cfg["training"], cfg["data"]
+    batch = {k: args.get(k) for k in (
+        "batch_size", "gradient_accumulation_steps", "max_batch_tokens", "token_bucketing",
+        "dynamic_batch_size", "drop_last", "precision", "adapter_precision", "gradient_checkpointing",
+        "optimizer", "muon_update", "muon_batch", "ema_device")}
+    batch["ema"] = bool(args.get("ema_window"))
+    method = cfg["components"]["adapter"]
+    sizes = {k: data.get(k) for k in ("resolution", "megapixels", "buckets", "max_tokens")}
+    return fingerprint([cfg["components"], cfg[method], runtime, batch, sizes])
+
+
+def measured_key(cfg):
+    return fingerprint([profile(cfg), cfg["data"], cfg["model"]])
+
+
+def _positive(x):
+    return type(x) in (float, int) and 0 < x < 1e12 and math.isfinite(x)
+
+
+def history(store, cfg, identity):
+    # One bounded indexed query. Don't load raw step logs, model files, workflows or result arrays.
+    with store.connection() as db:
+        rows = db.execute("""
+        SELECT r.updated,
+         json_extract(s.data,'$.config') AS config,
+         json_extract(s.data,'$.identity.data') AS dataset,
+         json_extract(s.data,'$.identity.hashes') AS hashes,
+         r.start_step AS start_step, json_extract(r.plan,'$.total_steps') AS total_steps,
+         json_extract(r.result,'$.metrics') AS metrics,
+         json_array_length(r.result,'$.exports') AS weights,
+         json_array_length(r.result,'$.checkpoints') AS states,
+         json_array_length(r.result,'$.samples') AS images,
+         (SELECT created FROM events WHERE run=r.id AND kind='status'
+            AND json_extract(data,'$.status')='starting' ORDER BY seq LIMIT 1) AS started,
+         EXISTS(SELECT 1 FROM events WHERE run=r.id AND kind='live') AS interactive
+        FROM runs r JOIN submissions s ON s.id=r.id
+        WHERE r.status IN ('succeeded','stopped') AND r.base_model=? AND r.adapter=? AND r.device=?
+        AND r.result IS NOT NULL AND json_valid(r.result) AND json_valid(s.data) AND json_valid(r.plan)
+        ORDER BY r.created DESC LIMIT 16""",
+                          (cfg["components"]["base_model"], cfg["components"]["adapter"],
+                           cfg["runtime"]["device"])).fetchall()
+    exact, similar = [], []
+    signature = profile(cfg)
+    for row in rows:
+        try:
+            args = json.loads(row["config"])
+            metrics = json.loads(row["metrics"])
+            if not _positive(metrics.get("updated")) or not _positive(metrics.get("update_seconds")):
+                continue
+            if any(x is not None and x != 0 and not _positive(x) for x in
+                   (metrics.get(k) for k in ("save_seconds", "preview_seconds", "validation_seconds"))):
+                continue
+            if profile(args) != signature or json.loads(row["hashes"]) != identity.get("hashes"):
+                continue
+            item = {**dict(row), "config": args, "metrics": metrics,
+                    "rate": metrics["updated"] / metrics["update_seconds"]}
+            (exact if row["dataset"] and row["dataset"] == identity.get("data") else similar).append(item)
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            continue
+    return (exact or similar), bool(exact)
+
+
+def _timings(cfg, rows, counts, estimate):
+    save, image, validation, setup, ram, vram = [], [], [], [], [], []
+    sample = cfg["sample"]
+    for row in rows:
+        m = row["metrics"]
+        if _positive(m.get("peak_process_mib")):
+            ram.append(m["peak_process_mib"])
+        if _positive(m.get("peak_reserved_mib")):
+            vram.append(m["peak_reserved_mib"])
+        # Per-run setup covers the worker, model, preparation and cache stages. Never
+        # count time spent queued or interactively paused as fixed overhead.
+        started = row["started"]
+        if not row["interactive"] and _positive(started):
+            spent = sum(m.get(k) or 0 for k in ("update_seconds", "preview_seconds", "save_seconds",
+                                                "validation_seconds"))
+            overhead = row["updated"] - started - spent
+            if 0 < overhead < 86400:
+                setup.append(overhead)
+        if _positive(m.get("save_seconds")) and row["weights"] + row["states"]:
+            save.append(m["save_seconds"] / (row["weights"] + row["states"]))
+        old = row["config"]["sample"]
+        if (counts["images"] and row["images"] and _positive(m.get("preview_seconds"))
+                and not row["interactive"] and not m.get("sample_errors") and old["prompts"]
+                and (old.get("guidance", 1) > 1) == (sample.get("guidance", 1) > 1)
+                and _prompt_pixels(old) * len(sample["prompts"]) == _prompt_pixels(sample) * len(old["prompts"])):
+            image.append(m["preview_seconds"] * sample["steps"] / (row["images"] * old["steps"]))
+        if _positive(m.get("validation_seconds")) and _positive(m.get("validation_examples")):
+            start = row["start_step"]
+            end = start + m["updated"]
+            final = int(end == row["total_steps"])
+            freq = row["config"]["data"]["validation_every"]
+            checks = _ticks(start, end - final, freq, 0) + final
+            if checks:
+                validation.append(m["validation_seconds"] / (m["validation_examples"] * checks))
+    return dict(setup=median(setup) if setup else None,
+                save=median(save) * (counts["weights"] + counts["states"]) if save else None,
+                sample=median(image) * counts["images"] if image else None,
+                validation=median(validation) * counts["validation"] * estimate if validation else None,
+                ram_mib=max(ram, default=None), reserved_mib=max(vram, default=None))
+
+
+def forecast(store, tuner, cfg, view, identity):
+    counts = workload(cfg, view["plan"], view.get("start_step", 0))
+    result = {"counts": counts, "space": output_space(cfg, view["estimates"], counts),
+              "timestamp": time.time()}
+    if cache := view.get("encoding_cache"):
+        size = cache["bytes"]
+        space = result["space"]
+        space.update(cache_bytes=size, text_estimated=cache["text_estimated"], text_unknown=cache["text_unknown"])
+        space["total_bytes"] += size
+        if cfg["runtime"].get("cache_dir"):
+            space["shared_cache_max_bytes"] = size
+    try:
+        rows, exact = history(store, cfg, identity)
+        timing = _timings(cfg, rows, counts, view.get("dataset", {}).get("validation_examples", 0))
+    except (sqlite3.DatabaseError, ArithmeticError, ValueError, TypeError, KeyError, AttributeError):
+        # Output counts and a recent probe still work without readable historical events.
+        logging.warning("无法读取历史耗时，保留本次预检的工作量和空间估计", exc_info=True)
+        rows, exact = [], False
+        timing = _timings(cfg, [], counts, 0)
+    rates = [r["rate"] for r in rows if _positive(r["rate"])]
+    probe = tuner.measurement(cfg) if tuner else None
+    source = "history" if exact else "similar"
+    if not exact and probe and _positive(probe.get("it_per_sec")):
+        rates = [probe["it_per_sec"]]
+        source = "probe"
+        if _positive(probe.get("peak_reserved_mib")):
+            timing["reserved_mib"] = probe["peak_reserved_mib"]
+    if rates:
+        result.update(source=source, rate=median(rates), rate_min=min(rates), rate_max=max(rates),
+                      observations=len(rates))
+    result["timing"] = timing
+    return result

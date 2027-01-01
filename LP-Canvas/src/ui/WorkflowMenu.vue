@@ -10,7 +10,7 @@ import {
   Workflow,
   Save,
   CopyPlus,
-  Download,
+  FileOutput,
   FileInput,
   FilePlus2,
   FolderOpen,
@@ -189,10 +189,10 @@ function keydown(e: KeyboardEvent) {
           <button
             class="export-workflow"
             aria-label="导出工作流"
-            title="下载 .lpflow.json 工作流文件"
+            title="另存 .lpflow.json 工作流文件"
             @click="exportWorkflow()"
           >
-            <Download />
+            <FileOutput />
             导出工作流
           </button>
           <button class="small-action" :disabled="!canUndo" @click="undo()">
@@ -347,19 +347,19 @@ function keydown(e: KeyboardEvent) {
     display: none;
   }
 }
-@media (max-width: 460px) {
-  .desktop .file {
+@media (max-width: 560px) {
+  .file {
     min-width: 32px;
   }
-  .desktop .flowname {
+  .flowname {
     width: 32px;
     height: 34px;
   }
-  .desktop .flowname .menu-icon {
+  .flowname .menu-icon {
     display: block;
   }
-  .desktop .flowname span,
-  .desktop .flowname .menu-arrow {
+  .flowname span,
+  .flowname .menu-arrow {
     display: none;
   }
 }

@@ -15,6 +15,18 @@ class MossImage(BaseModel):
     support = flow_support()
     shared_modulation = True
 
+    def inspect_transformer(self, paths):
+        from ...models.inputs import inspect_part
+
+        return inspect_part("transformer", paths)
+
+    def reference_shapes(self, transformer=None):
+        policy = settings.moss_policy(transformer) if transformer is not None else settings.POLICY
+        reference = policy.layout({"targets": "all"}, 0.)
+        width = policy.sizes["q"][0]
+        reference["shared_block_modulation"] = width, width * 6
+        return reference
+
     def projection_schema(self):
         result = settings.POLICY.describe()
         dim = settings.POLICY.sizes["q"][0]
@@ -36,10 +48,10 @@ class MossImage(BaseModel):
     def projection_fields(self):
         return settings.PROJECTION_FIELDS.copy()
 
-    def plan(self, model):
+    def plan(self, model, *, transformer_only=False):
         from ...models.discovery import plan_models
 
-        return plan_models(model, self.variant)
+        return plan_models(model, self.variant, transformer_only=transformer_only)
 
     def resolve(self, model, *, full, acquire=False, emit=None, plan=None):
         from ...models.discovery import CATALOG

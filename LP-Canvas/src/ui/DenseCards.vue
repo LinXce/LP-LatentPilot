@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watchPostEffect } from 'vue'
 import { theme } from '../theme'
 import type { Block } from '../flow/types'
+import type { ValueInput } from '../flow/valuePorts'
 import { rasterWindow, type BufferView } from '../flow/raster'
 import { color, width, height, socketY } from '../flow/visual'
 import { view, doc, jump } from '../flow/editor'
@@ -17,6 +18,7 @@ const props = defineProps<{
   size: { w: number; h: number }
   picked: Set<string>
   participants: Set<string>
+  sharedInputs: Map<string, ValueInput>
 }>()
 const layer = ref<HTMLCanvasElement>()
 const hovered = ref('')
@@ -99,9 +101,19 @@ watchPostEffect(() => {
     for (const side of ['in', 'out'] as const) {
       const slots = side === 'in' ? spec.inputs : spec.outputs
       for (let i = 0; i < slots.length; i++) {
-        ctx.fillStyle = color(slots[i].id)
+        const id = slots[i].id
+        const shared = side === 'in' && id === 'value'
+        const input = shared ? props.sharedInputs.get(n.id) : undefined
+        if (shared && !input) continue
+        const radius = input?.suggested ? 11 : 6
+        ctx.fillStyle = color(id)
         ctx.beginPath()
-        ctx.rect(n.x + (side === 'in' ? 0 : w) - 6, n.y + socketY(n, side, i, slots[i].id) - 6, 12, 12)
+        ctx.rect(
+          n.x + (side === 'in' ? 0 : w) - radius,
+          n.y + socketY(n, side, i, id) - radius,
+          radius * 2,
+          radius * 2,
+        )
         ctx.fill()
       }
     }
@@ -142,6 +154,7 @@ watchPostEffect(() => {
     :n="hover"
     :chosen="picked.has(hover.id)"
     :active="participants.has(hover.id)"
+    :shared-input="sharedInputs.get(hover.id)"
     compact
     @pointerleave="hovered = ''"
   />

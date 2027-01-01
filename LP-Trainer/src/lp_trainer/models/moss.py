@@ -16,7 +16,8 @@ from ..files import UserError
 from ..kernels.attention import sdpa
 from ..kernels.ffn import checkpoint_chunks, partition
 from . import cuda_ops
-from .attention import joint_scope, retain_joint_attention as _retain_attention
+from .attention import joint_scope
+from .attention import retain_joint_attention as _retain_attention
 from .attention import rotate as rotate
 from .norm_rope import normalized_rotary
 from .weights import assign

@@ -1,6 +1,6 @@
 # LP-Trainer
 
-**LP-Trainer 0.4.0.dev37** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
+**LP-Trainer 0.4.9** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA 或 LoKr。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
 
 本机服务支持[隔离测速](docs/12-本地服务与任务协议.md#local-tuning)、[数据集质量检查](docs/12-本地服务与任务协议.md#dataset-quality)和[存储统计与共享编码清理](docs/12-本地服务与任务协议.md#storage)。
 
@@ -28,7 +28,7 @@
 
 命名工作流默认保存在套件根目录的 `workflows` 下，可在「设置 → 存储空间」迁移。独立引擎或自定义服务数据目录默认使用 `<home>/workflows`，每个文件的后缀为 `.lpflow.json`。升级时自动备份并迁移旧库，SQLite 保留搜索索引、修订号和访问记录。可直接在工作流目录中调整分组，详见[工作流文件和恢复](docs/12-本地服务与任务协议.md#workflow-files)。
 
-配套 LP-Canvas 0.2.0-dev.40 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和工作流索引保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。[数据集图库](docs/12-本地服务与任务协议.md#dataset-gallery)可按需读取本机图片和文本标签。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
+配套 LP-Canvas 0.2.7 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和工作流索引保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。[数据集图库](docs/12-本地服务与任务协议.md#dataset-gallery)可按需读取本机图片和文本标签。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
 
 Windows 总项目安装环境、构建画布后可双击 `LP-LatentPilot.exe`，在独立窗口打开桌面画布。套件在项目根目录使用 `user/` 存放服务配置和任务库，`output/` 存放默认输出，`cache/` 存放共享缓存。旧版用户可先[复制原工作区](docs/14-独立安装与验收.md#portable-home)。`--monitor` 直接打开原生轻量监视，`--no-open` 仅启动服务。`--gpu-ui` 允许编辑器使用硬件加速，与引擎训练设备和显存策略无关。下面的独立 CLI 示例通过 `--open` 明确要求打开浏览器，且指定了不同的服务目录。如需用 EXE 连接该实例，请传入同一目录的绝对路径和相同端口。
 
@@ -40,7 +40,7 @@ uv pip check --python .venv/Scripts/python.exe
 
 「数据集处理」可选分辨率或 MP。原生 TOML 在 `[data]` 中填写 `resolution = 1024` 或 `megapixels = 1.0`，二选一。后者直接使用 100 万像素上限，见[尺寸与分桶](docs/05-MOSS训练指南.md#size-mode)。
 
-只监听本机 `127.0.0.1:7357`。点击「引擎已连接」登记本机目录，再在「底模组件」「数据集」和「保存与输出」节点选择相应资源。模板和配置文件不会自行授予目录访问权限。检查不会下载文件，缺件时仅在确认计划后补齐。桌面版最小化到任务栏后可继续训练。关闭桌面窗口会请求退出本机服务，有任务时先确认，详见[桌面退出说明](../LP-Canvas/docs/用户节点手册.md#desktop-exit)。只停止一项可用队列的「正常停止」。浏览器版关闭标签页会保留服务，可在连接设置中选择「退出服务」。
+只监听本机 `127.0.0.1:7357`。点击「引擎已连接」登记本机目录，再在「底模组件」「数据集」和「权重输出」节点选择相应资源。模板和配置文件不会自行授予目录访问权限。检查不会下载文件，缺件时仅在确认计划后补齐。桌面版最小化到任务栏后可继续训练。关闭桌面窗口会请求退出本机服务，有任务时先确认，详见[桌面退出说明](../LP-Canvas/docs/用户节点手册.md#desktop-exit)。只停止一项可用队列的「正常停止」。浏览器版关闭标签页会保留服务，可在连接设置中选择「退出服务」。
 
 [独立安装、目录和升级](docs/14-独立安装与验收.md) · [架构](docs/10-双项目架构.md) · [画布节点](docs/11-训练画布与节点.md) · [服务协议](docs/12-本地服务与任务协议.md) · [三轮复查](docs/13-双项目开发与验收.md)
 
@@ -61,6 +61,10 @@ adapter = "lora"
 [原生配置和验证方法](docs/15-精细化训练与验证.md) · [六步联调示例](examples/config.precision.toml) · [16 GB 实机记录](experiments/0.4.0-dev6精细化训练验证.md)
 
 保留现有基础配置即可沿用原行为。需要按投影控制训练时，可指定 `lora.groups`、`lora.down_init` 和 `training.optimizer`。批次按 `training.batch_size`、梯度累积及可选的图文预算编排。设置 `data.validation_split` 或为单独的数据集指定 `validation_only = true` 后，会把验证图片排除在训练与通道校准之外。设置 `training.gradient_every` 可按步记录分层信息。
+
+### 独立生图采样
+
+本地服务提供[独立采样接口](docs/12-本地服务与任务协议.md#local-sampling)。从模型库选择一组本地路径，可只用底模，也可加载兼容的 LoRA 或 LoKr 文件。无须训练记录或数据集。使用 CPU 或 CUDA，确认生成后才启动独立进程，结束即释放设备。对比时复用底模和提示词编码，按顺序切换权重，每次只加载一份。训练记录入口仍会核对任务身份与权重，找不到原输出时可以查看先前独立保存的结果。
 
 ## 开始一次训练
 
@@ -111,10 +115,12 @@ $trainer = ".\.venv\Scripts\lp-trainer.exe"
 | `resolved.json`、`inputs.json` | 实际配置、模型路径与摘要、图文配对、分桶、训练及采样条件 |
 | `events.jsonl`、`result.json` | 阶段、更新进度、保存、完成或停止状态及采样错误计数 |
 | `samples/*.png` | 固定种子的预览，内嵌 `lp_trainer` 元数据 |
-| `exports/*.safetensors` | 可用于 ComfyUI 的 LoRA 或 LoKr。开启 EMA 会另外导出 `-ema` 文件 |
+| `exports/*.safetensors` | 可用于 ComfyUI 的 LoRA 或 LoKr。启用 EMA 平滑时可[按需导出 `-ema` 文件](docs/05-MOSS训练指南.md#sampling-outputs) |
 | `checkpoints/step_XXXXXXXX/` | 训练状态、优化器、随机数流、游标、可选 EMA 和完整性清单 |
 
 训练的 `step` 只在优化器更新后增加一次。`it_per_sec` 以更新次数计，扣除编码、保存和预览耗时。一个分桶的尾批会保留。一个轮次结束时，剩余微批按实际样本量完成一次更新。`sample_progress` 只报告出图进度。
+
+`training.save_every` 和 `training.save_every_epochs` 控制模型导出。`training.checkpoint_every` 和 `training.checkpoint_every_epochs` 单独控制完整状态，默认 `-1` 跟随对应的导出间隔，`0` 关闭该周期。正常完成会导出最终权重，`training.checkpoint_at_end` 控制是否同时保留最终状态。见[保存与逐图采样示例](docs/05-MOSS训练指南.md#sampling-outputs)。
 
 ## 停止和恢复
 

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ref, computed, watch, shallowRef } from 'vue'
-import { Workflow, Copy, Download } from '@lucide/vue'
+import { Workflow, Copy, FileOutput } from '@lucide/vue'
 import { target } from './state'
 import type { Snapshot } from './protocol'
 import { requestSnapshot, derive, viewGraph, creating } from './history'
-import { doc, download, parameterMode } from '../flow/editor'
+import { doc, saveText, parameterMode } from '../flow/editor'
 import { differences } from '../flow/documents'
 import { online, snapshot } from '../client'
 const record = shallowRef<Snapshot>(),
@@ -46,14 +46,14 @@ const text = (v: unknown) => (v === undefined ? '未指定' : JSON.stringify(v))
       </button>
       <button
         @click="
-          download(target.name + '-' + target.id.slice(0, 7) + '.lpflow.json', JSON.stringify(record.flow))
+          saveText(target.name + '-' + target.id.slice(0, 7) + '.lpflow.json', JSON.stringify(record.flow))
         "
       >
-        <Download :size="14" />
+        <FileOutput :size="14" />
         导出任务工作流
       </button>
-      <button @click="download(target.name + '-' + target.id.slice(0, 7) + '.toml', record.native)">
-        <Download :size="14" />
+      <button @click="saveText(target.name + '-' + target.id.slice(0, 7) + '.toml', record.native)">
+        <FileOutput :size="14" />
         导出训练参数
       </button>
     </div>
@@ -96,9 +96,7 @@ const text = (v: unknown) => (v === undefined ? '未指定' : JSON.stringify(v))
   padding: 6px 0;
 }
 .history pre {
-  font:
-    12px/1.6 Consolas,
-    monospace;
+  font: 12px/1.6 var(--mono);
   white-space: pre-wrap;
 }
 .commands {

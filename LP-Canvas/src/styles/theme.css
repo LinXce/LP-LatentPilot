@@ -20,8 +20,10 @@
   --warn: #8a4b04;
   --warn-bg: #fff5df;
   --error: #b1253a;
-  --mono: 'Cascadia Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
-  --sans: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', system-ui, sans-serif;
+  --sans:
+    var(--preferred-font, 'Segoe UI Variable'), 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC',
+    system-ui, sans-serif;
+  --mono: 'Cascadia Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', var(--sans);
   font: 14px/1.5 var(--sans);
   font-variant-numeric: tabular-nums;
   color: var(--fg);

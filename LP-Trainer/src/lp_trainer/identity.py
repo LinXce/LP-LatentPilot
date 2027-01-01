@@ -30,7 +30,7 @@ def environment():
 OPTIONAL_DEFAULTS = {
     "data": {"validation_only": False, "validation_split": 0., "validation_seed": 42,
              "validation_every": 100, "validation_limit": 0},
-    "output": {"precision": "bf16"},
+    "output": {"precision": "bf16", "export_ema": True},
     "lora": {"rank_dropout": 0., "module_dropout": 0., "groups": [], "up_lr_ratio": 1., "mod_rank": 0, "mod_alpha": 0.,
              "projections": [], "down_init": "kaiming", "svd_solver": "auto", "svd_slice": 0,
              "svd_slice_count": 0, "svd_drop_loud": 0, "channel_mean": "", "channel_stats": "",
@@ -41,7 +41,8 @@ OPTIONAL_DEFAULTS = {
                 "kernel_profile": False, "nvfp4_backward": False, "int8_gemm": "auto", "lora_forward": "auto",
                 "lora_backward": "auto", "ffn_chunk_rows": -1, "ffn_gate_cache": True,
                 "weight_prefetch": "auto", "attention_backend": "auto"},
-    "training": {"adapter_precision": "auto", "warmup_start_ratio": 0., "hold_steps": 0,
+    "training": {"extra_steps": 0, "checkpoint_every": -1, "checkpoint_every_epochs": -1, "checkpoint_at_end": True,
+                 "adapter_precision": "auto", "warmup_start_ratio": 0., "hold_steps": 0,
                  "lr_cycles": 2, "lr_power": 1., "warmup_ratio": 0., "dynamic_batch_size": False, "max_batch_tokens": 0, "token_bucketing": False,
                  "drop_last": False, "gradient_every": 0, "gradient_top_k": 3,
                  "beta1": 0.9, "beta2": -1., "eps": 0., "momentum": 0.95, "nesterov": True,
@@ -95,7 +96,8 @@ def settings_digest(cfg):
         settings["runtime"].pop("compute_mode", None)
         settings["runtime"].pop("kernel_mode", None)
     settings["training"] = {k: v for k, v in cfg["training"].items()
-                            if k not in ("save_every", "save_every_epochs", "gradient_every", "gradient_top_k")}
+                            if k not in ("save_every", "save_every_epochs", "gradient_every", "gradient_top_k",
+                                         "checkpoint_every", "checkpoint_every_epochs", "checkpoint_at_end")}
     # New opt-in fields do not invalidate checkpoints from older builds when at their defaults.
     for section, defaults in OPTIONAL_DEFAULTS.items():
         if section in settings:
@@ -188,6 +190,25 @@ def inspect_components(identity):
     return {"base_model": identity.get("base_model"),
             "adapter": "lora" if _legacy(identity) or historical_execution(identity) else identity.get("adapter"),
             "contract": identity.get("contract"), "engine_version": identity.get("version")}
+
+
+def verify_resume(state, expected, cfg, *, plan=None):
+    """A deliberate extension changes only the tail length at a completed target.
+
+    Verify the original settings digest with the previous cumulative extra steps.
+    All other execution, data, component and adapter checks remain mandatory.
+    """
+    prior = state.get("extra_steps", 0)
+    extra = cfg["training"].get("extra_steps", 0)
+    if type(prior) is not int or not 0 <= prior <= extra:
+        raise UserError("累计追加步数不能小于原检查点计划")
+    if extra > prior:
+        args = {**cfg["training"], "extra_steps": prior}
+        expected = {**expected, "settings": settings_digest({**cfg, "training": args})}
+        if plan and state["step"] != plan.total_steps - extra + prior:
+            raise UserError("仅可从原计划终点的完整检查点追加训练，中途续训请保留原目标")
+    verify_identity(state["identity"], expected, preflight=plan is None, cfg=cfg)
+    return extra - prior
 
 
 def verify_identity(stored, expected, *, preflight=False, cfg=None):

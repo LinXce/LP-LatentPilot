@@ -3,7 +3,15 @@ import ParamSelect from './ParamSelect.vue'
 import { computed, useId } from 'vue'
 import { ChevronRight, Folder, Cable } from '@lucide/vue'
 import ParameterMode from './ParameterMode.vue'
+import IntervalMode from './IntervalMode.vue'
+import { intervalSuffix, type IntervalState } from '../flow/intervals'
+import StartMode from './StartMode.vue'
+import ValidationMode from './ValidationMode.vue'
+import { isValidation } from '../flow/validationMode'
+import { startField } from '../flow/startMode'
 import { isDuration } from '../flow/duration'
+import { isUnit } from '../flow/parameterUnits'
+import { isWarmup } from '../flow/warmup'
 import VramPicker from './VramPicker.vue'
 import { budgetKey, vramContext } from '../flow/vramPresets'
 import { isSize, mpKey } from '../flow/size'
@@ -20,6 +28,7 @@ const props = defineProps<{
   node: Block
   name: string
   field: Field
+  interval?: IntervalState
   value: Value
   hint?: string
   placeholder?: string
@@ -71,6 +80,7 @@ function toggle() {
     @dblclick.stop
     @contextmenu.stop
   >
+    <StartMode v-if="startField(name)" :node="node" compact />
     <button
       v-if="field.path || field.type === 'list'"
       class="prop"
@@ -84,6 +94,17 @@ function toggle() {
       </b>
       <component :is="field.path ? Folder : ChevronRight" :size="13" />
     </button>
+    <div v-else-if="isValidation(name)" class="prop inline-setting">
+      <ValidationMode
+        :node="node"
+        :name="name"
+        :control-id="id"
+        :value="value"
+        compact
+        @focus="focus"
+        @change="commitField(node, name, $event)"
+      />
+    </div>
     <button
       v-else-if="field.type === 'bool'"
       class="prop"
@@ -97,17 +118,14 @@ function toggle() {
       <i class="toggle" :class="{ on: value }" />
     </button>
     <div v-else class="prop inline-setting">
-      <ParameterMode
-        v-if="isSize(name) || isDuration(name)"
-        :node="node"
-        :duration="isDuration(name)"
-        compact
-      />
+      <span v-if="isWarmup(name)" class="warmup-label">预热</span>
+      <ParameterMode v-if="isUnit(name)" :node="node" :name="name" compact />
+      <IntervalMode v-if="interval" :node="node" :interval="interval" compact />
       <VramPicker v-if="showTier" :node="node" compact @focus="focus" />
       <label
-        v-else-if="!isDuration(name)"
+        v-else-if="!interval && (!isUnit(name) || isSize(name))"
         :for="field.choices.length ? undefined : id"
-        :class="{ 'size-hint': isSize(name) }"
+        :class="{ 'size-hint': isSize(name), 'size-estimate': isSize(name) && name !== mpKey }"
       >
         <Cable v-if="source && host.kind !== 'train'" :size="12" aria-hidden="true" />
         {{
@@ -157,6 +175,9 @@ function toggle() {
         @change="commitField(node, name, $event)"
       />
       <label v-if="showTier" :for="id" title="显存预算 (GiB)">GiB</label>
+      <label v-if="interval && (interval.mode === 'both' || Number(value) <= 0)" :for="id">
+        {{ intervalSuffix(name, value) }}
+      </label>
     </div>
   </div>
 </template>
@@ -191,6 +212,9 @@ function toggle() {
   text-overflow: ellipsis;
   min-width: 0;
   max-width: 55%;
+}
+.card-setting .prop[role='switch'] > span {
+  max-width: calc(100% - 36px);
 }
 .inline-setting > label {
   cursor: pointer;
@@ -241,8 +265,26 @@ function toggle() {
 .inline-setting :is(select, input):disabled {
   cursor: default;
 }
+.card-setting .inline-setting:has(.size-input) {
+  container-type: inline-size;
+  padding-inline: 4px 1px;
+}
 .inline-setting .size-hint {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+.inline-setting .warmup-label {
+  font-size: 11.5px;
+  flex: none;
+}
+@container (max-width: 216px) {
+  .inline-setting .size-hint svg {
+    display: none;
+  }
+}
+@container (max-width: 192px) {
+  .inline-setting .size-estimate {
+    display: none;
+  }
 }
 </style>

@@ -24,6 +24,12 @@ def compact(row):
     return row
 
 
+def curve(rows):
+    """Project historical pages to plotted values, without per-layer data or side queries."""
+    keys = ("seq", "step", "loss", "validation_loss", "grad_norm", "lr", "it_per_sec", "images_per_sec")
+    return [{k: row[k] for k in keys if k in row} for row in rows]
+
+
 def earlier(store, key, rows, limit):
     if not rows or len(rows) < limit:
         return {}

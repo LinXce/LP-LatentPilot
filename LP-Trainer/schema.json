@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.4.0.dev37",
+  "engine_version": "0.4.9",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -2195,9 +2195,20 @@
       "multiple_of": null,
       "type": "int"
     },
+    "training.extra_steps": {
+      "default": 0,
+      "detail": "完整续训时在原目标上累计追加的更新步数，仅从原计划终点增加",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 100000000,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
     "training.save_every": {
       "default": 10,
-      "detail": "按更新次数保存完整状态与微调权重，0 关闭间隔保存",
+      "detail": "每隔几次更新导出 LoRA 或 LoKr 权重。0 关闭步数间隔，结束时仍导出",
       "choices": [],
       "minimum": 0,
       "maximum": 100000000,
@@ -2208,7 +2219,7 @@
     },
     "training.save_every_epochs": {
       "default": 0,
-      "detail": "按完整轮次保存，0 关闭此项。只按轮次保存时，请将每隔步数保存设为 0",
+      "detail": "每隔几轮导出权重。只按轮次导出时，将步数间隔设为 0",
       "choices": [],
       "minimum": 0,
       "maximum": 1000000,
@@ -2216,6 +2227,39 @@
       "required": false,
       "multiple_of": null,
       "type": "int"
+    },
+    "training.checkpoint_every": {
+      "default": -1,
+      "detail": "每隔几次更新保存完整续训状态。0 关闭此间隔，-1 跟随权重步数",
+      "choices": [],
+      "minimum": -1,
+      "maximum": 100000000,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "training.checkpoint_every_epochs": {
+      "default": -1,
+      "detail": "每隔几轮保存完整续训状态。0 关闭此间隔，-1 跟随权重轮次",
+      "choices": [],
+      "minimum": -1,
+      "maximum": 1000000,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "training.checkpoint_at_end": {
+      "default": true,
+      "detail": "完成目标时保存完整续训状态，关闭后最后一步只导出权重。主动停止仍保存续训状态",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
     },
     "training.seed": {
       "default": 42,
@@ -2310,7 +2354,7 @@
     },
     "sample.prompts": {
       "default": [],
-      "detail": "采样正向提示列表，空列表关闭采样",
+      "detail": "按顺序出图。每项包含 prompt、width、height，旧版字符串沿用默认采样尺寸",
       "choices": [],
       "minimum": null,
       "maximum": null,
@@ -2343,7 +2387,7 @@
     },
     "sample.width": {
       "default": 1024,
-      "detail": "采样宽度，必须为 16 的倍数",
+      "detail": "纯文本提示词的默认采样宽度，必须为 16 的倍数",
       "choices": [],
       "minimum": 64,
       "maximum": 2048,
@@ -2354,7 +2398,7 @@
     },
     "sample.height": {
       "default": 1024,
-      "detail": "采样高度，必须为 16 的倍数",
+      "detail": "纯文本提示词的默认采样高度，必须为 16 的倍数",
       "choices": [],
       "minimum": 64,
       "maximum": 2048,
@@ -2472,6 +2516,17 @@
       "required": false,
       "multiple_of": null,
       "type": "str"
+    },
+    "output.export_ema": {
+      "default": true,
+      "detail": "启用 EMA 平滑时，在普通 LoRA 或 LoKr 权重旁额外保存 -ema 文件。关闭不影响采样和续训检查点。新建画布节点关闭，旧配置省略此项时跟随平滑设置",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
     },
     "output.precision": {
       "default": "bf16",

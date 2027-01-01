@@ -16,13 +16,28 @@ import {
   viewport,
   restoredView,
 } from './editor'
-import { color, curve, fit, resizedView, clamp, width, height, pinAt, layout, socketY } from './visual'
+import {
+  bounds,
+  color,
+  curve,
+  fit,
+  resizedView,
+  clamp,
+  width,
+  height,
+  pinAt,
+  layout,
+  socketY,
+} from './visual'
 import { edgeKey } from './graph'
+import { valueInputs } from './valuePorts'
 import { useCardDetails } from './useCardDetails'
+import { projectBundles, projectedItems } from './subflows'
 import { cardScale } from './dimensions'
 import { commitPositions } from './detailLayout'
 import type { Block, Pin, Point } from './types'
 
+export const addMenuSize = { width: 248, height: 366 }
 export function useStage(resume = false) {
   const el = useTemplateRef<HTMLElement>('stage')
   const size = shallowRef({ w: 0, h: 0 })
@@ -46,11 +61,25 @@ export function useStage(resume = false) {
     if (last && map.size === last.size && [...last].every((k) => map.has(k))) return last
     return new Set(map.keys())
   })
-  const items = computed(() =>
-    staging.value.size ? displayed.value.map((n) => staging.value.get(n.id) ?? n) : displayed.value,
+  const bundles = computed(() =>
+    projectBundles({ ...doc.value, nodes: displayed.value }, specs.value, readonly.value),
   )
+  const items = computed(() => projectedItems(displayed.value, bundles.value, staging.value))
+  function members(n: Block) {
+    return bundles.value.members.get(n.id)?.nodes.map((m) => m.id) ?? [n.id]
+  }
+  function selectedNodes(ids: string[]) {
+    if (!bundles.value.groups.size) return new Set(ids)
+    const keys = new Set(ids)
+    for (const group of bundles.value.groups.values())
+      if (group.nodes.some((n) => keys.has(n.id))) for (const n of group.nodes) keys.add(n.id)
+    return keys
+  }
   const pin = shallowRef<Pin>(),
     pointer = shallowRef<Point>()
+  // Ordinary wires must not invalidate the dense overview's shared sockets.
+  const sharedOrigin = computed(() => (pin.value?.id === 'value' ? pin.value : undefined))
+  const sharedInputs = computed(() => valueInputs(doc.value, specs.value, sharedOrigin.value))
   const popup = shallowRef<{ at: Point; client: Point; origin?: Pin }>()
   const box = shallowRef<{ x: number; y: number; w: number; h: number }>()
   // Release the compositor's scaled surface and redraw the dense overview at
@@ -78,7 +107,7 @@ export function useStage(resume = false) {
     const { x, y, zoom } = view.value
     return `translate3d(${x}px,${y}px,0) scale(${zoom})`
   })
-  const visible = computed(() => {
+  const onscreen = computed(() => {
     const { x, y, zoom: z } = view.value,
       { w, h } = size.value
     return items.value.filter(
@@ -89,18 +118,36 @@ export function useStage(resume = false) {
         (n.y + height(n)) * z + y > -120,
     )
   })
+  const visible = computed(() =>
+    bundles.value.groups.size
+      ? onscreen.value.filter((n) => !bundles.value.members.has(n.id))
+      : onscreen.value,
+  )
+  const visibleBundles = computed(() =>
+    !bundles.value.groups.size
+      ? []
+      : onscreen.value.flatMap((proxy) => {
+          const group = bundles.value.members.get(proxy.id)
+          return group ? [{ group, proxy }] : []
+        }),
+  )
   const lookup = (id: string) => staging.value.get(id) ?? byId.value.get(id)
   function coord(p: Pin) {
     const n = lookup(p.node)
-    return n ? pinAt(n, specs.value[n.kind], p) : null
+    return bundles.value.point(p) ?? (n ? pinAt(n, specs.value[n.kind], p) : null)
   }
   const fixedPaths = computed(() =>
     doc.value.edges.flatMap((e) => {
       const u = byId.value.get(e.source),
         v = byId.value.get(e.target)
       if (!u || !v) return []
-      const a = pinAt(u, specs.value[u.kind], { node: e.source, id: e.out, side: 'out' })
-      const b = pinAt(v, specs.value[v.kind], { node: e.target, id: e.port, side: 'in' })
+      const projection = bundles.value
+      const source = projection.members.get(e.source)
+      if (source && source === projection.members.get(e.target)) return []
+      const from: Pin = { node: e.source, id: e.out, side: 'out' }
+      const to: Pin = { node: e.target, id: e.port, side: 'in' }
+      const a = projection.point(from) ?? pinAt(u, specs.value[u.kind], from)
+      const b = projection.point(to) ?? pinAt(v, specs.value[v.kind], to)
       return [
         {
           a,
@@ -117,6 +164,7 @@ export function useStage(resume = false) {
     }),
   )
   function previewPin(p: Point, base: Block, next: Block) {
+    if (bundles.value.members.has(base.id)) return { x: p.x + next.x - base.x, y: p.y + next.y - base.y }
     return {
       x: next.x + (p.x === base.x ? 0 : width(next)),
       y: next.y + (p.y - base.y) * (cardScale(next) / cardScale(base)),
@@ -168,7 +216,7 @@ export function useStage(resume = false) {
   }
   function fitAll() {
     if (el.value) size.value = { w: el.value.clientWidth, h: el.value.clientHeight }
-    view.value = fit(displayed.value, size.value.w, size.value.h)
+    view.value = fit(items.value, size.value.w, size.value.h)
   }
   function arrange() {
     edit({ nodes: layout(doc.value) })
@@ -204,7 +252,18 @@ export function useStage(resume = false) {
       if (!side) continue
       const spec = specs.value[n.kind]
       const slots = (side === 'in' ? spec?.inputs : spec?.outputs) ?? []
-      const s = slots.find((slot, i) => Math.abs(p.y - n.y - socketY(n, side, i, slot.id)) < 13)
+      // The folded task's first regular input is only 3 px from the shared one.
+      if (
+        side === 'in' &&
+        sharedInputs.value.has(n.id) &&
+        slots.some((s) => s.id === 'value') &&
+        Math.abs(p.y - n.y - socketY(n, side, 0, 'value')) < 13
+      )
+        return { node: n.id, side, id: 'value' }
+      const s = slots.find(
+        (slot, i) =>
+          (side !== 'in' || slot.id !== 'value') && Math.abs(p.y - n.y - socketY(n, side, i, slot.id)) < 13,
+      )
       if (s) return { node: n.id, side, id: s.id }
     }
   }
@@ -273,7 +332,15 @@ export function useStage(resume = false) {
     } else if (group) {
       pin.value = undefined
       selectionEdge.value = ''
-      selected.value = doc.value.nodes.filter((item) => item.group === group).map((item) => item.id)
+      const keys = doc.value.nodes.filter((item) => item.group === group).map((item) => item.id)
+      const chosen = new Set(selected.value)
+      if (multi) {
+        const remove = keys.every((key) => chosen.has(key))
+        for (const k of keys)
+          if (remove) chosen.delete(k)
+          else chosen.add(k)
+        selected.value = [...chosen]
+      } else if (!keys.every((key) => chosen.has(key))) selected.value = keys
       if (!readonly.value) type = 'nodes'
     } else if (n) {
       pin.value = undefined
@@ -291,7 +358,7 @@ export function useStage(resume = false) {
       type,
       start: p,
       offset: view.value,
-      keys: new Set(selected.value),
+      keys: selectedNodes(selected.value),
       moved: false,
       duplicate: type === 'nodes' && e.altKey,
     }
@@ -368,7 +435,7 @@ export function useStage(resume = false) {
             d.keys.has(n.id) ||
             (n.x < br.x && n.y < br.y && n.x + width(n) > tl.x && n.y + height(n) > tl.y),
         )
-        .map((n) => n.id)
+        .flatMap(members)
       box.value = undefined
     }
   }
@@ -385,11 +452,44 @@ export function useStage(resume = false) {
     popup.value = {
       at: world(p),
       client: {
-        x: clamp(p.x, 4, Math.max(4, size.value.w - 218)),
-        y: clamp(p.y, 4, Math.max(4, size.value.h - 314)),
+        x: clamp(p.x, 4, Math.max(4, size.value.w - addMenuSize.width - 4)),
+        y: clamp(p.y, 4, Math.max(4, size.value.h - addMenuSize.height - 4)),
       },
       origin,
     }
+  }
+  // Pan only when necessary. Keep a paired prompt in view if both cards fit.
+  function revealAdded(cards: Block[]) {
+    const v = view.value
+    const { w, h } = size.value
+    const controls = el.value?.parentElement?.querySelectorAll<HTMLElement>('.hud') ?? []
+    const frame = (box: ReturnType<typeof bounds>) => {
+      const width = box.w * v.zoom,
+        height = box.h * v.zoom
+      const start = v.x + box.x * v.zoom
+      const left = clamp(start, 12, Math.max(12, w - width - 12))
+      let top = 12,
+        bottom = h - 12
+      for (const hud of controls) {
+        if (
+          !hud.offsetWidth ||
+          hud.offsetLeft >= left + width + 8 ||
+          hud.offsetLeft + hud.offsetWidth <= left - 8
+        )
+          continue
+        if (hud.offsetTop < h / 2) top = Math.max(top, hud.offsetTop + hud.offsetHeight + 8)
+        else bottom = Math.min(bottom, hud.offsetTop - 8)
+      }
+      const y = v.y + box.y * v.zoom
+      return {
+        fits: width <= w - 24 && height <= bottom - top,
+        dx: left - start,
+        dy: clamp(y, top, Math.max(top, bottom - height)) - y,
+      }
+    }
+    const group = frame(bounds(cards))
+    const { dx, dy } = cards.length === 1 || group.fits ? group : frame(bounds([cards[0]]))
+    if (dx || dy) view.value = { ...v, x: v.x + dx, y: v.y + dy }
   }
   function place(kind: string, p?: Point) {
     const at = popup.value?.at ?? world(p ?? center())
@@ -397,12 +497,15 @@ export function useStage(resume = false) {
       notify('找不到该节点')
       return
     }
-    add(
+    const previous = doc.value.nodes.length
+    const created = add(
       kind,
       { x: at.x - (popup.value?.origin?.side === 'out' ? 0 : 115), y: at.y - 64 },
       popup.value?.origin,
+      items.value,
     )
     popup.value = undefined
+    if (created) revealAdded(doc.value.nodes.slice(previous))
   }
   function resize() {
     if (!el.value) return
@@ -412,15 +515,15 @@ export function useStage(resume = false) {
     size.value = { w, h }
     const prior = viewport.value
     viewport.value = size.value
-    if (!prev.w && resume) view.value = resizedView(displayed.value, view.value, prior, size.value)
+    if (!prev.w && resume) view.value = resizedView(items.value, view.value, prior, size.value)
     else if (!prev.w) {
       if (!doc.value.view) fitAll()
       else view.value = restoredView(doc.value, viewport.value)
-    } else view.value = resizedView(displayed.value, view.value, prev, size.value)
+    } else view.value = resizedView(items.value, view.value, prev, size.value)
   }
   const observer = new ResizeObserver(() => {
     const old = size.value
-    const ideal = fit(displayed.value, old.w, old.h)
+    const ideal = fit(items.value, old.w, old.h)
     const auto =
       old.w > 0 &&
       Math.abs(ideal.zoom - view.value.zoom) < 0.018 &&
@@ -445,7 +548,7 @@ export function useStage(resume = false) {
   watch(focus, ({ fit, id }) => {
     if (fit) fitAll()
     else if (id) {
-      const n = byId.value.get(id)
+      const n = bundles.value.members.get(id)?.proxy ?? byId.value.get(id)
       if (!n) return
       const v = view.value
       const left = n.x * v.zoom + v.x,
@@ -475,10 +578,12 @@ export function useStage(resume = false) {
     transform,
     zooming,
     visible,
+    visibleBundles,
     compact,
     wires,
     trace,
     pin,
+    sharedInputs,
     popup,
     box,
     fitAll,

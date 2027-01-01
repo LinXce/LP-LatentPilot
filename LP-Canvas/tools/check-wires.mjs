@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { blank, newBlock } from '../src/flow/graph.ts'
 import { withPage } from './with-engine.mjs'
 await withPage(async (page) => {
   const graph = page.locator('.stage')
@@ -33,7 +34,7 @@ await withPage(async (page) => {
   await drag(source, [sink[0] + 10, sink[1] + 178])
   const matching = page.locator('.port-menu .choice-name')
   await matching.first().waitFor()
-  assert.deepEqual(await matching.allInnerTexts(), ['保存与输出'])
+  assert.deepEqual(await matching.allInnerTexts(), ['权重输出'])
   await page.locator('.port-menu .choice-add').click()
   assert.equal(await count(), 5)
   assert.equal(await saveLine.count(), 0)
@@ -103,7 +104,7 @@ await withPage(async (page) => {
   await page.waitForTimeout(120)
   assert.ok(await page.locator('.tools').innerText())
   await page.locator('[data-node="train"] header strong').click()
-  await page.getByRole('button', { name: '展开更多参数' }).click()
+  await page.getByRole('button', { name: '收起更多参数' }).waitFor()
   await page.locator('[id="in-training.loss"]').selectOption('huber')
   const delta = page.locator('[id="in-training.huber_delta"]')
   await delta.fill('0.62')
@@ -118,4 +119,86 @@ await withPage(async (page) => {
   assert.equal(await delta.inputValue(), '0.62')
   console.log('PASS dragging a host socket to create a module preserves both active and hidden overrides')
   console.log('PASS actual drag, filtered connect, invalid type, group selection, duplication and undo')
+})
+
+await withPage(async (page) => {
+  const w = blank('共享训练总量')
+  w.target = 'train'
+  w.nodes = [
+    newBlock('value', 0, 0, { 'training.max_steps': 100000000 }, 'duration'),
+    newBlock('checkpoint', 0, 204, {}, 'checkpoint'),
+    {
+      ...newBlock('train', 320, 0, { 'training.max_steps': 20, 'training.batch_size': 64 }, 'train'),
+      card_width: 252,
+    },
+    { ...newBlock('train', 650, 0, { 'training.max_epochs': 3 }, 'other'), folded: true },
+  ]
+  w.view = { x: 36, y: 56, zoom: 0.75 }
+  await page.evaluate((g) => localStorage.setItem('lp.canvas.workflow.v1', JSON.stringify(g)), w)
+  await page.reload()
+  await page.locator('.connection i.lit').waitFor()
+  const inputs = page.locator('.pin.in[data-pin=value]')
+  const source = page.locator('[data-node=duration] .pin.out[data-pin=value]')
+  const first = page.locator('[data-node=train]')
+  const second = page.locator('[data-node=other]')
+  const a = first.locator(inputs)
+  const b = second.locator(inputs)
+  await source.waitFor()
+  assert.equal(await inputs.count(), 0)
+  await source.click()
+  await a.waitFor()
+  assert.equal(await page.locator('.pin.in.suggested').count(), 2)
+  assert.equal(await page.locator('[data-node=checkpoint]').locator(inputs).count(), 0)
+  await page.keyboard.press('Escape')
+  await a.waitFor({ state: 'detached' })
+  await source.hover()
+  await page.mouse.down()
+  await a.waitFor()
+  const dest = await a.boundingBox()
+  await page.mouse.move(dest.x + dest.width / 2, dest.y + dest.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await page.locator('[data-edge="duration:value:train:value"]').waitFor({ state: 'attached' })
+  assert.equal(await b.count(), 0)
+  await source.click()
+  await b.waitFor()
+  assert.equal(await page.locator('.pin.in.suggested').count(), 1)
+  await b.click()
+  await page.locator('[data-edge="duration:value:other:value"]').waitFor({ state: 'attached' })
+  await second.getByRole('button', { name: '折叠或展开节点' }).click()
+  const fields = first.locator('.train-meta input')
+  assert.deepEqual(await fields.evaluateAll((all) => all.map((el) => el.value)), ['100000000', '64'])
+  assert.ok(await fields.evaluateAll((all) => all.every((el) => el.scrollWidth <= el.clientWidth + 1)))
+  const unit = (name) => first.getByRole('button', { name: '按' + name + '设置' })
+  await unit('步数').press('ArrowRight')
+  assert.ok(await unit('轮次').evaluate((el) => el === document.activeElement))
+  assert.equal(await unit('轮次').getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.locator('.block.train [data-param="training.max_epochs"] input').count(), 2)
+  await page.waitForFunction(() => {
+    const saved = JSON.parse(localStorage.getItem('lp.canvas.workflow.v1'))
+    return (
+      saved.edges.length === 2 &&
+      saved.nodes.find((n) => n.id === 'duration')?.params['training.max_epochs'] === 1
+    )
+  })
+  await page.reload()
+  await page.locator('.connection i.lit').waitFor()
+  assert.equal(await page.locator('.pin.in.plugged[data-pin=value]').count(), 2)
+  await first.locator('header strong').click()
+  await page.locator('.inspector .module-entry').getByRole('button', { name: '断开', exact: true }).click()
+  await a.waitFor({ state: 'detached' })
+  assert.equal(await b.count(), 1)
+  assert.equal(await first.locator('[data-param="training.max_steps"] input').inputValue(), '20')
+  await page.keyboard.press('Control+z')
+  await a.waitFor()
+  await source.hover()
+  await page.mouse.down()
+  const stage = await page.locator('.stage').boundingBox()
+  await page.mouse.move(stage.x + 196, stage.y + 490, { steps: 6 })
+  await page.mouse.up()
+  const choices = page.locator('.port-menu .choice-name')
+  await choices.first().waitFor()
+  assert.deepEqual(await choices.allInnerTexts(), ['训练任务'])
+  await page.locator('.port-menu .choice-add').click()
+  assert.equal(await page.locator('.pin.in.plugged[data-pin=value]').count(), 3)
+  console.log('PASS shared inputs, compatible targets, folded cards, keyboard units, reload and disconnect')
 })

@@ -88,8 +88,8 @@ export function summary(exp: Experiment) {
       ? (last.step - row.start_step) / stats.update_seconds
       : undefined
   return [
-    ['更新步数', (last?.step ?? row.start_step) + ' / ' + row.plan.total_steps],
-    ['轮次', (last?.epoch ?? '—') + ' / ' + row.plan.total_epochs],
+    ['更新步数', (last?.step ?? row.start_step) + ' / ' + (row.plan.total_steps || '—')],
+    ['轮次', (last?.epoch ?? '—') + ' / ' + (row.plan.total_epochs || '—')],
     ['最近训练损失', toText(last?.loss)],
     ['最近验证损失', toText(val?.validation_loss ?? stats?.validation_loss)],
     ['本次最低验证损失', best != null ? toText(best) + ' · 第 ' + bestStep + ' 步' : '—'],

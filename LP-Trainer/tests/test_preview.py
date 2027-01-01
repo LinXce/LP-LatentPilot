@@ -134,6 +134,28 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(x.keys(), y.keys())
             self.assertTrue(all(torch.equal(x[k], y[k]) for k in x))
 
+    def test_prompt_list_sets_each_image_size_seed_and_metadata(self):
+        rows = [dict(prompt="横向 lake", width=96, height=64), dict(prompt="竖向 sky", width=64, height=80)]
+        cfg = load(self.path)
+        cfg["training"].update(max_steps=1, save_every=0)
+        cfg["sample"].update(prompts=rows, guidance=1., steps=2, seed=11)
+        run = prepare(cfg)
+        for kind in ("latents", "text"):
+            with run.stage("cache-" + kind):
+                self.assertEqual(encode(run, kind), 0)
+        with run.stage("train"):
+            self.assertEqual(train(run), 0)
+        files = sorted((run.directory / "samples").glob("*.png"))
+        self.assertEqual(len(files), 2)
+        for index, path in enumerate(files):
+            row = rows[index]
+            with Image.open(path) as image:
+                self.assertEqual(image.size, (row["width"], row["height"]))
+                meta = json.loads(image.info["lp_trainer"])
+                self.assertEqual(meta["prompt"], row["prompt"])
+                self.assertEqual(meta["seed"], 11 + index)
+        self.assertEqual(run.cfg["sample"]["prompts"], rows)
+
     def test_preview_condition_cache_only_reuses_the_current_prompt(self):
         model = MossDiT(DIT).eval()
         x = torch.randn(1, 8, 4, 6)

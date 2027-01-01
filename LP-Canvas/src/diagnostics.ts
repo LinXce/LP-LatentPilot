@@ -1,5 +1,5 @@
 import { api, online, roots, snapshot } from './client'
-import { doc, download } from './flow/editor'
+import { doc, saveText } from './flow/editor'
 import { check } from './flow/preflight'
 import { activeCount, paused, target } from './run/state'
 import { offline } from './flow/graph'
@@ -56,5 +56,5 @@ export async function exportDiagnostics() {
     queue: { paused: paused.value, active: activeCount.value },
     task,
   }
-  download('lp-diagnostics-' + report.created.slice(0, 10) + '.json', JSON.stringify(report, null, 2))
+  saveText('lp-diagnostics-' + report.created.slice(0, 10) + '.json', JSON.stringify(report, null, 2))
 }

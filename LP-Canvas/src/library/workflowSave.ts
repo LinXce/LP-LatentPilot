@@ -71,13 +71,14 @@ export async function saveWorkflow(asCopy = false, page = activePage.value, clos
       !document.querySelector('dialog[open]')
     ) {
       saveForm.value = workflowForm(page, true, close, err.message + '。原条目未被覆盖，可改名保存副本。')
-    } else
-      notify(
-        '「' +
-          before.name +
-          '」保存失败，已保留修改。' +
-          (err instanceof Error ? err.message : String(err)),
-      )
+    } else {
+      // A preflight dialog can cover the status bar. Let its save action
+      // show the same failure without reading a transient global toast.
+      const message =
+        '「' + before.name + '」保存失败，已保留修改。' + (err instanceof Error ? err.message : String(err))
+      notify(message)
+      return message
+    }
   } finally {
     page.saving = false
   }

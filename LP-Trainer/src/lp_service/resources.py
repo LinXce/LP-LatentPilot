@@ -73,9 +73,15 @@ class Roots:
             write_json(self.path, self.items)
         for key in ("output", "cache"):
             base = plain_path(self.data / key)
-            if not self._registered(key, base):
+            registered = self._registered(key, base)
+            if not registered:
                 base.mkdir(exist_ok=True)
                 self.add(key, base)
+            elif (key == "cache" and self.data != self.home
+                  and self.items[registered].get("project") is True and not base.exists()):
+                # The project's disposable cache can be omitted when copying
+                # the suite. Never recreate a lost output or external grant.
+                base.mkdir(exist_ok=True)
         for role, raw in supplied:
             self.add(role, raw)
 

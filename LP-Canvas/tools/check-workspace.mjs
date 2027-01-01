@@ -1,6 +1,6 @@
+import { captureSave } from './save-picker.mjs'
 import { withPage } from './with-engine.mjs'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 await withPage(async (page, server) => {
   const read = async () => page.evaluate(() => JSON.parse(localStorage.getItem('lp.canvas.workflow.v1')))
   await page.locator('.library input').fill('gradient_accumulation')
@@ -77,16 +77,33 @@ await withPage(async (page, server) => {
   await rename(page, '主窗口草稿')
   await rename(other, '另一窗口改动')
   assert.equal((await read()).name, '主窗口草稿')
+  const writes = []
+  other.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/workflow-drafts')) writes.push(r.postDataJSON().key)
+  })
+  await other.locator('.flowname').click()
+  await other.getByText('空白工作流', { exact: true }).click()
+  await rename(other, '另一窗口第二页')
+  const tab = (name) => other.locator('.workflow-pages').getByRole('tab', { name, exact: true })
+  await tab('另一窗口改动').click()
+  await rename(other, '另一窗口改动最新版')
+  await tab('另一窗口第二页').click()
   await other.close()
+  assert.deepEqual(writes, [], 'a recovery window must not replace the primary draft files')
+  await page.reload()
+  await page.locator('.connection i.lit').waitFor()
+  assert.equal((await read()).name, '主窗口草稿')
   await page.locator('.flowname').click()
   await page.getByRole('tab', { name: '最近草稿' }).click()
-  await page.locator('.workflow-list button').filter({ hasText: '另一窗口改动' }).click()
+  await page.locator('.workflow-list button').filter({ hasText: '另一窗口第二页' }).waitFor()
+  await page.locator('.workflow-list button').filter({ hasText: '另一窗口改动最新版' }).click()
   await page.waitForTimeout(470)
-  assert.equal((await read()).name, '另一窗口改动')
-  const file = page.waitForEvent('download')
+  assert.equal((await read()).name, '另一窗口改动最新版')
+  console.log('PASS recovery after two-window edits preserves inactive tabs and leaves shared files alone')
+  const readSaved = await captureSave(page)
   await page.locator('.flowname').click()
   await page.locator('.export-workflow').click()
-  const exported = JSON.parse(await readFile(await (await file).path(), 'utf8'))
+  const exported = JSON.parse((await readSaved()).content)
   assert.ok(exported.engine && !JSON.stringify(exported).includes('drafts'))
   const workspace = page.locator('.workspace')
   const beforeWarning = await workspace.boundingBox()

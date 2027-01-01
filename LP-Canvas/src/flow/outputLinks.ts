@@ -2,6 +2,8 @@ import type { Block, Capabilities, Link, Workflow } from './types.ts'
 import { freeColumnY, height, width } from './dimensions.ts'
 
 export const isSaveLink = (e: Link) => e.out === 'output' && e.port === 'output'
+export const sinks = ['output', 'checkpoint', 'sample']
+export const isSinkLink = (e: Link) => sinks.includes(e.out) && e.port === e.out
 const reverse = (e: Link): Link => ({ ...e, source: e.target, target: e.source })
 
 // The canvas draws train → save. Execution still resolves the save node and
@@ -11,14 +13,14 @@ export function orientSaveLinks(
   direction: 'canvas' | 'execution',
   byId?: ReadonlyMap<string, Block>,
 ) {
-  if (!w.edges.some(isSaveLink)) return w.edges
+  if (!w.edges.some(isSinkLink)) return w.edges
   const downstream = direction === 'canvas'
   const nodes = byId ?? new Map(w.nodes.map((n) => [n.id, n]))
   return w.edges.map((edge) => {
-    if (!isSaveLink(edge)) return edge
+    if (!isSinkLink(edge)) return edge
     const task = nodes.get(downstream ? edge.target : edge.source)
     const policy = nodes.get(downstream ? edge.source : edge.target)
-    if (task?.kind !== 'train' || policy?.kind !== 'output' || task.version !== 1 || policy.version !== 1)
+    if (task?.kind !== 'train' || policy?.kind !== edge.out || task.version !== 1 || policy.version !== 1)
       return edge
     return reverse(edge)
   })
@@ -66,7 +68,19 @@ export function migrateSaveLinks(w: Workflow) {
 // An older v1 service expects the inverse edge. Adapt just the two pins for
 // editing and restore the previous direction at the request boundary.
 export function alignSavePins(live: Capabilities, bundled: Capabilities) {
-  const { train, output } = live.nodes
+  const { train, output, sample } = live.nodes
+  if (
+    !live.features.includes('training_sinks') &&
+    train?.version === 1 &&
+    sample?.version === 1 &&
+    train.inputs.some((s) => s.id === 'sample') &&
+    sample.outputs.some((s) => s.id === 'sample')
+  ) {
+    train.inputs = train.inputs.filter((s) => s.id !== 'sample')
+    train.outputs.push(bundled.nodes.train.outputs.find((s) => s.id === 'sample')!)
+    sample.outputs = sample.outputs.filter((s) => s.id !== 'sample')
+    sample.inputs.unshift(bundled.nodes.sample.inputs.find((s) => s.id === 'sample')!)
+  }
   // Some services already use the right-hand socket but still publish its previous caption.
   const save = train?.outputs.find((s) => s.id === 'output')
   if (save && train.version === 1 && output?.version === 1) save.label = '保存'
@@ -84,5 +98,9 @@ export function alignSavePins(live: Capabilities, bundled: Capabilities) {
   output.inputs.unshift(bundled.nodes.output.inputs.find((s) => s.id === 'output')!)
 }
 export function engineFlow(w: Workflow, cap: Capabilities): Workflow {
-  return cap.features.includes('output_sink') ? w : { ...w, edges: orientSaveLinks(w, 'execution') }
+  if (cap.features.includes('training_sinks') && cap.features.includes('output_sink')) return w
+  const edges = orientSaveLinks(w, 'execution').map((edge, i) =>
+    cap.features.includes(edge.out === 'output' ? 'output_sink' : 'training_sinks') ? w.edges[i] : edge,
+  )
+  return { ...w, edges }
 }

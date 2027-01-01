@@ -63,7 +63,7 @@ class InventoryTests(unittest.TestCase):
         total = sum(p.stat().st_size for p in self.paths)
         for parallel in ("0", "1"):
             updates = []
-            progress = LiveVerification(lambda event, **data: updates.append((event, data)))
+            progress = LiveVerification(lambda event, sink=updates, **data: sink.append((event, data)))
             with (patch.dict(os.environ, LP_PARALLEL_VERIFY=parallel),
                   patch("lp_trainer.models.inventory.monotonic", side_effect=range(100))):
                 parts = inventory(self.plan, True, progress, lambda *args: {})

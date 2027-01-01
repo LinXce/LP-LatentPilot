@@ -13,11 +13,13 @@ from .compiler import compile_branch
 from .errors import Problem, require
 from .graph import identifier
 from .inspection import authorized
+from .presets import bundle_settings, preset_info
 from .resources import path_role
 
 MODEL_PATHS = ("model.root", "model.transformer", "model.text_encoder", "model.tokenizer",
                "model.vae", "model.search_dirs")
 DATA_PATH = "data.directory"
+ADAPTER_ROLES = ("restore", "output", "models")
 BASE = "components.base_model"
 DATA_FIELDS = {"data." + name for name in SUBSET}
 
@@ -37,6 +39,12 @@ def resolve_path(roots, key, ref):
 
 
 def reference(roots, key, path):
+    if key == "resume.weights" and isinstance(path, str):
+        # Resolve a pasted local sampling path, without registering or copying its directory.
+        ref = roots.reference(path.strip(), ADAPTER_ROLES)
+        file = roots.resolve(ref, ADAPTER_ROLES)
+        require(file.is_file() and file.suffix.lower() == ".safetensors", "请选择 .safetensors 权重文件")
+        return ref
     require(key in (*MODEL_PATHS, DATA_PATH) and isinstance(path, str), "请指定模型或数据集的路径")
     ref = roots.reference(path.strip(), path_role(key))
     resolve_path(roots, key, ref)
@@ -96,6 +104,8 @@ def _workflow(w):
                 and all(type(node.get(k)) in (int, float) and abs(node[k]) < 1e7 and math.isfinite(node[k])
                         for k in ("x", "y")), "工作流节点格式不正确")
         # Canvas-only metadata. Keep it alongside coordinates, never in params.
+        if "bundle" in node:
+            bundle_settings(node)
         scale = node.get("card_scale", 1)
         rows = node.get("card_rows", "all")
         minimum_width = 252 if node["kind"] == "train" else 220
@@ -120,6 +130,8 @@ def validate(roots, kind, payload, *, bindings=None):
     require(isinstance(payload, dict), "条目内容无效")
     if kind == "workflow":
         return _workflow(payload)
+    if kind == "preset":
+        return preset_info(payload, _workflow(payload))
     if kind == "model":
         return _model(roots, payload, bindings)
     require(kind == "dataset", "不支持的资源类型")
@@ -127,6 +139,13 @@ def validate(roots, kind, payload, *, bindings=None):
     if bindings is not None:
         bindings[DATA_PATH] = Path(subset["directory"])
     return {k: subset[k] for k in ("caption_format", "recursive", "repeats", "validation_only")}
+
+
+def model_config(roots, payload):
+    require(isinstance(payload, dict), "请选择本机模型路径组")
+    _model(roots, payload)
+    node = dict(id="model", kind="model", version=1, params={**payload, "model.offline": True})
+    return compile_branch(roots, {"format": 1, "nodes": [node], "edges": []}, "model", "model").cfg
 
 
 def inspect(roots, kind, payload):
@@ -138,9 +157,7 @@ def inspect(roots, kind, payload):
         return {"images": images, "caption_format": subset["caption_format"],
                 "examples": images * subset["repeats"], "validation_only": subset["validation_only"]}
     require(kind == "model", "仅支持检查模型和数据目录")
-    _model(roots, payload)
-    node = dict(id="model", kind="model", version=1, params={**payload, "model.offline": True})
-    cfg = compile_branch(roots, {"format": 1, "nodes": [node], "edges": []}, "model", "model").cfg
+    cfg = model_config(roots, payload)
     with limited_to(authorized(roots)):
         plan = REGISTRY.resolve(cfg).model.plan(cfg["model"])
         summary = plan.summary()

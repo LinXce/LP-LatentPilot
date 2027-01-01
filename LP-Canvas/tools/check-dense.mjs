@@ -18,6 +18,14 @@ await withPage(async (page) => {
       )
       edges.push(...w.edges.map((e) => ({ ...e, source: e.source + j, target: e.target + j })))
     }
+    nodes.push({
+      id: 'total',
+      kind: 'value',
+      version: 1,
+      x: 0,
+      y: 490,
+      params: { 'training.max_steps': 12 },
+    })
     localStorage.setItem(
       k,
       JSON.stringify({
@@ -41,6 +49,21 @@ await withPage(async (page) => {
   }
   await page.locator('.raster').waitFor()
   await page.screenshot({ path: 'local/dense.png' })
+  // At overview zoom, hit testing falls back to graph coordinates during pointer capture.
+  const task = await tiny('train0').boundingBox()
+  const total = await tiny('total').boundingBox()
+  const sharedY = task.y + 23 * 0.19
+  await page.mouse.click(task.x + 1, sharedY)
+  assert.equal(await page.locator('.stage.linking').count(), 0)
+  await page.mouse.move(total.x + 16, total.y + 8)
+  const value = page.locator('.block[data-node=total] [data-pin=value]')
+  await value.waitFor()
+  const from = await value.boundingBox()
+  await drag(from.x + from.width / 2, from.y + from.height / 2, task.x + 1, sharedY)
+  const connected = page.locator('[data-edge="total:value:train0:value"]')
+  await connected.waitFor({ state: 'attached' })
+  await page.keyboard.press('Control+z')
+  await connected.waitFor({ state: 'detached' })
   await drag(r.x + 11, r.y + 13, r.x + 36, r.y + 31)
   const after = await tiny('model0').boundingBox()
   assert.ok(Math.abs(after.x - r.x - 25) < 2)
@@ -64,7 +87,7 @@ await withPage(async (page) => {
   await drag(map.x + 8, map.y + 5, map.x + 87, map.y + 40)
   assert.notEqual(await page.locator('.surface').getAttribute('style'), old)
   const big = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), key)
-  big.nodes = big.nodes.slice(0, 600)
+  big.nodes = big.nodes.filter((n) => n.id !== 'total')
   while (big.nodes.length < 1000) {
     big.nodes.push({
       ...big.nodes[0],

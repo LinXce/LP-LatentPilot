@@ -1,7 +1,7 @@
 import type { Block, Field, Spec, Workflow, Params } from './types.ts'
 import { branchIndex } from './branches.ts'
-import { isSize, mpKey, resolutionKey, sizeKeys } from './size.ts'
-import { durationKeys, epochs, isDuration, steps } from './duration.ts'
+import { unitFor } from './parameterUnits.ts'
+import { isWarmup, warmupStart } from './warmup.ts'
 
 export function grouped(w: Workflow, host: Block) {
   return (
@@ -38,29 +38,30 @@ export function providers(w: Workflow, host: Block) {
   }
   return sources
 }
-// Size and training duration each own one slot regardless of unit. Keep the source map
+// An exclusive pair owns one slot regardless of unit. Keep the source map
 // one-to-one so that moving a connection never duplicates an edge.
 export function providedKeys(sources: Map<string, Block>) {
-  return [...sources.keys()].flatMap((k) =>
-    isDuration(k) ? [...durationKeys] : isSize(k) ? [...sizeKeys] : [k],
-  )
+  const provided = [...sources.keys()].flatMap((k) => unitFor(k)?.keys ?? [k])
+  // A shared zero disables warmup on every recipient. Leave each local
+  // starting rate in its own draft for reconnecting or re-enabling.
+  for (const [k, source] of sources) {
+    if (isWarmup(k) && source.params[k] === 0 && !sources.has(warmupStart)) provided.push(warmupStart)
+  }
+  return provided
 }
 export function providerFor(sources: Map<string, Block>, key: string) {
-  if (isDuration(key)) return sources.get(epochs) ?? sources.get(steps)
-  return isSize(key) ? (sources.get(mpKey) ?? sources.get(resolutionKey)) : sources.get(key)
+  const pair = unitFor(key)
+  return pair ? (sources.get(pair.keys[1]) ?? sources.get(pair.keys[0])) : sources.get(key)
 }
 export function withValues(w: Workflow, host: Block) {
   const fields = providers(w, host)
   if (!fields.size) return host.params
   const p: Params = { ...host.params }
-  if (fields.has(steps)) delete p[epochs]
-  if (fields.has(epochs)) delete p[steps]
-  if (fields.has(mpKey)) delete p[resolutionKey]
-  if (fields.has(resolutionKey)) delete p[mpKey]
+  for (const key of providedKeys(fields)) delete p[key]
   for (const [key, n] of fields) p[key] = n.params[key]
   return p
 }
-export function checkBinding(
+export function bindingIssue(
   w: Workflow,
   src: Block,
   dst: Block,
@@ -71,10 +72,9 @@ export function checkBinding(
     k = keys[0],
     f = fields[k]
   if (keys.length !== 1 || !f || !shareable(k, f) || !acceptsField(dst.kind, k, f.owner, specs[dst.kind]))
-    throw Error('请选择可以接收此参数的节点')
-  if (grouped(w, dst) && groupScope.includes(k)) throw Error('请将训练范围接到分层训练策略')
-  if (providerFor(providers(w, dst), k))
-    throw Error((isDuration(k) ? '训练总量' : isSize(k) ? '分辨率或 MP' : k) + ' 已接入共享参数')
+    return '请选择可以接收此参数的节点'
+  if (grouped(w, dst) && groupScope.includes(k)) return '请将训练范围接到分层训练策略'
+  if (providerFor(providers(w, dst), k)) return (unitFor(k)?.label ?? k) + ' 已接入共享参数'
   for (const edge of branchIndex(w).incoming.get(dst.id) ?? [])
-    if (specs[edge.port]?.module?.fields.includes(k)) throw Error('请将共享参数接入已拆分的组件')
+    if (specs[edge.port]?.module?.fields.includes(k)) return '请将共享参数接入已拆分的组件'
 }

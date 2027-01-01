@@ -120,6 +120,18 @@ def _check_headers(name, conf, headers):
         shape("bn.running_var", [conf["latent_channels"] * 4])
 
 
+def inspect_part(name, paths):
+    if name == "tokenizer":
+        return {"directory": str(paths[0].parent) if len({p.parent for p in paths}) == 1 else ""}
+    cfg = read_json(paths[0])
+    shards = [p for p in paths if p.suffix == ".safetensors"]
+    index = next(((index_files(p), p) for p in paths if p.name.endswith(".index.json")), None)
+    headers, layouts, auxiliary = _headers(shards, index)
+    _check_headers(name, cfg, headers)
+    return {"config": cfg, "shards": [str(path) for path in shards],
+            "quantization": layouts, "auxiliary": auxiliary}
+
+
 def describe(model: dict, *, full: bool, variant="base", acquire=False, emit=None, plan=None) -> dict:
     """Resolve once. Stage workers use only the exact files recorded in resolved.json."""
     plan = plan or plan_models(model, variant)
@@ -130,18 +142,7 @@ def describe(model: dict, *, full: bool, variant="base", acquire=False, emit=Non
             _local_preflight(plan)
     plan.ensure(acquire, emit)
 
-    def inspect(name, paths):
-        if name == "tokenizer":
-            return {"directory": str(paths[0].parent) if len({p.parent for p in paths}) == 1 else ""}
-        cfg = read_json(paths[0])
-        shards = [p for p in paths if p.suffix == ".safetensors"]
-        index = next(((index_files(p), p) for p in paths if p.name.endswith(".index.json")), None)
-        headers, layouts, auxiliary = _headers(shards, index)
-        _check_headers(name, cfg, headers)
-        return {"config": cfg, "shards": [str(path) for path in shards],
-                "quantization": layouts, "auxiliary": auxiliary}
-
-    parts = inventory(plan, full, emit, inspect)
+    parts = inventory(plan, full, emit, inspect_part)
     dit, enc = parts["transformer"]["config"], parts["text_encoder"]["config"]
     validate_tokenizer(plan.sources["tokenizer"], vocab_size=enc.get("text_config", enc)["vocab_size"])
     if (dit["text_dim"] != enc.get("text_config", enc)["hidden_size"]

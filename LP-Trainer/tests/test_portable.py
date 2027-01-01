@@ -6,10 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lp_trainer.files import UserError, exclusive_lock, read_json
+from lp_trainer.files import UserError, exclusive_lock, read_json, sha256, write_json
 
 try:
-    from lp_service import launcher, paths, workflow_location
+    from lp_service import assets, launcher, paths, workflow_location
     from lp_service.agent.workspace import Workspace
     from lp_service.cache_cleanup import Cleanup
     from lp_service.errors import Problem
@@ -89,6 +89,27 @@ class PortableWorkspace(unittest.TestCase):
         self.assertFalse((other / "output").exists())
         self.assertTrue((self.project / "output").is_dir())
 
+    def test_rebuild_only_the_builtin_project_cache_after_removal(self):
+        roots = Roots(self.home)
+        cache = self.project / "cache"
+        original = roots.reference(cache, ("cache",))
+        external = self.base / "外部缓存"
+        external.mkdir()
+        ref = roots.add("cache", external)
+        external.rmdir()
+        cache.rmdir()
+        # Read-only clients and workers cannot create a replacement directory.
+        with self.assertRaises(Problem):
+            Roots(self.home, existing=True).default_cache("encoding")
+        self.assertFalse(cache.exists())
+        reopened = Roots(self.home)
+        self.assertEqual(reopened.resolve(original, ("cache",)), cache)
+        self.assertEqual(reopened.default_cache("encoding"), cache / "encoding")
+        self.assertEqual(reopened.items, roots.items)
+        self.assertFalse(external.exists())
+        with self.assertRaises(Problem):
+            reopened.resolve(ref, ("cache",))
+
     def test_upgrade_copies_private_data_and_keeps_existing_references(self):
         source = self.base / "legacy"
         roots = Roots(source)
@@ -126,6 +147,56 @@ class PortableWorkspace(unittest.TestCase):
             self.assertEqual((target / rel).read_bytes(), (source / rel).read_bytes())
         with self.assertRaisesRegex(Problem, "覆盖"):
             migrate(source, self.home)
+
+    def test_history_uses_copied_artifacts_and_preserves_snapshot_and_external_grants(self):
+        source = self.base / "legacy"
+        roots = Roots(source)
+        store = Store(source)
+
+        def completed(name, parent):
+            parent.mkdir(parents=True, exist_ok=True)
+            ref = roots.reference(parent, ("output",))
+            flow = {"id": "demo", "nodes": [{"id": "sink", "kind": "output",
+                                              "params": {"output.parent": ref}}]}
+            record = dict(config={"output": {"parent": str(parent), "name": name},
+                                  "runtime": {"device": "cpu"},
+                                  "components": {"base_model": "model", "adapter": "lora"}},
+                          identity={"engine": "mock"}, flow=flow, sources={"output.parent": "sink"},
+                          target="train", plan={"total_steps": 1})
+            key = store.enqueue(name, "hash", record)
+            folder = parent / (name + "-001")
+            (folder / "exports").mkdir(parents=True)
+            write_json(folder / "resolved.json", {"run_id": key, "directory": str(folder)})
+            file = folder / "exports/step.safetensors"
+            file.write_bytes(b"fixture")
+            item = {"id": "asset", "path": "exports/step.safetensors", "sha256": sha256(file), "bytes": 7}
+            actor = store.claim(key)
+            store.begin_stage(key, actor, "prepare", directory=str(folder))
+            store.finish(key, actor, "succeeded", report={"exports": [item]})
+            return key
+
+        origin = source / "output"
+        key = completed("demo", origin / "中文 子目录")
+        explicit = origin / "independent"
+        explicit.mkdir()
+        roots.add("output", explicit)
+        external = completed("custom", explicit)
+        submitted = store.snapshot(key)
+        migrate(source, self.home)
+        for suite in (self.project, self.base / "copy"):
+            if suite != self.project:
+                shutil.copytree(self.project, suite)
+            relocated = Store(Roots(suite / "user").home)
+            folder = suite / "output/中文 子目录/demo-001"
+            self.assertEqual(Path(relocated.get(key)["directory"]), folder)
+            self.assertEqual(assets.source(relocated, key, "asset")[2], folder / "exports/step.safetensors")
+            self.assertEqual(relocated.snapshot(key), submitted)
+            self.assertEqual(assets.source(relocated, external, "asset")[2].parent.parent.parent, explicit)
+        # A stale copy with a matching filename and bytes must not fall back to the old project.
+        write_json(folder / "resolved.json", {"run_id": "another"})
+        with self.assertRaisesRegex(Problem, "与原任务不匹配"):
+            assets.source(relocated, key, "asset")
+        self.assertEqual(assets.source(store, key, "asset")[2].parent.parent.parent, origin / "中文 子目录")
 
     def test_busy_queue_blocks_copy(self):
         source = self.base / "legacy"

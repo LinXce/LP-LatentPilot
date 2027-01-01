@@ -1,9 +1,6 @@
 """A single disposable, cancelable probe. The local API process never loads CUDA."""
 
-import json
 import logging
-import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -17,6 +14,8 @@ from lp_trainer.tuning import FIELDS, candidates
 
 from .compiler import compile_branch
 from .errors import Problem, require
+from .forecasts import measured_key
+from .isolated import execute
 from .processes import occupied
 
 _FINAL = ("complete", "failed", "canceled")
@@ -46,6 +45,7 @@ class Tuner:
         self.roots = roots
         self.lock = threading.RLock()
         self.reports = OrderedDict()
+        self.measurements = OrderedDict()
         self.view = {}
         self.thread = self.config = None
         self.stopped = self.closed = False
@@ -82,47 +82,15 @@ class Tuner:
         with self.lock:
             self.view = {"id": self.view["id"], "target": self.view["target"], **values}
 
-    def _watch(self, child):
-        # Stop a probe left behind by a crashed/reloaded page, even while the
-        # worker is loading a large model and has not yet produced any events.
-        while child.poll() is None:
-            with self.lock:
-                if self.stopped or time.monotonic() - self.touched > _LEASE:
-                    self.stopped = True
-                    child.kill()
-                    return
-            try:
-                child.wait(timeout=0.5)
-            except subprocess.TimeoutExpired:
-                pass
+    def _canceled(self):
+        with self.lock:
+            if time.monotonic() - self.touched > _LEASE:
+                self.stopped = True
+            return self.stopped
 
     def _execute(self, data, scratch):
-        args = [sys.executable, "-I", "-B", "-u", "-X", "utf8", "-m", "lp_service.tuning_worker",
-                str(self.store.home), str(scratch)]
-        message = {}
-        with subprocess.Popen(args, cwd=self.store.home, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                              start_new_session=sys.platform != "win32", close_fds=True) as child:
-            watcher = threading.Thread(target=self._watch, args=(child,), daemon=True)
-            watcher.start()
-            try:
-                child.stdin.write(json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf8"))
-                child.stdin.close()
-                for raw in child.stdout:
-                    line = raw.decode("utf8", errors="replace")
-                    if line.startswith(_PREFIX):
-                        event = json.loads(line[len(_PREFIX):])
-                        if event["phase"] in ("result", "failed"):
-                            message = event
-                        else:
-                            self._update(**event)
-                child.wait()
-            finally:
-                if child.poll() is None:
-                    child.kill()
-                watcher.join(timeout=2)
-        if child.returncode or message.get("phase") != "result":
-            raise Problem(message.get("error") or "测速进程意外结束，请检查设备和内存")
+        message = execute(self.store.home, scratch, "lp_service.tuning_worker", _PREFIX, data, self._update,
+                          self._canceled, "测速进程意外结束，请检查设备和内存")
         signature, report = message["signature"], message["report"]
         cached = report is None
         if cached:
@@ -135,6 +103,24 @@ class Tuner:
         runtime = data["config"]["runtime"]
         return {"phase": "complete", "cached": cached, **report,
                 "original": {k: runtime[k] for k in FIELDS if k in runtime}}
+
+    def measurement(self, cfg):
+        key = measured_key(cfg)
+        with self.lock:
+            item = self.measurements.get(key)
+            if item and time.time() - item[0] < 86400:
+                return item[1]
+
+    def _remember(self, config, result):
+        for row in result["results"]:
+            if row.get("inactive") or row.get("error") or not row.get("it_per_sec"):
+                continue
+            runtime = {**config["runtime"], **row.get("changes", {})}
+            key = measured_key({**config, "runtime": runtime})
+            self.measurements[key] = result["measured_at"], row
+            self.measurements.move_to_end(key)
+        while len(self.measurements) > 32:
+            self.measurements.popitem(last=False)
 
     def _run(self, data):
         try:
@@ -150,6 +136,8 @@ class Tuner:
             logging.exception("speed probe failed")
             result = {"phase": "failed", "error": "测速失败，请查看本机服务日志"}
         with self.lock:
+            if result.get("phase") == "complete" and not self.stopped:
+                self._remember(data["config"], result)
             self._update(**({"phase": "canceled"} if self.stopped else result))
 
     def get(self, key, stop=False):

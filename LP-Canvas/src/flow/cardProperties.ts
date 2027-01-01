@@ -2,18 +2,26 @@ import { doc } from './editor'
 import { fieldsFor, enabled } from './fields'
 import { effective } from './modules'
 import { fieldOwner } from './preparation'
-import { grouped, groupScope } from './valueLinks'
+import { grouped, groupScope, providers } from './valueLinks'
+import { hasInterval, intervalState, type IntervalState } from './intervals'
 import { fallback, inheritedKeys } from './groupValues'
-import { isSize, sizeKey } from './size'
 import { parameterRows, primaryKeys, changedParameter } from './parameterRows'
 import { rowLimit } from './dimensions'
 import { display } from './labels'
 import { ranges } from './layers'
+import { validPrompt } from './promptRows'
 import { specs, snapshot } from '../client'
 import { resolved } from './resources'
 import type { Block, Field, Value } from './types'
 
-function item(owner: Block, key: string, field: Field, value: Value, placeholder?: string) {
+export function item(
+  owner: Block,
+  key: string,
+  field: Field,
+  value: Value,
+  placeholder?: string,
+  interval?: IntervalState,
+) {
   let summary: string | undefined, hint: string | undefined
   if (field.path) {
     if (typeof value === 'string' && value) {
@@ -22,9 +30,13 @@ function item(owner: Block, key: string, field: Field, value: Value, placeholder
     } else if (specs.value[owner.kind].module?.host === 'model') summary = '自动查找'
   } else if (Array.isArray(value)) {
     summary = key.endsWith('.blocks') ? ranges(value as number[]) || '全部层' : display(value)
-    hint = value.join(' · ').slice(0, 500) || field.detail
+    hint =
+      value
+        .map((row) => (validPrompt(row) ? row.width + ' × ' + row.height + ' · ' + row.prompt : row))
+        .join(key === 'sample.prompts' ? '\n' : ' · ')
+        .slice(0, 500) || field.detail
   }
-  return { owner, key, field, value, placeholder, summary, hint }
+  return { owner, key, field, value, placeholder, summary, hint, interval }
 }
 
 // Only common fields may mirror a linked provider. The remaining rows belong
@@ -34,12 +46,12 @@ function commonRows(n: Block) {
     catalog = specs.value
   if (catalog[n.kind]?.version !== n.version) return []
   const values = effective(w, n, catalog)
-  const keys = primaryKeys(n, values)
+  const interval = hasInterval(n) ? intervalState(n, fieldsFor(n), providers(w, n)) : undefined
+  const keys = primaryKeys(n, values, interval)
   const restricted = grouped(w, n)
   return keys
     .flatMap((key) => {
       const owner = fieldOwner(w, n, key, catalog)
-      if (isSize(key)) key = sizeKey(owner.params)
       if (restricted && groupScope.includes(key)) return []
       const field = fieldsFor(owner)[key]
       if (!field || catalog[owner.kind]?.version !== owner.version) return []
@@ -51,7 +63,7 @@ function commonRows(n: Block) {
       const inherited = owner.kind === 'layer_group' && inheritedKeys.includes(key)
       const value = owner.params[key] ?? (inherited ? '' : field.default)
       const placeholder = inherited ? fallback(w, owner, key, snapshot.value) : undefined
-      return [item(owner, key, field, value, placeholder)]
+      return [item(owner, key, field, value, placeholder, interval?.primary === key ? interval : undefined)]
     })
     .slice(0, rowLimit(n))
 }
@@ -64,5 +76,5 @@ export function cardSettings(n: Block) {
 }
 
 export function detailRows(n: Block, fields: ReturnType<typeof cardSettings>['extra']) {
-  return fields.map((row) => item(n, row.key, row.f, row.value, row.placeholder))
+  return fields.map((row) => item(n, row.key, row.f, row.value, row.placeholder, row.interval))
 }

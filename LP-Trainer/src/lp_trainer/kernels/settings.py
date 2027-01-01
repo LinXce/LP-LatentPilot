@@ -5,7 +5,6 @@ from ..components.base import Field
 from ..files import UserError
 from .registry import MOSS, allows
 
-
 RUNTIME_FIELDS = {
     "runtime.kernel_profile": Field(
         False, "记录预热后最多 32 次更新的前向、反向、优化器和 EMA 耗时。诊断会增加少量开销，可在续训时切换。"),

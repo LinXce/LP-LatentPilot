@@ -53,6 +53,17 @@ class AgentTests(unittest.TestCase):
         token = self.invoke("plan", args)["digest"]
         return self.invoke("apply", args, token)["saved"]
 
+    def test_new_output_prefers_one_file_without_changing_ema_training(self):
+        row = self.save({"kind": "workflow", "name": "EMA",
+                         "nodes": {"train": {"params": {"training.ema_window": 0.1}}}})
+        for index, expected in enumerate((False, True, False)):
+            if index:  # Check the starter before making any output edits.
+                row = self.save({"kind": "workflow", **ref(row),
+                                 "nodes": {"output": {"params": {"output.export_ema": expected}}}})
+            nodes = {n["id"]: n["params"] for n in self.library.read(row["id"])["payload"]["nodes"]}
+            self.assertIs(nodes["output"]["output.export_ema"], expected)
+            self.assertEqual(nodes["train"]["training.ema_window"], 0.1)
+
     def test_duration_changes_keep_one_goal_and_round_trip_old_draft(self):
         steps, epochs = "training.max_steps", "training.max_epochs"
 

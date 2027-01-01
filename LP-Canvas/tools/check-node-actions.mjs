@@ -16,7 +16,7 @@ await withPage(async (page) => {
   const before = await graph()
   assert.equal(initial, 6)
   assert.equal(await selected.getAttribute('data-node'), 'train')
-  assert.equal(await library.locator('.choice-add').count(), 51)
+  assert.equal(await library.locator('.choice-add').count(), 52)
   assert.equal(await plus.getAttribute('aria-label'), '添加底模组件')
   await name.dblclick()
   await name.locator('svg').click()
@@ -79,6 +79,9 @@ await withPage(async (page) => {
   await page.keyboard.press('Space')
   const menu = page.locator('.port-menu')
   const query = menu.locator('input')
+  const entries = (el) => el.locator('.entry').evaluateAll((list) => list.map((e) => e.dataset.kind))
+  assert.deepEqual(await entries(menu), await entries(library))
+  assert.equal(await menu.locator('h4').count(), await library.locator('button.group').count())
   await query.fill('底模组件')
   await query.dispatchEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true })
   assert.equal(await menu.count(), 1)
@@ -96,7 +99,48 @@ await withPage(async (page) => {
   assert.equal(await count(), initial + 1)
   assert.equal(await menu.count(), 0)
   await page.keyboard.press('Control+z')
+  // Adding at the same canvas centre repeatedly must preserve the old graph
+  // and leave the new card clickable, including the paired sampling nodes.
+  const sequence = ['state', 'weights', 'checkpoint', 'sample', 'int8_kernel', 'output', 'train']
+  const original = await page.locator('.block').evaluateAll((nodes) => nodes.map((n) => n.style.transform))
+  for (const kind of sequence) {
+    await library.locator('[data-kind="' + kind + '"] .choice-add').click()
+    const unobstructed = await selected.evaluate((el) => {
+      const a = el.getBoundingClientRect()
+      const frame = el.closest('.stage').getBoundingClientRect()
+      if (a.left < frame.left || a.top < frame.top || a.right > frame.right || a.bottom > frame.bottom)
+        return false
+      return [...document.querySelectorAll('.block, .hud')].every((other) => {
+        if (other === el) return true
+        const b = other.getBoundingClientRect()
+        return !b.width || b.left >= a.right || b.right <= a.left || b.top >= a.bottom || b.bottom <= a.top
+      })
+    })
+    assert.ok(unobstructed, kind + ' must stay visible above the canvas controls')
+  }
+  assert.equal(await count(), initial + sequence.length + 1)
+  for (const _ of sequence) await page.keyboard.press('Control+z')
+  assert.deepEqual(
+    await page.locator('.block').evaluateAll((nodes) => nodes.map((n) => n.style.transform)),
+    original,
+  )
   await page.setViewportSize({ width: 375, height: 720 })
+  await page.locator('.stage').evaluate((stage) => {
+    const r = stage.getBoundingClientRect()
+    stage.dispatchEvent(
+      new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: r.left + 4,
+        clientY: r.top + 4,
+      }),
+    )
+  })
+  // The button to reopen the library is directly behind this corner.
+  await menu.locator('.filter').click({ position: { x: 15, y: 16 } })
+  assert.equal(await query.evaluate((el) => document.activeElement === el), true)
+  await query.press('Escape')
+  await menu.waitFor({ state: 'detached' })
   await page.getByTitle('打开节点库').click()
   const choices = library.locator('.choice-name')
   for (const node of await choices.all()) {

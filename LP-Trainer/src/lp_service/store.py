@@ -11,6 +11,7 @@ from lp_trainer.files import fingerprint, plain_path
 from .errors import require
 from .measurements import INDEXES
 from .measurements import compact as compact_event
+from .output_location import project_output, rebase_history
 
 LIVE = ("starting", "running", "stopping", "verifying")
 _BUSY = "status IN ('queued','starting','running','stopping','verifying')"
@@ -30,6 +31,8 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE INDEX IF NOT EXISTS by_state ON runs(status,created);
 CREATE INDEX IF NOT EXISTS by_time ON runs(created DESC);
 CREATE INDEX IF NOT EXISTS by_branch ON runs(workflow,target);
+CREATE INDEX IF NOT EXISTS by_forecast ON runs(base_model,adapter,device,created DESC)
+ WHERE status IN ('succeeded','stopped');
 CREATE TABLE IF NOT EXISTS submissions (
  id TEXT PRIMARY KEY REFERENCES runs(id), data TEXT NOT NULL, digest TEXT NOT NULL
 );
@@ -43,6 +46,9 @@ CREATE TABLE IF NOT EXISTS positions (
  PRIMARY KEY(run,stage)
 );
 CREATE TABLE IF NOT EXISTS options (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS live_controls (
+ run TEXT PRIMARY KEY REFERENCES runs(id), info TEXT NOT NULL, command TEXT
+);
 PRAGMA user_version=1;
 """
 
@@ -69,6 +75,8 @@ def append(db, key, kind, data):
 
 def status(db, key, state, **values):
     assert values.keys() <= {"stage", "directory", "error", "result", "actor", "activity"}
+    if state in FINAL:
+        db.execute("DELETE FROM live_controls WHERE run=?", (key,))
     if "result" in values:
         values["result"] = dump(values["result"])
     fields = {"status": state, **values}
@@ -95,6 +103,10 @@ class Store:
                 require(db.execute("PRAGMA user_version").fetchone()[0] in (0, 1), "任务库来自更高版本")
                 db.execute("PRAGMA journal_mode=WAL")
                 db.executescript(_SCHEMA + INDEXES)
+            binding = project_output(self.home)
+            if binding:
+                with self.connection(True) as db:
+                    rebase_history(db, binding)
             plain_path(home / "jobs").mkdir(exist_ok=True)
 
     @contextmanager
@@ -191,10 +203,21 @@ class Store:
 
     def get(self, key):
         with self.connection() as db:
-            return decode(db.execute(f"SELECT {PUBLIC},result FROM runs WHERE id=?", (key,)).fetchone())
+            db.execute("BEGIN")
+            row = decode(db.execute(f"SELECT {PUBLIC},result FROM runs WHERE id=?", (key,)).fetchone())
+            if row["status"] == "running" and row["stage"] == "train":
+                info = db.execute("SELECT info FROM live_controls WHERE run=?", (key,)).fetchone()
+                if info:
+                    row["live"] = json.loads(info[0])
+            return row
 
-    def page(self, limit=30, offset=0, *, active=False, workflow=None, target=None):
+    def page(self, limit=30, offset=0, *, active=False, workflow=None, target=None, sampling=False):
+        fields = PUBLIC
         filters = [_BUSY] if active else []
+        if sampling:
+            # The picker needs no training plans, detailed progress or artifact reports.
+            fields = "id, name, base_model, adapter, created, directory, status"
+            filters.append("status IN ('succeeded','stopped','interrupted','failed')")
         params = []
         if workflow is not None:
             filters.append("workflow=?")
@@ -204,8 +227,10 @@ class Store:
             params.append(target)
         where = ("WHERE " + " AND ".join(filters)) if filters else ""
         with self.connection() as db:
+            # Rows, queue counts and pause state must describe one point in time.
+            db.execute("BEGIN")
             rows = db.execute(
-                f"SELECT {PUBLIC} FROM runs {where} ORDER BY rowid DESC LIMIT ? OFFSET ?",
+                f"SELECT {fields} FROM runs {where} ORDER BY rowid DESC LIMIT ? OFFSET ?",
                 (*params, limit, offset),
             ).fetchall()
             return {
@@ -240,25 +265,38 @@ class Store:
             require(not self.closing, "本地服务正在停止", status=409)
             db.execute("INSERT OR REPLACE INTO options VALUES('paused',?)", ("1" if flag else "0",))
 
-    def shutdown(self, expected):
+    def shutdown(self, expected, *, queued=None):
         """Close admission and stop only runs the user actually confirmed."""
-        with self.connection(True) as db:
-            rows = db.execute(
-                "SELECT id,status FROM runs WHERE status IN ('starting','running','stopping','verifying','queued')"
-            ).fetchall()
-            require(
-                isinstance(expected, list)
-                and all(isinstance(key, str) for key in expected)
-                and set(expected) == {r["id"] for r in rows},
-                "活动任务已变化，请检查清单后重新确认",
-                status=409,
-            )
-            if rows:
-                db.execute("INSERT OR REPLACE INTO options VALUES('paused','1')")
-            for row in rows:
-                if row["status"] in ("starting", "running"):
-                    status(db, row["id"], "stopping")
-            self.closing = True
+        admitted = False
+        try:
+            with self.connection(True) as db:
+                require(not self.closing, "本地服务正在停止", status=409)
+                rows = db.execute(f"SELECT id,status FROM runs WHERE {_BUSY}").fetchall()
+                require(
+                    isinstance(expected, list)
+                    and all(isinstance(key, str) for key in expected)
+                    and len(expected) == len(rows)
+                    and set(expected) == {r["id"] for r in rows},
+                    "活动任务已变化，请检查清单后重新确认",
+                    status=409,
+                )
+                # A dispatcher may claim a queued job without changing its ID.
+                # Older v1 clients only provided the ID list.
+                if queued is not None:
+                    require(type(queued) is int and queued == sum(row["status"] == "queued" for row in rows),
+                            "排队状态已变化，请检查清单后重新确认", status=409)
+                if rows:
+                    db.execute("INSERT OR REPLACE INTO options VALUES('paused','1')")
+                for row in rows:
+                    if row["status"] in ("starting", "running"):
+                        status(db, row["id"], "stopping")
+                # Block enqueues before the write lock is released. Only this
+                # request can reopen admission if its commit rolls back.
+                self.closing = admitted = True
+        except BaseException:
+            if admitted:
+                self.closing = False
+            raise
 
     def control(self, key, op):
         with self.connection(True) as db:
@@ -322,6 +360,20 @@ class Store:
         with self.connection(True) as db:
             owned(db, key, actor)
             status(db, key, "verifying", stage="verify")
+
+    def confirm_plan(self, key, actor, plan, start_step):
+        """Publish the checked execution plan without rewriting the submission."""
+        with self.connection(True) as db:
+            row = owned(db, key, actor)
+            require(row["status"] in ("running", "stopping") and row["stage"] in ("prepare", "cache-latents"),
+                    "只能在准备阶段确认训练计划", status=409)
+            old = json.loads(db.execute("SELECT plan FROM runs WHERE id=?", (key,)).fetchone()[0])
+            for field in ("total_steps", "total_epochs", "steps_per_epoch"):
+                require(plan[field] > 0 and (old[field] == plan[field] or (old.get("pending") and not old[field])),
+                        "模型补齐后训练计划与预检不一致，请重新预检", status=409)
+            require(0 <= start_step < plan["total_steps"], "续训步数超出训练计划")
+            db.execute("UPDATE runs SET plan=?,start_step=? WHERE id=?", (dump(plan), start_step, key))
+            append(db, key, "plan", {"plan": plan, "start_step": start_step})
 
     def finish(self, key, actor, state, message="", report=None):
         assert state in FINAL

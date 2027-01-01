@@ -54,19 +54,24 @@ test('new optional settings follow the chosen task without replacing wires or mo
   let w = example()
   const task = w.nodes.find((n) => n.kind === 'train')!
   const before = structuredClone(w)
-  assert.deepEqual(optionalSettings(w, specs, task), ['optimizer', 'runtime', 'sample'])
+  assert.deepEqual(optionalSettings(w, specs, task), ['optimizer', 'runtime', 'sample', 'checkpoint'])
   assert.deepEqual(optionalSettings(w, specs), [])
   assert.deepEqual(optionalSettings(w, specs, { ...task, version: 98 }), [])
-  for (const k of ['runtime', 'optimizer', 'sample']) {
+  for (const k of ['runtime', 'optimizer', 'sample', 'checkpoint']) {
     const { x, y } = inputPosition(w, task, k)
     const n = newBlock(k, x, y, {}, k)
-    assert.ok(x + width(n) < task.x)
+    const downstream = ['sample', 'checkpoint'].includes(k)
+    assert.ok(downstream ? x > task.x + width(task) : x + width(n) < task.x)
     assert.ok(
       w.nodes.every(
         (m) => m.x + width(m) <= x || x + width(n) <= m.x || m.y + height(m) <= y || y + height(n) <= m.y,
       ),
     )
-    w = { ...w, nodes: [...w.nodes, n], edges: [...w.edges, link(n.id, task.id, k)] }
+    w = {
+      ...w,
+      nodes: [...w.nodes, n],
+      edges: [...w.edges, downstream ? link(task.id, n.id, k) : link(n.id, task.id, k)],
+    }
     assert.ok(!optionalSettings(w, specs, task).includes(k))
   }
   assert.deepEqual(w.nodes.slice(0, before.nodes.length), before.nodes)

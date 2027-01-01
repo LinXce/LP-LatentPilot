@@ -1,6 +1,6 @@
 {
   "name": "lp-canvas",
-  "version": "0.2.0-dev.40",
+  "version": "0.2.11",
   "private": true,
   "type": "module",
   "engines": {

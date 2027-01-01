@@ -9,7 +9,8 @@ import { manage, opened, pageBusy, resourcePage, showLibrary } from '../library/
 import { readonly } from '../flow/editor'
 import { panel, activeCount } from '../run/state'
 
-const emit = defineEmits<{ settings: []; canvas: [] }>()
+const props = defineProps<{ tool?: 'settings' | 'sampling' }>()
+const emit = defineEmits<{ settings: []; canvas: []; sampling: []; navigate: [] }>()
 const screen = matchMedia('(max-width: 1100px)')
 const narrow = ref(screen.matches),
   overlay = ref(false)
@@ -50,6 +51,11 @@ const pages = [
     path: 'M2 3H5V6H2ZM8 3H22V6H8ZM2 10H5V13H2ZM8 10H17V13H8ZM2 17H5V20H2ZM8 17H14V20H8ZM18 15H20V17H22V19H20V21H18Z',
   },
   {
+    id: 'sampling',
+    name: '生图采样',
+    path: 'M2 4H13V6H4V19H20V12H22V21H2ZM6 17V15H8V13H10V11H12V13H14V15H16V13H18V17ZM6 8H9V11H6ZM17 1H19V4H22V6H19V9H17V6H14V4H17Z',
+  },
+  {
     id: 'model',
     name: '模型管理',
     path: 'M9 2H15V4H19V6H22V18H19V20H15V22H9V20H5V18H2V6H5V4H9ZM9 5V7H6V8H10V10H14V8H18V7H15V5ZM5 10V16H8V18H11V12H8V10ZM13 12V18H16V16H19V10H16V12Z',
@@ -65,10 +71,13 @@ const pages = [
     path: 'M2 2H11V10H2ZM5 5V7H8V5ZM14 14H22V22H14ZM17 17V19H19V17ZM5 10H8V16H14V19H5ZM12 5H19V12H16V8H12Z',
   },
 ] as const
-const active = computed(() => resourcePage.value ?? (panel.value ? 'queue' : 'canvas'))
+const active = computed(() => props.tool ?? resourcePage.value ?? (panel.value ? 'queue' : 'canvas'))
 const offset = computed(() => pages.findIndex((p) => p.id === active.value))
+const resourcesStart = pages.findIndex((p) => p.id === 'model')
 function go(id: (typeof pages)[number]['id']) {
   overlay.value = false
+  if (id === 'sampling') return emit('sampling')
+  emit('navigate')
   if (id === 'canvas' || id === 'queue') {
     opened.value = undefined
     panel.value = id === 'queue'
@@ -125,9 +134,9 @@ watch(opened, () => {
       <nav
         id="workspace-navigation"
         aria-label="工作区导航"
-        :style="{ '--row': offset, '--section': offset > 1 ? 1 : 0 }"
+        :style="{ '--row': offset, '--section': offset >= resourcesStart ? 1 : 0 }"
       >
-        <i class="rail-highlight" aria-hidden="true" />
+        <i v-if="offset >= 0" class="rail-highlight" aria-hidden="true" />
         <template v-for="page in pages" :key="page.id">
           <button
             v-if="page.id === 'model'"
@@ -143,8 +152,8 @@ watch(opened, () => {
           </button>
           <button
             class="rail-link"
-            :disabled="pageBusy || (readonly && !['canvas', 'queue'].includes(page.id))"
-            :title="page.name"
+            :disabled="pageBusy || (readonly && !['canvas', 'queue', 'sampling'].includes(page.id))"
+            :title="page.id === 'sampling' ? '生图采样 · 单图采样与权重对比' : page.name"
             :aria-label="page.name"
             :aria-current="active === page.id ? 'page' : undefined"
             @click="go(page.id)"
@@ -162,7 +171,9 @@ watch(opened, () => {
           class="settings-trigger rail-link"
           aria-label="设置"
           title="设置 (Ctrl + ,)"
-          aria-haspopup="dialog"
+          :aria-current="tool === 'settings' ? 'page' : undefined"
+          :disabled="pageBusy"
+          aria-keyshortcuts="Control+, Meta+,"
           @click="preferences"
         >
           <svg class="pixel" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">

@@ -49,10 +49,11 @@ class ChunkTests(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available(), "CUDA opt-in")
     def test_real_width_gate_with_bf16_and_lora_gradients(self):
-        from lp_trainer.models.cuda_ops import build_kernels
+        from torch.nn.attention import SDPBackend, sdpa_kernel
+
         from lp_trainer.methods.lora import LoRALinear
+        from lp_trainer.models.cuda_ops import build_kernels
         from lp_trainer.runtime import training_math
-        from torch.nn.attention import sdpa_kernel, SDPBackend
 
         torch.manual_seed(905)
         with training_math(True), sdpa_kernel(SDPBackend.MATH):

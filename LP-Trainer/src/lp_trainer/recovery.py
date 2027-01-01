@@ -5,12 +5,14 @@ from pathlib import Path
 
 from .artifacts import Archive, inspect_only
 from .files import UserError, fingerprint, plain_path, read_json, sha256, validate_name, write_json
+from .plan import exports_ema
 
 
 def _weights(source, spec, precision="bf16"):
-    from .methods.weights import export_tensor
     import torch
     from safetensors.torch import load_file
+
+    from .methods.weights import export_tensor
 
     params = load_file(source, device="cpu")
     values = {}
@@ -67,7 +69,7 @@ def recover_exports(state_path, output):
 
         outputs = []
         precision = cfg["output"].get("precision", "bf16")
-        for ema in ([False, True] if state["ema"] else [False]):
+        for ema in ([False, True] if exports_ema(cfg) else [False]):
             source = plain_path(folder / ("ema.safetensors" if ema else "trainable.safetensors"))
             weights = _weights(source, spec, precision)
             if sha256(source) != manifest["files"][source.name]["sha256"]:

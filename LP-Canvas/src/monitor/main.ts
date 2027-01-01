@@ -76,8 +76,8 @@ function show(summary: Summary) {
   text('percent', shown + '%')
   if (meter.value !== pct) meter.value = pct
   text('step', step)
-  text('steps', plan.total_steps)
-  text('epoch', (p?.epoch ?? '—') + ' / ' + plan.total_epochs)
+  text('steps', plan.total_steps || '—')
+  text('epoch', (p?.epoch ?? '—') + ' / ' + (plan.total_epochs || '—'))
   text('speed', speed(p?.it_per_sec))
   text('loss', p?.loss == null ? '—' : p.loss.toPrecision(5))
   text('eta', finished(status) || status === 'stopping' ? '—' : duration(p?.eta_seconds))

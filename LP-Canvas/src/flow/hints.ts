@@ -1,10 +1,13 @@
 import type { Block, Field, Spec, Workflow } from './types.ts'
 import { mpKey, resolutionKey, validMP } from './size.ts'
 import { durationConflict, epochs, steps } from './duration.ts'
+import { warmupConflict, warmupSteps, warmupRatio } from './warmup.ts'
 import { providers, providedKeys, shareable, grouped, groupScope } from './valueLinks.ts'
 import { modelProfile } from './layers.ts'
 import { layerPlan } from './layerPlan.ts'
+import { promptError, promptList } from './promptRows.ts'
 import { branchIndex, users } from './branches.ts'
+import { hasModelAlternative } from './parameterInfo.ts'
 import { acceptsField, effective, parts } from './modules.ts'
 
 export type Hint = { message: string; field?: string; port?: string }
@@ -13,20 +16,41 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   if (!spec || spec.version !== n.version) return [{ message: '未知节点或版本，保留原始内容' }] as Hint[]
   const index = branchIndex(w)
   const attached = index.incoming.get(n.id) ?? []
+  const p = effective(w, n)
+  const prompts = promptList(p['sample.prompts'])
+  const disabledSample =
+    n.kind === 'sample' &&
+    Array.isArray(n.params['sample.prompts']) &&
+    !n.params['sample.prompts'].length &&
+    !p['sample.at_start'] &&
+    !p['sample.every_steps'] &&
+    !p['sample.every_epochs'] &&
+    !attached.some((e) => e.port === 'prompts')
   if (n.kind === 'train') {
     const outputs = index.outgoing.get(n.id)?.filter((e) => e.out === 'output' || e.port === 'output') ?? []
-    if (!outputs.length) items.push({ message: '请从右侧「保存」连接到「保存与输出」', port: 'output' })
+    if (!outputs.length) items.push({ message: '请从右侧「保存」连接到「权重输出」', port: 'output' })
     else if (
       outputs.length > 1 ||
       outputs.some(
         (e) => e.out !== 'output' || e.port !== 'output' || index.byId.get(e.target)?.kind !== 'output',
       )
     )
-      items.push({ message: '每个训练任务只能连接一个「保存与输出」', port: 'output' })
+      items.push({ message: '每个训练任务只能连接一个「权重输出」', port: 'output' })
+    for (const port of ['sample', 'checkpoint']) {
+      const links = index.outgoing.get(n.id)?.filter((e) => e.out === port || e.port === port) ?? []
+      if (
+        links.length > 1 ||
+        links.some((e) => e.out !== port || e.port !== port || index.byId.get(e.target)?.kind !== port)
+      )
+        items.push({
+          message: '请连接一个有效的「' + (port === 'sample' ? '采样出图' : '续训检查点') + '」',
+          port,
+        })
+    }
   }
   for (const s of spec.inputs) {
     const incoming = attached.filter((e) => e.port === s.id)
-    if (s.required && !incoming.length)
+    if (s.required && !incoming.length && !(s.id === 'prompts' && (prompts.length || disabledSample)))
       items.push({
         message: s.id === 'data' ? '请连接「数据集处理」的训练数据输出' : '请连接' + s.label,
         port: s.id,
@@ -37,7 +61,6 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   }
   if (attached.some((e) => !spec.inputs.some((p) => p.id === e.port)))
     items.push({ message: '未知输入端口' })
-  const p = effective(w, n)
   if (grouped(w, n)) {
     const overlap = layerPlan(w, n)?.conflict
     if (overlap) items.push({ message: overlap, port: 'group' })
@@ -99,7 +122,10 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
     if (held.length && held.length === subsets.length)
       items.push({ port: 'subset', message: '至少保留一个用于训练的目录' })
     if (held.length && Number(p['data.validation_split']) > 0)
-      items.push({ field: 'data.validation_split', message: '使用独立验证目录时，请将验证集比例设为 0' })
+      items.push({
+        field: 'data.validation_split',
+        message: '验证集来源冲突，请重新确认「独立目录」或切回「按比例」',
+      })
   }
   if (p['training.dynamic_batch_size'] && !p['training.max_batch_tokens'])
     items.push({ field: 'training.max_batch_tokens', message: '动态批次需要正数 Token 预算' })
@@ -108,12 +134,7 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   function missing(field: string, message: string) {
     if (!p[field]) items.push({ field, message })
   }
-  if (
-    n.kind === 'model' &&
-    !['root', 'transformer', 'text_encoder', 'tokenizer', 'vae'].some((k) => p['model.' + k]) &&
-    !p['model.search_dirs']?.toString()
-  )
-    missing('model.root', '请选择管线或本机模型分件')
+  if (n.kind === 'model' && !hasModelAlternative(p)) missing('model.root', '请选择管线或本机模型分件')
   if (n.kind === 'output') missing('output.parent', '请选择输出位置')
   if (n.kind === 'subset') {
     missing('data.directory', '请选择数据目录')
@@ -128,20 +149,31 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   }
   if (n.kind === 'state') missing('resume.state', '请选择完整保存点')
   if (n.kind === 'weights') missing('resume.weights', '请选择初始化权重')
+  if (
+    n.kind === 'prompts' ||
+    (n.kind === 'sample' && !attached.some((e) => e.port === 'prompts') && prompts.length)
+  ) {
+    if (!prompts.length) items.push({ field: 'sample.prompts', message: '请填写至少一项采样提示词' })
+    for (const [i, row] of prompts.entries()) {
+      const issue = promptError(row, fields)
+      if (issue) {
+        items.push({ field: 'sample.prompts', message: '第 ' + (i + 1) + ' 项' + issue })
+        break
+      }
+    }
+  }
   if (n.kind === 'sample') {
     const timing = p['sample.at_start'] || p['sample.every_steps'] || p['sample.every_epochs']
-    const prompts = p['sample.prompts']
-    if (Array.isArray(prompts) && prompts.length) {
-      if (prompts.some((line) => !String(line).trim()))
-        items.push({ field: 'sample.prompts', message: '采样提示词不能为空行' })
-      if (!timing && p['sample.at_end'] === false)
-        items.push({ field: 'sample.at_end', message: '请指定至少一种采样时机' })
-    } else if (timing) items.push({ field: 'sample.prompts', message: '请填写采样提示词' })
+    if (!disabledSample && !timing && p['sample.at_end'] === false)
+      items.push({ field: 'sample.at_end', message: '请指定至少一种采样时机' })
     if (p['sample.use_ema'] && users(w, n.id).some((t) => !effective(w, t)['training.ema_window']))
       items.push({ field: 'sample.use_ema', message: '部分分支未启用 EMA' })
   }
-  if (Number(p['training.warmup_ratio']) > 0 && Number(p['training.warmup_steps']) > 0)
-    items.push({ field: 'training.warmup_ratio', message: '预热比例和预热步数只能启用一项' })
+  if (warmupConflict(p))
+    items.push({
+      field: warmupRatio,
+      message: '预热比例和预热步数只能启用一项，请在「学习率预热」选择方式',
+    })
   if (p['training.warmup_start_ratio'] && !p['training.warmup_ratio'] && !p['training.warmup_steps'])
     items.push({ field: 'training.warmup_start_ratio', message: '设置起始比例时请先启用预热步数或比例' })
   if (p['training.hold_steps'] && (!p['training.schedule'] || p['training.schedule'] === 'constant'))
@@ -158,6 +190,8 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
     items.push({ field: epochs, message: '文件同时设置了轮次和步数，请在「训练总量」选择单位' })
   if (shared.has(mpKey) && shared.has(resolutionKey))
     items.push({ port: 'value', message: '分辨率和 MP 只能连接一个共享参数' })
+  if (shared.has(warmupSteps) && shared.has(warmupRatio))
+    items.push({ port: 'value', message: '预热步数和比例只能连接一个共享参数，请保留一条连线' })
   const bound = new Set([
     ...providedKeys(shared),
     ...(grouped(w, n) ? groupScope : []),

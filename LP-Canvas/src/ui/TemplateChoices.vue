@@ -1,37 +1,84 @@
 <script setup lang="ts">
-import { Check, FilePlus2 } from '@lucide/vue'
-import type { Template } from '../flow/trainingTemplates'
+import { nextTick, useId } from 'vue'
+import { Check, ChevronDown, FilePlus2 } from '@lucide/vue'
+import type { templateList } from '../flow/templateSearch'
+import type { MossVariant } from '../flow/trainingTemplates'
 
-type Choice = Template & { group: string }
-defineProps<{ items: Choice[]; selection?: string; wide?: boolean }>()
-defineEmits<{ choose: [index: number] }>()
-
-function label(item: Choice) {
-  return item.group && item.title.startsWith(item.group + ' ')
-    ? item.title.slice(item.group.length).replace(/^\s*·?\s*/, '')
-    : item.title
+const props = defineProps<{
+  catalog: ReturnType<typeof templateList>
+  selection?: string
+  wide?: boolean
+  searching?: boolean
+}>()
+const emit = defineEmits<{ choose: [index: number]; variant: [value: MossVariant]; toggle: [] }>()
+const radioName = useId()
+async function toggleExamples(event: MouseEvent) {
+  const button = event.currentTarget as HTMLButtonElement
+  emit('toggle')
+  await nextTick()
+  if (props.catalog.expanded) button.scrollIntoView({ block: 'start' })
 }
 </script>
 <template>
-  <div class="template-choices" :class="{ wide }">
-    <template v-for="(item, index) in items" :key="item.title">
-      <h4 v-if="item.group && item.group !== items[index - 1]?.group" class="template-heading">
-        {{ item.group }}
-      </h4>
-      <button
-        type="button"
-        :class="{ 'blank-choice': !item.group }"
-        :aria-pressed="selection === undefined ? undefined : item.title === selection"
-        :aria-label="item.title"
-        :title="item.title + '　' + item.summary"
-        @click="$emit('choose', index)"
+  <template v-for="(items, section) in catalog.sections" :key="section">
+    <button
+      v-if="section && catalog.collapsible"
+      type="button"
+      class="more-examples"
+      :aria-expanded="catalog.expanded"
+      @click="toggleExamples"
+    >
+      <ChevronDown :size="15" />
+      更多示例
+      <span>{{ searching ? catalog.count + ' 个匹配项' : '采样、续训与对比' }}</span>
+    </button>
+    <div v-if="items.length" class="template-choices" :class="{ wide }">
+      <template
+        v-for="(item, index) in items"
+        :key="item.start ? item.group + item.start.purpose : item.title"
       >
-        <FilePlus2 v-if="!item.group" :size="15" />
-        <span>{{ label(item) }}</span>
-        <Check v-if="item.title === selection" :size="15" />
-      </button>
-    </template>
-  </div>
+        <div v-if="item.group && item.group !== items[index - 1]?.group" class="section-title">
+          <h4 class="template-heading">{{ item.group }}</h4>
+          <template v-if="item.start?.variant">
+            <div
+              v-if="catalog.variants.length > 1"
+              class="model-variant"
+              role="radiogroup"
+              aria-label="MOSS-Image 底模版本"
+            >
+              <label v-for="v in catalog.variants" :key="v" :title="'使用 MOSS-Image ' + v + ' 权重'">
+                <input
+                  type="radio"
+                  :name="radioName"
+                  :checked="catalog.variant === v"
+                  @change="$emit('variant', v)"
+                />
+                {{ v }}
+              </label>
+            </div>
+            <span v-else class="only-variant">{{ catalog.variant }}</span>
+          </template>
+        </div>
+        <button
+          type="button"
+          class="template-choice"
+          :class="{ 'blank-choice': !item.group }"
+          :aria-pressed="selection === undefined ? undefined : item.title === selection"
+          :aria-label="item.title"
+          :title="item.title + '　' + item.summary"
+          @click="$emit('choose', catalog.items.indexOf(item))"
+        >
+          <FilePlus2 v-if="!item.group" :size="15" />
+          <span v-if="item.start" class="purpose">
+            <strong>{{ item.start.purpose }}</strong>
+            <small>{{ item.start.detail }}</small>
+          </span>
+          <span v-else>{{ item.title }}</span>
+          <Check v-if="item.title === selection" :size="15" />
+        </button>
+      </template>
+    </div>
+  </template>
 </template>
 <style scoped>
 .template-choices {
@@ -39,21 +86,117 @@ function label(item: Choice) {
   grid-template-columns: minmax(0, 1fr);
   gap: 2px 4px;
 }
-.template-choices button {
-  min-height: 34px;
+.section-title {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  margin: 8px 6px 2px;
+  gap: 9px;
+}
+.section-title:first-child {
+  margin-top: 1px;
+}
+.template-heading {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.model-variant {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.model-variant label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 25px;
+  padding: 0 7px;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    background 0.13s,
+    color 0.13s;
+}
+.model-variant label:hover {
+  background: var(--raised);
+}
+.model-variant label:has(:checked) {
+  color: white;
+  background: var(--klein);
+}
+.model-variant label:has(:focus-visible) {
+  outline: 2px solid var(--a);
+  outline-offset: 2px;
+}
+.model-variant input {
+  appearance: none;
+  color: inherit;
+  flex: 0 0 11px;
+  max-width: 11px;
+  height: 11px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+.model-variant input:checked {
+  background: radial-gradient(circle, currentColor 38%, transparent 45%);
+}
+.only-variant {
+  font-size: 12px;
+  color: var(--a);
+  font-weight: 600;
+}
+.template-choice {
+  min-height: 32px;
   min-width: 0;
   justify-content: flex-start;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 5px 8px;
   font-size: 13px;
   white-space: normal;
   text-align: left;
 }
-.template-choices span {
+.template-choice span {
   flex: 1;
 }
+.purpose {
+  display: grid;
+  gap: 1px;
+}
+.purpose strong {
+  white-space: nowrap;
+  font-weight: 600;
+}
+.template-choices:not(.wide) {
+  container-type: inline-size;
+}
+@container (min-width: 240px) {
+  .template-choice:has(.purpose) {
+    min-height: 37px;
+  }
+  .purpose {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+}
+.purpose small,
+.more-examples span {
+  font-size: 12px;
+  color: var(--muted);
+}
 .template-choices .blank-choice {
-  margin-bottom: 5px;
+  margin-bottom: 3px;
   border: 1px solid var(--line);
 }
 @media (min-width: 960px) {
@@ -61,10 +204,32 @@ function label(item: Choice) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-.template-choices button[aria-pressed='true'] {
+.template-choice[aria-pressed='true'] {
   color: white;
   background: var(--klein);
   border-color: var(--klein);
   box-shadow: 2px 2px var(--offset);
+}
+.template-choice[aria-pressed='true'] small {
+  color: inherit;
+}
+.more-examples {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  padding: 8px 5px;
+  margin: 8px 0 4px;
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+  color: var(--a);
+}
+.more-examples span {
+  margin-left: auto;
+}
+.more-examples svg {
+  transition: transform 0.15s;
+}
+.more-examples[aria-expanded='true'] svg {
+  transform: rotate(180deg);
 }
 </style>

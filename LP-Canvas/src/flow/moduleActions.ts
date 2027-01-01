@@ -25,6 +25,10 @@ export function toggleParts(host: Block, merge: boolean, only?: string) {
         change.nodes = layout({ ...w, ...change })
     }
     if (!edit({ nodes: change.nodes, edges: change.edges })) return
+    if (only === 'prompts' && !merge) {
+      const added = change.edges.find((e) => e.target === host.id && e.port === 'prompts')
+      if (added) return jump(added.source, 'sample.prompts')
+    }
     select(direct?.selected ?? host.id)
     focus.value = { fit: true }
   } catch (error) {

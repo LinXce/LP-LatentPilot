@@ -1,7 +1,6 @@
 import { withPage } from './with-engine.mjs'
 import { fixture, http, submitNative, waitUntil } from './flows.mjs'
 import { resolve } from 'node:path'
-import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
 const opts = await fixture()
@@ -150,10 +149,9 @@ await withPage(async (page, server) => {
   })
   await btn('复制权重路径').click()
   assert.equal(await page.evaluate(() => window.copiedPath), path)
-  const download = page.waitForEvent('download')
-  await page.getByRole('link', { name: '下载最新权重' }).click()
-  const copy = await download
-  assert.deepEqual(await readFile(await copy.path()), await readFile(path))
+  assert.equal(await page.locator('.artifacts a[download]').count(), 0)
+  await page.locator('.artifact-item [title^="复制权重路径"]').last().click()
+  assert.ok((await page.evaluate(() => window.copiedPath)).endsWith('.safetensors'))
   await shot('weight')
   await btn('指标', panel).click()
   assert.match(await body.locator('.facts').innerText(), /本次训练用时/)

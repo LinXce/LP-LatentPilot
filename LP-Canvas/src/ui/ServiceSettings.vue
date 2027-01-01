@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { ref, onMounted, nextTick } from 'vue'
+import { computed, ref, shallowRef, onMounted, nextTick } from 'vue'
 import { frame, isDesktop } from '../desktop'
 import { exportDiagnostics } from '../diagnostics'
-import { Download, Power, FolderPlus, RefreshCw, Folder } from '@lucide/vue'
+import { FileOutput, Power, FolderPlus, RefreshCw, Folder } from '@lucide/vue'
 import { api, online, connecting, reconnect, roots, snapshot, reason, updateRoots } from '../client'
 import { roles } from '../flow/resources'
 import AuthorizedRoots from './AuthorizedRoots.vue'
-import { type Run, type History, statuses } from '../run/protocol'
+import { statuses } from '../run/protocol'
+import { reviewShutdown } from '../run/shutdown'
 import { panel, refresh } from '../run/state'
 const emit = defineEmits<{ close: []; confirm: [active: boolean] }>()
 const cancelButton = ref<HTMLButtonElement>()
@@ -15,7 +16,8 @@ const previewing = ref(false)
 const role = ref('models'),
   busy = ref<'grant' | 'diagnostics' | null>(null),
   err = ref(''),
-  list = ref<Run[]>(),
+  review = shallowRef<Awaited<ReturnType<typeof reviewShutdown>>>(),
+  list = computed(() => review.value?.jobs),
   stopping = ref<'sending' | 'accepted' | null>(null)
 async function grant() {
   busy.value = 'grant'
@@ -49,9 +51,7 @@ async function preview() {
   if (previewing.value) return
   previewing.value = true
   try {
-    const data = await api<History>('/runs?active=true&limit=100')
-    if (data.total > data.runs.length) throw Error('队列超过 100 项，请先在任务面板中处理排队项')
-    list.value = data.runs
+    review.value = await reviewShutdown()
     err.value = ''
     emit('confirm', true)
     await nextTick()
@@ -63,11 +63,11 @@ async function preview() {
   }
 }
 async function shutdown() {
-  if (!list.value || stopping.value) return
+  if (!review.value || stopping.value) return
   try {
     stopping.value = 'sending'
     err.value = ''
-    await api('/service/shutdown', { ids: list.value.map((r) => r.id), confirm: true }, false)
+    await review.value.stop()
     stopping.value = 'accepted'
     panel.value = true
     await refresh(true)
@@ -76,7 +76,7 @@ async function shutdown() {
   } catch (e) {
     err.value = e instanceof Error ? e.message : String(e)
     stopping.value = null
-    list.value = undefined
+    review.value = undefined
     emit('confirm', false)
     await nextTick()
     exitButton.value?.focus()
@@ -155,7 +155,7 @@ onMounted(() => {
         title="只包含版本、环境、资源数量和运行摘要，不含本机路径、日志和提示词"
         @click="diagnostics"
       >
-        <Download :size="14" />
+        <FileOutput :size="14" />
         {{ busy === 'diagnostics' ? '正在导出' : '导出诊断' }}
       </button>
       <button v-if="list" ref="cancelButton" class="outline" @click="emit('close')">

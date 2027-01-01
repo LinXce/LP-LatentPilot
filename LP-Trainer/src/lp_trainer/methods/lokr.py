@@ -8,9 +8,9 @@ from torch.nn import functional as F
 
 from ..components.adapters.base import uses_dropout
 from ..components.adapters.lokr import effective_alpha, factor_shapes
-from .branch import compute_dtype, mask_residual
 from ..kernels import lokr
 from ..kernels.registry import allows
+from .branch import compute_dtype, mask_residual
 from .projections import attach_projections, parameters
 from .weights import export_weights, initialize_weights
 

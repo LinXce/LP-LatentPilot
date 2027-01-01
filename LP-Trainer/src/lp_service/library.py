@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS library (
 );
 CREATE INDEX IF NOT EXISTS by_library_kind ON library(kind,updated DESC);
 """
-_TYPES = ("model", "dataset", "workflow")
+_TYPES = ("model", "dataset", "workflow", "preset")
 _COLUMNS = "id,kind,name,revision,updated,accessed,info,substr(name_key,1,1) AS initial"
 _PAGE = 50
 
@@ -78,9 +78,13 @@ class Library:
             self.workflows.prepare(db)
         self.workflows.start()
 
-    def listing(self, kind, q="", offset=0, *, sort="updated", direction="", focus=""):
+    def listing(self, kind, q="", offset=0, *, sort="updated", direction="", focus="", node_kind=""):
         require(kind in _TYPES, "不支持的资源类型")
         where, args, order = selection(kind, q, sort, direction)
+        if node_kind:
+            require(kind == "preset", "节点筛选仅适用于预设")
+            where += " AND json_extract(info,'$.node_kind')=?"
+            args.append(node_kind)
         if kind == "workflow":
             self.workflows.refresh_listing(q, offset)
         with self.store.connection() as db:
@@ -145,7 +149,7 @@ class Library:
         require(0 < len(name) <= 120 and name.isprintable() and normalized(name), "名称需要 1 到 120 个可见字符")
         updating = "id" in body or "revision" in body
         key, revision = _version(body) if updating else (uuid.uuid4().hex, 0)
-        if kind == "workflow" and isinstance(payload, dict):
+        if kind in ("workflow", "preset") and isinstance(payload, dict):
             payload = {**payload, "name": name}
         try:
             # Validate outside the write transaction, especially on a slow disk.
@@ -233,8 +237,9 @@ def register(app, store, roots, *, canvas=None):
     @app.get("/api/v1/library")
     def listing(kind: str, q: str = Query(default="", max_length=120),
                 offset: int = Query(default=0, ge=0, le=2**31 - 1),
-                sort: str = "updated", direction: str = "", focus: str = Query(default="", max_length=32)):
-        return library.listing(kind, q, offset, sort=sort, direction=direction, focus=focus)
+                sort: str = "updated", direction: str = "", focus: str = Query(default="", max_length=32),
+                node_kind: str = Query(default="", max_length=96)):
+        return library.listing(kind, q, offset, sort=sort, direction=direction, focus=focus, node_kind=node_kind)
 
     @app.post("/api/v1/library/visit")
     def visit(body: dict):

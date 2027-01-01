@@ -4,7 +4,12 @@ import StatusMessages from './ui/StatusMessages.vue'
 import { motion } from './theme'
 import ComparisonDialog from './run/ComparisonDialog.vue'
 import { comparisonNode } from './run/state'
-import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { useWorkspace } from './ui/useWorkspace'
+const SamplingPage = defineAsyncComponent(() => import('./run/SamplingPage.vue'))
+const SettingsPage = defineAsyncComponent(() => import('./ui/SettingsPage.vue'))
+import { source as weightSource } from './weights/state'
+const WeightDialog = defineAsyncComponent(() => import('./weights/WeightDialog.vue'))
 import {
   Save,
   Undo2,
@@ -12,6 +17,7 @@ import {
   PanelLeft,
   PanelRight,
   CircleCheck,
+  Play,
   ArrowLeft,
   CopyPlus,
   Layers,
@@ -19,11 +25,14 @@ import {
   ListVideo,
   RotateCw,
 } from '@lucide/vue'
+import { exportText } from './flow/editor'
+import ExportDialog from './ui/ExportDialog.vue'
 import RunPanel from './run/RunPanel.vue'
+import DeviceMonitor from './ui/DeviceMonitor.vue'
 import { panel, expanded, activeCount, paused, pending, busy, enqueue } from './run/state'
 import QueueCue from './run/QueueCue.vue'
 import ResourceLibrary from './library/ResourceLibrary.vue'
-import { opened, resourcePage, titles, pageBusy } from './library/state'
+import { opened, resourcePage, pageBusy } from './library/state'
 import NavRail from './ui/NavRail.vue'
 import PaneDivider from './ui/PaneDivider.vue'
 import { usePaneWidths } from './ui/usePaneWidths'
@@ -37,12 +46,12 @@ import SaveWorkflowDialogs from './ui/SaveWorkflowDialogs.vue'
 import { saveWorkflow } from './library/workflowSave'
 import { modified } from './flow/pages'
 import { checkRestoredPages } from './flow/restoredPages'
-import SettingsDialog from './ui/SettingsDialog.vue'
 import NativeImport from './ui/NativeImport.vue'
 import CheckDialog from './ui/CheckDialog.vue'
+import { preflightAndRun, runBlocked } from './ui/usePreflightSubmit'
 import TuningDialog from './ui/TuningDialog.vue'
 import { closeTuning, tuningNode } from './ui/useTuning'
-import { showCheck, importDialog, canPreview } from './flow/preflight'
+import { showCheck, importDialog, canPreview, preflight } from './flow/preflight'
 import { ListChecks } from '@lucide/vue'
 import {
   targets,
@@ -84,7 +93,20 @@ import {
 } from './flow/editor'
 import { derive, creating } from './run/history'
 import { toast, online, connecting, reason, reconnect, snapshot } from './client'
-const settings = ref<'appearance' | 'service'>()
+const {
+  settings,
+  sampling,
+  session,
+  tool,
+  pageTitle,
+  backLabel,
+  showSettings,
+  showSampling,
+  showModels,
+  useModel,
+  leaveTools,
+  back,
+} = useWorkspace()
 const board = ref<InstanceType<typeof Canvas>>()
 const resumeView = ref(false)
 function openParameters() {
@@ -117,7 +139,7 @@ function saveKey(e: KeyboardEvent) {
     e.repeat ||
     e.isComposing ||
     document.querySelector('dialog[open]') ||
-    resourcePage.value ||
+    pageTitle.value ||
     readonly.value
   )
     return
@@ -139,21 +161,18 @@ function keydown(e: KeyboardEvent) {
       startOpen.value = 'local'
     return
   }
-  if (resourcePage.value) {
-    if (e.key === 'Escape' && !pageBusy.value) opened.value = undefined
-    if ((e.metaKey || e.ctrlKey) && e.key === ',') {
-      e.preventDefault()
-      settings.value = 'appearance'
-    }
+  if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+    e.preventDefault()
+    if (!document.querySelector('dialog[open]')) showSettings()
+    return
+  }
+  if (pageTitle.value) {
+    if (e.key === 'Escape' && !document.querySelector('dialog[open]')) void back()
     return
   }
   if (expanded.value || (e.target instanceof Element && e.target.closest('.run-panel'))) {
     if (e.key === 'Escape' && !(e.target instanceof Element && e.target.closest('input,textarea,select')))
       expanded.value = false
-    if ((e.metaKey || e.ctrlKey) && e.key === ',') {
-      e.preventDefault()
-      settings.value = 'appearance'
-    }
     return
   }
   if (e.key === 'Escape') {
@@ -171,8 +190,7 @@ function keydown(e: KeyboardEvent) {
   const k = e.key.toLowerCase()
   // A native selection (for example a log line) must keep the browser's copy action.
   if (mod && k === 'c' && window.getSelection()?.isCollapsed === false) return
-  if (mod && k === ',') settings.value = 'appearance'
-  else if (mod && k === 'z') undo(!e.shiftKey)
+  if (mod && k === 'z') undo(!e.shiftKey)
   else if (mod && k === 'y') undo(false)
   else if (parameterMode.value) return
   else if (mod && k === 'c') copy()
@@ -230,20 +248,26 @@ function togglePanel() {
 </script>
 <template>
   <div class="app" :class="{ desktop: isDesktop }" :style="paneStyle">
-    <NavRail @settings="settings = 'appearance'" @canvas="showCanvas" />
+    <NavRail
+      :tool="tool"
+      @settings="showSettings()"
+      @canvas="showCanvas"
+      @sampling="showSampling()"
+      @navigate="leaveTools"
+    />
     <div class="studio">
       <header class="topbar" :class="{ readonly }" @mousedown="drag">
-        <template v-if="resourcePage">
+        <template v-if="pageTitle">
           <button
             class="return-board"
-            :title="parameterMode ? '返回训练面板' : '返回画布'"
-            :aria-label="parameterMode ? '返回训练面板' : '返回画布'"
+            :title="backLabel"
+            :aria-label="backLabel"
             :disabled="pageBusy"
-            @click="opened = undefined"
+            @click="back"
           >
             <ArrowLeft />
           </button>
-          <strong class="page-title">{{ titles[resourcePage] }}管理</strong>
+          <strong class="page-title">{{ pageTitle }}</strong>
           <div class="grow" />
         </template>
         <template v-else>
@@ -330,10 +354,25 @@ function togglePanel() {
             <CircleCheck />
             {{ previewTarget ? '预览数据' : '预检' }}
           </button>
+          <button
+            v-if="!readonly && targets.length"
+            type="button"
+            class="check-run"
+            aria-label="预检并运行"
+            :title="
+              '预检并运行 · ' +
+              (runBlocked || (paused ? '通过后加入已暂停的队列' : '通过后自动将所选训练任务加入队列'))
+            "
+            :disabled="!!runBlocked || showCheck"
+            @click="$event.detail <= 1 && preflightAndRun()"
+          >
+            <Play fill="currentColor" aria-hidden="true" />
+            <span>预检并运行</span>
+          </button>
         </template>
         <WindowControls v-if="isDesktop" />
       </header>
-      <div class="editing-deck" :class="{ 'focus-run': expanded }" :inert="!!resourcePage">
+      <div class="editing-deck" :class="{ 'focus-run': expanded }" :inert="!!pageTitle">
         <div id="workflow-editor" class="workspace" :key="activePage.key" :inert="expanded">
           <TrainingPanel v-if="parameterMode" @close="showCanvas" />
           <template v-else>
@@ -355,7 +394,7 @@ function togglePanel() {
             <PaneDivider v-if="inspector" pane="inspector" />
           </template>
         </div>
-        <RunPanel />
+        <RunPanel @trials="showSampling" />
         <footer class="bar">
           <button
             class="panel-toggle"
@@ -395,7 +434,14 @@ function togglePanel() {
               </template>
             </span>
           </template>
-          <StatusMessages v-if="!resourcePage" :key="activePage.key" :source="doc.engine" />
+          <StatusMessages
+            v-if="!pageTitle"
+            :key="activePage.key"
+            :source="doc.engine"
+            :readonly="readonly"
+            :has-target="!!chosen"
+            @review="preflight('train', doc.target, 'review')"
+          />
           <span v-if="saved && !readonly" class="wide save-state">
             <Check :size="13" />
             {{
@@ -406,31 +452,38 @@ function togglePanel() {
                   : '草稿已缓存'
             }}
           </span>
+          <DeviceMonitor v-if="!pageTitle" />
           <button
             class="connection"
             :aria-label="connecting ? '连接中' : online ? '引擎已连接' : '离线编辑'"
-            aria-haspopup="dialog"
             :title="reason || '本机资源与服务'"
-            @click="settings = 'service'"
+            @click="showSettings('service')"
           >
             <i :class="{ lit: online }" />
             <span>{{ connecting ? '连接中' : online ? '引擎已连接' : '离线编辑' }}</span>
           </button>
         </footer>
       </div>
-      <ResourceLibrary v-if="opened && !readonly" :key="resourcePage ?? 'popup'" />
-      <footer v-if="resourcePage" class="bar resource-feedback">
+      <SettingsPage v-if="settings" :initial="settings" @close="back" />
+      <SamplingPage v-else-if="sampling" :session="session" @back="back" @models="showModels" />
+      <ResourceLibrary
+        v-if="opened && !readonly && !(tool && resourcePage)"
+        :key="resourcePage ?? 'popup'"
+        @sample="useModel"
+      />
+      <footer v-if="pageTitle" class="bar resource-feedback">
         <StatusMessages />
       </footer>
     </div>
     <SaveWorkflowDialogs />
-    <SettingsDialog v-if="settings" :initial="settings" @close="settings = undefined" />
+    <WeightDialog v-if="weightSource" :source="weightSource" @close="weightSource = undefined" />
+    <ExportDialog v-if="exportText" />
     <NativeImport v-if="importDialog" />
-    <StartWorkflow v-if="startOpen && !readonly" />
+    <StartWorkflow v-if="startOpen && !readonly" @opened="leaveTools" />
     <PrepareDialog
       :parameter-mode="parameterMode"
       v-if="prepareOpen && !readonly"
-      @service="settings = 'service'"
+      @service="showSettings('service')"
     />
     <CheckDialog v-if="showCheck" :parameter-mode="parameterMode" />
     <TuningDialog v-if="tuningNode" :node="tuningNode" @close="closeTuning" />

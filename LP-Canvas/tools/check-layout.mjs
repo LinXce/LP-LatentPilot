@@ -10,7 +10,7 @@ await withPage(async (page) => {
       }))
       const hits = new Set()
       for (const el of stage.querySelectorAll(
-        '.block.output,.block.new_lora,.block.statistics,.block.plan_preview,.block.comparison',
+        '.block.output,.block.sample,.block.prompts,.block.checkpoint,.block.new_lora,.block.statistics,.block.plan_preview,.block.comparison',
       )) {
         const props = el.querySelector('.properties')?.getBoundingClientRect()
         if (!props) continue
@@ -41,12 +41,16 @@ await withPage(async (page) => {
   }
   const errors = []
   for (const [name, tag] of [
+    ['MOSS-Image Base · 快速试训', 'trial'],
+    ['MOSS-Image SFT · 快速试训', 'trial-sft'],
+    ['Anima Base · 常规训练', 'anima-epochs'],
+    ['Krea 2 RAW · 常规训练', 'krea2-epochs'],
     ['MOSS · 训练中采样', '16gb'],
-    ['Anima Base · 分层 LoRA', 'anima'],
-    ['Krea 2 RAW · 分层 LoRA', 'krea2'],
-    ['MOSS · 50 轮', 'muon'],
+    ['Anima Base · 快速试训', 'anima'],
+    ['Krea 2 RAW · 快速试训', 'krea2'],
+    ['MOSS-Image Base · 常规训练', 'muon'],
     ['MOSS · 512 试训', 'ultra-vram'],
-    ['MOSS SFT · 50 轮', 'sft'],
+    ['MOSS-Image SFT · 常规训练', 'sft'],
     ['MOSS · INT8 测速', 'speed'],
     ['从已有保存点继续', 'resume'],
     ['LoRA 与 LoKr 对照', 'compare'],
@@ -59,6 +63,7 @@ await withPage(async (page) => {
     ['实验对比 · Rank 与验证集', 'experiments'],
   ]) {
     await page.locator('.flowname').click()
+    await page.getByLabel('筛选模板', { exact: true }).fill(name)
     await page.locator('.file-menu').getByRole('button', { name, exact: true }).click()
     await page.locator('.page-tab[aria-selected=true]').getByText(name, { exact: true }).waitFor()
     if (['anima', 'krea2', 'muon', 'sft'].includes(tag)) {
@@ -71,7 +76,7 @@ await withPage(async (page) => {
       await select.selectOption('restore')
     }
     const value = await check(tag)
-    assert.ok(value.count >= (tag === 'preview' ? 6 : 7))
+    assert.ok(value.count >= (tag === 'preview' || tag.startsWith('trial') ? 6 : 7))
     errors.push(...value.hits)
     if (tag === '16gb') {
       await page.locator('[title=自动排布]').click()

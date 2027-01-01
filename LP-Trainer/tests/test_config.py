@@ -94,6 +94,24 @@ name = "测试 LoRA"
                 validate_name(name, "out")
         self.assertFalse((self.root / "runs").exists())
 
+    def test_standalone_weights_can_be_siblings_of_new_runs(self):
+        output = self.root / "runs"
+        output.mkdir()
+        weights = output / "copy.safetensors"
+        weights.write_bytes(b"unchanged")
+        source = '[resume]\nweights="runs/copy.safetensors"'
+        self.cfg('parent="runs"\n' + source)
+        self.cfg('directory="runs/fresh"\n' + source)
+        for path in ("runs/copy.safetensors", "runs", "图 文/sub", "model/sub"):
+            with self.subTest(path=path), self.assertRaises(UserError):
+                self.cfg(f'directory="{path}"\n' + source)
+        for name in ("resolved.json", "inputs.json"):
+            (output / name).write_text("{}")
+        with self.assertRaisesRegex(UserError, "历史任务"):
+            self.cfg('directory="runs/fresh"\n' + source)
+        self.assertEqual(weights.read_bytes(), b"unchanged")
+        self.assertFalse((output / "fresh").exists())
+
     def test_local_files_only(self):
         self.body = self.body.replace('root = "model"', 'root = ""')
         with self.assertRaisesRegex(UserError, "model.root"):

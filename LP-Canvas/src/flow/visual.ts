@@ -51,7 +51,10 @@ import type { Block, Point, Spec, Pin, Workflow as Graph, View } from './types'
 export const groups = [
   { name: '模型与数据', kinds: ['model', 'new_lora', 'adapter', 'subset', 'dataset'] },
   { name: '参数与范围', kinds: ['layers', 'layer_group', 'lora_init', 'calibration', 'batch', 'value'] },
-  { name: '训练配置', kinds: ['train', 'optimizer', 'runtime', 'sample', 'output'] },
+  {
+    name: '训练配置',
+    kinds: ['train', 'optimizer', 'runtime', 'output', 'checkpoint', 'sample', 'prompts'],
+  },
   { name: '模型分件', kinds: ['dit', 'text_encoder', 'tokenizer', 'vae'] },
   { name: '数据处理', kinds: ['caption', 'augment', 'buckets', 'validation', 'preview', 'statistics'] },
   {
@@ -67,7 +70,6 @@ export const groups = [
       'loss',
       'ema',
       'grad_monitor',
-      'prompts',
     ],
   },
   {
@@ -127,6 +129,7 @@ export const icons: Record<string, Component> = {
   optimizer: SlidersHorizontal,
   runtime: Cpu,
   output: PackageOpen,
+  checkpoint: History,
   sample: Scan,
   state: History,
   weights: FileInput,
@@ -150,6 +153,7 @@ const palette = [
   ],
   ['lora_kernel int8_kernel ffn_kernel attention_kernel', '#985316', '#f6bc80'],
   ['output artifacts', '#926000', '#ffd16b'],
+  ['checkpoint', '#00766b', '#58d8cb'],
   ['sample prompts gallery previews', '#ae3562', '#ffabba'],
   ['noise loss ema grad_monitor metrics chart comparison plan_preview', '#006862', '#71d9ce'],
 ]
@@ -163,7 +167,8 @@ export const color = (k: string) => {
 export const localSocketY = (n: Block, side: 'in' | 'out', index: number, id?: string) => {
   if (id === 'value' && side === 'in') return n.folded ? 3 : 23
   if (n.folded) {
-    if (n.kind === 'train') return side === 'in' ? 6 + index * 3.5 : 8 + index * 11
+    if (n.kind === 'train') return side === 'in' ? 6 + index * 3.5 : 6 + index * 7
+    if (n.kind === 'sample' && side === 'in') return 14 + index * 20
     if (side === 'in' && n.kind === 'new_lora') return 10 + index * 8
     if (side === 'in' && ['model', 'kernels'].includes(n.kind)) return 9 + index * 10
     if (side === 'in' && ['statistics', 'dataset', 'runtime'].includes(n.kind)) return 9 + index * 15
@@ -286,7 +291,6 @@ function singleRun(w: Graph): Block[] | undefined {
   const lower = [
     'optimizer',
     'runtime',
-    'sample',
     'state',
     'weights',
     'batch',
@@ -334,7 +338,10 @@ function singleRun(w: Graph): Block[] | undefined {
     const stagger = expanded ? 86 : 96
     put(kind, (shift + col) * spacing, baseline + col * stagger + (i - col) * 235)
   })
-  const views = ['output', 'chart', 'gallery', 'artifacts'].filter((k) => byKind.has(k))
+  put('prompts', trainX, trainY + height(byKind.get('train')!) + 38)
+  const views = ['output', 'checkpoint', 'sample', 'chart', 'gallery', 'artifacts'].filter((k) =>
+    byKind.has(k),
+  )
   let resultY = Math.max(0, trainY - 105 * (views.length - 1))
   for (const kind of views) {
     put(kind, trainX + 360, resultY)
@@ -372,10 +379,10 @@ export function layout(w: Graph): Block[] {
     'dit text_encoder tokenizer vae caption augment kernels' + (withGroups ? ' layers' : ''),
     'model lora_init calibration ' +
       (withGroups ? 'layer_group' : 'layers') +
-      ' subset buckets validation schedule update_limits muon_kernel precision cache transfer prompts',
-    'new_lora adapter dataset optimizer runtime sample state weights noise loss ema batch grad_monitor',
-    'statistics train preview',
-    'output chart gallery artifacts plan_preview comparison',
+      ' subset buckets validation schedule update_limits muon_kernel precision cache transfer',
+    'new_lora adapter dataset optimizer runtime state weights noise loss ema batch grad_monitor',
+    'statistics train prompts preview',
+    'output checkpoint sample chart gallery artifacts plan_preview comparison',
   ]
   let x = 0
   const positioned = new Map<string, Block>()

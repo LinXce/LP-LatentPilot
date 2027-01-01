@@ -55,6 +55,22 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
         reply = await self.client.post("/api/v1/resources/pick", json={"role": "output"}, headers=auth)
         self.assertEqual(reply.status_code, 403)
 
+    async def test_device_monitor_is_private_cached_and_optional(self):
+        spec = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())["device_monitor"]
+        route = "/api/v1" + spec["path"]
+        self.assertEqual((await self.client.get(route)).status_code, 403)
+        auth = await self.session()
+        with patch("lp_service.devices.load_nvml", return_value=None) as driver, patch(
+            "lp_service.devices.memory", return_value=None
+        ) as memory:
+            for _ in range(2):
+                response = await self.client.get(route, headers=auth)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertEqual(response.json(), spec["unavailable"])
+            driver.assert_called_once()
+            memory.assert_called_once()
+
     async def test_workflow_folder_selects_only_the_bound_library_file(self):
         spec = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())["workflow_folder"]
         url = "/api/v1" + spec["path"]
@@ -241,6 +257,17 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 (await self.client.get("/api/v1/resources/browse", params={"ref": ref})).status_code, 422
             )
+
+    async def test_shutdown_checks_the_reviewed_queue_count_and_invalid_requests_leave_service_open(self):
+        self.app.state.request_shutdown = self.fail
+        auth = await self.session()
+        reviewed = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())["shutdown"]
+        for body, status in ((reviewed, 409), ({**reviewed, "ids": []}, 409),
+                             ({**reviewed, "ids": [], "queued": False}, 422),
+                             ({**reviewed, "ids": [], "queued": None}, 422)):
+            result = await self.client.post("/api/v1/service/shutdown", headers=auth, json=body)
+            self.assertEqual(result.status_code, status, result.text)
+        self.assertFalse((await self.client.get("/api/v1/capabilities", headers=auth)).json()["closing"])
 
     async def test_malformed_json_and_cross_origin_control_never_start_a_run(self):
         headers = {**await self.session(), "content-type": "application/json"}

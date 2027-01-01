@@ -11,6 +11,7 @@ from safetensors import SafetensorError, safe_open
 from .artifacts import Archive, inspect_only
 from .control import live_record
 from .files import UserError, plain_path, read_json, sha256
+from .plan import cursor, exports_ema, save_due
 
 _INVALID = (OSError, ValueError, KeyError, TypeError, SafetensorError, Image.DecompressionBombError)
 _STATISTICS = ("offloaded", "trained_examples", "seconds", "setup_seconds", "update_seconds", "save_seconds",
@@ -101,8 +102,18 @@ def _scan(run, report):
     def problem(path, exc):
         report["issues"].append(f"{path.name}，{exc}")
 
+    args = run.config["training"]
+    with_ema = exports_ema(run.config)
+
+    def expected(step):
+        epoch, offset = cursor(step, run.batches, args.get("gradient_accumulation_steps", 1))
+        scheduled = save_due(args, step, epoch, not offset, run.target)
+        # Unscheduled saves only occur at a stop or a validation error.
+        # Both paths always commit a resumable state and its matching weights.
+        return scheduled if any(scheduled) else (True, True)
+
     outputs = set()
-    checkpoints = {}
+    checkpoints = set()
     for path in sorted(plain_path(run.directory / "checkpoints").glob("step_*")):
         if path.name.endswith(".partial"):
             report["warnings"].append(f"未提交的保存点已排除 {path.name}")
@@ -112,7 +123,7 @@ def _scan(run, report):
             step = state["step"]
             entry = {"step": step, "epoch": state["epoch"], "offset": state["offset"],
                      "inspect_only": inspect_only(state), "path": path.relative_to(run.directory).as_posix()}
-            checkpoints[step] = state.get("ema", False)
+            checkpoints.add(step)
             report["checkpoints"].append(entry)
         except _INVALID as exc:
             problem(path, exc)
@@ -125,15 +136,19 @@ def _scan(run, report):
         try:
             export = _export(run, path, layout)
             key = export["step"], export["ema"]
-            if key in outputs or key[0] not in checkpoints or (key[1] and not checkpoints[key[0]]):
+            if key[1] and not with_ema:
+                raise UserError("任务未启用 EMA 权重导出")
+            if key in outputs or (expected(key[0])[1] and key[0] not in checkpoints):
                 raise UserError("权重重复或缺少对应的完整保存点")
             outputs.add(key)
             report["exports"].append(export)
         except _INVALID as exc:
             problem(path, exc)
-    for step, ema in checkpoints.items():
-        if (step, False) not in outputs or (ema and (step, True) not in outputs):
-            report["issues"].append(f"第 {step} 步缺少完整导出，可从该保存点用 export 在新目录恢复")
+    for step in checkpoints | {s for s, _ in outputs}:
+        if not expected(step)[0] and (step, False) not in outputs and (step, True) not in outputs:
+            continue
+        if (step, False) not in outputs or (with_ema and (step, True) not in outputs):
+            report["issues"].append(f"第 {step} 步缺少完整导出" + ("，可从该保存点用 export 在新目录恢复" if step in checkpoints else ""))
     for path in sorted(plain_path(run.directory / "samples").glob("*.png")):
         try:
             report["samples"].append(_picture(run, path))
@@ -148,10 +163,11 @@ def _outcome(run, report, last, checkpoints):
     if path.is_file():
         result = read_json(path)
         status, step = result["status"], result["step"]
+        final_state = status != "completed" or run.config["training"].get("checkpoint_at_end", True)
         if (result["run_id"] != run.run_id or status not in ("stopped", "completed")
                 or type(result.get("saved")) is not bool
                 or type(step) is not int or not 0 <= step <= run.target or not started.is_file()
-                or (status == "completed" and (step != run.target or result["saved"] is not True))
+                or (status == "completed" and step != run.target)
                 or (result["saved"] and step not in checkpoints)):
             raise UserError("结果中的身份、状态或步数与保存点不符")
         start = read_json(started)
@@ -160,13 +176,16 @@ def _outcome(run, report, last, checkpoints):
                 or type(initial) is not int or not 0 <= initial <= step
                 or type(result.get("updated", 0)) is not int
                 or result.get("updated", step - initial) != step - initial
-                or result["saved"] != (step > initial)
+                or result["saved"] != (step > initial and final_state)
                 or any(record.get(k, v) != v for record in (start, result) for k, v in run.ids.items())):
             raise UserError("开始记录与结果不符")
+        if step > initial and not any(e["step"] == step and not e["ema"] for e in report["exports"]):
+            raise UserError("任务结束时缺少已验证的微调权重")
         if "exports" in result:
             outputs = result["exports"]
             expected = {item["path"] for item in report["exports"] if item["step"] == step}
-            if (not isinstance(outputs, list) or not all(isinstance(p, str) for p in outputs)
+            if (not isinstance(outputs, list)
+                    or not all(isinstance(p, str) for p in outputs)
                     or len(outputs) != len(expected) or set(outputs) != expected):
                 raise UserError("结果中的导出清单与已验证的权重不符")
         measured = {k: result[k] for k in _STATISTICS

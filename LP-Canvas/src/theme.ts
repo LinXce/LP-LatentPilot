@@ -38,6 +38,27 @@ export const [appearance, setTheme] = preference<Mode>('theme', (raw) =>
 export const [navFolded, setNavFolded] = preference('nav-folded', (raw) => raw === 'true')
 export const [grid, setGrid] = preference('grid', (raw) => raw !== 'false')
 export const [minimap, setMinimap] = preference('minimap', (raw) => raw !== 'false')
+export const fonts = [
+  {
+    id: 'modern',
+    label: '现代 · Noto Sans SC',
+    family: '"Segoe UI Variable", "Noto Sans SC", "Source Han Sans SC"',
+  },
+  { id: 'classic', label: '经典 · 微软雅黑', family: '"Microsoft YaHei UI", "Microsoft YaHei"' },
+  { id: 'light', label: '简洁 · 等线', family: '"Segoe UI", DengXian, "PingFang SC"' },
+  { id: 'system', label: '系统默认', family: 'system-ui' },
+] as const
+type FontId = (typeof fonts)[number]['id']
+export const [font, setFont] = preference<FontId>(
+  'font',
+  (raw) => fonts.find((item) => item.id === raw)?.id ?? 'modern',
+)
+export const [folds, setFolds] = preference('inspector-folds', (raw) => raw ?? '')
+export function rememberDetails(key: string, show: boolean) {
+  const keys = folds.value.split('\n').filter((item) => item && item !== key)
+  if (!show) keys.push(key)
+  setFolds(keys.slice(-512).join('\n'))
+}
 
 const reduce = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : undefined
 export const motion = shallowRef(!reduce?.matches)
@@ -52,6 +73,16 @@ export const theme = computed(() =>
   appearance.value === 'system' ? (dark.value ? 'dark' : 'light') : appearance.value,
 )
 if (typeof document !== 'undefined') {
+  watch(
+    font,
+    (id) => {
+      document.documentElement.style.setProperty(
+        '--preferred-font',
+        fonts.find((item) => item.id === id)!.family,
+      )
+    },
+    { immediate: true, flush: 'sync' },
+  )
   watch(
     theme,
     (mode) => {

@@ -1,5 +1,7 @@
 export type Scalar = string | number | boolean
-export type Value = Scalar | string[] | number[]
+export type PromptRow = { prompt: string; width: number; height: number }
+export type PromptList = (string | PromptRow)[]
+export type Value = Scalar | string[] | number[] | PromptList
 export type Params = Record<string, Value>
 export interface Point {
   x: number
@@ -23,6 +25,7 @@ export interface Block extends Point {
   label?: string
   origin?: Origin
   group?: string
+  bundle?: { name: string; compact: boolean; fields: string[] }
   folded?: boolean
   card_scale?: number
   card_width?: number

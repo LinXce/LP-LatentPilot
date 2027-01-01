@@ -18,7 +18,7 @@ from .kernels.profile import StepProfile
 from .kernels.registry import allows, describe
 from .offload import PagedUpdates
 from .optimization import Average, make_optimizer
-from .plan import cursor, epoch_batches, learning_rate, preview_due, training_plan
+from .plan import cursor, epoch_batches, exports_ema, learning_rate, preview_due, save_due, training_plan
 from .prefetch import Lookahead
 from .runtime import Meter, peak, select_device, training_math
 
@@ -162,21 +162,30 @@ def _train(run, reader, ahead, started, *, probe=None):
         run.emit("kernel_plan", candidates=describe(cfg))
     meter = Meter()
     microbatches = Counter()
-    saved = None
+    saved = exported = None
     exports = []
     save_seconds = preview_seconds = 0.
 
-    def save():
-        nonlocal saved, save_seconds
-        if step == start_step or step == saved:
+    def save(weights=True, state=True):
+        nonlocal saved, exported, save_seconds
+        weights = weights and step != exported
+        state = state and step != saved
+        if step == start_step or not (weights or state):
             return
         before = time.monotonic()
-        run.emit("saving", step=step)
-        path = checkpoint.save(run, params, optimizer, generator, device, step, epoch, offset, average)
-        saved = step
-        run.emit("checkpoint", **run.selection.ids, step=step, path=path.relative_to(run.directory).as_posix())
+        run.emit("saving", step=step, weights=weights, state=state)
+        if state:
+            path = checkpoint.save(run, params, optimizer, generator, device, step, epoch, offset, average)
+            saved = step
+            run.emit("checkpoint", **run.selection.ids, step=step, path=path.relative_to(run.directory).as_posix())
+        if weights:
+            export_weights()
+            exported = step
+        save_seconds += time.monotonic() - before
+
+    def export_weights():
         exports.clear()
-        for shadow in ([None, average.shadow] if average.enabled else [None]):
+        for shadow in ([None, average.shadow] if exports_ema(cfg) else [None]):
             path = plain_path(adapter.export(step, final=step == target, ema=shadow))
             if not path.is_relative_to(run.directory) or not path.is_file() or not path.stat().st_size:
                 raise UserError(f"微调算法未在本次任务目录生成有效权重 {path}")
@@ -186,16 +195,23 @@ def _train(run, reader, ahead, started, *, probe=None):
             exports.append(relative)
             run.emit("export", **run.selection.ids, step=step, ema=shadow is not None, path=relative)
 
-        save_seconds += time.monotonic() - before
-
-    def preview(display_epoch):
+    def preview(display_epoch, source=reader):
         nonlocal preview_seconds
         before = time.monotonic()
         optimizer.zero_grad(set_to_none=True)
         with average.for_sampling(params, sample["use_ema"]):
-            errors = session.preview(reader, step, display_epoch)
+            errors = session.preview(source, step, display_epoch)
         preview_seconds += time.monotonic() - before
         return errors
+
+    def interactive(prompt):
+        from .preview_inputs import manual
+
+        nonlocal sample_errors
+        with manual(run, session, reader, prompt) as source:
+            errors = preview(finished_epoch, source)
+            sample_errors += errors
+        return (f"第 {step} 步采样有 {errors} 张失败，请查看日志" if errors else f"第 {step} 步临时采样已完成")
 
     sample_errors = preview(epoch + int(offset > 0)) if probe is None and sample["at_start"] else 0
     batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
@@ -242,12 +258,14 @@ def _train(run, reader, ahead, started, *, probe=None):
         run.emit("progress", step=step, total_steps=target, examples=count,
                  epoch=finished_epoch, total_epochs=plan.total_epochs, grad_norm=norm,
                  loss=loss, lr=lr, **stats)
-        if ((args["save_every"] and step % args["save_every"] == 0)
-                or (not offset and args["save_every_epochs"] and epoch % args["save_every_epochs"] == 0)
-                or step == target or run.stopping()):
+        if run.stopping():
             save()
+        else:
+            save(*save_due(args, step, epoch, not offset, target))
         if not run.stopping() and preview_due(sample, step, finished_epoch, not offset, target):
             sample_errors += preview(finished_epoch)
+        if step < target and getattr(run, "boundary", None):
+            run.boundary(run, step, save, interactive)
         if not offset and step < target and not run.stopping():
             batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
 
@@ -256,9 +274,9 @@ def _train(run, reader, ahead, started, *, probe=None):
         run.emit("kernel_dispatch", operators=_dispatch_report(session, adapter, optimizer, attention))
         return 0 if step == target else 130
     # A stop arriving while rendering a preview must still save this exact update.
-    save()
-    # An interrupted final preview is still a stopped task with a valid final export.
-    complete = step == target and saved == target and not run.stopping()
+    complete = step == target and exported == target and not run.stopping()
+    if not complete:
+        save()
     report_execution = getattr(adapter, "report_execution", None)
     if report_execution:
         report_execution()

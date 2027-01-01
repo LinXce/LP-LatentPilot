@@ -8,32 +8,60 @@ import { groups, width, height, icons } from '../src/flow/visual.ts'
 import { hints } from '../src/flow/hints.ts'
 import type { Workflow, Block } from '../src/flow/types.ts'
 
-import { filterTemplates, previousPlacement, templateHint } from '../src/flow/templateSearch.ts'
+import {
+  filterTemplates,
+  previousPlacement,
+  templateHint,
+  templateList,
+} from '../src/flow/templateSearch.ts'
 
-test('template sections stay contiguous and stable across connected catalogs', () => {
-  const groups = templates.map((t) => t.group)
+test('both pickers offer two training goals per family and keep examples out of the starting list', () => {
+  const start = templateList(templates, 'Base', false)
+  assert.deepEqual(start.variants, ['Base', 'SFT'])
   assert.deepEqual(
-    groups.filter((v, i) => groups[i - 1] !== v),
-    ['MOSS', 'MOSS SFT', 'Anima', 'Krea 2', '数据与续训', '微调与对比'],
-  )
-  assert.deepEqual(
-    templates.slice(0, 7).map((t) => t.title),
+    start.items.map((t) => t.title),
     [
-      'MOSS 单任务',
-      'MOSS · 50 轮',
-      'MOSS · 512 试训',
-      'MOSS · 训练中采样',
-      'MOSS 分件训练',
-      'MOSS 损失与时间步',
-      'MOSS · INT8 测速',
+      'MOSS-Image Base · 快速试训',
+      'MOSS-Image Base · 常规训练',
+      'Anima Base · 快速试训',
+      'Anima Base · 常规训练',
+      'Krea 2 RAW · 快速试训',
+      'Krea 2 RAW · 常规训练',
     ],
+  )
+  assert.deepEqual([...new Set(start.items.map((t) => t.group))], ['MOSS-Image', 'Anima', 'Krea 2'])
+  const alternate = templateList(templates, 'SFT', false)
+  assert.deepEqual(
+    alternate.items.slice(0, 2).map((t) => t.title),
+    ['MOSS-Image SFT · 快速试训', 'MOSS-Image SFT · 常规训练'],
+  )
+  assert.deepEqual(start.items.slice(2), alternate.items.slice(2))
+  const expanded = templateList(templates, 'Base', true)
+  assert.deepEqual(expanded.items.slice(0, 6), start.items)
+  assert.deepEqual(
+    expanded.items.slice(6),
+    templates.filter((t) => !t.start),
   )
   assert.equal(new Set(templates.map((t) => t.title)).size, templates.length)
   const offered = availableTemplates([], { 'moss_image_base/lora': {} })
   assert.deepEqual(
     offered.map((t) => t.title),
-    ['MOSS 单任务', 'MOSS · 训练中采样', 'MOSS · INT8 测速', '从已有保存点继续'],
+    ['MOSS-Image Base · 快速试训', 'MOSS 单任务', 'MOSS · INT8 测速', '从已有保存点继续'],
   )
+})
+test('search can reach an unselected version or collapsed example without changing the graph', () => {
+  const lookup = (q: string) => templateList(filterTemplates(templates, q), 'Base', false)
+  assert.deepEqual(lookup('moss_image_sft').variants, ['SFT'])
+  assert.equal(lookup('MOSS SFT · 50 轮').items[0].start?.variant, 'SFT')
+  assert.deepEqual(
+    lookup('MOSS · 训练中采样').items.map((t) => t.title),
+    ['MOSS · 训练中采样'],
+  )
+  assert.deepEqual(lookup('不存在').items, [])
+  for (const recipe of templates) {
+    for (const title of [recipe.title, ...(recipe.aliases ?? [])])
+      assert.deepEqual(lookup(title).items, [recipe])
+  }
 })
 test('template filters share model, purpose and resume searches without making previews', () => {
   const names = (query: string) => filterTemplates(templates, query).map((t) => t.title)
@@ -41,7 +69,7 @@ test('template filters share model, purpose and resume searches without making p
     names('ＭＯＳＳ'),
     templates.filter((t) => t.group.startsWith('MOSS')).map((t) => t.title),
   )
-  assert.deepEqual(names(' 预热  moss '), ['MOSS · 50 轮', 'MOSS SFT · 50 轮'])
+  assert.deepEqual(names(' 预热  moss '), ['MOSS-Image Base · 常规训练', 'MOSS-Image SFT · 常规训练'])
   for (const size of [24, 16, 8, 4]) {
     const results = names(size + ' GB')
     assert.equal(results.length, 4)
@@ -76,13 +104,13 @@ test('template filters share model, purpose and resume searches without making p
   }
   assert.deepEqual(names('４ ＧＢ'), names('4 GB'))
   assert.deepEqual(names('MOSS 16 GB · 1024'), ['MOSS · 训练中采样'])
-  assert.deepEqual(names('Krea 2 RAW · 16 GB'), ['Krea 2 RAW · 分层 LoRA'])
-  assert.deepEqual(names('MOSS · 16 GB Muon'), ['MOSS · 50 轮'])
-  assert.deepEqual(names('Muon 4GB SFT'), ['MOSS SFT · 50 轮'])
+  assert.deepEqual(names('Krea 2 RAW · 16 GB'), ['Krea 2 RAW · 快速试训'])
+  assert.deepEqual(names('MOSS · 16 GB Muon'), ['MOSS-Image Base · 常规训练'])
+  assert.deepEqual(names('Muon 4GB SFT'), ['MOSS-Image SFT · 常规训练'])
   assert.equal(names('Muon').length, 3)
   assert.ok(names('AdamW').includes('MOSS · 训练中采样'))
   assert.deepEqual(names('低显存'), names('4GB'))
-  assert.deepEqual(names('MOSS · 低显存 Muon'), ['MOSS · 50 轮'])
+  assert.deepEqual(names('MOSS · 低显存 Muon'), ['MOSS-Image Base · 常规训练'])
   assert.equal(names('显存优先').length, 1)
   assert.deepEqual(names('ultra-low vram'), names('极低显存'))
   assert.deepEqual(names('low_vram'), names('低显存'))
@@ -106,7 +134,7 @@ test('template names describe the task and both old and current titles resolve t
   for (const item of templates) {
     assert.doesNotMatch(item.title, /Muon|AdamW|Lion/i)
     assert.equal(item.create().name, item.title)
-    for (const name of [item.title, item.previousTitle]) {
+    for (const name of [item.title, ...(item.aliases ?? [])]) {
       if (name) assert.deepEqual(filterTemplates(templates, name), [item], name)
     }
   }
@@ -124,7 +152,11 @@ test('every module is exposed, siblings are disjoint, and child fields belong to
   for (const [kind, s] of Object.entries(specs)) {
     assert.ok(icons[kind])
     if (!s.module) continue
-    assert.ok(specs[s.module.host].inputs.some((p) => p.id === kind && p.module && !p.required))
+    assert.ok(
+      specs[s.module.host].inputs.some(
+        (p) => p.id === kind && p.module && p.required === (kind === 'prompts'),
+      ),
+    )
     for (const key of s.module.fields) {
       const parent = specs[s.module.host].module
       if (parent) assert.ok(parent.fields.includes(key))
@@ -136,24 +168,25 @@ test('every module is exposed, siblings are disjoint, and child fields belong to
   }
   assert.equal(Object.values(specs).filter((s) => s.module).length, 30)
   assert.equal(availableTemplates([]).length, 5)
-  assert.equal(availableTemplates(offline.capabilities.features).length, 17)
+  assert.equal(availableTemplates(['training_sinks', 'prompt_sizes']).length, 7)
+  assert.equal(availableTemplates(offline.capabilities.features).length, 21)
 })
 
 test('only offer model templates that the connected service can execute', () => {
   const features = offline.capabilities.features
   const old = availableTemplates(features.filter((f) => f !== 'warmup_ratio'))
   assert.deepEqual(filterTemplates(old, 'Muon'), [])
-  assert.equal(old.length, 14)
+  assert.equal(old.length, 18)
   const previous = availableTemplates(
     features.filter((f) => !['vae_encode_cpu', 'vram_budget'].includes(f)),
   )
-  assert.equal(previous.length, 16)
+  assert.equal(previous.length, 20)
   assert.equal(previous.filter((t) => t.baseRecipe).length, 4)
   assert.ok(!previous.some((t) => t.title === 'MOSS · 512 试训'))
   const earlier = availableTemplates(features.filter((f) => f !== 'low_vram'))
   assert.ok(earlier.every((t) => !/512 试训/.test(t.title)))
   const names = availableTemplates(features, { 'krea2/lora': {}, 'anima/lokr': {} }).map((t) => t.title)
-  assert.equal(names.length, 2)
+  assert.equal(names.length, 3)
   assert.ok(names.some((name) => name.startsWith('Krea 2')))
   assert.ok(names.includes('数据处理与预览'))
   assert.ok(
@@ -162,7 +195,8 @@ test('only offer model templates that the connected service can execute', () => 
 })
 
 test('all compact inputs split into editable nodes and restore without discarded values or exports of drafts', () => {
-  const base = templates.find((t) => t.title === 'MOSS · 训练中采样')!.create()
+  const template = templates.find((t) => t.title === 'MOSS · 训练中采样')!.create()
+  const base = readWorkflow(JSON.stringify(merge(template, node(template, 'sample')!)))
   const train = node(base, 'train')!
   train.params['training.loss'] = 'mae'
   train.inactive = { 'training.huber_delta': 0.22 }
@@ -273,7 +307,7 @@ test('model selection, EMA and prompt checks follow connected sources and undo o
     train = node(w, 'train')!
   const sample = newBlock('sample', 380, 820, { 'sample.use_ema': true, 'sample.every_steps': 5 }, 'sample')
   w.nodes.push(sample)
-  w.edges.push(link('sample', 'train', 'sample'))
+  w.edges.push(link('train', 'sample', 'sample'))
   let expanded = split(w, model, 'vae')
   expanded.nodes.at(-1)!.params['model.vae'] = '@models/vae'
   expanded = split(expanded, train, 'ema')

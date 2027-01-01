@@ -86,7 +86,7 @@ def pack(roots, kind, group):
 
 
 def unpack(item):
-    if item["kind"] == "workflow":
+    if item["kind"] in ("workflow", "preset"):
         return []
     payload = item["payload"]
     if payload.get("format") == 2 and "collection" in payload:

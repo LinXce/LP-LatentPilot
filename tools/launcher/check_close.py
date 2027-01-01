@@ -264,6 +264,12 @@ def check():
         p, h, key = open_canvas()
         queued = submit(api, native)
         wait(lambda: (job().get("progress") or {}).get("step", 0) >= 1, 150)
+        api("runs/" + queued["id"] + "/live", {"action": "pause", "revision": 0})
+        wait(lambda: job().get("live", {}).get("paused"), 60)
+        frozen = job()["live"]["step"]
+        send(h, 0x104, 0x73, 0x203E0001)
+        control(desk, p, h, "取消")
+        assert job()["live"]["paused"] and job()["live"]["step"] == frozen
         send(h, 0x104, 0x73, 0x203E0001)
         control(desk, p, h, "停止并退出")
         desk.exited(p, 100)
@@ -271,10 +277,10 @@ def check():
         result = job()
         assert result["status"] == "stopped" and result["result"]["integrity"] == "verified"
         checkpoint = result["result"]["checkpoints"][-1]
-        assert 0 < checkpoint["step"] == result["result"]["step"] < steps
+        assert 0 < checkpoint["step"] == result["result"]["step"] == frozen < steps
         assert (Path(result["directory"]) / checkpoint["path"]).is_dir()
         assert not counts()["active"]
-        print("PASS live Alt+F4 exits after verified checkpoint at step", checkpoint["step"])
+        print("PASS paused Alt+F4 cancel retains pause, exit verifies checkpoint at the paused step", frozen)
         control(desk, p, h, "引擎已连接")
         control(desk, p, h, "退出应用和服务")
         desk.exited(p)

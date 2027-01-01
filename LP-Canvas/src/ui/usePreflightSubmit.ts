@@ -1,6 +1,38 @@
 import { computed, ref, watch } from 'vue'
 import { activeCount, busy, canSubmit, enqueue, issue, lost, paused, pending, refresh } from '../run/state'
-import { check, preflight } from '../flow/preflight'
+import { check, checkExpired, dismiss, preflight, showCheck } from '../flow/preflight'
+import { connecting, notify, online, snapshot } from '../client'
+import { activePage, doc, readonly } from '../flow/editor'
+import { closePrompt, serviceClosing } from '../desktop'
+import { chosen } from './setup'
+
+export const runBlocked = computed(() => {
+  if (readonly.value) return '历史快照只读'
+  if (!chosen.value) return '请先选择一个训练任务'
+  if (connecting.value || !online.value) return '请先连接本机引擎'
+  if (!canSubmit.value) return '当前引擎不支持提交训练'
+  if (busy.value) return '正在提交训练'
+  if (pending.value) return '请先在底栏重试上次提交，避免重复训练'
+  if (closePrompt.value || serviceClosing.value) return '正在退出'
+  return ''
+})
+
+// Keep the one-click action local to this invocation. A later check, manual
+// retry or approval of a model download must never inherit it.
+export async function preflightAndRun() {
+  if (runBlocked.value || showCheck.value) return
+  const page = activePage.value.key
+  const flow = doc.value
+  const service = snapshot.value.capabilities
+  const result = await preflight('train', flow.target, 'run')
+  if (!result || !showCheck.value || result !== check.value || result.state !== 'ready') return
+  if (page !== activePage.value.key || flow !== doc.value || service !== snapshot.value.capabilities) {
+    dismiss()
+    notify('工作流、训练目标或引擎已变化，已取消自动运行。请重新预检。')
+    return
+  }
+  if (!runBlocked.value && !checkExpired()) await enqueue()
+}
 
 export function usePreflightSubmit() {
   const approved = ref(false)
@@ -20,10 +52,6 @@ export function usePreflightSubmit() {
     if (paused.value) return count + '队列已暂停。本次提交会排队，恢复队列后才会开始。'
     return count ? count + '本次提交会加入队列。' : ''
   })
-  function isExpired() {
-    const expires = check.value?.expires
-    return typeof expires === 'number' && Date.now() >= expires * 1000
-  }
   // Treat consent as part of this check alone. No background countdown or
   // refresh loop. Recheck the deadline on click after a suspended background tab.
   watch(
@@ -34,7 +62,7 @@ export function usePreflightSubmit() {
       issue.value = ''
       if (report?.scope !== 'train' || !['ready', 'download'].includes(report.state)) return
       if (canSubmit.value) void refresh()
-      if (!report.expires) return
+      if (typeof report.expires !== 'number') return
       const remaining = report.expires * 1000 - Date.now()
       if (remaining <= 0) {
         expired.value = true
@@ -49,7 +77,7 @@ export function usePreflightSubmit() {
   )
   function submit() {
     if (pending.value || busy.value || !canSubmit.value || check.value?.scope !== 'train') return
-    if (isExpired()) {
+    if (checkExpired()) {
       expired.value = true
       return
     }

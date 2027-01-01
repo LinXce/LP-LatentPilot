@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, shallowRef, computed } from 'vue'
+import { onMounted, onBeforeUnmount, shallowRef, computed, defineAsyncComponent, watch } from 'vue'
 import {
   Pause,
   Play,
@@ -14,7 +14,10 @@ import {
   Minimize2,
   LocateFixed,
   ListChecks,
+  SlidersHorizontal,
+  Images,
 } from '@lucide/vue'
+import { isTrialWeight } from './trialPlan'
 import {
   doc,
   inspecting,
@@ -36,10 +39,12 @@ import { inspectRun, loadingGraph } from './history'
 import { display } from '../flow/labels'
 import Modal from '../ui/Modal.vue'
 import ControlDialog from './ControlDialog.vue'
+import LiveDialog from './LiveDialog.vue'
 import { online, snapshot, notify } from '../client'
 import {
   monitor,
   activeCount,
+  editorVisible,
   expanded,
   live,
   pause,
@@ -63,9 +68,34 @@ import History from './History.vue'
 import Gallery from './Gallery.vue'
 import Artifacts from './Artifacts.vue'
 import { keepObservations } from './observers'
-import { followAssets } from './assets'
+import { followAssets, data as results, error as artifactError } from './assets'
 import Metrics from './Metrics.vue'
 import LogList from './LogList.vue'
+import ResizeGrip from '../ui/ResizeGrip.vue'
+import { useMonitorHeight } from './monitorHeight'
+const monitorPanel = shallowRef<HTMLElement>()
+const emit = defineEmits<{ trials: [run: Run] }>()
+const trialSource = computed(() => {
+  const run = target.value,
+    files = results.value?.exports
+  if (
+    !run ||
+    !finished(run.status) ||
+    !files ||
+    !snapshot.value.capabilities.features.includes('weight_trials') ||
+    !files.some(isTrialWeight)
+  )
+    return
+  return run
+})
+const {
+  drag,
+  save: saveHeight,
+  min,
+  max,
+  value: height,
+  style: heightStyle,
+} = useMonitorHeight(monitorPanel)
 followAssets()
 keepObservations()
 let stop: () => void
@@ -116,6 +146,34 @@ onBeforeUnmount(() => {
   disconnect?.()
 })
 const confirming = shallowRef<Run>()
+const controlling = shallowRef<string>()
+const RecoveryDialog = defineAsyncComponent(() => import('./RecoveryDialog.vue'))
+const recovery = shallowRef('')
+// This component outlives its panel. Never reopen a dismissed task dialog when the panel returns.
+watch(
+  () => panel.value && target.value?.id,
+  (id) => {
+    if (id !== recovery.value) recovery.value = ''
+    if (!id) {
+      controlling.value = undefined
+      confirming.value = undefined
+      switching.value = false
+    }
+  },
+)
+const needsRecovery = computed(() => {
+  const s = target.value?.status
+  return (
+    s &&
+    finished(s) &&
+    s !== 'canceled' &&
+    snapshot.value.capabilities.features.includes('recovery') &&
+    (s !== 'succeeded' ||
+      artifactError.value ||
+      results.value?.issues?.length ||
+      results.value?.metrics?.sample_errors)
+  )
+})
 const switching = shallowRef(false)
 function openMonitor() {
   if (!switching.value && pages.value.some((p) => p.undo.length || p.redo.length)) {
@@ -155,7 +213,24 @@ const tabs = ['指标', '日志', '样图', '产物', '快照']
 </script>
 <template>
   <Transition name="dismiss" :css="motion">
-    <section v-if="panel" class="run-panel" aria-label="训练监视器">
+    <section
+      v-if="panel && editorVisible"
+      ref="monitorPanel"
+      class="run-panel"
+      aria-label="训练监视器"
+      :style="heightStyle"
+    >
+      <ResizeGrip
+        v-if="!expanded && max > min"
+        side="top"
+        label="调整训练监视器高度"
+        :min="min"
+        :max="max"
+        :value="height"
+        @preview="drag = $event"
+        @change="saveHeight"
+        @reset="saveHeight(0)"
+      />
       <div class="queue-head">
         <strong>任务队列</strong>
         <small :title="'未完成 ' + activeCount + ' 项，共 ' + total + ' 项'">{{ total }}</small>
@@ -235,6 +310,40 @@ const tabs = ['指标', '日志', '样图', '产物', '快照']
         </div>
         <div class="grow" />
         <span v-if="lost || !online" class="warning">连接中断，正在重试</span>
+        <button
+          v-if="trialSource"
+          class="outline trial-action"
+          aria-label="权重对比 · 当前任务"
+          title="在生图采样中对比本任务的导出权重"
+          :disabled="lost || !online"
+          @click="emit('trials', trialSource)"
+        >
+          <Images :size="15" />
+          <span>权重对比</span>
+        </button>
+        <button
+          v-if="target && needsRecovery"
+          class="outline"
+          :disabled="lost || !online"
+          @click="recovery = target.id"
+        >
+          <ListChecks :size="14" />
+          恢复建议
+        </button>
+        <button
+          v-if="
+            target?.status === 'running' &&
+            target.stage === 'train' &&
+            snapshot.capabilities.features.includes('live_controls') &&
+            target.engine === snapshot.capabilities.engine_version
+          "
+          class="outline live-button"
+          :disabled="actionPending || !online || lost"
+          @click="controlling = target.id"
+        >
+          <SlidersHorizontal :size="14" />
+          {{ target.live?.paused ? '训练已暂停' : '训练控制' }}
+        </button>
         <button
           v-if="target && ['queued', 'starting', 'running'].includes(target.status)"
           class="danger"
@@ -322,6 +431,13 @@ const tabs = ['指标', '日志', '样图', '产物', '快照']
         </template>
       </Modal>
       <ControlDialog v-if="confirming" :requested="confirming" @close="confirming = undefined" />
+      <LiveDialog v-if="controlling" :run-id="controlling" @close="controlling = undefined" />
+      <RecoveryDialog
+        v-if="target && recovery === target.id"
+        :key="target.id"
+        :run="target"
+        @close="recovery = ''"
+      />
     </section>
   </Transition>
 </template>

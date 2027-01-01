@@ -38,7 +38,7 @@ await withPage(async (page, server) => {
     await field(k).blur()
   }
   await select('new_lora')
-  await click('展开更多参数')
+  await page.getByRole('button', { name: '收起更多参数' }).waitFor()
   await fill('lora.rank', '4')
   await fill('lora.alpha', '8')
   await field('lora.down_init').selectOption('weight_svd_nodc')
@@ -63,7 +63,7 @@ await withPage(async (page, server) => {
     .click()
   await page.screenshot({ path: 'local/lora-layers.png' })
   await select('optimizer')
-  await click('展开更多参数')
+  await page.getByRole('button', { name: '收起更多参数' }).waitFor()
   await field('training.optimizer').selectOption('muon')
   assert.ok(await field('training.beta1').isDisabled())
   await fill('training.ns_steps', '3')

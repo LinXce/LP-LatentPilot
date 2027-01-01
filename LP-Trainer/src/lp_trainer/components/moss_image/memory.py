@@ -3,9 +3,9 @@
 import math
 
 from ...files import UserError
+from ...kernels.registry import allows
 from ...models.inputs import canonical_key
 from ...models.moss_layout import PROJECTIONS
-from ...kernels.registry import allows
 from ..adapters.base import uses_dropout
 from ..memory import activation_budget, estimate_flow, prefetch_window
 from ..memory import place as place

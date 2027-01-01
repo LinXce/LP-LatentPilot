@@ -3,11 +3,34 @@ import test from 'node:test'
 import { example, link, newBlock, offline } from '../src/flow/graph.ts'
 import { hints } from '../src/flow/hints.ts'
 import { appendTraces, historyWindow, type Traces } from '../src/run/traces.ts'
-import { geometry, closest, margin, width } from '../src/run/curves.ts'
+import { geometry, closest, margin, width, project, zoomAt, windowAt } from '../src/run/curves.ts'
 import { comparisonIssues, parameterRows, type Experiment } from '../src/run/experiments.ts'
 import { type Snapshot, type Progress, type Run, stageText } from '../src/run/protocol.ts'
 
 const value = (step: number, validation_loss?: number) => ({ step, validation_loss, loss: 1 }) as Progress
+
+test('long curves preserve peaks, the entire domain and exact readings at any zoom', () => {
+  const rows = Array.from({ length: 200001 }, (_, i) => ({ step: 100 + i, value: 1 }))
+  rows[33].value = 20
+  rows[34].value = -5
+  const chart = project([rows])!
+  assert.deepEqual([chart.start, chart.end, chart.min, chart.max], [100, 200100, -5, 20])
+  const line = chart.lines[0]
+  assert.ok(line.points.length <= 2 * width + 2)
+  assert.equal(line.points[0].step, 100)
+  assert.equal(line.points.at(-1)?.step, 200100)
+  assert.equal(line.at(margin + (width - 2 * margin) * 0.5)?.step, 100100)
+  const full = { start: 100, end: 200100 }
+  const zoom = zoomAt(full, full, 0.5, 0.25)
+  assert.deepEqual(zoom, { start: 25100, end: 125100 })
+  const left = windowAt(full, -10, 50)
+  assert.deepEqual(left, { start: 100, end: 150 })
+  assert.deepEqual(windowAt(full, 200100, 50), { start: 200050, end: 200100 })
+  assert.equal(project([rows], left)?.lines[0].points.length, 51)
+  assert.equal(project([[rows[0], rows.at(-1)!]], zoom), undefined)
+  assert.deepEqual(zoomAt(full, { start: 200099, end: 200100 }, 0.5, 1), { start: 200099, end: 200100 })
+  assert.deepEqual(zoomAt(full, zoom, 3, 0.5), full)
+})
 
 test('live and restored measurement windows retain sparse validation and fetch layer detail by sequence', () => {
   const table = { layers: [{ layer: 0, grad: 0.5, weight: 1, change: 0 }], channels: [] }
@@ -101,7 +124,9 @@ test('exclusive holdout choices are checked with split modules and shared fields
   const rule = newBlock('validation', 0, 0, { 'data.validation_split': 0.2 }, 'rule')
   w.nodes.push(held, rule)
   w.edges.push(link('rule', 'dataset', 'validation'), link('test', 'dataset', 'subset'))
-  assert.match(hints(w, dataset, specs.dataset, fields)[0].message, /比例设为 0/)
+  const issue = hints(w, dataset, specs.dataset, fields)[0]
+  assert.equal(issue.field, 'data.validation_split')
+  assert.match(issue.message, /验证集来源冲突.*独立目录.*按比例/)
   const source = newBlock('value', 0, 0, { 'data.validation_split': 0 }, 'source')
   const linked = { ...w, nodes: [...w.nodes, source], edges: [...w.edges, link('source', 'rule', 'value')] }
   assert.deepEqual(hints(linked, dataset, specs.dataset, fields), [])

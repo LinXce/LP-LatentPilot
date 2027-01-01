@@ -1,3 +1,4 @@
+import { captureSave } from './save-picker.mjs'
 import assert from 'node:assert/strict'
 import { readFile, mkdir, writeFile, stat, rename } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -171,11 +172,11 @@ await withPage(async (page, server) => {
   assert.notEqual(original.payload.id, copy.payload.id)
   await click('重命名', detail)
   await save('备用方案')
-  const download = page.waitForEvent('download')
+  const readSaved = await captureSave(page)
   await click('导出', detail)
-  const file = await download
-  const exported = JSON.parse(await readFile(await file.path(), 'utf8'))
-  assert.equal(file.suggestedFilename(), '备用方案.lpflow.json')
+  const file = await readSaved()
+  const exported = JSON.parse(file.content)
+  assert.equal(file.name, '备用方案.lpflow.json')
   assert.equal(exported.name, '备用方案')
   assert.equal(value(exported, 'kernels', 'runtime.kernel_mode'), 'legacy')
   assert.ok(!exported.nodes.some((n) => n.inactive || n.drafts))
@@ -249,7 +250,7 @@ await withPage(async (page, server) => {
   await close()
   await click('设置')
   await click('深色主题')
-  await click('关闭')
+  await click('返回画布')
   await page.locator('.flowname').click()
   await click('空白工作流')
   assert.equal((await draft()).nodes.length, 0)

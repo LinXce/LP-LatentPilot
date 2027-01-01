@@ -169,7 +169,7 @@ await withPage(async (page, server) => {
   assert.equal(await field('lora.down_init').count(), 1)
   await button('收起微调算法的更多参数', form).click()
   assert.equal(await field('lora.down_init').count(), 0)
-  await button('添加采样计划', form).click()
+  await button('添加采样出图', form).click()
   assert.equal(await field('sample.prompts').count(), 1)
   await page.keyboard.press('Delete')
   assert.equal(await field('sample.prompts').count(), 1)
@@ -179,13 +179,24 @@ await withPage(async (page, server) => {
   assert.equal(await field('sample.prompts').count(), 1)
   await back()
   await fit()
-  await option('sample', 'sample.prompts', 'button').click()
-  await fill(dialog.locator('textarea'), 'blue\nred')
+  await option('prompts', 'sample.prompts', 'button').click()
+  await fill(dialog.getByLabel('采样提示词 1', { exact: true }), 'blue')
+  await fill(dialog.getByLabel('图片 1 宽度'), '768')
+  await button('添加提示词', dialog).click()
+  await fill(dialog.getByLabel('采样提示词 2', { exact: true }), 'red')
+  await button('交换图片 2 宽高', dialog).click()
   await button('完成', dialog).click()
-  assert.match(await option('sample', 'sample.prompts', 'button').innerText(), /2 项/)
+  assert.match(await option('prompts', 'sample.prompts', 'button').innerText(), /2 项/)
   const previousZoom = await zoom.innerText()
   await open()
-  assert.equal(await field('sample.prompts').locator('textarea').inputValue(), 'blue\nred')
+  assert.deepEqual(
+    await field('sample.prompts')
+      .locator('textarea')
+      .evaluateAll((list) => list.map((el) => el.value)),
+    ['blue', 'red'],
+  )
+  assert.equal(await field('sample.prompts').getByLabel('图片 1 宽度').inputValue(), '768')
+  assert.equal(await field('sample.prompts').getByLabel('图片 2 高度').inputValue(), '768')
   await page.keyboard.press('Escape')
   assert.equal(await zoom.innerText(), previousZoom)
   console.log('PASS overview transitions, direct values, path, lists, undo, search and view restoration')
@@ -206,7 +217,34 @@ await withPage(async (page, server) => {
   await button('添加优化器与学习率', form).click()
   await fill(field('training.learning_rate').locator('input'), '0.0002')
   assert.equal(await button('添加优化器与学习率', form).count(), 0)
+  await button('添加续训检查点', form).click()
+  const interval = field('training.checkpoint_every_epochs').locator('.interval-mode')
+  assert.equal(await interval.locator('[aria-pressed=true]').innerText(), '轮次')
+  assert.equal(await field('training.checkpoint_every_epochs').locator('input').inputValue(), '1')
+  await button('步数', interval).click()
+  await fill(field('training.checkpoint_every').locator('input'), '1')
+  assert.equal(await field('training.checkpoint_every_epochs').count(), 0)
+  await field('training.checkpoint_at_end').getByRole('switch').click()
+  await button('添加采样出图', form).click()
+  const promptList = field('sample.prompts')
+  await fill(promptList.getByLabel('采样提示词 1'), 'blue lake')
+  await fill(promptList.getByLabel('图片 1 宽度'), '96')
+  await fill(promptList.getByLabel('图片 1 高度'), '64')
+  await button('添加提示词', promptList).click()
+  await fill(promptList.getByLabel('采样提示词 2'), 'forest')
+  await button('交换图片 2 宽高', promptList).click()
+  await fill(field('sample.steps').locator('input'), '2')
   await button('全部参数', form).click()
+  await fill(field('sample.guidance').locator('input'), '1')
+  const exportEma = field('output.export_ema').getByRole('switch')
+  assert.equal(await exportEma.isDisabled(), true)
+  assert.equal(await exportEma.getAttribute('aria-checked'), 'false')
+  await fill(field('training.ema_window').locator('input'), '0.5')
+  // This imported TOML predates the switch. Its implicit preference is both files.
+  assert.equal(await exportEma.getAttribute('aria-checked'), 'true')
+  await exportEma.click()
+  await field('sample.use_ema').getByRole('switch').click()
+  assert.equal(await exportEma.getAttribute('aria-checked'), 'false')
   assert.equal(await field('runtime.compute_mode').locator('[value="fast_int8"]').isDisabled(), true)
   assert.equal(
     await form.evaluate((el) => {
@@ -231,11 +269,14 @@ await withPage(async (page, server) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.locator('.topbar .primary').click()
   await button('排队运行').waitFor({ timeout: 120000 })
+  assert.match(await page.locator('.save-summary').innerText(), /续训检查点 · 每 1 步，结束时不保存/)
+  assert.match(await page.locator('.save-summary').innerText(), /仅普通权重/)
   await button('原生 TOML').click()
   const toml = await page.locator('.check pre').innerText()
   assert.match(toml, /learning_rate = 0\.0002/)
   assert.match(toml, /max_steps = 2/)
   assert.match(toml, /batch_size = 2/)
+  assert.match(toml, /export_ema = false/)
   await button('排队运行').click()
   await page.locator('[data-status=succeeded],[data-status=failed]').waitFor({ timeout: 120000 })
   const id = await page.locator('.run-body').getAttribute('data-current')
@@ -244,16 +285,75 @@ await withPage(async (page, server) => {
   const snap = await api('/runs/' + id + '/snapshot')
   assert.equal(snap.native.trim(), toml.trim())
   assert.equal(snap.config.output.name, 'form-run')
+  assert.equal(snap.config.output.export_ema, false)
+  assert.equal(snap.config.sample.use_ema, true)
+  assert.equal(snap.config.training.ema_window, 0.5)
   assert.equal(snap.config.training.max_steps, 2)
   assert.equal(snap.config.training.batch_size, 2)
   assert.equal(snap.config.training.gradient_accumulation_steps, 1)
+  assert.equal(snap.config.training.checkpoint_every, 1)
+  assert.equal(snap.config.training.checkpoint_every_epochs, 0)
   assert.equal(snap.config.training.learning_rate, 0.0002)
+  assert.deepEqual(snap.config.sample.prompts, [
+    { prompt: 'blue lake', width: 96, height: 64 },
+    { prompt: 'forest', width: 64, height: 96 },
+  ])
+  for (const kind of ['sample', 'checkpoint', 'output']) {
+    const sink = snap.flow.nodes.find((n) => n.kind === kind)
+    assert.ok(
+      snap.flow.edges.some((e) => e.source === snap.flow.target && e.port === kind && e.target === sink.id),
+    )
+  }
+  assert.deepEqual(
+    row.result.checkpoints.map((e) => e.step),
+    [1],
+  )
+  assert.deepEqual(
+    row.result.exports.map((e) => e.step),
+    [2],
+  )
+  assert.equal(row.result.samples.length, 2)
+  assert.equal(row.result.exports[0].ema, false)
+  const state = resolve(row.directory, row.result.checkpoints[0].path)
+  assert.equal(JSON.parse(await readFile(resolve(state, 'manifest.json'), 'utf8')).ema, true)
+  const events = (await readFile(resolve(row.directory, 'events.jsonl'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map(JSON.parse)
+  assert.deepEqual(
+    events.filter((e) => e.event === 'sample').map((e) => e.ema),
+    [true, true],
+  )
+  for (const [i, expectedSize] of [
+    [0, [96, 64]],
+    [1, [64, 96]],
+  ]) {
+    const file = await readFile(resolve(row.directory, row.result.samples[i].path))
+    assert.deepEqual([file.readUInt32BE(16), file.readUInt32BE(20)], expectedSize)
+  }
   const worker = JSON.parse(await readFile(resolve(row.directory, 'resolved.json'), 'utf8'))
   const expected = structuredClone(snap.config)
   expected.output.directory = row.directory
   expected.output.parent = ''
   assert.deepEqual(worker.config, expected)
   assert.equal(row.result.integrity, 'verified')
+  await button('样图').click()
+  const thumbs = page.locator('.thumbs button')
+  await thumbs.nth(1).waitFor()
+  assert.deepEqual(await thumbs.locator('small').allTextContents(), ['96 × 64', '64 × 96'])
+  await thumbs.first().click()
+  await page.getByLabel('右侧样图').selectOption({ index: 2 })
+  await page
+    .locator('.lightbox .warning')
+    .filter({ hasText: /尺寸.*提示词/ })
+    .waitFor()
+  const compared = page.waitForResponse((r) => r.url().endsWith('/runs/' + id + '/snapshot'))
+  await page.getByLabel('右侧样图').selectOption({ index: 1 })
+  await (await compared).finished()
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  assert.equal(await page.locator('.lightbox .warning').count(), 0)
+  await page.keyboard.press('Escape')
+  await button('指标').click()
   await button('查看运行参数').click()
   await button('回到草稿').waitFor()
   assert.ok(await field('training.batch_size').locator('input').isDisabled())

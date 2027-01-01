@@ -9,7 +9,8 @@ export const images = computed(() => data.value?.samples ?? [])
 export function fileUrl(run: string, item: Artifact) {
   return '/api/v1/runs/' + encodeURIComponent(run) + '/artifacts/' + encodeURIComponent(item.id)
 }
-export const lookup = (key: string) => api<Report>('/runs/' + key + '/artifacts')
+export const lookup = (key: string, signal?: AbortSignal) =>
+  api<Report>('/runs/' + encodeURIComponent(key) + '/artifacts', undefined, true, signal)
 let attempt = 0
 export async function loadAssets() {
   const run = target.value,

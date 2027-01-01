@@ -9,12 +9,15 @@ import Performance from './Performance.vue'
 import SparkChart from './SparkChart.vue'
 const props = defineProps<{ run: Run }>()
 const ended = computed(() => finished(props.run.status))
+const paused = computed(() => props.run.status === 'running' && props.run.live?.paused)
+const measured = computed(() =>
+  props.run.progress?.step === currentStep(props.run) ? props.run.progress : null,
+)
 const average = computed(() =>
   ended.value && props.run.result?.metrics ? updateRate(props.run.result.metrics) : undefined,
 )
 const metric = ref<Metric>('loss')
 const validation = computed(() => traces.value.validation.at(-1))
-const chart = computed(() => (metric.value === 'validation_loss' ? traces.value.validation : points.value))
 </script>
 <template>
   <div class="progress-metrics scroll">
@@ -23,15 +26,15 @@ const chart = computed(() => (metric.value === 'validation_loss' ? traces.value.
       <div class="facts">
         <span>
           训练轮次
-          <b>{{ run.progress?.epoch ?? '—' }} / {{ run.plan.total_epochs }}</b>
+          <b>{{ measured?.epoch ?? '—' }} / {{ run.plan.total_epochs || '—' }}</b>
         </span>
         <span>
           更新步数
-          <b>{{ currentStep(run) || '—' }} / {{ run.plan.total_steps }}</b>
+          <b>{{ currentStep(run) || '—' }} / {{ run.plan.total_steps || '—' }}</b>
         </span>
         <span>
           {{ average ? '更新均速' : ended ? '末次速度' : '训练速度' }}
-          <b>{{ average || speed(run.progress?.it_per_sec) }}</b>
+          <b>{{ paused ? '已暂停' : average || speed(measured?.it_per_sec) }}</b>
         </span>
         <span>
           {{ ended ? '本次训练用时' : '剩余更新用时' }}
@@ -40,8 +43,8 @@ const chart = computed(() => (metric.value === 'validation_loss' ? traces.value.
               duration(
                 ended
                   ? run.result?.metrics?.seconds
-                  : run.status === 'running'
-                    ? run.progress?.eta_seconds
+                  : run.status === 'running' && !paused
+                    ? measured?.eta_seconds
                     : undefined,
               )
             }}
@@ -49,11 +52,11 @@ const chart = computed(() => (metric.value === 'validation_loss' ? traces.value.
         </span>
         <span>
           损失
-          <b>{{ run.progress?.loss?.toPrecision(5) ?? '—' }}</b>
+          <b>{{ measured?.loss?.toPrecision(5) ?? '—' }}</b>
         </span>
         <span>
           学习率
-          <b>{{ run.progress?.lr?.toPrecision(4) ?? '—' }}</b>
+          <b>{{ measured?.lr?.toPrecision(4) ?? '—' }}</b>
         </span>
       </div>
       <div class="evaluation" v-if="validation">
@@ -73,13 +76,13 @@ const chart = computed(() => (metric.value === 'validation_loss' ? traces.value.
         <select v-model="metric" aria-label="曲线指标">
           <option v-for="(label, key) in metrics" :key="key" :value="key">{{ label }}</option>
         </select>
-        <small>{{ run.plan.steps_per_epoch }} 步 / 轮</small>
-        <small v-if="chart.length >= 1000">最近 1000 个记录点</small>
+        <small v-if="run.plan.pending">模型补齐后计算批次和步数</small>
+        <small v-else>{{ run.plan.steps_per_epoch }} 步 / 轮</small>
         <small v-if="run.result?.metrics?.peak_allocated_mib">
           峰值显存 {{ (run.result.metrics.peak_allocated_mib / 1024).toFixed(2) }} GiB
         </small>
       </div>
-      <SparkChart :points="chart" :metric="metric" />
+      <SparkChart :key="run.id" :run="run.id" :points="points" :metric="metric" />
       <Performance v-if="run.result?.metrics" :stats="run.result.metrics" :key="run.id" />
       <GradientDetails :traces="traces" :run="run.id" :key="'grad-' + run.id" />
     </template>

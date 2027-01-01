@@ -1,3 +1,4 @@
+import { display } from '../flow/labels.ts'
 import { stages, statuses, type EventRow } from './protocol'
 const kinds: Record<string, string> = {
   training: '开始训练',
@@ -153,8 +154,72 @@ export function memorySummary(e: MemoryEvent) {
   if (e.event === 'sample_memory' && e.kv_bytes_per_condition != null)
     return '采样缓存 · 每个条件的 K/V 预算 ' + mib(e.kv_bytes_per_condition)
 }
+type JobEvent = EventRow & {
+  base_model?: string
+  adapter?: string
+  unique?: number
+  longest?: number
+  limit?: number
+  layers?: number
+  offloaded?: number
+  total_steps?: number
+  total_epochs?: number
+  weights?: boolean
+  state?: boolean
+  ema?: boolean
+  width?: number
+  height?: number
+  seed?: number
+}
+
+// Keep the full event under its disclosure, including paths and per-layer estimates.
+export function jobSummary(e: JobEvent) {
+  if (e.event === 'live') return e.message || '训练控制'
+  if (e.event === 'plan' && e.plan)
+    return `训练计划已确认 · 每轮 ${e.plan.steps_per_epoch} 步 · 共 ${e.plan.total_steps} 步`
+  if (e.event === 'model_verified' && e.file) return '校验模型 · ' + e.file
+  if (e.event === 'tokens' && e.unique != null && e.longest != null)
+    return (
+      '文本编码 · ' +
+      e.unique +
+      ' 条不同文本 · 最长 ' +
+      e.longest +
+      ' Token' +
+      (e.limit ? ' · 上限 ' + e.limit : '')
+    )
+  if (e.event === 'text_encoder' && e.layers != null && e.offloaded != null)
+    return '文本编码器 · 共 ' + e.layers + ' 层 · 卸载 ' + e.offloaded + ' 层'
+  if (e.event === 'prepared' && e.items != null) {
+    return ['输入已就绪', display(e.base_model), display(e.adapter), e.items + ' 张图片']
+      .filter(Boolean)
+      .join(' · ')
+  }
+  if (e.event === 'training' && e.total_steps != null && e.total_epochs != null)
+    return '开始训练 · ' + e.total_epochs + ' 轮 · 共 ' + e.total_steps + ' 步'
+  if (e.step == null) return
+  const step = '第 ' + e.step + ' 步 · '
+  if (e.event === 'saving' && (e.weights || e.state))
+    return step + '正在保存' + [e.weights && '权重', e.state && '续训检查点'].filter(Boolean).join('和')
+  if (e.event === 'checkpoint') return step + '已保存续训检查点'
+  if (e.event === 'export') return step + (e.ema ? '已导出 EMA 权重' : '已导出权重')
+  if (e.event === 'sampling' && e.index != null) return step + '正在生成样图 ' + (e.index + 1)
+  if (e.event === 'sample' && e.index != null && e.width && e.height)
+    return (
+      step +
+      '样图 ' +
+      (e.index + 1) +
+      ' · ' +
+      e.width +
+      ' × ' +
+      e.height +
+      (e.seed != null ? ' · 种子 ' + e.seed : '')
+    )
+}
 export function eventText(e: EventRow) {
-  if (e.event === 'status' && e.status) return statuses[e.status] + (e.stage ? ' · ' + stages[e.stage] : '')
+  if (e.event === 'status' && e.status) {
+    const stage = e.stage && (stages[e.stage] || e.stage)
+    return statuses[e.status] + (stage && stage !== statuses[e.status] ? ' · ' + stage : '')
+  }
   if (e.event === 'cache')
     return stages[e.stage!] + ' ' + e.items + ' / ' + e.total + ' · 共享命中 ' + e.shared_hits
   if (e.event === 'validating') return '第 ' + e.step + ' 步验证 ' + e.completed + ' / ' + e.total

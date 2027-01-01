@@ -1,16 +1,18 @@
 <script setup lang="ts">
 defineProps<{ parameterMode?: boolean }>()
-import { computed, ref, useId } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { placementKeys } from '../flow/conditional'
 import { busy, canSubmit, issue, lost, paused, pending } from '../run/state'
 import { usePreflightSubmit } from './usePreflightSubmit'
 import { attention, focusSetting, prepareOpen } from './setup'
 import PreflightSummary from './PreflightSummary.vue'
+import RunForecast from './RunForecast.vue'
+import EngineVersionReview from './EngineVersionReview.vue'
 import {
   ListPlus,
   CircleCheck,
   AlertTriangle,
-  Download,
+  FileOutput,
   LoaderCircle,
   ArrowUpRight,
   CloudDownload,
@@ -18,8 +20,8 @@ import {
 import BatchReport from './BatchReport.vue'
 import CheckProgress from './CheckProgress.vue'
 import Modal from './Modal.vue'
-import { check as info, dismiss, bytes, checkedFlow } from '../flow/preflight'
-import { download } from '../flow/editor'
+import { check as info, checkIntent, dismiss, bytes, checkedFlow, engineReview } from '../flow/preflight'
+import { saveText } from '../flow/editor'
 import { dataSearchTerm } from '../flow/dataNames'
 import { label, display, megapixels } from '../flow/labels'
 import { specs } from '../client'
@@ -65,18 +67,21 @@ const which = computed(() => {
         '训练 ' + (tasks.findIndex((n) => n.id === w?.target) + 1)
     : ''
 })
+const checkingToRun = computed(() => checkIntent.value === 'run' && info.value?.state === 'checking')
 const heading = computed(() =>
-  info.value?.scope === 'statistics'
-    ? '数据集统计'
-    : info.value?.scope === 'plan_preview'
-      ? '训练计划预览'
-      : info.value?.scope === 'preview'
-        ? '预处理预览'
-        : info.value?.scope === 'model'
-          ? '模型检查'
-          : info.value?.scope === 'dataset'
-            ? '数据集检查'
-            : '训练预检',
+  checkingToRun.value
+    ? '预检并运行'
+    : info.value?.scope === 'statistics'
+      ? '数据集统计'
+      : info.value?.scope === 'plan_preview'
+        ? '训练计划预览'
+        : info.value?.scope === 'preview'
+          ? '预处理预览'
+          : info.value?.scope === 'model'
+            ? '模型检查'
+            : info.value?.scope === 'dataset'
+              ? '数据集检查'
+              : '训练预检',
 )
 const stateText = {
   checking: '正在读取本地文件',
@@ -94,6 +99,17 @@ const origin: Record<string, string> = {
 }
 const tab = ref('概览'),
   filter = ref('')
+function showParameters(defaultsOnly: boolean) {
+  tab.value = '生效参数'
+  filter.value = defaultsOnly ? '引擎默认' : ''
+}
+watch(
+  () => engineReview.value?.reviewDefaults,
+  (review) => {
+    if (review && info.value?.native) showParameters(true)
+  },
+  { immediate: true },
+)
 const fields = computed(() => {
   const cfg = info.value?.effective
   if (!cfg) return []
@@ -138,10 +154,11 @@ const fields = computed(() => {
       const text = Array.isArray(value) ? JSON.stringify(value) : String(value ?? '')
       return { key: k, src, name, text, field: k }
     })
-    .filter(
-      (x) =>
-        (label(x.key) + x.key + x.name).toLowerCase().includes(term) ||
-        x.text.toLowerCase().includes(query),
+    .filter((x) =>
+      query === '引擎默认'
+        ? x.name === query
+        : (label(x.key) + x.key + x.name).toLowerCase().includes(term) ||
+          x.text.toLowerCase().includes(query),
     )
 })
 function locate(id?: string, field?: string) {
@@ -151,7 +168,7 @@ function locate(id?: string, field?: string) {
   }
 }
 function saveNative() {
-  download((checkedFlow.value?.name || 'train') + '.toml', info.value!.native!)
+  saveText((checkedFlow.value?.name || 'train') + '.toml', info.value!.native!)
 }
 </script>
 <template>
@@ -181,10 +198,15 @@ function saveNative() {
       </span>
     </template>
     <template v-if="info.state === 'checking'">
+      <p v-if="checkingToRun" class="run-hint">检查通过后自动加入训练队列。关闭预检弹窗可取消本次运行。</p>
       <CheckProgress :progress="info.progress" />
     </template>
     <template v-else-if="info.error">
       <p class="error">{{ info.error.message }}</p>
+      <p v-if="info.guidance" class="recovery-tip">
+        <strong>{{ info.guidance.title }}</strong>
+        {{ info.guidance.help }}
+      </p>
       <button v-if="info.error.node" class="outline" @click="locate(info.error.node, info.error.field)">
         定位{{ info.error.field ? label(info.error.field) : '节点' }}
         <ArrowUpRight :size="15" />
@@ -207,6 +229,14 @@ function saveNative() {
         本次只执行　
         <strong>{{ which }}</strong>
       </p>
+      <EngineVersionReview
+        v-if="engineReview"
+        :key="info.id"
+        :expired="expired"
+        :multiple="!!which"
+        :filtered="info.native ? tab === '生效参数' && filter === '引擎默认' : undefined"
+        @parameters="showParameters"
+      />
       <p v-if="info.initial" class="starting-mode">
         <template v-if="info.initial.mode === 'weights'">
           {{ info.initial.origin?.ema ? 'EMA ' : '' }}权重初始化 · 从第 0 步开始，重新创建优化器
@@ -229,6 +259,13 @@ function saveNative() {
       </div>
       <div v-if="tab === '概览'">
         <PreflightSummary v-if="info.scope === 'train'" />
+        <RunForecast
+          v-if="info.forecast"
+          :key="info.id"
+          :value="info.forecast"
+          :cuda="info.effective?.runtime?.device === 'cuda'"
+          :device-bytes="info.estimates?.estimated_device_bytes"
+        />
         <div v-if="budgetWarning" class="budget-warning" role="status">
           <AlertTriangle :size="16" aria-hidden="true" />
           <span>
@@ -470,12 +507,12 @@ function saveNative() {
         <span>{{ notice }}</span>
       </div>
       <button v-if="info.native" class="outline" @click="saveNative">
-        <Download :size="15" />
+        <FileOutput :size="15" />
         导出 TOML
       </button>
       <div class="grow" />
       <button class="outline" :disabled="busy" @click="dismiss">
-        {{ parameterMode ? '返回训练面板' : '返回画布' }}
+        {{ checkingToRun ? '取消运行' : parameterMode ? '返回训练面板' : '返回画布' }}
       </button>
       <p v-if="!canSubmit && info.scope === 'train'" class="warning">服务缺少训练控制能力，请检查版本。</p>
       <button v-if="expired && canSubmit" class="primary" :disabled="busy || !!pending" @click="repeat">
@@ -505,6 +542,16 @@ function saveNative() {
   </Modal>
 </template>
 <style scoped>
+.recovery-tip {
+  padding: 10px 12px;
+  background: var(--raised);
+  border-left: 3px solid var(--a);
+  line-height: 1.6;
+}
+.recovery-tip strong {
+  display: block;
+  color: var(--a);
+}
 .other-issues {
   display: grid;
   gap: 4px;

@@ -2,14 +2,18 @@
 
 **面向扩散模型的本地可视化微调工作台。** 通过 LP-Canvas 编排工作流，使用 LP-Trainer 执行训练和采样。
 
+最近的架构复查、修复及验证边界见[联调与复查](LP-Canvas/docs/联调与复查.md)。
+
 在本机用节点画布、[训练面板](LP-Canvas/docs/用户节点手册.md#training-panel)或命令行训练 LoRA 和 LoKr。可选 MOSS-Image Base、MOSS-Image SFT、[Anima Base](LP-Trainer/docs/17-Anima.md) 和 [Krea 2](LP-Trainer/docs/18-Krea2.md)，共八种组合。可以先核对模型来源和有效参数，排队后查看[训练进度、样图、权重和保存点](LP-Canvas/docs/用户节点手册.md#results)。
 
-从[用户节点手册](LP-Canvas/docs/用户节点手册.md)查找节点接线、参数默认值和范围。第一次使用可在侧栏点「新建工作流」，预览[六节点训练工作流](LP-Canvas/docs/用户节点手册.md#start)，在「训练准备」集中设置模型、数据、输出和常用参数。需要分别控制注意力层和 FFN 时，可试用「分组 LoRA · ATTN 与 FFN」模板，或查看[六步示例和验证方法](LP-Trainer/docs/15-精细化训练与验证.md)。
+从[用户节点手册](LP-Canvas/docs/用户节点手册.md)查找节点接线、参数默认值和范围。第一次使用可在侧栏点「新建工作流」，按底模选择[快速试训](LP-Canvas/docs/用户节点手册.md#start)，在「训练准备」集中设置模型、数据、输出和常用参数。需要分别控制注意力层和 FFN 时，可试用「分组 LoRA · ATTN 与 FFN」模板，或查看[六步示例和验证方法](LP-Trainer/docs/15-精细化训练与验证.md)。
 
 | 子项目 | 当前版本 | 可独立使用的功能 |
 | --- | --- | --- |
-| [LP-Canvas](LP-Canvas/README.md) | 0.2.0-dev.40 | 51 类节点、17 个分组模板、离线编辑。接入引擎后可管理模型、数据集和工作流，浏览图片与文本标签，预检、排队、对照和恢复 |
-| [LP-Trainer](LP-Trainer/README.md) | 0.4.0.dev37 | 原生 TOML、CLI、按目标组装组件、模型与数据检查、训练、采样、保存和恢复。按需启用本地 API |
+| [LP-Canvas](LP-Canvas/README.md) | 0.2.11 | 52 类节点、3 组底模，每组可选快速试训或常规训练，支持离线编辑。接入引擎后可管理模型、数据集和工作流，浏览图片与文本标签，预检、排队、查看设备和完整曲线 |
+| [LP-Trainer](LP-Trainer/README.md) | 0.4.9 | 原生 TOML、CLI、按目标组装组件、模型与数据检查、训练、按提示词设置采样尺寸、独立保存权重和续训状态，按需导出 EMA 权重。按需启用本地 API |
+
+右键保存节点预设，或多选节点封装为子工作流。预检时可查看训练用时和存储预估。训练中可暂停、保存、临时采样或约定停止轮次。打开[生图采样](LP-Canvas/docs/用户节点手册.md#sampling)，直接从模型管理选底模，可选本地 LoRA 或 LoKr 试一张图，也可切到「权重对比」生成矩阵。无需训练记录，已有任务可用于复用参数和导出权重。也可以直接[检查已有的 LoRA 或 LoKr](LP-Canvas/docs/用户节点手册.md#inspect-weights)。手动采样只在确认后使用空闲设备。
 
 导入素材后，在图库做[数据集质量检查](LP-Canvas/docs/用户节点手册.md#dataset-quality)。训练前可以在「运行资源」用[本机测速](LP-Canvas/docs/用户节点手册.md#local-tuning)比较当前设备上的更新速度和显存开销。需要腾出空间时，在[设置 → 存储空间](LP-Canvas/docs/用户节点手册.md#storage)查看占用并按需清理共享编码缓存。
 
@@ -93,7 +97,7 @@ npm --prefix .\LP-Canvas run build
 
 只想核对素材时，选「数据处理与预览」，绑定数据目录后点「预览数据」。无需准备模型、输出目录或 GPU。设置分件、共享增强或对比训练策略时，参见[组件与数据预览](LP-Canvas/README.md#组件与数据预览)。
 
-快速复测可从顶部「工作流模板」的 MOSS 分组选择「INT8 测速」，使用独立配置实际训练 152 步。旧模板和未指定「训练计算模式」的任务默认保持确定性。CUDA 和 BF16 环境可选 BF16 加速或实验性 INT8 加速。启用条件和完整续训要求见[训练指南](LP-Trainer/docs/05-MOSS训练指南.md#训练计算模式)，负载与计时口径见[实测记录](LP-Trainer/experiments/0.3.1-dev1训练加速验证.md)。
+快速复测可从顶部「工作流模板 → 更多示例」选择「MOSS · INT8 测速」，使用独立配置实际训练 152 步。旧模板和未指定「训练计算模式」的任务默认保持确定性。CUDA 和 BF16 环境可选 BF16 加速或实验性 INT8 加速。启用条件和完整续训要求见[训练指南](LP-Trainer/docs/05-MOSS训练指南.md#训练计算模式)，负载与计时口径见[实测记录](LP-Trainer/experiments/0.3.1-dev1训练加速验证.md)。
 
 ## 进一步阅读
 

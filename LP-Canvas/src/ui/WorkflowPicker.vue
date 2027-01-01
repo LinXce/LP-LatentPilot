@@ -18,7 +18,7 @@ const sources = [
   { id: 'recent', label: '最近草稿', icon: History },
 ] as const
 const source = ref<(typeof sources)[number]['id']>('templates')
-const { query, hint, filtered, reset } = useTemplateFilter()
+const { query, hint, filtered, reset, catalog, variant, expanded } = useTemplateFilter()
 const searchLabel = computed(() => (source.value === 'templates' ? '筛选模板' : '筛选最近草稿'))
 const drafts = useDraftFiles(
   computed(() => source.value === 'recent'),
@@ -82,7 +82,15 @@ async function open(index: number, e?: KeyboardEvent) {
         <p v-if="source === 'templates' && hint" class="template-hint">{{ hint }}</p>
         <div :key="source + query" class="workflow-list" :class="source">
           <template v-if="source === 'templates'">
-            <TemplateChoices v-if="filtered.length" :items="filtered" wide @choose="open" />
+            <TemplateChoices
+              v-if="filtered.length"
+              :catalog="catalog"
+              :searching="!!query.trim()"
+              wide
+              @choose="open"
+              @variant="variant = $event"
+              @toggle="expanded = !expanded"
+            />
             <p v-else>
               没有匹配的工作流
               <button type="button" @click="reset">清空筛选</button>

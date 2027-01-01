@@ -1,19 +1,29 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Info, TriangleAlert, X } from '@lucide/vue'
-import { snapshot, toast } from '../client'
+import { CircleCheck, Info, TriangleAlert, X } from '@lucide/vue'
+import { connecting, online, snapshot, toast } from '../client'
 import { motion } from '../theme'
 import { dismissOutside } from './menuDismiss'
 
-const props = defineProps<{ source?: string }>()
+const props = defineProps<{ source?: string; readonly?: boolean; hasTarget?: boolean }>()
+const emit = defineEmits<{ review: [] }>()
 const current = computed(() => snapshot.value.capabilities.engine_version)
 const versions = computed(() =>
   props.source && props.source !== current.value
-    ? `来源引擎 ${props.source} · 当前引擎 ${current.value}`
+    ? `来源引擎 ${props.source} · ${online.value ? '当前引擎' : '离线目录'} ${current.value}`
     : '',
 )
 const impact = '未指定的参数使用当前引擎的默认值，可能与原来不同。'
-const guidance = '点「预检」，在「生效参数」里搜索「引擎默认」核对。'
+const unavailable = computed(() => {
+  if (props.readonly) return '历史快照只读。选择「复制为新工作流」后可预检并更新版本记录。'
+  if (!online.value || connecting.value || !snapshot.value.capabilities.features.includes('checks'))
+    return '连接支持预检的本机引擎后，可核对默认值并更新版本记录。'
+  if (!props.hasTarget) return '先选择一个训练任务，再预检并更新版本记录。'
+  return ''
+})
+const guidance = computed(
+  () => unavailable.value || '「预检」通过后，在「生效参数」核对「引擎默认」项，再更新版本记录。',
+)
 const root = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
 const opened = ref(false)
@@ -21,7 +31,7 @@ const opened = ref(false)
 const reading = ref('')
 const message = computed(() => toast.value || reading.value)
 const hint = computed(() =>
-  [versions.value && [versions.value, impact, guidance].join('\n'), message.value]
+  [versions.value && [versions.value, impact, guidance.value].join('\n'), message.value]
     .filter(Boolean)
     .join('\n'),
 )
@@ -33,6 +43,11 @@ function close() {
 function collapse() {
   close()
   trigger.value?.focus({ preventScroll: true })
+}
+function review() {
+  if (unavailable.value) return
+  collapse()
+  emit('review')
 }
 function toggle() {
   if (opened.value) return close()
@@ -72,7 +87,7 @@ watch(toast, (value) => {
         <TriangleAlert :size="14" />
         <span class="warning-label">
           <span>参数默认值可能不同</span>
-          <span class="warning-action">，请先预检</span>
+          <span v-if="!unavailable" class="warning-action">，请先预检</span>
         </span>
       </span>
       <span v-if="message" class="toast" role="status">
@@ -98,6 +113,10 @@ watch(toast, (value) => {
             {{ impact }}
             <br />
             {{ guidance }}
+            <button v-if="!unavailable" class="outline review-defaults" @click="review">
+              <CircleCheck :size="15" />
+              预检并核对默认值
+            </button>
           </span>
         </p>
         <p v-if="message">
@@ -196,15 +215,23 @@ watch(toast, (value) => {
 .message-details p {
   border-top: 1px solid var(--line);
 }
-.message-details p svg {
+.message-details p > svg {
   margin-top: 2px;
 }
-.version-details svg,
+.version-details > svg,
 .version-details strong {
   color: var(--warn);
 }
+.version-copy .review-defaults {
+  display: flex;
+  margin-top: 9px;
+  padding: 5px 10px;
+  font-size: 13px;
+  border-color: var(--border);
+}
 .version-details strong {
   display: block;
+  word-break: keep-all;
   margin-bottom: 4px;
 }
 .status-space .version-copy {

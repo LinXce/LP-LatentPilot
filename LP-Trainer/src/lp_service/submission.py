@@ -7,6 +7,7 @@ import tomli_w
 
 from lp_trainer import __version__, config
 from lp_trainer.files import UserError, atomic_file, fingerprint, plain_path, write_json
+from lp_trainer.plan import uses_tokens
 from lp_trainer.run import reserve
 
 from .compiler import compile_branch
@@ -44,6 +45,17 @@ def submit(store, checks, body):
     )
     compiled = compile_branch(checks.roots, flow, target)
     require(compiled.key == rec["identity"]["config"], "生效配置已改变，请重新预检", status=409)
+    plan = view.get("plan")
+    if plan is None:
+        # The tokenizer can itself be one of the missing files. Never estimate
+        # microbatches from image count alone, or acquire weights on submission.
+        args = compiled.cfg["training"]
+        require(approved and view.get("plan_pending") and uses_tokens(args),
+                "训练计划不完整，请重新预检", status=409)
+        epochs = args["max_epochs"]
+        extra = args.get("extra_steps", 0)
+        plan = {"pending": True, "total_steps": 0 if epochs else args["max_steps"] + extra,
+                "total_epochs": 0 if extra else epochs, "steps_per_epoch": 0, "examples": 0, "batches": 0}
     record = dict(
         flow=flow,
         documents=1,
@@ -51,7 +63,7 @@ def submit(store, checks, body):
         identity=rec["identity"],
         native=compiled.native,
         config=compiled.cfg,
-        plan=view["plan"],
+        plan=plan,
         sources=view["sources"],
         approved=approved,
         start_step=view.get("start_step", 0),

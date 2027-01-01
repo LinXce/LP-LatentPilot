@@ -139,4 +139,22 @@ await withPage(async (page, server) => {
   await dialog.waitFor({ state: 'detached' })
   assert.equal(await page.locator('.page-tab[aria-selected=true]').getAttribute('aria-label'), secondTitle)
   console.log('PASS double-click keeps the same row under the pointer during preview loading')
+
+  // Switch to a tab that is already open before the 360 ms draft timer fires.
+  const flushed = page.waitForResponse((response) => {
+    if (!response.url().endsWith('/workflow-drafts') || response.request().method() !== 'POST') return false
+    const { flow } = response.request().postDataJSON()
+    return flow.name === secondTitle && train(flow)['training.max_steps'] === 137
+  })
+  await steps.fill('137')
+  await steps.press('Tab')
+  await page
+    .locator('.page-tab[aria-selected=false]')
+    .first()
+    .evaluate((tab) => tab.click())
+  const response = await flushed
+  assert.ok(response.ok())
+  const latest = await api('/workflow-drafts/' + response.request().postDataJSON().key)
+  assert.equal(train(latest)['training.max_steps'], 137)
+  console.log('PASS a fast tab switch flushes the outgoing draft to its own recovery file')
 })

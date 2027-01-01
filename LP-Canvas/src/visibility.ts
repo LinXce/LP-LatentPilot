@@ -19,14 +19,16 @@ export function watchVisibility(change: (visible: boolean) => void) {
   }
 }
 
-export function waitForVisibility() {
-  if (!document.hidden) return
+export function waitForVisibility(signal?: AbortSignal) {
+  if (!document.hidden || signal?.aborted) return
   return new Promise<void>((resolve) => {
     function resume() {
-      if (document.hidden) return
+      if (document.hidden && !signal?.aborted) return
       document.removeEventListener('visibilitychange', resume)
+      signal?.removeEventListener('abort', resume)
       resolve()
     }
     document.addEventListener('visibilitychange', resume)
+    signal?.addEventListener('abort', resume, { once: true })
   })
 }

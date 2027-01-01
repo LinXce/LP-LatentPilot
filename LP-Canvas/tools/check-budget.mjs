@@ -88,7 +88,7 @@ await withPage(async (page, server) => {
   assert.ok((await timing.innerText()).includes((4 / result.update_seconds).toFixed(2) + ' it/s'))
   await click('日志')
   if (result.peak_process_mib) {
-    const last = page.locator('.log-line.completed summary')
+    const last = page.locator('.log-line[data-event="completed"] summary')
     await last.first().waitFor({ state: 'attached' })
     assert.match(await last.first().innerText(), /训练结束.*进程内存峰值/)
     const events = []
@@ -97,7 +97,7 @@ await withPage(async (page, server) => {
       .split(/\r?\n/)) {
       if (s) events.push(JSON.parse(s))
     }
-    const stages = (await page.locator('.log-line.stage').allInnerTexts()).join(' ')
+    const stages = (await page.locator('.log-line[data-event="stage"]').allInnerTexts()).join(' ')
     for (const [stage, label] of [
       ['cache-latents', '图像缓存'],
       ['cache-text', '文本缓存'],
@@ -111,7 +111,7 @@ await withPage(async (page, server) => {
       assert.ok(stages.includes(label + ' 完成 · ' + device + peak), stages)
     }
   }
-  const plan = page.locator('.log-line.memory_plan details')
+  const plan = page.locator('.log-line[data-event="memory_plan"] details')
   await plan.locator('summary').click()
   assert.match(await plan.innerText(), /内存计划/)
   assert.match(await plan.innerText(), /selected_offload_blocks/)

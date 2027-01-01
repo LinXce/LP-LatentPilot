@@ -5,6 +5,8 @@ import { readWorkflow } from '../flow/graph'
 import type { Workflow } from '../flow/types'
 import type { Snapshot } from './protocol'
 import { panel, target } from './state'
+import { repairDraft, type RecoveryChange } from './recovery'
+import { preflight } from '../flow/preflight'
 export const creating = ref(false)
 export const requestSnapshot = (run: string, signal?: AbortSignal) =>
   api<Snapshot>('/runs/' + run + '/snapshot', undefined, true, signal)
@@ -33,7 +35,13 @@ export async function inspectRun(run: string) {
     loadingGraph.value = false
   }
 }
-export async function derive(run: string, mode: 'copy' | 'state' | 'weights' = 'copy', asset?: string) {
+export async function derive(
+  run: string,
+  mode: 'copy' | 'state' | 'weights' | 'extend' = 'copy',
+  asset?: string,
+  additional?: number,
+  recovery?: { change?: RecoveryChange; inspect: boolean },
+) {
   if (creating.value) return
   const was = doc.value
   creating.value = true
@@ -45,24 +53,38 @@ export async function derive(run: string, mode: 'copy' | 'state' | 'weights' = '
     }>('/runs/' + run + '/derive', {
       mode,
       asset,
+      additional,
     })
-    const flow = readWorkflow(JSON.stringify(result.flow))
+    let flow = readWorkflow(JSON.stringify(result.flow))
+    let focus = ''
+    if (recovery?.change) {
+      const patched = repairDraft(flow, snapshot.value.capabilities.nodes, recovery.change)
+      flow = readWorkflow(JSON.stringify(patched.flow))
+      focus = patched.focus
+    }
     // Respect a task switch or dismissed monitor while the engine prepares the copy.
-    if ((mode !== 'copy' || inspecting.value !== run) && (target.value?.id !== run || !panel.value)) return
+    if (
+      (recovery || mode !== 'copy' || inspecting.value !== run) &&
+      (target.value?.id !== run || !panel.value)
+    )
+      return
     if (doc.value !== was) throw Error('画布已更改，请重新选择来源')
     leaveSnapshot()
-    openPage(flow)
+    if (!openPage(flow)) throw Error('无法打开新草稿，请先退出只读画布。')
     panel.value = false
     const start = flow.edges.find((e) => e.target === flow.target && e.port === 'initial')
     if (mode !== 'copy' && start) selected.value = [start.source]
+    if (focus) selected.value = [focus]
     const message =
-      mode === 'state'
-        ? '已创建续训草稿，保留原总步数'
-        : mode === 'weights'
-          ? result.replaced_initialization
-            ? '已用权重替代本分支的 SVD 初始化和校准，将从第 0 步训练'
-            : '已导入权重，将从第 0 步重新训练'
-          : '已复制为新工作流'
+      mode === 'extend'
+        ? '已创建追加训练草稿，请核对预检中的学习率和总步数'
+        : mode === 'state'
+          ? '已创建续训草稿，保留原总步数'
+          : mode === 'weights'
+            ? result.replaced_initialization
+              ? '已用权重替代本分支的 SVD 初始化和校准，将从第 0 步训练'
+              : '已导入权重，将从第 0 步重新训练'
+            : '已复制为新工作流'
     notify(
       result.version_changed
         ? message +
@@ -73,7 +95,9 @@ export async function derive(run: string, mode: 'copy' | 'state' | 'weights' = '
             ' 的默认值差异'
         : message,
     )
+    if (recovery?.inspect) await preflight('train', flow.target, 'inspect')
   } catch (e) {
+    if (recovery) throw e
     notify(e)
   } finally {
     creating.value = false

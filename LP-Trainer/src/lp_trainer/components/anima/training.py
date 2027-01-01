@@ -136,7 +136,8 @@ class AnimaSession(FlowSession):
                 model.preview_kv_budget = 0
             elif self.device.type == "cuda" and run.cfg["runtime"]["compute_mode"] != "deterministic":
                 physical, free = device_space(self.device, run.cfg["runtime"])
-                model.preview_kv_budget = _preview_budget(run.cfg["sample"], run.inputs["conditions"],
+                model.preview_kv_budget = _preview_budget(sampling.largest_sample(run.cfg["sample"]),
+                                                          run.inputs["conditions"],
                                                           free, run.resources.get("trainable") or 0)
                 run.emit("sample_memory", step=step, free_device_bytes=physical, planning_device_bytes=free,
                          kv_bytes_per_condition=model.preview_kv_budget)

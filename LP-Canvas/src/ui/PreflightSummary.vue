@@ -4,6 +4,32 @@ import { display, megapixels } from '../flow/labels'
 import { check, checkedFlow } from '../flow/preflight'
 
 const config = computed(() => check.value?.effective)
+function schedule(steps: number, epochs: number, final: boolean) {
+  const intervals = [
+    steps > 0 ? '每 ' + steps + ' 步' : '',
+    epochs > 0 ? '每 ' + epochs + ' 轮' : '',
+  ].filter(Boolean)
+  if (!intervals.length) return final ? '仅结束时' : '关闭自动保存'
+  return intervals.join('或') + (final ? '及结束时' : '，结束时不保存')
+}
+const saving = computed(() => {
+  const t = config.value?.training
+  if (t?.save_every == null) return
+  const steps = Number(t.save_every),
+    epochs = Number(t.save_every_epochs ?? 0)
+  const stateSteps = Number(t.checkpoint_every ?? -1),
+    stateEpochs = Number(t.checkpoint_every_epochs ?? -1)
+  const last = t.checkpoint_at_end !== false
+  const withEma = Number(t.ema_window) > 0 && config.value?.output?.export_ema !== false
+  return {
+    weights: schedule(steps, epochs, true),
+    variants: withEma ? '普通 + EMA' : '仅普通权重',
+    state:
+      stateSteps < 0 && stateEpochs < 0 && last
+        ? '跟随权重'
+        : schedule(stateSteps < 0 ? steps : stateSteps, stateEpochs < 0 ? epochs : stateEpochs, last),
+  }
+})
 const model = computed(() => {
   const c = config.value
   if (!c) return ''
@@ -99,6 +125,10 @@ const batch = computed(() => {
     </div>
     <div v-if="optimizer" class="facts-line">
       <span>{{ optimizer }}</span>
+    </div>
+    <div v-if="saving" class="facts-line save-summary">
+      <span>权重输出 · {{ saving.weights }} · {{ saving.variants }}</span>
+      <span title="主动停止时仍会尽量保存最近完成的更新">续训检查点 · {{ saving.state }}</span>
     </div>
     <details v-if="check?.preview" class="destination">
       <summary :title="check.preview">

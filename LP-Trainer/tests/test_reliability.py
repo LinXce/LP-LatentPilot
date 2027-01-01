@@ -47,6 +47,166 @@ class ReliabilityTests(unittest.TestCase):
         journal = run.directory / "events.jsonl"
         return [json.loads(line) for line in journal.read_text(encoding="utf8").splitlines()]
 
+    def test_live_save_and_custom_preview_preserve_muon_ema_rng_and_scheduled_samples(self):
+        from lp_trainer.report import summarize_run
+
+        self.cfg["training"].update(max_steps=4, save_every=0, checkpoint_every=0,
+                                    ema_window=.5, optimizer="muon")
+        self.cfg["sample"].update(prompts=["river"], negative_prompt="fog", every_steps=2, steps=2, width=64,
+                                  height=64, use_ema=True, skip_layer=-1)
+        reference = self.ready()
+        interactive = self.ready()
+
+        def actions(run, step, save, preview):
+            if step == 2:
+                original = run.cfg
+                save()
+                self.assertIn("已完成", preview("clouds"))
+                self.assertIn("已完成", preview(""))
+                save()
+                self.assertIs(run.cfg, original)
+                self.assertNotIn("manual_offset", run.resources)
+
+        interactive.boundary = actions
+        for run in (reference, interactive):
+            with run.stage("train"):
+                self.assertEqual(train(run), 0)
+            self.assertEqual(summarize_run(run.directory)["integrity"], "verified")
+        self.assertEqual([len(list((r.directory / "samples").glob("*.png")))
+                          for r in (reference, interactive)], [2, 4])
+        checkpoints = [r.directory / "checkpoints/step_00000004" for r in (reference, interactive)]
+        self.assertTrue((interactive.directory / "checkpoints/step_00000002").is_dir())
+        for name in checkpoint.payloads("muon", True):
+            paths = [root / name for root in checkpoints]
+            if name.endswith(".json"):
+                self.assertEqual(*[read_json(path)["python_random"] for path in paths])
+            else:
+                a, b = [load_file(path) for path in paths]
+                self.assertEqual(a.keys(), b.keys())
+                self.assertTrue(all(torch.equal(a[k], b[k]) for k in a), name)
+
+    def test_distinct_checkpoint_and_weight_schedules_resume_exactly(self):
+        from lp_trainer.report import summarize_run
+        from lp_trainer.stages import verify_stage
+
+        train_args = self.cfg["training"]
+        train_args.update(max_steps=7, save_every=2, checkpoint_every=3, checkpoint_every_epochs=0,
+                          checkpoint_at_end=False, ema_window=0.2)
+        run = self.ready()
+        with run.stage("train"):
+            self.assertEqual(train(run), 0)
+        verify_stage(run, "train")
+        report = summarize_run(run.directory)
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual([c["step"] for c in report["checkpoints"]], [3, 6])
+        self.assertEqual(sorted(e["step"] for e in report["exports"]), [2, 2, 4, 4, 6, 6, 7, 7])
+        self.cfg["resume"]["state"] = str(run.directory / report["checkpoints"][0]["path"])
+        train_args.update(checkpoint_every=0, checkpoint_at_end=True, save_every=0)
+        resumed = self.ready()
+        with resumed.stage("train"):
+            self.assertEqual(train(resumed), 0)
+        verify_stage(resumed, "train")
+        other = summarize_run(resumed.directory)
+        self.assertEqual(other["issues"], [])
+        self.assertEqual([c["step"] for c in other["checkpoints"]], [7])
+        self.assertEqual(other["metrics"]["updated"], 4)
+        for ema in (True, False):
+            weights = []
+            for path, info in ((run.directory, report), (resumed.directory, other)):
+                entry = next(e for e in info["exports"] if e["final"] and e["ema"] == ema)
+                weights.append(load_file(path / entry["path"]))
+            self.assertEqual(weights[0].keys(), weights[1].keys())
+            self.assertTrue(all(torch.equal(value, weights[1][key]) for key, value in weights[0].items()))
+        # A file that was actually emitted is still required even on a state-only step.
+        (run.directory / report["checkpoints"][0]["path"] / "manifest.json").unlink()
+        self.assertEqual(summarize_run(run.directory)["integrity"], "failed")
+
+    def test_ema_export_can_change_on_resume_without_changing_training_or_sampling(self):
+        from lp_trainer.report import summarize_run
+        from lp_trainer.stages import verify_stage
+
+        self.cfg["training"].update(max_steps=5, save_every=2, checkpoint_every=3, ema_window=.5,
+                                    optimizer="muon")
+        self.cfg["sample"].update(prompts=["river"], negative_prompt="fog", steps=2, width=64, height=64,
+                                  skip_layer=-1, use_ema=True)
+        self.cfg["output"]["export_ema"] = False
+        run = self.ready()
+        with run.stage("train"):
+            self.assertEqual(train(run), 0)
+        verify_stage(run, "train")
+        initial = summarize_run(run.directory)
+        self.assertEqual(initial["integrity"], "verified")
+        self.assertEqual(sorted((e["step"], e["ema"]) for e in initial["exports"]),
+                         [(2, False), (4, False), (5, False)])
+        self.assertEqual([e["step"] for e in initial["checkpoints"]], [3, 5])
+        self.assertEqual([e["ema"] for e in self.events(run) if e["event"] == "sample"], [True])
+        state = run.directory / initial["checkpoints"][0]["path"]
+        self.assertTrue(inspect_state(state)["ema"])
+        self.cfg["resume"]["state"] = str(state)
+        self.cfg["output"]["export_ema"] = True
+        resumed = self.ready()
+        with resumed.stage("train"):
+            self.assertEqual(train(resumed), 0)
+        verify_stage(resumed, "train")
+        report = summarize_run(resumed.directory)
+        self.assertEqual(report["integrity"], "verified")
+        self.assertEqual(sorted((e["step"], e["ema"]) for e in report["exports"]),
+                         [(4, False), (4, True), (5, False), (5, True)])
+        for name in ("trainable.safetensors", "ema.safetensors", "optimizer/muon.safetensors"):
+            first, second = (load_file(r.directory / "checkpoints/step_00000005" / name)
+                             for r in (run, resumed))
+            self.assertEqual(first.keys(), second.keys())
+            self.assertTrue(all(torch.equal(t, second[key]) for key, t in first.items()))
+        self.assertEqual([e["ema"] for e in self.events(resumed) if e["event"] == "sample"], [True])
+
+    def test_weights_only_still_requires_verified_final_export_without_a_journal(self):
+        from lp_trainer.report import summarize_run
+        from lp_trainer.stages import verify_stage
+
+        self.cfg["training"].update(max_steps=2, save_every=0, checkpoint_every=0,
+                                    checkpoint_every_epochs=0, checkpoint_at_end=False)
+        run = self.ready()
+        with run.stage("train"):
+            self.assertEqual(train(run), 0)
+        verify_stage(run, "train")
+        report = summarize_run(run.directory)
+        self.assertEqual(report["integrity"], "verified")
+        self.assertFalse(report["checkpoints"])
+        self.assertTrue(report["exports"])
+        for entry in report["exports"]:
+            weight = run.directory / entry["path"]
+            weight.unlink()
+            weight.with_suffix(".json").unlink()
+        (run.directory / "events.jsonl").unlink()
+        result = run.directory / "result.json"
+        data = read_json(result)
+        data.pop("exports")
+        result.write_text(json.dumps(data), encoding="utf8")
+        self.assertEqual(summarize_run(run.directory)["integrity"], "failed")
+
+    def test_stopping_after_weight_only_update_saves_the_missing_state_once(self):
+        from lp_trainer.report import summarize_run
+
+        self.cfg["output"]["export_ema"] = False
+        self.cfg["training"].update(save_every=1, checkpoint_every=0, ema_window=.5,
+                                    checkpoint_every_epochs=0, checkpoint_at_end=False)
+        self.cfg["sample"].update(prompts=["lake"], every_steps=1, guidance=1.)
+        run = self.ready()
+
+        def stop(*args, **kwargs):
+            request_stop(run.directory)
+            return 0
+
+        with run.stage("train"), patch("lp_trainer.sampling.preview", side_effect=stop):
+            self.assertEqual(train(run), 130)
+        report = summarize_run(run.directory)
+        self.assertEqual(report["status"], "stopped")
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["resume_candidate"], "checkpoints/step_00000001")
+        self.assertTrue(inspect_state(run.directory / report["resume_candidate"])["ema"])
+        self.assertEqual([e["step"] for e in report["exports"]], [1])
+
     def test_parallel_same_name_and_reserved_device_names(self):
         out = self.cfg["output"]
         first = reserve(out, False)

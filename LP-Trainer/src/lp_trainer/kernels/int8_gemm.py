@@ -61,7 +61,7 @@ def _probe(kernel, parts, backward, kernels, inverse, adapter, factor):
 
     codes, rhs, steps, scale = parts
     rng = torch.Generator(device=codes.device).manual_seed(1273)
-    rows, cols = min(codes.size(0), 129), rhs.size(1)
+    rows = min(codes.size(0), 129)
     accum = cuda_ops.int8_mm(codes[:rows], rhs)
     trial = torch.empty_like(accum, dtype=torch.bfloat16)
     if factor != 1:

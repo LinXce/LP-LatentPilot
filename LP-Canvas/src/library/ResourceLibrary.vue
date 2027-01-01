@@ -8,20 +8,23 @@ import {
   RefreshCw,
   Save,
   FolderInput,
-  Download,
+  FileOutput,
   Copy,
   Pencil,
   Trash2,
   FileUp,
+  FileSearch,
+  ImagePlus,
   ArrowUpRight,
 } from '@lucide/vue'
 import Modal from '../ui/Modal.vue'
 import MenuTabs from '../ui/MenuTabs.vue'
-import { online, reconnect, connecting, specs } from '../client'
+import { online, reconnect, connecting, specs, snapshot } from '../client'
 import { activePage, doc } from '../flow/editor'
 import { display } from '../flow/labels'
 import { modelKey, readWorkflow } from '../flow/graph'
 import type { Params } from '../flow/types'
+import { available as canInspect, inspectWeights } from '../weights/state'
 import { emptySlot } from './subsets'
 import { effective } from '../flow/modules'
 import { selectedItem } from './collections'
@@ -32,6 +35,7 @@ import {
   pageBusy,
   opened,
   type Kind,
+  type Item,
   titles,
   dateLabel,
   useRecords,
@@ -49,6 +53,7 @@ import AgentReference from './AgentReference.vue'
 import './styles.css'
 import './collections.css'
 
+defineEmits<{ sample: [row: Item, group: number] }>()
 const DatasetGallery = defineAsyncComponent(() => import('./DatasetGallery.vue'))
 const tabs = [
   { id: 'model', label: '模型', icon: Box },
@@ -190,6 +195,14 @@ async function remove() {
       </span>
       <MenuTabs v-else id="shelf" v-model="kind" label="资源类型" :items="tabs" />
       <div class="actions" v-if="available">
+        <button
+          v-if="kind === 'model' && canInspect"
+          @click="inspectWeights({ model: choice?.payload as Params | undefined, title: choice?.name })"
+          title="检查已有的 LoRA 或 LoKr 权重"
+        >
+          <FileSearch />
+          检查权重
+        </button>
         <template v-if="workflow">
           <input ref="file" hidden type="file" accept=".json" @change="importFile" />
           <button @click="file?.click()">
@@ -282,7 +295,7 @@ async function remove() {
                   复制
                 </button>
                 <button v-if="workflow" @click="exported(row)" :disabled="!graph">
-                  <Download />
+                  <FileOutput />
                   导出
                 </button>
                 <button class="danger" @click="removing = row">
@@ -398,6 +411,16 @@ async function remove() {
           </label>
           <span v-if="different" class="shelf-warn">会切换到 {{ different }} 并恢复相应的底模草稿</span>
         </div>
+        <button
+          v-if="inline && kind === 'model' && snapshot.capabilities.features.includes('local_sampling')"
+          class="outline"
+          :disabled="pending || !choice || !!choice.issues.length"
+          title="在生图采样中使用当前底模和路径组"
+          @click="row && $emit('sample', row, choiceIndex)"
+        >
+          <ImagePlus :size="15" />
+          用此模型采样
+        </button>
         <button
           v-if="multiData && row"
           class="outline batch-action"

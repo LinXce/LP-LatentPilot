@@ -12,6 +12,7 @@ from PIL import Image
 from lp_trainer.files import fingerprint, plain_path, read_json, sha256
 
 from .errors import Problem, require
+from .output_location import matches_run, output_parent, project_output
 from .store import FINAL
 
 FOLDERS = ("checkpoints", "exports", "samples")
@@ -49,9 +50,12 @@ def picture(key, path, step, index):
             "样图元数据不匹配",
         )
         image.verify()
-    return {
+    result = {
         k: meta.get(k) for k in ("width", "height", "seed", "ema", "epoch", "iterations", "sampler")
-    }, payload
+    }
+    if meta.get("manual") and isinstance(meta.get("prompt"), str):
+        result.update(manual=True, prompt=meta["prompt"][:16384])
+    return result, payload
 
 
 def identify(key, group, record, digest):
@@ -79,7 +83,12 @@ def seal(key, directory, report):
 def root(store, row):
     require(row["directory"], "尚未分配输出目录", status=404)
     folder = plain_path(Path(row["directory"]))
-    expected = Path(store.snapshot(row["id"])["config"]["output"]["parent"])
+    record = store.snapshot(row["id"])
+    expected = Path(record["config"]["output"]["parent"])
+    if folder.parent != expected:
+        expected = output_parent(record, project_output(store.home))
+        require(folder.parent == expected and matches_run(folder, row["id"]),
+                "迁移后的输出目录缺失或与原任务不匹配", status=409)
     require(folder.parent == expected and folder.is_dir(), "任务输出目录不再可用", status=409)
     return folder
 

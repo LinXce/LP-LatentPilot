@@ -71,14 +71,22 @@ export const busy = ref(false),
   issue = ref('')
 export const pending = shallowRef(readPending())
 export const live = computed(() => runs.value.filter((r) => !finished(r.status)))
+export const editorVisible = ref(true)
+const panelVisible = computed(() => editorVisible.value && panel.value)
 export const detail = computed(
-  () => panel.value || doc.value.nodes.some((n) => ['chart', 'artifacts', 'gallery'].includes(n.kind)),
+  () =>
+    editorVisible.value &&
+    (panel.value || doc.value.nodes.some((n) => ['chart', 'artifacts', 'gallery'].includes(n.kind))),
 )
 // Fetch small labels once per workflow, never per training branch.
 export type RunLabel = Pick<Run, 'id' | 'workflow' | 'target' | 'name' | 'status'>
 export const labels = shallowRef<RunLabel[]>()
 const labelQuery = computed(() =>
-  !detail.value && inspector.value && !readonly.value && current.value?.kind === 'train'
+  editorVisible.value &&
+  !detail.value &&
+  inspector.value &&
+  !readonly.value &&
+  current.value?.kind === 'train'
     ? '&workflow=' + encodeURIComponent(doc.value.id)
     : '',
 )
@@ -162,7 +170,7 @@ export async function refresh(force = false) {
     if (compact) {
       // Idle or paused with no worker: counts are enough. Otherwise use the
       // existing bounded sample in the same poll. Do not open a second stream.
-      const sample = activeCount.value > 0 && (!paused.value || executing.value)
+      const sample = editorVisible.value && activeCount.value > 0 && (!paused.value || executing.value)
       const counts = await api<{
         active: number
         queued: number
@@ -379,12 +387,12 @@ export function monitor() {
     if (suspended) return
     if (connected.value) void refresh()
     else if (!online.value && key) void reconnect()
-    timer = window.setTimeout(poll, activeCount.value || panel.value ? 4000 : 15000)
+    timer = window.setTimeout(poll, activeCount.value || panelVisible.value ? 4000 : 15000)
   }
   // The task may have been started by another window while this one was
   // idle. Switch cadence as soon as the first active response arrives.
   const wake = watch(activeCount, (count, previous) => {
-    if (!count || previous || panel.value || suspended) return
+    if (!count || previous || panelVisible.value || suspended) return
     clearTimeout(timer)
     timer = window.setTimeout(poll, 4000)
   })
@@ -392,7 +400,7 @@ export function monitor() {
     if (!shown || docId !== previous) expanded.value = false
     if (shown) reachedEnd.value = false
   })
-  const stop = watch([connected, detail, labelQuery, panel], ([ok, wanted]) => {
+  const stop = watch([connected, detail, labelQuery, panelVisible], ([ok, wanted]) => {
     cancelList()
     if (!ok || !wanted) closeStream()
     if (ok) poll()

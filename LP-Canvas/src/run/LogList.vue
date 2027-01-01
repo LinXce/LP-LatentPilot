@@ -3,7 +3,7 @@ import { computed, watch, ref, shallowRef, nextTick } from 'vue'
 import { api, notify } from '../client'
 import { logs, target } from './state'
 import type { EventRow, EventPage } from './protocol'
-import { eventText, memorySummary } from './logs'
+import { eventText, jobSummary, memorySummary } from './logs'
 import { operatorReport } from './operatorEvents'
 const previous = shallowRef<EventRow[]>(),
   area = ref<HTMLElement>(),
@@ -12,7 +12,7 @@ const rows = computed(() => previous.value || logs.value)
 const displayRows = computed(() =>
   rows.value.map((e) => {
     const operator = operatorReport(e)
-    return { e, summary: operator?.title ?? memorySummary(e), lines: operator?.lines }
+    return { e, summary: operator?.title ?? jobSummary(e) ?? memorySummary(e), lines: operator?.lines }
   }),
 )
 async function earlier() {
@@ -56,7 +56,7 @@ watch(
       <button v-if="previous" @click="showLatest">返回最新</button>
     </div>
     <div v-if="!rows.length && !loading" class="tip">暂无日志，收到新事件后会在此显示。</div>
-    <div v-for="{ e, summary, lines } in displayRows" :key="e.seq" class="log-line" :class="e.event">
+    <div v-for="{ e, summary, lines } in displayRows" :key="e.seq" class="log-line" :data-event="e.event">
       <small>{{ e.seq }}</small>
       <time>{{ new Date(e.time * 1000).toLocaleTimeString('zh-CN', { hour12: false }) }}</time>
       <details v-if="summary">
@@ -108,9 +108,7 @@ watch(
   grid-template-columns: 40px 68px 1fr;
   gap: 9px;
   overflow-wrap: anywhere;
-  font:
-    12px/1.7 Consolas,
-    monospace;
+  font: 12px/1.7 var(--mono);
 }
 .log-line summary {
   color: var(--a);
@@ -137,12 +135,12 @@ watch(
   color: var(--sub);
   font-size: 12px;
 }
-.log-line.warning,
-.log-line.sample_error {
+.log-line[data-event='warning'],
+.log-line[data-event='sample_error'] {
   color: var(--warn);
 }
-.log-line.checkpoint,
-.log-line.export {
+.log-line[data-event='checkpoint'],
+.log-line[data-event='export'] {
   color: var(--a);
 }
 </style>

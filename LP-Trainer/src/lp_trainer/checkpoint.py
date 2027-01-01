@@ -5,7 +5,7 @@ import random
 from pathlib import Path
 
 from .files import UserError, fingerprint, plain_path, read_json, sha256, write_json
-from .identity import check_metadata, verify_identity
+from .identity import check_metadata, verify_identity, verify_resume
 from .plan import learning_rate, training_plan
 from .state_validation import validate_payloads
 
@@ -115,6 +115,7 @@ def save(run, params, optimizer, generator, device, step, epoch, offset, average
     state = {
         "state_version": STATE_VERSION, "run_id": run.run_id, "identity": run.identity,
         "optimizer_name": kind, "ema": average.enabled,
+        "extra_steps": args.get("extra_steps", 0),
         "step": step, "epoch": epoch, "offset": offset, "params": list(params),
         "optimizer": {k: v for k, v in optimizer.param_groups[0].items() if k != "params"},
         "schedule": args["schedule"], "python_random": random.getstate(),
@@ -155,15 +156,17 @@ def restore(source, run, params, optimizer, generator, device, average):
 
     from .methods.parameters import restore_parameters
 
-    state = inspect_state(source, run.identity)
+    state = inspect_state(source)
     args = run.cfg["training"]
     kind = args["optimizer"]
     names = payloads(kind, average.enabled)
-    target = training_plan(args, run.inputs["samples"]).total_steps
+    plan = training_plan(args, run.inputs["samples"])
+    added = verify_resume(state, run.identity, run.cfg, plan=plan)
+    target = plan.total_steps
     if state["step"] >= target:
-        raise UserError("已达到更新目标，请使用 resume.weights 开始新任务")
+        raise UserError("已达到更新目标，请从终点检查点追加训练，或使用 resume.weights 开始新任务")
     group = {k: v for k, v in optimizer.param_groups[0].items() if k != "params"}
-    base_lr = learning_rate(args, state["step"], target)
+    base_lr = learning_rate(args, state["step"], target - added)
     group["lr"] = base_lr * group.get("lr_scale", 1.)
     groups = _group_settings(optimizer, params, base_lr)
     hardware = torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"

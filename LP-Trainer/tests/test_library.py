@@ -211,6 +211,11 @@ class LibraryTests(unittest.TestCase):
         (self.model / "other.bin").write_bytes(b"test")
         weight = self.m + "/ok.safetensors"
         self.assertEqual(reference(self.roots, "model.vae", str(self.model / "ok.safetensors")), weight)
+        self.assertEqual(reference(self.roots, "resume.weights", str(self.model / "ok.safetensors")), weight)
+        (self.images / "forbidden.safetensors").write_bytes(b"test")
+        for path in (self.images / "forbidden.safetensors", self.model / "other.bin", self.model, self.folder):
+            with self.assertRaises(ValueError):
+                reference(self.roots, "resume.weights", str(path))
         for path in (str(self.folder), "", str(self.images), str(self.model / "missing"), "other"):
             with self.assertRaises(ValueError):
                 reference(self.roots, "model.root", path)

@@ -84,12 +84,14 @@ def parse(line, key, stage, plan):
         ):
             return None
         kind = msg.get("event")
-        if not isinstance(kind, str) or len(kind) > 64 or kind == "status":
+        if not isinstance(kind, str) or len(kind) > 64 or kind in ("status", "plan", "live"):
             return None
         allowed = (stage, "prepare") if stage == "cache-latents" else (stage,)
         if msg.get("stage", stage) not in allowed or (kind in TRAIN and stage != "train"):
             return None
         if kind == "progress":
+            if plan.get("pending"):
+                return None
             if not all(
                 type(msg.get(k)) is int and msg[k] > 0
                 for k in ("step", "epoch", "total_steps", "total_epochs")

@@ -95,7 +95,7 @@ export function isolate(w: Workflow, key: string, newId = () => crypto.randomUUI
   for (const n of w.nodes) {
     const copy = copies.get(n.id)
     if (!copy) continue
-    const next = fixKeys({ ...n, id: copy, x: n.x + 34, y: n.y + 232, group: undefined })
+    const next = fixKeys({ ...n, id: copy, x: n.x + 34, y: n.y + 232, group: undefined, bundle: undefined })
     while (nodes.some((m) => Math.abs(m.x - next.x) < 252 && Math.abs(m.y - next.y) < 226)) next.y += 232
     nodes.push(next)
   }

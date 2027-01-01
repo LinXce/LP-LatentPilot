@@ -1,4 +1,16 @@
 import { ref, watch, type Ref } from 'vue'
+import { groups } from '../flow/visual'
+import { specs } from '../client'
+
+// Library and quick add share ordering, including any newer engine-only kinds.
+export function nodeSections(accept: (kind: string) => boolean) {
+  const remaining = new Set(Object.keys(specs.value).filter(accept))
+  const sections = groups
+    .map(({ name, kinds }) => ({ name, kinds: kinds.filter((k) => remaining.delete(k)) }))
+    .filter((g) => g.kinds.length)
+  if (remaining.size) sections.push({ name: '其他节点', kinds: [...remaining] })
+  return sections
+}
 
 // Keep browsing independent from the canvas selection, content and undo stack.
 export function useNodeBrowse(search: Ref<string>, dismiss?: () => void) {

@@ -1,6 +1,8 @@
 """Local-v1 task routes. SSE cursors and paged history use the same sequence."""
 
 import asyncio
+import logging
+import sqlite3
 import threading
 import time
 
@@ -9,12 +11,31 @@ from fastapi.responses import StreamingResponse
 
 from . import measurements, monitor
 from .errors import require
+from .live import register as register_live
+from .sampling_history import available
 from .store import FINAL, dump
 from .submission import submit
 
 
+def _wait_for_finish(scheduler, callback):
+    warned = False
+    while not scheduler.closed.wait(0.5):
+        try:
+            current = scheduler.store.schedule()
+        except sqlite3.OperationalError:
+            # A transient lock must neither abandon shutdown nor bypass a live worker.
+            if not warned:
+                logging.warning("等待退出时暂时无法读取任务库，将重试", exc_info=True)
+                warned = True
+            continue
+        if current is None:
+            callback()
+            return
+
+
 def register(app, checks, scheduler):
     store = scheduler.store
+    register_live(app, store)
     root = "/api/v1/runs"
 
     @app.get("/api/v1/monitor")
@@ -26,9 +47,14 @@ def register(app, checks, scheduler):
         limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0, le=10000000), active: bool = False,
         workflow: str | None = Query(None, min_length=1, max_length=96),
         target: str | None = Query(None, min_length=1, max_length=96),
+        sampling: bool = False,
     ):
         require(target is None or workflow is not None, "指定训练分支时须同时选择工作流")
-        return store.page(limit, offset, active=active, workflow=workflow, target=target)
+        result = store.page(limit, offset, active=active, workflow=workflow, target=target, sampling=sampling)
+        if sampling:
+            for row in result["runs"]:
+                row["output_available"] = available(row)
+        return result
 
     @app.post(root, status_code=202)
     def enqueue(body: dict):
@@ -49,16 +75,11 @@ def register(app, checks, scheduler):
         require(
             callback and body.get("confirm") is True and not store.closing, "请确认要退出当前服务", status=409
         )
-        store.shutdown(body.get("ids"))
+        require("queued" not in body or type(body["queued"]) is int, "排队数量无效")
+        store.shutdown(body.get("ids"), queued=body.get("queued"))
         scheduler.wake.set()
 
-        def wait_for_finish():
-            while not scheduler.closed.wait(0.5):
-                if store.schedule() is None:
-                    callback()
-                    break
-
-        threading.Thread(target=wait_for_finish, name="shutdown", daemon=True).start()
+        threading.Thread(target=_wait_for_finish, args=(scheduler, callback), name="shutdown", daemon=True).start()
         return {"status": "closing"}
 
     @app.get(root + "/{key}")
@@ -101,11 +122,14 @@ def register(app, checks, scheduler):
         before: int = Query(0, ge=0, le=2**53),
         metrics: bool = False,
         compact: bool = False,
+        curve: bool = False,
     ):
         seq, _ = store.cursor(key)
         rows = store.events(key, after, limit, before=before, metrics=metrics, compact=compact)
         result = {"seq": seq, "events": rows}
-        if compact and metrics and before:
+        if curve and metrics:
+            result["events"] = measurements.curve(rows)
+        elif compact and metrics and before:
             result["previous"] = measurements.earlier(store, key, rows, limit)
         return result
 

@@ -1,11 +1,12 @@
 import type { Workflow } from './types.ts'
 import { offline, readWorkflow, upstream } from './graph.ts'
 import { inlineParams } from './modules.ts'
-import { isSaveLink } from './outputLinks.ts'
+import { isSinkLink } from './outputLinks.ts'
 import { branchIndex } from './branches.ts'
+import { workflowBytes } from './workflowSize.ts'
 
 export async function readWorkflowFile(file: File): Promise<Workflow> {
-  if (file.size > 2 ** 21) throw Error('工作流超过 2 MiB')
+  if (file.size > workflowBytes) throw Error('工作流超过 2 MiB')
   try {
     return readWorkflow(await file.text())
   } catch (e) {
@@ -43,7 +44,11 @@ export function differences(a: Workflow, b: Workflow, tid: string) {
     }
     for (const e of branchIndex(w).dependencies) {
       if (!seen.has(e.target)) continue
-      const key = e.target + (isSaveLink(e) ? ' · 保存' : ' · 输入 ' + e.port)
+      const key =
+        e.target +
+        (isSinkLink(e)
+          ? ' · ' + { output: '保存', sample: '采样', checkpoint: '检查点' }[e.port]
+          : ' · 输入 ' + e.port)
       fields.set(key, [...((fields.get(key) as string[] | undefined) ?? []), e.source + '.' + e.out])
     }
     return fields

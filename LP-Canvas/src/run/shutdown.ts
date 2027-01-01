@@ -1,0 +1,31 @@
+import { pinSession } from '../http'
+import type { History, Run } from './protocol'
+
+export async function reviewShutdown() {
+  const request = await pinSession()
+  const path = '/runs?active=true&limit=100'
+  const jobs: Pick<Run, 'id' | 'name' | 'status'>[] = []
+  const seen = new Set<string>()
+  const changed = '活动任务已变化，请重新检查退出清单'
+  let page = await request<History>(path)
+  const { total, paused } = page
+  for (;;) {
+    if (
+      page.total !== total ||
+      (page.active !== undefined && page.active !== total) ||
+      page.paused !== paused
+    )
+      throw Error(changed)
+    for (const { id, name, status } of page.runs) {
+      if (seen.has(id)) throw Error(changed)
+      seen.add(id)
+      jobs.push({ id, name, status })
+    }
+    if (jobs.length === total) break
+    if (!page.runs.length || jobs.length > total) throw Error(changed)
+    page = await request<History>(path + '&offset=' + jobs.length)
+  }
+  const queued = jobs.filter((r) => r.status === 'queued').length
+  const body = { ids: [...seen], queued, confirm: true }
+  return { jobs, stop: () => request('/service/shutdown', body) }
+}

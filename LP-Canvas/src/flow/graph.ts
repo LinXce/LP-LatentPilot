@@ -1,7 +1,9 @@
-import { checkBinding, providers, grouped, groupScope } from './valueLinks.ts'
+import { bindingIssue, providers, grouped, groupScope } from './valueLinks.ts'
 import { mpKey, resolutionKey } from './size.ts'
 import { branchIndex, targetFor } from './branches.ts'
-import { isSaveLink, migrateSaveLinks } from './outputLinks.ts'
+import { isSinkLink, migrateSaveLinks } from './outputLinks.ts'
+import { validPrompt, promptKey } from './promptRows.ts'
+import { fitsWorkflow } from './workflowSize.ts'
 import { maxCardWidth, minCardWidth, validCardScale } from './dimensions.ts'
 import data from '../catalog.json' with { type: 'json' }
 import type { Block, Link, Params, Pin, Snapshot, Spec, Workflow } from './types.ts'
@@ -15,13 +17,17 @@ const inputTypes = new Map(
 export const id = () => crypto.randomUUID().replaceAll('-', '')
 export const modelKey = 'components.base_model'
 export const adapterKey = 'components.adapter'
+// Omission has legacy meaning in native TOML. New and reset nodes must opt out explicitly.
+const outputDefaults: Readonly<Params> = { 'output.export_ema': false }
+export const resetOverride = (key: string) =>
+  Object.hasOwn(outputDefaults, key) ? outputDefaults[key] : undefined
 export const newBlock = (kind: string, x: number, y: number, params: Params = {}, key = id()): Block => ({
   id: key,
   kind,
   version: 1,
   x,
   y,
-  params,
+  params: kind === 'output' ? { ...outputDefaults, ...params } : params,
 })
 export function blank(name = '未命名工作流'): Workflow {
   return { id: id(), format: 1, name, revision: 1, target: '', nodes: [], edges: [] }
@@ -56,7 +62,7 @@ export const edgeKey = (e: Link) => [e.source, e.out, e.target, e.port].join(':'
 export function restoreEdge(w: Workflow, key: string) {
   if (!key || w.edges.some((e) => edgeKey(e) === key)) return key
   const previous = w.edges.find(
-    (e) => isSaveLink(e) && edgeKey({ ...e, source: e.target, target: e.source }) === key,
+    (e) => isSinkLink(e) && edgeKey({ ...e, source: e.target, target: e.source }) === key,
   )
   return previous ? edgeKey(previous) : ''
 }
@@ -107,6 +113,11 @@ export function selection(w: Workflow, focus?: Block) {
       : adapter?.params[adapterKey]
   return [typeof base === 'string' ? base : 'moss_image_base', typeof method === 'string' ? method : 'lora']
 }
+// Use the destination's model and adapter for both previews and actual connections.
+export function valueInputIssue(w: Workflow, src: Block, dst: Block, specs: Record<string, Spec>) {
+  const fields = offline.catalogs[selection(w, dst).join('/')]?.fields ?? {}
+  return bindingIssue(w, src, dst, specs, fields)
+}
 export function connect(w: Workflow, a: Pin, b: Pin, specs: Record<string, Spec>): Link[] {
   if (a.side === b.side) throw Error('请连接输出和输入端口')
   const [from, to] = a.side === 'out' ? [a, b] : [b, a]
@@ -123,22 +134,26 @@ export function connect(w: Workflow, a: Pin, b: Pin, specs: Record<string, Spec>
   )
     throw Error('分组与独立训练范围不能共用，请把选择器连接到分层训练策略')
   if (src && dst && to.id === 'value') {
-    const fields = offline.catalogs[selection(w, dst).join('/')]?.fields ?? {}
-    checkBinding(w, src, dst, specs, fields)
+    const issue = valueInputIssue(w, src, dst, specs)
+    if (issue) throw Error(issue)
   }
   if (dst && specs[to.id]?.module?.fields.some((k) => providers(w, dst).has(k)))
     throw Error('该参数已共享，请在参数面板执行拆分以保留连线')
   const edge = link(from.node, to.node, to.id, from.id)
-  const save = isSaveLink(edge)
+  const save = isSinkLink(edge)
   if (upstream(w, save ? to.node : from.node).has(save ? from.node : to.node))
     throw Error('不能形成循环连接')
   if (w.edges.some((e) => edgeKey(e) === edgeKey(edge))) throw Error('这些端口已经相连')
   // A task has exactly one policy. A policy can serve multiple tasks.
-  if (save) return [...w.edges.filter((e) => !(e.source === from.node && isSaveLink(e))), edge]
+  if (save)
+    return [
+      ...w.edges.filter((e) => !(e.source === from.node && e.out === edge.out && isSinkLink(e))),
+      edge,
+    ]
   return [...w.edges.filter((e) => input.many || e.target !== to.node || e.port !== to.id), edge]
 }
 export function readWorkflow(raw: string): Workflow {
-  if (new TextEncoder().encode(raw).length > 2 * 1024 * 1024) throw Error('工作流超过 2 MiB')
+  if (!fitsWorkflow(raw)) throw Error('工作流超过 2 MiB')
   const w: Workflow = JSON.parse(raw)
   const valid = (s: unknown) =>
     typeof s === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(s) && !Object.hasOwn(Object.prototype, s)
@@ -165,7 +180,11 @@ export function readWorkflow(raw: string): Workflow {
         if (type === 'list')
           return (
             Array.isArray(value) &&
-            value.every((v) => (key.endsWith('.blocks') ? Number.isSafeInteger(v) : typeof v === 'string'))
+            value.every((v) =>
+              key.endsWith('.blocks')
+                ? Number.isSafeInteger(v)
+                : typeof v === 'string' || (key === promptKey && validPrompt(v)),
+            )
           )
         if (type === 'str') return typeof value === 'string'
         if (type === 'bool') return typeof value === 'boolean'
@@ -202,6 +221,22 @@ export function readWorkflow(raw: string): Workflow {
     )
       throw Error('节点数据异常或编号重复')
     const spec = offline.capabilities.nodes[n.kind]
+    if (n.bundle !== undefined) {
+      const b = n.bundle
+      if (
+        !valid(n.group) ||
+        !b ||
+        typeof b.name !== 'string' ||
+        !b.name.trim() ||
+        b.name.length > 120 ||
+        typeof b.compact !== 'boolean' ||
+        !Array.isArray(b.fields) ||
+        b.fields.length > 512 ||
+        b.fields.some((k) => typeof k !== 'string' || !/^[a-z][a-z0-9_.]{0,127}$/.test(k)) ||
+        new Set(b.fields).size !== b.fields.length
+      )
+        throw Error('子工作流名称、分组或常用参数无效')
+    }
     if (
       (n.label !== undefined && typeof n.label !== 'string') ||
       (n.group !== undefined && typeof n.group !== 'string') ||

@@ -1,6 +1,7 @@
 import { enabled, operatorKeys } from './conditional.ts'
 import { branchIndex } from './branches.ts'
 import { epochs } from './duration.ts'
+import { warmupRatio, warmupSteps, warmupKey } from './warmup.ts'
 import { link, newBlock, offline } from './graph.ts'
 import { freeColumnY, height } from './dimensions.ts'
 import { grouped, groupScope } from './valueLinks.ts'
@@ -52,9 +53,14 @@ export function inlineParams(w: Workflow, host: Block, specs: Specs = bundled) {
   const bound = parts(w, host, specs).filter((p) => p.source)
   const reused = providers(w, host)
   const legacyEpochs = host.kind === 'train' && host.params[epochs] === 0
-  if (!bound.length && !reused.size && !grouped(w, host) && !legacyEpochs) return host.params
+  const dualWarmup =
+    warmupSteps in host.params &&
+    warmupRatio in host.params &&
+    (host.params[warmupSteps] === 0 || host.params[warmupRatio] === 0)
+  if (!bound.length && !reused.size && !grouped(w, host) && !legacyEpochs && !dualWarmup) return host.params
   const result = { ...host.params }
   if (legacyEpochs) delete result[epochs]
+  if (dualWarmup) delete result[warmupKey(result) === warmupSteps ? warmupRatio : warmupSteps]
   if (grouped(w, host)) for (const key of groupScope) delete result[key]
   for (const key of providedKeys(reused)) delete result[key]
   for (const part of bound) for (const key of part.fields) delete result[key]

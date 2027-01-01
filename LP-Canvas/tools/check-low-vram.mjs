@@ -57,7 +57,7 @@ await withPage(async (page, server) => {
   if (depth === 42) {
     await button('新建工作流').click()
     const dialog = page.locator('dialog.new-workflow')
-    await button('MOSS · 50 轮', dialog).click()
+    await button('MOSS-Image Base · 常规训练', dialog).click()
     await create()
     await page.locator('.block.runtime header strong').click()
     const card = page.locator('.block.runtime [data-param="runtime.vram_budget_gib"] input')
@@ -199,7 +199,7 @@ await withPage(async (page, server) => {
     await button('新建工作流').click()
     const dialog = page.locator('dialog.new-workflow')
     const search = dialog.getByLabel('搜索工作流模板')
-    const title = ultra ? 'MOSS · 512 试训' : 'MOSS · 50 轮'
+    const title = ultra ? 'MOSS · 512 试训' : 'MOSS-Image Base · 常规训练'
     await search.fill(ultra ? '极限样例' : 'MOSS · 低显存')
     if (!ultra) assert.match(await dialog.locator('.template-hint').innerText(), /显存优先/)
     await page.screenshot({ path: 'local/' + tag + '-vram-picker.png' })

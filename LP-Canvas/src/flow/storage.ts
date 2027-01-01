@@ -2,7 +2,8 @@ import { shallowRef } from 'vue'
 import { notify } from '../client'
 import { example, readWorkflow, id } from './graph'
 import type { Workflow } from './types'
-import { decodePages } from './pages'
+import { decodePages, modified } from './pages'
+import { encodeWorkflow } from './workflowSize'
 import { queueDraft } from './draftFiles'
 
 const primary = 'lp.canvas.workflow.v1',
@@ -11,25 +12,41 @@ const primary = 'lp.canvas.workflow.v1',
 let key = primary,
   last: string | null = null,
   lastPages: string | null = null
-const pageKey = () => 'lp.canvas.pages.v1.' + key
+const pageKey = (slot = key) => 'lp.canvas.pages.v1.' + slot
 type Recent = { key: string; name: string; updated: number }
 export const recent = shallowRef<Recent[]>([])
+function copies(slot: string) {
+  const raw = localStorage.getItem(slot)
+  if (!raw) return []
+  const w = readWorkflow(raw)
+  const entries = [{ key: slot, flow: w }]
+  if (slot.startsWith(secondary)) {
+    // Recovery windows share the original slot ids. Keep their drafts separate
+    // from the primary window's on-disk copies, even after a tab switch.
+    try {
+      const { pages, active } = decodePages(w, localStorage.getItem(pageKey(slot)))
+      for (const page of pages)
+        if (page !== active && modified(page)) entries.push({ key: slot + '#' + page.key, flow: page.flow })
+    } catch {
+      // An older or damaged tab list must not hide the readable active draft.
+    }
+  }
+  return entries
+}
 export function refreshRecent() {
   try {
     recent.value = Object.keys(localStorage)
       .filter((k) => k.startsWith(archive) || k.startsWith(secondary))
-      .map((k) => {
+      .flatMap((k) => {
         try {
-          const w = readWorkflow(localStorage.getItem(k)!)
           const prefix = k.startsWith(archive) ? archive : secondary
           const stamp = Number(k.slice(prefix.length).split('.')[0])
           const updated = Number.isFinite(new Date(stamp).getTime()) ? stamp : 0
-          return { key: k, name: w.name, updated }
+          return copies(k).map(({ key, flow }) => ({ key, name: flow.name, updated }))
         } catch {
-          return null
+          return []
         }
       })
-      .filter((x): x is Recent => !!x)
       .sort((a, b) => b.updated - a.updated || b.key.localeCompare(a.key))
   } catch {
     recent.value = []
@@ -55,13 +72,14 @@ export function restore() {
   }
 }
 export function getRecent(k: string) {
-  const raw = localStorage.getItem(k)
-  if (!raw) throw Error('没有找到此草稿，请刷新后重试')
-  return readWorkflow(raw)
+  const entry = copies(k.split('#')[0]).find((item) => item.key === k)
+  if (!entry) throw Error('没有找到此草稿，请刷新后重试')
+  return entry.flow
 }
 export function archiveDraft(w: Workflow, slot = w.id) {
   try {
-    const data = JSON.stringify(w)
+    const data = encodeWorkflow(w)
+    if (!restorableDraft()) slot = id()
     const known = Object.keys(localStorage)
       .filter((k) => k.startsWith(archive))
       .sort()
@@ -75,8 +93,8 @@ export function archiveDraft(w: Workflow, slot = w.id) {
       if (k !== dest) localStorage.removeItem(k)
     refreshRecent()
     return true
-  } catch {
-    notify('最近草稿备份失败，请保存到工作流库或导出文件')
+  } catch (error) {
+    notify(error instanceof RangeError ? error.message : '最近草稿备份失败，请保存到工作流库或导出文件')
   }
 }
 // A recovery copy can coexist with a newer primary draft from another tab.
@@ -93,7 +111,7 @@ export function restorableDraft() {
   }
 }
 export function persistDraft(w: Workflow, edited: boolean, pages: () => string, changed: boolean) {
-  const raw = JSON.stringify(w)
+  const raw = encodeWorkflow(w)
   const stored = localStorage.getItem(key)
   if ((stored !== last && stored !== raw) || localStorage.getItem(pageKey()) !== lastPages) {
     if (!edited) return false
@@ -127,5 +145,6 @@ export function persistDraft(w: Workflow, edited: boolean, pages: () => string, 
   return true
 }
 window.addEventListener('storage', (e) => {
-  if (e.key?.startsWith(archive) || e.key?.startsWith(secondary)) refreshRecent()
+  if (e.key?.startsWith(archive) || e.key?.startsWith(secondary) || e.key?.startsWith(pageKey(secondary)))
+    refreshRecent()
 })

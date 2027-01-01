@@ -10,13 +10,19 @@ from .modules import MODULES
 from .resources import path_role
 
 
-def make_start(store, roots, key, kind, asset):
+def make_start(store, roots, key, kind, asset, *, extra=None):
     require(kind in ("state", "weights") and isinstance(asset, str), "请选择保存点或微调权重")
     group = "checkpoints" if kind == "state" else "exports"
     _, item, path = source(store, key, asset, (group,))
     if kind == "state":
         require(not item["inspect_only"], "该版本只支持查看保存点")
-        require(item["step"] < store.get(key)["plan"]["total_steps"], "已达到目标，请使用导出权重初始化")
+        prior = store.snapshot(key)["config"]["training"].get("extra_steps", 0)
+        if extra is None:
+            extra = prior
+        require(type(extra) is int and prior <= extra <= 100000000, "追加的步数无效")
+        finished = item["step"] == store.get(key)["plan"]["total_steps"]
+        require(not finished or extra > prior, "已达到目标，请选择追加训练或使用导出权重初始化")
+        require(finished or extra == prior, "中途续训须沿用原目标")
     field = "resume." + kind
     ref = roots.reference(path, path_role(field))
     origin = {
@@ -26,7 +32,10 @@ def make_start(store, roots, key, kind, asset):
         "step": item["step"],
         "ema": item.get("ema", False),
     }
-    return {"id": uuid.uuid4().hex, "kind": kind, "version": 1, "origin": origin, "params": {field: ref}}
+    params = {field: ref}
+    if kind == "state" and extra:
+        params["training.extra_steps"] = extra
+    return {"id": uuid.uuid4().hex, "kind": kind, "version": 1, "origin": origin, "params": params}
 
 
 def _place(flow, block, x, y):
@@ -63,7 +72,7 @@ def _from_weights(flow, target):
         flow["edges"] = [e for e in edges if e["target"] != source or not initial(e)]
 
 
-def derive(store, roots, key, kind="copy", asset=None):
+def derive(store, roots, key, kind="copy", asset=None, *, additional=None):
     record = store.snapshot(key)
     flow = record["flow"]
     target = record["target"]
@@ -73,8 +82,17 @@ def derive(store, roots, key, kind="copy", asset=None):
     if kind == "copy":
         note = "副本"
     else:
-        start = make_start(store, roots, key, kind, asset)
+        extra = None
+        if kind == "extend":
+            row = store.get(key)
+            require(type(additional) is int and 0 < additional <= 100000000 - row["plan"]["total_steps"],
+                    "请指定有效的追加更新步数")
+            extra = record["config"]["training"].get("extra_steps", 0) + additional
+            kind = "state"
+        start = make_start(store, roots, key, kind, asset, extra=extra)
         note = "接续" if kind == "state" else "权重初始化"
+        if extra:
+            note = f"追加 {additional} 步"
         old = {e["source"] for e in flow["edges"] if e["target"] == target and e["port"] == "initial"}
         flow["edges"] = [e for e in flow["edges"] if e["target"] != target or e["port"] != "initial"]
         used = {e["source"] for e in flow["edges"]}
@@ -100,6 +118,13 @@ def derive(store, roots, key, kind="copy", asset=None):
 
 
 def register(app, store, roots):
+    @app.get("/api/v1/runs/{key}/recovery")
+    def recovery(key: str):
+        from .recovery import advise
+
+        return advise(store, roots, key)
+
     @app.post("/api/v1/runs/{key}/derive")
     def create(key: str, body: dict):
-        return derive(store, roots, key, body.get("mode", "copy"), body.get("asset"))
+        return derive(store, roots, key, body.get("mode", "copy"), body.get("asset"),
+                      additional=body.get("additional"))

@@ -38,7 +38,8 @@ async function accept() {
     <p v-else-if="changed" role="alert" class="warning">{{ changed }}</p>
     <p v-else-if="cancel">仅取消尚未启动的本次任务。若已启动，需要重新确认停止。</p>
     <template v-else>
-      <p v-if="target">已更新 {{ currentStep(target) }} / {{ target.plan.total_steps }} 步</p>
+      <p v-if="target?.plan.pending">正在准备模型，尚未开始更新。</p>
+      <p v-else-if="target">已更新 {{ currentStep(target) }} / {{ target.plan.total_steps }} 步</p>
       <p>
         引擎将在安全边界停止，尽量保存已完成的更新。首次更新前停止不会生成保存点。其他任务仍将按队列执行。
       </p>

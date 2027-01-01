@@ -332,11 +332,11 @@ def _tokenizer_files(plan, dirs, roots, source):
     return files
 
 
-def plan_models(model, variant="base"):
+def plan_models(model, variant="base", *, transformer_only=False):
     roots = _roots(model, variant)
     cache = Path(model["cache_dir"]) if model["cache_dir"] else _hub_home() / "lp-trainer"
     plan = Plan(CATALOG[variant], cache, offline(model), model.get("max_download_gib", 0.))
-    for name in COMPONENTS:
+    for name in (("transformer",) if transformer_only else COMPONENTS):
         source = Path(model[name]) if model[name] else None
         dirs = [r / name for r in roots if (r / name).is_dir() and
                 (name != "transformer" or _variant(str(r)) in (variant, None))]

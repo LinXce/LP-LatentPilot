@@ -12,20 +12,38 @@ test('template has one executable six-node branch', () => {
   assert.equal(w.edges.length, 5)
   assert.deepEqual(selection(w), ['moss_image_base', 'lora'])
   assert.deepEqual(readWorkflow(JSON.stringify(w)), w)
-  assert.equal(Object.keys(specs).length, 51)
+  assert.equal(Object.keys(specs).length, 52)
+})
+test('new output nodes start with ordinary weights only and old workflows retain implicit EMA export', () => {
+  for (const template of templates) {
+    for (const output of template.create().nodes.filter((n) => n.kind === 'output'))
+      assert.equal(output.params['output.export_ema'], false, template.title)
+  }
+  const old = example()
+  const output = old.nodes.find((n) => n.kind === 'output')!
+  delete output.params['output.export_ema']
+  old.nodes.find((n) => n.kind === 'train')!.params['training.ema_window'] = 0.1
+  for (const preference of [undefined, true, false]) {
+    if (preference !== undefined) output.params['output.export_ema'] = preference
+    assert.deepEqual(readWorkflow(JSON.stringify(old)), old)
+  }
 })
 test('catalog and native selection cover all eight supported pairs', () => {
   assert.equal(offline.capabilities.components.compatibility.length, 8)
   for (const pair of offline.capabilities.components.compatibility) {
     const catalog = offline.catalogs[pair.base_model + '/' + pair.adapter]
     const expected = pair.base_model.startsWith('moss_image_')
-      ? { lora: 155, lokr: 144 }
-      : { lora: 149, lokr: 140 }
+      ? { lora: 160, lokr: 149 }
+      : { lora: 154, lokr: 145 }
+    assert.equal(catalog.fields['training.extra_steps'].owner, 'state')
+    assert.equal(catalog.fields['training.extra_steps'].default, 0)
     assert.equal(
       Object.keys(catalog.fields).length,
       pair.adapter === 'lora' ? expected.lora : expected.lokr,
     )
     assert.equal(catalog.fields['components.adapter'].default, pair.adapter)
+    assert.equal(catalog.fields['output.export_ema'].owner, 'output')
+    assert.equal(catalog.fields['output.export_ema'].default, true)
     assert.equal(catalog.fields['runtime.low_vram'].owner, 'runtime')
     assert.equal(catalog.fields['runtime.low_vram'].default, false)
     assert.equal(catalog.fields['runtime.vae_encode_cpu'].owner, 'runtime')
@@ -100,7 +118,7 @@ test('corrupted list drafts, duplicate links and invalid zoom never reach compon
 })
 
 test('MOSS Muon uses complete epochs, no benchmark target and no private or sample inputs', () => {
-  const w = templates.find((t) => t.title === 'MOSS · 50 轮')!.create()
+  const w = templates.find((t) => t.title === 'MOSS-Image Base · 常规训练')!.create()
   assert.deepEqual(readWorkflow(JSON.stringify(w)), w)
   assert.equal(upstream(w).size, w.nodes.length)
   assert.deepEqual(selection(w), ['moss_image_base', 'lora'])
@@ -119,6 +137,7 @@ test('MOSS Muon uses complete epochs, no benchmark target and no private or samp
   assert.equal(p['training.save_every_epochs'], 4)
   assert.equal(p['training.save_every'], 0)
   assert.equal(p['training.ema_window'], 0.1)
+  assert.equal(p['output.export_ema'], false)
   assert.equal(p['data.resolution'], 1024)
   assert.equal(p['data.max_tokens'], 4096)
   assert.equal(p['lora.rank'], 32)
@@ -140,7 +159,7 @@ test('MOSS Muon uses complete epochs, no benchmark target and no private or samp
 })
 
 test('low VRAM switch parks placement and keeps the selected recipe and output', () => {
-  const preset = templates.find((t) => t.title === 'MOSS · 50 轮')!.create()
+  const preset = templates.find((t) => t.title === 'MOSS-Image Base · 常规训练')!.create()
   const reference = structuredClone(preset)
   const resource = preset.nodes.find((n) => n.kind === 'runtime')!
   Object.assign(resource, updateMode(resource.params, resource.inactive, 'runtime.low_vram', true))

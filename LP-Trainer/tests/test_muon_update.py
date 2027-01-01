@@ -75,14 +75,14 @@ class MuonCUDATests(unittest.TestCase):
                 orig, opt = make(source), make(copies)
                 opt.kernel_plan = plan
                 for i in range(4):
-                    for j, (a, b) in enumerate(zip(source, copies)):
+                    for j, (a, b) in enumerate(zip(source, copies, strict=True)):
                         a.grad = b.grad = (None if j == i else torch.randn(
                             a.shape, generator=rng, device=device))
                     prev = copies[-1]._version
                     orig.step()
                     opt.step()
                     self.assertGreater(copies[-1]._version, prev)
-                    for a, b in zip(source, copies):
+                    for a, b in zip(source, copies, strict=True):
                         self.assertTrue(torch.equal(a, b))
                         if a.grad is not None:
                             self.assertTrue(torch.equal(orig.state[a]["momentum_buffer"],

@@ -148,7 +148,7 @@ await withPage(async (page, server) => {
     )
   }
   await button('日志').click()
-  const profile = page.locator('.log-line.kernel_profile')
+  const profile = page.locator('.log-line[data-event="kernel_profile"]')
   await profile.locator('summary').first().click()
   assert.match(await profile.innerText(), /训练阶段计时.*CPU[\s\S]*前向[\s\S]*反向[\s\S]*优化器/)
   await page.screenshot({ path: 'local/ops-profile-28.png' })

@@ -218,11 +218,13 @@ def _tokenizers(plan, roots, spec, split):
     return paths
 
 
-def plan_assets(model, repo, *, weights, tokenizers, split_tokenizer=()):
+def plan_assets(model, repo, *, weights, tokenizers, split_tokenizer=(), transformer_only=False):
     """Resolve paths only. No network, model execution, tensor allocation or downloads."""
     cache = Path(model["cache_dir"]) if model.get("cache_dir") else _hub_home() / "lp-trainer"
     plan = Plan(repo, cache, offline(model), model.get("max_download_gib", 0.))
-    for part in (*weights, "tokenizer"):
+    if transformer_only:
+        weights = {"transformer": weights["transformer"]}
+    for part in (("transformer",) if transformer_only else (*weights, "tokenizer")):
         if source := model.get(part):
             path = Path(source)
             if not scope.allowed(path) or not path.exists():
@@ -231,12 +233,13 @@ def plan_assets(model, repo, *, weights, tokenizers, split_tokenizer=()):
     roots = _roots(model, repo)
     for part, aliases in weights.items():
         plan.sources[part] = _weights(plan, roots, part, aliases)
-    plan.sources["tokenizer"] = _tokenizers(plan, roots, tokenizers, split_tokenizer)
+    if not transformer_only:
+        plan.sources["tokenizer"] = _tokenizers(plan, roots, tokenizers, split_tokenizer)
     scope.verify(plan)
     return plan
 
 
-def _inspect(name, paths, inspect):
+def inspect_part(name, paths, inspect):
     if name == "tokenizer":
         return inspect(name, paths)
     shards = [p for p in paths if p.suffix.lower() == ".safetensors"]
@@ -269,6 +272,6 @@ def resolve_assets(plan, *, full, acquire=False, emit=None, inspect):
                         if path.stat().st_size != pin["size"] or (name == "tokenizer" and not matches(path, pin)):
                             raise UserError(f"模型缓存与固定版本不符 {path}")
                 if missing.isdisjoint(paths):
-                    _inspect(name, paths, inspect)
+                    inspect_part(name, paths, inspect)
     plan.ensure(acquire, emit)
-    return inventory(plan, full, emit, lambda name, paths: _inspect(name, paths, inspect))
+    return inventory(plan, full, emit, lambda name, paths: inspect_part(name, paths, inspect))

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { example, newBlock, node, link, offline, readWorkflow } from '../src/flow/graph.ts'
+import { connect, example, newBlock, node, link, offline, readWorkflow } from '../src/flow/graph.ts'
 import {
   durationChange,
   durationConflict,
@@ -11,7 +11,7 @@ import {
 } from '../src/flow/duration.ts'
 import { effective } from '../src/flow/modules.ts'
 import { exchange } from '../src/flow/documents.ts'
-import { checkBinding, providerFor, providers } from '../src/flow/valueLinks.ts'
+import { providerFor, providers } from '../src/flow/valueLinks.ts'
 import { hints } from '../src/flow/hints.ts'
 
 const fields = offline.catalogs['moss_image_base/lora'].fields
@@ -67,7 +67,16 @@ test('both duration units occupy one shared input and disconnect restores the lo
   assert.equal(providerFor(providers(attached, n), steps), src)
   assert.deepEqual(effective(attached, n), { [epochs]: 7 })
   assert.deepEqual(node(exchange(attached, 'test'), 'train')!.params, {})
-  assert.throws(() => checkBinding(attached, other, n, specs, fields), /已接入共享参数/)
+  assert.throws(
+    () =>
+      connect(
+        attached,
+        { node: other.id, id: 'value', side: 'out' },
+        { node: n.id, id: 'value', side: 'in' },
+        specs,
+      ),
+    /已接入共享参数/,
+  )
   const detached = { ...w, edges: w.edges.filter((e) => e.source !== src.id) }
   assert.deepEqual(effective(detached, n), { [steps]: 20 })
 })

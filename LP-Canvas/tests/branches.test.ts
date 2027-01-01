@@ -98,14 +98,17 @@ test('invalid historical and subset metadata never become editable fields', () =
   assert.throws(() => corrupt({ subset_keys: { a: 'bad' } }))
 })
 
-test('sampling hints follow the engine when empty prompts disable previews', () => {
+test('sampling requires a prompt input and still reads legacy inline lists', () => {
   const w = example(),
     n = newBlock('sample', 0, 0)
+  w.nodes.push(n)
+  w.edges.push({ source: 'train', target: n.id, port: 'sample', out: 'sample' })
   const f = offline.catalogs[selection(w, n).join('/')].fields
-  const warnings = () => hints(w, n, offline.capabilities.nodes.sample, f).map((item) => item.field)
-  assert.deepEqual(warnings(), [])
+  const warnings = () =>
+    hints(w, n, offline.capabilities.nodes.sample, f).map((item) => item.field ?? item.port)
+  assert.deepEqual(warnings(), ['prompts'])
   n.params = { 'sample.every_steps': 1 }
-  assert.deepEqual(warnings(), ['sample.prompts'])
+  assert.deepEqual(warnings(), ['prompts'])
   n.params = { 'sample.prompts': ['sky'], 'sample.at_end': false }
   assert.deepEqual(warnings(), ['sample.at_end'])
   n.params['sample.at_start'] = true

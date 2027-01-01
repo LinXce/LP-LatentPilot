@@ -7,8 +7,9 @@ import os
 import tempfile
 import unittest
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 try:
@@ -21,8 +22,10 @@ from lp_service.errors import Problem
 from lp_service.inspection import authorized, check_data, check_inputs, check_plan, inspect_branch
 from lp_service.native import import_native
 from lp_service.resources import Roots
+from lp_service.runner import run_stages
 from lp_service.store import Store
 from lp_service.submission import submit
+from lp_service.worker import execute
 from lp_trainer.files import UserError
 from lp_trainer.models.discovery import CATALOG
 from lp_trainer.models.scope import limited_to
@@ -100,6 +103,52 @@ class PartialPlanTests(unittest.TestCase):
         self.assertTrue(all(kind == "model_reading" and data["total"] == total for kind, data in samples))
         self.assertFalse(self.requests)
         self.assertFalse(self.destination.exists())
+
+    def test_token_plan_deferred_until_consented_acquisition(self):
+        train = next(n for n in self.flow["nodes"] if n["kind"] == "train")["params"]
+        train.pop("training.max_steps", None)
+        train.update({"training.max_epochs": 2, "training.batch_size": 4,
+                      "training.dynamic_batch_size": True, "training.max_batch_tokens": 34})
+        comp = compile_branch(self.roots, self.flow, "train")
+        view, identity = inspect_branch(self.roots, comp)
+        self.assertIn("plan_pending", view)
+        checks = Checks(self.roots)
+        self.addCleanup(checks.close)
+        checks.records["ok"] = {"view": view, "identity": identity}
+        store = Store(self.roots.home)
+        body = {"flow": self.flow, "target": "train", "request_id": uuid.uuid4().hex, "check_id": "ok"}
+        with self.assertRaises(Problem):
+            submit(store, checks, body)
+        view["state"] = "ready"
+        with self.assertRaisesRegex(Problem, "训练计划不完整"):
+            submit(store, checks, body)
+        view["state"] = "download"
+        key = submit(store, checks, {**body, "allow_download": True})
+        submitted = store.snapshot(key)
+        self.assertTrue(submitted["plan"]["pending"])
+        self.assertEqual(store.get(key)["plan"]["total_steps"], 0)
+        self.assertFalse(self.requests)
+        actor = store.claim(key)
+
+        # Keep the fake tokenizer transfer in this process. Exercise the real
+        # stage code, event parser and completion receipts.
+        def same_process(module, home, run_id, owner, log, *, stage, token):
+            with patch.dict(os.environ, LP_STAGE_TOKEN=token), redirect_stdout(io.StringIO()) as stdout:
+                code = execute(store, run_id, stage, owner, token)
+            log.write(stdout.getvalue().encode())
+            return SimpleNamespace(poll=lambda: code, wait=lambda: code, returncode=code)
+
+        with patch("lp_service.runner.spawn", side_effect=same_process):
+            run_stages(store, key, actor)
+        row = store.get(key)
+        self.assertEqual(row["status"], "succeeded", row["error"])
+        self.assertEqual(self.requests, [None])
+        self.assertEqual(store.snapshot(key), submitted)
+        self.assertEqual(row["plan"]["total_epochs"], 2)
+        self.assertEqual(row["progress"]["step"], row["plan"]["steps_per_epoch"] * 2)
+        events = store.events(key)
+        self.assertEqual([e["plan"] for e in events if e["event"] == "plan"], [row["plan"]])
+        self.assertEqual(len(store.events(key, metrics=True)), row["plan"]["total_steps"])
 
     def test_partial_download_only_after_consent_and_resume(self):
         checks = Checks(self.roots)

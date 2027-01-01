@@ -82,7 +82,8 @@ select:focus {
   border-color: var(--a);
   box-shadow: inset 2px 0 var(--a);
 }
-button.primary {
+button.primary,
+button.check-run {
   background: var(--klein);
   color: white;
   box-shadow: 2px 2px var(--offset);
@@ -93,8 +94,19 @@ button.primary:hover:not(:disabled) {
   background: #164bc4;
   color: white;
 }
-button.primary:disabled {
+button.primary:disabled,
+button.check-run:disabled {
   opacity: 0.56;
+}
+button.check-run {
+  background: #087946;
+  margin-left: 4px;
+  min-height: 39px;
+  --offset: color-mix(in srgb, #087946 36%, var(--surface));
+}
+button.check-run:hover:not(:disabled) {
+  background: #05653a;
+  color: white;
 }
 button.outline {
   border-color: var(--border);
@@ -131,6 +143,12 @@ button.outline {
     position: relative;
     margin-bottom: 40px;
   }
+  .topbar:not(.readonly) .choose-target {
+    width: 150px;
+  }
+  .desktop .topbar:has(.choose-target) .prepare-link span {
+    display: none;
+  }
 }
 @media (max-width: 490px) {
   .topbar .quick-save {
@@ -164,7 +182,27 @@ button.outline {
     display: none;
   }
 }
+@media (max-width: 750px) {
+  .desktop .topbar:has(.choose-target) :is(.check-run span, .prepare-link b) {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .desktop .topbar .check-run span,
+  .topbar:has(.choose-target) .check-run span {
+    display: none;
+  }
+  .desktop .topbar:has(.choose-target) :is(.check-run, .primary) {
+    padding-inline: 8px;
+  }
+}
 @media (max-width: 580px) {
+  .topbar .check-run {
+    min-height: 36px;
+  }
+  .topbar .check-run span {
+    display: none;
+  }
   .topbar .prepare-link b {
     display: none;
   }
@@ -227,17 +265,42 @@ i.lit {
   text-overflow: ellipsis;
 }
 @media (min-width: 961px) {
+  /* The resizable navigation rail shares this row with the workflow tabs. */
+  .topbar {
+    container: toolbar / inline-size;
+  }
   .topbar:not(.readonly) .choose-target {
     min-width: clamp(106px, 10vw, 180px);
   }
-}
-@media (min-width: 961px) and (max-width: 1200px) {
-  .desktop .topbar:has(.choose-target) {
-    gap: 3px;
-    padding-left: 7px;
+  @container toolbar (max-width: 1170px) {
+    .desktop .topbar:has(.choose-target) .prepare-link span {
+      display: none;
+    }
+    .desktop .topbar:has(.choose-target) :is(.prepare-link, .check-run, .primary) {
+      padding-inline: 8px;
+    }
+    .desktop .topbar .choose-target {
+      min-width: 106px;
+      margin-right: 2px;
+    }
   }
-  .desktop .topbar:has(.choose-target) .prepare-link span {
-    display: none;
+  @container toolbar (max-width: 1020px) {
+    .topbar .prepare-link span,
+    .desktop .topbar:has(.choose-target) .check-run span {
+      display: none;
+    }
+    .topbar :is(.prepare-link, .check-run, .primary) {
+      padding-inline: 8px;
+    }
+    .topbar .workflow-pages {
+      margin-inline: 0 5px;
+    }
+    .topbar .window-commands {
+      margin-left: 4px;
+    }
+    .topbar button.wide {
+      padding-inline: 4px;
+    }
   }
 }
 .workspace {
@@ -247,6 +310,8 @@ i.lit {
   position: relative;
 }
 main {
+  /* The quick-add menu and the side-panel handles share one stacking context. */
+  isolation: isolate;
   position: relative;
   flex: 1;
   min-width: 0;
@@ -358,6 +423,17 @@ main {
   color: var(--muted);
   padding: 0 12px 6px;
 }
+.library .my-presets {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 11px 9px;
+  color: var(--a);
+  font-size: 13px;
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+  white-space: nowrap;
+}
 .library .group:disabled {
   opacity: 1;
 }
@@ -461,7 +537,7 @@ main {
     padding-inline: 5px;
     font-size: 13px;
   }
-  .topbar .primary {
+  .topbar :is(.primary, .check-run) {
     padding: 7px 9px;
     font-size: 13px;
   }

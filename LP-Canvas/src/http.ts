@@ -34,6 +34,17 @@ async function handshake() {
 export async function api<T>(path: string, body?: unknown, retry = true, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted()
   const auth = token || (await handshake())
+  return request<T>(auth, path, body, retry, signal)
+}
+
+// A background poll may reconnect while a confirmation dialog is open.
+// The reviewed action must stay bound to the original service instance.
+export async function pinSession() {
+  const auth = await handshake()
+  return <T>(path: string, body?: unknown) => request<T>(auth, path, body, false)
+}
+
+async function request<T>(auth: string, path: string, body: unknown, retry: boolean, signal?: AbortSignal) {
   const r = await fetch(prefix + path, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { 'X-LP-Session': auth, 'Content-Type': 'application/json' },

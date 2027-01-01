@@ -20,19 +20,27 @@ await withPage(async (page, server) => {
   const click = (name) => page.getByRole('button', { name, exact: true }).click()
   const choose = async (label) => {
     await page.locator('.flowname').click()
+    await page.locator('.workflow-picker .more-examples').click()
     await page.locator('.file-menu').getByText(label, { exact: true }).click()
     await page.waitForTimeout(470)
     return saved()
   }
   const graph = await choose('LoRA 与 LoKr 对照')
-  assert.equal(graph.nodes.length, 16)
+  assert.equal(graph.nodes.length, 17)
+  assert.ok(
+    graph.edges.some((e) => e.source === 'prompts' && e.target === 'sample' && e.port === 'prompts'),
+  )
+  assert.deepEqual(
+    graph.edges.filter((e) => e.port === 'sample').map((e) => e.source),
+    ['train-a', 'train-b'],
+  )
   await page.screenshot({ path: 'local/compare.png' })
   await page.locator('[data-node=subset] header strong').click()
   await click('只给此分支复制')
   await page.waitForTimeout(500)
   const fork = await saved()
   const dataOf = (id) => fork.edges.find((e) => e.port === 'data' && e.target === id).source
-  assert.equal(fork.nodes.length, 18)
+  assert.equal(fork.nodes.length, 19)
   assert.equal(dataOf('train-b'), 'dataset')
   assert.notEqual(dataOf('train-a'), 'dataset')
   await page.keyboard.press('Control+z')

@@ -11,14 +11,16 @@ from lp_trainer.models.inventory import LiveVerification
 
 from .compiler import compile_branch
 from .errors import Problem, require
+from .forecasts import forecast
 from .inspection import inspect_branch
 
 TTL = 1800
 
 
 class Checks:
-    def __init__(self, roots):
+    def __init__(self, roots, *, store=None, tuner=None):
         self.roots = roots
+        self.store, self.tuner = store, tuner
         self.pool = ThreadPoolExecutor(2, thread_name_prefix="preflight")
         self.lock = threading.RLock()
         self.records = {}
@@ -54,6 +56,7 @@ class Checks:
                 self.records[key]["view"]["progress"] = {"type": kind, **kw}
 
         extra = {}
+        comp = None
         try:
             comp = compile_branch(self.roots, flow, target, scope)
             result, identity = inspect_branch(self.roots, comp, scope, LiveVerification(emit))
@@ -66,6 +69,18 @@ class Checks:
         except Exception:
             logging.exception("preflight %s", key)
             result = {"state": "failed", "error": {"message": "检查出错，请查看本地服务日志"}}
+        if self.store and scope == "train" and result.get("state") == "ready" and result.get("estimates"):
+            try:
+                result["forecast"] = forecast(self.store, self.tuner, comp.cfg, result, identity)
+            except Exception:
+                # Optional historical evidence must never invalidate a successful preflight.
+                logging.warning("无法读取预估参考数据", exc_info=True)
+        if result.get("error"):
+            from .recovery import diagnose
+
+            device = comp.cfg.get("runtime", {}).get("device", "") if comp else ""
+            if tip := diagnose(result["error"]["message"], device):
+                result["guidance"] = tip
         with self.lock:
             expires = int(time.time()) + TTL
             self.records[key] = dict(

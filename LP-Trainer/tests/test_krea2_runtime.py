@@ -4,6 +4,7 @@ import math
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
@@ -12,7 +13,7 @@ from torch.nn import functional as F
 
 from lp_trainer.components.krea2 import backbone
 from lp_trainer.components.krea2.text import _states
-from lp_trainer.components.krea2.training import sigmas
+from lp_trainer.components.krea2.training import KreaSession, sigmas
 from lp_trainer.files import UserError
 from lp_trainer.methods.lokr import LoKrLinear
 from lp_trainer.methods.lora import LoRALinear
@@ -35,6 +36,25 @@ class KreaRuntime(unittest.TestCase):
     def setUp(self):
         self.enterContext(torch.random.fork_rng(devices=[]))
         torch.random.default_generator.manual_seed(7)
+
+    def test_preview_recomputes_resolution_schedule_for_each_prompt(self):
+        rows = ["legacy", dict(prompt="tall", width=512, height=1024)]
+        config = dict(sample=dict(width=256, height=256, prompts=rows, guidance=1., steps=4, shift=0., seed=1))
+        session = object.__new__(KreaSession)
+        session.device, session.model = torch.device("cpu"), torch.nn.Identity()
+        session.model.forward = lambda latent, *a, **kw: torch.zeros_like(latent)
+        session.run = SimpleNamespace(
+            cfg=config, component=SimpleNamespace(stride=16), stopping=lambda: False, emit=lambda *a, **k: None,
+            parts={"transformer": {"config": {"latent_channels": 4}}}, inputs={"conditions": {"0": 0, "1": 1}},
+        )
+        reader = SimpleNamespace(tensor=lambda *a: torch.zeros(1))
+        with patch("lp_trainer.components.krea2.training.sigmas", wraps=sigmas) as schedule, \
+                patch("lp_trainer.sampling.decode", return_value=(None, "cpu")) as decode, \
+                patch("lp_trainer.sampling._write"):
+            self.assertEqual(session.preview(reader, 5, 1), 0)
+        self.assertEqual([c.args for c in schedule.call_args_list], [(4, 0., 256), (4, 0., 2048)])
+        self.assertEqual([tuple(c.args[1].shape[-2:]) for c in decode.call_args_list], [(16, 16), (64, 32)])
+        self.assertTrue(session.model.training)
 
     def weights(self):
         arch = tiny().eval().requires_grad_(False)

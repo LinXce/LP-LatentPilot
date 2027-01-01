@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import ParamSelect from './ParamSelect.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { Cable, CircleHelp, RotateCcw } from '@lucide/vue'
 import { snapshot } from '../client'
 import { doc, readonly } from '../flow/editor'
 import { catalogFor, commitField, fieldKeydown, setField } from '../flow/fields'
 import { label, display } from '../flow/labels'
-import { unavailability } from '../flow/parameterRows'
+import { parameterSlot, unavailability } from '../flow/parameterRows'
 import { modelProfile } from '../flow/layers'
 import { selectionValues } from '../flow/groupValues'
 import { promote, promotable } from '../flow/promote'
@@ -17,7 +17,18 @@ import PathPicker from './PathPicker.vue'
 import LayerPicker from './LayerPicker.vue'
 import ProjectionPicker from './ProjectionPicker.vue'
 import ParameterMode from './ParameterMode.vue'
+import IntervalMode from './IntervalMode.vue'
+import { intervalSuffix } from '../flow/intervals'
+import ParameterInfo from './ParameterInfo.vue'
+import StartMode from './StartMode.vue'
+import ValidationMode from './ValidationMode.vue'
+import { isValidation, roleKey } from '../flow/validationMode'
+import { startField } from '../flow/startMode'
+import { defaultText, fieldExplanation, parameterHeading } from '../flow/parameterInfo'
+import PromptRows from './PromptRows.vue'
 import { durationConflict, epochs, isDuration } from '../flow/duration'
+import { isUnit } from '../flow/parameterUnits'
+import { warmupConflict, warmupRatio, isWarmup } from '../flow/warmup'
 import VramPicker from './VramPicker.vue'
 import { budgetKey } from '../flow/vramPresets'
 import SizeNote from './SizeNote.vue'
@@ -31,6 +42,17 @@ const props = withDefaults(
   { prefix: '' },
 )
 const help = defineModel<string>('help', { default: '' })
+function slotFor(row: ParameterRow) {
+  return row.interval?.steps ?? parameterSlot(row.key)
+}
+async function toggleHelp(row: ParameterRow, e: MouseEvent) {
+  const slot = slotFor(row)
+  help.value = help.value === slot ? '' : slot
+  if (!help.value) return
+  const field = (e.currentTarget as HTMLElement).closest('.field')
+  await nextTick()
+  field?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
 const rejection = ref<{ key: string; message: string }>()
 function reset(key: string) {
   rejection.value = undefined
@@ -60,14 +82,15 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
 <template>
   <div
     v-for="(o, i) in fields"
-    :key="o.key"
+    :key="slotFor(o)"
     class="setting-cell"
     :class="{
       'long-setting':
         o.f.type === 'list' ||
         o.f.path ||
-        isSize(o.key) ||
-        isDuration(o.key) ||
+        isUnit(o.key) ||
+        !!o.interval ||
+        isValidation(o.key) ||
         o.key === budgetKey ||
         ['model.search_dirs', 'data.fixed_caption', 'sample.negative_prompt'].includes(o.key),
     }"
@@ -77,7 +100,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
     <div
       :id="prefix + 'field-' + o.key"
       :data-parameter="o.key"
-      :class="['field', { blocked: !o.allowed, boolean: o.f.type === 'bool' }]"
+      :class="['field', { blocked: !o.allowed, boolean: o.f.type === 'bool' && o.key !== roleKey }]"
     >
       <div
         class="field-head"
@@ -97,12 +120,21 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
               : prefix + 'in-' + o.key
           "
         >
-          {{ isDuration(o.key) ? '训练总量' : label(o.key) }}
+          {{ o.interval && o.interval.mode !== 'both' ? o.interval.title : parameterHeading(o.key) }}
         </label>
+        <span v-if="o.required" class="mandatory" title="必填" aria-hidden="true">*</span>
         <button
-          :title="o.f.detail"
+          :title="
+            (o.required ? '必填' : '选填') +
+            ' · 默认值 ' +
+            defaultText(o.key, o.f, o.resetValue, o.placeholder) +
+            '\n' +
+            fieldExplanation(o.key, o.f)
+          "
           :aria-label="label(o.key) + ' 参数详情'"
-          @click="help = help === o.key ? '' : o.key"
+          :aria-expanded="help === slotFor(o)"
+          :aria-controls="help === slotFor(o) ? prefix + 'info-' + o.key : undefined"
+          @click="toggleHelp(o, $event)"
         >
           <CircleHelp :size="14" />
         </button>
@@ -116,7 +148,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           <Cable :size="14" />
         </button>
         <button
-          v-if="o.modified"
+          v-if="o.modified && !(o.key === roleKey && o.value)"
           class="modified"
           title="恢复默认"
           :disabled="readonly"
@@ -125,15 +157,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           <RotateCcw :size="12" />
         </button>
       </div>
-      <p v-if="help === o.key" class="detail">
-        {{
-          isDuration(o.key)
-            ? '只提交选中单位的值。切换时会恢复上次填写的数值，换算结果见预检。'
-            : o.f.detail
-        }}
-        <br />
-        {{ o.key }} · {{ o.key === epochs ? '首次切换为 1 轮' : '默认 ' + (display(o.f.default) || '空') }}
-      </p>
+      <ParameterInfo v-if="help === slotFor(o)" :id="prefix + 'info-' + o.key" :row="o" :node="current" />
       <p v-if="o.key === 'runtime.low_vram' && o.value && help !== o.key" class="detail">
         需 CUDA 和梯度重算。逐层换入、卸载激活、分块编码，自动解码使用
         CPU。占用更多内存，训练较慢。关闭后恢复原显存设置。
@@ -163,16 +187,36 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         额外融合可能改变浮点求和顺序和训练结果。完整续训请保留此策略，实际启用情况见训练日志。
       </p>
       <p v-if="o.key === 'sample.use_ema' && !o.allowed" class="detail">先在训练任务中启用 EMA 窗口。</p>
-      <p v-if="!o.allowed && o.modified" class="error">与当前模式可能冲突，可点恢复默认移除此项。</p>
-      <div class="control" :class="{ 'size-control': isSize(o.key) || isDuration(o.key) }">
-        <ParameterMode
-          v-if="isSize(o.key) || isDuration(o.key)"
-          :duration="isDuration(o.key)"
+      <p v-if="o.key === 'output.export_ema' && help !== o.key" class="detail">
+        {{
+          !o.allowed
+            ? '请先在训练任务中启用 EMA 平滑。'
+            : o.value
+              ? '每次多保存一份 -ema 权重。'
+              : '只存普通权重，采样和续训不变。'
+        }}
+      </p>
+      <p v-if="!o.allowed && o.modified && o.key !== 'output.export_ema'" class="error">
+        与当前模式可能冲突，可点恢复默认移除此项。
+      </p>
+      <div
+        class="control"
+        :class="{ 'size-control': isUnit(o.key), 'interval-control': !!(o.interval || o.secondInterval) }"
+      >
+        <StartMode v-if="startField(o.key)" :node="current" />
+        <IntervalMode v-if="o.interval" :node="current" :interval="o.interval" :disabled="!o.allowed" />
+        <ParameterMode v-if="isUnit(o.key)" :name="o.key" :node="current" :disabled="!o.allowed" />
+        <ValidationMode
+          v-if="isValidation(o.key)"
           :node="current"
+          :name="o.key"
+          :control-id="prefix + 'in-' + o.key"
+          :value="o.value"
           :disabled="!o.allowed"
+          @change="commit(o.key, $event)"
         />
         <button
-          v-if="o.f.type === 'bool'"
+          v-else-if="o.f.type === 'bool'"
           :id="prefix + 'in-' + o.key"
           class="toggle"
           :class="{ on: o.value }"
@@ -228,6 +272,13 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           :disabled="readonly || !o.allowed"
           @change="(v) => setField(current, o.key, v)"
         />
+        <PromptRows
+          v-else-if="o.key === 'sample.prompts'"
+          :node="current"
+          :value="o.value"
+          :disabled="readonly || !o.allowed"
+          :control-id="prefix + 'in-' + o.key"
+        />
         <textarea
           v-else-if="o.f.type === 'list'"
           :id="prefix + 'in-' + o.key"
@@ -238,20 +289,24 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
           placeholder="每行一项"
           @change="commit(o.key, $event)"
         ></textarea>
-        <input
-          v-else
-          :id="prefix + 'in-' + o.key"
-          :value="o.value"
-          :aria-label="isDuration(o.key) ? label(o.key) : undefined"
-          :disabled="readonly || !o.allowed"
-          :type="o.f.type === 'str' ? 'text' : 'number'"
-          :placeholder="o.placeholder"
-          :min="isDuration(o.key) ? 1 : (o.f.minimum ?? undefined)"
-          :max="o.f.maximum ?? undefined"
-          step="any"
-          @keydown="fieldKeydown($event, o.value)"
-          @change="commit(o.key, $event)"
-        />
+        <span v-else class="field-value">
+          <input
+            :id="prefix + 'in-' + o.key"
+            :value="o.value"
+            :aria-label="isUnit(o.key) || o.interval ? label(o.key) : undefined"
+            :disabled="readonly || !o.allowed"
+            :type="o.f.type === 'str' ? 'text' : 'number'"
+            :placeholder="o.placeholder"
+            :min="isDuration(o.key) ? 1 : (o.f.minimum ?? undefined)"
+            :max="o.f.maximum ?? undefined"
+            step="any"
+            @keydown="fieldKeydown($event, o.value)"
+            @change="commit(o.key, $event)"
+          />
+          <span v-if="o.interval || o.secondInterval" class="interval-unit">
+            {{ intervalSuffix(o.key, o.value) }}
+          </span>
+        </span>
       </div>
       <p v-if="rejection?.key === o.key" role="alert" class="field-rejection">
         {{ rejection.message }}，已保留原值。
@@ -259,11 +314,32 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
       <p v-if="o.key === budgetKey && help !== o.key" class="detail">
         0 跟随可用显存。实际峰值可能超过预算。
       </p>
+      <p
+        v-if="(o.secondInterval || (o.interval && o.interval.mode !== 'both')) && help !== slotFor(o)"
+        class="detail"
+      >
+        {{
+          current.kind === 'checkpoint'
+            ? '−1 跟随权重间隔，0 关闭。正常停止仍会保存最近的更新。'
+            : '0 关闭该间隔。'
+        }}
+        <template v-if="o.secondInterval">两种间隔分别生效，重合时只执行一次。</template>
+      </p>
+      <p v-if="o.key === 'training.checkpoint_at_end'" class="detail">
+        最后一步按此开关保存检查点。要从中途恢复，请同时设置步数或轮次间隔。
+      </p>
       <SizeNote v-if="isSize(o.key)" :node="current" :value="Number(o.value)" />
+      <p v-if="isWarmup(o.key) && warmupConflict(current.params)" class="error">
+        预热步数和比例均已启用，请点选要保留的方式。
+      </p>
+      <p v-else-if="isWarmup(o.key) && help !== parameterSlot(o.key)" class="detail">
+        {{ o.key === warmupRatio ? '按总更新步数计算，0.05 表示 5%。' : '按优化器更新次数计算。' }}0
+        关闭预热。
+      </p>
       <p v-if="isDuration(o.key) && durationConflict(current.params)" class="error">
         文件同时设置了步数和轮次，请选择要使用的单位。
       </p>
-      <p v-else-if="isDuration(o.key)" class="detail">
+      <p v-else-if="isDuration(o.key) && help !== parameterSlot(o.key)" class="detail">
         {{
           o.key === epochs
             ? '每轮遍历一次训练数据，预检时计算总步数。'

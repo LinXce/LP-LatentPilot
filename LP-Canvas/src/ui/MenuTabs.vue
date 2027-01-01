@@ -5,6 +5,7 @@ const choice = defineModel<K>({ required: true })
 const props = defineProps<{
   id: string
   label: string
+  disabled?: boolean
   items: readonly { id: K; label: string; icon: Component }[]
 }>()
 function move(e: KeyboardEvent, index: number) {
@@ -40,6 +41,7 @@ function move(e: KeyboardEvent, index: number) {
       :id="id + '-' + item.id"
       role="tab"
       :aria-selected="choice === item.id"
+      :disabled="disabled"
       :aria-controls="id + '-panel'"
       :tabindex="choice === item.id ? 0 : -1"
       @click="choice = item.id"

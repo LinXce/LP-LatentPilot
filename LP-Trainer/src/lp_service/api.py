@@ -15,11 +15,15 @@ from . import (
     assets,
     checks,
     dataset_gallery,
+    devices,
     history,
     library,
     runs,
     storage,
+    trials,
     tuning,
+    weight_copy,
+    weight_inspection,
     workflow_drafts,
     workflow_location,
 )
@@ -114,9 +118,11 @@ def policy(app, port, dev_port, store):
 
 def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, dev_port=None):
     roots = Roots(home, grants, picker=picker)
-    inspector = checks.Checks(roots)
     scheduler = Scheduler(Store(roots.home))
     tuner = tuning.Tuner(scheduler.store, roots)
+    inspector = checks.Checks(roots, store=scheduler.store, tuner=tuner)
+    comparisons = trials.Trials(scheduler.store)
+    monitor = devices.Monitor()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -125,7 +131,9 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
             with observe(records.workflows):
                 yield
         finally:
+            monitor.close()
             tuner.close()
+            comparisons.close()
             scheduler.close()
             inspector.close()
 
@@ -137,6 +145,10 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
     def info():
         return {**capabilities(), "picker": roots.allow_picker, "workflow_folder": library.can_open_folder(),
                 "closing": scheduler.store.closing}
+
+    @app.get("/api/v1/devices")
+    def device_metrics():
+        return monitor.sample()
 
     @app.get("/api/v1/diagnostics")
     def diagnostics():
@@ -182,6 +194,9 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
     dataset_gallery.register(app, roots)
     storage.register(app, roots, scheduler.store)
     tuning.register(app, tuner)
+    trials.register(app, comparisons, records)
+    weight_copy.register(app, scheduler.store, roots)
+    weight_inspection.register(app, scheduler.store, roots)
     checks.register(app, inspector)
     assets.register(app, scheduler.store)
     history.register(app, scheduler.store, roots)

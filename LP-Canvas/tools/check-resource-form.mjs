@@ -161,7 +161,7 @@ await withPage(async (page, server) => {
   assert.equal(await side('caption_format').inputValue(), 'tags')
   await side('repeats').fill('2')
   await side('repeats').press('Enter')
-  await button('展开更多参数', sidebar).click()
+  await page.getByRole('button', { name: '收起更多参数' }).waitFor()
   assert.equal(await side('recursive').getAttribute('aria-checked'), 'true')
   for (const key of ['weight', 'flip', 'alpha_mask', 'validation_only'])
     assert.ok(await side(key).isVisible(), key)

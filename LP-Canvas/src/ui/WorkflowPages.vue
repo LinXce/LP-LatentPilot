@@ -250,7 +250,7 @@ watch([activePage, pages], () => (menu.value = undefined))
   border: 1px solid var(--line);
   padding-right: 4px;
   height: 35px;
-  max-width: min(205px, 100%);
+  max-width: 100%;
   transition:
     border-color 0.14s,
     background 0.14s;
@@ -268,6 +268,9 @@ watch([activePage, pages], () => (menu.value = undefined))
 }
 .page-tab {
   min-width: 0;
+  /* A percentage inside min() is ignored during the strip's intrinsic sizing.
+     Cap the title here so clipped text never reserves space before the plus. */
+  max-width: 177px;
   height: 100%;
   padding-inline: 10px 7px;
 }
@@ -285,6 +288,7 @@ watch([activePage, pages], () => (menu.value = undefined))
 }
 .workflow-page input {
   width: 157px;
+  min-width: 0;
   margin-left: 4px;
   padding: 2px 5px;
   font-weight: 400;
@@ -302,6 +306,10 @@ watch([activePage, pages], () => (menu.value = undefined))
 }
 .workflow-page button:focus-visible {
   outline-offset: -2px;
+}
+.page-scroll,
+.new-page {
+  flex: none;
 }
 .page-scroll {
   padding-inline: 2px;

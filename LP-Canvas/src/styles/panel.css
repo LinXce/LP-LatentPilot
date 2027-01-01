@@ -1,8 +1,9 @@
 .run-panel {
+  position: relative;
   background: var(--panel);
   border-top: 1px solid var(--border);
-  height: clamp(298px, 37vh, 480px);
-  max-height: 68vh;
+  height: var(--monitor-height, clamp(298px, 37vh, 480px));
+  max-height: var(--monitor-max, 68vh);
   display: grid;
   grid-template-columns: clamp(225px, 21vw, 335px) minmax(0, 1fr);
   grid-template-rows: 46px minmax(0, 1fr);
@@ -135,6 +136,18 @@
   font-size: 13px;
   padding: 5px 8px;
 }
+.run-head .trial-action {
+  flex: none;
+  font-size: 13px;
+  color: var(--a);
+  border-color: var(--a);
+  background: var(--surface);
+  padding: 5px 9px;
+}
+.run-head .trial-action:enabled:hover {
+  background: var(--klein);
+  color: white;
+}
 @media (max-width: 895px) {
   .light-monitor span {
     display: none;
@@ -224,8 +237,8 @@ button.danger:hover:not(:disabled) {
   .run-panel {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 40px 60px auto minmax(0, 1fr);
-    height: max(54vh, 360px);
-    max-height: min(78vh, calc(100vh - 102px));
+    height: var(--monitor-height, max(54vh, 360px));
+    max-height: var(--monitor-max, min(78vh, calc(100vh - 102px)));
   }
   .run-head {
     grid-column: 1;
@@ -293,7 +306,7 @@ button.danger:hover:not(:disabled) {
 @media (max-width: 800px) and (max-height: 560px) and (min-width: 680px) {
   .run-panel {
     grid-template-columns: 190px minmax(0, 1fr);
-    height: 65vh;
+    height: var(--monitor-height, 65vh);
   }
   .queue-head {
     gap: 3px;
@@ -327,17 +340,17 @@ button.danger:hover:not(:disabled) {
   }
 }
 @media (max-width: 438px) {
-  .run-head:has(.danger) {
+  .run-head:has(.danger, .trial-action) {
     flex-wrap: wrap;
     padding-block: 4px;
   }
-  .run-head:has(.danger) .tabs {
+  .run-head:has(.danger, .trial-action) .tabs {
     flex-basis: 100%;
   }
-  .run-head:has(.danger) .danger {
+  .run-head :is(.danger, .trial-action) {
     margin-right: auto;
   }
-  .run-head:has(.danger) .grow {
+  .run-head:has(.danger, .trial-action) .grow {
     display: none;
   }
 }

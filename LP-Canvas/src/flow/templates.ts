@@ -17,28 +17,38 @@ export function compareTemplate() {
     newBlock('subset', 0, 428, {}, 'subset'),
     newBlock('dataset', 330, 428, {}, 'dataset'),
     newBlock(
-      'sample',
-      330,
-      642,
+      'prompts',
+      765,
+      900,
       {
-        'sample.prompts': ['an orange grid on a pale blue background'],
+        'sample.prompts': [
+          { prompt: 'an orange grid on a pale blue background', width: 1024, height: 1024 },
+        ],
+      },
+      'prompts',
+    ),
+    newBlock(
+      'sample',
+      1130,
+      900,
+      {
         'sample.every_steps': 10,
         'sample.at_end': true,
       },
       'sample',
     ),
   ]
-  w.edges.push(link('subset', 'dataset', 'subset'))
+  w.edges.push(link('subset', 'dataset', 'subset'), link('prompts', 'sample', 'prompts'))
   for (const [tag, method, y] of [
     ['a', 'lora', 0],
-    ['b', 'lokr', 860],
+    ['b', 'lokr', 1174],
   ] as const) {
     const name = tag === 'a' ? 'A · LoRA' : 'B · LoKr'
     const t = 'train-' + tag,
       adapter = 'adapter-' + tag,
       output = 'output-' + tag
     w.nodes.push(
-      newBlock('adapter', 330, tag === 'a' ? 222 : 888, { 'components.adapter': method }, adapter),
+      newBlock('adapter', 330, tag === 'a' ? 195 : 1070, { 'components.adapter': method }, adapter),
       newBlock('output', 1130, y, { 'output.name': 'moss-' + method }, output),
       {
         ...newBlock('train', 765, y + 72, { 'training.max_steps': 20, 'training.seed': 42 }, t),
@@ -49,7 +59,7 @@ export function compareTemplate() {
       link('model', adapter, 'base'),
       link(adapter, t, 'adapted'),
       link('dataset', t, 'data'),
-      link('sample', t, 'sample'),
+      link(t, 'sample', 'sample'),
       link(t, output, 'output'),
     )
     for (const [i, kind, port] of [
@@ -57,7 +67,7 @@ export function compareTemplate() {
       [1, 'gallery', 'previews'],
       [2, 'artifacts', 'artifacts'],
     ] as const) {
-      w.nodes.push(newBlock(kind, 1130, y + 240 + i * 205, {}, kind + '-' + tag))
+      w.nodes.push(newBlock(kind, 1130, y + 274 + i * 206, {}, kind + '-' + tag))
       w.edges.push(link(t, kind + '-' + tag, port))
     }
   }
@@ -246,21 +256,35 @@ export function experimentTemplate() {
 // never interleave families or instantiate the unselected workflow graphs.
 const sections: { group: string; items: Template[] }[] = [
   {
-    group: 'MOSS',
+    group: 'MOSS-Image',
+    items: [
+      trainingTemplate('moss_image_base', '快速试训'),
+      trainingTemplate('moss_image_base', '常规训练'),
+      trainingTemplate('moss_image_sft', '快速试训'),
+      trainingTemplate('moss_image_sft', '常规训练'),
+    ],
+  },
+  { group: 'Anima', items: [trainingTemplate('anima', '快速试训'), trainingTemplate('anima', '常规训练')] },
+  {
+    group: 'Krea 2',
+    items: [trainingTemplate('krea2', '快速试训'), trainingTemplate('krea2', '常规训练')],
+  },
+  {
+    group: 'MOSS-Image Base 示例',
     items: [
       {
         title: 'MOSS 单任务',
         summary: '从六个已连好的节点开始，适合首次训练 MOSS LoRA。',
         create: example,
       },
-      trainingTemplate('moss_image_base'),
       smallExample,
       {
         title: sampleTitle,
-        previousTitle: 'MOSS 16 GB · 1024',
+        aliases: ['MOSS 16 GB · 1024'],
         summary: 'AdamW · 1024 分辨率，训练 20 步，每 10 步及结束时采样出图。',
         keywords: '图像 样图 预览',
         create: preset,
+        requires: ['training_sinks', 'prompt_sizes'],
       },
       {
         title: 'MOSS 分件训练',
@@ -277,16 +301,13 @@ const sections: { group: string; items: Template[] }[] = [
       },
       {
         title: speedTitle,
-        previousTitle: 'MOSS 16 GB · INT8 测速',
+        aliases: ['MOSS 16 GB · INT8 测速'],
         summary: 'AdamW · 1040 分辨率，固定 152 步，在同一数据集上比较 INT8 训练速度和占用。',
         keywords: '速度 benchmark',
         create: () => preset('speed'),
       },
     ],
   },
-  { group: 'MOSS SFT', items: [trainingTemplate('moss_image_sft')] },
-  { group: 'Anima', items: [trainingTemplate('anima')] },
-  { group: 'Krea 2', items: [trainingTemplate('krea2')] },
   {
     group: '数据与续训',
     items: [
@@ -331,6 +352,7 @@ const sections: { group: string; items: Template[] }[] = [
         title: 'LoRA 与 LoKr 对照',
         summary: '两个训练分支共用数据，分别提交 LoRA 与 LoKr 后比较。',
         create: compareTemplate,
+        requires: ['training_sinks', 'prompt_sizes'],
         profiles: ['moss_image_base/lora', 'moss_image_base/lokr'],
       },
       {

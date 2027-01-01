@@ -2,6 +2,8 @@
 import { Check, Grid2x2, Map } from '@lucide/vue'
 import { appearance, grid, minimap, setGrid, setMinimap, setTheme, temporaryPreferences } from '../theme'
 import PixelGlyph from './PixelGlyph.vue'
+import { font, fonts, setFont } from '../theme'
+import ParamSelect from './ParamSelect.vue'
 
 const modes = [
   { id: 'light', label: '浅色主题', icon: 'sun', colors: ['light'] },
@@ -45,6 +47,22 @@ const modes = [
     </button>
   </div>
   <div class="canvas-options">
+    <label>
+      界面字体
+      <ParamSelect
+        :value="font"
+        @change="setFont(fonts[($event.target as HTMLSelectElement).selectedIndex].id)"
+      >
+        <option
+          v-for="face in fonts"
+          :key="face.id"
+          :value="face.id"
+          :style="{ fontFamily: face.family + ', var(--sans)' }"
+        >
+          {{ face.label }}
+        </option>
+      </ParamSelect>
+    </label>
     <label>
       <Grid2x2 :size="16" />
       显示网格
@@ -131,6 +149,11 @@ const modes = [
 }
 .canvas-options svg {
   color: var(--muted);
+}
+.canvas-options select {
+  margin-left: auto;
+  max-width: 72%;
+  min-height: 32px;
 }
 .canvas-options input[type='checkbox'] {
   width: 17px;

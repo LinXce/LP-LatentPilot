@@ -1,6 +1,7 @@
 import { shallowReactive } from 'vue'
 import type { Workflow } from './types.ts'
 import { id, readWorkflow, restoreEdge } from './graph.ts'
+import { encodeWorkflow, fitsWorkflow } from './workflowSize.ts'
 
 // A library record and a graph have different identities. Several imports or
 // old library copies may legitimately contain the same workflow id.
@@ -33,6 +34,7 @@ export function modified(page: Page, flow = page.flow) {
     last.nodes !== flow.nodes ||
     last.edges !== flow.edges ||
     last.name !== flow.name ||
+    last.engine !== flow.engine ||
     last.target !== flow.target ||
     last.note !== flow.note
   )
@@ -41,7 +43,7 @@ export function modified(page: Page, flow = page.flow) {
 // Keep the existing active draft and its 2 MiB limit. Only serialize inactive
 // pages on a page change, a save or a dirty-state transition, never on a pan.
 export function encodePages(pages: Page[], active: Page) {
-  return JSON.stringify(
+  const raw = JSON.stringify(
     pages.map((page) => ({
       key: page.key,
       id: page.flow.id,
@@ -53,6 +55,9 @@ export function encodePages(pages: Page[], active: Page) {
       flow: page === active ? undefined : page.flow,
     })),
   )
+  // The limit applies per workflow. A group of smaller tabs can exceed it.
+  if (!fitsWorkflow(raw)) for (const page of pages) if (page !== active) encodeWorkflow(page.flow)
+  return raw
 }
 
 export function decodePages(w: Workflow, raw: string | null) {

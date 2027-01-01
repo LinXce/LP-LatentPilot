@@ -42,8 +42,19 @@ def isolated(model, device):
             module.training = training
 
 
+def sample_for(sample, index):
+    """Resolve one image without mutating the submitted config shared with the next preview."""
+    row = sample["prompts"][index]
+    return {**sample, **(row if isinstance(row, dict) else {"prompt": row})}
+
+
+def largest_sample(sample):
+    return max((sample_for(sample, i) for i in range(len(sample.get("prompts", [])))),
+               key=lambda row: row["width"] * row["height"], default=sample)
+
+
 def denoise(run, model, reader, device, step, index, *, schedule=None):
-    sample = run.cfg["sample"]
+    sample = sample_for(run.cfg["sample"], index)
     seed = sample["seed"] + index
     conds = run.inputs["conditions"]
     positive = reader.tensor(conds[str(index)], "text", device)
@@ -118,25 +129,33 @@ def decode(run, latent, device, *, image_factory=None, cache=None):
 
 
 def _write(run, pixels, step, epoch, index, device, *, schedule=None):
-    cfg = run.cfg["sample"]
+    cfg = sample_for(run.cfg["sample"], index)
     seed = cfg["seed"] + index
+    manual = getattr(run, "resources", {}).get("manual_offset")
+    if manual is not None:
+        index += manual
     file = run.directory / "samples" / f"step_{step:08d}-{index+1:02d}-seed_{seed}.png"
     image = Image.fromarray(pixels.contiguous().numpy())
     if image.size != (cfg["width"], cfg["height"]):
         raise UserError(f"解码尺寸不符 {image.size}")
     info = PngImagePlugin.PngInfo()
     meta = {k: cfg[k] for k in ("steps", "shift", "guidance", "skip_layer", "negative_prompt") if k in cfg}
-    meta.update(seed=seed, prompt=cfg["prompts"][index], step=step, epoch=epoch,
+    meta.update(seed=seed, prompt=cfg["prompt"], step=step, epoch=epoch,
                 **run.selection.ids, architecture=run.component.architecture,
                 variant=run.component.variant, run_id=run.run_id, engine_version=__version__,
                 sampler="euler", iterations=len((schedule or sigmas)(cfg["steps"], cfg["shift"])) - 1,
                 width=image.width, height=image.height, decode_device=device,
                 ema=bool(cfg["use_ema"] and step), precision=run.cfg["training"]["precision"],
                 base_storage=run.cfg["runtime"]["base_storage"])
+    if manual is not None:
+        meta["manual"] = True
+    if trial := getattr(run, "resources", {}).get("trial"):
+        meta.update(trial=trial, ema=trial["ema"], adapter=trial.get("adapter", meta["adapter"]))
     info.add_itxt("lp_trainer", json.dumps(meta, ensure_ascii=False))
     with atomic_file(file, replace=False) as tmp:
         image.save(tmp, format="PNG", pnginfo=info)
     run.emit("sample", **run.selection.ids, step=step, epoch=epoch, index=index, seed=seed, decode_device=device,
+             width=image.width, height=image.height,
              ema=meta["ema"], iterations=meta["iterations"],
              path=file.relative_to(run.directory).as_posix())
 
@@ -159,7 +178,7 @@ def _denoise_one(run, model, reader, device, step, index, schedule, cache):
     return denoise(*args, **options)
 
 
-def preview(run, model, reader, device, step, epoch, *, image_factory=None, schedule=None):
+def preview(run, model, reader, device, step, epoch, *, image_factory=None, schedule=None, schedule_for=None):
     """Sample the current adapter. Optional previews must never cost a checkpoint."""
     failed = 0
     count = len(run.cfg["sample"]["prompts"])
@@ -170,12 +189,13 @@ def preview(run, model, reader, device, step, epoch, *, image_factory=None, sche
                 break
             run.emit("sampling", step=step, epoch=epoch, index=index)
             try:
-                latent = _denoise_one(run, model, reader, device, step, index, schedule, cache)
+                current = schedule_for(sample_for(run.cfg["sample"], index)) if schedule_for else schedule
+                latent = _denoise_one(run, model, reader, device, step, index, current, cache)
                 if latent is None or run.stopping():
                     break
                 pixels, where = decode(run, latent, device, image_factory=image_factory, cache=cache)
                 del latent
-                _write(run, pixels, step, epoch, index, where, schedule=schedule)
+                _write(run, pixels, step, epoch, index, where, schedule=current)
             except (RuntimeError, OSError, ValueError, MemoryError) as exc:
                 if cache is not None:
                     cache.clear()

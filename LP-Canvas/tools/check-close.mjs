@@ -85,7 +85,7 @@ async function checkPageStrip(page) {
     })
     await tabs.nth(i).waitFor()
   }
-  for (const width of [1366, 1101, 961, 960, 640, 360, 320]) {
+  for (const width of [1366, 1101, 961, 960, 640, 581, 500, 360, 320]) {
     await page.setViewportSize({ width, height: 680 })
     await page.locator('.page-tab[aria-selected=true]').press('Home')
     await page.locator('.page-tab[aria-selected=true]').press('End')

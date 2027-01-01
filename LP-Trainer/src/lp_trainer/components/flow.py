@@ -1,7 +1,7 @@
 """Common flow-matching fields and session methods. Static catalogs never import torch."""
 
-from .base import Field, Requirement, Support
 from ..kernels.settings import RUNTIME_FIELDS
+from .base import Field, Requirement, Support
 
 FAST_MODES = ("fast_bf16", "fast_int8")
 

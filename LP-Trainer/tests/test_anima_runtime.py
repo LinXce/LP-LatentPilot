@@ -153,6 +153,24 @@ class AnimaRuntimeTests(unittest.TestCase):
             session.preview(None, 10, 1)
         self.assertIsNone(session.model.preview_kv_budget)
 
+    def test_preview_cache_budget_uses_the_largest_actual_image(self):
+        small = dict(prompt="landscape", width=1024, height=512)
+        large = dict(prompt="lake", width=896, height=1536)
+        sample = dict(width=768, height=768, steps=5, guidance=3., prompts=[small, "default", large])
+        session = object.__new__(AnimaSession)
+        session.run = SimpleNamespace(
+            cfg={"runtime": {"compute_mode": "fast_bf16"}, "sample": sample},
+            resources={}, inputs={"conditions": {}}, emit=lambda *a, **k: None,
+        )
+        session.device, session.model = torch.device("cuda"), SimpleNamespace(preview_kv_budget=None)
+        with patch("lp_trainer.components.anima.training.device_space", return_value=(2**32, 2**32)), \
+                patch("lp_trainer.components.anima.training._preview_budget", wraps=_preview_budget) as budget, \
+                patch("lp_trainer.sampling.preview", return_value=0):
+            self.assertEqual(session.preview(None, 8, 1), 0)
+            budget.assert_called_once_with({**sample, **large}, {}, 2**32, 0)
+        self.assertIsNone(session.model.preview_kv_budget)
+        self.assertEqual((sample["width"], sample["height"]), (768, 768))
+
     def test_frozen_modulation_runs_once_without_changing_checkpoint_gradients(self):
         model = AnimaDiT(SPEC).train().requires_grad_(False)
         calls = []

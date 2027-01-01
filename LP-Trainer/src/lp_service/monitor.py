@@ -22,7 +22,8 @@ def _current(db, running, queued):
     # must not hide a running task. Once idle, show the last submitted record.
     if running:
         row = db.execute(
-            f"SELECT {_FIELDS} FROM runs WHERE status IN ({_RUNNING}) ORDER BY rowid LIMIT 1", LIVE
+            f"SELECT {_FIELDS},(SELECT info FROM live_controls WHERE run=runs.id) AS live "
+            f"FROM runs WHERE status IN ({_RUNNING}) ORDER BY rowid LIMIT 1", LIVE
         ).fetchone()
     elif queued:
         row = db.execute(
@@ -36,6 +37,16 @@ def _current(db, running, queued):
     item["plan"] = _some(row["plan"], ("total_epochs", "total_steps"))
     item["progress"] = _some(row["progress"], _PROGRESS)
     item["activity"] = _some(row["activity"], _ACTIVITY)
+    info = item.pop("live", None)
+    control = json.loads(info) if info else {}
+    if row["status"] == "running" and control.get("paused"):
+        item["activity"] = {"event": "training_paused"}
+        # Acknowledgements can overtake the worker's batched progress log.
+        # Never pair an older loss or an ETA with a newer, paused update.
+        progress = item["progress"] or {}
+        if control.get("step", 0) > progress.get("step", 0):
+            progress = {"step": control["step"]}
+        item["progress"] = {k: v for k, v in progress.items() if k not in ("it_per_sec", "eta_seconds")} or None
     return item
 
 

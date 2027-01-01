@@ -207,7 +207,7 @@ class LoRAEpilogueTests(unittest.TestCase):
             x = torch.randn((1, rows, 3072), device=self.device, dtype=torch.bfloat16, requires_grad=True)
             grad = torch.randn((1, rows, width), device=self.device, dtype=x.dtype)
 
-            def run():
+            def run(layer=layer, x=x, grad=grad):
                 out = checkpoint(layer, x, use_reentrant=False)
                 return torch.autograd.grad(out, (x, layer.up, layer.down), grad)
 

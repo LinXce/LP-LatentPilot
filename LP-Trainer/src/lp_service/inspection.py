@@ -118,6 +118,14 @@ def _model_check(selection, cfg, plan, result, identity, emit, check):
         estimates=checked.estimates,
         start_step=checked.state["step"] if checked.state else 0,
     )
+    if result["scope"] == "train" and checked.manifest:
+        from .forecasts import cache_space
+
+        try:
+            result["encoding_cache"] = cache_space(selection.model, checked)
+        except (KeyError, TypeError, AttributeError, ArithmeticError):
+            # Future encoders may have different cache layouts. Never block preflight.
+            pass
 
 
 def _inspect(roots, comp, scope, emit, check):

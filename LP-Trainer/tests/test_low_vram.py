@@ -68,7 +68,7 @@ class Planning(unittest.TestCase):
                                          "activation_offload": True, "activation_cache_mib": 0, "vae_tiling": True})
                     model = REGISTRY.resolve(cfg).model
                     samples = [{"bucket": [1024, 1024], "repeats": 2}]
-                    def estimate(c):
+                    def estimate(c, model=model, samples=samples):
                         return model.estimate(c, {"transformer": {"config": DIT}}, samples, 3000, 32)
                     plain, low = estimate(regular), estimate(cfg)
                     self.assertEqual(plain["microbatch_token_rows"], low["microbatch_token_rows"])
@@ -211,7 +211,8 @@ class Streaming(unittest.TestCase):
                 paging.enable_direct(projections, torch.device("cpu"), {}, self.emit)
             self.assertEqual(pin.call_count, int(bool(free)))
             self.assertEqual([p.low_vram for p in projections], [True, True, False])
-            self.assertTrue(all(p.weight is w and p.page is None for p, w in zip(projections, weights)))
+            self.assertTrue(all(p.weight is w and p.page is None
+                                for p, w in zip(projections, weights, strict=True)))
             self.assertEqual(self.events[-1][0], "low_vram")
             self.assertEqual(self.events[-1][1]["pinned_bytes"], 0)
             self.assertEqual(self.events[-1][1]["scale_bytes"], 64)
@@ -278,24 +279,24 @@ def compare_updates(case, device):
         for kind, batch in (("adamw", True), ("lion", True), ("muon", True), ("muon", False)):
             args = {"optimizer": kind, "learning_rate": .0001, "weight_decay": .02,
                     "max_grad_norm": .7, "muon_batch": batch}
-            params = {name: nn.Parameter(torch.randn(*shape, device=device))
-                      for name, shape in zip(("x.down", "y.up", "z.down"), ((24, 16), (16, 16), (24, 16)))}
+            shapes = {"x.down": (24, 16), "y.up": (16, 16), "z.down": (24, 16)}
+            params = {name: nn.Parameter(torch.randn(*shape, device=device)) for name, shape in shapes.items()}
             others = {k: nn.Parameter(p.detach().clone()) for k, p in params.items()}
-            def make(p):
+            def make(p, args=args):
                 return make_optimizer([{"params": [p["x.down"], p["z.down"]]}, {"params": [p["y.up"]], "lr": .0002}],
                                       args, fused=device.type == "cuda")
             resident, host = make(params), make(others)
             paged = PagedUpdates(lambda *a, **kw: None)
             groups = host.param_groups
             for indices in ([[0, 1], [2, 3], [4]], [[5, 6, 7]]):
-                def run(p, optimizer, offload):
+                def run(p, optimizer, offload, args=args, indices=indices):
                     watch = Gradients(p, 2)
                     result = update(Session(p), p, optimizer, args, data, indices, device, None,
                                     monitor=watch, offload=offload)
                     return result, watch.after()
                 reference = run(params, resident, None)
                 clipped = {}
-                def record(opt, *_):
+                def record(opt, *_, clipped=clipped):
                     for p in opt.param_groups[0]["params"]:
                         clipped[p] = p.grad.clone()
                 hook = host.register_step_pre_hook(record)
@@ -397,16 +398,16 @@ class DevicePaging(unittest.TestCase):
             for pin in (True, False):
                 store = PagedUpdates(lambda *_a, **_kw: None, pin=pin)
                 with store.capture(params) as saved:
-                    for p, q in reversed(list(zip(reference, params))):
+                    for p, q in reversed(list(zip(reference, params, strict=True))):
                         p.grad = torch.randn_like(p)
                         q.backward(p.grad)
                 expected = torch.nn.utils.clip_grad_norm_(reference, .4, error_if_nonfinite=True)
                 baseline.step()
                 visits = []
-                def check(group, *_args):
+                def check(group, *_args, visits=visits):
                     current = group.param_groups[0]["params"]
                     visits.append(len(current))
-                    for p, q in zip(reference, params):
+                    for p, q in zip(reference, params, strict=True):
                         if any(q is v for v in current):
                             self.assertTrue(torch.equal(p.grad, q.grad))
                         else:
@@ -417,7 +418,7 @@ class DevicePaging(unittest.TestCase):
                 self.assertEqual(visits, [1, 1, 2, 1])
                 self.assertEqual(norm.item(), expected.item())
                 self.assertFalse(saved.tensors)
-                for p, q in zip(reference, params):
+                for p, q in zip(reference, params, strict=True):
                     self.assertTrue(torch.equal(p, q))
                     self.assertIsNone(q.grad)
                     self.assertTrue(torch.equal(baseline.state[p]["exp_avg"].cpu(), opt.state[q]["exp_avg"]))

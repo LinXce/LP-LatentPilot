@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import contract from './contract-v1.json' with { type: 'json' }
-import { offline, readWorkflow, selection } from '../src/flow/graph.ts'
+import { offline, readWorkflow, selection, newBlock, link } from '../src/flow/graph.ts'
+import { inspectionSource } from '../src/weights/branch.ts'
 import { hints } from '../src/flow/hints.ts'
 import { exchange } from '../src/flow/documents.ts'
 import { effective } from '../src/flow/modules.ts'
@@ -12,6 +13,52 @@ import { pageSize } from '../src/ui/pathListing.ts'
 import { galleryPayload } from '../src/library/subsets.ts'
 import { groups, encodings, ages } from '../src/ui/storage.ts'
 import { fieldsForTuning } from '../src/flow/tuning.ts'
+import { formatName, statusName, weightStem, needsReview } from '../src/weights/report.ts'
+
+test('weight inspection honors the service formats, statuses and names before saving', () => {
+  assert.ok(offline.capabilities.features.includes('weight_inspection'))
+  assert.deepEqual(Object.keys(formatName), contract.weight_inspection.formats)
+  assert.deepEqual(Object.keys(statusName), contract.weight_inspection.status)
+  assert.equal(weightStem(' a.b.safetensors.SAFETENSORS '), 'a.b')
+  assert.equal(weightStem(' .safetensors'), '')
+  assert.equal(weightStem('MOSS-中文'), 'MOSS-中文')
+  const row = { comfy: true, alpha: 1, issues: [] }
+  assert.equal(needsReview(row), false)
+  assert.equal(needsReview({ ...row, alpha: null }), true)
+  assert.equal(needsReview({ ...row, comfy: false }), true)
+  assert.equal(needsReview({ ...row, issues: ['形状不匹配'] }), true)
+})
+
+test('initialization checks the selected consumer and never silently uses an unrelated base', () => {
+  const weights = newBlock('weights', 0, 0, { 'resume.weights': '@output/one.safetensors' })
+  const flow = {
+    format: 1,
+    id: 'flow',
+    revision: 1,
+    name: 'check',
+    target: 'b',
+    nodes: [weights],
+    edges: [link(weights.id, 'a', 'resume'), link(weights.id, 'b', 'resume')],
+  }
+  for (const id of ['a', 'b']) {
+    const model = newBlock('model', 0, 0, { 'model.root': '@' + id, 'model.offline': true })
+    const adapter = newBlock('adapter', 0, 0)
+    flow.nodes.push(model, adapter, newBlock('train', 0, 0, {}, id))
+    flow.edges.push(link(model.id, adapter.id, 'base'), link(adapter.id, id, 'adapted'))
+  }
+  const connected = inspectionSource(flow, weights)
+  assert.equal(connected.reference, 'local')
+  assert.equal(connected.model?.['model.root'], '@b')
+  assert.equal(connected.model?.['model.offline'], undefined)
+  assert.equal(inspectionSource({ ...flow, target: '' }, weights).model, undefined)
+  assert.equal(
+    inspectionSource({ ...flow, edges: flow.edges.slice(1) }, weights).model?.['model.root'],
+    '@b',
+  )
+  assert.deepEqual(inspectionSource({ ...flow, edges: flow.edges.slice(2) }, weights), {
+    ref: '@output/one.safetensors',
+  })
+})
 
 test('runtime probes expose only the agreed performance fields', () => {
   assert.ok(offline.capabilities.features.includes('local_tuning'))

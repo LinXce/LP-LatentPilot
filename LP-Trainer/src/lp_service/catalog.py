@@ -19,8 +19,9 @@ NAMES = {
     "dataset": "数据集处理",
     "optimizer": "优化器与学习率",
     "runtime": "运行资源",
-    "output": "保存与输出",
-    "sample": "采样计划",
+    "output": "权重输出",
+    "checkpoint": "续训检查点",
+    "sample": "采样出图",
     "state": "完整续训",
     "weights": "权重初始化",
     "train": "训练任务",
@@ -43,10 +44,12 @@ OUTPUTS = {
     "optimizer": ("optimizer", "更新策略"),
     "runtime": ("runtime", "资源"),
     "output": ("output", "保存"),
-    "sample": ("sample", "采样计划"),
+    "checkpoint": ("checkpoint", "检查点"),
+    "sample": ("sample", "采样"),
     "state": ("state", "完整状态"),
     "weights": ("weights", "权重"),
 }
+SINKS = ("output", "checkpoint", "sample")
 OBSERVERS = {
     "chart": ("metrics", "指标"),
     "gallery": ("previews", "样图"),
@@ -83,6 +86,7 @@ ROOT_FIELDS = {
     "components.adapter": "adapter",
     "lora.groups": "protocol",
     "resume.state": "state",
+    "training.extra_steps": "state",
     "resume.weights": "weights",
 }
 
@@ -104,6 +108,8 @@ def owner(key, adapter):
             return "runtime"
         if name in ("save_every", "save_every_epochs"):
             return "output"
+        if name in ("checkpoint_every", "checkpoint_every_epochs", "checkpoint_at_end"):
+            return "checkpoint"
         return "train"
     if section not in ("model", "output", "runtime", "sample"):
         raise ValueError(f"参数尚未分配到节点 {key}")
@@ -128,7 +134,8 @@ def dependency_nodes():
         socket("output", "保存"),
         socket("optimizer", "更新策略", optional=True),
         socket("runtime", "运行资源", optional=True),
-        socket("sample", "采样计划", optional=True),
+        socket(*OUTPUTS["sample"], optional=True),
+        socket(*OUTPUTS["checkpoint"], optional=True),
         socket("initial", "起点", "state", "weights", optional=True),
     ]
     for key, spec in OBSERVERS.items():
@@ -162,16 +169,18 @@ DEPENDENCIES = dependency_nodes()
 def nodes():
     """Expose the data flow on the canvas without changing execution dependencies."""
     result = dict(DEPENDENCIES)
-    train, output = result["train"], result["output"]
+    train = result["train"]
     result["train"] = dict(
         train,
-        inputs=[pin for pin in train["inputs"] if pin["id"] != "output"],
-        outputs=[socket("output", "保存"),
+        inputs=[pin for pin in train["inputs"] if pin["id"] not in SINKS],
+        outputs=[*(socket(*OUTPUTS[kind], optional=kind != "output") for kind in SINKS),
                  *(dict(pin, required=False, many=True) for pin in train["outputs"])],
     )
-    result["output"] = dict(
-        output, inputs=[socket("output", "训练任务", many=True), *output["inputs"]], outputs=[]
-    )
+    for kind in SINKS:
+        node = result[kind]
+        inputs = [socket(kind, "训练任务", many=True)]
+        inputs.extend(dict(pin, required=True) if pin["id"] == "prompts" else pin for pin in node["inputs"])
+        result[kind] = dict(node, inputs=inputs, outputs=[])
     return result
 
 
@@ -200,7 +209,18 @@ def capabilities():
             "restore",
             "branches",
             "output_sink",
+            "training_sinks",
+            "prompt_sizes",
             "control",
+            "live_controls",
+            "extend_training",
+            "recovery",
+            "weight_trials",
+            "sampling_inputs",
+            "local_sampling",
+            "weight_copy",
+            "weight_inspection",
+            "forecasts",
             "diagnostics",
             "modules",
             "preview",
@@ -214,6 +234,7 @@ def capabilities():
             "vae_encode_cpu",
             "experiments",
             "metric_windows",
+            "device_monitor",
             "model_projections",
             "kernel_node",
             "library",
@@ -225,6 +246,7 @@ def capabilities():
             "dataset_quality",
             "storage",
             "local_tuning",
+            "node_presets",
             "browse_filter",
             "monitor",
         ],

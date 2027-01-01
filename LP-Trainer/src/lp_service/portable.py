@@ -12,6 +12,7 @@ from lp_trainer.files import exclusive_lock, plain_path, read_json, write_json
 
 from .errors import require
 from .instance import FILENAME
+from .output_location import project_output, rebase_history
 from .paths import data_root, default_home
 from .store import Store
 
@@ -40,7 +41,7 @@ def _copy(source, stage):
             shutil.copy2(src, target / name)
 
 
-def _database(store, destination, project):
+def _database(store, destination, project, grants):
     # A separate reader includes committed WAL entries while the caller holds
     # BEGIN IMMEDIATE against concurrent Agent edits. Never update the original.
     with (closing(sqlite3.connect(store.path.as_uri() + "?mode=ro", uri=True)) as src,
@@ -52,11 +53,7 @@ def _database(store, destination, project):
             if row and Path(row[0]) == store.home / "workflows":
                 db.execute("UPDATE workflow_location SET directory=?,relative=? WHERE id=1",
                            (str(project / "user" / "workflows"), "user/workflows"))
-        for key, path in db.execute("SELECT id,directory FROM runs WHERE directory != ''").fetchall():
-            root = store.home / "output"
-            if Path(path).is_relative_to(root):
-                moved = project / "output" / Path(path).relative_to(root)
-                db.execute("UPDATE runs SET directory=? WHERE id=?", (str(moved), key))
+        rebase_history(db, project_output(project / "user", grants))
         db.commit()
 
 
@@ -87,7 +84,7 @@ def migrate(source: Path, home: Path):
                     entry.update(path=str(project / role), project=True)
         _copy(source, stage)
         write_json(stage / "user" / "resources.json", items, replace=False)
-        _database(store, stage / "user" / "runs.sqlite3", project)
+        _database(store, stage / "user" / "runs.sqlite3", project, items)
         # Publish only a complete copy. The original remains usable for rollback.
         for path in targets:
             copy = plain_path(stage / path.name)

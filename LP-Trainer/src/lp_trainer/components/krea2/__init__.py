@@ -17,6 +17,20 @@ POLICY = ProjectionPolicy(DEPTH, TARGETS, dimensions(), projection)
 class Krea2(BaseModel):
     support = flow_support()
 
+    def reference_shapes(self, transformer=None):
+        return POLICY.layout({"targets": "all"}, 0.)
+
+    def inspect_transformer(self, paths):
+        from ...models.asset_sets import inspect_part
+        from .assets import inspect
+
+        return inspect_part("transformer", paths, inspect)
+
+    def comfy_projection(self, path):
+        from .spec import original_projection
+
+        return original_projection(path)
+
     def fields(self):
         options = flow_fields(DEPTH)
         # Preserve floating point unless the user explicitly opts into compression.
@@ -48,12 +62,12 @@ class Krea2(BaseModel):
         if 0 < cfg["data"]["max_tokens"] < len(SUFFIX):
             raise UserError("Krea 2 模板后缀占用 5 个 Token，请把 data.max_tokens 设为 0 或至少 5")
 
-    def plan(self, model):
+    def plan(self, model, *, transformer_only=False):
         from ...models.asset_sets import plan_assets
         from .assets import REPO, TOKENIZERS, WEIGHTS
 
         return plan_assets(model, REPO, weights=WEIGHTS, tokenizers=TOKENIZERS,
-                           split_tokenizer=("qwen25_tokenizer",))
+                           split_tokenizer=("qwen25_tokenizer",), transformer_only=transformer_only)
 
     def resolve(self, model, *, full, acquire=False, emit=None, plan=None):
         from ...models.asset_sets import resolve_assets

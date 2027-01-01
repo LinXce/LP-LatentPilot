@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { eventText, memorySummary } from '../src/run/logs.ts'
+import contract from './contract-v1.json' with { type: 'json' }
+import { eventText, jobSummary, memorySummary } from '../src/run/logs.ts'
 import {
   applyEvents,
   currentStep,
@@ -11,6 +12,19 @@ import {
   type EventRow,
   type Run,
 } from '../src/run/protocol.ts'
+test('a deferred token plan updates totals and resume position without recording a step', () => {
+  const { pending, confirmed } = contract.deferred_plan
+  const row = { seq: 5, start_step: 0, plan: pending } as Run
+  const event = { seq: 6, time: 0, ...confirmed }
+  assert.equal(percent(row), 0)
+  const { run, points } = applyEvents(row, [event, event], [])!
+  assert.deepEqual(run.plan, confirmed.plan)
+  assert.equal(currentStep(run), 2)
+  assert.equal(points.length, 0)
+  assert.equal(row.plan.pending, true)
+  assert.match(jobSummary(event)!, /每轮 2 步 · 共 6 步/)
+})
+
 test('sample iterations, gaps, duplicates and old events do not change optimizer counters', () => {
   const row = { seq: 7, progress: { step: 3 } } as Run
   const events = [
@@ -26,6 +40,25 @@ test('sample iterations, gaps, duplicates and old events do not change optimizer
   assert.equal(a.run.activity!.iteration, 99)
   assert.equal(applyEvents(row, [events.at(-1)!], []), undefined)
 })
+test('log summaries distinguish independent saves and retain full details', () => {
+  const row = { seq: 1, time: 0, step: 14 }
+  const prepared = { ...row, event: 'prepared', items: 130, estimates: { layer_bytes: [1, 2, 3] } }
+  assert.match(jobSummary(prepared)!, /输入已就绪.*130 张图片/)
+  assert.doesNotMatch(jobSummary(prepared)!, /layer_bytes/)
+  assert.match(eventText(prepared), /layer_bytes/)
+  assert.equal(
+    jobSummary({ ...row, event: 'tokens', unique: 2, longest: 10, limit: 0 }),
+    '文本编码 · 2 条不同文本 · 最长 10 Token',
+  )
+  assert.equal(jobSummary({ ...row, event: 'saving', state: true }), '第 14 步 · 正在保存续训检查点')
+  assert.equal(jobSummary({ ...row, event: 'saving', weights: true }), '第 14 步 · 正在保存权重')
+  assert.equal(jobSummary({ ...row, event: 'saving' }), undefined)
+  assert.equal(
+    jobSummary({ ...row, event: 'sample', index: 1, width: 768, height: 512, seed: 0 }),
+    '第 14 步 · 样图 2 · 768 × 512 · 种子 0',
+  )
+})
+
 test('resumed meter starts at the checkpoint and cache counts end with their stage', () => {
   const run = {
     status: 'running',

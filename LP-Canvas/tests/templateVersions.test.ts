@@ -18,6 +18,33 @@ function effective(w: Workflow) {
   return (key: string) => inputs[key] ?? defaults(w, key)
 }
 
+test('quick and regular templates use the advertised base, duration and save units', () => {
+  const outputs = new Set()
+  for (const model of models) {
+    const pair = templates.filter((t) => t.start && t.profiles?.[0] === model + '/lora')
+    assert.equal(pair.length, 2)
+    const [trial, regular] = pair.map((t) => t.create())
+    for (const w of [trial, regular]) {
+      assert.deepEqual(selection(w), [model, 'lora'])
+      const out = params(w, 'output')
+      outputs.add(out['output.name'])
+      assert.equal(out['output.export_ema'], false)
+      assert.equal(params(w, 'model')['model.offline'], true)
+    }
+    assert.equal(params(trial, 'train')['training.max_steps'], 20)
+    assert.equal(params(trial, 'train')['training.max_epochs'], undefined)
+    assert.equal(params(regular, 'train')['training.max_steps'], undefined)
+    const moss = model.startsWith('moss_')
+    assert.equal(params(regular, 'train')['training.max_epochs'], moss ? 50 : 10)
+    assert.equal(params(regular, 'output')['training.save_every'], 0)
+    assert.equal(params(regular, 'output')['training.save_every_epochs'], moss ? 4 : 2)
+    assert.equal(effective(regular)('training.optimizer'), moss ? 'muon' : 'adamw')
+    assert.ok(pair[0].start?.detail.includes('20 步'))
+    assert.ok(pair[1].start?.detail.includes(moss ? '50 轮' : '10 轮'))
+  }
+  assert.equal(outputs.size, 8)
+})
+
 test('one recipe per model can use all four runtime tiers without changing its training goal', () => {
   const outputs = new Set()
   for (const model of models) {
@@ -120,10 +147,10 @@ test('ultra settings remain individually editable and owned across toggles and c
   }
 })
 
-test('an SFT-only engine offers its own Muon recipes with no Base dependency', () => {
+test('an SFT-only engine offers its own trials and training with no Base dependency', () => {
   const filtered = availableTemplates(offline.capabilities.features, { 'moss_image_sft/lora': {} })
   assert.deepEqual(
     filtered.map((t) => t.title),
-    ['MOSS SFT · 50 轮', '数据处理与预览'],
+    ['MOSS-Image SFT · 快速试训', 'MOSS-Image SFT · 常规训练', '数据处理与预览'],
   )
 })

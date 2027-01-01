@@ -1,5 +1,6 @@
 import { dataSearchTerm } from './dataNames.ts'
-import { label, values } from './labels.ts'
+import { values } from './labels.ts'
+import { parameterCaption } from './parameterInfo.ts'
 import type { Snapshot } from './types.ts'
 import { acceptsField } from './valueLinks.ts'
 
@@ -52,7 +53,7 @@ export function nodeSearch(snapshot: Snapshot) {
     if (kind !== 'value') {
       for (const [key, owner] of fields) {
         if (acceptsField(kind, key, owner, spec)) {
-          terms.push(key, label(key))
+          terms.push(key, parameterCaption(key))
         }
       }
     }
