@@ -1,0 +1,110 @@
+:root {
+  color-scheme: light;
+  --klein: #002fa7;
+  --bg: #f5f6fa;
+  --surface: #fff;
+  --panel: #f9faff;
+  --fg: #101221;
+  --muted: #515b75;
+  --sub: #536080;
+  --a: var(--klein);
+  --line: #bdc9ec;
+  --border: #7188ce;
+  --grid-line: #002fa713;
+  --raised: #edf1ff;
+  --offset: #adbef0;
+  --shadow: #d4def7;
+  --deep: var(--surface);
+  --tint-bg: #002fa70b;
+  --warn: #8a4b04;
+  --warn-bg: #fff5df;
+  --error: #b1253a;
+  --mono: 'Cascadia Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  --sans: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', system-ui, sans-serif;
+  font: 14px/1.5 var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0a0b0f;
+  --surface: #101116;
+  --panel: #14151d;
+  --fg: #f2f4ff;
+  --muted: #a2acc5;
+  --sub: #a2acc5;
+  --a: #93acff;
+  --line: #303954;
+  --border: #5769a2;
+  --grid-line: #8ea7ff1c;
+  --raised: #1a2341;
+  --offset: #5167a7;
+  --shadow: #26334f;
+  --tint-bg: #93acff10;
+  --warn: #ffca78;
+  --warn-bg: #382918;
+  --error: #ff9fb0;
+}
+::selection {
+  color: white;
+  background: var(--klein);
+}
+code,
+pre,
+kbd,
+time,
+.bar span:last-child,
+.field input[type='number'] {
+  font-family: var(--mono);
+}
+.theme-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  margin-right: 12px;
+  box-shadow: 2px 2px var(--shadow);
+}
+.theme-switch button {
+  height: 32px;
+  min-width: 34px;
+  padding: 0 11px;
+  color: var(--fg);
+  font: 700 12px/1 var(--mono);
+}
+.theme-switch button[aria-pressed='true'],
+.theme-switch button[aria-pressed='true']:hover {
+  background: var(--klein);
+  color: white;
+}
+.pixel {
+  flex: none;
+  fill: currentColor;
+  shape-rendering: crispEdges;
+}
+.pixel-tile {
+  display: inline-grid;
+  place-items: center;
+  background: var(--klein);
+  color: #fff;
+  box-shadow: 2px 2px var(--offset);
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+@media (max-width: 1180px) {
+  .theme-switch button {
+    padding: 0 7px;
+  }
+  .theme-switch span {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  .theme-switch {
+    margin-right: 6px;
+  }
+  .theme-switch button[aria-pressed='true'] {
+    display: none;
+  }
+}

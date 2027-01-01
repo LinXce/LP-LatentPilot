@@ -11,6 +11,7 @@ from lp_trainer.files import UserError, fingerprint
 
 from .errors import Problem, require
 from .graph import Branch
+from .modules import MODULES
 from .resources import path_role
 
 
@@ -49,11 +50,13 @@ def _bind(roots, key, value, field):
 
 def _block(n, fields, roots, sources):
     values = {}
+    part = MODULES.get(n["kind"])
     for key, value in n["params"].items():
         field = fields.get(key)
         detail = dict(node=n["id"], field=key)
         require(
-            field and field["owner"] == n["kind"] and key not in ("output.directory", "data.subsets"),
+            field and (key in part.fields if part else field["owner"] == n["kind"])
+            and key not in ("output.directory", "data.subsets"),
             f"该节点不能设置 {key}",
             **detail,
         )
@@ -65,6 +68,26 @@ def _block(n, fields, roots, sources):
         except (ValueError, OSError) as exc:
             raise Problem(str(exc), **detail) from exc
         sources[key] = n["id"]
+    return values
+
+
+def _assemble(branch, host, roots, sources):
+    """Resolve optional modules per recipient, including ordered, shared subsets."""
+    values = {}
+    for edge in branch.incoming[host["id"]]:
+        src = branch.index[edge["source"]]
+        part = MODULES.get(src["kind"])
+        if not part:
+            continue
+        # Even when the source specifies no override, its engine defaults apply.
+        # Do not allow a hand-edited flow to provide a second hidden value.
+        for key in part.fields:
+            require(
+                key not in host["params"], f"{key} 已由「{part.title}」提供，请移除重复设置",
+                node=host["id"], field=key, port=edge["port"],
+            )
+        values.update(_block(src, branch.fields, roots, sources))
+    values.update(_block(host, branch.fields, roots, sources))
     return values
 
 
@@ -90,7 +113,8 @@ def _source_data(branch, roots, config_items, sources):
     directories = set()
     rows = []
     for i, n in enumerate(subsets):
-        params = _block(n, branch.fields, roots, {})
+        origins = {}
+        params = _assemble(branch, n, roots, origins)
         loc = dict(node=n["id"], field="data.directory")
         folder = params.get("data.directory")
         require(folder and Path(folder).is_dir(), "请绑定数据子集目录", **loc)
@@ -98,7 +122,7 @@ def _source_data(branch, roots, config_items, sources):
         directories.add(Path(folder))
         if not use_list:
             config_items.update(params)
-            sources.update(dict.fromkeys(params, n["id"]))
+            sources.update(origins)
             continue
         # Imports materialize inherited values on every subset. A later removal
         # means reset to the component default, not to a hidden TOML override.
@@ -107,15 +131,27 @@ def _source_data(branch, roots, config_items, sources):
         record = {}
         explicit = keys.get(n["id"], [])
         require(isinstance(explicit, list), "子集参数记录无效")
-        for key, value in params.items():
+        # Keep subset order from the dataset's links. Within one TOML table
+        # field order must not depend on how the user added optional inputs.
+        for key in sorted(params, key=lambda name: (name != "data.directory", name)):
+            value = params[key]
             attr = key.split(".", 1)[1]
             if key not in defaults or value != defaults[key] or attr in explicit:
                 record[attr] = value
-                sources[f"data.subsets.{i}.{attr}"] = n["id"]
+                sources[f"data.subsets.{i}.{attr}"] = origins.get(key, n["id"])
         rows.append(record)
     if use_list:
         config_items["data.subsets"] = rows
         sources["data.subsets"] = group["id"]
+
+
+def _field_node(branch, host, key):
+    """A missing field has no explicit source but can still belong to a connected input."""
+    for edge in branch.incoming[host["id"]]:
+        part = MODULES.get(edge["port"])
+        if part and key in part.fields:
+            return edge["source"]
+    return host["id"]
 
 
 def located(branch, message, sources):
@@ -138,7 +174,7 @@ def located(branch, message, sources):
             "",
         )
     blocks = branch.groups.get(branch.fields.get(key, {}).get("owner"))
-    who = sources.get(key) or (blocks[0]["id"] if blocks else branch.target)
+    who = sources.get(key) or (_field_node(branch, blocks[0], key) if blocks else branch.target)
     return Problem(message, node=who, field=key)
 
 
@@ -147,9 +183,9 @@ def compile_branch(roots, flow, target, scope="train"):
     flat, sources = {}, {}
     for key in branch.order:
         n = branch.index[key]
-        if n["kind"] == "subset":
+        if n["kind"] == "subset" or n["kind"] in MODULES:
             continue
-        params = _block(n, branch.fields, roots, sources)
+        params = _assemble(branch, n, roots, sources)
         if n["kind"] in ("state", "weights"):
             field = "resume." + n["kind"]
             require(params.get(field), "请先选择恢复来源，不能忽略已连接的起点", node=key, field=field)
@@ -184,7 +220,8 @@ def compile_branch(roots, flow, target, scope="train"):
     flat.update({"components.base_model": branch.model, "components.adapter": branch.method})
     if scope != "model":
         _source_data(branch, roots, flat, sources)
-    if scope != "dataset":
+    data_only = scope in ("dataset", "preview")
+    if not data_only:
         model = branch.groups["model"][0]
         require(
             any(
@@ -231,11 +268,13 @@ def compile_branch(roots, flow, target, scope="train"):
     try:
         native = tomli_w.dumps(raw)
         cfg = config.parse(
-            tomllib.loads(native), roots.home, models_only=scope == "model", data_only=scope == "dataset"
+            tomllib.loads(native), roots.home, models_only=scope == "model", data_only=data_only
         )
     except config.SubsetError as exc:
         who = branch.groups["subset"][exc.index]
-        raise Problem(f"子集 {exc.index + 1} · {exc}", node=who["id"], field=exc.field) from exc
+        raise Problem(
+            f"子集 {exc.index + 1} · {exc}", node=_field_node(branch, who, exc.field), field=exc.field
+        ) from exc
     except (UserError, ValueError, TypeError, OverflowError) as exc:
         raise located(branch, str(exc), sources) from exc
     return Compiled(cfg, raw, native, sources, branch)

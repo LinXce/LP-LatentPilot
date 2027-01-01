@@ -137,7 +137,6 @@ function cursor(e: PointerEvent) {
   background: #2d3441e6;
   color: white;
   padding: 3px 7px;
-  border-radius: 4px;
   pointer-events: none;
 }
 </style>

@@ -34,12 +34,15 @@ await withPage(async (page) => {
     ['MOSS 16 GB · INT8 测速', 'speed'],
     ['从已有保存点继续', 'resume'],
     ['LoRA 与 LoKr 对照', 'compare'],
+    ['MOSS 分件训练', 'components'],
+    ['数据处理与预览', 'preview'],
+    ['MOSS 损失与时间步', 'strategy'],
   ]) {
     await page.locator('.flowname').click()
     await page.locator('.file-menu').getByText(name, { exact: true }).click()
     await page.locator('.flowname').getByText(name, { exact: true }).waitFor()
     const value = await check(tag)
-    assert.ok(value.count >= 7)
+    assert.ok(value.count >= (tag === 'preview' ? 6 : 7))
     errors.push(...value.hits)
     if (tag === '16gb') {
       await page.locator('[title=自动排布]').click()

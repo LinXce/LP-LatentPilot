@@ -244,15 +244,23 @@ def _crop(sample):
         return ImageOps.mirror(im) if sample["flip"] else im
 
 
-def read_pixels(sample):
-    import numpy as np
-    import torch
-
+def processed_image(sample, *, limit=None):
+    """Use the same verified crop, mirroring and mask background for previews and encoding."""
     im = _crop(sample)
     if sample["alpha_mask"]:
         rgba = im.convert("RGBA")
         im = Image.alpha_composite(Image.new("RGBA", rgba.size, (127, 127, 127)), rgba)
-    im = im.convert("RGB").resize(sample["bucket"], Image.Resampling.LANCZOS)
+    size = sample["bucket"]
+    if limit and max(size) > limit:
+        size = [max(1, round(v * limit / max(size))) for v in size]
+    return im.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+
+
+def read_pixels(sample):
+    import numpy as np
+    import torch
+
+    im = processed_image(sample)
     pixels = torch.from_numpy(np.array(im, dtype=np.float32, copy=True))
     return pixels.permute(2, 0, 1).unsqueeze(0).div_(127.5).sub_(1.0)
 

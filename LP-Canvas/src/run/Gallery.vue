@@ -184,7 +184,6 @@ function describe(a: Artifact) {
   width: 128px;
   height: 112px;
   object-fit: contain;
-  border-radius: 4px;
   background: var(--deep);
 }
 .lightbox {

@@ -7,6 +7,7 @@ from lp_trainer.components.registry import REGISTRY
 from lp_trainer.config import schema
 
 from .errors import Problem
+from .modules import MODULES
 
 NAMES = {
     "model": "底模组件",
@@ -23,6 +24,7 @@ NAMES = {
     "chart": "训练曲线",
     "gallery": "采样对比",
     "artifacts": "保存点与权重",
+    "preview": "预处理预览",
 }
 OUTPUTS = {
     "model": ("base", "底模"),
@@ -117,6 +119,13 @@ def nodes():
     for key, spec in OBSERVERS.items():
         result[key]["inputs"] = [socket(*spec)]
         result["train"]["outputs"].append(socket(*spec))
+    result["preview"]["inputs"] = [socket("data", "数据集")]
+    for kind, part in MODULES.items():
+        result[kind] = dict(
+            title=part.title, version=1, inputs=[], outputs=[socket(kind, part.label)],
+            module={"host": part.host, "fields": part.fields},
+        )
+        result[part.host]["inputs"].append(dict(socket(kind, part.label, optional=True), module=True))
     return result
 
 
@@ -146,6 +155,8 @@ def capabilities():
             "branches",
             "control",
             "diagnostics",
+            "modules",
+            "preview",
         ],
         limits={"nodes": 1000, "edges": 4000},
     )
@@ -158,6 +169,12 @@ def _catalog(base_model, adapter):
         raise ValueError("数据子集契约与引擎不符")
     for key, f in meta["fields"].items():
         f["owner"] = owner(key, adapter)
+    assigned = set()
+    for part in MODULES.values():
+        for key in part.fields:
+            if key in assigned or meta["fields"][key]["owner"] != part.host:
+                raise ValueError(f"组件参数归属错误 {key}")
+            assigned.add(key)
     return meta
 
 

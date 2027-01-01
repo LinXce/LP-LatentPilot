@@ -1,5 +1,21 @@
 import type { Component } from 'vue'
+import { theme } from '../theme.ts'
 import {
+  CircuitBoard,
+  Binary,
+  BookOpenText,
+  Frame,
+  Captions,
+  FlipHorizontal2,
+  Ratio,
+  HardDrive,
+  Microchip,
+  Spline,
+  Waves,
+  Scale,
+  Activity,
+  TextQuote,
+  ScanEye,
   Box,
   Boxes,
   ChartSpline,
@@ -20,10 +36,28 @@ import type { Block, Point, Spec, Pin, Workflow as Graph, View } from './types'
 export const groups = [
   { name: '模型与数据', kinds: ['model', 'adapter', 'subset', 'dataset'] },
   { name: '训练配置', kinds: ['train', 'optimizer', 'runtime', 'sample', 'output'] },
+  { name: '模型分件', kinds: ['dit', 'text_encoder', 'tokenizer', 'vae'] },
+  { name: '数据处理', kinds: ['caption', 'augment', 'buckets', 'preview'] },
+  { name: '训练策略', kinds: ['precision', 'cache', 'schedule', 'noise', 'loss', 'ema', 'prompts'] },
   { name: '恢复训练', kinds: ['state', 'weights'] },
   { name: '运行结果', kinds: ['chart', 'gallery', 'artifacts'] },
 ]
 export const icons: Record<string, Component> = {
+  dit: CircuitBoard,
+  text_encoder: Binary,
+  tokenizer: BookOpenText,
+  vae: Frame,
+  caption: Captions,
+  augment: FlipHorizontal2,
+  buckets: Ratio,
+  preview: ScanEye,
+  cache: HardDrive,
+  precision: Microchip,
+  schedule: Spline,
+  noise: Waves,
+  loss: Scale,
+  ema: Activity,
+  prompts: TextQuote,
   model: Box,
   adapter: Layers3,
   subset: FolderOpen,
@@ -40,41 +74,57 @@ export const icons: Record<string, Component> = {
   artifacts: Boxes,
   unknown: GitBranch,
 }
-const colors: Record<string, string> = {
-  model: '#ad98ff',
-  base: '#ad98ff',
-  adapter: '#c997f3',
-  adapted: '#c997f3',
-  subset: '#72b9ff',
-  dataset: '#67bcf8',
-  data: '#67bcf8',
-  train: '#73e0c8',
-  optimizer: '#efb97e',
-  runtime: '#e1ac7a',
-  output: '#eec46e',
-  sample: '#f49daf',
-  state: '#92aaf4',
-  initial: '#92aaf4',
-  weights: '#92aaf4',
-  chart: '#70d8c4',
-  metrics: '#70d8c4',
-  gallery: '#f39bac',
-  previews: '#f39bac',
-  artifacts: '#eac477',
+const palette = [
+  ['model base dit text_encoder tokenizer vae', '#5140af', '#b5a8ff'],
+  ['adapter adapted', '#6932a7', '#d3a6ff'],
+  ['subset dataset data caption augment buckets preview', '#006497', '#82d3ff'],
+  ['optimizer runtime cache precision schedule', '#985316', '#f6bc80'],
+  ['output artifacts', '#926000', '#ffd16b'],
+  ['sample prompts gallery previews', '#ae3562', '#ffabba'],
+  ['noise loss ema metrics chart', '#006862', '#71d9ce'],
+]
+const colors = new Map(
+  palette.flatMap(([keys, light, dark]) => keys.split(' ').map((key) => [key, [light, dark]] as const)),
+)
+export const color = (k: string) => {
+  const dark = theme.value === 'dark'
+  return colors.get(k)?.[dark ? 1 : 0] ?? (dark ? '#93acff' : '#002fa7')
 }
-export const color = (k: string) => colors[k] ?? '#9faac0'
 export const width = (n: Block) => (n.kind === 'train' ? 270 : 236)
 export const height = (n: Block) =>
   n.folded
     ? 48
     : n.kind === 'train'
-      ? 362
-      : ['model', 'subset', 'optimizer', 'runtime', 'sample', 'output'].includes(n.kind)
-        ? 208
-        : 176
+      ? 398
+      : n.kind === 'preview'
+        ? 210
+        : ['dit', 'text_encoder', 'tokenizer', 'vae'].includes(n.kind)
+          ? 136
+          : [
+                'model',
+                'subset',
+                'optimizer',
+                'runtime',
+                'sample',
+                'output',
+                'precision',
+                'schedule',
+                'noise',
+                'loss',
+                'caption',
+                'prompts',
+              ].includes(n.kind)
+            ? 208
+            : 176
 export const socketY = (n: Block, side: 'in' | 'out', index: number) => {
-  if (n.folded) return n.kind === 'train' ? 10 + index * 4.5 : 24
-  if (n.kind === 'train') return side === 'in' ? 79 + index * 29 : 79 + index * 29
+  if (n.folded) {
+    if (n.kind === 'train') return 6 + index * 4
+    if (side === 'in' && n.kind === 'model') return 9 + index * 10
+    if (side === 'in' && ['dataset', 'subset', 'runtime'].includes(n.kind)) return 16 + index * 16
+    return 24
+  }
+  if (n.kind === 'train') return 67 + index * 26
+  if (side === 'in') return 68 + index * 36
   return 68
 }
 export function pinAt(n: Block, spec: Spec, pin: Pin): Point {
@@ -150,9 +200,17 @@ function singleRun(w: Graph): Block[] | undefined {
   }
   if (!sets.length || !['train', 'model', 'adapter', 'dataset', 'output'].every((k) => byKind.has(k)))
     return
-  const lower = ['output', 'optimizer', 'runtime', 'sample', 'state', 'weights'].filter((k) =>
-    byKind.has(k),
-  )
+  const lower = [
+    'output',
+    'optimizer',
+    'runtime',
+    'sample',
+    'state',
+    'weights',
+    'noise',
+    'loss',
+    'ema',
+  ].filter((k) => byKind.has(k))
   const extra = lower.length - 1
   if (extra > 4) return
   const spacing = 305
@@ -185,18 +243,20 @@ export function layout(w: Graph): Block[] {
   const one = singleRun(w)
   if (one) return one
   const order = [
-    'model subset',
-    'adapter dataset output',
-    'optimizer runtime sample state weights',
-    'train',
+    'dit text_encoder tokenizer vae caption augment',
+    'model subset buckets schedule precision cache prompts',
+    'adapter dataset output optimizer runtime sample state weights noise loss ema',
+    'train preview',
     'gallery artifacts chart',
   ]
   let x = 0
   const positioned = new Map<string, Block>()
   for (const col of [...order, '?']) {
-    const items = w.nodes.filter((n) =>
-      col === '?' ? !positioned.has(n.id) : col.split(' ').includes(n.kind),
-    )
+    const kinds = col.split(' ')
+    const items =
+      col === '?'
+        ? w.nodes.filter((n) => !positioned.has(n.id))
+        : kinds.flatMap((k) => w.nodes.filter((n) => n.kind === k))
     if (!items.length) continue
     const h = items.reduce((sum, n) => sum + height(n) + 42, 0)
     let y = Math.round((660 - h) / 2)

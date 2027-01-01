@@ -22,12 +22,23 @@ await withPage(async (page, server) => {
   )
   await page.keyboard.press('Escape')
   const caps = await api('/capabilities')
-  await page.route('**/api/v1/capabilities', (r) =>
-    r.fulfill({ json: { ...caps, features: caps.features.filter((f) => f !== 'control') } }),
-  )
+  // A previous engine advertises only its original compact nodes and sockets.
+  const legacy = structuredClone(caps)
+  legacy.features = legacy.features.filter((f) => !['control', 'modules', 'preview'].includes(f))
+  for (const [kind, spec] of Object.entries(legacy.nodes)) {
+    if (spec.module || kind === 'preview') delete legacy.nodes[kind]
+    else spec.inputs = spec.inputs.filter((p) => !p.module)
+  }
+  await page.route('**/api/v1/capabilities', (r) => r.fulfill({ json: legacy }))
   await page.waitForTimeout(450)
   await page.reload()
   await page.locator('.connection i.lit').waitFor()
+  assert.equal(await page.locator('.library .entry').count(), 14)
+  assert.equal(await page.locator('.block button.split').count(), 0)
+  await page.locator('.flowname').click()
+  assert.equal(await page.locator('.file-menu').getByText('数据处理与预览').count(), 0)
+  assert.equal(await page.locator('.file-menu').getByText('MOSS 分件训练').count(), 0)
+  await page.locator('.flowname').click()
   await page.locator('.topbar .primary').click()
   await page.locator('.check-tag.ready').waitFor()
   await page.getByText(/服务缺少训练控制能力/).waitFor()

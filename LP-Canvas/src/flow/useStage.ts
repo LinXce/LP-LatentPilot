@@ -391,6 +391,18 @@ export function useStage() {
     else if (id) {
       const n = byId.value.get(id)
       if (!n) return
+      const v = view.value
+      const left = n.x * v.zoom + v.x,
+        top = n.y * v.zoom + v.y
+      // Opening a visible field shouldn't push its neighbouring nodes off screen.
+      if (
+        v.zoom >= 0.6 &&
+        left >= 12 &&
+        top >= 12 &&
+        left + width(n) * v.zoom <= size.value.w - 12 &&
+        top + height(n) * v.zoom <= size.value.h - 12
+      )
+        return
       const zoom = Math.max(0.8, view.value.zoom),
         p = center()
       view.value = { x: p.x - (n.x + width(n) / 2) * zoom, y: p.y - (n.y + height(n) / 2) * zoom, zoom }

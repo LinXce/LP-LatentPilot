@@ -3,6 +3,34 @@
   "workflow": 1,
   "cases": [
     {
+      "id": "modular_preview",
+      "state": "ready",
+      "scope": "preview",
+      "target": "preview",
+      "flow": {
+        "format": 1,
+        "id": "data_example",
+        "revision": 1,
+        "name": "独立检查数据与增强",
+        "target": "",
+        "nodes": [
+          {"id":"caption","kind":"caption","version":1,"x":0,"y":0,"params":{"data.caption_format":"fixed","data.fixed_caption":"lake"}},
+          {"id":"augment","kind":"augment","version":1,"x":0,"y":250,"params":{"data.flip":true}},
+          {"id":"subset","kind":"subset","version":1,"x":338,"y":0,"params":{"data.directory":"@data_synthetic"}},
+          {"id":"buckets","kind":"buckets","version":1,"x":338,"y":250,"params":{"data.resolution":64,"data.buckets":true}},
+          {"id":"dataset","kind":"dataset","version":1,"x":676,"y":120,"params":{}},
+          {"id":"preview","kind":"preview","version":1,"x":1014,"y":120,"params":{}}
+        ],
+        "edges": [
+          {"source":"caption","target":"subset","out":"caption","port":"caption"},
+          {"source":"augment","target":"subset","out":"augment","port":"augment"},
+          {"source":"subset","target":"dataset","out":"subset","port":"subset"},
+          {"source":"buckets","target":"dataset","out":"buckets","port":"buckets"},
+          {"source":"dataset","target":"preview","out":"data","port":"data"}
+        ]
+      }
+    },
+    {
       "id": "valid",
       "state": "ready",
       "flow": {

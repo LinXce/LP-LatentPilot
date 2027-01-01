@@ -25,7 +25,13 @@ const which = computed(() => {
     : ''
 })
 const heading = computed(() =>
-  info.value?.scope === 'model' ? '模型检查' : info.value?.scope === 'dataset' ? '数据集检查' : '训练预检',
+  info.value?.scope === 'preview'
+    ? '预处理预览'
+    : info.value?.scope === 'model'
+      ? '模型检查'
+      : info.value?.scope === 'dataset'
+        ? '数据集检查'
+        : '训练预检',
 )
 const stateText = {
   checking: '正在读取本地文件',
@@ -76,7 +82,13 @@ function saveNative() {
 }
 </script>
 <template>
-  <Modal v-if="info" :title="heading" class="check" @close="dismiss">
+  <Modal
+    v-if="info"
+    :title="heading"
+    class="check"
+    :class="{ 'data-check': info.scope === 'preview' }"
+    @close="dismiss"
+  >
     <template #heading>
       <span class="check-tag" :class="info.state" role="status">
         <component
@@ -137,7 +149,7 @@ function saveNative() {
       <div v-if="tab === '概览'">
         <p v-if="info.reason" class="error">{{ info.reason }}</p>
         <p v-if="info.state === 'download'">以下文件有缺失，完整模型、目标层和显存检查需要在补齐后进行。</p>
-        <div v-if="info.plan" class="totals">
+        <div v-if="info.plan && info.scope === 'train'" class="totals">
           <span>
             图片
             <strong>{{ info.dataset?.image_files }}</strong>
@@ -155,10 +167,11 @@ function saveNative() {
             <strong>{{ info.plan.total_steps }} 步</strong>
           </span>
         </div>
-        <div v-if="info.dataset">
-          <h4>训练数据</h4>
+        <div v-if="info.dataset && !info.examples">
+          <h4>训练数据 · {{ info.dataset.image_files }} 张图片</h4>
           <p>
-            {{ info.dataset.examples_per_subset.length }} 个子集 · 每轮 {{ info.plan?.batches }} 批 ·
+            {{ info.dataset.examples_per_subset.length }} 个子集 ·
+            <template v-if="info.scope === 'train'">每轮 {{ info.plan?.batches }} 批 ·</template>
             {{ info.dataset.unique_captions }} 条不同字幕 · 最长
             {{ info.dataset.longest_caption_chars }} 字符
           </p>
@@ -172,6 +185,31 @@ function saveNative() {
             </p>
           </details>
         </div>
+        <section v-if="info.examples?.length" class="dataset-preview">
+          <div class="preview-overview">
+            <strong>{{ info.dataset?.image_files }} 张图片</strong>
+            <span>{{ info.dataset?.examples_per_subset.length }} 个子集</span>
+            <span>{{ info.dataset?.buckets.length }} 个分桶</span>
+            <span>{{ info.dataset?.unique_captions }} 条不同字幕</span>
+          </div>
+          <p v-if="info.dataset?.duplicate_files" class="caution">
+            按图片内容发现 {{ info.dataset.duplicate_files }} 个重复文件。
+          </p>
+          <p>按数据集顺序显示前 {{ info.examples.length }} 个样本，尚未应用训练时的随机字幕丢弃。</p>
+          <div class="preview-grid">
+            <figure v-for="(item, i) in info.examples" :key="i">
+              <img :src="'data:image/jpeg;base64,' + item.jpeg" :alt="item.name" />
+              <figcaption>
+                <strong>
+                  {{ item.name }}{{ item.flip ? ' · 水平翻转' : '' }}{{ item.alpha_mask ? ' · 蒙版' : '' }}
+                </strong>
+                <small>{{ item.size.join(' × ') }} → {{ item.bucket.join(' × ') }}</small>
+                <small>重复 {{ item.repeats }} 次 · 权重 {{ item.weight }}</small>
+                <span>{{ item.prompt || '空字幕' }}</span>
+              </figcaption>
+            </figure>
+          </div>
+        </section>
         <template v-if="info.models">
           <h4>
             模型来源
@@ -313,7 +351,6 @@ progress {
   gap: 10px;
   background: var(--deep);
   border: 1px solid var(--line);
-  border-radius: 8px;
   padding: 16px 20px;
   font-size: 12px;
   color: var(--muted);
@@ -346,17 +383,16 @@ details {
 summary {
   cursor: pointer;
   padding: 8px 0;
-  color: #d1dbea;
+  color: var(--fg);
 }
 summary::marker {
   color: var(--sub);
 }
 .missing-parts {
-  background: #f4b05810;
+  background: var(--warn-bg);
   padding: 6px 12px 12px;
   font-size: 13px;
   color: var(--warn);
-  border-radius: 6px;
 }
 .source-row {
   display: grid;

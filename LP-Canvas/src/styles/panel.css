@@ -28,6 +28,10 @@
 .queue-body {
   border-right: 1px solid var(--line);
 }
+.queue-head,
+.run-head {
+  background: var(--raised);
+}
 .queue-head strong {
   font-size: 14px;
 }
@@ -69,8 +73,9 @@
   text-overflow: ellipsis;
 }
 .job.chosen {
-  background: #ffffff0a;
-  border-color: #ffffff12;
+  background: var(--raised);
+  border-color: var(--line);
+  border-left: 3px solid var(--a);
 }
 .run-head {
   grid-column: 2;
@@ -111,8 +116,7 @@
 }
 .run-meter {
   height: 3px;
-  background: #343946;
-  border-radius: 2px;
+  background: var(--line);
   overflow: hidden;
   margin: 10px 0 7px;
   flex: none;
@@ -139,7 +143,7 @@ button.danger {
   border: 1px solid #ff919a52;
 }
 button.danger:hover:not(:disabled) {
-  color: #ffb2b7;
+  color: var(--error);
   background: #ff919a13;
 }
 @media (max-width: 800px) {

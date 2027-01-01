@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, watchPostEffect } from 'vue'
+import { theme } from '../theme'
 import type { Block } from '../flow/types'
 import { rasterWindow, type BufferView } from '../flow/raster'
 import { color, width, height, socketY } from '../flow/visual'
@@ -70,6 +71,7 @@ watchPostEffect(() => {
   ctx.clearRect(0, 0, el.width, el.height)
   ctx.setTransform(scale, 0, 0, scale, x * ratio.value, y * ratio.value)
   ctx.textBaseline = 'middle'
+  const dark = theme.value === 'dark'
   for (const n of doc.value.nodes) {
     const w = width(n),
       h = height(n),
@@ -85,20 +87,20 @@ watchPostEffect(() => {
     const selected = props.picked.has(n.id)
     ctx.globalAlpha = selected || !doc.value.target || props.participants.has(n.id) ? 1 : 0.73
     ctx.beginPath()
-    ctx.roundRect(n.x, n.y, w, h, 15)
-    ctx.fillStyle = '#222733'
+    ctx.rect(n.x, n.y, w, h)
+    ctx.fillStyle = dark ? '#14151d' : '#ffffff'
     ctx.fill()
     ctx.fillStyle = tint + '15'
     ctx.fill()
-    ctx.strokeStyle = selected ? tint : '#566071'
+    ctx.strokeStyle = selected ? tint : dark ? '#5769a2' : '#7188ce'
     ctx.lineWidth = (selected ? 1.6 : 0.6) / z
     ctx.stroke()
     const text = labels.value.get(n.id)!
-    ctx.fillStyle = '#e4ebf6'
+    ctx.fillStyle = dark ? '#f2f4ff' : '#101221'
     ctx.font = '600 ' + Math.min(40, Math.max(24, 6 / z)) + 'px Segoe UI, sans-serif'
     ctx.fillText(text.name, n.x + 17, n.y + h / 2, w - 36)
     if (text.issues) {
-      ctx.fillStyle = '#eeb772'
+      ctx.fillStyle = dark ? '#eeb772' : '#925514'
       ctx.font = 'bold 26px Segoe UI'
       ctx.fillText(String(text.issues), n.x + w - 34, n.y + 19)
     }
@@ -109,7 +111,7 @@ watchPostEffect(() => {
       for (let i = 0; i < slots.length; i++) {
         ctx.fillStyle = color(slots[i].id)
         ctx.beginPath()
-        ctx.arc(n.x + (side === 'in' ? 0 : w), n.y + socketY(n, side, i), 7, 0, Math.PI * 2)
+        ctx.rect(n.x + (side === 'in' ? 0 : w) - 6, n.y + socketY(n, side, i) - 6, 12, 12)
         ctx.fill()
       }
     }

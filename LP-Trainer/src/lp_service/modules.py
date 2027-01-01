@@ -1,0 +1,42 @@
+"""Optional, typed inputs that take ownership of a subset of a compact node's fields."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Module:
+    host: str
+    title: str
+    label: str
+    fields: tuple[str, ...]
+
+
+MODULES = {
+    "dit": Module("model", "DiT 加载器", "DiT", ("model.transformer",)),
+    "text_encoder": Module("model", "文本编码器", "文本编码器", ("model.text_encoder",)),
+    "tokenizer": Module("model", "分词器", "分词器", ("model.tokenizer",)),
+    "vae": Module("model", "VAE 编解码器", "VAE", ("model.vae",)),
+    "caption": Module("subset", "字幕处理", "字幕", (
+        "data.caption_format", "data.fixed_caption", "data.caption_extension", "data.prefix", "data.suffix",
+    )),
+    "augment": Module("subset", "图像增强", "增强", ("data.flip", "data.alpha_mask")),
+    "buckets": Module("dataset", "分辨率与分桶", "尺寸", ("data.resolution", "data.buckets")),
+    "cache": Module("runtime", "编码缓存", "缓存", ("runtime.cache_dir", "runtime.ram_cache_mib")),
+    "precision": Module("runtime", "计算与精度", "计算", (
+        "runtime.device", "runtime.compute_mode", "training.precision", "runtime.base_storage",
+    )),
+    "schedule": Module("optimizer", "学习率调度", "调度", (
+        "training.schedule", "training.warmup_steps", "training.min_lr_ratio",
+    )),
+    "noise": Module("train", "时间步采样", "时间步", (
+        "training.timestep", "training.sigma_mu", "training.sigma_std", "training.sigma_cutoff",
+        "training.uniform_mix", "training.full_noise_prob", "training.time_shift",
+    )),
+    "loss": Module("train", "损失函数", "损失", (
+        "training.loss", "training.weighting", "training.huber_delta",
+    )),
+    "ema": Module("train", "EMA 平滑", "EMA", ("training.ema_window", "training.ema_device")),
+    "prompts": Module("sample", "采样提示词", "提示词", (
+        "sample.prompts", "sample.negative_prompt", "sample.seed",
+    )),
+}

@@ -7,8 +7,10 @@
   outline: 0;
   touch-action: none;
   user-select: none;
-  background-color: #14171e;
-  background-image: radial-gradient(circle, #3a3e49 1px, transparent 1.3px);
+  background-color: var(--surface);
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
   cursor: grab;
 }
 .stage:focus-visible {
@@ -54,47 +56,62 @@
   position: absolute;
   top: 0;
   left: 0;
-  border: 1px solid #444b5a;
-  border-radius: 13px;
-  box-shadow: 0 4px 13px #04060b40;
-  background: #242935;
+  border: 1px solid var(--border);
+  box-shadow: 4px 4px var(--shadow);
+  background: var(--surface);
   cursor: grab;
   font-size: 14px;
   transition: border-color 0.12s;
 }
 .block:hover {
-  border-color: #687286;
+  border-color: var(--border);
 }
 .block:active {
   cursor: grabbing;
 }
 .block.chosen {
-  outline: 1.6px solid var(--tint);
-  outline-offset: 2px;
+  outline: 2px solid var(--a);
+  outline-offset: -1px;
   z-index: 2;
-  box-shadow:
-    0 0 0 6px color-mix(in srgb, var(--tint) 8%, transparent),
-    0 8px 20px #0003;
+  box-shadow: 5px 5px var(--offset);
 }
 .block > header {
   display: flex;
   height: 46px;
   gap: 10px;
   align-items: center;
-  background: color-mix(in srgb, var(--tint) 9%, #212532);
-  border-bottom: 1px solid #ffffff0e;
+  background: color-mix(in srgb, var(--tint) 6%, var(--raised));
+  border-bottom: 1px solid var(--line);
   padding: 0 11px 0 15px;
-  border-radius: 12px 12px 0 0;
   color: var(--tint);
 }
 .block > header strong {
-  color: #f1f3fa;
+  color: var(--fg);
   font-size: 15px;
   font-weight: 600;
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.block.chosen > header {
+  background: var(--klein);
+  color: white;
+}
+.block.chosen > header :is(strong, button:not(.count)) {
+  color: white;
+}
+.block.chosen > header button:not(.count):hover {
+  background: #ffffff24;
+}
+.block > header .split {
+  color: var(--a);
+}
+.block > header button + button {
+  margin-left: -5px;
+}
+.block > header strong {
+  min-width: 0;
 }
 .block > header button {
   color: var(--muted);
@@ -107,7 +124,6 @@
   transform: translate(-50%, -50%);
   padding: 0;
   z-index: 3;
-  border-radius: 50%;
   cursor: crosshair;
   font-size: 13px;
 }
@@ -120,21 +136,88 @@
 .pin::before {
   content: '';
   display: block;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
+  width: 11px;
+  height: 11px;
   background: var(--wire);
-  box-shadow: 0 0 0 3px #1c2029;
+  box-shadow: 0 0 0 3px var(--surface);
   transition: transform 0.12s;
 }
 .block .pin:hover::before,
 .linking .pin:hover::before {
-  transform: scale(1.5);
+  transform: scale(1.3);
 }
 .pin span {
   pointer-events: none;
   position: absolute;
-  color: #c7cede;
+  color: var(--muted);
+}
+.block .pin:hover {
+  background: transparent;
+}
+.block .pin.part:not(.plugged)::before {
+  background: var(--surface);
+  border: 2px solid var(--wire);
+}
+.block:not(.train) .pin.part span {
+  left: 23px;
+  display: none;
+  color: white;
+  background: var(--klein);
+  padding: 4px 7px;
+  font-size: 12px;
+  box-shadow: 2px 2px var(--offset);
+}
+.block:not(.train) .pin.part:is(:focus-visible, :hover) span,
+.linking .block:not(.train) .pin.part.suggested span {
+  display: block;
+}
+.linking .block .pin.suggested::before {
+  outline: 2px solid var(--a);
+  outline-offset: 2px;
+}
+.block .prop.provided {
+  border-left: 3px solid var(--a);
+}
+.block .prop.provided b {
+  color: var(--a);
+}
+.block .train-meta button {
+  border: 1px solid var(--line);
+}
+.train-meta b,
+.block .prop b {
+  font-family: var(--mono), var(--sans);
+}
+.block .prop:focus-visible {
+  outline-offset: 0;
+}
+.block .pin.in b {
+  color: var(--error);
+}
+.block .properties {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sample-strip,
+.sample-placeholder {
+  height: 63px;
+  background: var(--raised);
+  color: var(--a);
+  border: 1px solid var(--line);
+  padding: 4px;
+  gap: 4px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.sample-strip img {
+  max-width: 100%;
+  min-width: 0;
+  height: 100%;
+  flex: 1;
+  object-fit: contain;
+}
+.sample-placeholder span {
+  font-size: 12px;
 }
 .pin.in span {
   left: 29px;
@@ -144,7 +227,7 @@
 }
 .pin b {
   font-weight: 400;
-  color: #edab93;
+  color: var(--error);
   margin-left: 4px;
 }
 .block .properties {
@@ -156,19 +239,20 @@
   gap: 6px;
 }
 .block .prop {
-  padding: 5px 9px;
+  border-color: var(--line);
+  padding: 4px 7px;
   gap: 6px;
   width: 100%;
   min-width: 0;
   overflow: hidden;
-  background: #191e28;
+  background: var(--raised);
   height: 32px;
   font-size: 12.5px;
-  border-radius: 6px;
-  color: #aab4c7;
+  color: var(--muted);
 }
 .block .prop:hover {
-  background: #303746;
+  background: var(--raised);
+  border-color: var(--border);
 }
 .block .prop b,
 .train-meta b {
@@ -180,7 +264,7 @@
   text-overflow: ellipsis;
 }
 .block .prop b.missing {
-  color: #8cbbe4;
+  color: var(--a);
 }
 .block .prop .toggle {
   margin-left: auto;
@@ -198,11 +282,11 @@
   min-width: 0;
   font-size: 13px;
   padding: 6px 8px;
-  background: #191e28;
+  background: var(--raised);
 }
 .train-meta small {
   font-size: 12px;
-  color: #aeb7ca;
+  color: var(--muted);
 }
 .block .target {
   position: absolute;
@@ -221,27 +305,23 @@
   margin: 44px 14px 12px;
   padding: 19px 0;
   background: var(--deep);
-  border-radius: 7px;
   color: var(--sub);
   font-size: 13px;
   text-align: center;
 }
-.block.train.folded .pin {
+.block.folded:is(.model, .train, .dataset, .subset, .runtime) .pin.in,
+.block.train.folded .pin.out {
   pointer-events: none;
   height: 5px;
 }
-.block.train.folded .pin::before {
+.block.folded:is(.model, .train, .dataset, .subset, .runtime) .pin.in::before,
+.block.train.folded .pin.out::before {
   width: 7px;
   height: 5px;
-  border-radius: 1px;
   box-shadow: none;
-}
-.folded header {
-  border-radius: 12px;
 }
 .block.compact:not(.folded) header {
   height: 100%;
-  border-radius: 12px;
 }
 .block.compact:not(.folded) header strong {
   font-size: 23px;
@@ -250,14 +330,14 @@
   position: absolute;
   pointer-events: none;
   border: 1px solid var(--a);
-  background: #76dece19;
+  background: var(--tint-bg);
 }
 .hud {
   position: absolute;
   display: flex;
   align-items: center;
   gap: 2px;
-  color: #b5bfd1;
+  color: var(--muted);
   z-index: 3;
 }
 button.hud:hover:not(:disabled) {
@@ -275,8 +355,8 @@ button.hud:hover:not(:disabled) {
   min-width: 31px;
 }
 .tools button.picked {
-  background: #76dece1a;
-  color: var(--a);
+  background: var(--klein);
+  color: white;
 }
 .tools i {
   width: 1px;
@@ -297,20 +377,12 @@ button.hud:hover:not(:disabled) {
   right: 17px;
   width: 119px;
   height: 74px;
-  background: #1b1f2a;
+  background: var(--panel);
   color: #333;
   cursor: crosshair;
 }
 .port-menu {
   max-height: 310px;
-}
-.stage .empty {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  border: 1px dashed var(--border);
-  padding: 14px 21px;
 }
 @container (max-width:470px) {
   .mini {
@@ -324,15 +396,14 @@ main {
 .cluster {
   pointer-events: none;
   position: absolute;
-  background: #90b5de06;
-  border: 1px dashed #728cb26b;
-  border-radius: 15px;
+  background: var(--tint-bg);
+  border: 1px dashed var(--border);
 }
 .cluster button {
   pointer-events: auto;
   cursor: grab;
   font-size: 14px;
-  color: #a8bbd2;
+  color: var(--muted);
   position: absolute;
   top: 4px;
   left: 9px;
@@ -341,9 +412,9 @@ main {
   opacity: 0.72;
 }
 .block > header button.count {
-  border-radius: 10px;
   color: var(--warn);
-  background: #e1a96624;
+  background: var(--warn-bg);
+  border: 1px solid color-mix(in srgb, var(--warn) 48%, transparent);
   font-size: 12px;
   padding: 1px 6px;
   cursor: help;

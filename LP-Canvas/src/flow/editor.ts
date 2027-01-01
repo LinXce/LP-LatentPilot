@@ -6,8 +6,14 @@ import type { Block, Link, Params, Pin, Point, View, Workflow } from './types'
 import { notify, snapshot, specs } from '../client'
 import { archiveDraft, persistDraft, restore } from './storage'
 import { exchange } from './documents'
+import { makePart, parts } from './modules'
 export const doc = shallowRef(restore())
-export const selected = shallowRef<string[]>(doc.value.target ? [doc.value.target] : [])
+function firstSelection(w: Workflow) {
+  if (w.target) return [w.target]
+  const input = w.nodes.some((n) => n.kind === 'preview') && w.nodes.find((n) => n.kind === 'subset')
+  return input ? [input.id] : []
+}
+export const selected = shallowRef<string[]>(firstSelection(doc.value))
 export const current = computed(() => node(doc.value, selected.value.at(-1) ?? ''))
 export const choice = computed(() => selection(doc.value, current.value))
 export const catalog = computed(
@@ -135,7 +141,7 @@ export function replace(w: Workflow) {
   if (undoStack.length > 70) undoStack.shift()
   redoStack.length = 0
   doc.value = w
-  selected.value = w.target ? [w.target] : []
+  selected.value = firstSelection(w)
   selectionEdge.value = ''
   if (w.view) view.value = restoredView(w, viewport.value)
   else focus.value = { fit: true }
@@ -176,7 +182,17 @@ export function add(kind: string, at: Point, origin?: Pin) {
     position.x += 30
     position.y += 36
   }
-  const block = newBlock(kind, position.x, position.y)
+  const host =
+    origin?.side === 'in' && spec.module && origin.id === kind ? node(doc.value, origin.node) : undefined
+  const slot = host && parts(doc.value, host, specs.value).find((p) => p.kind === kind)
+  if (slot?.invalid) {
+    notify('请先检查该组件的现有连线')
+    return
+  }
+  const block =
+    host && slot
+      ? makePart(slot.source ?? host, kind, slot.fields, position.x, position.y)
+      : newBlock(kind, position.x, position.y)
   const next = { ...doc.value, nodes: [...doc.value.nodes, block] }
   if (origin) {
     const side = origin.side === 'in' ? 'out' : 'in'
@@ -194,13 +210,21 @@ export function add(kind: string, at: Point, origin?: Pin) {
       return
     }
   }
-  if (edit(next)) select(block.id)
+  if (edit(next)) {
+    select(block.id)
+    if (slot?.source) notify('已从原组件复制参数并切换连接，按 Ctrl Z 可撤销')
+  }
 }
 export function wire(a: Pin, b: Pin) {
   try {
     const edges = connect(doc.value, a, b, specs.value)
-    if (edges.length === doc.value.edges.length) notify('已替换原来的输入连接，按 Ctrl Z 可撤销')
-    edit({ edges })
+    const replaced = edges.length === doc.value.edges.length
+    const input = edges.at(-1)!
+    const host = node(doc.value, input.target)!
+    const fields = specs.value[input.port]?.module?.fields
+    if (!edit({ edges })) return
+    if (replaced) notify('已替换原来的输入连接，按 Ctrl Z 可撤销')
+    else if (fields?.some((k) => k in host.params)) notify('已改用组件参数，断开连线可恢复本地草稿')
   } catch (e) {
     notify(e)
   }

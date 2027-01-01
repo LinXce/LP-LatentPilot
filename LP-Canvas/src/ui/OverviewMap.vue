@@ -76,7 +76,7 @@ function recenter(e: PointerEvent) {
 .mini > div {
   pointer-events: none;
   position: absolute;
-  border: 1px solid #dfe7fc;
-  background: #ffffff0a;
+  border: 1px solid var(--a);
+  background: var(--tint-bg);
 }
 </style>

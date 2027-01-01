@@ -10,6 +10,7 @@ import type { Block } from '../flow/types'
 import { branchIndex } from '../flow/branches'
 import { specs } from '../client'
 import BlockCard from './BlockCard.vue'
+import BlankGraph from './BlankGraph.vue'
 const {
   size,
   visible,
@@ -45,6 +46,14 @@ watch(popup, async (p) => {
   }
 })
 const selectedIds = computed(() => new Set(selected.value))
+const wireTypes = computed(() => {
+  const start = pin.value
+  if (!start) return
+  if (start.side === 'out') return { side: 'in', types: [start.id] }
+  const source = branchIndex(doc.value).byId.get(start.node)
+  const input = source && specs.value[source.kind]?.inputs.find((s) => s.id === start.id)
+  return { side: 'out', types: input?.types ?? [] }
+})
 const options = computed(() => {
   const from = popup.value?.origin
   const kind = doc.value.nodes.find((n) => n.id === from?.node)?.kind ?? ''
@@ -69,6 +78,14 @@ const grouped = computed(() => items.value.some((n) => n.group && selectedIds.va
 const participants = computed(() => {
   const set = new Set(active.value)
   for (const edge of branchIndex(doc.value).outgoing.get(doc.value.target) ?? []) set.add(edge.target)
+  for (const n of doc.value.nodes)
+    if (
+      n.kind === 'preview' &&
+      branchIndex(doc.value)
+        .incoming.get(n.id)
+        ?.some((e) => set.has(e.source))
+    )
+      set.add(n.id)
   return set
 })
 const dense = computed(
@@ -131,7 +148,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
           :data-edge="e.key"
           :class="{ picked: selectionEdge === e.key }"
         >
-          <path :d="e.d" :stroke="e.stroke" :class="{ faint: !participants.has(e.target) }" />
+          <path :d="e.d" :stroke="e.stroke" :class="{ faint: doc.target && !participants.has(e.target) }" />
           <path :d="e.d" class="hit" />
         </g>
         <path v-if="trace" :d="trace" stroke="white" stroke-dasharray="5 5" />
@@ -153,6 +170,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
         :active="participants.has(n.id)"
         :class="{ dim: doc.target && !participants.has(n.id) }"
         :compact="compact"
+        :wire-types="wireTypes"
       />
     </div>
     <div
@@ -160,10 +178,7 @@ defineExpose({ place, menu, cancel, fitAll, arrange })
       class="marquee"
       :style="{ left: box.x + 'px', top: box.y + 'px', width: box.w + 'px', height: box.h + 'px' }"
     ></div>
-    <button v-if="!items.length" class="empty" @click="menu()">
-      <Plus :size="18" />
-      添加第一个节点
-    </button>
+    <BlankGraph v-if="!items.length" @add="menu()" />
     <div class="hud tools">
       <button aria-label="平移" title="平移" :class="{ picked: tool === 'pan' }" @click="tool = 'pan'">
         <Hand />

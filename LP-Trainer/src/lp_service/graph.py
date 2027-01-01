@@ -15,7 +15,7 @@ class Branch:
     """Verify only the requested upstream DAG, preserving incoming edge order."""
 
     def __init__(self, flow, target, scope="train"):
-        require(scope in ("train", "model", "dataset"), "未知检查范围")
+        require(scope in ("train", "model", "dataset", "preview"), "未知检查范围")
         require(
             isinstance(flow, dict) and type(flow.get("format")) is int and flow["format"] == 1,
             "无法执行此工作流版本",

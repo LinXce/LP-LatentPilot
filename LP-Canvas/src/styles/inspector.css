@@ -8,14 +8,11 @@
 .identity {
   justify-content: flex-start;
   height: 58px;
-  margin: -3px 0 12px;
-  border-top: 1px solid var(--line);
-  padding-top: 9px;
+  margin: -8px 0 4px;
 }
 .identity i {
   color: var(--tint);
   background: color-mix(in srgb, var(--tint) 11%, transparent);
-  border-radius: 8px;
   padding: 7px;
   display: flex;
 }
@@ -43,15 +40,15 @@
   font-weight: 500;
 }
 .inspector .scroll > div:not(:first-child) .section-name {
-  margin-top: 17px;
+  margin-top: 10px;
   border-top: 1px solid var(--line);
-  padding-top: 18px;
+  padding-top: 11px;
 }
 .field {
   padding: 6px 0;
   position: relative;
   font-size: 13px;
-  color: #d6dce8;
+  color: var(--fg);
 }
 .field.blocked {
   opacity: 0.6;
@@ -85,9 +82,8 @@
 }
 .field .detail {
   padding: 9px 11px;
-  border-radius: 6px;
-  background: #303745;
-  color: #bfccdf;
+  background: var(--raised);
+  color: var(--muted);
   overflow-wrap: anywhere;
   font-size: 12px;
   margin: 4px 0 8px;
@@ -106,8 +102,8 @@
   position: relative;
   width: 30px;
   height: 17px;
-  border-radius: 16px;
-  background: #424b5d;
+  background: var(--line);
+  border: 1px solid var(--border);
   padding: 0;
   flex: none;
 }
@@ -116,8 +112,7 @@
   content: '';
   height: 11px;
   width: 11px;
-  border-radius: 50%;
-  background: #c1cada;
+  background: var(--muted);
   top: 50%;
   left: 3px;
   transform: translateY(-50%);
@@ -125,14 +120,63 @@
 }
 .toggle.on,
 .toggle.on:not(:disabled):hover {
-  background: var(--a);
+  background: var(--klein);
+  border-color: var(--klein);
 }
 .toggle.on::after {
   left: 14px;
-  background: #17443b;
+  background: #fff;
 }
 
 .inspector .inspect-check {
   color: var(--a);
   margin-bottom: 0;
+}
+.module-box {
+  padding: 4px 7px;
+  font-size: 12px;
+  margin: 7px 0;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.module-bar,
+.module-entry {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+}
+.module-entry {
+  border-top: 1px solid var(--line);
+}
+.module-box button {
+  color: var(--a);
+  min-width: 0;
+  overflow: hidden;
+  justify-content: flex-start;
+  padding: 4px 2px;
+  gap: 4px;
+}
+.module-box :is(button, span):first-child {
+  margin-right: auto;
+}
+.module-bar button:first-child {
+  color: var(--fg);
+  font-weight: 600;
+}
+.module-bar span {
+  font: 11px var(--mono);
+  color: var(--muted);
+}
+.module-box .tip {
+  font-size: 12px;
+  margin: 0;
+  padding: 4px 0;
+}
+.module-note {
+  background: var(--raised);
+  color: var(--a);
+  border-left: 2px solid var(--a);
+  font-size: 12px;
+  padding: 7px 9px;
 }

@@ -3,7 +3,7 @@ export { enabled } from './conditional'
 import type { Block, Field, Value } from './types'
 import { adapterKey, modelKey, selection } from './graph'
 import { doc, patch } from './editor'
-import { snapshot } from '../client'
+import { snapshot, notify } from '../client'
 export function catalogFor(n: Block) {
   const [model, adapter] = selection(doc.value, n)
   const catalogs = snapshot.value.catalogs
@@ -47,4 +47,24 @@ export function parsed(text: string, f: Field): Value | undefined {
     return value
   }
   return text
+}
+
+export function commitField(n: Block, key: string, e: Event) {
+  const input = e.target as HTMLInputElement
+  const f = fieldsFor(n)[key]
+  try {
+    if (input.validity.badInput || input.validity.stepMismatch) throw Error('请输入有效数字')
+    let v = parsed(input.value, f)
+    if (f.type === 'list') {
+      const lines = input.value.split('\n').filter((s) => s.trim())
+      if (key.endsWith('.blocks') && lines.some((line) => !Number.isSafeInteger(Number(line))))
+        throw Error('请每行填写一个整数层号')
+      v = lines.length ? (key.endsWith('.blocks') ? lines.map(Number) : lines) : undefined
+    }
+    setField(n, key, v)
+  } catch (err) {
+    notify(err)
+    const v = n.params[key] ?? f.default
+    input.value = Array.isArray(v) ? v.join('\n') : String(v)
+  }
 }

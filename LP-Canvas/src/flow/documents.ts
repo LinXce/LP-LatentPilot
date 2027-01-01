@@ -1,15 +1,16 @@
 import type { Workflow } from './types.ts'
 import { offline, upstream } from './graph.ts'
+import { inlineParams } from './modules.ts'
 
 // Local drafts never belong to an engine request or an exported template.
 export function exchange(w: Workflow, engine: string): Workflow {
   return {
     ...w,
     engine: w.engine || engine,
-    canvas: typeof __CANVAS_VERSION__ === 'string' ? __CANVAS_VERSION__ : w.canvas,
+    ...(typeof __CANVAS_VERSION__ === 'string' ? { canvas: __CANVAS_VERSION__ } : {}),
     nodes: w.nodes.map((n) => {
       if (offline.capabilities.nodes[n.kind]?.version !== n.version) return n
-      const b = { ...n }
+      const b = { ...n, params: inlineParams(w, n) }
       delete b.drafts
       delete b.inactive
       return b

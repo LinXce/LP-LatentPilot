@@ -17,6 +17,7 @@ from lp_service.compiler import compile_branch
 from lp_service.errors import Problem
 from lp_service.inspection import check_inputs, inspect_branch
 from lp_service.native import import_native
+from lp_service.modules import MODULES
 from lp_service.resources import Roots
 from lp_trainer import config
 from lp_trainer.components.registry import REGISTRY
@@ -72,7 +73,15 @@ class ServiceChecks(unittest.TestCase):
                         if isinstance(value, str) and value.startswith("@"):
                             role, directory = aliases[value]
                             n["params"][field] = self.roots.reference(self.folder / directory, [role])
-                if case["state"] == "failed":
+                if case.get("scope") == "preview":
+                    compiled = compile_branch(self.roots, flow, case["target"], case["scope"])
+                    report, _ = inspect_branch(self.roots, compiled, case["scope"])
+                    self.assertEqual(report["state"], case["state"])
+                    self.assertEqual(len(report["examples"]), 6)
+                    self.assertEqual(report["examples"][1]["prompt"], "lake")
+                    self.assertTrue(report["examples"][1]["flip"])
+                    self.assertNotIn("models", report)
+                elif case["state"] == "failed":
                     with self.assertRaises(Problem):
                         self.compile(flow)
                 else:
@@ -86,6 +95,115 @@ class ServiceChecks(unittest.TestCase):
 
     def compile(self, w=None):
         return compile_branch(self.roots, self.flow if w is None else w, "train")
+
+    @staticmethod
+    def expand(w, host, kind, key=None):
+        key = key or kind
+        values = blocks(w)[host]["params"]
+        params = {k: values.pop(k) for k in MODULES[kind].fields if k in values}
+        w["nodes"].append(dict(id=key, kind=kind, version=1, params=params))
+        w["edges"].append(dict(source=key, out=kind, target=host, port=kind))
+        return params
+
+    def test_expanded_graph_is_lossless_for_both_models_and_methods(self):
+        for base, adapter in REGISTRY.matrix:
+            with self.subTest(base=base, adapter=adapter):
+                raw = copy.deepcopy(self.raw)
+                raw["components"] = dict(base_model=base, adapter=adapter)
+                if adapter == "lokr":
+                    raw.pop("lora", None)
+                    raw["lokr"] = {"rank": 4}
+                raw["model"].update({k: "model/" + k for k in ("transformer", "vae", "text_encoder", "tokenizer")})
+                raw["data"].update(flip=True, caption_format="fixed", fixed_caption="test", buckets=True)
+                raw["training"].update(
+                    loss="huber", huber_delta=0.3, weighting="none", timestep="uniform",
+                    ema_window=0.1, schedule="cosine", warmup_steps=1,
+                )
+                raw["runtime"].update(cache_dir="cache/enc", ram_cache_mib=120)
+                raw["sample"] = dict(prompts=["sky"], negative_prompt="text", at_end=True)
+                w = import_native(self.roots, tomli_w.dumps(raw), self.base)
+                before = self.compile(w)
+                for kind, part in MODULES.items():
+                    host = "set0" if part.host == "subset" else part.host
+                    self.assertTrue(self.expand(w, host, kind), kind)
+                after = self.compile(w)
+                self.assertEqual((after.native, after.cfg, after.key), (before.native, before.cfg, before.key))
+                self.assertEqual(after.sources["training.huber_delta"], "loss")
+                self.assertEqual(after.sources["data.flip"], "augment")
+                self.assertEqual(self.compile(import_native(self.roots, after.native)).cfg, after.cfg)
+                model = compile_branch(self.roots, w, "model", "model")
+                self.assertEqual(model.sources["model.transformer"], "dit")
+                self.assertEqual(model.cfg["model"], after.cfg["model"])
+
+    def test_modules_reject_conflicting_fields_and_wrong_owners(self):
+        params = self.expand(self.flow, "train", "loss")
+        params["training.loss"] = "mae"
+        self.assertEqual(self.compile().cfg["training"]["loss"], "mae")
+        blocks(self.flow)["train"]["params"]["training.weighting"] = "eps"
+        with self.assertRaisesRegex(Problem, "重复设置"):
+            self.compile()
+        del blocks(self.flow)["train"]["params"]["training.weighting"]
+        params["training.batch_size"] = 10
+        with self.assertRaises(Problem) as error:
+            self.compile()
+        self.assertEqual(error.exception.info["node"], "loss")
+        del params["training.batch_size"]
+        self.flow["edges"][-1]["port"] = "noise"
+        with self.assertRaisesRegex(Problem, "端口类型不匹配"):
+            self.compile()
+
+    def test_different_subset_expansion_orders_produce_identical_toml(self):
+        raw = copy.deepcopy(self.raw)
+        raw["data"] = dict(resolution=64, repeats=3, subsets=[
+            dict(directory="data", caption_format="fixed", fixed_caption="first", flip=True),
+            dict(directory="second", repeats=1, caption_format="fixed", fixed_caption="second", flip=True),
+        ])
+        w = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        before = self.compile(w)
+        self.expand(w, "set0", "caption", "words0")
+        self.expand(w, "set0", "augment", "flip0")
+        self.expand(w, "set1", "augment", "flip1")
+        self.expand(w, "set1", "caption", "words1")
+        after = self.compile(w)
+        self.assertEqual((after.cfg, after.key), (before.cfg, before.key))
+        self.assertEqual(after.native, before.native)
+        self.assertEqual(after.sources["data.subsets.0.flip"], "flip0")
+        self.assertEqual(after.sources["data.subsets.1.flip"], "flip1")
+
+    def test_data_preview_uses_subset_scoped_modules_and_no_model(self):
+        raw = copy.deepcopy(self.raw)
+        raw["data"] = dict(resolution=64, subsets=[
+            dict(directory="data", caption_format="fixed", fixed_caption="first", flip=True),
+            dict(directory="second", caption_format="fixed", fixed_caption="second"),
+        ])
+        w = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        self.expand(w, "set0", "caption", "words0")
+        self.expand(w, "set1", "caption", "words1")
+        self.expand(w, "set0", "augment")
+        w["edges"].append(dict(source="augment", target="set1", port="augment", out="augment"))
+        c = self.compile(w)
+        self.assertEqual(c.sources["data.subsets.1.flip"], "augment")
+        self.assertEqual(c.sources["data.subsets.1.fixed_caption"], "words1")
+        self.assertEqual([s["fixed_caption"] for s in c.cfg["data"]["subsets"]], ["first", "second"])
+        w["nodes"].append(dict(id="see", kind="preview", version=1, params={}))
+        w["edges"].append(dict(source="dataset", target="see", port="data", out="data"))
+        blocks(w)["model"]["params"]["model.root"] = "invalid"
+        c = compile_branch(self.roots, w, "see", "preview")
+        result, _ = inspect_branch(self.roots, c, "preview")
+        self.assertEqual(result["state"], "ready")
+        self.assertNotIn("models", result)
+        self.assertNotIn("native", result)
+        self.assertEqual(len(result["examples"]), 6)
+        self.assertEqual([x["flip"] for x in result["examples"][:2]], [False, True])
+        self.assertEqual(result["examples"][0]["prompt"], "first")
+        self.assertTrue(result["examples"][0]["jpeg"].startswith("/9j/"))
+        self.assertEqual(result["dataset"]["image_files"], 6)
+        with self.assertRaises(Problem):
+            compile_branch(self.roots, w, "see", "train")
+        blocks(w)["words1"]["params"].pop("data.fixed_caption")
+        with self.assertRaises(Problem) as error:
+            compile_branch(self.roots, w, "see", "preview")
+        self.assertEqual(error.exception.info["node"], "words1")
 
     def test_eight_round_trips(self):
         for model, method in REGISTRY.matrix:

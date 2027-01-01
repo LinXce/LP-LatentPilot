@@ -22,10 +22,12 @@ import { panel, activeCount, paused, refresh, pending, busy, enqueue } from './r
 import ServiceSettings from './ui/ServiceSettings.vue'
 import NativeImport from './ui/NativeImport.vue'
 import CheckDialog from './ui/CheckDialog.vue'
-import { showCheck, preflight, importDialog } from './flow/preflight'
+import { showCheck, preflight, importDialog, canPreview } from './flow/preflight'
 import Canvas from './ui/Canvas.vue'
 import Library from './ui/Library.vue'
 import Inspector from './ui/Inspector.vue'
+import PixelGlyph from './ui/PixelGlyph.vue'
+import { theme, setTheme } from './theme'
 import {
   doc,
   edit,
@@ -48,7 +50,7 @@ import {
   leaveSnapshot,
 } from './flow/editor'
 import { derive, creating } from './run/history'
-import { templates } from './flow/templates'
+import { availableTemplates } from './flow/templates'
 import { blank, readWorkflow } from './flow/graph'
 import { notify, toast, online, connecting, reason, reconnect, snapshot } from './client'
 const version = __CANVAS_VERSION__
@@ -58,6 +60,13 @@ const files = ref(false),
   picker = ref<HTMLInputElement>()
 const targets = computed(() => doc.value.nodes.filter((n) => n.kind === 'train'))
 const chosen = computed(() => targets.value.find((n) => n.id === doc.value.target))
+const previewTarget = computed(() => {
+  if (targets.value.length) return
+  const previews = doc.value.nodes.filter((n) => n.kind === 'preview')
+  return (
+    previews.find((n) => selected.value.includes(n.id)) ?? (previews.length === 1 ? previews[0] : undefined)
+  )
+})
 const mismatched = computed(
   () => doc.value.engine && doc.value.engine !== snapshot.value.capabilities.engine_version,
 )
@@ -151,7 +160,7 @@ function togglePanel() {
   <div class="app" @pointerdown="!($event.target as Element).closest('.file') && (files = false)">
     <header class="topbar">
       <div class="brand">
-        <img src="/mark.svg" width="30" alt="" />
+        <img src="/mark.svg" width="34" alt="" />
         <strong>LP Canvas</strong>
       </div>
       <div v-if="!readonly" class="file">
@@ -173,7 +182,11 @@ function togglePanel() {
             <FilePlus2 />
             空白工作流
           </button>
-          <button v-for="t in templates" :key="t.title" @click="replace(t.create())">
+          <button
+            v-for="t in availableTemplates(snapshot.capabilities.features)"
+            :key="t.title"
+            @click="replace(t.create())"
+          >
             <Workflow />
             {{ t.title }}
           </button>
@@ -215,6 +228,26 @@ function togglePanel() {
         <i :class="{ lit: online }" />
         {{ connecting ? '连接中' : online ? '引擎已连接' : '离线编辑' }}
       </button>
+      <div role="group" aria-label="显示主题" class="theme-switch">
+        <button
+          aria-label="浅色主题"
+          title="浅色主题"
+          :aria-pressed="theme === 'light'"
+          @click="setTheme('light')"
+        >
+          <PixelGlyph name="sun" />
+          <span>LIGHT</span>
+        </button>
+        <button
+          aria-label="深色主题"
+          title="深色主题"
+          :aria-pressed="theme === 'dark'"
+          @click="setTheme('dark')"
+        >
+          <PixelGlyph name="moon" />
+          <span>DARK</span>
+        </button>
+      </div>
       <select
         :disabled="readonly"
         aria-label="训练目标"
@@ -230,12 +263,19 @@ function togglePanel() {
       </select>
       <button
         class="primary"
-        :disabled="readonly || !online || !snapshot.capabilities.features.includes('checks')"
-        title="检查所选训练任务"
-        @click="preflight()"
+        :disabled="
+          readonly ||
+          !online ||
+          !snapshot.capabilities.features.includes('checks') ||
+          (!!previewTarget && !canPreview)
+        "
+        :title="
+          previewTarget ? (canPreview ? '预览数据集' : '请连接支持数据预览的引擎') : '检查所选训练任务'
+        "
+        @click="previewTarget ? preflight('preview', previewTarget.id) : preflight()"
       >
         <CircleCheck />
-        预检
+        {{ previewTarget ? '预览数据' : '预检' }}
         <span v-if="targets.length > 1 && chosen" class="wide branch-label">
           {{ chosen.label || '训练 ' + (targets.indexOf(chosen) + 1) }}
         </span>

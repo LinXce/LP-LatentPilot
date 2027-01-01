@@ -11,7 +11,7 @@ test('template has one executable six-node branch', () => {
   assert.equal(w.edges.length, 5)
   assert.deepEqual(selection(w), ['moss_image_base', 'lora'])
   assert.deepEqual(readWorkflow(JSON.stringify(w)), w)
-  assert.equal(Object.keys(specs).length, 14)
+  assert.equal(Object.keys(specs).length, 29)
 })
 test('catalog and native selection cover the four supported pairs', () => {
   for (const pair of offline.capabilities.components.compatibility) {

@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import Modal from './Modal.vue'
+import ModuleInputs from './ModuleInputs.vue'
+import PixelGlyph from './PixelGlyph.vue'
+import { acceptsField, effective, parts } from '../flow/modules'
 import PathPicker from './PathPicker.vue'
-import { preflight } from '../flow/preflight'
+import { canPreview, preflight } from '../flow/preflight'
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   Search,
@@ -26,7 +29,7 @@ import {
   focusField,
   edit,
 } from '../flow/editor'
-import { catalogFor, enabled, fieldsFor, setField, parsed } from '../flow/fields'
+import { catalogFor, enabled, fieldsFor, setField, commitField } from '../flow/fields'
 import { computeConflicts } from '../flow/conditional'
 import { specs, notify, online } from '../client'
 import { label, display, quick } from '../flow/labels'
@@ -35,7 +38,7 @@ import { observation, recentFor } from '../run/observers'
 import { observe } from '../run/state'
 import { statuses } from '../run/protocol'
 import { hints } from '../flow/hints'
-import { users, isolate, targetFor } from '../flow/branches'
+import { users, isolate, targetFor, branchIndex } from '../flow/branches'
 import { select, focus } from '../flow/editor'
 import { shortKey } from '../flow/fields'
 const needle = ref(''),
@@ -61,7 +64,9 @@ watch(
 )
 const unavailable = computed(() => {
   const n = current.value
-  return n?.kind === 'runtime' ? computeConflicts(catalogFor(n), n.params) : new Map<string, string[]>()
+  return n && ['runtime', 'precision'].includes(n.kind)
+    ? computeConflicts(catalogFor(n), effective(doc.value, n))
+    : new Map<string, string[]>()
 })
 const modeReasons = computed(() => [...new Set([...unavailable.value.values()].flat())].join('。'))
 const warnings = computed(() =>
@@ -98,13 +103,35 @@ function reorder(i: number, delta: number) {
   ;[edges[a], edges[b]] = [edges[b], edges[a]]
   edit({ edges })
 }
+const bound = computed(
+  () =>
+    new Set(
+      current.value
+        ? parts(doc.value, current.value, specs.value).flatMap((p) => (p.source ? p.fields : []))
+        : [],
+    ),
+)
+const moduleHost = computed(() => {
+  const kind = current.value && specs.value[current.value.kind]?.module?.host
+  return kind && specs.value[kind]?.title
+})
+const connectedHosts = computed(() =>
+  current.value && moduleHost.value
+    ? (branchIndex(doc.value).outgoing.get(current.value.id)?.length ?? 0)
+    : 0,
+)
 const fields = computed(() => {
   const n = current.value
   if (!n) return []
   if (n.version !== specs.value[n.kind]?.version) return []
   const common = (quick[n.kind] ?? []).map((k) => shortKey(n, k))
   return Object.entries(fieldsFor(n))
-    .filter(([k, f]) => f.owner === n.kind && !['output.directory', 'data.subsets'].includes(k))
+    .filter(
+      ([k, f]) =>
+        acceptsField(n.kind, k, f.owner, specs.value[n.kind]) &&
+        !bound.value.has(k) &&
+        !['output.directory', 'data.subsets'].includes(k),
+    )
     .map(([k, f]) => ({
       key: k,
       f,
@@ -114,36 +141,17 @@ const fields = computed(() => {
         enabled(k, n.params) &&
         (k !== 'sample.use_ema' ||
           !affected.value.length ||
-          affected.value.some((t) => Number(t.params['training.ema_window'] ?? 0) > 0)),
+          affected.value.some((t) => Number(effective(doc.value, t)['training.ema_window'] ?? 0) > 0)),
       order: common.indexOf(k) < 0 ? 99 : common.indexOf(k),
     }))
     .filter((o) => (o.key + label(o.key) + o.f.detail).toLowerCase().includes(needle.value.toLowerCase()))
     .sort((a, b) => a.order - b.order)
 })
-function change(e: Event, key: string) {
-  const n = current.value!,
-    input = e.target as HTMLInputElement
-  const f = fieldsFor(n)[key]
-  try {
-    if (input.validity.badInput || input.validity.stepMismatch) throw Error('请输入有效数字')
-    let v = parsed(input.value, f)
-    if (f.type === 'list') {
-      const lines = input.value.split('\n').filter((s) => s.trim())
-      if (key.endsWith('.blocks') && lines.some((line) => !Number.isSafeInteger(Number(line))))
-        throw Error('请每行填写一个整数层号')
-      v = lines.length ? (key.endsWith('.blocks') ? lines.map(Number) : lines) : undefined
-    }
-    setField(n, key, v)
-  } catch (err) {
-    notify(err)
-    const v = n.params[key] ?? f.default
-    input.value = Array.isArray(v) ? v.join('\n') : String(v)
-  }
-}
 const askReset = ref(false)
 const cleared = computed(() =>
   Object.keys(current.value?.params || {}).filter(
     (k) =>
+      !bound.value.has(k) &&
       !k.startsWith('components.') &&
       k !== 'output.name' &&
       k !== 'model.search_dirs' &&
@@ -153,7 +161,11 @@ const cleared = computed(() =>
 function reset() {
   const n = current.value!
   const keep = Object.entries(n.params).filter(([k]) => !cleared.value.includes(k))
-  patch(n.id, { params: Object.fromEntries(keep), inactive: undefined })
+  const hidden = Object.entries(n.inactive ?? {}).filter(([k]) => bound.value.has(k))
+  patch(n.id, {
+    params: Object.fromEntries(keep),
+    inactive: hidden.length ? Object.fromEntries(hidden) : undefined,
+  })
   askReset.value = false
 }
 function duplicateSelection() {
@@ -164,6 +176,7 @@ function duplicateSelection() {
 <template>
   <aside class="inspector pane">
     <div class="pane-title">
+      <i class="pixel-tile"><PixelGlyph name="sliders" :size="16" /></i>
       <strong>节点参数</strong>
       <button title="收起参数" @click="inspector = false"><PanelRightClose :size="17" /></button>
     </div>
@@ -191,6 +204,18 @@ function duplicateSelection() {
         <input v-model="needle" placeholder="搜索参数 / 原生字段" />
       </label>
       <div class="scroll" :key="current.id">
+        <ModuleInputs :host="current" />
+        <p v-if="moduleHost" class="module-note">
+          <template v-if="connectedHosts">
+            已接入 {{ connectedHosts }} 个「{{ moduleHost }}」{{
+              affected.length ? ' · ' + affected.length + ' 个训练目标' : ''
+            }}
+          </template>
+          <template v-else>尚未连接。请将输出接入「{{ moduleHost }}」。</template>
+        </p>
+        <p v-if="moduleHost && specs[current.kind]?.module?.host === 'model'" class="tip">
+          可指定本地分件，留空时沿用底模的搜索目录和补件设置。
+        </p>
         <p v-for="(h, i) in warnings" :key="'warning' + i" class="warning hint">{{ h.message }}</p>
         <p v-if="current.kind === 'runtime' && !affected.length" class="warning hint">
           将「资源」输出连到训练任务的「运行资源」输入，设置才会生效。
@@ -314,7 +339,7 @@ function duplicateSelection() {
                 :id="'in-' + o.key"
                 :value="o.value"
                 :disabled="readonly || !o.allowed"
-                @change="change($event, o.key)"
+                @change="commitField(current!, o.key, $event)"
               >
                 <option
                   v-for="v in o.f.choices"
@@ -339,7 +364,7 @@ function duplicateSelection() {
                 :value="(o.value as string[]).join('\n')"
                 :disabled="readonly"
                 placeholder="每行一项"
-                @change="change($event, o.key)"
+                @change="commitField(current!, o.key, $event)"
               ></textarea>
               <input
                 v-else
@@ -348,12 +373,30 @@ function duplicateSelection() {
                 :disabled="readonly || !o.allowed"
                 :type="o.f.type === 'str' ? 'text' : 'number'"
                 step="any"
-                @change="change($event, o.key)"
+                @change="commitField(current!, o.key, $event)"
               />
             </div>
           </div>
         </div>
-        <p v-if="!fields.length" class="tip">{{ needle ? '没有匹配的参数' : '此节点没有可编辑参数' }}</p>
+        <template v-if="current.kind === 'preview'">
+          <p class="tip">
+            {{
+              canPreview
+                ? '查看分桶裁剪、水平翻转、蒙版处理和字幕。仅在点击时读取已绑定的数据集。'
+                : '请连接支持数据预览的引擎。'
+            }}
+          </p>
+          <button
+            class="primary"
+            :disabled="!canPreview || readonly || !!warnings.length"
+            @click="preflight('preview', current.id)"
+          >
+            预览处理结果
+          </button>
+        </template>
+        <p v-else-if="!fields.length" class="tip">
+          {{ needle ? '没有匹配的参数' : '此节点没有可编辑参数' }}
+        </p>
       </div>
       <button
         v-if="['model', 'dataset'].includes(current.kind)"

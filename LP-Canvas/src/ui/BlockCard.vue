@@ -2,37 +2,66 @@
 import { hints } from '../flow/hints'
 import { computed } from 'vue'
 import Observation from '../run/Observation.vue'
-import { ChevronDown, ChevronRight, Folder, ChevronsRight, ChevronUp } from '@lucide/vue'
+import InlineField from './InlineField.vue'
+import {
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  ChevronsRight,
+  ChevronUp,
+  UnfoldHorizontal,
+  FoldHorizontal,
+  ScanEye,
+} from '@lucide/vue'
 import { specs, roots } from '../client'
+import { parts } from '../flow/modules'
+import { toggleParts } from '../flow/moduleActions'
+import { canPreview, preflight, previewFor, reopenPreview } from '../flow/preflight'
 import type { Block } from '../flow/types'
 import { doc, patch, jump, readonly, edit } from '../flow/editor'
 import { color, height, icons, width, socketY } from '../flow/visual'
 import { quick, display, label } from '../flow/labels'
-import { fieldsFor, shortKey, setField } from '../flow/fields'
-const props = defineProps<{ n: Block; chosen: boolean; active: boolean; compact: boolean }>()
+import { fieldsFor, shortKey, setField, enabled } from '../flow/fields'
+const props = defineProps<{
+  n: Block
+  chosen: boolean
+  active: boolean
+  compact: boolean
+  wireTypes?: { side: string; types: string[] }
+}>()
 const n = computed(() => props.n)
 const spec = computed(() => specs.value[n.value.kind])
 const title = computed(() => n.value.label || spec.value?.title || n.value.kind)
 const training = computed(() => n.value.kind === 'train')
+const preview = computed(() => (n.value.kind === 'preview' ? previewFor(n.value.id) : undefined))
+const modules = computed(() => parts(doc.value, n.value, specs.value))
+const expanded = computed(() => modules.value.every((p) => p.source))
+const connected = computed(() => new Set(modules.value.filter((p) => p.source).map((p) => p.kind)))
+const ownerFor = (key: string) =>
+  modules.value.find((p) => p.source && p.fields.includes(key))?.source ?? n.value
 const warnings = computed(() => hints(doc.value, n.value, spec.value, fieldsFor(n.value)))
 const rows = computed(() => {
   if (spec.value?.version !== n.value.version) return []
   const fields = fieldsFor(n.value)
-  return (quick[n.value.kind] ?? [])
+  const keys =
+    n.value.kind === 'caption' && n.value.params['data.caption_format'] === 'fixed'
+      ? ['data.caption_format', 'data.fixed_caption', 'data.prefix']
+      : (quick[n.value.kind] ?? [])
+  return keys
     .map((k) => {
       const key = shortKey(n.value, k),
         field = fields[key],
-        v = n.value.params[key] ?? field?.default
+        v = ownerFor(key).params[key] ?? field?.default
       const path = !!field?.path
       const text =
         path && v ? (roots.value.find((x) => x.ref === v)?.name ?? String(v).split('/').at(-1)) : display(v)
       const short = key === 'runtime.compute_mode' && v === 'fast_int8' ? 'INT8 加速' : text
       return { key, field, v, path, text, short }
     })
-    .filter((row) => row.field)
+    .filter((row) => row.field && enabled(row.key, ownerFor(row.key).params))
 })
 function openField(key: string) {
-  jump(n.value.id, key)
+  jump(ownerFor(key).id, key)
 }
 function chooseTarget() {
   edit({ target: n.value.id })
@@ -57,6 +86,15 @@ function chooseTarget() {
       <component :is="icons[n.kind] || icons.unknown" :size="19" />
       <strong>{{ title }}</strong>
       <button
+        v-if="modules.length && !compact && !readonly"
+        class="split"
+        :title="expanded ? '合并组件' : '拆分组件'"
+        :aria-label="expanded ? '合并组件' : '拆分组件'"
+        @click="toggleParts(n, expanded)"
+      >
+        <component :is="expanded ? FoldHorizontal : UnfoldHorizontal" :size="15" />
+      </button>
+      <button
         v-if="warnings.length"
         class="count"
         :title="warnings.map((h) => h.message).join('，')"
@@ -78,7 +116,16 @@ function chooseTarget() {
       <button
         v-for="(s, i) in side === 'in' ? spec?.inputs : spec?.outputs"
         :key="s.id"
-        :class="['pin', side]"
+        :class="[
+          'pin',
+          side,
+          {
+            part: s.module,
+            plugged: connected.has(s.id),
+            suggested: wireTypes?.side === side && s.types.some((t) => wireTypes?.types.includes(t)),
+          },
+        ]"
+        :title="s.label + (side === 'in' ? ' 输入' : ' 输出')"
         :style="{ top: socketY(n, side, i) + 'px', '--wire': color(s.id) }"
         :aria-label="title + ' ' + s.label + (side === 'in' ? ' 输入' : ' 输出')"
         :data-pin="s.id"
@@ -105,20 +152,65 @@ function chooseTarget() {
           <ChevronsRight :size="15" />
         </button>
       </template>
-      <div v-else-if="rows.length" :class="['properties', { top: !spec?.inputs.length }]">
+      <div v-else-if="rows.length" class="properties">
+        <template v-for="r in rows.slice(0, height(n) >= 208 ? 3 : 2)" :key="r.key">
+          <InlineField
+            v-if="
+              spec?.module && (r.field.choices.length || r.field.type === 'int' || r.field.type === 'float')
+            "
+            :node="n"
+            :name="r.key"
+            :field="r.field"
+            @open="openField(r.key)"
+          />
+          <button
+            v-else
+            class="prop"
+            :title="String(r.text ?? '')"
+            :class="{ provided: ownerFor(r.key) !== n }"
+            @click="
+              typeof r.v === 'boolean' && ownerFor(r.key) === n
+                ? setField(n, r.key, !r.v)
+                : openField(r.key)
+            "
+          >
+            <span>{{ label(r.key) }}</span>
+            <i v-if="typeof r.v === 'boolean'" :class="['toggle', { on: r.v }]"></i>
+            <template v-else>
+              <b :class="{ missing: r.path && !r.text }">
+                {{
+                  r.short || (spec?.module?.host === 'model' ? '自动查找' : r.path ? '选择目录' : '未设置')
+                }}
+              </b>
+              <component :is="r.path ? Folder : ChevronRight" :size="13" />
+            </template>
+          </button>
+        </template>
+      </div>
+      <div v-else-if="n.kind === 'preview'" class="properties">
         <button
-          v-for="r in rows.slice(0, spec?.inputs.length ? 2 : 3)"
-          :key="r.key"
-          class="prop"
-          :title="String(r.text ?? '')"
-          @click="typeof r.v === 'boolean' ? setField(n, r.key, !r.v) : openField(r.key)"
+          v-if="preview?.examples"
+          class="sample-strip"
+          title="查看上次预览"
+          @click="reopenPreview(n.id)"
         >
-          <span>{{ label(r.key) }}</span>
-          <i v-if="typeof r.v === 'boolean'" :class="['toggle', { on: r.v }]"></i>
-          <template v-else>
-            <b :class="{ missing: r.path && !r.text }">{{ r.short || (r.path ? '选择目录' : '未设置') }}</b>
-            <component :is="r.path ? Folder : ChevronRight" :size="13" />
-          </template>
+          <img
+            v-for="(item, i) in preview.examples.slice(0, 3)"
+            :key="i"
+            :alt="item.name"
+            :src="'data:image/jpeg;base64,' + item.jpeg"
+          />
+        </button>
+        <div v-else class="sample-placeholder">
+          <ScanEye :size="24" />
+          <span>{{ warnings.length ? '请先连接数据集' : '检查裁剪、翻转与字幕' }}</span>
+        </div>
+        <button
+          class="outline"
+          :disabled="!canPreview || readonly || !!warnings.length"
+          @click="preflight('preview', n.id)"
+        >
+          {{ preview ? '刷新预览' : '预览处理结果' }}
         </button>
       </div>
       <Observation v-else-if="['chart', 'artifacts', 'gallery'].includes(n.kind)" :node="n" />

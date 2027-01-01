@@ -1,5 +1,6 @@
 import type { Block, Field, Spec, Workflow } from './types.ts'
 import { branchIndex, users } from './branches.ts'
+import { acceptsField, effective, parts } from './modules.ts'
 
 export type Hint = { message: string; field?: string; port?: string }
 export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Record<string, Field>) {
@@ -15,7 +16,7 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   }
   if (attached.some((e) => !spec.inputs.some((p) => p.id === e.port)))
     items.push({ message: '未知输入端口' })
-  const p = n.params
+  const p = effective(w, n)
   function missing(field: string, message: string) {
     if (!p[field]) items.push({ field, message })
   }
@@ -28,6 +29,8 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   if (n.kind === 'output') missing('output.parent', '请选择输出位置')
   if (n.kind === 'subset') {
     missing('data.directory', '请选择数据目录')
+  }
+  if (n.kind === 'caption' || n.kind === 'subset') {
     if (p['data.caption_format'] === 'fixed' && !String(p['data.fixed_caption'] ?? '').trim())
       items.push({ field: 'data.fixed_caption', message: '固定字幕不能为空' })
     if (p['data.caption_format'] === 'layout_json')
@@ -45,15 +48,18 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
       if (!timing && p['sample.at_end'] === false)
         items.push({ field: 'sample.at_end', message: '请指定至少一种采样时机' })
     } else if (timing) items.push({ field: 'sample.prompts', message: '请填写采样提示词' })
-    if (p['sample.use_ema'] && users(w, n.id).some((t) => !t.params['training.ema_window']))
+    if (p['sample.use_ema'] && users(w, n.id).some((t) => !effective(w, t)['training.ema_window']))
       items.push({ field: 'sample.use_ema', message: '部分分支未启用 EMA' })
   }
   if (p['lokr.factor'] === 1) items.push({ field: 'lokr.factor', message: 'LoKr 分解因子不能为 1' })
   if (p['lokr.rank'] === 0 && p['lokr.alpha'])
     items.push({ field: 'lokr.alpha', message: '完整第二矩阵需要 Alpha 为 0' })
-  for (const [key, value] of Object.entries(p)) {
+  const bound = new Set(parts(w, n).flatMap((p) => (p.source ? p.fields : [])))
+  for (const [key, value] of Object.entries(n.params)) {
+    if (bound.has(key)) continue
     const f = fields[key]
-    if (!f || f.owner !== n.kind) items.push({ field: key, message: '当前组合不支持 ' + key })
+    if (!f || !acceptsField(n.kind, key, f.owner, spec))
+      items.push({ field: key, message: '当前组合不支持 ' + key })
     else if (
       typeof value === 'number' &&
       ((f.minimum !== null && value < f.minimum) ||

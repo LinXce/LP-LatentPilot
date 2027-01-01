@@ -13,6 +13,7 @@ import {
   newBlock,
 } from '../src/flow/graph'
 import { differences, exchange } from '../src/flow/documents'
+import { acceptsField } from '../src/flow/modules'
 import { hints } from '../src/flow/hints'
 import { computeConflicts } from '../src/flow/conditional'
 import type { Workflow } from '../src/flow/types'
@@ -31,7 +32,7 @@ test('All templates round-trip, bind no absolute path and have compatible pins',
     for (const n of w.nodes) {
       const f = offline.catalogs[selection(w, n).join('/')].fields
       for (const k in n.params) {
-        assert.equal(f[k].owner, n.kind)
+        assert.ok(acceptsField(n.kind, k, f[k].owner, offline.capabilities.nodes[n.kind]))
         assert.ok(!f[k].path)
       }
       const hint = hints(w, n, offline.capabilities.nodes[n.kind], f)

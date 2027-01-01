@@ -1,0 +1,118 @@
+import { branchIndex } from './branches.ts'
+import { link, newBlock, offline } from './graph.ts'
+import { height, width } from './visual.ts'
+import type { Block, Params, Spec, Workflow } from './types.ts'
+
+export type Specs = Record<string, Spec>
+const bundled = offline.capabilities.nodes
+
+export function acceptsField(kind: string, key: string, owner: string, spec?: Spec) {
+  return spec?.module ? spec.module.host === owner && spec.module.fields.includes(key) : owner === kind
+}
+
+export function parts(w: Workflow, host: Block, specs: Specs = bundled) {
+  const spec = specs[host.kind]
+  if (!spec || spec.version !== host.version || !spec.inputs.some((p) => p.module)) return []
+  const { incoming, byId } = branchIndex(w)
+  const edges = incoming.get(host.id)
+  return spec.inputs.flatMap((pin) => {
+    const kind = pin.id
+    const part = specs[kind]?.module
+    if (!pin.module || !part || part.host !== host.kind) return []
+    const matches = edges?.filter((e) => e.port === kind)
+    const edge = matches?.[0]
+    const source = edge && byId.get(edge.source)
+    const valid =
+      source &&
+      matches?.length === 1 &&
+      source.kind === kind &&
+      source.version === specs[kind].version &&
+      edge?.out === kind
+    return [{ kind, fields: part.fields, source: valid ? source : undefined, invalid: !!edge && !valid }]
+  })
+}
+
+// Keep the compact values in the local draft. Only the connected source owns a
+// field in the engine request, even when that source uses an implicit default.
+export function inlineParams(w: Workflow, host: Block, specs: Specs = bundled) {
+  const bound = parts(w, host, specs).filter((p) => p.source)
+  if (!bound.length) return host.params
+  const result = { ...host.params }
+  for (const part of bound) for (const key of part.fields) delete result[key]
+  return result
+}
+
+export function effective(w: Workflow, host: Block, specs: Specs = bundled) {
+  const linked = parts(w, host, specs).filter((p) => p.source)
+  if (!linked.length) return host.params
+  const result = { ...host.params }
+  for (const { source, fields } of linked) {
+    for (const key of fields) {
+      if (key in source!.params) result[key] = source!.params[key]
+      else delete result[key]
+    }
+  }
+  return result
+}
+
+const pick = (values: Params | undefined, keys: string[]) =>
+  Object.fromEntries(Object.entries(values ?? {}).filter(([k]) => keys.includes(k)))
+
+// Dragging an input into empty space and splitting from the panel must start
+// with the same settings, including hidden values from conditional fields.
+export function makePart(source: Block, kind: string, fields: string[], x: number, y: number) {
+  const child = newBlock(kind, x, y, pick(source.params, fields))
+  const inactive = pick(source.inactive, fields)
+  if (Object.keys(inactive).length) child.inactive = inactive
+  return child
+}
+
+export function expandParts(w: Workflow, host: Block, specs: Specs, only?: string) {
+  const slots = parts(w, host, specs).filter((p) => !p.source && !p.invalid && (!only || p.kind === only))
+  if (!slots.length) throw Error('没有可拆分的组件')
+  const nodes = w.nodes.slice(),
+    edges = w.edges.slice()
+  let y = host.y - Math.max(0, slots.length - 1) * 112
+  for (const { kind, fields } of slots) {
+    const child = makePart(host, kind, fields, host.x - 306, y)
+    // Leave the user's layout alone. Find the next free space on the input side.
+    const column = nodes.filter((n) => child.x < n.x + width(n) + 34 && child.x + width(child) + 34 > n.x)
+    for (const n of column.sort((a, b) => a.y - b.y)) {
+      if (child.y + height(child) + 30 <= n.y) break
+      child.y = Math.max(child.y, n.y + height(n) + 30)
+    }
+    y = child.y + height(child) + 30
+    nodes.push(child)
+    edges.push(link(child.id, host.id, kind))
+  }
+  return { nodes, edges }
+}
+
+export function mergeParts(w: Workflow, host: Block, specs: Specs, only?: string) {
+  const selected = parts(w, host, specs).filter((p) => p.source && (!only || p.kind === only))
+  if (!selected.length) throw Error('没有可合并的组件')
+  const params = { ...host.params },
+    inactive = { ...host.inactive }
+  const remove = new Set<string>(),
+    ports = new Set<string>()
+  const { outgoing, incoming } = branchIndex(w)
+  for (const { kind, fields, source } of selected) {
+    const child = source!
+    if (incoming.has(child.id)) throw Error('组件含有额外输入，请先检查连线')
+    if (Object.keys(child.params).some((k) => !fields.includes(k)))
+      throw Error('组件含有无法合并的参数，请检查工作流')
+    for (const k of fields) {
+      delete params[k]
+      delete inactive[k]
+    }
+    Object.assign(params, child.params)
+    Object.assign(inactive, pick(child.inactive, fields))
+    if (outgoing.get(child.id)?.length === 1) remove.add(child.id)
+    ports.add(kind)
+  }
+  const next = { ...host, params, inactive: Object.keys(inactive).length ? inactive : undefined }
+  return {
+    nodes: w.nodes.filter((n) => !remove.has(n.id)).map((n) => (n.id === host.id ? next : n)),
+    edges: w.edges.filter((e) => !(e.target === host.id && ports.has(e.port)) && !remove.has(e.target)),
+  }
+}

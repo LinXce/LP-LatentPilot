@@ -135,7 +135,7 @@ def _inspect(roots, comp, scope, emit, check):
         output = cfg["output"]
         preview = f"{output['name']}-{date.today():%Y%m%d}-NNN"
         result.update(native=comp.native, preview=str(Path(output["parent"]) / preview))
-    if scope != "dataset":
+    if scope not in ("dataset", "preview"):
         with limited_to(authorized(roots)):
             plan = selection.model.plan(cfg["model"])
             _model_check(selection, cfg, plan, result, identity, emit, check)
@@ -143,6 +143,10 @@ def _inspect(roots, comp, scope, emit, check):
         tags = tag_digest(cfg["data"])
         rows = scan(cfg["data"], stride=selection.model.stride, check=check)
         result.update(dataset=summarize(rows), plan=asdict(training_plan(cfg["training"], rows)))
+        if scope == "preview":
+            from .preview import thumbnails
+
+            result["examples"] = thumbnails(rows, check)
         identity.update(data=input_identity(rows, tags), resume=resume_digest(cfg))
     if scope == "train":
         for kind in ("state", "weights"):

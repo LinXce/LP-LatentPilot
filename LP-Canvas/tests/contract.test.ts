@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import contract from './contract-v1.json' with { type: 'json' }
 import { offline, readWorkflow, selection } from '../src/flow/graph.ts'
 import { hints } from '../src/flow/hints.ts'
+import { exchange } from '../src/flow/documents.ts'
+import { effective } from '../src/flow/modules.ts'
 test('engine v1 examples retain valid or locally missing resources, flag wrong ports and protect newer documents', () => {
   assert.equal(contract.api, offline.capabilities.api)
   assert.equal(contract.workflow, offline.capabilities.workflow)
@@ -14,6 +16,14 @@ test('engine v1 examples retain valid or locally missing resources, flag wrong p
     }
     const w = read()
     assert.deepEqual(w, item.flow)
+    if (item.scope === 'preview') {
+      assert.equal(w.nodes.find((n) => n.id === item.target)?.kind, 'preview')
+      assert.equal(w.target, '')
+      const subset = w.nodes.find((n) => n.kind === 'subset')!
+      assert.equal(effective(w, subset)['data.fixed_caption'], 'lake')
+      assert.equal(effective(w, subset)['data.flip'], true)
+      assert.deepEqual(exchange(w, offline.capabilities.engine_version).nodes, w.nodes)
+    }
     const fields = offline.catalogs[selection(w).join('/')].fields
     const issues = w.nodes.flatMap((n) => hints(w, n, offline.capabilities.nodes[n.kind], fields))
     if (item.id === 'port') assert.ok(issues.some((h) => h.port === 'data'))

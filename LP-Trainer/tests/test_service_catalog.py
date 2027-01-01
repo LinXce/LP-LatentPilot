@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from lp_service.catalog import NODES, snapshot
+from lp_service.modules import MODULES
 from lp_service.resources import Roots
 from lp_trainer.config import schema
 
@@ -13,8 +14,15 @@ from lp_trainer.config import schema
 class ServiceCatalog(unittest.TestCase):
     def test_four_contracts_cover_native_schema_and_ports(self):
         snap = snapshot()
-        self.assertEqual((len(snap["catalogs"]), len(NODES)), (4, 14))
-        self.assertEqual(len(NODES["train"]["inputs"]), 7)
+        self.assertEqual((len(snap["catalogs"]), len(NODES)), (4, 29))
+        self.assertEqual(len(NODES["train"]["inputs"]), 10)
+        self.assertEqual(len(MODULES), 14)
+        for kind, module in MODULES.items():
+            inputs = {p["id"]: p for p in NODES[module.host]["inputs"]}
+            self.assertTrue(inputs[kind]["module"])
+            self.assertFalse(inputs[kind]["required"])
+            self.assertFalse(inputs[kind]["many"])
+            self.assertEqual(NODES[kind]["module"]["fields"], module.fields)
         outputs = {p["id"] for n in NODES.values() for p in n["outputs"]}
         for spec in NODES.values():
             for pin in spec["inputs"]:

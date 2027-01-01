@@ -164,10 +164,57 @@ function preset(speed = false) {
   return { ...w, nodes: layout(w) }
 }
 
-export const templates: { title: string; create: () => Workflow }[] = [
+function componentTemplate() {
+  const w = example()
+  w.name = 'MOSS 分件训练'
+  for (const k of ['dit', 'text_encoder', 'tokenizer', 'vae']) {
+    w.nodes.push(newBlock(k, 0, 0, {}, k))
+    w.edges.push(link(k, 'model', k))
+  }
+  return { ...w, nodes: layout(w) }
+}
+
+function previewTemplate() {
+  const w = blank('数据处理与预览')
+  w.nodes = [
+    newBlock('caption', 0, 0, { 'data.caption_format': 'text' }, 'caption'),
+    newBlock('augment', 0, 0, { 'data.flip': true }, 'augment'),
+    newBlock('subset', 0, 0, {}, 'subset'),
+    newBlock('buckets', 0, 0, { 'data.resolution': 1024, 'data.buckets': true }, 'buckets'),
+    newBlock('dataset', 0, 0, {}, 'dataset'),
+    newBlock('preview', 0, 0, {}, 'preview'),
+  ]
+  w.edges = [
+    link('caption', 'subset', 'caption'),
+    link('augment', 'subset', 'augment'),
+    link('subset', 'dataset', 'subset'),
+    link('buckets', 'dataset', 'buckets'),
+    link('dataset', 'preview', 'data'),
+  ]
+  return { ...w, nodes: layout(w) }
+}
+function strategyTemplate() {
+  const w = example()
+  w.name = 'MOSS 损失与时间步'
+  w.nodes.push(
+    newBlock('noise', 0, 0, { 'training.timestep': 'moss' }, 'noise'),
+    newBlock('loss', 0, 0, { 'training.loss': 'huber', 'training.huber_delta': 0.25 }, 'loss'),
+    newBlock('ema', 0, 0, { 'training.ema_window': 0.1 }, 'ema'),
+  )
+  for (const k of ['noise', 'loss', 'ema']) w.edges.push(link(k, 'train', k))
+  return { ...w, nodes: layout(w) }
+}
+
+export const templates: { title: string; create: () => Workflow; requires?: string }[] = [
   { title: 'MOSS 单任务', create: example },
   { title: 'MOSS 16 GB · 1024', create: preset },
   { title: speedTitle, create: () => preset(true) },
   { title: 'LoRA 与 LoKr 对照', create: compareTemplate },
   { title: '从已有保存点继续', create: continueTemplate },
+  { title: 'MOSS 分件训练', create: componentTemplate, requires: 'modules' },
+  { title: '数据处理与预览', create: previewTemplate, requires: 'preview' },
+  { title: 'MOSS 损失与时间步', create: strategyTemplate, requires: 'modules' },
 ]
+export function availableTemplates(features: string[]) {
+  return templates.filter((t) => !t.requires || features.includes(t.requires))
+}

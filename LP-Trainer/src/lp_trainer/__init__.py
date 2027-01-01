@@ -2,4 +2,4 @@
 
 # The package builder reads this literal too. An old editable install must never
 # change the runtime identity of the source tree in a stage subprocess.
-__version__ = "0.3.1.dev1"
+__version__ = "0.3.1.dev2"

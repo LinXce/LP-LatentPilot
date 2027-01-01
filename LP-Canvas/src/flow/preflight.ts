@@ -1,8 +1,8 @@
-import { ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import type { Workflow, Issue, Params, Origin } from './types'
 import { api, notify, online, snapshot } from '../client'
 import { doc, readonly } from './editor'
-import { exchange } from './documents'
+import { differences, exchange } from './documents'
 
 export interface Plan {
   examples: number
@@ -33,6 +33,17 @@ interface Dataset {
 }
 export type CheckState = 'checking' | 'failed' | 'ready' | 'download' | 'blocked'
 export interface Check {
+  examples?: {
+    name: string
+    jpeg: string
+    prompt: string
+    bucket: [number, number]
+    size: [number, number]
+    repeats: number
+    weight: number
+    flip: boolean
+    alpha_mask: boolean
+  }[]
   id: string
   state: CheckState
   scope: string
@@ -58,7 +69,32 @@ export const check = shallowRef<Check>(),
   checkedFlow = shallowRef<Workflow>()
 export const showCheck = ref(false),
   importDialog = ref(false)
+export const canPreview = computed(() => {
+  const features = snapshot.value.capabilities.features
+  return online.value && features.includes('checks') && features.includes('preview')
+})
 let job = 0
+// One bounded in-memory preview. It is not part of the saved graph, run or
+// diagnostic data. Moving the graph does not invalidate a previously read crop.
+const preview = shallowRef<{ flow: Workflow; report: Check }>()
+watch([() => doc.value.id, readonly, online], () => {
+  preview.value = undefined
+})
+export function previewFor(id: string) {
+  const last = preview.value
+  if (!last || last.report.target !== id || last.flow.id !== doc.value.id || readonly.value) return
+  if (differences(last.flow, exchange(doc.value, last.flow.engine ?? ''), id).length) return
+  return last.report
+}
+export function reopenPreview(id: string) {
+  const previous = previewFor(id)
+  if (previous && preview.value) {
+    job++
+    checkedFlow.value = preview.value.flow
+    check.value = previous
+    showCheck.value = true
+  }
+}
 export function dismiss() {
   showCheck.value = false
   job++
@@ -69,11 +105,16 @@ export async function preflight(scope = 'train', target = doc.value.target) {
     notify('请先连接本机引擎')
     return
   }
+  if (scope === 'preview' && !canPreview.value) {
+    notify('当前引擎不支持数据预览')
+    return
+  }
   if (!target) {
     notify('请先选择要执行的训练任务')
     return
   }
   const current = ++job
+  if (scope === 'preview') preview.value = undefined
   const flow = exchange(doc.value, snapshot.value.capabilities.engine_version)
   checkedFlow.value = flow
   check.value = { id: '', scope, state: 'checking' }
@@ -84,6 +125,8 @@ export async function preflight(scope = 'train', target = doc.value.target) {
       const data = await api<Check>('/checks/' + id)
       if (current !== job) return
       check.value = data
+      if (scope === 'preview' && data.state === 'ready' && data.examples?.length)
+        preview.value = { flow, report: data }
       if (data.state !== 'checking') return
       await new Promise((done) => setTimeout(done, 450))
     }

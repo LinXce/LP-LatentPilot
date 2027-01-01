@@ -152,7 +152,7 @@ onMounted(() => {
   overflow-wrap: anywhere;
 }
 .grant svg {
-  color: #edc483;
+  color: var(--warn);
 }
 .bind {
   margin: 15px 0 0;

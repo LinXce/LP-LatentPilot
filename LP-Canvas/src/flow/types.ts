@@ -52,6 +52,7 @@ export interface Workflow {
   from_run?: string
 }
 export interface Socket {
+  module?: boolean
   id: string
   types: string[]
   label: string
@@ -59,6 +60,7 @@ export interface Socket {
   many: boolean
 }
 export interface Spec {
+  module?: { host: string; fields: string[] }
   title: string
   version: number
   inputs: Socket[]
