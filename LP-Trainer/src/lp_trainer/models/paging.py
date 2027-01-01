@@ -19,24 +19,33 @@ class _TransferBuffers:
     def resolve(self, layer, offset, weight, device):
         if device.type != "cuda":
             return weight.to(device)
+        if weight.nbytes > self.slots[0][0].numel():
+            # A caller outside the compact decoder can request a whole
+            # matrix. Never reinterpret a partial slot as the full weight.
+            return weight.to(device, non_blocking=True)
         result = torch.empty_like(weight, device=device)
         self.upload(weight, result)
         return result
 
-    def upload(self, weight, result):
+    def next_slot(self):
+        """Acquire one completed host slot. The caller records its event after upload."""
         buf, ready = self.slots[self.cursor]
         self.cursor = (self.cursor + 1) % len(self.slots)
         if not ready.query():
             ready.synchronize()
+        return buf, ready
+
+    def upload(self, weight, result):
+        buf, ready = self.next_slot()
         source = buf[:weight.nbytes].view(weight.dtype).view_as(weight)
         source.copy_(weight)
         result.copy_(source, non_blocking=True)
-        ready.record()
+        ready.record(torch.cuda.current_stream(result.device))
         return ready
 
 
 def _direct_buffers(projections, spare, emit):
-    largest = max((p.weight.nbytes for p in projections), default=0)
+    largest = max((p.direct_transfer_size() for p in projections), default=0)
     if not largest:
         return None, 0
     # The pinned allocator rounds up to a power of two. Use that actual

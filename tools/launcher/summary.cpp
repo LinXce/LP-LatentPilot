@@ -150,6 +150,13 @@ Sample decodeSample(const JsonObject& body) {
     sample.running = active > queued;
     sample.busy = sample.running || (queued > 0 && !paused);
     sample.closing = body.GetNamedBoolean(L"closing");
+    if (auto operation = child(body, L"operation")) {
+        sample.operationId = operation.GetNamedString(L"id");
+        sample.operationName = operation.GetNamedString(L"name");
+        require(!active && sample.operationId.size() == 32 &&
+                sample.operationId.find_first_not_of(L"0123456789abcdef") == wstring::npos &&
+                !sample.operationName.empty() && sample.operationName.size() <= 64);
+    }
     sample.queue = (paused ? L"队列已暂停  ·  排队 " : L"排队 ") + integer(queued) + L" 项";
     SYSTEMTIME now;
     GetLocalTime(&now);
@@ -158,6 +165,12 @@ Sample decodeSample(const JsonObject& body) {
     sample.time = time;
     auto run = child(body, L"run");
     if (!run) {
+        if (!sample.operationId.empty()) {
+            sample.stage = L"执行中";
+            sample.name = sample.operationName;
+            sample.model = L"返回画布查看详情。";
+            return sample;
+        }
         sample.stage = L"空闲";
         sample.name = L"暂无训练任务";
         sample.model = L"返回画布提交任务后，这里会自动显示进度。";

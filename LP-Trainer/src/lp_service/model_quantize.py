@@ -70,7 +70,7 @@ class Quantizer:
 
     def _run(self, approved):
         try:
-            with self.library.store.idle_operation("创建量化副本"):
+            with self.library.store.idle_operation("创建量化副本", confirm_exit=True):
                 root = plain_path(approved.root)
                 root.mkdir(parents=True, exist_ok=True)
                 # The child sees a private staging directory on the target
@@ -91,10 +91,11 @@ class Quantizer:
         plan, review = approved.plan, approved.review
         message = execute(
             self.library.store.home, scratch, "lp_service.quantize_worker", "[LP_PACK] ",
-            dict(params=approved.params, mode=plan.mode, folder=review["request"]["folder"], signature=plan.signature),
+            dict(params=approved.params, mode=plan.mode, folder=review["request"]["folder"],
+                 component=plan.component, signature=plan.signature),
             self._update, self._stopped, "量化进程未完成，请检查磁盘空间与可用内存",
         )
-        stage = plain_path(scratch / "transformer")
+        stage = plain_path(scratch / plan.component)
         packing.validate(REGISTRY.models[plan.base], plan, stage)
         plan.check()
         current = model_packing.prepare(self.library, review["request"])
@@ -107,7 +108,7 @@ class Quantizer:
         folder = plain_path(approved.target)
         folder.mkdir(exist_ok=False)
         try:
-            target = plain_path(folder / "transformer")
+            target = plain_path(folder / plan.component)
             stage.rename(target)
         except Exception:
             folder.rmdir()

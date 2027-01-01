@@ -7,14 +7,17 @@ import { closeShown, decideClose, type ClosePrompt } from '../desktop'
 const props = defineProps<{ prompt: ClosePrompt }>()
 const messageId = useId()
 const cancel = ref<HTMLButtonElement>()
-const detached = computed(() => !props.prompt.running && !props.prompt.queued)
+const detached = computed(() => ['changed', 'offline'].includes(props.prompt.status))
+const operation = computed(() => props.prompt.status === 'operation')
 const heading = computed(() => {
   if (props.prompt.status === 'changed') return '原来的服务已更换'
   if (props.prompt.status === 'offline') return '本机服务已停止'
+  if (operation.value) return '正在' + props.prompt.names
   return props.prompt.running ? '还有任务正在执行' : '队列中还有任务'
 })
 const explanation = computed(() => {
   if (detached.value) return '此窗口已失去连接。关闭它不会停止其他服务。'
+  if (operation.value) return '退出会停止当前操作，未完成的进度可能丢失。所有连接本机服务的窗口都会断开。'
   const running = props.prompt.running ? '退出会请求正常停止训练，尽量保存检查点。' : ''
   const queued = props.prompt.queued ? '排队任务会保留，下次启动后需手动恢复队列。' : ''
   return running + queued + '所有连接本机服务的窗口都会断开。'
@@ -37,7 +40,7 @@ onMounted(() => {
         <component :is="detached ? CircleAlert : Activity" :size="21" />
         <h2>{{ heading }}</h2>
       </div>
-      <div class="queue-summary summary-strip" v-if="!detached">
+      <div class="queue-summary summary-strip" v-if="!detached && !operation">
         <span>
           执行中
           <strong>{{ prompt.running }}</strong>
@@ -48,10 +51,16 @@ onMounted(() => {
         </span>
         <span v-if="prompt.status === 'paused'" class="paused">队列已暂停</span>
       </div>
-      <p v-if="prompt.names" class="job-names">{{ prompt.names }}</p>
+      <p v-if="prompt.names && !operation" class="job-names">{{ prompt.names }}</p>
       <p>{{ explanation }}</p>
       <p v-if="!detached" class="tray-hint">
-        {{ prompt.running ? '最小化后训练会继续。' : '最小化不会改变队列状态。' }}双击托盘图标返回画布。
+        {{
+          operation
+            ? '最小化后当前操作会继续。'
+            : prompt.running
+              ? '最小化后训练会继续。'
+              : '最小化不会改变队列状态。'
+        }}双击托盘图标返回画布。
       </p>
     </div>
     <template #footer>

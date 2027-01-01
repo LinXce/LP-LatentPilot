@@ -23,6 +23,7 @@ export const operatorNames: Record<string, string> = {
   adamw_update: 'AdamW 融合更新',
   fp8_decode: 'FP8 权重解码',
   fp8_gemm: 'FP8 矩阵乘法',
+  grouped_gemm: '分组 INT8 矩阵乘法',
   weight_prefetch: '权重预取',
   attention: '注意力',
   lora_forward: 'LoRA 上投影',
@@ -75,6 +76,8 @@ const reasons: Record<string, string> = {
   no_transfer: '未启用权重预取',
   no_decode: '未启用独立向量反量化',
   no_fp8: '没有可解码的 FP8 投影',
+  no_grouped: '没有 W4A8 或 W6A8 投影',
+  gemm: '矩阵乘法在本机不可用',
   no_nvfp4: '没有可解码的 NVFP4 投影',
   decoder_unavailable: '快速解码不可用，按分块读取权重',
   packed_prefetch: '混合精度或极低显存下，NVFP4 按投影传输',
@@ -123,6 +126,8 @@ interface Operator {
   inverse?: Record<string, number>
   packed?: number
   shared?: number
+  streamed?: number
+  tile_rows?: number
   chunks?: number
   forward?: number
   backward?: number
@@ -189,6 +194,12 @@ type Report = { title: string; lines: string[] }
 const entries = (obj: Record<string, number> = {}) =>
   Object.entries(obj ?? {}).filter(([, value]) => Number.isFinite(value))
 const nonnegative = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
+function streamDetail(op: Operator) {
+  return nonnegative(op.streamed) && op.streamed && nonnegative(op.tile_rows) && op.tile_rows
+    ? '分段反向 ' + op.streamed + ' 次，每段最多 ' + op.tile_rows + ' 行'
+    : ''
+}
+
 function explainFallbacks(op: Pick<Operator, 'fallbacks'>) {
   return entries(op.fallbacks).map(([reason, count]) => (reasons[reason] ?? reason) + ' ' + count)
 }
@@ -293,12 +304,13 @@ function detail(key: string, op: Operator) {
     )
   }
   const reasonsUsed = explainFallbacks(op)
-  if (key === 'nvfp4_forward' || key === 'fp8_gemm') {
+  if (key === 'nvfp4_forward' || key === 'fp8_gemm' || key === 'grouped_gemm') {
     const compensated = key === 'nvfp4_forward'
     return [
       '前向 ' + ((compensated ? op.used : op.forward) ?? 0) + ' 次',
       compensated && op.chunks ? '分段计算 ' + op.chunks + ' 次' : '',
       compensated ? '输入梯度 BF16' : '输入梯度 ' + (op.backward ?? 0) + ' 次',
+      streamDetail(op),
       op.direct ? '分块转置 ' + op.direct + ' 次' : '',
       op.shared ? '复用激活编码 ' + op.shared + ' 次' : '',
       reasonsUsed.length ? '回退 ' + reasonsUsed.join('、') : '',
@@ -364,6 +376,7 @@ function detail(key: string, op: Operator) {
     (key === 'lora_backward' ? subsetDetail('逆旋转合并', op.nvfp4_inverse) : '') +
     (key === 'int8_gemm'
       ? tileDetail(op) +
+        (streamDetail(op) ? ' · ' + streamDetail(op) : '') +
         subsetDetail('反向分块转置', op.direct_input) +
         subsetDetail('合并 LoRA 输入梯度', op.adapter_input)
       : '') +

@@ -34,6 +34,8 @@ def flow_fields(depth):
             "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。"
             "MOSS LoKr 在实际分解因子为 8 或 16 时尝试加速因子混合，INT8 加速还可合并残差。"
             "可在底模加载时分块融合量化 FP16/BF16 主干，保留已有编码。"
+            "兼容的 W4A8、W6A8 文本编码器和主干自动尝试融合解码，保留原有分组与舍入精度。"
+            "MOSS 同长度短文本足够多时核对 CUDA 图重放，只有输出一致且预计能加速才复用。"
             "INT8 加速可并行量化逐通道梯度。MOSS LoRA 和 LoKr 可按缓存预算减少前馈层重算。"
             "256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。"
             "实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，"
@@ -159,6 +161,18 @@ class FlowSession:
         load_seconds = perf_counter() - started
         from ..kernels.registry import has_nvfp4
 
+        from ..models.grouped import BITS
+
+        if fast and any(q.get("format") in BITS for q in (part.get("quantization") or {}).values()):
+            from ..models.w4_decode import enable
+
+            enable(model, self.device, runtime, self.run.emit, scope="transformer")
+        if runtime.get("compute_mode") == "fast_bf16" and (
+                storage == "int8" or any(q.get("format") == "int8_tensorwise"
+                                         for q in (part.get("quantization") or {}).values())):
+            from ..models import int8_weight
+
+            int8_weight.enable(model, self.device, runtime, self.run.emit, scope="transformer")
         if (runtime.get("compute_mode") == "fast_bf16" and self.device.type == "cuda"
                 and has_nvfp4(part, runtime)):
             from ..kernels.stats import Usage
@@ -197,6 +211,10 @@ class FlowSession:
                 from ..kernels import fp8_gemm
 
                 self.fp8_plan = fp8_gemm.enable(self.model, self.device, runtime["fp8_gemm"], self.run.emit)
+            if allows(self.run.cfg, "grouped_gemm"):
+                from ..kernels import grouped_gemm
+
+                self.grouped_plan = grouped_gemm.enable(self.model, self.device, runtime["grouped_gemm"], self.run.emit)
             if allows(self.run.cfg, "nvfp4_forward"):
                 from ..kernels import nvfp4_forward
 

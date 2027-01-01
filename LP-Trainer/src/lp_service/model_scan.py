@@ -137,7 +137,7 @@ def _matches(files, key, model, recognized, warnings):
 def _precision(part, details):
     from lp_trainer.models.projection_storage import encoded_name
 
-    if profile := details.get("projection_formats"):
+    if profile := details.get("projection_formats") or details.get("text_projection_formats"):
         return " + ".join(profile)
     layouts = details.get("quantization", {})
     if layouts:

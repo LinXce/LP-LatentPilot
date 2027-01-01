@@ -4,6 +4,7 @@ import { HardDrive, Shrink, ArrowRight, FolderOpen, RefreshCw, X, CircleCheck, C
 import { bytes } from '../../format'
 import PathPicker from '../../ui/PathPicker.vue'
 import ParamSelect from '../../ui/ParamSelect.vue'
+import ModeButtons from '../../ui/ModeButtons.vue'
 import type { Item } from '../state'
 import { phases, useQuantize } from './quantize'
 
@@ -14,6 +15,8 @@ const emit = defineEmits<{
   follow: [job: string]
 }>()
 const {
+  component,
+  supportsText,
   choices,
   mode,
   folder,
@@ -38,12 +41,18 @@ const {
   (v) => emit('busy', v),
   (job) => emit('follow', job),
 )
+const components = [
+  { key: 'transformer', label: '底模主干' },
+  { key: 'text_encoder', label: '文本编码器' },
+] as const
+const text = computed(() => component.value === 'text_encoder')
+const kept = computed(() => Object.values(plan.value?.preserved ?? {}).reduce((a, b) => a + b, 0))
 const size = computed(() => {
   const p = plan.value
   if (!p) return []
   const max = Math.max(p.input_bytes, p.output_bytes, 1)
   return [
-    { name: '原主干', value: p.input_bytes, portion: p.input_bytes / max },
+    { name: text.value ? '原编码器' : '原主干', value: p.input_bytes, portion: p.input_bytes / max },
     { name: '量化副本', value: p.output_bytes, portion: p.output_bytes / max },
   ]
 })
@@ -67,6 +76,15 @@ const difference = computed(() => (plan.value ? plan.value.input_bytes - plan.va
                 {{ entry.name }}
               </option>
             </ParamSelect>
+          </template>
+          <template v-if="supportsText">
+            <h4>量化组件</h4>
+            <ModeButtons
+              title="量化组件"
+              :choices="components"
+              :active="component"
+              @choose="component = $event"
+            />
           </template>
           <h4 id="pack-method">量化方式</h4>
           <p v-if="!choices.length" role="alert">当前引擎没有可用的量化方式。</p>
@@ -100,7 +118,7 @@ const difference = computed(() => (plan.value ? plan.value.input_bytes - plan.va
       </section>
       <section class="model-results" :aria-busy="checking">
         <h3>副本预览</h3>
-        <p v-if="checking" role="status">正在读取主干文件头…</p>
+        <p v-if="checking" role="status">正在读取{{ text ? '文本编码器' : '主干' }}文件头…</p>
         <p v-else-if="previewError" role="alert">{{ previewError }}</p>
         <template v-else-if="plan">
           <div class="pack-format">
@@ -109,14 +127,26 @@ const difference = computed(() => (plan.value ? plan.value.input_bytes - plan.va
             <b>{{ plan.precision }}</b>
             <span>{{ plan.count }} 个投影 · {{ plan.shards }} 个源文件</span>
           </div>
-          <figure aria-label="主干文件大小对比">
+          <p v-if="text && plan.base === 'anima' && plan.protected?.length">
+            文本编码器最后一层的 {{ plan.protected.length }} 个前馈投影保留原精度，减少提示词偏差。
+          </p>
+          <p v-else-if="text && kept">另有 {{ kept }} 个投影保留原精度。</p>
+          <p v-if="text && plan.base === 'anima'" class="pack-caution">
+            <template v-if="mode === 'w6a8'">
+              六位量化仍会改变提示词特征。若只需节省训练阶段显存，建议保留原始文本编码器，优先压缩主干。
+            </template>
+            <template v-else>
+              Anima 的文本编码器较小，量化仍可能明显改变文本特征。空间足够时建议保留原始编码器。
+            </template>
+          </p>
+          <figure :aria-label="text ? '文本编码器文件大小对比' : '主干文件大小对比'">
             <div v-for="row in size" :key="row.name" class="size-row">
               <span>{{ row.name }}</span>
               <div><i :style="{ transform: 'scaleX(' + row.portion + ')' }" /></div>
               <strong>{{ bytes(row.value) }}</strong>
             </div>
             <figcaption v-if="difference > 0">
-              主干文件减小 {{ bytes(difference) }}，约
+              {{ text ? '文本编码器' : '主干' }}文件减小 {{ bytes(difference) }}，约
               {{ Math.round((100 * difference) / plan.input_bytes) }}%
             </figcaption>
             <figcaption v-else>此底模较小，保存副本不会节省空间。</figcaption>
@@ -134,7 +164,17 @@ const difference = computed(() => (plan.value ? plan.value.input_bytes - plan.va
           <div>
             <h4>本机 CPU 转换期间无法提交训练</h4>
             <p v-if="mode === 'nvfp4'">选「原生」存储和「BF16 加速」即可，不需要开启 NVFP4 反向。</p>
-            <p>转换有精度损失。只另存主干，保留原底模、工作流和其他组件路径。</p>
+            <p v-else-if="mode === 'w6a8' && !text">
+              选「原生」存储和「BF16 加速」。每 256 列旋转，每 16 列独立选择比例。与 INT8
+              加速和高值通道分离互斥。
+            </p>
+            <template v-if="text">
+              <p>
+                仅另存文本编码器。保留词嵌入、归一化和卷积精度，略过视觉塔和输出头。主干与原工作流不变。
+              </p>
+              <p>文本特征可能改变，首次使用需重新缓存。只想节省训练阶段显存时优先压缩主干。</p>
+            </template>
+            <p v-else>转换有精度损失。只另存主干，保留原底模、工作流和其他组件路径。</p>
             <p>可以切换页面。退出服务会取消未完成的转换。</p>
           </div>
         </div>
@@ -263,6 +303,12 @@ const difference = computed(() => (plan.value ? plan.value.input_bytes - plan.va
 }
 .model-results > * {
   max-width: var(--pack-width);
+}
+.model-pack .pack-caution {
+  padding: 8px 12px;
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-left: 3px solid var(--warn);
 }
 .pack-format {
   display: flex;

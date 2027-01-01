@@ -14,6 +14,7 @@ class Dimensions:
 
 
 BASE = Dimensions()
+QWEN_DEPTH = 28
 SELF = ("q", "k", "v", "o")
 CROSS = tuple(f"cross_{key}" for key in SELF)
 FFN = ("ffn_up", "ffn_down")
@@ -99,7 +100,7 @@ def adapter_shapes():
 def qwen_shapes():
     d = BASE.text
     shapes = {"embed_tokens.weight": (151936, d), "norm.weight": (d,)}
-    for i in range(28):
+    for i in range(QWEN_DEPTH):
         prefix = f"layers.{i}."
         for name in ("input_layernorm", "post_attention_layernorm"):
             shapes[f"{prefix}{name}.weight"] = (d,)

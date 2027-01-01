@@ -4,6 +4,7 @@ import math
 
 from ...files import UserError
 from ...kernels.registry import allows
+from ...models import grouped
 from ...models.inputs import canonical_key
 from ...models.moss_layout import PROJECTIONS, SPLIT_CHANNELS, SPLIT_LAYERS
 from ...models.nvfp4_headers import note_layout, packed_bytes, table_bytes
@@ -35,7 +36,10 @@ def _layers(part, element_bytes, storage):
             layer = int(key.split(".")[1])
             rows, cols = entry["shape"]
             dims = rows * cols, rows, 3 if key.endswith(".proj.qkv.weight") else 1
-            layers[layer] += size(*dims, entry.get("format")) - size(*dims, storage)
+            encoded = size(*dims, entry.get("format"))
+            if entry.get("format") in grouped.BITS and "relative_bytes" in entry:
+                encoded = grouped.weight_bytes(entry, copies=dims[2])
+            layers[layer] += encoded - size(*dims, storage)
     return layers
 
 
@@ -107,7 +111,7 @@ def validate_int8(part, storage):
         if not name.startswith("layers.") or ".proj." not in name:
             continue
         if spec["format"] != "int8_tensorwise":
-            raise UserError("INT8 加速不能用于已量化的 FP8 或 W4、NVFP4 投影，请改用 BF16 加速")
+            raise UserError("INT8 加速不能用于 FP8、W4A8、W6A8 或 NVFP4 投影，请改用 BF16 加速")
         if name.endswith(".proj.qkv.weight"):
             packed.update(name.replace(".qkv.", f".{q}.") for q in "qkv")
         else:

@@ -22,7 +22,10 @@ await withPage(async (page) => {
     const json = await response.json()
     if (json.state === 'ready') {
       json.models.projections = {
-        source: { BF16: 12 },
+        source: limit ? { BF16: 8, W4A8: 4 } : { BF16: 12 },
+        quantized: limit ? 8 : 0,
+        preserved: limit ? 4 : 0,
+        text_source: { 'W4A8 ConvRot': 200, BF16: 3 },
         count: 12,
         loaded: limit ? { NVFP4: 8, W4A8: 4 } : { BF16: 12 },
       }
@@ -68,6 +71,10 @@ await withPage(async (page) => {
       throw Error((await page.locator('dialog.check').innerText()).slice(0, 220) + ' ' + e)
     })
     assert.match(await schedule.innerText(), constrained ? /系统内存余量不足/ : /双缓冲暂存.*128/)
+    const profile = page.locator('dialog.check .projection-storage').first()
+    assert.match(await profile.innerText(), /文本编码器\s+W4A8 ConvRot × 200 \+ BF16 × 3/)
+    if (constrained && process.env.LP_SHOT)
+      await profile.screenshot({ path: resolve(process.env.LP_LIGHT_TEST, 'text-format.png') })
     assert.match(
       await schedule.innerText(),
       constrained ? /NVFP4、W4A8 冻结投影/ : /没有可单独迁移的量化投影/,

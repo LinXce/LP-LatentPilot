@@ -2,6 +2,7 @@
 
 import math
 
+from ...models import grouped
 from ...models.nvfp4_headers import note_layout, packed_bytes, table_bytes
 from ..memory import activation_budget, estimate_flow, place, prefetch_enabled, prefetch_window
 from .spec import DEPTH, FFN, WIDTH, dimensions, dit_key, dit_shapes, projection, stage_conditioning
@@ -10,7 +11,7 @@ from .spec import DEPTH, FFN, WIDTH, dimensions, dit_key, dit_shapes, projection
 def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=None):
     element = 2 if cfg["training"]["precision"] == "bf16" else 4
     storage = cfg["runtime"]["base_storage"]
-    quantized = {dit_key(name): item["format"] for name, item in part.get("quantization", {}).items()}
+    quantized = {dit_key(name): item for name, item in part.get("quantization", {}).items()}
     packed = 0
     shapes = dit_shapes()
     layers = []
@@ -20,7 +21,10 @@ def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=N
             key = projection(layer, name) + ".weight"
             del shapes[key]
             # Count one FP32 scale per channel, conservative for per-tensor FP8.
-            if quantized.get(key, storage) == "nvfp4":
+            entry = quantized.get(key, {})
+            if entry.get("format") in grouped.BITS:
+                total += grouped.weight_bytes(entry)
+            elif entry.get("format", storage) == "nvfp4":
                 total += packed_bytes(rows, cols)
                 packed += 1
             elif key in quantized or storage != "native":

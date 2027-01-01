@@ -8,10 +8,12 @@ export async function reviewShutdown() {
   const seen = new Set<string>()
   const changed = '活动任务已变化，请重新检查退出清单'
   let page = await request<History>(path)
-  const { total, paused } = page
+  const { total, paused, operation } = page
+  if (operation && (total || !/^[a-f0-9]{32}$/.test(operation.id) || !operation.name)) throw Error(changed)
   for (;;) {
     if (
       page.total !== total ||
+      page.operation?.id !== operation?.id ||
       (page.active !== undefined && page.active !== total) ||
       page.paused !== paused
     )
@@ -26,6 +28,6 @@ export async function reviewShutdown() {
     page = await request<History>(path + '&offset=' + jobs.length)
   }
   const queued = jobs.filter((r) => r.status === 'queued').length
-  const body = { ids: [...seen], queued, confirm: true }
-  return { jobs, stop: () => request('/service/shutdown', body) }
+  const body = { ids: [...seen], queued, confirm: true, operation_id: operation?.id }
+  return { jobs, operation, stop: () => request('/service/shutdown', body) }
 }

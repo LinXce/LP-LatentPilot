@@ -34,10 +34,11 @@ test('catalog and native selection cover all eight supported pairs', () => {
   for (const pair of offline.capabilities.components.compatibility) {
     const catalog = offline.catalogs[pair.base_model + '/' + pair.adapter]
     const expected = pair.base_model.startsWith('moss_image_')
-      ? { lora: pair.base_model === 'moss_image_base' ? 211 : 210, lokr: 194 }
-      : { lora: 201, lokr: 189 }
+      ? { lora: pair.base_model === 'moss_image_base' ? 212 : 211, lokr: 195 }
+      : { lora: 202, lokr: 190 }
     assert.equal(catalog.fields['runtime.fp8_gemm'].default, 'off')
     assert.equal(catalog.fields['runtime.nvfp4_forward'].default, false)
+    assert.equal(catalog.fields['runtime.grouped_gemm'].default, 'off')
     assert.equal(catalog.fields['sample.enabled'].owner, 'sample')
     assert.equal(catalog.fields['sample.enabled'].default, true)
     assert.equal(catalog.fields['runtime.auto_checkpoint'].owner, 'runtime')

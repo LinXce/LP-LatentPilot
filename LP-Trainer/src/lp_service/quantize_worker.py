@@ -27,12 +27,12 @@ def main(home, scratch):
     if (plain_path(scratch).parent != target or not scratch.name.startswith(".lp-quant-")
             or not scratch.is_dir() or any(scratch.iterdir())):
         raise UserError("模型量化临时目录无效")
-    plan = source(roots, request["params"], request["mode"])
+    plan = source(roots, request["params"], request["mode"], request.get("component", "transformer"))
     if plan.signature != request["signature"]:
         raise UserError("底模文件已变化，请重新预览")
     from lp_trainer.models.packing_writer import write
 
-    result = write(REGISTRY.models[plan.base], plan, scratch / "transformer", send)
+    result = write(REGISTRY.models[plan.base], plan, scratch / plan.component, send)
     send("result", **result)
 
 

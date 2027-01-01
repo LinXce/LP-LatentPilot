@@ -58,7 +58,7 @@ def stop_idle(args, instance):
         result = conn.getresponse()
         result.read(4096)
         if result.status != 202:
-            raise UserError("服务暂时无法关闭。请先在任务队列检查运行中和排队中的任务。")
+            raise UserError("服务暂时无法关闭。请检查训练队列，以及正在进行的量化、测速或生图采样。")
     finally:
         conn.close()
     for _ in range(100):

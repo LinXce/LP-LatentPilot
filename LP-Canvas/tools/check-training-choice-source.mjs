@@ -27,6 +27,20 @@ await withPage(async (page) => {
     reasons: ['文件含非 INT8 编码投影，保留原编码，使用 BF16 计算。'],
     previous: { id: 'original', name: title, steps: 600, optimizer: 'muon' },
   }
+  const recent = { ...facts.previous, created: 1780000000, rank: 48, alpha: 96, lr: 0.00023 }
+  facts.matches = [
+    recent,
+    {
+      ...recent,
+      id: 'favorite',
+      created: 1770000000,
+      starred: true,
+      lr: 0.00042,
+      steps: 360,
+      snapshot_digest: 'a'.repeat(64),
+    },
+    { ...recent, id: 'missing', created: 1760000000 },
+  ]
   const config = {
     lora: { rank: 48, alpha: 96, targets: 'attention', blocks: [5, 6, 7, 8, 9, 10, 11, 12] },
     training: {
@@ -52,6 +66,14 @@ await withPage(async (page) => {
     history++
     return route.fulfill({ json: { flow: source, config, target: 'train' } })
   })
+  await page.route('**/api/v1/runs/favorite/snapshot', (route) => {
+    history++
+    const prior = { ...config, training: { ...config.training, learning_rate: 0.00042 } }
+    return route.fulfill({ json: { flow: source, config: prior, target: 'train' } })
+  })
+  await page.route('**/api/v1/runs/missing/snapshot', (route) =>
+    route.fulfill({ status: 404, json: { message: '已删除' } }),
+  )
   page.on('request', (req) => {
     if (req.method() === 'POST' && req.url().endsWith('/runs')) submissions++
   })
@@ -65,11 +87,45 @@ await withPage(async (page) => {
   assert.equal(history, 0)
   const accelerate = dialog.getByRole('checkbox', { name: '计算与底模存储' })
   assert.equal(await accelerate.isChecked(), false)
-  await button('同目录上次训练', dialog).click()
+  await button('同目录历史', dialog).click()
   await dialog.locator('.basis').waitFor()
   assert.equal(history, 1)
   assert.equal(headers, 1)
   assert.match(await dialog.innerText(), /0.00023/)
+  const chooser = dialog.getByLabel('选择历史配置')
+  assert.equal(await chooser.inputValue(), 'original')
+  assert.match(await chooser.locator('option').first().textContent(), /^★/)
+  await chooser.selectOption('missing')
+  await dialog.locator('.setup-warning').waitFor()
+  assert.equal(await button('应用所选', dialog).isEnabled(), false)
+  const response = Promise.withResolvers()
+  const waiting = Promise.withResolvers()
+  await page.route(
+    '**/api/v1/runs/original/snapshot',
+    async (route) => {
+      waiting.resolve()
+      await response.promise
+      try {
+        await route.fulfill({ json: { flow: source, config, target: 'train' } })
+      } catch {}
+    },
+    { times: 1 },
+  )
+  await chooser.selectOption('original')
+  await waiting.promise
+  await chooser.selectOption('favorite')
+  await dialog.locator('.basis').waitFor()
+  response.resolve()
+  assert.equal(headers, 1)
+  assert.equal(history, 2)
+  assert.match(await dialog.locator('.reference').innerText(), /Alpha 96/)
+  assert.match(
+    await dialog
+      .locator('.diff')
+      .allInnerTexts()
+      .then((list) => list.join(' ')),
+    /0.00042/,
+  )
   for (const width of [320, 1024]) {
     await page.setViewportSize({ width, height: 915 })
     const overflow = await dialog.evaluate((el) =>
@@ -85,7 +141,20 @@ await withPage(async (page) => {
   }
   assert.equal(await dialog.getByRole('checkbox', { name: '批次与梯度累积' }).isChecked(), false)
   assert.equal(await dialog.getByRole('checkbox', { name: '训练时长' }).isChecked(), false)
+  assert.equal(await chooser.inputValue(), 'favorite')
+  assert.match(await dialog.locator('.basis').innerText(), /360 步/)
+  assert.doesNotMatch(await dialog.locator('.basis').innerText(), /0.00023/)
   assert.equal(await dialog.getByRole('checkbox', { name: 'Rank 与 Alpha' }).isChecked(), false)
+  await page.route(
+    '**/api/v1/runs/favorite/snapshot?digest_only=true',
+    (route) => route.fulfill({ status: 404, json: { error: { message: '找不到快照' } } }),
+    { times: 1 },
+  )
+  await dialog.getByRole('checkbox', { name: 'Rank 与 Alpha' }).check()
+  await button('应用所选', dialog).click()
+  await dialog.getByText(/这条历史记录已删除/).waitFor()
+  assert.equal(await button('应用所选', dialog).isEnabled(), false)
+  assert.equal(submissions, 0)
   await button('按底模', dialog).click()
   await accelerate.check()
   await button('应用所选', dialog).click()
@@ -117,5 +186,7 @@ await withPage(async (page) => {
   assert.equal(await dialog.locator('.setup-warning').count(), 0)
   assert.equal(await dialog.getByRole('checkbox', { name: '计算与底模存储' }).count(), 0)
   assert.equal(submissions, 0)
-  console.log('PASS optional history source, FP8 override, narrow title, aborted refresh')
+  console.log(
+    'PASS optional history source, favorites, missing history, stale reply, FP8 override, narrow title, aborted refresh',
+  )
 })

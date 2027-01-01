@@ -106,6 +106,28 @@ class DeleteHistory(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get(f"runs/{note}/events")).status_code, 404)
         self.assertEqual((await self.client.get("runs?sampling=true")).json()["total"], 3)
 
+    async def test_filter_counts_only_removable_favorites_across_pages(self):
+        for state in ("queued", "succeeded", "canceled"):
+            key = self.add(state, state)
+            annotate(self.store, key, dict(revision=0, starred=True))
+        favorite = (await self.client.get("runs?starred=true&limit=1")).json()
+        self.assertEqual((favorite["total"], favorite["deletable_count"]), (3, 2))
+        self.assertEqual(len(favorite["runs"]), 1)
+        pending = (await self.client.get("runs?starred=true&search=queued")).json()
+        self.assertEqual((pending["total"], pending["deletable_count"]), (1, 0))
+        self.assertEqual(self.store.page(history=True)["deletable_count"], 2)
+        self.assertNotIn("deletable_count", self.store.page())
+
+    async def test_choice_source_is_gone_after_deletion(self):
+        key = self.add()
+        path = f"runs/{key}/snapshot?digest_only=true"
+        brief = (await self.client.get(path)).json()
+        self.assertEqual(set(brief), {"snapshot_digest"})
+        self.assertRegex(brief["snapshot_digest"], "^[0-9a-f]{64}$")
+        selection = {"ids": [key]}
+        await self.delete(selection, await self.preview(selection))
+        self.assertEqual((await self.client.get(path)).status_code, 404)
+
     async def test_no_implicit_all_and_no_partial_deletion(self):
         key, other, live = self.add(), self.add(), self.add("active", "queued")
         for body in ({}, {"all": True}, {"all": 1}, {"ids": []}, {"ids": [key, key]},

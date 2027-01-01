@@ -19,6 +19,10 @@ test('weight inspection honors the service formats, statuses and names before sa
   assert.ok(offline.capabilities.features.includes('weight_inspection'))
   assert.ok(offline.capabilities.features.includes('model_quantization'))
   assert.deepEqual(offline.capabilities.quantization_modes, contract.model_manager.quantization_modes)
+  assert.deepEqual(
+    offline.capabilities.text_quantization_modes,
+    contract.model_manager.text_quantization_modes,
+  )
   assert.ok(offline.capabilities.features.includes('training_choices'))
   assert.deepEqual(Object.keys(formatName), contract.weight_inspection.formats)
   assert.deepEqual(Object.keys(statusName), contract.weight_inspection.status)

@@ -44,8 +44,16 @@ const error = ref('')
 const filtered = computed(() => mode.value === '历史' || mode.value === '收藏')
 const list = computed(() => (filtered.value ? (history.value?.runs ?? []) : runs.value))
 const count = computed(() => (filtered.value ? (history.value?.total ?? 0) : total.value))
+const removable = computed(() => {
+  const data = history.value
+  if (!data) return 0
+  if (data.deletable_count !== undefined) return data.deletable_count
+  // Older services report only a total. Use the visible statuses when the
+  // entire result fits on a single page.
+  return data.total === data.runs.length ? data.runs.filter((r) => finished(r.status)).length : data.total
+})
 const { selecting, chosen, complete, locked, reading, selectAll, end, toggle, review, shortcut } =
-  useHistorySelection(mode, query, count, (request) => emit('remove', request))
+  useHistorySelection(mode, query, removable, (request) => emit('remove', request))
 const start = computed(() => (filtered.value ? offset.value : page.value))
 function turn(next: number) {
   if (filtered.value) {
@@ -115,8 +123,8 @@ watch([mode, offset, query, online, historyRevision], ([view, skip, search], bef
           role="checkbox"
           :aria-checked="complete ? true : chosen.size ? 'mixed' : false"
           aria-label="全选筛选结果"
-          title="跨页选择全部符合条件的已结束记录 (Ctrl+A)"
-          :disabled="locked || !count"
+          :title="removable ? '跨页选择 ' + removable + ' 条已结束记录 (Ctrl+A)' : '没有可删除的已结束记录'"
+          :disabled="locked || !removable"
           @click="selectAll"
         >
           <component :is="complete ? SquareCheck : chosen.size ? SquareMinus : Square" :size="15" />

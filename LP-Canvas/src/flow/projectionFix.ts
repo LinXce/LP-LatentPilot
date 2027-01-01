@@ -15,7 +15,8 @@ export function projectionSetting(w: Workflow, catalog: Snapshot, proposed: Para
   const fromInt8 = params['runtime.compute_mode'] === 'fast_int8'
   const valid = Object.entries(proposed).every(([k, v]) => {
     if (!fromInt8) {
-      if (k === 'runtime.fp8_gemm') return v === 'off' && ['forward', 'full'].includes(String(params[k]))
+      if (k === 'runtime.fp8_gemm' || k === 'runtime.grouped_gemm')
+        return v === 'off' && ['forward', 'full'].includes(String(params[k]))
       return k === 'runtime.nvfp4_forward' && params[k] === true && v === false
     }
     if (k === 'runtime.compute_mode') return bf16

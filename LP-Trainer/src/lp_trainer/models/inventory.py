@@ -106,5 +106,13 @@ def inventory(plan, full, emit, inspect):
             raise UserError(f"校验期间模型文件发生变化 {path}")
     if full:
         for part in parts.values():
-            part["digest"] = fingerprint([f["sha256"] for f in part["files"]])
+            part["digest"] = component_digest(part)
     return parts
+
+
+def component_digest(part):
+    """Invalidate only tensors previously interpreted in the wrong rotation basis."""
+    hashes = [f["sha256"] for f in part["files"]]
+    if any(q.get("corrected_rotation") for q in (part.get("quantization") or {}).values()):
+        return fingerprint(["convrot-groups-v2", hashes])
+    return fingerprint(hashes)

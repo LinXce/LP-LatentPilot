@@ -7,6 +7,7 @@ import sys
 
 from ..files import UserError
 from ..tensor_index import open_index, windowed
+from . import grouped
 
 # Whole half-warps (butterfly) and at least eight groups per final MMA tile.
 # The service and the training worker must agree without importing torch here.
@@ -84,6 +85,20 @@ def vae_key(name):
     return name
 
 
+def _layer_options(record, module):
+    """Comfy linear parameters may be nested. Explicit module keys take precedence."""
+    if not isinstance(record, dict) or not isinstance(record.get("params", {}), dict):
+        raise UserError(f"量化投影描述无效 {module}")
+    config = dict(record)
+    nested = config.pop("params", {})
+    for key in ("convrot", "convrot_groupsize", "group_size"):
+        if key in nested and key not in config:
+            if module.rsplit(".", 1)[-1] == "embed_tokens":
+                raise UserError(f"嵌入层的旋转参数须写在顶层 {module}.{key}")
+            config[key] = nested[key]
+    return config
+
+
 def quantized_headers(file):
     """Return {raw weight name: layout} and auxiliary keys consumed by the layout."""
     keys = set(file.keys())
@@ -123,17 +138,18 @@ def quantized_headers(file):
             raise UserError(f"量化投影形状无效 {key}")
         rows, cols = shape
         code = "int8_tensorwise" if dtype == "I8" else FP8_DTYPES[dtype]
-        meta = layers.get(module, {})
-        if not isinstance(meta, dict):
-            raise UserError(f"量化投影描述无效 {module}")
+        original = layers.get(module, {})
+        meta = _layer_options(original, module)
         if base + "comfy_quant" in keys:
             auxiliary.add(base + "comfy_quant")
-            local = record(base + "comfy_quant")
-            if any(meta[k] != local[k] for k in meta.keys() & local.keys()):
+            inner = record(base + "comfy_quant")
+            local = _layer_options(inner, module)
+            if any(type(meta[k]) is not type(local[k]) or meta[k] != local[k] for k in meta.keys() & local.keys()):
                 raise UserError(f"分片和投影量化描述冲突 {key}")
             meta = meta | local
+            original = original | inner
         fmt = meta.get("format", code)
-        if fmt != code and not (fmt == "asym_w4a8_int8" and dtype == "I8"):
+        if not isinstance(fmt, str) or (fmt != code and not (fmt in grouped.BITS and dtype == "I8")):
             raise UserError(f"不支持的量化格式 {key} {fmt}")
         tensors = {}
 
@@ -141,19 +157,24 @@ def quantized_headers(file):
             path = base + name
             if path not in keys or file.get_slice(path).get_shape() not in shapes:
                 raise UserError(f"量化辅助张量缺失或形状错误 {path}")
-            if file.get_slice(path).get_dtype() not in ("F32", "F16", "BF16", "F8_E4M3", "F8_E4M3FN"):
+            dtype = file.get_slice(path).get_dtype()
+            if (dtype not in ("F32", "F16", "BF16", "F8_E4M3", "F8_E4M3FN")
+                    and not (role == "relative" and dtype == "U8")):
                 raise UserError(f"量化辅助张量精度错误 {path}")
             auxiliary.add(path)
             tensors[role] = path
 
-        if fmt == "asym_w4a8_int8":
-            cols *= 2
-            group = meta.get("group_size")
-            if type(group) is not int or group <= 0 or cols % group:
-                raise UserError(f"W4A8 分组无效 {key}")
+        if fmt in grouped.BITS:
+            group = meta.get("group_size", 16)
+            cols = grouped.logical_width(fmt, cols, group, key)
+            if base + "weight_correction" in keys:
+                raise UserError(f"不支持带额外校正的分组权重 {key}")
             attach("relative", "weight_s_rel", [[rows, cols // group]])
             attach("scale", "weight_s_channel", [[rows], [rows, 1]])
-            attach("levels", "weight_codebook", [[16]])
+            if base + "weight_codebook" in keys:
+                if fmt == grouped.W6:
+                    raise UserError(f"W6A8 必须使用均匀编码，不能带码表 {key}")
+                attach("levels", "weight_codebook", [[16]])
         else:
             if base + "scale_weight" in keys and base + "weight_scale" in keys:
                 raise UserError(f"量化辅助张量重复 {base}weight_scale")
@@ -164,9 +185,20 @@ def quantized_headers(file):
                 auxiliary.add(base + suffix)
         if type(meta.get("convrot", False)) is not bool:
             raise UserError(f"ConvRot 标记无效 {key}")
-        rotate = meta.get("convrot_groupsize", 256) if meta.get("convrot") else 0
-        if (type(rotate) is not int or (meta.get("convrot") and
-                (rotate not in (4, 16, 64, 256, 1024) or cols % rotate))):
+        rotated = fmt in grouped.BITS or meta.get("convrot")
+        rotate = meta.get("convrot_groupsize", 256) if rotated else 0
+        if type(rotate) is not int or (rotated and (rotate not in (4, 16, 64, 256, 1024) or cols % rotate)):
             raise UserError(f"ConvRot 分组无效 {key}")
         layouts[key] = {"format": fmt, "rotation": rotate, "shape": [rows, cols], "tensors": tensors}
+        legacy = original.get("convrot_groupsize", 256) if original.get("convrot") else 0
+        if legacy != rotate and fmt != grouped.W6:
+            layouts[key]["corrected_rotation"] = True
+        if fmt in grouped.BITS:
+            # The loader promotes channel scales to FP32, but keeps the
+            # relative scales and codebook in their respective file dtypes.
+            def width(role):
+                return {"F32": 4, "F16": 2, "BF16": 2}.get(file.get_slice(tensors[role]).get_dtype(), 1)
+            table = 16 * width("levels") if "levels" in tensors else (64 if fmt == grouped.W4 else 0)
+            layouts[key].update(relative_bytes=rows * (cols // group) * width("relative"),
+                                codebook_bytes=table)
     return layouts, auxiliary

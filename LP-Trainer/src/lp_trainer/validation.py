@@ -66,6 +66,23 @@ def check_resume_source(cfg, expected):
         raise UserError("准备后续训保存点或初始权重发生变化，请重新准备任务")
 
 
+def check_dora_resume(state, cfg, model, part, targets):
+    """Old NVFP4 magnitudes and optimizer state used the packed bytes as weights."""
+    from .checkpoint import DORA_NORM
+
+    if (cfg["components"]["adapter"] != "lora" or not cfg.get("lora", {}).get("dora")
+            or state.get("dora_norm") == DORA_NORM):
+        return
+    formats = {}
+    for raw, row in part.get("quantization", {}).items():
+        if model.storage_projection(raw):
+            formats.update(dict.fromkeys(model.storage_targets(raw), row["format"]))
+    storage = cfg["runtime"]["base_storage"]
+    if any(formats.get(key, storage) == "nvfp4" for key in targets if key != "shared_block_modulation"):
+        raise UserError("此检查点中的 DoRA 幅度使用了旧版 NVFP4 范数，无法安全恢复优化器状态。"
+                        "请保留原记录并新建训练。")
+
+
 def preflight(cfg, *, acquire=False, emit=None, check=None, resume_sha256=None,
               verify_files=False, model_plan=None, token_report=False, layer_report=False) -> Preflight:
     """Use identical inputs and selection for a dry check and actual preparation."""
@@ -102,6 +119,8 @@ def preflight(cfg, *, acquire=False, emit=None, check=None, resume_sha256=None,
         if state:
             _validate_position(cfg["training"], state, plan)
     targets = selection.layout(cfg, parts, weights=weights)
+    if state is not None:
+        check_dora_resume(state, cfg, selection.model, parts["transformer"], targets)
     if stages := getattr(plan, "stages", None):
         from .phases import stage_updates
 

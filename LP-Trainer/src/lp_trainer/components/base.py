@@ -117,6 +117,8 @@ class BaseModel(ABC):
     revision: ClassVar[int] = 1
     support: ClassVar[tuple[Support, ...]] = ()
     shared_modulation: ClassVar[bool] = False
+    # Canonical text matrices whose original precision matters to the conditioner.
+    preserve_text_weights: ClassVar[frozenset[str]] = frozenset()
     # Opt into exact cache shapes even for a batch of one. Implementations
     # receive extra prompt rows via measure_tokens(..., conditions=...).
     requires_token_lengths: ClassVar[bool] = False
@@ -138,9 +140,18 @@ class BaseModel(ABC):
 
         raise UserError("当前底模不支持独立的 DiT 核对")
 
+    def inspect_text_encoder(self, paths):
+        from ..files import UserError
+
+        raise UserError("当前底模不支持独立的文本编码器核对")
+
     def storage_projection(self, raw: str) -> bool:
         """True only for source weights that can be stored as compressed frozen matrices."""
         return False
+
+    def storage_targets(self, raw: str) -> tuple[str, ...]:
+        """Map a stored projection to adapter target paths without opening its tensors."""
+        return (raw.removesuffix(".weight"),)
 
     def comfy_projection(self, path):
         """Name on the ComfyUI side before flattening into a lora_unet_ key."""

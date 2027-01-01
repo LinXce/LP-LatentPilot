@@ -51,7 +51,7 @@ def filter_candidates(states, runtime, capability):
     # when an ordinary INT8 GEMM is selected.
     if states.get("lokr_projection") == "candidate":
         supported["ffn_gate"] = gemm
-    for key in ("fp8_decode", "nvfp4_decode", "muon_update", "lokr_mix"):
+    for key in ("fp8_decode", "grouped_gemm", "nvfp4_decode", "muon_update", "lokr_mix"):
         supported[key] = native_bf16(capability)
     return {name: "device" if state == "candidate" and not supported.get(name, True) else state
             for name, state in states.items()}

@@ -91,6 +91,7 @@ export interface TokenStats {
 }
 export type ProjectionStorage = {
   source: Record<string, number>
+  text_source?: Record<string, number>
   count: number
   loaded?: Record<string, number>
   quantized?: number

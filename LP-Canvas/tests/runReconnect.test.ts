@@ -2,9 +2,40 @@ import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
 import test from 'node:test'
 import { connecting, online, snapshot } from '../src/client.ts'
-import { resetSession } from '../src/http.ts'
+import { api, ApiError, pinSession, resetSession } from '../src/http.ts'
+import { reviewShutdown } from '../src/run/shutdown.ts'
 import { observe } from '../src/run/monitor.ts'
 import { logs, lost, panel, target } from '../src/run/state.ts'
+
+test('a background reconnect cannot move a confirmed delete or shutdown to another service', async (t) => {
+  let current = 'first'
+  const writes: [string, string | null][] = []
+  resetSession()
+  t.after(resetSession)
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const path = new URL(url, 'http://localhost').pathname.slice('/api/v1'.length)
+    if (path === '/session') return Response.json({ api: 1, token: current })
+    const auth = new Headers(init.headers).get('X-LP-Session')
+    if (init.method === 'POST') writes.push([path, auth])
+    if (auth !== current) return Response.json({ error: { message: 'session expired' } }, { status: 403 })
+    if (path === '/runs') return Response.json({ runs: [], active: 0, paused: false, total: 0 })
+    return Response.json({ instance: current })
+  })
+  const reviewed = await reviewShutdown()
+  const request = await pinSession()
+  await request('/runs/history/preview-delete', { ids: ['id'] })
+  current = 'second'
+  // A normal poll refreshes the shared session when the service restarts.
+  assert.deepEqual(await api('/capabilities'), { instance: 'second' })
+  const expired = (e: unknown) => e instanceof ApiError && e.status === 403
+  await assert.rejects(() => request('/runs/history/delete', { confirm: 'digest' }), expired)
+  await assert.rejects(reviewed.stop, expired)
+  assert.deepEqual(writes, [
+    ['/runs/history/preview-delete', 'first'],
+    ['/runs/history/delete', 'first'],
+    ['/service/shutdown', 'first'],
+  ])
+})
 
 test('a reconnect started on A cannot restart B or erase its first event', async (t) => {
   const original = snapshot.value

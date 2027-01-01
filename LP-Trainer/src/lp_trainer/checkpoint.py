@@ -12,6 +12,7 @@ from .plan import learning_rate, training_plan
 from .state_validation import validate_payloads
 
 STATE_VERSION = 2
+DORA_NORM = "decoded-rows-v1"
 
 
 def inspect_only(state):
@@ -55,6 +56,7 @@ def _read_state(directory, *, verify_tensors):
             or type(manifest.get("step")) is not int or state["step"] != manifest["step"]
             or state.get("run_id") != manifest.get("run_id")
             or state.get("dora_comfy", False) is not manifest.get("dora_comfy", False)
+            or state.get("dora_norm") != manifest.get("dora_norm")
             or (version == 1 and state.get("dora_comfy"))
             or type(state.get("state_version")) is not int or state["state_version"] != version
             or (version == STATE_VERSION and
@@ -132,6 +134,8 @@ def save(run, params, optimizer, generator, device, step, epoch, offset, average
     kind = args["optimizer"]
     names = payloads(kind, average.enabled, auxiliary is not None)
     extra = {"dora_comfy": True} if auxiliary is not None else {}
+    if run.cfg.get("components", {}).get("adapter") == "lora" and run.cfg.get("lora", {}).get("dora"):
+        extra["dora_norm"] = DORA_NORM
     state = {
         **extra,
         "state_version": STATE_VERSION, "run_id": run.run_id, "identity": run.identity,

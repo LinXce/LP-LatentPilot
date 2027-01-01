@@ -32,7 +32,14 @@ std::string requestBody(const Sample& confirmed) {
         if (body.back() != '[') body += ',';
         body += '"' + winrt::to_string(id) + '"';
     }
-    return body + "],\"queued\":" + std::to_string(confirmed.queued) + "}";
+    body += "],\"queued\":" + std::to_string(confirmed.queued);
+    if (!confirmed.operationId.empty()) {
+        const auto& key = confirmed.operationId;
+        if (confirmed.active || key.size() != 32 || key.find_first_not_of(L"0123456789abcdef") != wstring::npos)
+            throw Conflict{};
+        body += ",\"operation_id\":\"" + winrt::to_string(key) + "\"";
+    }
+    return body + "}";
 }
 }
 
@@ -93,6 +100,9 @@ Sample shutdown(HINTERNET host, const Launch& launch, const wstring& headers,
     if (!closing) {
         // Catch a queued job starting during the dialog, even if IDs are unchanged.
         auto current = exchangeJson(host, Counts, headers.c_str());
+        if (current.HasKey(L"operation") &&
+            wstring(current.GetNamedObject(L"operation").GetNamedString(L"id")) != confirmed.operationId)
+            throw Conflict{};
         if (confirmed.closing || current.GetNamedNumber(L"active") != confirmed.active ||
             current.GetNamedNumber(L"queued") != confirmed.queued ||
             (confirmed.active && current.GetNamedBoolean(L"paused") != confirmed.paused)) throw Conflict{};

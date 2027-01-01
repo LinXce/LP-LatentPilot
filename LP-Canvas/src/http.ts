@@ -51,8 +51,10 @@ export async function api<T>(path: string, body?: unknown, retry = true, signal?
 // The reviewed action must stay bound to the original service instance.
 export async function pinSession() {
   const auth = await handshake()
-  return <T>(path: string, body?: unknown) => request<T>(auth, path, body, false)
+  return <T>(path: string, body?: unknown, signal?: AbortSignal) =>
+    request<T>(auth, path, body, false, signal)
 }
+export type PinnedRequest = Awaited<ReturnType<typeof pinSession>>
 
 async function request<T>(auth: string, path: string, body: unknown, retry: boolean, signal?: AbortSignal) {
   const r = await fetch(prefix + path, {

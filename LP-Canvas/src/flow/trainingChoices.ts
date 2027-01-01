@@ -14,6 +14,19 @@ import { prepareSettings, type ReusePlan, type ReuseChange } from './trainingReu
 import { parameterValue } from './parameterInfo.ts'
 import { projectionSetting } from './projectionFix.ts'
 
+export interface TrainingPrecedent {
+  id: string
+  name: string
+  steps: number
+  optimizer: string
+  snapshot_digest?: string
+  created?: number
+  starred?: boolean
+  lr?: number
+  rank?: number
+  alpha?: number
+}
+
 export interface ChoiceContext {
   target: string
   base: string
@@ -22,7 +35,8 @@ export interface ChoiceContext {
   budget_mib: number
   formats: Record<string, number>
   depth?: number | null
-  previous?: { id: string; name: string; steps: number; optimizer: string } | null
+  previous?: TrainingPrecedent | null
+  matches?: TrainingPrecedent[]
   optimizer: string
   adjustment?: boolean
   values: Params

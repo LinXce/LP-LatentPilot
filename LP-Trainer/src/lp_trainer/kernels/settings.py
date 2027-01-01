@@ -37,6 +37,11 @@ RUNTIME_FIELDS = {
         "仅前向将冻结投影输入逐行量化为 E4M3，前向与反向还量化计算输入梯度时的上游梯度。"
         "两者均可能改变训练结果。短序列、布局或编译校验不通过时退回 BF16。适配器和采样沿用原精度。",
         ("off", "forward", "full")),
+    "runtime.grouped_gemm": Field(
+        "off", "实验选项。需要 CUDA SM 8.0 及以上、BF16 加速和 W4A8 或 W6A8 主干。支持 G16、ConvRot 256。"
+        "仅前向对输入做 INT8 量化，前向与反向还会量化上游梯度，长序列反向显存可能增加。"
+        "会改变训练数值。少于 512 行、布局不适配或本机校验失败时使用 BF16。适配器和采样保持原精度。",
+        ("off", "forward", "full")),
     "runtime.nvfp4_forward": Field(
         False, "实验选项。需要 NVFP4 投影、CUDA SM 12.0 或 12.1 和 BF16 加速。可直接使用四位文件或加载时量化。"
         "将输入及量化残差分别编码为四位，复用冻结权重并在一次乘法中累加。会改变前向数值。"
@@ -59,7 +64,8 @@ RUNTIME_FIELDS = {
         "数学实现处理长序列会占用更多显存。", ("auto", "flash", "cudnn", "efficient", "math")),
     "runtime.weight_prefetch": Field(
         "auto", "加速训练时提前搬运下一份冻结权重。自动按设备、显存和主存余量决策。优先重叠允许 MOSS 在更多设备上"
-        "尝试用额外卸载换取门控复用。极低显存模式下仅尝试 INT8 投影预取。关闭不影响数据批次预读。",
+        "尝试用额外卸载换取门控复用。极低显存模式下尝试 INT8 投影预取，W4A8、W6A8 文本编码可用分块双缓冲。"
+        "关闭不影响数据批次预读。",
         ("auto", "off", "overlap")),
 }
 
@@ -77,6 +83,8 @@ def validate_requests(cfg):
         raise UserError("runtime.nvfp4_backward 需要 MOSS、CUDA、INT8 加速并启用融合算子")
     if r.get("fp8_gemm", "off") != "off" and not allows(cfg, "fp8_gemm"):
         raise UserError("runtime.fp8_gemm 需要 CUDA、BF16 加速并启用融合算子")
+    if r.get("grouped_gemm", "off") != "off" and not allows(cfg, "grouped_gemm"):
+        raise UserError("runtime.grouped_gemm 需要 CUDA、BF16 加速并启用融合算子")
     if r.get("nvfp4_forward") and not allows(cfg, "nvfp4_forward"):
         raise UserError("runtime.nvfp4_forward 需要 CUDA、BF16 加速并启用融合算子")
     if r.get("moss_int8_split") and not allows(cfg, "moss_int8_split"):

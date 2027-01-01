@@ -22,7 +22,22 @@ await withPage(async (page, server) => {
     revision: source.revision,
     mode,
   })
-  await api('/models/quantize', { ...request, proof })
+  if (mode === 'w6a8') {
+    // A 256-column fixture also exercises an actual UI submission and its proof.
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    await button('模型管理').click()
+    await button('量化副本').click()
+    await page.getByRole('radio', { name: 'W6A8 ConvRot' }).check()
+    const pack = page.locator('.model-pack')
+    await pack.locator('.pack-format').getByText('W6A8 ConvRot').waitFor()
+    if (process.env.LP_SHOT)
+      await page.screenshot({ path: resolve(process.env.LP_SHOT, 'pack-w6-ready.png') })
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/models/quantize'))
+    await button('开始量化').click()
+    assert.deepEqual((await sent).postDataJSON(), { ...request, proof })
+  } else {
+    await api('/models/quantize', { ...request, proof })
+  }
   const converted = await waitUntil(async () => {
     const result = await api('/models/quantize')
     assert.notEqual(result.status, 'failed', JSON.stringify(result))
@@ -55,7 +70,7 @@ await withPage(async (page, server) => {
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
   const dialog = page.locator('dialog.check')
   const fix = dialog.locator('.projection-fix')
-  const expected = mode === 'nvfp4' ? /NVFP4/ : /FP8/
+  const expected = { nvfp4: /NVFP4/, fp8: /FP8/, w6a8: /W6A8 ConvRot/ }[mode]
   await button('训练准备').first().click()
   await button('自动选参').click()
   const adjustment = page.getByRole('checkbox', { name: '调整底模计算方式' })
@@ -106,22 +121,28 @@ await withPage(async (page, server) => {
   await fix.waitFor()
   assert.deepEqual(pick(checked.at(-1), 'runtime').params, pick(checked[0], 'runtime').params)
   assert.equal(submitted.length, 1)
-  if (mode === 'nvfp4') {
-    // Optional run with an NVFP4-aligned synthetic DiT and a paused queue.
+  if (mode === 'nvfp4' || mode === 'w6a8') {
+    // Optional run with an aligned synthetic DiT and a paused queue.
+    const grouped = mode === 'w6a8'
     await button('应用并重新预检', fix).click()
     await button('排队运行', dialog).waitFor()
     const storage = dialog.locator('.projection-storage')
-    assert.match(await storage.innerText(), /四位权重按投影解码，使用 BF16 加速/)
+    assert.match(await storage.innerText(), grouped ? /W6A8/ : /四位权重按投影解码，使用 BF16 加速/)
     await page.keyboard.press('Escape')
     const block = (kind) => page.locator('.block.' + kind)
     await block('runtime').press('Enter')
     await button('展开训练面板').click()
     const form = page.locator('.training-panel')
-    const key = 'runtime.nvfp4_forward'
+    const key = grouped ? 'runtime.grouped_gemm' : 'runtime.nvfp4_forward'
     await form.getByLabel('搜索训练参数', { exact: true }).fill(key)
-    const compact = form.locator('[data-parameter="' + key + '"] [role=switch]')
-    assert.equal(await compact.isChecked(), false)
-    await compact.check()
+    const compact = form.locator('[data-parameter="' + key + '"]').first()
+    if (grouped) {
+      assert.equal(await compact.locator('select').inputValue(), 'off')
+      await compact.locator('select').selectOption('forward')
+    } else {
+      assert.equal(await compact.locator('[role=switch]').isChecked(), false)
+      await compact.locator('[role=switch]').check()
+    }
     await button('返回画布', form).click()
     await block('runtime').press('Enter')
     await button('拆出融合算子').click()
@@ -129,22 +150,33 @@ await withPage(async (page, server) => {
     await button('全部拆分').click()
     await block('int8_kernel').press('Enter')
     await page.getByPlaceholder('搜索参数 / 原生字段').fill(key)
-    assert.equal(await page.locator('[id="in-' + key + '"]').isChecked(), true)
+    const field = page.locator('[id="in-' + key + '"]')
+    if (grouped) {
+      assert.equal(await field.inputValue(), 'forward')
+      await field.selectOption('full')
+    } else assert.equal(await field.isChecked(), true)
     await button('预检').click()
     await dialog.locator('.check-tag.ready,.check-tag.failed').waitFor()
     if (await dialog.locator('.check-tag.failed').count()) {
-      assert.match(await dialog.innerText(), /SM 12/)
+      assert.match(await dialog.innerText(), grouped ? /SM 8/ : /SM 12/)
     } else {
-      assert.match(await storage.innerText(), /计划使用 NVFP4 补偿前向，输入梯度沿用 BF16/)
+      assert.match(
+        await storage.innerText(),
+        grouped ? /分组权重计划使用 INT8 前向与输入梯度/ : /计划使用 NVFP4 补偿前向，输入梯度沿用 BF16/,
+      )
       await button('原生 TOML', dialog).click()
-      assert.match(await dialog.locator('pre').innerText(), /nvfp4_forward = true/)
+      assert.match(
+        await dialog.locator('pre').innerText(),
+        grouped ? /grouped_gemm = "full"/ : /nvfp4_forward = true/,
+      )
       await button('排队运行', dialog).click()
       const next = await waitUntil(async () => {
         const current = await page.locator('.run-body').getAttribute('data-current')
         return current && current !== id && current
       }, 10000)
       const saved = await api('/runs/' + next + '/snapshot')
-      assert.equal(saved.config.runtime.nvfp4_forward, true)
+      assert.equal(saved.config.runtime.nvfp4_forward, !grouped)
+      assert.equal(saved.config.runtime.grouped_gemm, grouped ? 'full' : 'off')
       assert.equal(saved.config.runtime.nvfp4_backward, false)
       assert.deepEqual(
         saved.flow.nodes.filter((n) => key in n.params).map((n) => n.kind),

@@ -1,7 +1,7 @@
 """Small scalar summaries of existing dispatch events. No GPU or tensor imports."""
 
 _OPERATORS = ("int8_gemm", "moss_int8_split", "convrot", "int8_decode", "fp8_decode", "fp8_gemm", "norm_rope", "lora_down",
-              "moss_input", "moss_gate", "lora_backward", "lora_forward", "lokr_mix", "lokr_projection",
+              "grouped_gemm", "moss_input", "moss_gate", "lora_backward", "lora_forward", "lokr_mix", "lokr_projection",
               "muon_update", "adamw_update", "nvfp4_backward", "nvfp4_decode", "nvfp4_forward",
               "weight_prefetch", "ffn_chunks", "ffn_gate")
 _SUBSETS = {

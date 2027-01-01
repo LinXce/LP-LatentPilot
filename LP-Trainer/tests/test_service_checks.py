@@ -422,10 +422,12 @@ class ServiceChecks(unittest.TestCase):
             reports.append((result,identity))
         self.assertEqual(reports[1][0]["plan"], reports[2][0]["plan"])
         self.assertEqual(reports[2][0]["models"]["projections"], {
-            "count": 12, "source": {"FP32": 12}, "loaded": {"FP32": 12}, "quantized": 0, "preserved": 0,
+            "count": 12, "source": {"FP32": 12}, "text_source": {"FP32": 7},
+            "loaded": {"FP32": 12}, "quantized": 0, "preserved": 0,
         })
         base, _ = inspect_branch(self.roots, compile_branch(self.roots, w, "model", "model"), "model")
-        self.assertEqual(base["models"]["projections"], {"count": 12, "source": {"FP32": 12}})
+        self.assertEqual(base["models"]["projections"], {"count": 12, "source": {"FP32": 12},
+                                                          "text_source": {"FP32": 7}})
         self.assertEqual(reports[1][1]["data"], reports[2][1]["data"])
         self.assertEqual(reports[1][0]["plan"]["exposure"],12)
         self.assertEqual(reports[0][0]["dataset"]["resolution_count"],3)

@@ -14,7 +14,7 @@ from lp_trainer.data.size import inactive_size
 from lp_trainer.files import UserError, sha256
 from lp_trainer.host_memory import available_host_bytes
 from lp_trainer.identity import actual_hashes, input_identity
-from lp_trainer.kernels.hardware import fp8_gemm, nvfp4_backward, nvfp4_forward
+from lp_trainer.kernels.hardware import fp8_gemm, native_bf16, nvfp4_backward, nvfp4_forward
 from lp_trainer.kernels.registry import allows, candidates
 from lp_trainer.models.inventory import verification_reader
 from lp_trainer.models.scope import limited_to
@@ -93,13 +93,13 @@ def _model_check(selection, cfg, plan, result, identity, emit, check):
         return
     if result["scope"] == "model":
         parts = selection.model.resolve(cfg["model"], full=True, acquire=False, emit=emit, plan=plan)
-        if profile := report(parts.get("transformer", {})):
+        if profile := report(parts.get("transformer", {}), text=parts.get("text_encoder")):
             info["projections"] = profile
         identity["hashes"] = actual_hashes(parts)
         return
     checked = preflight(cfg, verify_files=True, emit=emit, model_plan=plan, check=check, token_report=True,
                         layer_report=result["scope"] in ("train", "plan_preview"))
-    if profile := report(checked.parts.get("transformer", {}), cfg):
+    if profile := report(checked.parts.get("transformer", {}), cfg, text=checked.parts.get("text_encoder")):
         info["projections"] = profile
     identity.update(
         hashes=actual_hashes(checked.parts),
@@ -137,6 +137,8 @@ def _training_card(cfg, decision):
     capability = (card or {}).get("capability")
     if capability and allows(cfg, "fp8_gemm") and not fp8_gemm(capability):
         raise UserError("runtime.fp8_gemm 需要 SM 8.9 及以上显卡，请关闭「FP8 矩阵乘法」后重新预检")
+    if capability and allows(cfg, "grouped_gemm") and not native_bf16(capability):
+        raise UserError("runtime.grouped_gemm 需要 SM 8.0 及以上显卡，请关闭「分组 INT8 矩阵乘法」后重新预检")
     if capability and allows(cfg, "nvfp4_forward") and not nvfp4_forward(capability):
         raise UserError("runtime.nvfp4_forward 需要 SM 12.0 或 12.1，请关闭「NVFP4 补偿前向」后重新预检")
     if capability and allows(cfg, "nvfp4_backward") and not nvfp4_backward(capability):
@@ -185,7 +187,8 @@ def _inspect(roots, comp, scope, emit, check):
         guard = None
         runtime = cfg.get("runtime", {})
         if scope == "train" and (runtime["compute_mode"] == "fast_int8"
-                                 or runtime.get("fp8_gemm", "off") != "off" or runtime.get("nvfp4_forward")):
+                                 or runtime.get("fp8_gemm", "off") != "off" or runtime.get("nvfp4_forward")
+                                 or runtime.get("grouped_gemm", "off") != "off"):
             def guard(parts):
                 check()
                 validate_projection_headers(comp, parts)
@@ -258,9 +261,6 @@ def _inspect(roots, comp, scope, emit, check):
             # synthesize an automatic decision or change their frozen values.
             result["operator_candidates"] = candidates(
                 cfg, transformer, result.get("estimates"), capability=(card or {}).get("capability"))
-        if checked and comp.branch.groups.get("runtime") and result["state"] == "ready":
-            if offer := batch_history.select(roots.home, cfg, checked, card, identity, comp.acceleration):
-                result["batch_offer"] = offer
         for kind in ("state", "weights"):
             if comp.branch.groups.get(kind):
                 origin = comp.branch.groups[kind][0].get("origin")
@@ -273,6 +273,9 @@ def _inspect(roots, comp, scope, emit, check):
         host = (available_host_bytes() if scope == "train" and runtime["device"] == "cuda"
                 and runtime.get("weight_prefetch") != "off" and not runtime.get("low_vram") else None)
         estimates["schedule"] = preview_schedule(cfg, estimates, card if scope == "train" else None, host=host)
+    if scope == "train" and checked and comp.branch.groups.get("runtime") and result["state"] == "ready":
+        if offer := batch_history.select(roots.home, cfg, checked, card, identity, comp.acceleration, check):
+            result["batch_offer"] = offer
     return result, identity
 
 

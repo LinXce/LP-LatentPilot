@@ -42,6 +42,27 @@ await withPage(async (page) => {
           worst_reserved_mib: 6592,
           budget_mib: 8000,
         }
+      } else if (json.effective.training.batch_size === 2) {
+        const source = {
+          examples: json.plan.examples,
+          steps_per_epoch: json.plan.steps_per_epoch,
+          total_steps: json.plan.total_steps,
+          dropped: 0,
+          partial: false,
+        }
+        const gib = 2 ** 30
+        json.estimates.schedule = {
+          ...json.estimates.schedule,
+          available_bytes: 8 * gib,
+          planned_bytes: 11 * gib,
+          shortfall_bytes: 3 * gib,
+        }
+        json.batch_offer = {
+          goal: 'fit',
+          available_bytes: 8 * gib,
+          current: { ...source, batch: 2, accumulation: 1, planned_bytes: 11 * gib },
+          suggested: { ...source, batch: 1, accumulation: 2, planned_bytes: 7 * gib },
+        }
       }
     }
     await route.fulfill({ response, json })
@@ -83,7 +104,20 @@ await withPage(async (page) => {
     seen[1].nodes.filter((n) => n.kind !== 'train'),
   )
   assert.equal(reports[0].plan.total_steps, reports[1].plan.total_steps)
+  const estimate = dialog.getByRole('region', { name: '批次显存建议' })
+  await estimate.waitFor()
+  assert.match(await estimate.innerText(), /估算.*11.*7.*8/s)
+  assert.doesNotMatch(await estimate.innerText(), /平均速度|同配置实测 ·/)
+  await page.setViewportSize({ width: 375, height: 860 })
+  assert(await estimate.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  if (process.env.LP_LIGHT_TEST)
+    await estimate.screenshot({ path: resolve(process.env.LP_LIGHT_TEST, 'batch-memory-fit.png') })
+  await button('应用批次并重新预检', estimate).click()
+  await offer.waitFor()
+  assert.deepEqual(reports.at(-1).effective, before)
+  await page.setViewportSize({ width: 1240, height: 860 })
   await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+z')
   await page.keyboard.press('Control+z')
   await button('预检').click()
   await offer.waitFor()

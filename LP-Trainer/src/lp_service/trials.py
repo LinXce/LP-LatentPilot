@@ -117,7 +117,7 @@ class Trials:
     def _run(self, key, folder, request=None):
         result = {}
         try:
-            with self.store.idle_operation("生图采样"):
+            with self.store.idle_operation("生图采样", confirm_exit=True):
                 if request is None:
                     request = self._request(key)
                 else:

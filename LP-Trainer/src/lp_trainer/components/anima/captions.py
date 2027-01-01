@@ -7,6 +7,7 @@ from ...models.encoders import place_text_layers
 from ...models.text_attention import attention_context
 from ...models.weights import _reader, assign
 from .assets import canonical
+from .spec import QWEN_DEPTH
 from .tokens import DualTokenizer
 
 
@@ -37,7 +38,7 @@ def _qwen(part, device, dtype, runtime, emit):
     from transformers.models.qwen3.modeling_qwen3 import Qwen3RotaryEmbedding
 
     config = Qwen3Config(vocab_size=151936, hidden_size=1024, intermediate_size=3072,
-                         num_attention_heads=16, num_key_value_heads=8, num_hidden_layers=28,
+                         num_attention_heads=16, num_key_value_heads=8, num_hidden_layers=QWEN_DEPTH,
                          head_dim=128, max_position_embeddings=32768, rope_theta=1_000_000,
                          rms_norm_eps=1e-6, use_cache=False)
     with torch.device("meta"):

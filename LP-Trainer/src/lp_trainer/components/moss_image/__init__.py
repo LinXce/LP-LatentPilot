@@ -20,10 +20,23 @@ class MossImage(BaseModel):
 
         return storage_projection(raw)
 
+    def storage_targets(self, raw):
+        from ...models.inputs import canonical_key
+
+        path = canonical_key("transformer", raw).removesuffix(".weight")
+        if path.endswith(".proj.qkv"):
+            return tuple(path[:-3] + key for key in "qkv")
+        return (path,)
+
     def inspect_transformer(self, paths):
         from ...models.inputs import inspect_part
 
         return inspect_part("transformer", paths)
+
+    def inspect_text_encoder(self, paths):
+        from ...models.inputs import inspect_part
+
+        return inspect_part("text_encoder", paths)
 
     def reference_shapes(self, transformer=None):
         policy = settings.moss_policy(transformer) if transformer is not None else settings.POLICY

@@ -83,6 +83,26 @@ def _four_bit(src, out, tensor, progress):
     out.write(factor.numpy().tobytes())
 
 
+def _six_bit(src, out, tensor, progress):
+    from .quant import unpack_w6
+    from .w6_pack import ROTATION, encode
+
+    relative = bytearray()
+    channels = bytearray()
+    for values in _blocks(src, tensor):
+        codes, groups, scales = encode(values, tensor.name)
+        rows = _samples(values)
+        decoded = unpack_w6(codes[rows], groups[rows]) * scales[rows]
+        progress.compare(values[rows].float(), rotate_groups(decoded, ROTATION))
+        out.write(codes.numpy())
+        relative.extend(groups.view(torch.uint8).numpy().tobytes())
+        channels.extend(scales.numpy().tobytes())
+        progress.update(out.tell())
+        del values, codes, groups, scales
+    out.write(relative)
+    out.write(channels)
+
+
 def _eight_bit(src, out, tensor, plan, progress):
     precision = "fp8" if plan.mode == "fp8" else "int8"
     rotation = 256 if plan.mode == "int8_convrot" else 0
@@ -130,6 +150,8 @@ def write(model, plan: Plan, directory: Path, emit=lambda *args, **kwargs: None)
                     if tensor.pack:
                         if plan.mode == "nvfp4":
                             _four_bit(src, out, tensor, progress)
+                        elif plan.mode == "w6a8":
+                            _six_bit(src, out, tensor, progress)
                         else:
                             _eight_bit(src, out, tensor, plan, progress)
                         out.write(plan.marker)

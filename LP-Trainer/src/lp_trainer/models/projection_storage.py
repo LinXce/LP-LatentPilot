@@ -5,7 +5,7 @@ from collections import Counter
 DENSE_LABELS = {"F32": "FP32", "F16": "FP16", "BF16": "BF16"}
 PACKED_LABELS = {
     "int8_tensorwise": "INT8", "float8_e4m3fn": "FP8 E4M3", "float8_e5m2": "FP8 E5M2",
-    "asym_w4a8_int8": "W4A8", "nvfp4": "NVFP4",
+    "asym_w4a8_int8": "W4A8", "w6a8_int8": "W6A8", "nvfp4": "NVFP4",
 }
 STORAGE_LABELS = {"fp8": "FP8 E4M3", "int8": "INT8", "nvfp4": "NVFP4"}
 STORAGE_MODES = ("native", "int8", "fp8", "nvfp4")
@@ -18,7 +18,7 @@ def encoded_name(layout):
 
 
 def source_counts(headers, layouts, eligible, *, split_qkv=False):
-    """Count logical DiT projections, ignoring text, modulation and norms."""
+    """Count logical projections selected by the component-specific predicate."""
     counts = Counter()
     for raw, (_, dtype) in headers.items():
         if not raw.endswith(".weight") or not eligible(raw):
@@ -44,11 +44,13 @@ def after_loading(source, storage, compute="float"):
     return dict(sorted(loaded.items())), converted, preserved
 
 
-def report(part, cfg=None):
+def report(part, cfg=None, *, text=None):
     source = part.get("projection_formats", {})
     if not source:
         return None
     details = dict(source=source, count=sum(source.values()))
+    if text and text.get("text_projection_formats"):
+        details["text_source"] = text["text_projection_formats"]
     if cfg is None:
         return details
     loaded, converted, preserved = after_loading(

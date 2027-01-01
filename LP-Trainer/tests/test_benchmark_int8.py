@@ -16,13 +16,29 @@ class BenchmarkTests(unittest.TestCase):
         opts = benchmark_int8.options([])
         self.assertEqual((opts.rows, opts.width, opts.out, opts.rank), (4251, 3072, 3072, 32))
         for args in (["--rank", "0"], ["--rank", "4096"], ["--runs", "-1"],
-                     ["--rows", "99999999"], ["--rotation", "128"], ["--compare-adapter"]):
+                     ["--rows", "99999999"], ["--rotation", "128"], ["--compare-adapter"],
+                     ["--compare-stream"], ["--compare-dx", "auto", "--compare-stream"]):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 benchmark_int8.options(args)
 
     def test_missing_cuda_rejected_before_allocation(self):
         with patch.object(torch.cuda, "is_available", return_value=False), self.assertRaisesRegex(RuntimeError, "CUDA"):
             benchmark_int8.measure(benchmark_int8.options([]))
+
+    @unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available(), "opt-in CUDA checks")
+    def test_streamed_moss_and_rotated_adapter_are_both_observed(self):
+        from lp_trainer.kernels import gemm_order, hardware
+        device = torch.device("cuda", torch.cuda.current_device())
+        if (not hardware.tuned_moss(torch.cuda.get_device_capability(device))
+                or not gemm_order.gradient_rows(gemm_order.hardware(device))):
+            self.skipTest("requires a calibrated row layout")
+        opts = benchmark_int8.options(["--compare-dx", "auto", "--compare-stream", "--out", "16384",
+                                       "--rows", "3585", "--warmup", "1", "--runs", "2"])
+        result = benchmark_int8.measure(opts)
+        self.assertTrue(result["exact"])
+        self.assertGreater(result["streamed"], 0)
+        self.assertEqual(result["streamed"], result["direct"]["used"])
+        self.assertEqual(result["streamed"], result["adapter_input"]["used"])
 
     @unittest.skipUnless(os.getenv("LP_TEST_CUDA") == "1" and torch.cuda.is_available(), "opt-in CUDA checks")
     def test_direct_comparison_checks_adapter_gradients_before_timing(self):

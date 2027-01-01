@@ -8,7 +8,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from ..models.quant import FrozenProjection, unpack_w4
+from ..models.quant import FrozenProjection
 from .branch import mask_residual
 from .lora import LoRALinear
 
@@ -19,16 +19,9 @@ def squared_rows(base, device):
     result = torch.empty((base.out_features, 1), dtype=torch.float32, device=device)
     rows = max(1, 2**20 // base.in_features)
     compact = isinstance(base, FrozenProjection)
-    scale = base.scale.to(device) if compact and base.scale is not None else None
-    levels = base.levels.to(device) if compact and base.relative is not None else None
     for start in range(0, base.out_features, rows):
         r = slice(start, start + rows)
-        values = base.weight[r].to(device)
-        if levels is not None:
-            values = unpack_w4(values, base.relative[r].to(device), levels)
-        values = values.float()
-        if scale is not None:
-            values = values * (scale if scale.numel() == 1 else scale[r])
+        values = base.decoded_rows(r, device) if compact else base.weight[r].to(device=device, dtype=torch.float32)
         result[r] = values.square().sum(1, keepdim=True)
         del values
     return result

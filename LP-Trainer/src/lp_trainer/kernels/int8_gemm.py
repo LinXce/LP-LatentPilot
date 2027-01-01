@@ -132,6 +132,8 @@ class Plan:
         self.grouped_shapes = {}
         self.direct = Dispatch()
         self.adapter_dx = None
+        self.gradient_rows = 0
+        self.streamed = 0
 
     def _get(self, kind, grouped=False, split=False):
         key = ("grouped", kind) if grouped else kind
@@ -251,8 +253,7 @@ class Plan:
             self.forward += 1
         return out
 
-    def input_gradient(self, parts, base, *, lora=None):
-        """Try dY @ W without materializing W.T. Keep the old projection available on rejection."""
+    def _direct_kernels(self, parts, base):
         codes, weight, steps, scale = parts
         rows, inner = codes.shape
         cols = weight.size(1)
@@ -273,6 +274,16 @@ class Plan:
         if not self.direct.accept(signature, lambda: _probe(
                 kernel, parts, True, base.kernels, inverse, None, 1, group=1, direct=True)):
             return None
+        return kernel, inverse, variant
+
+    def input_gradient(self, parts, base, *, lora=None):
+        """Try dY @ W without materializing W.T. Keep the old projection available on rejection."""
+        launch = self._direct_kernels(parts, base)
+        if launch is None:
+            return None
+        kernel, inverse, variant = launch
+        codes, weight, steps, scale = parts
+        rows, cols = codes.size(0), weight.size(1)
         out = codes.new_empty((rows, cols), dtype=torch.bfloat16)
         if lora is None or self.adapter_dx is None or not self.adapter_dx.apply(
                 parts, out, base.lora_grad, lora, kernel, variant, inverse):
@@ -285,6 +296,62 @@ class Plan:
         self.dispatch.counts["used"] += 1
         return out
 
+    def stream_native(self, x, base, lora):
+        if (not self.gradient_rows or base.weight.shape != (16384, 3072)
+                or base.weight.dtype != torch.int8 or base.relative is not None
+                or not x.is_cuda or x.dtype != torch.bfloat16 or not x.is_contiguous()
+                or not x.ndim or x.size(-1) != 16384 or not 3072 <= x.numel() // 16384 <= 32768
+                or torch.are_deterministic_algorithms_enabled()
+                or base.scale is None or base.scale.dtype != torch.float32
+                or base.scale.shape not in ((1, 1), (16384, 1))):
+            return None
+        weight = base.stored_weight(x.device)
+        scale = base.scale.to(x.device).contiguous()
+        return self.stream_gradient(x, weight, scale, base, lora=lora)
+
+    def stream_gradient(self, x, weight, scale, base, *, lora=None):
+        """One weight expansion and one output. Quantize dY rows only as they are consumed."""
+        from ..models import cuda_ops
+
+        tile = self.gradient_rows
+        if (not tile or not x.ndim or not x.is_contiguous() or not cuda_ops._bf16_cuda(x)
+                or x.size(-1) not in cuda_ops._ROW_WIDTHS or not base.kernels or "quantize" not in base.kernels
+                or scale.device != x.device or scale.dtype != torch.float32 or not scale.is_contiguous()
+                or scale.numel() not in (1, x.size(-1))):
+            return None
+        flat = x.view(-1, x.size(-1))
+        # Overwrite one private scratch slice in stream order. Per-row
+        # multipliers stay available for the complete adapter epilogue.
+        scratch = flat.new_empty((min(tile, flat.size(0)), flat.size(1)), dtype=torch.int8)
+        full_steps = flat.new_empty((flat.size(0), 1), dtype=torch.float32)
+        for start in range(0, flat.size(0), tile):
+            sl = slice(start, start + tile)
+            rows, steps = flat[sl], full_steps[sl]
+            codes = scratch if rows.size(0) == tile else scratch[:rows.size(0)]
+            cuda_ops._encode_rows(rows, scale, True, base.kernels, codes, steps)
+            if not start:
+                launch = self._direct_kernels((codes, weight, steps, scale), base)
+                if launch is None:
+                    return None
+                kernel, inverse, variant = launch
+                out = flat.new_empty((flat.size(0), weight.size(1)))
+            dst = out[sl]
+            _launch(kernel, codes, weight, steps, scale, dst, True, group=direct_group(codes.size(0)))
+            if inverse and lora is None:
+                inverse(dst, steps, dst)
+        del codes, scratch
+        if lora is not None:
+            merged = inverse and self.adapter_dx and self.adapter_dx.rotated_tail(
+                out, base.lora_grad, lora, variant, inverse, streamed_inner=weight.size(0))
+            if not merged:
+                if inverse:
+                    inverse(out, full_steps, out)
+                base.lora_grad.add_input(out, lora)
+        self.backward += 1
+        self.streamed += 1
+        self.dispatch.counts["used"] += 1
+        return out
+
     def summary(self):
         stats = dict(**self.dispatch.summary(), forward=self.forward, backward=self.backward,
                      adapted=self.adapted, separate_addmm=self.separate_addmm, k8_calls=self.narrow_calls,
@@ -292,6 +359,8 @@ class Plan:
         if self.direct.counts:
             stats["direct_input"] = self.direct.summary()
             stats["signatures"] += len(self.direct.seen)
+        if self.streamed:
+            stats.update(streamed=self.streamed, tile_rows=self.gradient_rows)
         if self.adapter_dx and (adapter := self.adapter_dx.summary()):
             stats["adapter_input"] = adapter
         if self.hardware:
@@ -313,6 +382,8 @@ def enable(model, device, runtime, emit):
         emit("kernel_fallback", operator="int8_gemm", reason="device")
         return None
     plan = Plan(device, emit, auto)
+    if tuned_moss(cap):
+        plan.gradient_rows = gemm_order.gradient_rows(gemm_order.hardware(device))
     if (tuned_moss(cap) and runtime.get("lora_backward") != "legacy"
             and runtime.get("lora_forward") != "legacy"):
         from . import int8_adapter_dx

@@ -1,8 +1,8 @@
 import type { Check } from './checkReport'
-import { applyTrial, type BatchGoal } from './tuning'
+import { applyBatchSplit, type BatchGoal } from './tuning'
 import type { Snapshot, Workflow } from './types'
 
-interface MeasuredBatch {
+interface Batch {
   batch: number
   accumulation: number
   examples: number
@@ -10,11 +10,13 @@ interface MeasuredBatch {
   total_steps: number
   partial: boolean
   dropped: number
+}
+interface MeasuredBatch extends Batch {
   it_per_sec: number
   median_it_per_sec: number
   peak_reserved_mib: number
 }
-export interface BatchAdvice {
+interface MeasuredAdvice {
   goal: BatchGoal
   current: MeasuredBatch
   suggested: MeasuredBatch
@@ -25,7 +27,15 @@ export interface BatchAdvice {
   covered: number
 }
 
-function valid(row: MeasuredBatch) {
+interface Estimate {
+  goal: 'fit'
+  current: Batch & { planned_bytes: number }
+  suggested: Batch & { planned_bytes: number }
+  available_bytes: number
+}
+export type BatchAdvice = MeasuredAdvice | Estimate
+
+function valid(row: Batch) {
   return (
     Number.isInteger(row.batch) &&
     row.batch >= 1 &&
@@ -34,10 +44,36 @@ function valid(row: MeasuredBatch) {
     row.accumulation >= 1 &&
     row.accumulation <= 8 &&
     row.partial === false &&
-    row.dropped === 0 &&
-    row.it_per_sec > 0 &&
-    row.median_it_per_sec > 0 &&
-    row.peak_reserved_mib > 0
+    row.dropped === 0
+  )
+}
+
+function evidence(advice: BatchAdvice, check: Check) {
+  if (advice.goal === 'fit') {
+    const schedule = check.estimates?.schedule
+    const { current: a, suggested: b, available_bytes: free } = advice
+    return (
+      Number.isSafeInteger(free) &&
+      Number.isSafeInteger(a.planned_bytes) &&
+      Number.isSafeInteger(b.planned_bytes) &&
+      schedule?.planned_bytes === a.planned_bytes &&
+      schedule?.available_bytes === free &&
+      schedule?.shortfall_bytes === a.planned_bytes - free &&
+      a.planned_bytes > free &&
+      b.planned_bytes <= free &&
+      b.planned_bytes > 0 &&
+      b.batch < a.batch
+    )
+  }
+  return (
+    [advice.current, advice.suggested].every((row) =>
+      [row.it_per_sec, row.median_it_per_sec, row.peak_reserved_mib].every(
+        (v) => Number.isFinite(v) && v > 0,
+      ),
+    ) &&
+    Number.isFinite(advice.budget_mib) &&
+    advice.worst_reserved_mib >= advice.suggested.peak_reserved_mib &&
+    advice.budget_mib >= advice.worst_reserved_mib
   )
 }
 
@@ -70,7 +106,7 @@ export function batchAdjustment(flow: Workflow, snapshot: Snapshot, check: Check
     a.total_steps !== check.plan?.total_steps ||
     a.steps_per_epoch !== check.plan?.steps_per_epoch ||
     a.examples !== check.plan?.examples ||
-    !(advice.worst_reserved_mib >= b.peak_reserved_mib && advice.budget_mib >= advice.worst_reserved_mib)
+    !evidence(advice, check)
   )
     return
   const edge = flow.edges.find((e) => e.target === target && e.port === 'runtime')
@@ -78,10 +114,5 @@ export function batchAdjustment(flow: Workflow, snapshot: Snapshot, check: Check
   if (!host) return
   // Construct the two scalar edits here. Keep the existing acceleration policy
   // and allow the next check to re-evaluate all device and memory choices.
-  return applyTrial(flow, host, target, snapshot, {
-    id: `batch_${b.batch}`,
-    changes: {},
-    training: { batch_size: b.batch, gradient_accumulation_steps: b.accumulation },
-    it_per_sec: b.it_per_sec,
-  })
+  return applyBatchSplit(flow, host, target, snapshot, b.batch, b.accumulation)
 }

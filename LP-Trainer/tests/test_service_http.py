@@ -64,6 +64,7 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
         caps = (await self.client.get("/api/v1/capabilities", headers=auth)).json()
         self.assertTrue(caps["model_manager"])
         self.assertEqual(caps["quantization_modes"], spec["quantization_modes"])
+        self.assertEqual(caps["text_quantization_modes"], spec["text_quantization_modes"])
         with patch("socket.socket.connect", side_effect=AssertionError("unexpected network")):
             async def post(path, body):
                 return await self.client.post(route + path, headers=auth, json=body)
@@ -283,6 +284,27 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 (await self.client.get("/api/v1/resources/browse", params={"ref": ref})).status_code, 422
             )
+
+    async def test_background_operation_appears_in_both_exit_views_and_needs_explicit_review(self):
+        from unittest.mock import PropertyMock
+        from lp_service.store import Store
+
+        auth = await self.session()
+        self.app.state.request_shutdown = self.fail
+        operation = dict(id="a" * 32, name="创建量化副本")
+        with patch.object(Store, "exit_operation", new_callable=PropertyMock, return_value=operation):
+            for path in ("monitor?counts=true", "runs?active=true"):
+                view = (await self.client.get("/api/v1/" + path, headers=auth)).json()
+                self.assertEqual(view["operation"], operation)
+                self.assertEqual(view["active"], 0)
+            body = dict(confirm=True, ids=[], queued=0)
+            for extra in ({}, dict(operation_id="b" * 32)):
+                response = await self.client.post("/api/v1/service/shutdown", headers=auth, json={**body, **extra})
+                self.assertEqual(response.status_code, 409, response.text)
+            with patch("lp_service.runs._wait_for_finish"):
+                response = await self.client.post("/api/v1/service/shutdown", headers=auth,
+                                                  json=dict(body, operation_id=operation["id"]))
+                self.assertEqual(response.status_code, 202, response.text)
 
     async def test_shutdown_checks_the_reviewed_queue_count_and_invalid_requests_leave_service_open(self):
         self.app.state.request_shutdown = self.fail

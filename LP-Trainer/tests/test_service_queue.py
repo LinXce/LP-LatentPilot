@@ -669,6 +669,36 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(store.state(first), "stopping")
         self.assertTrue(store.page()["paused"])
 
+    def test_exit_checks_the_exact_background_operation_even_when_the_name_is_unchanged(self):
+        store = self.store
+        for name in ("创建量化副本", "生图采样", "本机测速"):
+            with store.idle_operation(name, confirm_exit=True):
+                page = store.page(active=True)
+                self.assertEqual((page["total"], page["active"], page["runs"]), (0, 0, []))
+                previous = page["operation"]
+                self.assertEqual(previous["name"], name)
+                self.assertEqual(len(previous["id"]), 32)
+                self.assertNotIn("operation", store.page(history=True))
+                with self.assertRaises(Problem):
+                    store.shutdown([], queued=0)
+                self.assertFalse(store.closing)
+            self.assertNotIn("operation", store.page(active=True))
+            with store.idle_operation(name, confirm_exit=True):
+                self.assertNotEqual(store.exit_operation["id"], previous["id"])
+                with self.assertRaises(Problem):
+                    store.shutdown([], queued=0, operation_id=previous["id"])
+                self.assertFalse(store.closing)
+        with store.idle_operation("创建量化副本", confirm_exit=True):
+            store.shutdown([], queued=0, operation_id=store.exit_operation["id"])
+        self.assertTrue(store.closing)
+
+    def test_exit_after_confirmed_conversion_ended_does_not_pause_an_idle_queue(self):
+        with self.store.idle_operation("创建量化副本", confirm_exit=True):
+            reviewed = self.store.exit_operation["id"]
+        self.store.shutdown([], queued=0, operation_id=reviewed)
+        self.assertTrue(self.store.closing)
+        self.assertFalse(self.store.page(active=True)["paused"])
+
     def test_exit_rechecks_queue_claim_even_when_ids_have_not_changed(self):
         key = self.add()
         self.store.claim(key)

@@ -64,6 +64,7 @@ OPERATORS = MappingProxyType({
     "nvfp4_decode": Operator("NVFP4 底模解码", modes=("fast_bf16",), independent=True),
     "nvfp4_forward": Operator("NVFP4 补偿前向", modes=("fast_bf16",), switch="nvfp4_forward"),
     "fp8_gemm": Operator("FP8 矩阵乘法", modes=("fast_bf16",), switch="fp8_gemm"),
+    "grouped_gemm": Operator("分组 INT8 矩阵乘法", modes=("fast_bf16",), switch="grouped_gemm"),
     "lora_down": Operator("LoRA 下投影", modes=INT8, models=MOSS, adapters=("lora",), switch="lora_down"),
     "moss_input": Operator("MOSS 输入融合", modes=INT8, models=MOSS, switch="moss_input_fusion"),
     "lokr_mix": Operator("LoKr 因子混合", models=MOSS, adapters=("lokr",), switch="lokr_mix"),
@@ -87,7 +88,7 @@ def reason(cfg, key):
         return "dora"
     if key in ("nvfp4_backward", "nvfp4_forward", "moss_int8_split") and not cfg["runtime"].get(key):
         return "disabled"
-    if key == "fp8_gemm" and cfg["runtime"].get(key) not in ("forward", "full"):
+    if key in ("fp8_gemm", "grouped_gemm") and cfg["runtime"].get(key) not in ("forward", "full"):
         return "disabled"
     if key == "lora_down":
         if cfg["runtime"].get("lora_down", "legacy") == "legacy":
@@ -141,6 +142,15 @@ def has_nvfp4(transformer, runtime=None):
     return on_load or any(p.get("format") == "nvfp4" for p in (transformer.get("quantization") or {}).values())
 
 
+def has_grouped(transformer):
+    from ..models.grouped import BITS
+    from ..models.projection_storage import PACKED_LABELS
+
+    if counts := transformer.get("projection_formats"):
+        return any(counts.get(PACKED_LABELS[fmt] + suffix) for fmt in BITS for suffix in (" ConvRot", ""))
+    return any(q.get("format") in BITS for q in (transformer.get("quantization") or {}).values())
+
+
 def has_fp8(runtime, transformer):
     """Weight storage only compresses dense projections. Packed ones always keep their format."""
     from ..models.projection_storage import DENSE_LABELS, PACKED_LABELS
@@ -165,6 +175,9 @@ def _weight_candidates(states, runtime, transformer, resources):
             for key in keys:
                 states[key] = "no_fp8"
     layouts = transformer.get("quantization")
+    if states["grouped_gemm"] == "candidate" and (layouts is not None or "projection_formats" in transformer):
+        if not has_grouped(transformer):
+            states["grouped_gemm"] = "no_grouped"
     if has_nvfp4(transformer, runtime):
         from ..models.projection_storage import after_loading
 

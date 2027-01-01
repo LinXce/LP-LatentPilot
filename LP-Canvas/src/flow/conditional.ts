@@ -47,6 +47,7 @@ export const operatorKeys = [
   'runtime.norm_rope',
   'runtime.fp8_decode',
   'runtime.fp8_gemm',
+  'runtime.grouped_gemm',
   'runtime.nvfp4_forward',
   'runtime.lokr_mix',
   'runtime.ffn_chunk_rows',
@@ -72,7 +73,7 @@ export function enabled(
         kind === 'kernels' || kind === 'int8_kernel' || p['runtime.compute_mode'] === 'fast_bf16' || planned
       )
     if (p['runtime.kernel_mode'] === 'legacy') return false
-    if (key === 'runtime.fp8_gemm' || key === 'runtime.nvfp4_forward')
+    if (key === 'runtime.fp8_gemm' || key === 'runtime.nvfp4_forward' || key === 'runtime.grouped_gemm')
       return (
         kind === 'kernels' || kind === 'int8_kernel' || p['runtime.compute_mode'] === 'fast_bf16' || planned
       )

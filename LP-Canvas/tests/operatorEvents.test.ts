@@ -37,6 +37,20 @@ test('compensated NVFP4 reports logical calls separately from sequence chunks', 
   assert.equal(info?.rows[0]?.fallback, 1)
 })
 
+test('grouped gradient tiles stay inside the count of logical gradients', () => {
+  const sample = operatorReport({
+    seq: 1,
+    time: 0,
+    event: 'kernel_dispatch',
+    operators: {
+      grouped_gemm: { used: 9, calls: 9, forward: 5, backward: 4, streamed: 3, tile_rows: 1792 },
+    },
+  })!
+  assert.match(sample.lines[0], /分组 INT8 矩阵乘法.*输入梯度 4 次.*分段反向 3 次.*1792 行/)
+  const info = executionDiagnosis({ op_grouped_gemm_calls: 9, op_grouped_gemm_used: 9 })
+  assert.equal(info?.rows[0]?.fallback, 0)
+})
+
 test('FP8 shows observed directions, transposes and activation reuse separately', () => {
   const sample = operatorReport({
     seq: 1,

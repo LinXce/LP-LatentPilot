@@ -9,10 +9,11 @@ from torch import nn
 
 from ..files import UserError
 from ..tensor_index import open_index, windowed
+from . import grouped
 from .frozen_reuse import reuse
 from .inputs import canonical_key
 from .load_progress import track
-from .quant import FrozenProjection, compress
+from .quant import FrozenProjection, compress, grouped_width
 
 
 class _HostLinear(nn.Linear):
@@ -77,6 +78,14 @@ def _direct_reader(filename, stream):
     return safe_open(filename, framework="pt", device="cpu")
 
 
+def _valid_group_scales(values):
+    pieces = values.reshape(-1).split(2**20)
+    if values.dtype == torch.float8_e4m3fn:
+        # 0x7f and 0xff are NaNs. Avoid allocating a full FP32 matrix here.
+        return all(v.view(torch.uint8).bitwise_and(127).amax().item() < 127 for v in pieces)
+    return all(torch.isfinite(v).all() for v in pieces)
+
+
 def tensors(part, kind, *, select=None, stream=False, storage="native"):
     auxiliary = set(part.get("auxiliary", ()))
     for filename in part["shards"]:
@@ -97,6 +106,11 @@ def tensors(part, kind, *, select=None, stream=False, storage="native"):
                 extras = {}
                 if layout:
                     extras = {role: f.get_tensor(k) for role, k in layout["tensors"].items()}
+                    if "relative" in extras:
+                        if extras["relative"].dtype == torch.uint8:
+                            extras["relative"] = extras["relative"].view(torch.float8_e4m3fn)
+                        if layout["format"] == grouped.W4 and "levels" not in extras:
+                            extras["levels"] = torch.arange(-8, 8, dtype=torch.float32, device="cpu")
                     if layout.get("unit_scale"):
                         extras["scale"] = torch.ones((), dtype=torch.float32, device="cpu")
                     if (scale := extras.get("scale")) is not None:
@@ -105,6 +119,9 @@ def tensors(part, kind, *, select=None, stream=False, storage="native"):
                         values = scale.float()
                         if not torch.isfinite(values).all() or (values < 0).any():
                             raise UserError(f"量化比例包含非有限值或负值 {key}")
+                    if "relative" in extras and (("levels" in extras and not torch.isfinite(extras["levels"].float()).all())
+                                                  or not _valid_group_scales(extras["relative"])):
+                        raise UserError(f"分组比例或码表包含非有限值 {key}")
                 rotation = layout["rotation"] if layout else 0
                 if kind == "transformer" and name.endswith(".proj.qkv.weight"):
                     prefix = name.removesuffix("qkv.weight")
@@ -176,7 +193,9 @@ def _read(rows, model, kind, device, dtype, on_cpu, storage, eligible, fp32_if,
             replacements[key] = value.requires_grad_(False)
             continue
         shape = value.shape
-        if "relative" in extras or "block_scale" in extras:
+        if "relative" in extras:
+            shape = (shape[0], grouped_width(shape[1], extras.get("levels")))
+        elif "block_scale" in extras:
             shape = (shape[0], shape[1] * 2)
         if (key not in expected or key in state or key in replacements or expected[key] != shape):
             raise UserError(f"{kind} 中的张量未匹配 {key} {tuple(shape)}")

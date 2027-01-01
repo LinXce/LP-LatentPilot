@@ -84,13 +84,31 @@ def enable(model, device, emit, *, experimental=False, vector=True, convrot=True
               and m.weight.dtype == torch.int8 and not m.embedding and m.relative is None]
     if not layers:
         return
+    extra, report = extensions(layers, device, emit, layers[0].kernels, experimental=experimental,
+                               vector=vector, convrot=convrot)
+    for layer in layers:
+        if layer.rotation:
+            layer.rotation_plan = report
+    if not extra:
+        return report
+    tables = {}
+    for layer in layers:
+        key = id(layer.kernels)
+        if key not in tables:
+            tables[key] = {**layer.kernels, **extra}
+        layer.kernels = tables[key]
+    emit("int8_kernels", vector_decode="decode4" in extra, vector_gradient="gradient4" in extra,
+         convrot_projections=report.eligible if "convrot_encode" in extra else 0,
+         convrot_impl=report.impl, convrot_status=report.status)
+    return report
+
+
+def extensions(layers, device, emit, original, *, experimental=False, vector=True, convrot=True):
+    """Build a checked dispatch extension without marking packed weights as INT8 tensors."""
     widths = [m.in_features for m in layers if m.rotation == 256 and m.in_features in _WIDTHS]
     report = RotationPlan(layers, len(widths))
     if not convrot and report.rotated:
         report.status = "disabled"
-    for layer in layers:
-        if layer.rotation:
-            layer.rotation_plan = report
     extra = {}
     variant = "butterfly" if experimental else "mma"
     candidates = {"vector": "INT8 向量反量化"} if vector else {}
@@ -110,7 +128,6 @@ def enable(model, device, emit, *, experimental=False, vector=True, convrot=True
             emit("warning", message=f"{name} 算子编译失败（{type(exc).__name__}），此项沿用原运算")
             continue
         if kind == "mma":
-            original = layers[0].kernels
             if not convrot_mma.matches_native(
                 device, tuple(sorted(set(widths))), compiled["convrot_encode"], compiled["convrot_backward"],
                 original["quantize"], original["dequantize"],
@@ -119,18 +136,7 @@ def enable(model, device, emit, *, experimental=False, vector=True, convrot=True
                 emit("warning", message="ConvRot 融合与本机原算子对照不一致，沿用原旋转和量化路径")
                 continue
         extra.update(compiled)
-    if not extra:
-        return report
     report.impl = extra.get("convrot_impl")
     if "decode4" in extra:
         report.decode_usage = extra["decode_usage"] = Usage()
-    tables = {}
-    for layer in layers:
-        key = id(layer.kernels)
-        if key not in tables:
-            tables[key] = {**layer.kernels, **extra}
-        layer.kernels = tables[key]
-    emit("int8_kernels", vector_decode="decode4" in extra, vector_gradient="gradient4" in extra,
-         convrot_projections=len(widths) if "convrot_encode" in extra else 0,
-         convrot_impl=report.impl, convrot_status=report.status)
-    return report
+    return extra, report

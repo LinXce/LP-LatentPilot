@@ -7,7 +7,7 @@ import torch
 from ..models import cuda_ops, fp8_ops
 from ..models.nvrtc import compile_kernel
 from ..models.quant import FrozenProjection
-from . import byte_gemm, hardware
+from . import byte_gemm, gemm_order, hardware
 
 _DTYPES = (torch.float8_e4m3fn, torch.float8_e5m2)
 _ERRORS = (ImportError, OSError, RuntimeError, AttributeError, TypeError, ValueError)
@@ -71,6 +71,7 @@ class Plan:
         self.products, self.direct = {}, {}
         self.input = self.gradient = None
         self.forward = self.backward = self.shared = self.transposed = 0
+        self.gradient_rows = self.streamed = 0
         self.fallbacks = Counter()
 
     def accepts(self, x, layer, backward):
@@ -113,12 +114,32 @@ class Plan:
             self.shared += 1
         return group.pair
 
+    def _stream_gradient(self, flat, weight, scale, scaled):
+        """Each row has its own E4M3 step. Keep the full K reduction for every row."""
+        out = flat.new_empty((flat.size(0), weight.size(1)))
+        kernel = self.direct[weight.dtype]
+        for start in range(0, flat.size(0), self.gradient_rows):
+            sl = slice(start, start + self.gradient_rows)
+            codes, steps = (fp8_ops.encode(self.gradient, flat[sl], scale) if scaled
+                            else fp8_ops.encode(self.input, flat[sl]))
+            byte_gemm.launch(kernel, codes, weight, steps, scale, out[sl], scaled,
+                             group=byte_gemm.direct_group(codes.size(0)))
+            del codes, steps
+        self.backward += 1
+        self.transposed += 1
+        self.streamed += 1
+        return out
+
     def compute(self, x, layer, backward):
         flat = x.view(-1, x.size(-1))
         weight = layer.stored_weight(x.device)
         scale = layer.scale.to(x.device).contiguous()
         # dX = (dY * scale_w) @ W. Fold a scalar into the epilogue instead.
         scaled = backward and scale.numel() > 1
+        if (backward and self.gradient_rows and weight.dtype in self.direct
+                and weight.shape == (16384, 3072) and flat.size(0) >= 3072):
+            out = self._stream_gradient(flat, weight, scale, scaled)
+            return out.view(*x.shape[:-1], out.size(1))
         if backward:
             codes, steps = (fp8_ops.encode(self.gradient, flat, scale) if scaled
                             else fp8_ops.encode(self.input, flat))
@@ -144,8 +165,11 @@ class Plan:
 
     def summary(self):
         used = self.forward + self.backward
-        return dict(used=used, calls=used + sum(self.fallbacks.values()), forward=self.forward,
-                    backward=self.backward, shared=self.shared, direct=self.transposed, fallbacks=dict(self.fallbacks))
+        result = dict(used=used, calls=used + sum(self.fallbacks.values()), forward=self.forward,
+                      backward=self.backward, shared=self.shared, direct=self.transposed, fallbacks=dict(self.fallbacks))
+        if self.streamed:
+            result.update(streamed=self.streamed, tile_rows=self.gradient_rows)
+        return result
 
 
 def _checked(emit, title, build, fallback):
@@ -169,6 +193,8 @@ def enable(model, device, mode, emit):
         emit("warning", message="FP8 矩阵加速没有可用的投影或设备，沿用 BF16 计算")
         return None
     plan = Plan(device, mode)
+    if plan.full and hardware.tuned_moss(capability):
+        plan.gradient_rows = gemm_order.gradient_rows(gemm_order.hardware(device))
     plan.input = _checked(emit, "激活编码", lambda: fp8_ops.encoder(device), "沿用 BF16 计算")
     if not plan.input:
         return None

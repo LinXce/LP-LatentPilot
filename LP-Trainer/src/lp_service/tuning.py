@@ -163,7 +163,7 @@ class Tuner:
 
     def _run(self, data):
         try:
-            with self.store.idle_operation("本机测速"):
+            with self.store.idle_operation("本机测速", confirm_exit=True):
                 home = plain_path(self.store.home)
                 with tempfile.TemporaryDirectory(prefix="speed-", dir=home) as folder:
                     scratch = plain_path(Path(folder))

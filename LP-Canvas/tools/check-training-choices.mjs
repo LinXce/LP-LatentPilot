@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fixture, http } from './flows.mjs'
 import { withPage } from './with-engine.mjs'
@@ -92,7 +93,66 @@ await withPage(async (page, server) => {
   assert.equal(saved.config.lora.rank, 4)
   assert.equal(saved.config.lora.alpha, 4)
   assert.equal((await api('/runs/' + id)).status, 'queued')
+
+  // Seed a completed run in this isolated, paused store. Applying a choice must
+  // not submit the draft, and a second client can retire its source at any time.
+  const seed = String.raw`
+import sys
+from pathlib import Path
+from lp_service.store import Store, status
+home = Path(sys.argv[1])
+assert home.name.startswith('qa-run-')
+store = Store(home, initialize=False)
+record = store.snapshot(sys.argv[2])
+record['config']['training']['learning_rate'] = 0.00041
+for node in record['flow']['nodes']:
+    if 'training.learning_rate' in node['params']:
+        node['params']['training.learning_rate'] = 0.00041
+key = store.enqueue('history-source-synthetic', 'test', record)
+with store.connection(True) as db:
+    status(db, key, 'succeeded', result={'metrics': {'updated': 4}})
+print(key)
+`
+  const previous = execFileSync(
+    process.env.LP_PYTHON,
+    ['-I', '-B', '-X', 'utf8', '-c', seed, server.home, id],
+    { encoding: 'utf8', windowsHide: true },
+  ).trim()
+  const choosePrior = async () => {
+    await button('同目录上次训练', dialog).click()
+    await dialog.locator('.basis').waitFor()
+    await dialog.getByRole('checkbox', { name: '学习率与预热' }).check()
+  }
+  const rate = () =>
+    suggestions.at(-1).flow.nodes.find((n) => 'training.learning_rate' in n.params).params[
+      'training.learning_rate'
+    ]
+  await open()
+  await choosePrior()
+  await button('应用所选', dialog).click()
+  await form.waitFor()
+  await close()
+  await open()
+  assert.equal(rate(), 0.00041)
+  await button('返回训练准备', dialog).click()
+  await close()
+  await page.keyboard.press('Control+z')
+  await open()
+  assert.equal(rate(), 0.00005)
+  await choosePrior()
+  const selection = { ids: [previous] }
+  const plan = await api('/runs/history/preview-delete', selection)
+  await api('/runs/history/delete', { selection, confirm: plan.digest })
+  await button('应用所选', dialog).click()
+  await dialog.getByText(/这条历史记录已删除/).waitFor()
+  assert.equal(await button('应用所选', dialog).isDisabled(), true)
+  await button('返回训练准备', dialog).click()
+  await close()
+  await open()
+  assert.equal(rate(), 0.00005)
+  assert.equal(posted.length, 1)
+  assert.equal((await api('/runs/' + id)).status, 'queued')
   console.log(
-    'PASS training choices, mobile/dark, one undo, model depth lock, paused snapshot matches preview',
+    'PASS training choices, mobile/dark, undo, model depth lock, paused snapshot, reuse and concurrent source deletion',
   )
 }, opts)

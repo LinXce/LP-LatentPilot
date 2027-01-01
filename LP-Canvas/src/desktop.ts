@@ -30,7 +30,7 @@ function desktop() {
   return (window as Window & { chrome?: { webview?: Host } }).chrome?.webview
 }
 export type CloseAction = 'cancel' | 'tray' | 'shutdown' | 'detach'
-type QueueState = 'active' | 'paused' | 'offline' | 'changed'
+type QueueState = 'active' | 'paused' | 'offline' | 'changed' | 'operation'
 export type ClosePrompt = { id: string; running: number; queued: number; status: QueueState; names: string }
 export const closePrompt = shallowRef<ClosePrompt>()
 export const serviceClosing = ref<'idle' | 'busy'>()
@@ -39,7 +39,7 @@ export function readClosePrompt(data: unknown): ClosePrompt | undefined {
   // A legacy "confirm-close" meant UI-only. Never reinterpret that as consent
   // to shut down a service, or accept task IDs/URLs from the renderer.
   const m =
-    /^confirm-exit:([1-9]\d{0,9}):(\d{1,10}):(\d{1,10}):(active|paused|offline|changed):([^\r\n\u2028\u2029]{0,256})$/.exec(
+    /^confirm-exit:([1-9]\d{0,9}):(\d{1,10}):(\d{1,10}):(active|paused|offline|changed|operation):([^\r\n\u2028\u2029]{0,256})$/.exec(
       data,
     )
   if (!m) return
@@ -47,7 +47,9 @@ export function readClosePrompt(data: unknown): ClosePrompt | undefined {
   const active = Number(total),
     queued = Number(waiting)
   if (active > 2147483647 || queued > active || Number(id) > 4294967295) return
-  if ((active === 0) !== (status === 'offline' || status === 'changed') || (!active && names)) return
+  if (status === 'operation') {
+    if (active || !names.trim() || names.length > 64) return
+  } else if ((active === 0) !== (status === 'offline' || status === 'changed') || (!active && names)) return
   return { id, running: active - queued, queued, status: status as QueueState, names }
 }
 export function closeShown(id: string) {
@@ -56,7 +58,7 @@ export function closeShown(id: string) {
 export async function decideClose(action: CloseAction) {
   const prompt = closePrompt.value
   if (!prompt) return
-  const detached = !prompt.running && !prompt.queued
+  const detached = prompt.status === 'changed' || prompt.status === 'offline'
   if (detached ? action !== 'cancel' && action !== 'detach' : action === 'detach') return
   closePrompt.value = undefined
   // Restore the original editor focus (possibly inside another dialog)

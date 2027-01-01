@@ -27,6 +27,78 @@ from tests.fixtures import DIT
 
 
 class Directions(unittest.TestCase):
+    def test_checkpoint_keeps_norm_revision_and_checks_the_second_copy(self):
+        from lp_trainer.checkpoint import DORA_NORM, inspect_state, save, state_header
+        from lp_trainer.files import read_json, write_json
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        ids = dict(base_model="moss_image_base", adapter="lora")
+        contract = dict(schema=1, model=1, adapter=1)
+        identity = dict(ids, version="0.6.42", contract=contract, execution="fast_bf16-v1",
+                        data="a"*64, settings="b"*64, components={"model": "fixture"},
+                        environment={"torch": "test"})
+        cfg = dict(components=ids, training=dict(optimizer="adamw", schedule="constant"), lora=dict(dora=True))
+        run = SimpleNamespace(directory=root, cfg=cfg, selection=SimpleNamespace(ids=ids),
+                              identity=identity, run_id="fixture")
+        parameter = torch.ones((16, 1))
+        slots = dict(step=torch.tensor(1.), exp_avg=parameter.clone(), exp_avg_sq=parameter.clone())
+        optimizer = SimpleNamespace(param_groups=[dict(lr=.001)], state={parameter: slots})
+        out = save(run, {"q.magnitude": parameter}, optimizer, torch.Generator(), torch.device("cpu"),
+                   1, 0, 1, SimpleNamespace(enabled=False),
+                   auxiliary=lambda _: {"raw.q.magnitude": parameter})
+        self.assertEqual(inspect_state(out)["dora_norm"], DORA_NORM)
+        manifest = out / "manifest.json"
+        contents = read_json(manifest)
+        self.assertEqual(contents.pop("dora_norm"), DORA_NORM)
+        write_json(manifest, contents, replace=True)
+        with self.assertRaisesRegex(UserError, "保存点"):
+            state_header(out)
+
+    def test_block_scaled_four_bit_normalization_uses_decoded_values(self):
+        from lp_trainer.models.nvfp4_storage import PackedProjection
+
+        torch.manual_seed(672)
+        data = torch.randint(0, 256, (128, 64), dtype=torch.uint8)
+        groups = torch.randint(0, 12, (128, 8)).to(torch.float8_e4m3fn)
+        base = PackedProjection(data, block_scale=groups, tensor_scale=torch.tensor(.015625),
+                                dtype=torch.float32, logical=True)
+        w = base.matrix(torch.device("cpu"), torch.float32)
+        layer = DoRALinear(base, 8, 8., "cpu", 0.)
+        self.assertTrue(torch.equal(layer.squared, w.square().sum(1, keepdim=True)))
+        x = torch.randn(2, 128)
+        self.assertTrue(torch.equal(layer(x), base(x)))
+        with torch.no_grad():
+            layer.up.normal_(std=.05)
+            layer.magnitude.mul_(1.15)
+        merged = w + layer.up @ layer.down
+        scale = export_magnitudes({"q": layer})["q.magnitude"]
+        out = F.linear(x, merged * (scale / (w.norm(dim=1, keepdim=True) + torch.finfo(torch.float32).eps)))
+        torch.testing.assert_close(layer(x), out, atol=4e-6, rtol=1e-5)
+
+    def test_only_legacy_dora_on_affected_four_bit_targets_needs_new_training(self):
+        from lp_trainer.checkpoint import DORA_NORM
+        from lp_trainer.components.registry import REGISTRY
+        from lp_trainer.validation import check_dora_resume
+
+        cfg = dict(components={"adapter": "lora"}, lora={"dora": True}, runtime={"base_storage": "native"})
+        for base, key, target in (
+            ("moss_image_base", "model.diffusion_model.layers.10.proj.qkv.weight", "layers.10.proj.k"),
+            ("krea2", "blocks.0.attn.wq.weight", "transformer_blocks.0.attn.to_q"),
+            ("anima", "blocks.0.self_attn.q_proj.weight", "blocks.0.self_attn.q_proj"),
+        ):
+            model = REGISTRY.models[base]
+            part = dict(quantization={key: dict(format="nvfp4")})
+            with self.subTest(base=base), self.assertRaisesRegex(UserError, "NVFP4"):
+                check_dora_resume({}, cfg, model, part, [target])
+            check_dora_resume({}, cfg, model, part, ["other"])
+            check_dora_resume({"dora_norm": DORA_NORM}, cfg, model, part, [target])
+            check_dora_resume({}, dict(cfg, lora={"dora": False}), model, part, [target])
+            on_load = dict(cfg, runtime={"base_storage": "nvfp4"})
+            with self.assertRaisesRegex(UserError, "NVFP4"):
+                check_dora_resume({}, on_load, model, {}, [target])
+            part["quantization"][key]["format"] = "int8_tensorwise"
+            check_dora_resume({}, on_load, model, part, [target])
+
     def test_directions_both_signs_gradient_and_frozen_bias(self):
         torch.manual_seed(383)
         for kind in ("bias", "int8", "convrot", "fp8"):

@@ -2,6 +2,7 @@
 
 _PLANS = {
     "fp8_plan": "fp8_gemm",
+    "grouped_plan": "grouped_gemm",
     "nvfp4_usage": "nvfp4_decode",
     "nvfp4_forward_plan": "nvfp4_forward",
     "split_plan": "moss_int8_split",

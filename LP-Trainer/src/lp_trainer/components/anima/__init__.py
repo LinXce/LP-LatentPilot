@@ -6,6 +6,7 @@ from importlib.metadata import version
 
 from ...data.tokens import valid_token_count
 from ...files import UserError
+from ...models import grouped
 from ...models.nvfp4_headers import note_layout, packed_bytes, table_bytes
 from ...models.qwen_vae_spec import cache_key
 from ..base import BaseModel, CacheKeys, Field, Requirement
@@ -13,7 +14,7 @@ from ..flow import flow_fields, flow_support
 from ..memory import estimate_flow
 from ..projection_policy import ProjectionPolicy
 from . import assets
-from .spec import BASE, TARGETS, dit_shapes, path, projections, stage_conditioning
+from .spec import BASE, QWEN_DEPTH, TARGETS, dit_shapes, path, projections, stage_conditioning
 from .tokens import CONTEXT_FLOOR, lengths
 
 _POLICY = ProjectionPolicy(BASE.depth, TARGETS, projections(), path)
@@ -27,6 +28,9 @@ _INT8 = Requirement("runtime.compute_mode", "fast_int8", "runtime.base_storage",
 
 class Anima(BaseModel):
     requires_token_lengths = True
+    # The final gated MLP dominates the observed text-condition error.
+    preserve_text_weights = frozenset(f"layers.{QWEN_DEPTH-1}.mlp.{name}_proj.weight"
+                                      for name in ("up", "gate", "down"))
     support = tuple(replace(s, option_overrides=_LORA if s.adapter == "lora" else (),
                             requirements=s.requirements + (_INT8,)) for s in flow_support())
 
@@ -63,10 +67,20 @@ class Anima(BaseModel):
 
         return storage_projection(raw)
 
+    def storage_targets(self, raw):
+        from .assets import canonical
+
+        return (canonical("transformer", raw).removesuffix(".weight"),)
+
     def inspect_transformer(self, paths):
         from ...models.asset_sets import inspect_part
 
         return inspect_part("transformer", paths, assets.inspect)
+
+    def inspect_text_encoder(self, paths):
+        from ...models.asset_sets import inspect_part
+
+        return inspect_part("text_encoder", paths, assets.inspect)
 
     def targets(self, cfg, parts, options):
         if cfg["runtime"].get("compute_mode") == "fast_int8":
@@ -104,18 +118,21 @@ class Anima(BaseModel):
         parked = 0
         if cfg["runtime"].get("low_vram"):
             parked = sum(math.prod(s) for key, s in shapes.items() if stage_conditioning(key)) * size
-        packed = {assets.canonical("transformer", key): entry.get("format")
+        packed = {assets.canonical("transformer", key): entry
                   for key, entry in parts.get("transformer", {}).get("quantization", {}).items()}
         storage = cfg["runtime"]["base_storage"]
         # Count frozen projection rows individually for partially quantized sources.
         # Per-row FP32 scales are a conservative upper bound for scalar scales.
         layout = projections()
-        fp4 = sum(packed.get(path(i, name) + ".weight", storage) == "nvfp4"
+        fp4 = sum(packed.get(path(i, name) + ".weight", {}).get("format", storage) == "nvfp4"
                   for i in range(BASE.depth) for name in layout)
         fixed += table_bytes(fp4, cfg["runtime"])
 
         def matrix_bytes(key, src, dst):
-            if packed.get(key, storage) == "nvfp4":
+            entry = packed.get(key, {})
+            if entry.get("format") in grouped.BITS:
+                return grouped.weight_bytes(entry)
+            if entry.get("format", storage) == "nvfp4":
                 return packed_bytes(dst, src)
             return src * dst + 4 * dst if storage != "native" or key in packed else src * dst * size
 

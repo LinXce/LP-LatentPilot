@@ -235,6 +235,32 @@ export function applyTrial(
     !(Object.keys(trial.changes).length || Object.keys(trial.training ?? {}).length)
   )
     throw Error('没有可应用的设置')
+  return applyChanges(w, host, target, snapshot, trial, plan)
+}
+
+/** Accept only a pair of batch fields. Estimates have no synthetic timing result. */
+export function applyBatchSplit(
+  w: Workflow,
+  host: Block,
+  target: string,
+  snapshot: Snapshot,
+  batch: number,
+  accumulation: number,
+) {
+  return applyChanges(w, host, target, snapshot, {
+    changes: {},
+    training: { batch_size: batch, gradient_accumulation_steps: accumulation },
+  })
+}
+
+function applyChanges(
+  w: Workflow,
+  host: Block,
+  target: string,
+  snapshot: Snapshot,
+  trial: Pick<Trial, 'changes' | 'training'>,
+  plan?: AccelerationPlan,
+) {
   if (!users(w, host.id).some((t) => t.id === target)) throw Error('训练分支已变化，请重新测速')
   let next = { ...w, target }
   let isolated = false

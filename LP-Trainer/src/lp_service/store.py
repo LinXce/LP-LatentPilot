@@ -100,7 +100,7 @@ class Store:
         self.home = plain_path(home)
         self.path = plain_path(home / "runs.sqlite3")
         self.closing = False
-        self.operation = ""
+        self._operation = ("", "")
         if initialize:
             with self.connection() as db:
                 require(db.execute("PRAGMA user_version").fetchone()[0] in (0, 1), "任务库来自更高版本")
@@ -146,8 +146,19 @@ class Store:
                 return self.active_count(conn)
         return db.execute("SELECT count(*) FROM runs WHERE " + _BUSY).fetchone()[0]
 
+    @property
+    def operation(self):
+        return self._operation[0]
+
+    @property
+    def exit_operation(self):
+        # Publish a label and its review ID as one immutable snapshot. This
+        # is independent of queue counts, ordering and resume semantics.
+        name, key = self._operation
+        return {"name": name, "id": key} if key else None
+
     @contextmanager
-    def idle_operation(self, name):
+    def idle_operation(self, name, *, confirm_exit=False):
         """Serialize admission with enqueue without keeping SQLite locked during I/O."""
         admitted = False
         try:
@@ -155,13 +166,13 @@ class Store:
                 active = self.active_count(db)
                 require(not active and not self.closing, "有训练或排队任务，或服务正在退出，请在空闲时重试", status=409)
                 require(not self.operation, f"正在{self.operation}，请稍后重试", status=409)
-                self.operation = name
+                self._operation = (name, uuid.uuid4().hex if confirm_exit else "")
                 admitted = True
             yield
         finally:
             # A failed SQLite commit must not leave admissions blocked forever.
             if admitted:
-                self.operation = ""
+                self._operation = ("", "")
 
     def enqueue(self, request, digest, record, *, estimate=None):
         return self.enqueue_many(request, digest, [record], estimates=[estimate])[0]
@@ -274,6 +285,8 @@ class Store:
             ).fetchall()
             items = [decode(r) for r in rows]
             extra = {}
+            if active and (operation := self.exit_operation):
+                extra["operation"] = operation
             if not sampling and (managed or starred or history or search):
                 management.annotations(db, items)
             if managed:
@@ -284,10 +297,23 @@ class Store:
                     extra["last_finished"] = management.latest(db)
             if notices is not None:
                 extra["notices"] = management.completions(db, notices)
+            if starred and not sampling:
+                # A favorite can still be training or waiting in the queue.
+                # Compute both counts in the same filtered scan and snapshot.
+                variables = ",".join("?" for _ in FINAL)
+                total, removable = db.execute(
+                    f"SELECT count(*),count(*) FILTER (WHERE status IN ({variables})) FROM runs {where}",
+                    (*FINAL, *params),
+                ).fetchone()
+                extra["deletable_count"] = removable
+            else:
+                total = db.execute("SELECT count(*) FROM runs " + where, params).fetchone()[0]
+                if history and not sampling:
+                    extra["deletable_count"] = total
             return {
                 **extra, "runs": items,
                 "paused": self.paused(db),
-                "total": db.execute("SELECT count(*) FROM runs " + where, params).fetchone()[0],
+                "total": total,
                 "active": self.active_count(db),
             }
 
@@ -316,12 +342,17 @@ class Store:
             require(not self.closing, "本地服务正在停止", status=409)
             db.execute("INSERT OR REPLACE INTO options VALUES('paused',?)", ("1" if flag else "0",))
 
-    def shutdown(self, expected, *, queued=None):
+    def shutdown(self, expected, *, queued=None, operation_id=None):
         """Close admission and stop only runs the user actually confirmed."""
         admitted = False
         try:
             with self.connection(True) as db:
                 require(not self.closing, "本地服务正在停止", status=409)
+                # A completed operation is safe to leave. A replacement, even
+                # of the same type, always requires a new confirmation.
+                if operation := self.exit_operation:
+                    require(operation_id == operation["id"],
+                            f"正在{operation['name']}，请重新确认是否停止并退出", status=409)
                 rows = db.execute(f"SELECT id,status FROM runs WHERE {_BUSY}").fetchall()
                 require(
                     isinstance(expected, list)

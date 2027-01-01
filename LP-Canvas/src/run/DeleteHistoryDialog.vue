@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
 import { AlertTriangle, FolderCheck, Star, Trash2 } from '@lucide/vue'
 import Modal from '../ui/Modal.vue'
-import { api, online, notify } from '../client'
+import { online, notify } from '../client'
+import { pinSession, type PinnedRequest } from '../http'
 import { errorMessage } from '../format'
 import { reviewDeletion, type HistoryRemoval, type RemovalPreview } from './historyDeletion'
 import { actionPending, lost } from './state'
@@ -16,6 +17,7 @@ const preview = shallowRef<RemovalPreview>()
 const issue = ref('')
 const sending = ref(false)
 const controller = new AbortController()
+let pinned: PinnedRequest | undefined
 const count = computed(() => props.request.ids.length)
 const scope = computed(() => {
   const pick = props.request.selection
@@ -31,7 +33,9 @@ const locked = computed(
 )
 onMounted(async () => {
   try {
-    const plan = await reviewDeletion(props.request.selection, controller.signal)
+    pinned = await pinSession()
+    if (controller.signal.aborted) return
+    const plan = await reviewDeletion(props.request.selection, controller.signal, pinned)
     if (controller.signal.aborted) return
     const expected = new Set(props.request.ids)
     if (plan.ids.length !== expected.size || plan.ids.some((id) => !expected.has(id)))
@@ -43,14 +47,13 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => controller.abort())
 async function remove() {
-  if (locked.value || !preview.value) return
+  if (locked.value || !preview.value || !pinned) return
   const plan = preview.value
   sending.value = actionPending.value = true
   try {
-    const result = await api<{ deleted: number; revision: number }>(
+    const result = await pinned<{ deleted: number; revision: number }>(
       '/runs/history/delete',
       { selection: props.request.selection, confirm: plan.digest },
-      false,
       AbortSignal.timeout(60000),
     )
     if (result.deleted !== count.value || !Number.isSafeInteger(result.revision))

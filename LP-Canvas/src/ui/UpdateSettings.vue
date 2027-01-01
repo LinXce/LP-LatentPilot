@@ -68,6 +68,7 @@ async function restart() {
   wait('核对本机任务队列…')
   try {
     const queue = await reviewShutdown()
+    if (queue.operation) throw Error('正在' + queue.operation.name + '，请在结束后再重启。')
     if (queue.jobs.length || blocked.value) throw Error('队列已变化，任务结束后再重启。')
     if (!dispose) return
     send(`update-restart:${candidate.token}`, '核验更新并保存草稿…')

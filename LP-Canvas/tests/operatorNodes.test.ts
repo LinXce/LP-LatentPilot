@@ -19,24 +19,24 @@ test('LoRA switches preserve the shared LoKr gate control', () => {
 })
 
 const specs = offline.capabilities.nodes
-test('FP8 matmul is opt-in, visible in BF16 and checked at every receiving task', () => {
-  const key = 'runtime.fp8_gemm'
-  const params = { 'runtime.compute_mode': 'fast_bf16', [key]: 'forward' }
-  assert.equal(enabled(key, params), true)
-  assert.equal(enabled(key, { ...params, 'runtime.kernel_mode': 'legacy' }), false)
-  assert.equal(enabled(key, { 'runtime.compute_mode': 'fast_int8' }), false)
-  assert.equal(enabled(key, {}, 'int8_kernel'), true)
-  const w = example()
-  const r = newBlock('runtime', 0, 700, params, 'runtime')
-  w.nodes.push(r)
-  w.edges.push(link('runtime', 'train', 'runtime'))
-  const issues = () => operatorIssues(w, node(w, 'train')!, specs).filter((x) => x.field === key)
-  assert.equal(issues().length, 0)
-  r.params['runtime.compute_mode'] = 'fast_int8'
-  assert.equal(issues().length, 1)
-  r.params[key] = 'off'
-  assert.equal(issues().length, 0)
-})
+for (const key of ['runtime.fp8_gemm', 'runtime.grouped_gemm'])
+  test(key + ' is opt-in, visible in BF16 and checked at every receiving task', () => {
+    const params = { 'runtime.compute_mode': 'fast_bf16', [key]: 'forward' }
+    assert.equal(enabled(key, params), true)
+    assert.equal(enabled(key, { ...params, 'runtime.kernel_mode': 'legacy' }), false)
+    assert.equal(enabled(key, { 'runtime.compute_mode': 'fast_int8' }), false)
+    assert.equal(enabled(key, {}, 'int8_kernel'), true)
+    const w = example()
+    const r = newBlock('runtime', 0, 700, params, 'runtime')
+    w.nodes.push(r)
+    w.edges.push(link('runtime', 'train', 'runtime'))
+    const issues = () => operatorIssues(w, node(w, 'train')!, specs).filter((x) => x.field === key)
+    assert.equal(issues().length, 0)
+    r.params['runtime.compute_mode'] = 'fast_int8'
+    assert.equal(issues().length, 1)
+    r.params[key] = 'off'
+    assert.equal(issues().length, 0)
+  })
 
 test('compensated NVFP4 forward is independent of INT8 gradient conversion', () => {
   const key = 'runtime.nvfp4_forward'

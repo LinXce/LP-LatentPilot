@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { api, notify, online, snapshot } from '../client'
+import type { PinnedRequest } from '../http'
 import { errorMessage } from '../format'
 import { finished, type Run } from './protocol'
 import { actionPending, historyRevision, lost } from './state'
@@ -23,13 +24,16 @@ export function oneRecord(id: string): HistoryRemoval {
   return { ids: [id], selection: { ids: [id] } }
 }
 
-export async function reviewDeletion(selection: HistoryRemoval['selection'], signal: AbortSignal) {
-  const result = await api<RemovalPreview>(
-    '/runs/history/preview-delete',
-    selection,
-    true,
-    AbortSignal.any([signal, AbortSignal.timeout(20000)]),
-  )
+export async function reviewDeletion(
+  selection: HistoryRemoval['selection'],
+  signal: AbortSignal,
+  pinned?: PinnedRequest,
+) {
+  const url = '/runs/history/preview-delete'
+  const limit = AbortSignal.any([signal, AbortSignal.timeout(20000)])
+  const result = pinned
+    ? await pinned<RemovalPreview>(url, selection, limit)
+    : await api<RemovalPreview>(url, selection, true, limit)
   if (
     !Array.isArray(result?.ids) ||
     !result.ids.length ||
@@ -58,7 +62,10 @@ export function useHistorySelection(
   const reading = shallowRef<AbortController>()
   const locked = computed(() => !!reading.value || !online.value || lost.value || actionPending.value)
   const complete = computed(
-    () => chosen.value.size > 0 && chosen.value.size === (all.value?.size ?? count.value),
+    () =>
+      chosen.value.size > 0 &&
+      chosen.value.size === count.value &&
+      (!all.value || all.value.size === count.value),
   )
   function clear() {
     reading.value?.abort()
@@ -87,7 +94,7 @@ export function useHistorySelection(
     exclude,
   })
   async function selectAll() {
-    if (locked.value || !selecting.value) return
+    if (locked.value || !selecting.value || !count.value) return
     if (complete.value) {
       clear()
       return

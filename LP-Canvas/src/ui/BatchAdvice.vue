@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Gauge, ListChecks } from '@lucide/vue'
+import { Gauge, ListChecks, MemoryStick } from '@lucide/vue'
 import { snapshot } from '../client'
-import { errorMessage } from '../format'
+import { bytes, errorMessage } from '../format'
 import { batchAdjustment, type BatchAdvice } from '../flow/batchAdvice'
 import { finishDraftInput } from '../flow/draftInput'
 import { activePage, doc, edit } from '../flow/editor'
@@ -30,6 +30,10 @@ function percent(value: number, before: number) {
   return (delta > 0 ? '+' : '') + delta + '%'
 }
 const diff = computed(() => {
+  if (props.offer.goal === 'fit') {
+    const { current: a, suggested: b, available_bytes } = props.offer
+    return `预计显存需求 ${bytes(a.planned_bytes)} → ${bytes(b.planned_bytes)} · 当前可用预算 ${bytes(available_bytes)}`
+  }
   const { current: a, suggested: b } = props.offer
   const delta = Math.round(b.peak_reserved_mib - a.peak_reserved_mib)
   return [
@@ -46,9 +50,17 @@ function apply() {
 }
 </script>
 <template>
-  <section v-if="proposal" class="batch-advice summary-strip" aria-label="批次实测建议">
+  <section
+    v-if="proposal"
+    class="batch-advice summary-strip"
+    :aria-label="offer.goal === 'fit' ? '批次显存建议' : '批次实测建议'"
+  >
     <div class="summary">
-      <strong>
+      <strong v-if="offer.goal === 'fit'">
+        <MemoryStick :size="15" />
+        显存不足 · 建议减小微批（估算）
+      </strong>
+      <strong v-else>
         <Gauge :size="15" />
         同配置实测 · {{ goals[offer.goal] }}
       </strong>
@@ -63,8 +75,17 @@ function apply() {
     </div>
     <p>{{ diff }}</p>
     <details>
-      <summary>每轮 {{ offer.current.steps_per_epoch }} 步不变 · {{ offer.measurements }} 组对比</summary>
-      <p>
+      <summary>
+        每轮 {{ offer.current.steps_per_epoch }} 步不变 ·
+        <template v-if="offer.goal === 'fit'">按当前数据分桶估算</template>
+        <template v-else>{{ offer.measurements }} 组对比</template>
+      </summary>
+      <p v-if="offer.goal === 'fit'">
+        每次更新仍用
+        {{ offer.current.batch * offer.current.accumulation }}
+        张图。尚无同配置实测，增加累积可能降速，实际峰值也会受其他程序和临时分配影响。
+      </p>
+      <p v-else>
         最近一次 {{ new Date(offer.measured_at * 1000).toLocaleString() }}，计时分桶覆盖每轮
         {{ offer.covered }} / {{ offer.current.examples }} 个样本。建议组合历史最高已保留显存
         {{ Math.round(offer.worst_reserved_mib) }} MiB，本次预算 {{ Math.floor(offer.budget_mib) }} MiB。

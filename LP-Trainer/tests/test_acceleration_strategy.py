@@ -114,6 +114,48 @@ class Acceleration(unittest.TestCase):
         self.nodes["train"]["params"]["training.seed"] = 142
         self.assertNotIn("batch_offer", self.inspect()[0])
 
+    def test_preflight_fit_reprices_actual_buckets_and_never_submits(self):
+        from lp_trainer.components.moss_image.memory import estimate
+
+        # Keep the fixture files tiny but price a full transformer. The
+        # actual planner still computes accumulation, placement and offload.
+        def price(cfg, part, samples, *a, **kw):
+            sized = dict(part, config=dict(part["config"], dim=3072, ffn_dim=8192, num_layers=42))
+            return estimate(cfg, sized, [dict(s, bucket=(640, 640)) for s in samples], *a, **kw)
+
+        subset = next(n for n in self.flow["nodes"] if "data.directory" in n["params"])
+        subset["params"]["data.repeats"] = 8
+        train = self.nodes["train"]["params"]
+        train.update({"training.batch_size": 4, "training.gradient_accumulation_steps": 1})
+        self.params.update({"runtime.train_reserve_gib": 1., "training.gradient_checkpointing": False})
+        original = copy.deepcopy(self.flow)
+        with patch("lp_trainer.components.moss_image.memory.estimate", price):
+            info, original_id = self.inspect()
+            fit = info["batch_offer"]
+            self.assertEqual(fit["goal"], "fit")
+            self.assertGreater(fit["current"]["planned_bytes"], CARD["total_mib"] * 2**20)
+            self.assertEqual(fit["suggested"]["batch"], 1)
+            self.assertEqual(fit["suggested"]["accumulation"], 4)
+            self.assertNotIn("it_per_sec", fit["suggested"])
+            self.assertEqual(self.flow, original)
+            self.card.return_value = dict(CARD, total_mib=48000)
+            busy, busy_id = self.inspect()
+            self.assertEqual(busy_id, original_id)
+            self.assertGreater(busy["estimates"]["schedule"]["shortfall_bytes"], 0)
+            self.assertNotIn("batch_offer", busy)
+            self.card.return_value = dict(CARD, total_mib=24576, free_mib=22400)
+            self.assertEqual(self.inspect()[0]["batch_offer"]["suggested"]["batch"], 2)
+            self.card.return_value = dict(CARD, free_mib=3584)
+            self.assertNotIn("batch_offer", self.inspect()[0])
+            self.card.return_value = dict(CARD)
+            subset["params"]["data.repeats"] = 7
+            self.assertNotIn("batch_offer", self.inspect()[0])
+            subset["params"]["data.repeats"] = 8
+            train.update({"training.batch_size": 1, "training.gradient_accumulation_steps": 4})
+            after = self.inspect()[0]
+            self.assertEqual(fit["suggested"]["planned_bytes"], after["estimates"]["schedule"]["planned_bytes"])
+            self.assertNotIn("batch_offer", after)
+
     def test_old_sentinel_cpu_missing_device_and_full_resume(self):
         self.host.pop("acceleration")
         self.assertIsNone(self.compile().acceleration)

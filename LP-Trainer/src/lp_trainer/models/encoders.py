@@ -114,6 +114,16 @@ def place_text_layers(layers, device, runtime, emit):
                 layers[i] = _StreamDecoder(layer, device, compact=low)
                 paged += 1
     emit("text_encoder", layers=len(layers), offloaded=paged)
+    if device.type == "cuda" and isinstance(layers, nn.Module):
+        from . import int8_weight, w4_decode
+
+        w4_decode.enable(layers, device, runtime, emit, scope="text_encoder")
+        int8_weight.enable(layers, device, runtime, emit, scope="text_encoder")
+        if (runtime.get("compute_mode") in ("fast_bf16", "fast_int8") and runtime.get("kernel_mode") != "legacy"
+                and runtime.get("fp8_decode") != "legacy"):
+            from . import fp8_decode
+
+            fp8_decode.enable(layers, device, emit, text=True)
 
 
 def _tokenizer(part):
@@ -135,6 +145,7 @@ class Captions:
         self.part, self.cfg, self.emit = parts["text_encoder"], cfg, emit
         self.tokens = {}
         self.model = None
+        self.replay = self.graph_shape = None
 
     def _load(self):
         from transformers.models.qwen3_5.modeling_qwen3_5 import (
@@ -159,6 +170,10 @@ class Captions:
             text.rotary_emb.to(device)
             place_text_layers(text.layers, device, cfg["runtime"], self.emit)
         self.model.eval()
+        if self.graph_shape:
+            from .text_graph import prepare
+
+            self.replay = prepare(self.model, self.graph_shape, device, cfg["runtime"], self.emit)
 
     def preflight(self, samples, stopping):
         # Validate even the final caption before allocating the 9B encoder.
@@ -170,6 +185,10 @@ class Captions:
                 ids = self._tokenize(sample)
                 self.tokens[sample["text"]] = ids
                 maximum = max(maximum, ids.shape[-1])
+        if self.model is None and self.device.type == "cuda":
+            from .text_graph import candidate
+
+            self.graph_shape = candidate(self.tokens, self.cfg["runtime"])
         self.emit("tokens", unique=len(self.tokens), longest=maximum, limit=self.limit)
 
     def _tokenize(self, sample):
@@ -209,8 +228,10 @@ class Captions:
             self._load()
         # Embedding the small token list on CPU avoids keeping the vocabulary in VRAM.
         embedded = self.model.embed_tokens(ids).to(self.device)
-        with attention_context(self.device, ids.shape[-1]) as grouped:
-            hidden = self.model(inputs_embeds=embedded, use_cache=False, return_dict=True).last_hidden_state
-        if grouped is not None and grouped.calls:
-            self.emit("text_attention", tokens=ids.shape[-1], grouped_layers=grouped.calls)
+        hidden = self.replay.forward(embedded) if self.replay else None
+        if hidden is None:
+            with attention_context(self.device, ids.shape[-1]) as grouped:
+                hidden = self.model(inputs_embeds=embedded, use_cache=False, return_dict=True).last_hidden_state
+            if grouped is not None and grouped.calls:
+                self.emit("text_attention", tokens=ids.shape[-1], grouped_layers=grouped.calls)
         return hidden.to(device="cpu", dtype=torch.bfloat16).contiguous().unbind(0)

@@ -1,6 +1,6 @@
 """Source-aware, narrow edits shared by preflight and the on-demand suggestion screen."""
 
-from lp_trainer.kernels.registry import has_fp8, has_nvfp4
+from lp_trainer.kernels.registry import has_fp8, has_grouped, has_nvfp4
 from lp_trainer.models.projection_storage import DENSE_LABELS
 
 from .bindings import field_node
@@ -16,6 +16,9 @@ def adjustment(formats, runtime, strategy):
     if runtime.get("compute_mode") != "fast_int8":
         source = dict(projection_formats=formats)
         changes, reasons = {}, []
+        if runtime.get("grouped_gemm", "off") != "off" and not has_grouped(source):
+            changes["runtime.grouped_gemm"] = "off"
+            reasons.append("所选主干没有 W4A8 或 W6A8 投影，可关闭分组 INT8 矩阵乘法。")
         if runtime.get("fp8_gemm", "off") != "off" and not has_fp8(runtime, source):
             changes["runtime.fp8_gemm"] = "off"
             reasons.append("当前设置下主干没有 FP8 投影，可关闭 FP8 矩阵乘法。")

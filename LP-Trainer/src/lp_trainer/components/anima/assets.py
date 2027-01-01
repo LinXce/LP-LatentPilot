@@ -1,12 +1,13 @@
 """Anima official split files, plus the two independent tokenizer sources."""
 
 from ...files import UserError
+from ...models import grouped
 from ...models.formats import FP8_DTYPES, FP8_FORMATS, mark_plain_fp8
 from ...models.nvfp4_headers import normalize as normalize_nvfp4
 from ...models.inputs import _headers
 from ...models.projection_storage import source_counts
 from ...models.qwen_vae_spec import check_headers
-from .spec import BASE, TARGETS, adapter_shapes, dit_shapes, path, qwen_shapes
+from .spec import BASE, QWEN_DEPTH, TARGETS, adapter_shapes, dit_shapes, path, qwen_shapes
 
 # Names below the LP cache are independent of each upstream repository layout.
 _QWEN = {"repo_id": "Qwen/Qwen3-0.6B-Base", "revision": "da87bfb608c14b7cf20ba1ce41287e8de496c0cd"}
@@ -90,7 +91,7 @@ def inspect(part, paths):
         }
     elif part == "text_encoder":
         shapes = qwen_shapes()
-        config = {"model_type": "qwen3", "hidden_size": BASE.text, "num_hidden_layers": 28}
+        config = {"model_type": "qwen3", "hidden_size": BASE.text, "num_hidden_layers": QWEN_DEPTH}
     elif part == "vae":
         headers, _, _ = _headers(paths, None)
         return {"config": check_headers(headers), "quantization": {}, "auxiliary": []}
@@ -102,14 +103,22 @@ def inspect(part, paths):
         normalize_nvfp4(paths, headers, quant, aux)
         mark_plain_fp8(headers, quant, storage_projection)
         info["projection_formats"] = source_counts(headers, quant, storage_projection)
+    elif part == "text_encoder":
+        from ...models.text_storage import inspect_text
+
+        info["text_projection_formats"] = inspect_text(headers, quant)
     seen = set()
     for raw, (shape, dtype) in headers.items():
         key = canonical(part, raw)
         if key in seen:
             raise UserError(f"Anima {part} 投影重复 {key}")
         if dtype == "QUANT":
-            if (part != "transformer" or key not in PROJECTION_KEYS
-                    or quant[raw]["format"] not in ("int8_tensorwise", *FP8_FORMATS, "nvfp4")):
+            fmt = quant[raw]["format"]
+            dit = (part == "transformer" and key in PROJECTION_KEYS
+                   and fmt in ("int8_tensorwise", *FP8_FORMATS, *grouped.BITS, "nvfp4"))
+            text = (part == "text_encoder" and key.startswith("layers.") and len(shape) == 2
+                    and fmt in ("int8_tensorwise", *FP8_FORMATS, *grouped.BITS))
+            if not (dit or text):
                 raise UserError(f"Anima {part} 不支持量化此投影 {raw}")
         elif (dtype not in {"F32", "F16", "BF16"}
               and not (part == "transformer" and dtype in FP8_DTYPES and not key.startswith("llm_adapter."))):

@@ -58,29 +58,51 @@ class Plan:
         self.compiled = {}
         self.inverses = {}
 
-    def apply(self, parts, out, adapter, prepared, core, variant, inverse):
+    def _eligible(self, inner, out, adapter, prepared, variant):
         low, down, add = prepared
         if add is None:
             return self.dispatch.skip("gradient_unavailable")
-        codes, weight, steps, scale = parts
         rows, cols = out.shape
         rank = down.size(0)
         narrow = add is adapter.alternate.get(rank)
-        if not worthwhile(rows, codes.size(1), cols, rank, narrow, variant):
+        if not worthwhile(rows, inner, cols, rank, narrow, variant):
             return self.dispatch.skip("shape_policy")
         if (low.shape != (rows, rank) or down.shape != (rank, cols) or low.dtype != torch.bfloat16
                 or down.dtype != torch.float32 or not low.is_contiguous() or not down.is_contiguous()
                 or low.data_ptr() % 4 or down.data_ptr() % 4 or not low.device == down.device == out.device):
             return self.dispatch.skip("layout")
+        return True
+
+    def rotated_tail(self, out, adapter, prepared, variant, inverse, *, streamed_inner=None):
+        """Call once for the whole output, regardless of how dY was encoded."""
+        if streamed_inner is not None and not self._eligible(streamed_inner, out, adapter, prepared, variant):
+            return False
+        low, down, add = prepared
+        narrow = add is adapter.alternate.get(down.size(0))
+        if variant not in self.inverses:
+            self.inverses[variant] = convrot_grad.Plan(butterfly=variant == "butterfly")
+        if not self.inverses[variant].apply(out, low, down, narrow, inverse, add):
+            return False
+        adapter.narrow_calls += int(narrow)
+        return True
+
+    def apply(self, parts, out, adapter, prepared, core, variant, inverse):
+        if prepared[2] is None:
+            return self.dispatch.skip("gradient_unavailable")
+        codes, weight, steps, scale = parts
+        if not self._eligible(codes.size(1), out, adapter, prepared, variant):
+            return False
+        low, down, add = prepared
+        rows, cols = out.shape
+        rank = down.size(0)
+        narrow = add is adapter.alternate.get(rank)
         if variant:
-            if variant not in self.inverses:
-                self.inverses[variant] = convrot_grad.Plan(butterfly=variant == "butterfly")
             # First combine the byte tiles. Only the inverse and add share a launch.
             byte_gemm.launch(core, codes, weight, steps, scale, out, True, group=byte_gemm.direct_group(rows))
-            if not self.inverses[variant].apply(out, low, down, narrow, inverse, add):
+            if not self.rotated_tail(out, adapter, prepared, variant, inverse):
                 inverse(out, steps, out)
                 adapter.add_input(out, prepared)
-                return True
+            return True
         else:
             key = (rank, narrow)
             if key not in self.compiled:

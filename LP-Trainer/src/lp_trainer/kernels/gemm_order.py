@@ -28,6 +28,18 @@ def hardware(device):
     return None
 
 
+def gradient_rows(hw):
+    """dY for MOSS up/gate. Align a chunk to complete waves of the 128² tile."""
+    if not hw:
+        return 0
+    # The calibrated SM120 has 84 SMs, 2 resident CTAs per SM and 24
+    # columns. Two waves use 14 token tiles and 28 MiB of gradient codes.
+    # Other layouts keep the existing single product until measured.
+    if hw.sm != 84 or hw.blocks != 168:
+        return 0
+    return 2 * hw.blocks // (3072 // 128) * 128
+
+
 @lru_cache(maxsize=128)
 def group_size(hw, tiles, inner, cols):
     # The 8192/16384-output projections reuse too many distinct weight tiles

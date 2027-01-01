@@ -80,6 +80,54 @@ class Quantize(unittest.TestCase):
             self.preview(id=copy["id"], index=0)
         self.assertEqual(self.lib.store.active_count(), 0)
 
+    def test_text_encoder_is_independent_and_can_be_combined_with_a_packed_dit(self):
+        original = self.preview()
+        self.start(original)
+        dit = self.finish()
+        self.assertEqual(dit["status"], "complete", dit)
+        saved = self.lib.read(dit["item"]["id"])
+        before = saved["payload"]
+        plan = self.preview(id=saved["id"], revision=saved["revision"], index=0,
+                            mode="fp8", component="text_encoder")
+        self.assertEqual(plan.review["request"]["component"], "text_encoder")
+        self.assertEqual(plan.review["count"], 7)
+        self.assertEqual(plan.plan.component, "text_encoder")
+        stamps = {p: sha256(p) for p in plan.plan.inputs}
+        self.start(plan)
+        ready = self.finish()
+        self.assertEqual(ready["status"], "complete", ready)
+        self.assertFalse(ready.get("warning"), ready)
+        path = Path(ready["path"])
+        self.assertEqual(path.parent.name, "text_encoder")
+        self.assertEqual(path.stat().st_size, plan.review["output_bytes"])
+        self.assertTrue((path.parent / "config.json").is_file())
+        self.assertEqual(stamps, {p: sha256(p) for p in stamps})
+        combined = self.lib.read(ready["item"]["id"])
+        self.assertEqual(self.lib.read(saved["id"]), saved)
+        params = combined["payload"]
+        self.assertEqual(before, {k:v for k,v in params.items() if k != "model.text_encoder"})
+        checked = model_scan.verify(self.roots, params)
+        self.assertTrue(checked["proof"])
+        parts = {x["kind"]: x["precision"] for x in checked["parts"]}
+        self.assertEqual(parts["text_encoder"], "FP8 E4M3")
+        self.assertEqual(parts["transformer"], "INT8")
+        with self.assertRaisesRegex(UserError, "二次量化"):
+            self.preview(id=combined["id"], index=0, component="text_encoder")
+        self.assertEqual(self.lib.store.active_count(), 0)
+
+    def test_component_is_bound_to_confirmation_and_text_formats(self):
+        plan = self.preview()
+        with self.assertRaisesRegex(Problem, "重新预览"):
+            self.service.start({**self.input, "component": "text_encoder", "proof": plan.review["proof"]})
+        with self.assertRaisesRegex(UserError, "文本编码器"):
+            self.preview(component="text_encoder", mode="nvfp4")
+        with self.assertRaisesRegex(UserError, "256"):
+            self.preview(component="text_encoder", mode="int8_convrot")
+        for invalid in ("vae", "../transformer", None, ["text_encoder"]):
+            with self.assertRaises(Problem):
+                self.preview(component=invalid)
+        self.assertFalse(any(self.dest.iterdir()))
+
     def test_changed_proof_unsupported_location_and_busy_queue(self):
         plan = self.preview()
         for changes in (dict(index=0), dict(mode="fp8"), dict(folder=""), dict(proof="bad")):

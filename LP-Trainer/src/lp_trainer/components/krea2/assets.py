@@ -1,6 +1,7 @@
 """Local Krea 2 assets plus immutable fallback addresses for the official components."""
 
 from ...files import UserError
+from ...models import grouped
 from ...models.formats import FP8_DTYPES, FP8_FORMATS, mark_plain_fp8
 from ...models.inputs import _headers, canonical_key
 from ...models.projection_storage import source_counts
@@ -85,7 +86,7 @@ def check_headers(name, headers, quantization):
         if dtype not in {"F32", "F16", "BF16", "QUANT"} and not (dit and dtype in FP8_DTYPES):
             raise UserError(f"Krea 2 暂不支持 {name} 的 {dtype} 存储格式，请使用浮点或带完整量化元数据的权重")
         if dtype == "QUANT" and dit and (
-            not _packable(key) or quantization[raw]["format"] not in ("int8_tensorwise", *FP8_FORMATS, "nvfp4")
+            not _packable(key) or quantization[raw]["format"] not in ("int8_tensorwise", *FP8_FORMATS, *grouped.BITS, "nvfp4")
         ):
             raise UserError(f"Krea 2 不支持量化该投影 {raw}")
         if dtype == "QUANT" and not dit and (
@@ -116,5 +117,9 @@ def inspect(name, paths):
         normalize(paths, headers, quant, aux)
         mark_plain_fp8(headers, quant, lambda raw: _packable(dit_key(raw)))
         info["projection_formats"] = source_counts(headers, quant, storage_projection)
+    elif name == "text_encoder":
+        from ...models.text_storage import inspect_text
+
+        info["text_projection_formats"] = inspect_text(headers, quant)
     config = check_headers(name, headers, quant)
     return {"config": config, "quantization": quant, "auxiliary": aux, **info}

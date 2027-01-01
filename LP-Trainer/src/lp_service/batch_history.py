@@ -1,9 +1,10 @@
-"""Optional preflight hints for previously timed, equivalent full batches only."""
+"""Preflight hints for equivalent full updates. Measurements precede estimates."""
 from lp_trainer import __version__
-from lp_trainer.batch_search import FIELDS, summary
+from lp_trainer.batch_search import FIELDS, request, summary
 from lp_trainer.components.cache_speed import POLICIES
+from lp_trainer.components.memory import device_budget, place
 from lp_trainer.files import fingerprint
-from lp_trainer.plan import training_plan
+from lp_trainer.plan import training_plan, uses_tokens
 from lp_trainer.tuning import MEASURE, WARMUP
 from lp_trainer.tuning_choice import MIN_SAVING_MIB, batch_choices
 
@@ -103,7 +104,45 @@ def _offer(sweeps, batch_size, budget, goal):
                 worst_reserved_mib=worst, budget_mib=budget)
 
 
-def select(home, cfg, checked, card, identity, decision):
+def _fit(cfg, checked, card, source, check):
+    """Reduce a fixed microbatch only for a structural shortfall, never on transient load."""
+    args, runtime = cfg["training"], cfg["runtime"]
+    if (source["batch"] < 2 or uses_tokens(args) or runtime.get("low_vram")
+            or cfg.get("data", {}).get("slider_mode", "off") != "off"):
+        return
+    cost = getattr(checked, "estimates", None) or {}
+    preview = cost.get("schedule", {})
+    if not preview.get("shortfall_bytes"):
+        return
+    total = card["total_mib"] * 2**20
+    ceiling = min(total, device_budget(runtime) or total)
+    available = min(ceiling, preview["available_bytes"])
+    # Auto-offload may have increased temporarily. Recheck with the whole
+    # configured budget before proposing a lasting edit to the workflow.
+    if available <= 0 or place(cost, runtime, ceiling)[1] <= ceiling:
+        return
+    effective = source["batch"] * source["accumulation"]
+    for batch, accum in reversed(request(effective, "memory", "cuda")):
+        if batch >= source["batch"]:
+            continue
+        check()
+        training = dict(args, batch_size=batch, gradient_accumulation_steps=accum)
+        trial = dict(cfg, training=training)
+        row = summary(training_plan(training, checked.samples), batch, accum)
+        if row != dict(source, batch=batch, accumulation=accum):
+            continue
+        # The adapter layout, optimizer geometry and measured captions are
+        # unchanged. Price actual buckets again with the same model estimator.
+        estimate = checked.selection.model.estimate(
+            trial, checked.parts, checked.samples, cost["trainable"],
+            (checked.token_stats or {}).get("longest"), optimizer_bytes=cost["optimizer_bytes"])
+        _, need = place(estimate, runtime, available)
+        if 0 < need <= available:
+            return dict(goal="fit", current=dict(source, planned_bytes=preview["planned_bytes"]),
+                        suggested=dict(row, planned_bytes=need), available_bytes=available)
+
+
+def select(home, cfg, checked, card, identity, decision, check=lambda: None):
     """Offer a change for manual approval only. Leave the compiled request intact."""
     if not card or not _eligible(cfg) or not identity.get("data") or not identity.get("hashes"):
         return
@@ -136,7 +175,9 @@ def select(home, cfg, checked, card, identity, decision):
             if len(sweeps) == index.REPEATS:
                 break
         effective = source["batch"] * source["accumulation"]
-        if not newest or not (offer := _offer(sweeps, effective, budget, goal)):
+        if not newest:
+            return _fit(cfg, checked, card, source, check)
+        if not (offer := _offer(sweeps, effective, budget, goal)):
             return
         row = offer["suggested"]
         # Re-plan the selected candidate with the actual samples. Exact count

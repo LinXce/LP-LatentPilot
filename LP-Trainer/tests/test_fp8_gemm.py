@@ -119,6 +119,19 @@ class Fp8Cuda(unittest.TestCase):
             self.assertEqual(plan.summary()["backward"], 8)
             torch.cuda.current_stream().synchronize()
 
+    def test_streamed_gradient_scalar_and_channel_steps_with_single_row_tail(self):
+        for dtype in (torch.float8_e4m3fn, torch.float8_e5m2):
+            for scalar in (True, False):
+                layer = self.layer(dtype, scalar)
+                plan = fp8_gemm.enable(layer, self.device, "full", self.emit)
+                plan.gradient_rows = 256
+                dy = self.random(513, 1024)
+                actual = plan._stream_gradient(dy, layer.weight, layer.scale, not scalar)
+                expected = plan.compute(dy, layer, True)
+                self.assertTrue(torch.equal(actual, expected))
+                self.assertEqual(plan.summary()["backward"], 2)
+                self.assertEqual(plan.summary()["streamed"], 1)
+
     def test_autograd_bf16_input_gradient_sharing_and_sampling_bypass(self):
         layer = self.layer(torch.float8_e4m3fn)
         plan = fp8_gemm.enable(layer, self.device, "forward", self.emit)

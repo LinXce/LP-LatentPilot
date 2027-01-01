@@ -31,7 +31,47 @@ test('frozen base reuse describes the host copy, not a VRAM allocation', () => {
   assert.equal(memorySummary({ ...record, size_bytes: 0 }), undefined)
 })
 test('weight compression is a loading event with a readable fallback', () => {
+  const w4 = {
+    event: 'w4a8_decode',
+    seq: 7,
+    time: 1,
+    message: '文本编码器',
+    tile_bytes: 4 * 2 ** 20,
+    pinned_bytes: 8 * 2 ** 20,
+  }
+  assert.equal(memorySummary(w4), 'W4A8 解码 · 文本编码器 · 锁页内存双缓冲 2 × 4.0 MiB')
+  assert.equal(
+    memorySummary({ ...w4, event: 'w6a8_decode' }),
+    'W6A8 解码 · 文本编码器 · 锁页内存双缓冲 2 × 4.0 MiB',
+  )
+  assert.equal(memorySummary({ ...w4, pinned_bytes: 0 }), undefined)
+  assert.equal(
+    eventText({ event: 'fp8_text', seq: 2, time: 1, message: '文本编码器 · 196 个投影可直接解码到 BF16' }),
+    'FP8 文本解码　文本编码器 · 196 个投影可直接解码到 BF16',
+  )
+  assert.equal(
+    eventText({
+      event: 'int8_weight',
+      seq: 2,
+      time: 1,
+      message: '底模主干 · 252 个大投影可直接解码到 BF16',
+    }),
+    'INT8 权重解码　底模主干 · 252 个大投影可直接解码到 BF16',
+  )
+  assert.equal(
+    eventText({ event: 'w4a8_decode', seq: 2, time: 1, message: '文本编码器 · 200 个投影可用融合解码' }),
+    'W4A8 解码　文本编码器 · 200 个投影可用融合解码',
+  )
   const message = 'INT8 融合量化 6/8 个投影 · 已回退（输入布局 2）'
+  assert.equal(
+    eventText({
+      event: 'text_graph',
+      seq: 4,
+      time: 1,
+      message: '保留普通文本编码 · 重放与原输出不同',
+    } as EventRow),
+    '文本编码重放　保留普通文本编码 · 重放与原输出不同',
+  )
   const row = { event: 'base_quantization', seq: 3, time: 1, message } as EventRow
   assert.equal(eventText({ ...row, load_seconds: 2.646 }), '底模加载　' + message + ' · 主干加载 2.65 秒')
   assert.match(eventText({ ...row, load_seconds: 0.002 }), /不足 0\.01 秒/)

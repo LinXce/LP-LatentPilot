@@ -46,6 +46,64 @@ class Packing(unittest.TestCase):
             save_file({k: v for j, (k, v) in enumerate(weights.items()) if j % 2 == idx}, shard)
         return [cfg, *src], weights
 
+    def test_text_copy_skips_vision_and_head_preserves_gates_and_rejects_bias(self):
+        cfg = self.directory / "config.json"
+        cfg.write_text(json.dumps(dict(model_type="qwen3_5_text", hidden_size=256, vocab_size=16)))
+        src = self.directory / "text.safetensors"
+        target = "model.language_model.layers.0.linear_attn."
+        gate = target+"in_proj_b.weight"
+        key = target+"out_proj.weight"
+        data = {"model.language_model.embed_tokens.weight": torch.zeros(16,256),
+                "model.language_model.norm.weight": torch.ones(256),
+                "lm_head.weight": torch.ones(16,256), "model.visual.layers.0.mlp.up_proj.weight": torch.ones(4,2),
+                key: torch.arange(256).repeat(256,1).bfloat16(), gate: torch.randn(8,256).bfloat16()}
+        save_file(data, src)
+        for mode in packing.TEXT_FORMATS:
+            plan = packing.prepare(self.model, [cfg, src], mode, component="text_encoder")
+            self.assertEqual(plan.preserved, {"BF16":1})
+            self.assertEqual(plan.summary["count"],1)
+            dest = self.directory / mode
+            packing_writer.write(self.model, plan, dest)
+            saved = load_file(dest / plan.filename)
+            self.assertTrue(torch.equal(data[gate], saved[gate]))
+            self.assertEqual(saved[key].element_size(),1)
+            self.assertFalse(any("visual" in name or "lm_head" in name for name in saved))
+        data[target+"out_proj.bias"] = torch.ones(256)
+        save_file(data, src)
+        with self.assertRaisesRegex(UserError, "偏置"):
+            packing.prepare(self.model, [cfg, src], "fp8", component="text_encoder")
+
+    def test_anima_preserves_last_text_mlp_without_aliasing_previous_copies(self):
+        from lp_trainer.components.anima import assets
+
+        model = REGISTRY.models["anima"]
+        keep = {f"layers.27.mlp.{name}_proj.weight" for name in ("gate", "up", "down")}
+        keys = keep | {"layers.27.self_attn.q_proj.weight", "layers.26.mlp.up_proj.weight"}
+        shape = (64, 256)
+        values = {"model." + k: torch.randn(shape, dtype=torch.bfloat16) for k in keys}
+        src = self.directory / "anima.safetensors"
+        save_file(values, src)
+        with patch.object(assets, "qwen_shapes", return_value=dict.fromkeys(keys, shape)):
+            for mode in packing.TEXT_FORMATS:
+                with self.subTest(mode=mode):
+                    old = packing._signature(model.id, mode, [src], "text_encoder")
+                    plan = packing.prepare(model, [src], mode, component="text_encoder")
+                    self.assertEqual(plan.summary["count"], 2)
+                    self.assertEqual(plan.summary["preserved"], {"BF16": 3})
+                    self.assertEqual(plan.summary["protected"], sorted(keep))
+                    self.assertNotEqual(plan.signature[:10], old[:10])
+                    dest = self.directory / mode
+                    packing_writer.write(model, plan, dest)
+                    state = load_file(dest / plan.filename)
+                    for key, v in values.items():
+                        if key.removeprefix("model.") in keep:
+                            self.assertEqual(v.dtype, state[key].dtype)
+                            self.assertTrue(torch.equal(v, state[key]))
+                        else:
+                            self.assertEqual(state[key].element_size(), 1)
+                    with self.assertRaisesRegex(UserError, "二次量化"):
+                        packing.prepare(model, [dest / plan.filename], mode, component="text_encoder")
+
     def test_two_shards_reopen_and_match_on_load_including_qkv(self):
         paths, weights = self.make()
         initial = [sha256(p) for p in paths]
@@ -175,6 +233,49 @@ class Packing(unittest.TestCase):
         with self.assertRaisesRegex(UserError, "非有限"):
             packing_writer.write(self.model, plan, self.directory / "nonfinite")
 
+    def test_six_bit_grouped_roundtrip_preserves_sources_and_zero_rows(self):
+        from lp_trainer.models.quant import unpack_w6
+
+        inputs, originals = self.make(256)
+        stamps = [sha256(p) for p in inputs]
+        plan = packing.prepare(self.model, inputs, "w6a8")
+        self.assertEqual(plan.summary["precision"], "W6A8 ConvRot")
+        self.assertEqual(plan.summary["count"], 6)
+        self.assertLess(plan.file_size, packing.prepare(self.model, inputs, "int8").file_size)
+        self.assertGreater(plan.file_size, packing.prepare(self.model, inputs, "nvfp4").file_size)
+        copies = []
+        for size in (2**21, 256*19):
+            dest = self.directory / str(size)
+            with patch.object(packing_writer, "_ELEMENTS", size):
+                report = packing_writer.write(self.model, plan, dest)
+            self.assertLess(report["relative_rmse"], .03)
+            self.assertEqual(report["matrices"], 4)
+            copies.append(dest / plan.filename)
+            self.assertEqual(copies[-1].stat().st_size, plan.file_size)
+        self.assertEqual(sha256(copies[0]), sha256(copies[-1]))
+        self.assertEqual(stamps, [sha256(p) for p in inputs])
+        saved = load_file(copies[0])
+        for name, original in originals.items():
+            if not name.startswith("layers."):
+                self.assertTrue(torch.equal(saved[name], original))
+                continue
+            rows, cols = original.shape
+            w = saved[name]
+            groups = saved[name + "_s_rel"]
+            scales = saved[name + "_s_channel"]
+            self.assertEqual(w.shape, (rows, cols*3//4))
+            self.assertEqual(w.dtype, torch.int8)
+            self.assertEqual(groups.dtype, torch.float8_e4m3fn)
+            self.assertEqual(groups.shape, (rows, cols//16))
+            self.assertEqual(scales.dtype, torch.float32)
+            self.assertEqual(scales.shape, (rows,))
+            restored = rotate_groups(unpack_w6(w, groups) * scales[:, None], 256)
+            self.assertLess((restored - original.float()).norm() / original.float().norm(), .03)
+            if name.endswith(".o.weight"):
+                self.assertEqual(restored[0].abs().max(), 0.)
+        with self.assertRaisesRegex(UserError, "二次量化"):
+            packing.prepare(self.model, [inputs[0], copies[0]], "w6a8")
+
     def test_convrot_transform_and_scale_are_reversible_with_error_bound(self):
         paths, weights = self.make(256)
         root = self.directory / "rotated"
@@ -196,6 +297,8 @@ class Packing(unittest.TestCase):
         inputs, _ = self.make()
         with self.assertRaisesRegex(UserError, "256 列"):
             packing.prepare(self.model, inputs, "int8_convrot")
+        with self.assertRaisesRegex(UserError, "256 列"):
+            packing.prepare(self.model, inputs, "w6a8")
         with self.assertRaises(UserError):
             packing.prepare(self.model, inputs, "w4")
         plan = packing.prepare(self.model, inputs, "int8")

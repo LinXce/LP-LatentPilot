@@ -6,6 +6,7 @@ from .formats import FP8_DTYPES, mark_plain_fp8, open_header, quantized_headers,
 from .inventory import inventory
 from .nvfp4_headers import normalize as normalize_nvfp4
 from .projection_storage import source_counts
+from .text_storage import canonical as text_key, inspect_text
 from .tokenizer import validate as validate_tokenizer
 
 
@@ -59,9 +60,7 @@ def canonical_key(component: str, name: str) -> str | None:
     if component == "transformer":
         return name.removeprefix("model.diffusion_model.").removeprefix("diffusion_model.")
     if component == "text_encoder":
-        if name.startswith(("model.visual.", "visual.", "lm_head.", "mtp.", "model.mtp.")):
-            return None
-        return name.removeprefix("model.").removeprefix("language_model.")
+        return text_key(name)
     return vae_key(name)
 
 
@@ -142,6 +141,8 @@ def inspect_part(name, paths):
         normalize_nvfp4(shards, headers, layouts, auxiliary)
         mark_plain_fp8(headers, layouts, storage_projection)
         projection_info["projection_formats"] = source_counts(headers, layouts, storage_projection, split_qkv=True)
+    elif name == "text_encoder":
+        projection_info["text_projection_formats"] = inspect_text(headers, layouts)
     _check_headers(name, cfg, headers)
     return {"config": cfg, "shards": [str(path) for path in shards],
             "quantization": layouts, "auxiliary": auxiliary, **projection_info}

@@ -98,6 +98,16 @@ class PackedProjection(FrozenProjection):
             block = self.block.to(device)
         return data, block
 
+    def decoded_rows(self, rows, device):
+        data = self.weight[rows].to(device)
+        block = self.block[rows].to(device)
+        return self._values(data, block, _pairs(data.device, torch.float32), self.factor.to(device))
+
+    def _values(self, data, block, pairs, scale):
+        values = F.embedding(data.int(), pairs).view(-1, self.in_features // 16, 16)
+        scales = block.view(torch.float8_e4m3fn).to(scale.dtype) * scale
+        return values.mul_(scales.unsqueeze(-1)).flatten(1)
+
     def matrix(self, device, dtype):
         data, block = self.packed(device)
         dense = torch.empty(self.out_features, self.in_features, device=device, dtype=dtype)
@@ -118,7 +128,5 @@ class PackedProjection(FrozenProjection):
         chunk = max(1, 2**22 // self.in_features)
         for i in range(0, self.out_features, chunk):
             rows = slice(i, i + chunk)
-            values = F.embedding(data[rows].int(), pairs).view(-1, self.in_features // 16, 16)
-            scales = block[rows].view(torch.float8_e4m3fn).to(dtype) * scale
-            dense[rows].copy_(values.mul_(scales.unsqueeze(-1)).flatten(1))
+            dense[rows].copy_(self._values(data[rows], block[rows], pairs, scale))
         return dense

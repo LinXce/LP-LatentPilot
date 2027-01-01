@@ -25,11 +25,22 @@ class Krea2(BaseModel):
 
         return storage_projection(raw)
 
+    def storage_targets(self, raw):
+        from .spec import dit_key
+
+        return (dit_key(raw).removesuffix(".weight"),)
+
     def inspect_transformer(self, paths):
         from ...models.asset_sets import inspect_part
         from .assets import inspect
 
         return inspect_part("transformer", paths, inspect)
+
+    def inspect_text_encoder(self, paths):
+        from ...models.asset_sets import inspect_part
+        from .assets import inspect
+
+        return inspect_part("text_encoder", paths, inspect)
 
     def comfy_projection(self, path):
         from .spec import original_projection

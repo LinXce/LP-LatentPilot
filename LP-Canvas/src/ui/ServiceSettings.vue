@@ -179,7 +179,10 @@ onMounted(() => {
     </template>
     <template v-else-if="!stopping">
       <p>关闭浏览器标签页不会停止训练。退出服务会影响所有连接它的窗口。</p>
-      <p v-if="list.length">
+      <p v-if="review?.operation">
+        正在{{ review.operation.name }}。退出会停止当前操作，未完成的进度可能丢失。
+      </p>
+      <p v-else-if="list.length">
         确认后将暂停出队，正在运行的任务会在安全边界停止并尽量保存，等待核验结束才退出。排队任务留到下次手动继续。
       </p>
       <p v-else>当前没有正在运行或排队的任务。</p>
@@ -218,7 +221,7 @@ onMounted(() => {
         {{ !stopping ? '取消' : '关闭' }}
       </button>
       <button v-if="list && !stopping" class="danger" @click="shutdown">
-        {{ list.length ? '正常停止并退出服务' : '确认退出服务' }}
+        {{ list.length || review?.operation ? '正常停止并退出服务' : '确认退出服务' }}
       </button>
     </div>
   </div>

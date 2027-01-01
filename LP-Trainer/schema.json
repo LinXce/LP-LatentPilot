@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.6.31",
+  "engine_version": "0.6.50",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -3354,7 +3354,7 @@
     },
     "runtime.kernel_mode": {
       "default": "auto",
-      "detail": "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。MOSS LoKr 在实际分解因子为 8 或 16 时尝试加速因子混合，INT8 加速还可合并残差。可在底模加载时分块融合量化 FP16/BF16 主干，保留已有编码。INT8 加速可并行量化逐通道梯度。MOSS LoRA 和 LoKr 可按缓存预算减少前馈层重算。256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，可能影响训练轨迹。完整续训沿用原策略。",
+      "detail": "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。MOSS LoKr 在实际分解因子为 8 或 16 时尝试加速因子混合，INT8 加速还可合并残差。可在底模加载时分块融合量化 FP16/BF16 主干，保留已有编码。兼容的 W4A8、W6A8 文本编码器和主干自动尝试融合解码，保留原有分组与舍入精度。MOSS 同长度短文本足够多时核对 CUDA 图重放，只有输出一致且预计能加速才复用。INT8 加速可并行量化逐通道梯度。MOSS LoRA 和 LoKr 可按缓存预算减少前馈层重算。256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，可能影响训练轨迹。完整续训沿用原策略。",
       "choices": [
         "auto",
         "legacy",
@@ -3505,6 +3505,21 @@
       "multiple_of": null,
       "type": "str"
     },
+    "runtime.grouped_gemm": {
+      "default": "off",
+      "detail": "实验选项。需要 CUDA SM 8.0 及以上、BF16 加速和 W4A8 或 W6A8 主干。支持 G16、ConvRot 256。仅前向对输入做 INT8 量化，前向与反向还会量化上游梯度，长序列反向显存可能增加。会改变训练数值。少于 512 行、布局不适配或本机校验失败时使用 BF16。适配器和采样保持原精度。",
+      "choices": [
+        "off",
+        "forward",
+        "full"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
     "runtime.nvfp4_forward": {
       "default": false,
       "detail": "实验选项。需要 NVFP4 投影、CUDA SM 12.0 或 12.1 和 BF16 加速。可直接使用四位文件或加载时量化。将输入及量化残差分别编码为四位，复用冻结权重并在一次乘法中累加。会改变前向数值。短序列或不匹配的布局改用常规计算。输入梯度与采样仍用 BF16 解码。",
@@ -3572,7 +3587,7 @@
     },
     "runtime.weight_prefetch": {
       "default": "auto",
-      "detail": "加速训练时提前搬运下一份冻结权重。自动按设备、显存和主存余量决策。优先重叠允许 MOSS 在更多设备上尝试用额外卸载换取门控复用。极低显存模式下仅尝试 INT8 投影预取。关闭不影响数据批次预读。",
+      "detail": "加速训练时提前搬运下一份冻结权重。自动按设备、显存和主存余量决策。优先重叠允许 MOSS 在更多设备上尝试用额外卸载换取门控复用。极低显存模式下尝试 INT8 投影预取，W4A8、W6A8 文本编码可用分块双缓冲。关闭不影响数据批次预读。",
       "choices": [
         "auto",
         "off",

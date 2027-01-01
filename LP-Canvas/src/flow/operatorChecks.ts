@@ -30,6 +30,8 @@ export function operatorIssues(
     if (!fast || (!planned && mode !== 'fast_bf16') || r['runtime.device'] === 'cpu') {
       if (r['runtime.fp8_gemm'] && r['runtime.fp8_gemm'] !== 'off')
         issue('fp8_gemm', 'FP8 矩阵乘法需要 CUDA、BF16 加速和融合算子，可关闭该选项')
+      if (r['runtime.grouped_gemm'] && r['runtime.grouped_gemm'] !== 'off')
+        issue('grouped_gemm', '分组 INT8 矩阵乘法需要 CUDA、BF16 加速和融合算子，可关闭该选项')
       if (r['runtime.nvfp4_forward'])
         issue('nvfp4_forward', 'NVFP4 补偿前向需要 CUDA、BF16 加速和融合算子，可关闭该选项')
     }

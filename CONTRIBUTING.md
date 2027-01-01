@@ -86,6 +86,7 @@ python -B tools\launcher\build.py
 python -B tools\launcher\check.py
 python -B tools\launcher\check_desktop.py
 python -B tools\launcher\check_close_idle.py
+python -B tools\launcher\check_close_operation.py
 python -B tools\launcher\check_close.py
 python -B tools\launcher\check_exit_queue.py
 python -B tools\launcher\check_tray.py --measure
@@ -95,6 +96,7 @@ python -B tools\launcher\measure.py --gpu-ui
 
 - `check.py` 使用 `--no-open --no-picker` 核对启动、复用、冲突、失效记录和脚本兼容性。`check_desktop.py` 在单独的 Windows 桌面上检查原生窗口、唤回、任务栏最小化、编辑器切换和关闭。两者使用临时端口和测试目录，退出请求只发往已确认归属的空闲测试服务。
 - `check_close_idle.py` 在独立 Windows 桌面验证标题栏 ×、Alt+F4、未保存输入、暂停队列和托盘。只创建暂停的排队任务，不执行训练。可用 `--cycles 6` 重复取消退出，用 `--minimized-seconds 60` 检查 WebView 挂起恢复。
+- `check_close_operation.py` 在独立 Windows 桌面用合成小模型启动 CPU 量化。验证关闭时提示、取消后继续、确认后服务释放以及已完成的副本保留。它只写入测试目录，不执行训练。
 - `check_close.py` 在独立 Windows 桌面通过 Windows PowerShell 与 UI Automation 操作生产窗口，覆盖画布、原生监视、托盘的关闭提醒和渲染异常回退。用隔离的 CPU 任务核对最小化后的进度、关闭前的任务清单、服务端口释放、保存点核验与重启后的队列状态，无需操作用户桌面或打开浏览器调试端口。构建还会用 Windows SDK 的 `mt.exe` 核对通用控件清单，校验通过才替换 EXE。详见[桌面退出联调](LP-Canvas/docs/联调与复查.md#close21)。
 - `check_exit_queue.py` 在暂停出队的独立目录中提交 103 个小型 CPU 任务，核对跨页确认、退出期间替换服务、同实例复用和重开后的编号清单。该用例不启动训练。
 - `check_tray.py` 使用训练器的测试环境构造小型 CPU 模型，在独立 Windows 桌面与临时服务目录验证暂停队列、自动轻量监视、恢复画布和 512 步完整产物。加 `--measure` 时采集与下列脚本相同的界面计数。常规启动不会执行测试。

@@ -93,7 +93,7 @@ def best(sweeps, budget_mib, strategy="speed"):
     if threshold and isfinite(fast.peak):
         # Never make extra quantization or a numerical-mode switch just to
         # save memory. Optional precision comparisons retain their own rules.
-        numeric = {"compute_mode", "nvfp4_backward", "nvfp4_forward", "fp8_gemm"}
+        numeric = {"compute_mode", "nvfp4_backward", "nvfp4_forward", "fp8_gemm", "grouped_gemm"}
         safe = []
         for s in fit:
             if fast.peak - s.peak < MIN_SAVING_MIB or numeric.intersection(s.latest.get("changes", {})):

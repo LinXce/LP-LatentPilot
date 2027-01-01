@@ -63,6 +63,8 @@ def summary(store, counts=False, workflow=None, notices=None):
             "paused": store.paused(db),
             "closing": store.closing,
         }
+        if operation := store.exit_operation:
+            state["operation"] = operation
         # One bounded list for the inspector, shared by all targets in this
         # workflow. No per-branch lookups or deserialization of progress blobs.
         if workflow is not None:

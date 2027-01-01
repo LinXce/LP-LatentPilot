@@ -109,6 +109,19 @@ class PackedGate(torch.autograd.Function):
         return gate_gradient(x, grad, ctx.kernel), None
 
 
+def _encode_rows(rows, scale, backward, kernels, codes, steps):
+    """Write to caller-owned contiguous buffers on the current stream."""
+    n, width = rows.shape
+    if (backward and "gradient4" in kernels and width in int8_sources.GRAD_WIDTHS
+            and scale.device == rows.device and scale.dtype == torch.float32
+            and scale.numel() == width and scale.is_contiguous()
+            and not rows.data_ptr() % 8 and not scale.data_ptr() % 16):
+        kernels["gradient4"](grid=(n, 1, 1), block=(256, 1, 1), args=[rows, scale, codes, steps, width])
+    else:
+        kernels["quantize"](grid=(n, 1, 1), block=(256, 1, 1),
+                           args=[rows, scale, scale.numel() if backward else 0, codes, steps, width])
+
+
 def _encode(x, scale, backward, kernels, rotation=0, report=None):
     if rotation:
         if rotation == 256:
@@ -125,14 +138,7 @@ def _encode(x, scale, backward, kernels, rotation=0, report=None):
     if kernels and _bf16_cuda(rows) and width in _ROW_WIDTHS:
         codes = torch.empty_like(rows, dtype=torch.int8)
         steps = torch.empty((n, 1), dtype=torch.float32, device=x.device)
-        if (backward and "gradient4" in kernels and width in int8_sources.GRAD_WIDTHS
-                and scale.device == rows.device and scale.dtype == torch.float32
-                and scale.numel() == width and scale.is_contiguous()
-                and not rows.data_ptr() % 8 and not scale.data_ptr() % 16):
-            kernels["gradient4"](grid=(n, 1, 1), block=(256, 1, 1), args=[rows, scale, codes, steps, width])
-        else:
-            kernels["quantize"](grid=(n, 1, 1), block=(256, 1, 1),
-                               args=[rows, scale, scale.numel() if backward else 0, codes, steps, width])
+        _encode_rows(rows, scale, backward, kernels, codes, steps)
         return codes, steps
     values = rows.float()
     if backward:
@@ -206,6 +212,33 @@ def input_group(x):
     """A scratch entry scoped to the exact source tensor, never to a storage pointer."""
     current = _active.get()
     return current if current is not None and current.input is x else None
+
+
+class _RotatedInput(torch.autograd.Function):
+    """Share the forward value but round each projection's input gradient separately."""
+
+    @staticmethod
+    def forward(ctx, x, size, group):
+        ctx.save_for_backward(int8_ops.rotation_matrix(size, x.device, x.dtype))
+        key = (x._version, size)
+        if getattr(group, "rotation_key", None) != key:
+            group.rotated = int8_ops.rotate_groups(x, size)
+            group.rotation_key = key
+        # A distinct view per edge keeps the scratch value free of grad_fn.
+        return group.rotated.view_as(x)
+
+    @staticmethod
+    def backward(ctx, grad):
+        table, = ctx.saved_tensors
+        return (grad.reshape(-1, table.size(0)) @ table.t()).reshape_as(grad), None, None
+
+
+def rotated_input(x, size):
+    group = input_group(x)
+    if (size != 256 or group is None or not group.grouped or x.dtype != torch.bfloat16 or not x.is_cuda
+            or torch.is_autocast_enabled("cuda")):
+        return int8_ops.rotate_groups(x, size)
+    return _RotatedInput.apply(x, size, group)
 
 
 def _encode_input(x, module, scale):
@@ -311,6 +344,12 @@ def int8_product(x, module, backward, *, parts=None, lora=None):
     plan = getattr(module, "gemm_plan", None) if module.training else None
     direct = getattr(plan, "input_gradient", None) if backward and parts is None else None
     if direct is not None:
+        if getattr(plan, "gradient_rows", 0):
+            out = plan.stream_native(x, module, lora)
+            if out is not None:
+                if report:
+                    report.inverse["int8_gemm"] += 1
+                return out.view(*x.shape[:-1], -1)
         codes, rhs, steps, scale = int8_operands(x, module, True, native_rhs=True)
         out = direct((codes, rhs, steps, scale), module, lora=lora)
         if out is not None:

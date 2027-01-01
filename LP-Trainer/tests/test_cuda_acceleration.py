@@ -136,6 +136,61 @@ class CudaTests(unittest.TestCase):
                 self.assertLessEqual(int((ref.short() - actual.short()).abs().max()), 1)
                 self.assertTrue(torch.equal(actual[0], ref[0]))
 
+    def test_shared_bf16_convrot_preserves_lora_gradients_and_replay(self):
+        from contextlib import nullcontext
+
+        from lp_trainer.methods.lora import LoRALinear
+        from lp_trainer.models import int8_ops, int8_weight
+
+        x = torch.randn(2, 37, 3072, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+        layers = []
+        for width in (3072, 2048, 2048):
+            weight = torch.randint(-127, 128, (width, 3072), dtype=torch.int8, device="cuda")
+            base = FrozenProjection(weight, scale=torch.rand(width, device="cuda") * .0006, rotation=256)
+            self.assertEqual(int8_weight.enable(base, x.device, {"compute_mode": "fast_bf16"},
+                                               lambda *a, **kw: None, scope="transformer"), 1)
+            m = LoRALinear(base, 32, 128, self.device, 0.)
+            m.fused_add = True
+            with torch.no_grad():
+                m.up.normal_(std=.01)
+            layers.append(m)
+        targets = (x, *(p for m in layers for p in (m.down, m.up)))
+        dy = tuple(torch.randn(*x.shape[:-1], m.base.out_features, dtype=x.dtype, device=x.device) for m in layers)
+
+        def project(value, share):
+            with cuda_ops.share_input(value) if share else nullcontext():
+                return tuple(m(value) for m in layers)
+
+        expected = project(x, False)
+        grads = torch.autograd.grad(expected, targets, dy)
+        with patch.object(int8_ops, "rotate_groups", wraps=int8_ops.rotate_groups) as rotate_group:
+            for replay in (False, True):
+                rotate_group.reset_mock()
+                y = checkpoint(project, x, True, use_reentrant=False) if replay else project(x, True)
+                self.assertEqual(rotate_group.call_count, 1)
+                actual = torch.autograd.grad(y, targets, dy)
+                self.assertEqual(rotate_group.call_count, 2 if replay else 1)
+                for a, b in zip((*y, *actual), (*expected, *grads), strict=True):
+                    self.assertTrue(torch.equal(a.view(torch.int16), b.view(torch.int16)))
+
+    def test_bf16_rotation_scratch_never_crosses_input_edits_or_groups(self):
+        from lp_trainer.models import int8_ops
+
+        x = torch.randn((64, 3072), device="cuda", dtype=torch.bfloat16)
+        with cuda_ops.share_input(x):
+            a = cuda_ops.rotated_input(x, 256)
+            b = cuda_ops.rotated_input(x, 256)
+            self.assertEqual(a.data_ptr(), b.data_ptr())
+            with cuda_ops.share_input(x):
+                c = cuda_ops.rotated_input(x, 256)
+                self.assertNotEqual(c.data_ptr(), b.data_ptr())
+            x.add_(1)
+            d = cuda_ops.rotated_input(x, 256)
+            self.assertFalse(torch.equal(d, a))
+            self.assertTrue(torch.equal(d, int8_ops.rotate_groups(x, 256)))
+            self.assertTrue(torch.equal(cuda_ops.rotated_input(x, 64), int8_ops.rotate_groups(x, 64)))
+        self.assertIsNone(cuda_ops.input_group(x))
+
     def test_shared_inputs_use_one_encoding_and_preserve_each_rotated_gradient(self):
 
         from lp_trainer.models.quant import rotate_groups

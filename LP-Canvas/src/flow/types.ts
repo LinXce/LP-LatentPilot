@@ -123,6 +123,7 @@ export interface Capabilities {
   output_folder?: boolean
   model_manager?: boolean
   quantization_modes?: string[]
+  text_quantization_modes?: string[]
   closing?: boolean
   limits: { nodes: number; edges: number }
 }

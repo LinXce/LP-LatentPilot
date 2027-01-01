@@ -104,7 +104,7 @@ def register(app, checks, scheduler):
             callback and body.get("confirm") is True and not store.closing, "请确认要退出当前服务", status=409
         )
         require("queued" not in body or type(body["queued"]) is int, "排队数量无效")
-        store.shutdown(body.get("ids"), queued=body.get("queued"))
+        store.shutdown(body.get("ids"), queued=body.get("queued"), operation_id=body.get("operation_id"))
         scheduler.wake.set()
 
         threading.Thread(target=_wait_for_finish, args=(scheduler, callback), name="shutdown", daemon=True).start()
@@ -129,7 +129,14 @@ def register(app, checks, scheduler):
             require(False, "历史任务没有完整的训练计划", status=409)
 
     @app.get(root + "/{key}/snapshot")
-    def original(key: str):
+    def original(key: str, digest_only: bool = False):
+        if digest_only:
+            # Revalidate an already displayed historical choice without
+            # loading the whole graph, inspecting files or reading metrics.
+            with store.connection() as db:
+                row = db.execute("SELECT digest FROM submissions WHERE id=?", (key,)).fetchone()
+            require(row, "找不到快照", status=404)
+            return {"snapshot_digest": row["digest"]}
         rec = store.snapshot(key)
         info = {k: rec[k] for k in ("flow", "target", "native", "plan", "config", "sources")}
         info["engine"] = rec["identity"]["engine"]

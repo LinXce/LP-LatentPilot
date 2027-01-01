@@ -89,6 +89,9 @@ void nativePrompt(HWND window, bool editorReady) {
     if (detached) {
         title = queue.replaced ? L"原来的服务已更换" : L"原来的服务已停止";
         body = L"此窗口已失去连接。关闭它不会停止其他服务。";
+    } else if (!queue.operationId.empty()) {
+        title = L"正在" + queue.operationName;
+        body = L"退出会停止当前操作，未完成的进度可能丢失。所有连接本机服务的窗口都会断开。";
     } else {
         title = L"还有 " + std::to_wstring(queue.active) + L" 个未完成的任务";
         body = L"执行中 " + std::to_wstring(queue.active - queue.queued) + L" 个    ·    排队 " +
@@ -127,7 +130,7 @@ void nativePrompt(HWND window, bool editorReady) {
 
 void prompt(HWND window, bool editorReady) {
     KillTimer(window, CloseTimeout);
-    if (updating && (!editorReady || !queue.received || queue.active || queue.closing ||
+    if (updating && (!editorReady || !queue.received || queue.active || !queue.operationId.empty() || queue.closing ||
                      queue.replaced || queue.stopped || !queue.problem.empty())) {
         reset(window);
         return;
@@ -140,15 +143,17 @@ void prompt(HWND window, bool editorReady) {
         warn(window, L"暂时无法核对训练任务，窗口已保留。请检查本机服务后再试，或最小化到任务栏。");
         return;
     }
-    if (queue.received && (!queue.active || queue.closing)) {
+    if (queue.received && ((!queue.active && queue.operationId.empty()) || queue.closing)) {
         finish(window, editorReady);
         return;
     }
     if (editorReady && IsWindowVisible(window) && !IsIconic(window)) {
         std::wstring status = queue.replaced ? L"changed" : queue.stopped ? L"offline" :
+            !queue.operationId.empty() ? L"operation" :
             queue.paused ? L"paused" : L"active";
+        const auto& detail = queue.operationId.empty() ? queue.names : queue.operationName;
         auto message = L"confirm-exit:" + std::to_wstring(serial) + L":" +
-            std::to_wstring(queue.active) + L":" + std::to_wstring(queue.queued) + L":" + status + L":" + queue.names;
+            std::to_wstring(queue.active) + L":" + std::to_wstring(queue.queued) + L":" + status + L":" + detail;
         if (editor::post(message.c_str())) {
             phase = Phase::Sent;
             SetTimer(window, CloseTimeout, 1800, nullptr);

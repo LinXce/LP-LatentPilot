@@ -35,11 +35,16 @@ def options(argv=None):
                         help="固定计算策略，交替比较原整矩阵转置与分块读取，检查输出及三份梯度")
     parser.add_argument("--compare-adapter", action="store_true",
                         help="配合 --compare-dx，两组都分块读取，单独比较合并 LoRA 输入梯度的收益")
+    parser.add_argument("--compare-stream", action="store_true",
+                        help="配合 --compare-dx，单独比较 MOSS FFN 上游梯度分段与整张编码")
     parser.add_argument("--gemm", choices=("auto", "fused"), default="auto",
                         help="仅用于 --compare-dx。未标定的 SM80+ 设备可显式选择 fused")
     args = parser.parse_args(argv)
     if args.compare_adapter and not args.compare_dx:
         parser.error("--compare-adapter 需要指定 --compare-dx")
+    if args.compare_stream and (not args.compare_dx or args.compare_adapter
+                                or (args.width, args.out) != (3072, 16384) or not 3072 <= args.rows <= 32768):
+        parser.error("--compare-stream 需要 --compare-dx 和 3072 → 16384 投影，行数 3072～32768，单独对照")
     if args.rank > min(args.width, args.out):
         parser.error("Rank 超过投影维度")
     if args.rows * max(args.width, args.out) >= 2**31:
@@ -87,9 +92,13 @@ def _compare_dx(args, device, layer, kernels, iteration, event):
         raise RuntimeError("未命中请求的 ConvRot 路径")
     # Isolate one change per experiment. Never attribute the gains of a
     # different transpose layout to the adapter epilogue.
-    if args.compare_adapter:
+    if not args.compare_stream:
+        plan.gradient_rows = 0
+    if args.compare_adapter or args.compare_stream:
         previous = int8_gemm.Plan(device, event, plan.auto)
         previous.hardware = plan.hardware
+        if args.compare_stream and plan.adapter_dx is not None:
+            previous.adapter_dx = type(plan.adapter_dx)()
     else:
         previous = SimpleNamespace(project=plan.project)
         plan.adapter_dx = None
@@ -103,6 +112,8 @@ def _compare_dx(args, device, layer, kernels, iteration, event):
     del ref, new
     if not plan.direct.counts["used"]:
         raise RuntimeError(f"分块转置未命中 {plan.direct.summary()}")
+    if args.compare_stream and (not plan.streamed or not previous.direct.counts["used"]):
+        raise RuntimeError("当前设备或形状未命中分段反向")
     if args.compare_adapter:
         report = plan.summary().get("adapter_input", {})
         if not report.get("used") or not previous.direct.counts["used"]:
@@ -122,7 +133,7 @@ def _compare_dx(args, device, layer, kernels, iteration, event):
             peaks[key] = max(extra, peaks.get(key, 0))
     return dict(gpu=torch.cuda.get_device_name(device), torch=torch.__version__, shape=vars(args),
                 medians_us={key: round(statistics.median(times), 2) for key, times in timings.items()},
-                samples_us=timings, peak_mib=peaks, exact=True, direct=plan.direct.summary(),
+                samples_us=timings, peak_mib=peaks, exact=True, direct=plan.direct.summary(), streamed=plan.streamed,
                 convrot=base.kernels.get("convrot_impl"), adapter_dx=adapter_dx.summary() if adapter_dx else None,
                 adapter_input=plan.summary().get("adapter_input"))
 

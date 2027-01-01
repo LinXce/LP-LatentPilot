@@ -218,7 +218,9 @@ export interface EventPage {
   seq: number
 }
 export interface History {
+  operation?: { id: string; name: string }
   history_revision?: number
+  deletable_count?: number
   last_finished?: string | null
   head?: Pick<Run, 'id' | 'status'> | null
   notices?: import('./completion').Notices

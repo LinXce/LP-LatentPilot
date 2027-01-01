@@ -27,11 +27,17 @@ const kinds: Record<string, string> = {
   activation_policy: '动态激活缓存',
   model_reuse: '底模复用',
   base_quantization: '底模加载',
+  w4a8_decode: 'W4A8 解码',
+  w6a8_decode: 'W6A8 解码',
+  int8_weight: 'INT8 权重解码',
+  text_graph: '文本编码重放',
   memory_staging: '权重预取',
   residency: '显存调度',
   nvfp4_backward: 'NVFP4 反向',
   fp8_decode: 'FP8 解码',
+  fp8_text: 'FP8 文本解码',
   fp8_gemm: 'FP8 矩阵乘法',
+  grouped_gemm: '分组 INT8 矩阵乘法',
   nvfp4_forward: 'NVFP4 补偿前向',
   int8_kernels: 'INT8 算子',
   moss_ffn: 'MOSS 前馈层',
@@ -59,6 +65,7 @@ type MemoryEvent = EventRow & {
   estimated_after_offload_bytes?: number
   retention_bytes?: number
   pinned_bytes?: number
+  tile_bytes?: number
   checkpoint_host_bytes?: number
   optimizer_host_bytes?: number
   gradient_host_bytes?: number
@@ -105,6 +112,14 @@ export function memorySummary(e: MemoryEvent) {
     if (values.length) return [kinds[e.event], ...values].join(' · ')
   }
   const mib = (n: number) => (n / 2 ** 20).toFixed(1) + ' MiB'
+  if (
+    (e.event === 'w4a8_decode' || e.event === 'w6a8_decode') &&
+    e.message &&
+    e.tile_bytes &&
+    e.tile_bytes > 0 &&
+    e.pinned_bytes === 2 * e.tile_bytes
+  )
+    return kinds[e.event] + ' · ' + e.message + ' · 锁页内存双缓冲 2 × ' + mib(e.tile_bytes)
   if (
     e.event === 'model_reuse' &&
     typeof e.hit === 'boolean' &&
@@ -191,9 +206,10 @@ export function memorySummary(e: MemoryEvent) {
   if (e.event === 'fp8_decode' && e.projections) return 'FP8 加速解码 · ' + e.projections + ' 个投影'
   if (e.event === 'nvfp4_forward' && e.projections)
     return 'NVFP4 补偿前向 · ' + e.projections + ' 个候选投影 · 输入梯度沿用 BF16'
-  if (e.event === 'fp8_gemm' && e.projections)
+  if ((e.event === 'fp8_gemm' || e.event === 'grouped_gemm') && e.projections)
     return (
-      'FP8 矩阵乘法 · ' +
+      (e.event === 'fp8_gemm' ? 'FP8' : '分组 INT8') +
+      ' 矩阵乘法 · ' +
       (e.mode === 'full' ? '前向与反向' : '仅前向') +
       ' · ' +
       e.projections +

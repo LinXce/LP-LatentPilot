@@ -71,7 +71,8 @@ OPTIONAL_DEFAULTS = {
                 "moss_input_fusion": False, "moss_int8_split": False, "ffn_chunk_rows": -1, "ffn_gate_cache": True,
                 "weight_prefetch": "auto", "attention_backend": "auto", "norm_rope": "auto",
                 "lokr_mix": "auto", "lokr_projection": "auto", "int8_decode": "auto",
-                "convrot": "auto", "fp8_decode": "auto", "fp8_gemm": "off", "nvfp4_forward": False},
+                "convrot": "auto", "fp8_decode": "auto", "fp8_gemm": "off",
+                "grouped_gemm": "off", "nvfp4_forward": False},
     "training": {"stages": [], "stage_optimizer": "restart",
                  "extra_steps": 0, "checkpoint_every": -1, "checkpoint_every_epochs": -1, "checkpoint_at_end": True,
                  "checkpoint_minutes": 0, "checkpoint_keep": 0, "checkpoint_reserve_gib": 0.,
@@ -279,11 +280,13 @@ def verify_identity(stored, expected, *, preflight=False, cfg=None):
                 runtime = {**cfg["runtime"], "lora_down": mode, "lora_int8_projections": []}
                 if settings_digest({**cfg, "runtime": runtime}) == stored["settings"]:
                     raise UserError(f"完整恢复请将 runtime.lora_down 设为 {mode}，并清空共享 INT8 的投影选择")
-        if fp8 := fields.get("runtime.fp8_gemm"):
-            for mode in fp8.choices:
-                runtime = {**cfg["runtime"], "fp8_gemm": mode}
+        for key, label in (("fp8_gemm", "FP8"), ("grouped_gemm", "分组 INT8")):
+            if "runtime." + key not in fields:
+                continue
+            for mode in fields["runtime." + key].choices:
+                runtime = {**cfg["runtime"], key: mode}
                 if settings_digest({**cfg, "runtime": runtime}) == stored["settings"]:
-                    raise UserError(f"完整恢复的 FP8 矩阵乘法设置不匹配，请将 runtime.fp8_gemm 设为 {mode}")
+                    raise UserError(f"完整恢复的 {label} 矩阵乘法设置不匹配，请将 runtime.{key} 设为 {mode}")
         for key, label in (("nvfp4_backward", "NVFP4 反向"), ("nvfp4_forward", "NVFP4 补偿前向")):
             if "runtime." + key not in fields:
                 continue

@@ -19,6 +19,42 @@ def record(**items):
 
 
 class QuantTests(unittest.TestCase):
+    def test_nested_comfy_rotation_precedence_conflict_and_component_cache(self):
+        from lp_trainer.files import fingerprint
+        from lp_trainer.models.inventory import component_digest
+
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "nested.safetensors"
+        layer = "layers.0.proj.q"
+        key = layer + ".weight"
+        weights = torch.arange(256, dtype=torch.int8).view(16, 16)
+        data = {key: weights, key + "_scale": torch.tensor(.25)}
+        nested = dict(convrot=True, convrot_groupsize=4)
+        meta = {"_quantization_metadata": json.dumps({"layers": {layer: {"params": nested}}})}
+        save_file(data, path, metadata=meta)
+        _, layouts, aux = _headers([path], None)
+        self.assertEqual(layouts[key]["rotation"], 4)
+        identity = dict(files=[{"sha256": "abc"}], quantization=layouts)
+        self.assertNotEqual(component_digest(identity), fingerprint(["abc"]))
+        model = nn.Module()
+        model.layers = nn.ModuleList([nn.Module()])
+        model.layers[0].proj = nn.ModuleDict({"q": nn.Linear(16, 16, False)})
+        assign(model, dict(shards=[path], quantization=layouts, auxiliary=aux), "transformer", dtype=torch.float32)
+        ref = rotate_groups(weights.float() * .25, 4)
+        self.assertTrue(torch.equal(model.layers[0].proj.q(torch.eye(16)), ref.T))
+        data[layer + ".comfy_quant"] = record(convrot=False, params=nested)
+        save_file(data, path)
+        _, layouts, _ = _headers([path], None)
+        self.assertEqual(layouts[key]["rotation"], 0)
+        self.assertEqual(component_digest(dict(identity, quantization=layouts)), fingerprint(["abc"]))
+        save_file(data, path, metadata=meta)
+        with self.assertRaisesRegex(UserError, "冲突"):
+            _headers([path], None)
+        for bad in (dict(params=False), dict(params=dict(convrot=True, convrot_groupsize=0)),
+                    dict(params={"convrot": 1})):
+            save_file(data | {layer + ".comfy_quant": record(**bad)}, path)
+            with self.assertRaises(UserError):
+                _headers([path], None)
+
     def test_plain_fp8_state_falls_back_to_verified_tensor_conversion(self):
         raw = torch.arange(32, dtype=torch.uint8).reshape(4, 8)
         weight = raw.view(torch.float8_e4m3fn)

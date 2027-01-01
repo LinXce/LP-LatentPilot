@@ -32,7 +32,7 @@ class Advice(unittest.TestCase):
         self.assertEqual(adjustment({"FP8 E4M3": 4}, manual, "auto")["values"], {"runtime.nvfp4_forward": False})
         self.assertIsNone(adjustment({"NVFP4": 3, "BF16": 1}, dict(manual, base_storage="fp8"), "auto"))
         self.assertIsNone(adjustment({}, fast, "auto"))
-        for key in ("NVFP4", "W4A8", "FP8 E4M3", "FP8 E5M2"):
+        for key in ("NVFP4", "W4A8 ConvRot", "W6A8 ConvRot", "FP8 E4M3", "FP8 E5M2"):
             choice = adjustment({key: 7, "INT8": 4}, fast, "speed")
             self.assertIn(key, choice["message"])
             self.assertEqual(choice["values"], {"runtime.compute_mode": "fast_bf16", "runtime.base_storage": "native"})
@@ -216,7 +216,39 @@ class Context(unittest.TestCase):
         self.assertEqual(set(output["previous"]), {"id", "steps", "optimizer", "name"})
         for _ in range(7):
             self.add(state="stopped")
+        self.assertEqual(self.get()["previous"]["id"], job)
+        for _ in range(16):
+            self.add({"resolution": 512})
         self.assertIsNone(self.get()["previous"])
+
+    def test_starred_pool_is_separate_deduplicated_and_respects_recursive_scope(self):
+        old = self.add()
+        for _ in range(16):
+            self.add({"resolution": 512})
+        newer = self.add()
+        wrong = self.add({"recursive": not self.config["data"]["recursive"]})
+        with self.store.connection(True) as db:
+            for key in (old, newer, wrong):
+                db.execute("INSERT INTO run_annotations VALUES(?,1,'never-share-this-note',1)", (key,))
+        ctx = self.get()
+        self.assertEqual(ctx["previous"]["id"], newer)
+        self.assertEqual([r["id"] for r in ctx["matches"]], [newer, old])
+        self.assertTrue(all(r["starred"] and r["steps"] == 55 for r in ctx["matches"]))
+        self.assertEqual(ctx["matches"][0]["rank"], self.config["lora"]["rank"])
+        self.assertRegex(ctx["matches"][0]["snapshot_digest"], "^[0-9a-f]{64}$")
+        self.assertEqual(ctx["matches"][0]["lr"], self.config["training"]["learning_rate"])
+        self.assertNotIn(str(self.p), str(ctx))
+        self.assertNotIn("never-share-this-note", str(ctx))
+
+    def test_deleted_history_is_no_longer_suggested(self):
+        from lp_service import history_delete
+
+        old = self.add()
+        newer = self.add()
+        selection = {"ids": [newer]}
+        check = history_delete.preview(self.store, selection)
+        history_delete.remove(self.store, {"selection": selection, "confirm": check["digest"]})
+        self.assertEqual([m["id"] for m in self.get()["matches"]], [old])
 
     def test_explicit_mp_and_subset_list_match_without_reading_images(self):
         self.nodes["dataset"]["params"].pop("data.resolution")

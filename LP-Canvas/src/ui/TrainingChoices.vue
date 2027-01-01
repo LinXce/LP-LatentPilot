@@ -1,33 +1,77 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ArrowLeft, ArrowRight, Check, ChevronDown, Cpu, RotateCw, WandSparkles } from '@lucide/vue'
-import { api, notify, online, snapshot } from '../client'
+import { api, ApiError, notify, online, snapshot } from '../client'
 import { errorMessage } from '../format'
+import { display } from '../flow/labels'
 import { activePage, doc, edit, readonly } from '../flow/editor'
 import { finishDraftInput } from '../flow/draftInput'
 import { exchange } from '../flow/documents'
 import { previewReuse } from '../flow/trainingReuse'
 import { branchHosts } from '../flow/reuseSettings'
-import { chooseSettings, type ChoiceContext, type ChoicePlan } from '../flow/trainingChoices'
+import {
+  chooseSettings,
+  type ChoiceContext,
+  type ChoicePlan,
+  type TrainingPrecedent,
+} from '../flow/trainingChoices'
 import type { Snapshot as RunSnapshot } from '../run/protocol'
 import ModeButtons from './ModeButtons.vue'
 import Modal from './Modal.vue'
+import ParamSelect from './ParamSelect.vue'
 
 const emit = defineEmits<{ back: []; close: [] }>()
 const plan = shallowRef<ChoicePlan>()
 const facts = shallowRef<ChoiceContext>()
 const error = ref('')
 const pending = ref(false)
+const checkingSource = ref(false)
 const stale = ref(false)
 const prior = ref(false)
 const picked = ref(new Set<string>())
 let current: AbortController | undefined
-const sources = [
-  { key: 'base', label: '按底模' },
-  { key: 'previous', label: '同目录上次训练' },
-] as const
+const historyId = ref('')
+const history = computed(() => {
+  const rows = facts.value?.matches
+  return rows?.length ? [...rows].sort((a, b) => Number(!!b.starred) - Number(!!a.starred)) : []
+})
+const selected = computed(
+  () =>
+    history.value.find((item) => item.id === historyId.value) ??
+    (facts.value?.previous?.id === historyId.value ? facts.value.previous : undefined),
+)
+const sources = computed(
+  () =>
+    [
+      { key: 'base', label: '按底模' },
+      { key: 'previous', label: history.value.length > 1 ? '同目录历史' : '同目录上次训练' },
+    ] as const,
+)
+const timestamp = new Intl.DateTimeFormat('zh-CN', {
+  dateStyle: 'short',
+  timeStyle: 'medium',
+  hour12: false,
+})
+function historyLabel(item: TrainingPrecedent) {
+  return (
+    (item.starred ? '★ ' : '') +
+    [
+      item.created && timestamp.format(item.created * 1000),
+      display(item.optimizer),
+      item.rank && 'R' + item.rank,
+      item.name,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  )
+}
+function chooseHistory(event: Event) {
+  historyId.value = (event.target as HTMLSelectElement).value
+  void load('previous')
+}
 function invalidate() {
   current?.abort()
+  checkingSource.value = false
   current = undefined
   stale.value = true
   pending.value = false
@@ -44,6 +88,7 @@ async function load(source: 'base' | 'previous' = 'base', refresh = false) {
   current?.abort()
   const controller = new AbortController()
   current = controller
+  checkingSource.value = false
   const signal = controller.signal
   if (refresh) facts.value = undefined
   error.value = ''
@@ -65,20 +110,23 @@ async function load(source: 'base' | 'previous' = 'base', refresh = false) {
       )
       if (signal.aborted) return
       facts.value = result
+      historyId.value = result.previous?.id ?? ''
     }
     let record: RunSnapshot | undefined
+    let context = facts.value
     if (source === 'previous') {
-      const id = facts.value?.previous?.id
-      if (!id) throw Error('没有相同底模和数据目录的可用训练记录')
+      const item = selected.value
+      if (!item || !context) throw Error('没有相同底模和数据目录的可用训练记录')
+      context = { ...context, previous: item }
       record = await api<RunSnapshot>(
-        '/runs/' + encodeURIComponent(id) + '/snapshot',
+        '/runs/' + encodeURIComponent(item.id) + '/snapshot',
         undefined,
         true,
         signal,
       )
     }
     if (signal.aborted) return
-    const choices = chooseSettings(flow, catalog, facts.value, record)
+    const choices = chooseSettings(flow, catalog, context, record)
     plan.value = choices
     picked.value = new Set(choices.picked)
   } catch (cause) {
@@ -101,16 +149,43 @@ const preview = computed(() => {
   }
 })
 const changeCount = computed(() => preview.value?.result?.changes.length ?? 0)
-function apply() {
+async function apply() {
   const ready = preview.value?.result
   finishDraftInput()
-  const selected = plan.value?.plan
+  const target = plan.value?.plan
+  const origin = prior.value && selected.value
+  const controller = current
+  if (!ready || !target || !controller || checkingSource.value || preview.value?.result !== ready) return
+  if (origin && origin.snapshot_digest) {
+    checkingSource.value = true
+    try {
+      const result = await api<{ snapshot_digest: string }>(
+        '/runs/' + encodeURIComponent(origin.id) + '/snapshot?digest_only=true',
+        undefined,
+        false,
+        AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
+      )
+      if (result.snapshot_digest !== origin.snapshot_digest) throw Error('历史配置已变化。')
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        plan.value = undefined
+        error.value =
+          e instanceof ApiError && e.status === 404
+            ? '这条历史记录已删除，未修改工作流。请重新选参或选择其他记录。'
+            : errorMessage(e) + ' 未修改工作流，请重新选参。'
+      }
+      return
+    } finally {
+      if (current === controller) checkingSource.value = false
+    }
+  }
   if (
-    !ready ||
-    !selected ||
+    controller.signal.aborted ||
+    current !== controller ||
+    plan.value?.plan !== target ||
     preview.value?.result !== ready ||
-    doc.value !== selected.original ||
-    snapshot.value !== selected.catalog ||
+    doc.value !== target.original ||
+    snapshot.value !== target.catalog ||
     activePage.value.saving ||
     readonly.value ||
     stale.value
@@ -145,6 +220,15 @@ function apply() {
         <RotateCw :size="15" />
       </button>
     </div>
+    <ParamSelect
+      v-if="prior && history.length > 1"
+      class="history-source"
+      :value="historyId"
+      aria-label="选择历史配置"
+      @change="chooseHistory"
+    >
+      <option v-for="item in history" :key="item.id" :value="item.id">{{ historyLabel(item) }}</option>
+    </ParamSelect>
     <p v-if="stale" class="setup-warning" role="alert">工作流或引擎已变化，请重新选参。</p>
     <p v-else-if="pending" class="pending" role="status">
       {{ prior ? '正在读取历史参数…' : '正在核对本机显卡、底模文件头和训练记录…' }}
@@ -154,7 +238,7 @@ function apply() {
       <div class="basis">
         <div>
           <WandSparkles :size="16" />
-          <strong :title="plan.title">{{ plan.title }}</strong>
+          <strong :title="plan.title">{{ prior && selected?.created ? selected.name : plan.title }}</strong>
         </div>
         <div v-if="formats || facts?.machine">
           <Cpu :size="14" />
@@ -162,8 +246,16 @@ function apply() {
             {{ [formats, facts?.machine?.name, budget && '上限 ' + budget].filter(Boolean).join(' · ') }}
           </span>
         </div>
+        <p v-if="prior && selected?.created" class="reference">
+          <span>{{ selected.steps }} 步</span>
+          <span>{{ display(selected.optimizer) }}</span>
+          <span v-if="selected.lr != null">学习率 {{ selected.lr }}</span>
+          <span v-if="selected.rank != null">Rank {{ selected.rank }}</span>
+          <span v-if="selected.alpha != null">Alpha {{ selected.alpha }}</span>
+          <span :title="selected.id">#{{ selected.id.slice(0, 8) }}</span>
+        </p>
         <p v-if="prior">
-          同底模、算法、设备类型、数据目录和分辨率。目录内容可能已变化。加速选项按当前设备重新计算。
+          同底模、算法、设备类型、数据范围和分辨率。目录内容可能已变化。加速选项按当前设备重新计算。
         </p>
         <p v-if="!facts">离线模式仅使用内置方案。连接引擎后可以核对本地精度和历史记录。</p>
         <p v-else-if="!Object.keys(facts.values).length">{{ facts.reasons.join(' ') }}</p>
@@ -220,9 +312,14 @@ function apply() {
         {{ preview?.error || (changeCount ? '将修改 ' + changeCount + ' 项，可一次撤销' : '') }}
       </span>
       <button v-if="stale" class="primary" @click="load('base', true)">重新选参</button>
-      <button v-else class="primary" :disabled="!changeCount || activePage.saving" @click="apply">
+      <button
+        v-else
+        class="primary"
+        :disabled="!changeCount || activePage.saving || checkingSource"
+        @click="apply"
+      >
         <Check :size="16" />
-        应用所选
+        {{ checkingSource ? '核对来源…' : '应用所选' }}
       </button>
     </template>
   </Modal>

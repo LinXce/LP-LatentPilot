@@ -87,6 +87,61 @@ test('同批量实测建议仅更改批次，拒绝失效计划、超预算和�
     assert.equal(batchAdjustment(flow, offline, { ...good, ...bad } as Check), undefined)
 })
 
+test('显存估算只缩小微批且必须与预检预算一致，无需测速值', () => {
+  const flow = create()
+  const task = node(flow, 'train')!
+  Object.assign(task.params, { 'training.batch_size': 4, 'training.gradient_accumulation_steps': 1 })
+  const row = { examples: 32, steps_per_epoch: 8, total_steps: 80, partial: false, dropped: 0 }
+  const fit = {
+    goal: 'fit' as const,
+    available_bytes: 8400,
+    current: { ...row, batch: 4, accumulation: 1, planned_bytes: 13400 },
+    suggested: { ...row, batch: 2, accumulation: 2, planned_bytes: 8100 },
+  }
+  const report = {
+    id: 'memory',
+    scope: 'train',
+    state: 'ready',
+    target: flow.target,
+    plan: { ...row, batches: 8, total_epochs: 10 },
+    effective: { training: { batch_size: 4, gradient_accumulation_steps: 1 } },
+    estimates: {
+      trainable: 33000,
+      schedule: {
+        checkpoint: 'off',
+        policy: 'balanced',
+        depth: 42,
+        automatic: true,
+        dynamic_offload: false,
+        manual_blocks: 0,
+        margin_bytes: 0,
+        planned_bytes: 13400,
+        available_bytes: 8400,
+        shortfall_bytes: 5000,
+      },
+    },
+    batch_offer: fit,
+  } satisfies Check
+  const next = batchAdjustment(flow, offline, report)!
+  assert.deepEqual(next.nodes.find((n) => n.id === task.id)?.params, {
+    ...task.params,
+    'training.batch_size': 2,
+    'training.gradient_accumulation_steps': 2,
+  })
+  assert.equal(task.params['training.batch_size'], 4)
+  for (const patch of [
+    { available_bytes: 8600 },
+    { suggested: { ...fit.suggested, planned_bytes: 8401 } },
+    { suggested: { ...fit.suggested, batch: 1 } },
+    { suggested: { ...fit.suggested, partial: true } },
+    { current: { ...fit.current, planned_bytes: 12200 } },
+  ])
+    assert.equal(
+      batchAdjustment(flow, offline, { ...report, batch_offer: { ...fit, ...patch } }),
+      undefined,
+    )
+})
+
 test('批次复用同组实测，切换目标不修改原始输入，明确训练量差异', () => {
   const job: Tuning = {
     phase: 'complete',

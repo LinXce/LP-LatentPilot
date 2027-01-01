@@ -38,14 +38,17 @@ class _Decoder(NamedTuple):
     table: torch.Tensor
     source_dtype: torch.dtype
 
-    def try_decode(self, weight, scale, dtype):
+    def try_decode(self, weight, scale, dtype, out=None):
         if (weight.is_cuda and dtype == torch.bfloat16
                 and weight.dtype == self.source_dtype and weight.device == self.table.device
                 and scale.device == self.table.device and weight.ndim == 2
                 and weight.is_contiguous() and 0 < weight.numel() < 2**31 and not weight.data_ptr() % 4
                 and weight.shape[1] % 4 == 0 and scale.is_contiguous()
                 and scale.shape in ((1, 1), (weight.shape[0], 1)) and scale.dtype == torch.float32):
-            return decode(weight, scale, self)
+            if out is not None and (out.device != self.table.device or out.dtype != dtype
+                                    or out.shape != weight.shape or not out.is_contiguous() or out.data_ptr() % 8):
+                return None
+            return decode(weight, scale, self, out)
         return None
 
 
@@ -62,17 +65,18 @@ def _kernel(device, source_dtype=torch.float8_e4m3fn):
         return _Decoder(_program(device), table, source_dtype)
 
 
-def decode(weight, scale, state):
+def decode(weight, scale, state, result=None):
     kernel, table = state.kernel, state.table
     words = weight.numel() // 4
     row = 0 if scale.numel() == 1 else weight.shape[1] // 4
-    result = torch.empty_like(weight, dtype=torch.bfloat16, memory_format=torch.contiguous_format)
+    if result is None:
+        result = torch.empty_like(weight, dtype=torch.bfloat16, memory_format=torch.contiguous_format)
     kernel(grid=((words + 255) // 256, 1, 1), block=(256, 1, 1),
            args=[weight, table, scale, result, row, words])
     return result
 
 
-def enable(model, device, emit, *, usage=None):
+def enable(model, device, emit, *, usage=None, text=False):
     projections = [
         m for m in model.modules()
         if type(m) is FrozenProjection and m.weight.dtype in (torch.float8_e4m3fn, torch.float8_e5m2)
@@ -94,5 +98,8 @@ def enable(model, device, emit, *, usage=None):
     for m in projections:
         m.fp8_decoder = decoders[m.weight.dtype]
         m.fp8_usage = usage
-    emit("fp8_decode", projections=len(projections))
+    if text:
+        emit("fp8_text", projections=len(projections), message=f"文本编码器 · {len(projections)} 个投影可直接解码到 BF16")
+    else:
+        emit("fp8_decode", projections=len(projections))
     return len(projections)

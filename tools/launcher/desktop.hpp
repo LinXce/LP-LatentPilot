@@ -31,6 +31,7 @@ Launch decode(const wchar_t* description);
 struct Sample {
     bool received = false, busy = false, running = false, closing = false, replaced = false;
     unsigned active = 0, queued = 0;
+    std::wstring operationId, operationName;
     bool paused = false;
     // Populated only by the dedicated close worker, never by tray polling.
     bool stopped = false;

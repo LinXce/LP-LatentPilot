@@ -58,6 +58,11 @@ class Selection:
                 raise UserError(rule.detail)
 
     def layout(self, cfg, parts, *, weights=None) -> Layout:
+        if cfg.get("runtime", {}).get("grouped_gemm", "off") != "off":
+            from ..kernels.registry import has_grouped
+
+            if not has_grouped(parts.get("transformer", {})):
+                raise UserError("runtime.grouped_gemm 需要 W4A8 或 W6A8 主干，或关闭「分组 INT8 矩阵乘法」")
         if cfg.get("runtime", {}).get("nvfp4_forward"):
             from ..kernels.registry import has_nvfp4
 

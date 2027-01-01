@@ -407,6 +407,21 @@ await withPage(async (page, server, browser) => {
   await response('close-shown:12')
   await page.mouse.click(4, 4)
   await response('close-cancel:12')
+  for (const [id, name, choice, reply] of [
+    [13, '创建量化副本', '取消', 'cancel'],
+    [14, '本机测速', '最小化到托盘', 'tray'],
+    [15, '生图采样', '停止并退出', 'shutdown'],
+  ]) {
+    await send(`confirm-exit:${id}:0:0:operation:${name}`)
+    await response('close-shown:' + id)
+    assert.equal(await active(), '取消')
+    assert.equal(await prompt.locator('h2').last().innerText(), '正在' + name)
+    assert.equal(await prompt.locator('.queue-summary,.job-names').count(), 0)
+    assert.equal(await button('关闭失效窗口').count(), 0)
+    await button(choice).click()
+    await response('close-' + reply + ':' + id)
+    await prompt.waitFor({ state: 'detached' })
+  }
   assert.equal(await title.inputValue(), '未保存的模型')
   assert.deepEqual(
     posts.filter((p) => /\/(service\/shutdown|runs|queue)(\/|$)/.test(p)),
@@ -416,5 +431,38 @@ await withPage(async (page, server, browser) => {
   await smallTouchWindow(browser, server.url)
   console.log(
     'PASS safe default, status variants, duplicate prompt, tray, close, unsaved editor, theme, compact widths and no mutations',
+  )
+})
+
+// A browser has no desktop bridge. It must send exactly the operation that
+// appeared during the review, even if the training queue itself was empty.
+await withPage(async (page) => {
+  const operation = { id: 'b'.repeat(32), name: '创建量化副本' }
+  const sent = []
+  await page.route('**/api/v1/runs?active=true&limit=100', (route) =>
+    route.fulfill({ json: { total: 0, active: 0, runs: [], paused: false, operation } }),
+  )
+  await page.route('**/api/v1/service/shutdown', (route) => {
+    sent.push(route.request().postDataJSON())
+    return route.fulfill({ status: 409, json: { error: { message: '操作已变化，请重新确认' } } })
+  })
+  const settings = page.locator('.service-settings')
+  const button = (name) => settings.getByRole('button', { name, exact: true })
+  const review = async () => {
+    await page.locator('.connection').click()
+    await button('退出服务').click()
+    await settings.getByText(/正在创建量化副本/).waitFor()
+    assert.equal(await button('确认退出服务').count(), 0)
+  }
+  await review()
+  await button('取消').click()
+  assert.equal(sent.length, 0)
+  await review()
+  await button('正常停止并退出服务').click()
+  await settings.getByText(/操作已变化/).waitFor()
+  assert.deepEqual(sent, [{ ids: [], queued: 0, operation_id: operation.id, confirm: true }])
+  await button('退出服务').waitFor()
+  console.log(
+    'PASS browser reviews background work, forwards only reviewed ID and does not retry on conflict',
   )
 })

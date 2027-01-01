@@ -1,15 +1,11 @@
 """On-demand facts for the editable training branch. No downloads, hashes, or torch."""
 
-import json
-import os
-from pathlib import Path
-
 from lp_trainer.components.registry import REGISTRY
 from lp_trainer.kernels.hardware import native_bf16
 from lp_trainer.kernels.registry import MOSS
 from lp_trainer.models.projection_storage import DENSE_LABELS
 from lp_trainer.models.scope import limited_to
-from lp_trainer.optimizer_spec import BNB_VERSION, EIGHT_BIT, OPTIMIZERS, bnb_version
+from lp_trainer.optimizer_spec import BNB_VERSION, bnb_version
 
 from . import devices
 from .bindings import assemble
@@ -18,6 +14,7 @@ from .errors import require
 from .graph import Branch
 from .projection_choices import adjustment
 from .resources import authorized
+from .training_history import matches
 
 
 def _profile(roots, flow, branch):
@@ -42,86 +39,6 @@ def _profile(roots, flow, branch):
         # Every path and every header is still checked by the normal preflight.
         return {}
 
-
-def _directories(data):
-    rows = data.get("subsets") or [data]
-    if not isinstance(rows, list):
-        return ()
-    groups = []
-    for row in rows:
-        folder = row.get("directory") if isinstance(row, dict) else None
-        if not isinstance(folder, str) or not os.path.isabs(folder):
-            return ()
-        groups.append((os.path.normcase(os.path.normpath(folder)), bool(row.get("validation_only", False))))
-    return tuple(groups)
-
-
-def _history(store, roots, branch, device):
-    """Identify a local precedent by location, not by image contents or loss."""
-    if (not branch.groups["subset"] or branch.groups["slider"] or branch.groups["train_stage"]
-            or branch.groups["weights"] or branch.groups["layer_group"]):
-        return None
-    try:
-        datasets = [assemble(branch, node, roots, {}) for node in branch.groups["subset"]]
-        if any(not x.get("data.directory") or not Path(x["data.directory"]).is_dir() for x in datasets):
-            return None
-        folders = _directories({"subsets": [
-            {"directory": x["data.directory"], "validation_only": x.get("data.validation_only")}
-            for x in datasets]})
-        adapters = branch.groups["adapter"] or branch.groups["new_lora"]
-        adapter = assemble(branch, adapters[0], roots, {}) if adapters else {}
-        dora = bool(adapter.get("lora.dora"))
-        data = assemble(branch, branch.groups["dataset"][0], roots, {})
-    except (OSError, ValueError, IndexError):
-        return None
-    if not folders:
-        return None
-    resolution = data.get("data.resolution", branch.fields["data.resolution"]["default"])
-    mp = data.get("data.megapixels", 0)
-    with store.connection() as db:
-        # Bound the scan before any JSON filtering. Only return a reference to
-        # the UI. Loading the immutable training snapshot requires a separate click.
-        rows = db.execute("""
-            WITH recent AS MATERIALIZED (
-                SELECT id, name, created, start_step, status
-                FROM runs WHERE base_model=? AND adapter=? AND device=?
-                  AND status IN ('succeeded','stopped')
-                ORDER BY created DESC LIMIT 16
-            )
-            SELECT h.id, h.name, json_extract(s.data, '$.config.data.directory') AS folder,
-                   json_extract(s.data, '$.config.data.resolution') AS resolution,
-                   json_extract(s.data, '$.config.data.megapixels') AS mp,
-                   json_extract(s.data, '$.config.data.validation_only') AS validation_only,
-                   (SELECT json_group_array(json_object(
-                       'directory', json_extract(sub.value, '$.directory'),
-                       'validation_only', json_extract(sub.value, '$.validation_only')))
-                    FROM json_each(s.data, '$.config.data.subsets') sub WHERE sub.type='object') AS subsets,
-                   json_extract(s.data, '$.config.lora.dora') AS dora,
-                   json_extract(s.data, '$.config.training.optimizer') AS optimizer,
-                   json_extract(r.result, '$.metrics.updated') AS steps
-            FROM recent h JOIN submissions s ON s.id=h.id JOIN runs r ON r.id=h.id
-            WHERE h.status='succeeded' AND h.start_step=0 AND json_valid(s.data) AND json_valid(r.result)
-              AND coalesce(json_extract(s.data, '$.config.data.slider_mode'), 'off')='off'
-              AND coalesce(json_array_length(s.data,'$.config.training.stages'),0)=0
-              AND coalesce(json_array_length(s.data,'$.config.lora.groups'),0)=0
-              AND coalesce(json_extract(s.data,'$.config.resume.weights'),'')=''
-              AND coalesce(json_extract(s.data,'$.config.resume.state'),'')=''
-              AND NOT EXISTS(SELECT 1 FROM events WHERE run=h.id AND kind='live')
-            ORDER BY h.created DESC
-        """, (branch.model, branch.method, device)).fetchall()
-    for row in rows:
-        if (type(row["steps"]) is not int or row["steps"] < 1 or dora != bool(row["dora"])
-                or row["optimizer"] not in OPTIMIZERS):
-            continue
-        if row["optimizer"] in EIGHT_BIT and (device != "cuda" or bnb_version() != BNB_VERSION):
-            continue
-        old = dict(subsets=json.loads(row["subsets"]), directory=row["folder"], validation_only=row["validation_only"])
-        if _directories(old) != folders:
-            continue
-        if (row["mp"] or 0) != mp or (not mp and row["resolution"] != resolution):
-            continue
-        return dict(id=row["id"], name=row["name"], steps=row["steps"], optimizer=row["optimizer"])
-    return None
 
 
 def hardware(base, formats, runtime, card, strategy):
@@ -196,6 +113,9 @@ def preview(roots, store, body):
         # An actionable incompatibility has priority over optional tuning.
         # Keep the current strategy and avoid touching placement or precision.
         proposal.update(values=fix["values"], reasons=[fix["message"]])
+    history = matches(store, roots, branch, device)
+    # Preserve the original single-record response for older clients.
+    previous = {key: history[0][key] for key in ("id", "name", "steps", "optimizer")} if history else None
     return dict(base=branch.model, adapter=branch.method, target=branch.target, machine=card,
                 formats=formats, depth=profile.get("depth"),
-                previous=_history(store, roots, branch, device), **proposal)
+                previous=previous, matches=history, **proposal)

@@ -26,13 +26,21 @@ const notes = computed(() => {
         ? '计划使用 FP8 前向，输入梯度沿用 BF16'
         : ''
     : ''
-  if (quantized === undefined) return [count + ' 个投影', packed].filter(Boolean).join(' · ')
+  const grouped = !Object.keys(loaded).some((key) => /^W[46]A8( ConvRot)?$/.test(key))
+    ? ''
+    : runtime?.grouped_gemm === 'full'
+      ? '分组权重计划使用 INT8 前向与输入梯度'
+      : runtime?.grouped_gemm === 'forward'
+        ? '分组权重计划使用 INT8 前向，输入梯度沿用 BF16'
+        : ''
+  if (quantized === undefined) return [count + ' 个投影', packed, fp8, grouped].filter(Boolean).join(' · ')
   return [
     quantized ? quantized + ' 个加载时量化' : '',
     preserved ? (preserved === count ? '全部保留原编码' : preserved + ' 个保留原编码') : '',
     !quantized && !preserved ? '未启用量化' : '',
     packed,
     fp8,
+    grouped,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -42,7 +50,7 @@ const notes = computed(() => {
   <div
     class="projection-storage"
     aria-label="底模投影精度"
-    title="仅统计训练主干的投影权重。加载时转换不会改写磁盘底模。"
+    title="统计训练主干的投影权重。加载时转换不会改写磁盘底模和文本编码器。"
   >
     <Layers :size="14" aria-hidden="true" />
     <span>
@@ -57,9 +65,22 @@ const notes = computed(() => {
       </span>
     </template>
     <small>{{ notes }}</small>
+    <span
+      v-if="profile.text_source"
+      class="text-weights"
+      title="按文本编码器文件中各层的二维投影统计，不含词嵌入和输出头。"
+    >
+      文本编码器
+      <b>{{ label(profile.text_source) }}</b>
+    </span>
   </div>
 </template>
 <style scoped>
+.text-weights {
+  flex-basis: 100%;
+  padding-left: 23px;
+  overflow-wrap: anywhere;
+}
 .projection-storage {
   display: flex;
   align-items: center;
