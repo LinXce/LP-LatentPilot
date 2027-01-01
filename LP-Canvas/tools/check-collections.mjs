@@ -84,7 +84,7 @@ await withPage(async (page, server) => {
   const viewport = (width) => page.setViewportSize({ width, height: width > 800 ? 900 : 720 })
   await loadNative(page, opts.native)
   await click('模型管理')
-  await click('新建模型')
+  await click('手动添加模型')
   await click('分组与备注', form)
   await fill('路径组名称', '外置备用')
   await fill('备注', '场景 MOSS · 两处本地副本')

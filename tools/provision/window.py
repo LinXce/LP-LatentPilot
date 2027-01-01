@@ -12,6 +12,10 @@ GOOD, ALERT = "#006b50", "#a2381e"
 FONT = "Microsoft YaHei UI"
 
 
+class _Paused(Exception):
+    pass
+
+
 def label(parent, text, *, color=INK, size=14, bold=False, wrap=690):
     return tk.Label(parent, text=text, bg=parent["bg"], fg=color, justify="left", anchor="w",
                     font=(FONT, -size, "bold" if bold else "normal"), wraplength=wrap)
@@ -63,7 +67,7 @@ def folder(parent, title, variable, clear=None):
 
 
 class Window:
-    def __init__(self, root):
+    def __init__(self, root, *, steps=("环境", "存储", "底模", "完成")):
         self.root = root
         self.busy = False
         root.title("LP-LatentPilot · 安装与修复")
@@ -79,7 +83,7 @@ class Window:
         top.pack(fill="x")
         label(top, "LP-LatentPilot", color=PAPER, size=20, bold=True).pack(side="left")
         self.steps = []
-        for index, title in reversed(list(enumerate(("环境", "存储", "底模", "完成")))):
+        for index, title in reversed(list(enumerate(steps))):
             item = label(top, f"0{index + 1}   {title}", size=14, bold=True)
             item.pack(side="right", padx=(26, 0))
             self.steps.insert(0, item)
@@ -145,7 +149,7 @@ class Window:
     def back(self, text, action):
         button(self.bar, text, action).pack(side="left", padx=(0, 8))
 
-    def work(self, message, fn, done, retry):
+    def work(self, message, fn, done, retry, *, pause_downloads=False):
         if self.busy:
             return
         self.busy = True
@@ -155,16 +159,33 @@ class Window:
         progress.start(18)
         detail = line(self.body, "", color=BLUE)
         events = queue.Queue()
+        paused = threading.Event()
+        offer = None
+
+        def pause():
+            paused.set()
+            offer.configure(state="disabled", text="正在暂停…")
+            self.warn("正在保存下载进度。当前分段结束后可以关闭窗口。")
+
+        def notice(text):
+            if paused.is_set():
+                raise _Paused
+            events.put(("progress", text))
 
         def worker():
             try:
-                result = fn(lambda s: events.put(("progress", s)))
+                result = fn(notice)
+            except _Paused:
+                events.put(("paused", None))
             except Exception as exc:
                 events.put(("error", str(exc) or "操作未完成，请检查安装包或本地目录。"))
             else:
                 events.put(("done", result))
 
+        determinate = False
+
         def receive():
+            nonlocal determinate, offer
             while True:
                 try:
                     kind, value = events.get_nowait()
@@ -173,14 +194,30 @@ class Window:
                     return
                 if kind == "progress":
                     detail.configure(text=value)
+                    if pause_downloads and value.startswith("下载与校验 "):
+                        if offer is None:
+                            offer = button(self.bar, "暂停下载", pause)
+                            offer.pack(side="right")
+                    elif offer is not None:
+                        offer.destroy()
+                        offer = None
                     if found := re.search(r"(\d+)%$", value):
                         progress.stop()
                         progress.configure(mode="determinate", value=int(found[1]))
+                        determinate = True
+                    elif determinate:
+                        progress.configure(mode="indeterminate", value=0)
+                        progress.start(18)
+                        determinate = False
                     continue
                 progress.stop()
                 self.busy = False
                 if kind == "done":
                     done(value)
+                elif kind == "paused":
+                    self.show(self.step, "已暂停下载", "已保留下载进度。也可以关闭窗口，稍后双击训练器继续安装。")
+                    self.back("关闭", self.close)
+                    self.next("继续下载", lambda: self.work(message, fn, done, retry, pause_downloads=True))
                 else:
                     self.show(self.step, "尚未完成", "核对下方原因后可以返回重试。")
                     line(panel(self.body), value[:500], color=ALERT)

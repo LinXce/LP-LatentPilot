@@ -26,12 +26,18 @@ try {
     $action = $null
     $expand = $false
     $toggle = $false
+    $select = $false
     do {
         $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
         $matchesByName = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,$match)
         foreach ($item in $matchesByName) {
             if (!$item.Current.IsEnabled) { continue }
             if ($item.TryGetCurrentPattern($pattern,[ref]$action)) { break }
+            if (!$env:LP_TEST_VALUE -and $item.TryGetCurrentPattern(
+                [System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$action)) {
+                $select = $true
+                break
+            }
             if (!$env:LP_TEST_VALUE -and $item.TryGetCurrentPattern(
                 [System.Windows.Automation.TogglePattern]::Pattern,[ref]$action)) {
                 $toggle = $true
@@ -57,7 +63,8 @@ try {
         if ($env:LP_TEST_INVOKE -eq '1') { $action.SetValue($env:LP_TEST_VALUE) }
         elseif ($action.Current.Value -ne $env:LP_TEST_VALUE) { throw '未保存的工作流名称已改变' }
     } elseif ($env:LP_TEST_INVOKE -eq '1') {
-        if ($toggle) { $action.Toggle() } elseif ($expand) { $action.Expand() } else { $action.Invoke() }
+        if ($toggle) { $action.Toggle() } elseif ($expand) { $action.Expand() }
+        elseif ($select) { $action.Select() } else { $action.Invoke() }
     }
 } catch {
     [System.IO.File]::WriteAllText($env:LP_TEST_ERROR, $_.ToString())

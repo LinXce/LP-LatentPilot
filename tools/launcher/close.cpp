@@ -14,8 +14,11 @@ Phase phase = Phase::Idle;
 unsigned serial = 0;
 Sample queue;
 Launch target;
+bool updating = false;
 
 void reset(HWND window) {
+    if (updating) updates::cancel();
+    updating = false;
     KillTimer(window, CloseTimeout);
     summary::discard(true);
     phase = Phase::Idle;
@@ -123,6 +126,11 @@ void nativePrompt(HWND window, bool editorReady) {
 
 void prompt(HWND window, bool editorReady) {
     KillTimer(window, CloseTimeout);
+    if (updating && (!editorReady || !queue.received || queue.active || queue.closing ||
+                     queue.replaced || queue.stopped || !queue.problem.empty())) {
+        reset(window);
+        return;
+    }
     if (!queue.problem.empty()) {
         warn(window, queue.problem.c_str());
         return;
@@ -158,8 +166,9 @@ void dismiss(HWND window) {
 bool pending() { return phase != Phase::Idle; }
 bool stopping() { return phase == Phase::Stopping; }
 
-void begin(HWND window, const Launch& launch) {
+void begin(HWND window, const Launch& launch, bool forUpdate) {
     if (pending()) return;
+    updating = forUpdate;
     ++serial;
     target = launch;
     queue = {};
@@ -172,7 +181,13 @@ void checked(HWND window, bool editorReady) {
     if (stopping()) {
         Sample result;
         if (!summary::take(result, true)) return;
-        if (result.stopped) DestroyWindow(window);
+        if (result.stopped) {
+            if (updating && !updates::restart(target)) {
+                warn(window, L"无法启动更新程序。请重新打开 LP-LatentPilot 后重试。");
+                return;
+            }
+            DestroyWindow(window);
+        }
         else if (result.replaced) warn(window, L"原服务已更换。当前窗口已保留，新的服务不受影响。");
         else if (!result.problem.empty()) warn(window, result.problem.c_str());
         else warn(window, L"未能确认本机服务已退出。窗口已保留，请查看任务状态后再试。");
@@ -208,6 +223,10 @@ void saved(HWND window, bool success) {
     KillTimer(window, CloseTimeout);
     if (success) {
         stop(window);
+        return;
+    }
+    if (updating) {
+        reset(window);
         return;
     }
     phase = Phase::Unsaved;

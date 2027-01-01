@@ -10,6 +10,7 @@ from lp_trainer.files import UserError, exclusive_lock, file_stamp, fingerprint,
 from lp_trainer.models.scope import limited_to
 
 from .errors import require
+from .model_locations import comfy_root
 from .paths import default_home, suite_root
 from .resources import safe_root
 
@@ -18,7 +19,7 @@ def _folders(directory, encoder):
     require(isinstance(directory, str) and isinstance(encoder, str), "请选择本地模型目录")
     # Model parsing expands Windows short names. Check links before resolving
     # and compare every file with the same canonical directory spelling.
-    chosen = safe_root(directory).resolve(strict=True)
+    chosen = comfy_root(safe_root(directory).resolve(strict=True))
     subdir = chosen / "models"
     root = safe_root(subdir) if subdir.is_dir() else chosen
     tokens = chosen / "comfy/text_encoders"
@@ -80,26 +81,26 @@ def scan(directory, encoder=""):
     return {"models": choices}
 
 
-def _add(library, name, payload):
+def add_model(library, name, payload, *, include_id=True):
     from .library_content import inspect
     from .library_order import normalized
 
     with library.store.connection() as db:
         names = set()
-        for row in db.execute("SELECT name,normalized,payload FROM library WHERE kind='model'"):
+        for row in db.execute("SELECT id,name,normalized,payload FROM library WHERE kind='model'"):
             names.add(row["normalized"])
             record = json.loads(row["payload"])
             variants = record.get("collection", {}).get("entries", [])
             if record == payload or any(entry.get("params") == payload for entry in variants):
-                return {"name": row["name"], "created": False}
+                return {"name": row["name"], "created": False, **({"id": row["id"]} if include_id else {})}
     require(not inspect(library.roots, "model", payload)["missing"], "资源库无法解析全部文件，请手动检查模型路径")
     label = name
     n = 1
     while normalized(label) in names:
         n += 1
         label = f"{name} · 本地 {n}"
-    library.save({"kind": "model", "name": label, "payload": payload})
-    return {"name": label, "created": True}
+    saved = library.save({"kind": "model", "name": label, "payload": payload})
+    return {"name": label, "created": True, **({"id": saved["id"]} if include_id else {})}
 
 
 def register(directory, encoder, selected):
@@ -133,7 +134,7 @@ def register(directory, encoder, selected):
                 params = {"components.base_model": item["id"], "model.root": refs[str(root)]}
                 if item["id"] == "krea2" and extra and str(extra) in refs:
                     params["model.text_encoder"] = refs[str(extra)]
-                results.append(_add(library, item["name"], params))
+                results.append(add_model(library, item["name"], params, include_id=False))
             return {"items": results}
 
 

@@ -44,6 +44,22 @@ static int start(const wchar_t *args, int show) {
     *slash = 0;
     const wchar_t *dev = L"LP-Trainer\\.venv\\Scripts\\python.exe";
     const wchar_t *boot = L"local\\installer\\python\\python.exe";
+    if (present(L"local\\update-pending.json")) {
+        if (!present(boot) || !present(L"tools\\app_update.py"))
+            return report(L"上次更新被中断。请使用轻量安装器选择原目录并恢复。", 1, FALSE);
+        if (_snwprintf_s(python, COUNT(python), _TRUNCATE, L"%ls\\%ls", root, boot) < 0 ||
+            _snwprintf_s(command, COUNT(command), _TRUNCATE,
+                L"\"%ls\" -I -B -X utf8 \"%ls\\tools\\app_update.py\" recover --parent %lu",
+                python, root, GetCurrentProcessId()) < 0)
+            return report(L"启动路径过长。", 1, FALSE);
+        STARTUPINFOW info = {sizeof(info)};
+        PROCESS_INFORMATION child = {0};
+        if (!CreateProcessW(python, command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, root, &info, &child))
+            return report(L"请使用轻量安装器选择原目录并恢复。", 1, FALSE);
+        CloseHandle(child.hProcess);
+        CloseHandle(child.hThread);
+        return 0;
+    }
     const wchar_t *interpreter = present(L"local\\runtime\\lp-runtime.json")
         ? L"local\\runtime\\python.exe" : dev;
     BOOL ready = present(interpreter);

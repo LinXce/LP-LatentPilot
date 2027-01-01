@@ -1,4 +1,4 @@
-"""The Windows distribution lock, shared with the stdlib bootstrap. No installers run here."""
+"""Distribution locks shared with the stdlib bootstraps. No installers run here."""
 
 import re
 import sys
@@ -33,6 +33,22 @@ def pins(trainer: Path) -> dict[str, str]:
     if not {"torch", "safetensors", "pillow", "fastapi", "uvicorn", "bitsandbytes"} <= result.keys():
         raise UserError("Windows 训练和服务依赖清单不完整")
     return result
+
+
+def linux_packages(trainer: Path) -> dict[str, dict]:
+    """Read the Linux CUDA wheel manifest without importing any installed packages."""
+    data = read_json(plain_path(trainer.parent / "tools/linux/wheels.json"))
+    rows = data.get("cu130")
+    if (data.get("format") != 1 or data.get("target") != "cp312-manylinux_2_28_x86_64"
+            or not isinstance(rows, dict)
+            or not {"torch", "bitsandbytes", "triton", "nvidia-cuda-runtime", "fastapi",
+                    "uvicorn", "safetensors", "pillow"} <= rows.keys()
+            or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name)
+                   or not isinstance(row, dict) or not isinstance(row.get("version"), str)
+                   or not _VERSION.fullmatch(row["version"]) for name, row in rows.items())
+            or not rows["torch"]["version"].endswith("+cu130")):
+        raise UserError("Linux CUDA 13.0 依赖清单不完整")
+    return rows
 
 
 def installed(name):
@@ -92,7 +108,12 @@ def summary(trainer: Path, runtime: Path | None = None):
     runtime = runtime or Path(sys.prefix)
     try:
         record = managed(runtime)
-        lock = pins(trainer)
+        if record and record.get("platform") == "linux-x86_64":
+            lock = {key: row["version"] for key, row in linux_packages(trainer).items()}
+        elif sys.platform == "linux" and not record:
+            return None
+        else:
+            lock = pins(trainer)
         changes = []
         for name, expected in lock.items():
             version = installed(name)

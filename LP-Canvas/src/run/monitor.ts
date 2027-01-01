@@ -14,6 +14,7 @@ import { readMetrics } from './curveHistory'
 import type { Sample } from './queueHints'
 import {
   activeCount,
+  reviewingUpdate,
   panel,
   paused,
   expanded,
@@ -307,7 +308,10 @@ export function monitor(workspace: MonitorContext) {
     if (suspended) return
     if (connected.value) void refresh()
     else if (!online.value && key) void reconnect()
-    timer = window.setTimeout(poll, activeCount.value || panelVisible.value ? 4000 : 15000)
+    timer = window.setTimeout(
+      poll,
+      activeCount.value || panelVisible.value ? 4000 : reviewingUpdate.value ? 2000 : 15000,
+    )
   }
   // The task may have been started by another window while this one was
   // idle. Switch cadence as soon as the first active response arrives.
@@ -320,7 +324,7 @@ export function monitor(workspace: MonitorContext) {
     if (!shown || docId !== previous) expanded.value = false
     if (shown) reachedEnd.value = false
   })
-  const stop = watch([connected, detail, labelQuery, panelVisible], ([ok, wanted]) => {
+  const stop = watch([connected, detail, labelQuery, panelVisible, reviewingUpdate], ([ok, wanted]) => {
     cancelList()
     if (!ok || !wanted) closeStream()
     if (ok) poll()

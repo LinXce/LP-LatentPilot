@@ -15,6 +15,7 @@ def serve(args):
         import uvicorn
 
         from .api import create_app
+        from .picker import available
         from .resources import ROLES
     except ImportError as exc:
         raise UserError("启动服务前请安装 lp-trainer[service] 的依赖") from exc
@@ -39,7 +40,7 @@ def serve(args):
             args.port,
             canvas=args.canvas,
             grants=grants,
-            picker=not args.no_picker and os.name == "nt",
+            picker=not args.no_picker and available(),
             dev_port=args.dev_port,
         )
         config = uvicorn.Config(

@@ -73,7 +73,8 @@ LAUNCHER = f"{SUITE}.exe"
 NATIVE_LAUNCHER = {
     "tools/launcher/" + source
     for source in ("windows.c", "desktop.hpp", "desktop.cpp", "close.cpp", "frame.cpp", "tray.cpp", "editor.cpp", "monitor.cpp", "summary.cpp", "localApi.hpp", "shutdown.cpp")
-}
+} | {"tools/launcher/updates.cpp"}
+INSTALLER_STUB = "tools/launcher/Installer.cs"
 PUBLIC_FILES = {".gitignore", ".gitattributes", ".editorconfig", "LICENSE", "NOTICE", ".env.example"}
 PRIVATE = re.compile(
     rb"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----"
@@ -153,6 +154,7 @@ def validate_path(name: str) -> None:
         or (
             name != CANVAS_ART
             and name not in NATIVE_LAUNCHER
+            and name != INSTALLER_STUB
             and leaf not in PUBLIC_FILES
             and Path(leaf).suffix.lower() not in TEXT
         )

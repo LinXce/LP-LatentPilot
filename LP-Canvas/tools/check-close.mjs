@@ -253,7 +253,7 @@ await withPage(async (page, server, browser) => {
     await wait.waitFor({ state: 'detached' })
   }
   await page.getByRole('button', { name: '模型管理', exact: true }).click()
-  await page.getByRole('button', { name: '新建模型', exact: true }).click()
+  await page.getByRole('button', { name: '手动添加模型', exact: true }).click()
   const entry = page.locator('.entry-form')
   const title = entry.getByLabel('名称', { exact: true })
   await title.fill('未保存的模型')

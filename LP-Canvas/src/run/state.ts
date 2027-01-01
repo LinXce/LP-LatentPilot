@@ -7,6 +7,8 @@ import type { Sample } from './queueHints'
 // the workflow editor or consume a pending submission from browser storage.
 export const comparisonNode = ref('')
 export const activeCount = ref(0)
+// The software update page needs fresh counts while a restart is offered.
+export const reviewingUpdate = ref(false)
 export const expanded = ref(false)
 export const compactRun = shallowRef<Sample>()
 export const executing = ref(false)

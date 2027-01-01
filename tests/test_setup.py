@@ -140,20 +140,22 @@ class Provision(unittest.TestCase):
         lock = pins(ROOT / "LP-Trainer")
         with patch.object(sys, "base_prefix", str(self.work)), \
                 patch.dict(os.environ, PIP_INDEX_URL="private", PYTHONPATH="private"), \
+                patch.object(online, "fetch", side_effect=lambda url, file, *_args, **_kwargs: file) as fetch, \
                 patch.object(online.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
             online.download(lock, self.work, lambda _: None)
-        self.assertEqual(run.call_count, 2)
-        versions = set()
-        for call, source in zip(run.call_args_list, (online.TORCH, online.PYPI), strict=True):
-            args = call.args[0]
-            self.assertIn(source, args)
-            self.assertIn("--only-binary=:all:", args)
-            self.assertIn("--no-deps", args)
-            self.assertIn("--isolated", args)
-            self.assertNotIn("PIP_INDEX_URL", call.kwargs["env"])
-            self.assertNotIn("PYTHONPATH", call.kwargs["env"])
-            versions.update(word for word in args if "==" in word)
-        self.assertEqual(versions, {f"{k}=={v}" for k, v in lock.items()})
+        run.assert_called_once()
+        records = online.packages(lock)
+        self.assertTrue(all(call.kwargs["use_mirrors"] for call in fetch.call_args_list))
+        self.assertEqual({k: row["version"] for k, row in records.items()}, lock)
+        self.assertEqual({(r["url"], r["name"], r["bytes"], r["sha256"]) for r in records.values()},
+                         {(a.args[0], a.args[1].name, *a.args[2:4]) for a in fetch.call_args_list})
+        args = run.call_args.args[0]
+        for flag in ("--isolated", "--no-index", "--only-binary=:all:", "--no-deps"):
+            self.assertIn(flag, args)
+        self.assertNotIn("PIP_INDEX_URL", run.call_args.kwargs["env"])
+        self.assertNotIn("PYTHONPATH", run.call_args.kwargs["env"])
+        self.assertEqual({Path(arg).name for arg in args if arg.endswith(".whl") and not arg.endswith("pip-test.whl")},
+                         {row["name"] for row in records.values()})
 
     def test_export_is_exclusive_and_display_omits_unsafe_messages(self):
         path = self.work / "report.json"

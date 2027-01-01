@@ -17,6 +17,11 @@ import {
   ImagePlus,
   ArrowUpRight,
   History,
+  Download,
+  FolderSearch,
+  FolderSync,
+  ArrowLeft,
+  FolderPlus,
 } from '@lucide/vue'
 import Modal from '../ui/Modal.vue'
 import MenuTabs from '../ui/MenuTabs.vue'
@@ -55,11 +60,16 @@ import Inventory from './Inventory.vue'
 import AgentReference from './AgentReference.vue'
 import './styles.css'
 import './collections.css'
+import './models/access.css'
+import { useModelActivity, type ModelTool, type ScannedModel } from './models/access'
 
 defineEmits<{ sample: [row: Item, group: number] }>()
 const DatasetGallery = defineAsyncComponent(() => import('./DatasetGallery.vue'))
 const PairGallery = defineAsyncComponent(() => import('./PairGallery.vue'))
 const WorkflowVersions = defineAsyncComponent(() => import('./WorkflowVersions.vue'))
+const ModelScan = defineAsyncComponent(() => import('./models/ModelScan.vue'))
+const ModelRepair = defineAsyncComponent(() => import('./models/ModelRepair.vue'))
+const ModelDownload = defineAsyncComponent(() => import('./models/ModelDownload.vue'))
 const versionsFor = ref(opened.value?.versions)
 const tabs = [
   { id: 'model', label: '模型', icon: Box },
@@ -68,6 +78,20 @@ const tabs = [
 ] as const
 const kind = ref<Kind>(opened.value?.kind ?? 'model')
 const inline = !!opened.value?.page
+const modelPage = computed(
+  () =>
+    inline &&
+    available.value &&
+    kind.value === 'model' &&
+    supportsSets.value &&
+    snapshot.value.capabilities.model_manager,
+)
+const tool = ref<ModelTool>()
+const downloadPreset = ref<ScannedModel>()
+const toolBusy = ref(false)
+watch(modelPage, (value) => {
+  if (!value) tool.value = undefined
+})
 const fromSlider =
   supportsPairs.value && doc.value.nodes.some((n) => n.kind === 'slider' && n.id === opened.value?.host)
 const pairsOnly = computed(() => fromSlider && kind.value === 'dataset')
@@ -98,9 +122,9 @@ const { form, removing, pending, create, revise, importFile, exported, workflow,
   useActions(kind, host, error)
 if (inline) {
   watch(
-    pending,
-    (value) => {
-      pageBusy.value = !!value
+    [pending, toolBusy],
+    ([value, locked]) => {
+      pageBusy.value = !!value || locked
     },
     { flush: 'sync' },
   )
@@ -111,6 +135,13 @@ if (inline) {
 const file = ref<HTMLInputElement>(),
   side = ref<HTMLElement>()
 const notice = ref('')
+const { label: transferLabel, follow } = useModelActivity(
+  () => !!modelPage.value && !tool.value && !form.value && !removing.value && !pending.value,
+  async (item) => {
+    await load(offset.value, active.value || item.id, true)
+    notice.value = '模型已就绪 · ' + item.name
+  },
+)
 const choiceIndex = ref(0)
 watch(
   row,
@@ -175,9 +206,25 @@ const canCapture = computed(
     (!paired.value || supportsPairs.value),
 )
 function close() {
-  if (!pending.value) opened.value = undefined
+  if (toolBusy.value || pending.value) return
+  if (tool.value) tool.value = undefined
+  else opened.value = undefined
+}
+async function imported(message: string, key = '') {
+  if (tool.value === 'download') follow()
+  tool.value = undefined
+  await reload(key)
+  notice.value = message
+}
+function editModel(item: ScannedModel) {
+  form.value = { kind: 'model', name: item.name, payload: { ...item.params } }
+}
+function downloadModel(item?: ScannedModel) {
+  downloadPreset.value = item
+  tool.value = 'download'
 }
 async function saved(key: string) {
+  tool.value = undefined
   form.value = undefined
   await reload(key)
   if (row.value?.id === key) notice.value = '已保存到本机资源库'
@@ -213,7 +260,23 @@ async function remove() {
     @close="close"
   >
     <template #heading><span class="shelf-tag">本机</span></template>
-    <div class="shelf-head" :inert="pending">
+    <div v-if="tool" class="model-tool-title">
+      <button class="outline" :disabled="toolBusy" @click="tool = undefined">
+        <ArrowLeft :size="16" />
+        返回模型库
+      </button>
+      <h2>
+        {{
+          {
+            comfy: '导入 ComfyUI 模型',
+            scan: '扫描本地模型',
+            repair: '修复模型路径',
+            download: '下载模型',
+          }[tool]
+        }}
+      </h2>
+    </div>
+    <div v-else class="shelf-head" :class="{ 'model-head': modelPage }" :inert="pending">
       <span v-if="inline" class="shelf-caption">
         本机{{ title }}
         <b>{{ total }}</b>
@@ -251,16 +314,67 @@ async function remove() {
           <ImagePlus />
           新建配对图片
         </button>
-        <button v-if="!pairsOnly" class="primary" @click="create()">
+        <template v-if="modelPage">
+          <button @click="tool = 'repair'">
+            <FolderSync />
+            修复路径
+          </button>
+          <button class="outline" aria-label="下载模型" @click="downloadModel()">
+            <Download />
+            下载模型
+            <span class="model-transfer" v-if="transferLabel">{{ transferLabel }}</span>
+          </button>
+        </template>
+        <button v-else-if="!pairsOnly" class="primary" @click="create()">
           <Plus />
           {{ workflow ? (activePage.binding ? '另存为副本' : '保存当前工作流') : '新建' + title }}
         </button>
       </div>
     </div>
+    <nav class="model-entry" aria-label="接入本地模型" v-if="modelPage && !tool" :inert="pending">
+      <button @click="tool = 'comfy'" aria-label="导入 ComfyUI 模型">
+        <FolderInput />
+        <span>
+          <strong>导入 ComfyUI 模型</strong>
+          <small>识别整合包和外部路径配置</small>
+        </span>
+      </button>
+      <button @click="tool = 'scan'" aria-label="扫描本地模型">
+        <FolderSearch />
+        <span>
+          <strong>扫描本地模型</strong>
+          <small>多目录匹配底模与分件</small>
+        </span>
+      </button>
+      <button @click="create()" aria-label="手动添加模型">
+        <FolderPlus />
+        <span>
+          <strong>手动添加模型</strong>
+          <small>指定权重、分词器和搜索目录</small>
+        </span>
+      </button>
+    </nav>
+    <ModelScan
+      v-if="tool === 'comfy' || tool === 'scan'"
+      :comfy="tool === 'comfy'"
+      @busy="toolBusy = $event"
+      @done="imported"
+      @edit="editModel"
+      @download="downloadModel"
+    />
+    <ModelRepair v-else-if="tool === 'repair'" @busy="toolBusy = $event" @done="imported" />
+    <ModelDownload
+      v-else-if="tool === 'download'"
+      :initial="downloadPreset"
+      @follow="follow"
+      @busy="toolBusy = $event"
+      @done="imported"
+    />
     <p v-if="available && !workflow && !supportsSets" class="shelf-warn shelf-compat" role="status">
       当前服务仅支持单组。请在任务结束后从「设置 → 资源与服务」退出旧服务，重新打开启动器即可使用多路径。
     </p>
     <section
+      v-if="!tool"
       id="shelf-panel"
       class="shelf-body"
       :role="inline ? 'region' : 'tabpanel'"
@@ -414,6 +528,25 @@ async function remove() {
               </component>
             </template>
           </template>
+          <section class="model-guide" v-else-if="modelPage && !query && !error">
+            <h2>接入第一套底模</h2>
+            <p>已有 ComfyUI 时，选择整合包最外层即可。导入只保存路径，不会复制权重。</p>
+            <dl>
+              <dt>主模型 DiT</dt>
+              <dd>选择 MOSS-Image Base / SFT、Anima 或 Krea 2 的权重。</dd>
+              <dt>文本编码器</dt>
+              <dd>把文本标签转换为模型能理解的特征。</dd>
+              <dt>VAE</dt>
+              <dd>负责图像和潜空间之间的转换。</dd>
+              <dt>分词器</dt>
+              <dd>通常随 ComfyUI 或底模一起安装，选择根目录更容易找到。</dd>
+            </dl>
+            <p>
+              分件不齐时，可在扫描结果里只下载缺少的部分。添加后，{{
+                host ? '在下方选择目标节点并点「填入模型路径」' : '点击「添加到画布」创建底模节点'
+              }}。
+            </p>
+          </section>
           <div class="shelf-empty" v-else-if="!error">
             <component :is="tabs.find((t) => t.id === kind)?.icon" />
             <h2>
@@ -442,7 +575,11 @@ async function remove() {
                         : '保存图片目录和文本标签等设置。'
               }}
             </p>
-            <button v-if="!query" class="outline empty-action" @click="create(false, pairsOnly)">
+            <button
+              v-if="!query && !modelPage"
+              class="outline empty-action"
+              @click="create(false, pairsOnly)"
+            >
               <Plus :size="16" />
               {{ workflow ? '保存此画布' : pairsOnly ? '创建图片对' : '创建' + title + '条目' }}
             </button>
@@ -451,7 +588,7 @@ async function remove() {
         </div>
       </template>
     </section>
-    <template v-if="available" #footer>
+    <template v-if="available && !tool" #footer>
       <template v-if="!workflow">
         <div class="shelf-target">
           <div class="target-choice">

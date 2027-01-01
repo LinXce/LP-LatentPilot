@@ -1,11 +1,17 @@
-"""Select a single absolute shell item without building an Explorer command line."""
+"""Select a saved workflow with the local file manager, without a shell command."""
 
 import ctypes
+import os
+import shutil
+import subprocess
 import sys
 
 
 def available():
-    return sys.platform == "win32"
+    return sys.platform == "win32" or bool(
+        sys.platform == "linux" and (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"))
+        and shutil.which("gdbus") and os.getenv("DBUS_SESSION_BUS_ADDRESS")
+    )
 
 
 def _select(shell, item):
@@ -16,6 +22,16 @@ def _select(shell, item):
 
 
 def reveal(path):
+    if sys.platform == "linux":
+        try:
+            subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1",
+                            "--object-path", "/org/freedesktop/FileManager1",
+                            "--method", "org.freedesktop.FileManager1.ShowItems",
+                            f"['{path.as_uri()}']", ""], stdin=subprocess.DEVNULL, capture_output=True,
+                           check=True, timeout=5)
+        except subprocess.SubprocessError as exc:
+            raise OSError("文件管理器未响应") from exc
+        return
     shell = ctypes.OleDLL("shell32")
     ole = ctypes.OleDLL("ole32")
     parse = shell.SHParseDisplayName

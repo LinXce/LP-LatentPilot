@@ -45,12 +45,15 @@ class LauncherTests(unittest.TestCase):
                     "instance": instance,
                     "monitor": False,
                     "gpu_ui": False,
+                    "no_picker": False,
                     "profile": str(self.home / "desktop-webview"),
                 },
             )
             self.args.monitor = True
             self.assertTrue(json.loads(launcher.launch(self.args))["monitor"])
             self.args.gpu_ui = True
+            self.args.no_picker = True
+            self.assertTrue(json.loads(launcher.launch(self.args))["no_picker"])
             self.assertTrue(json.loads(launcher.launch(self.args))["gpu_ui"])
             self.args.no_open = True
             self.assertTrue(launcher.launch(self.args).endswith("/monitor.html"))

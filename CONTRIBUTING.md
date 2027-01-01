@@ -74,6 +74,25 @@ python -B tools\launcher\measure.py --gpu-ui
 
 ### 本机 Windows 整合包
 
+轻量安装器和应用更新包共用发布文件白名单、依赖锁和修订号。先按上节构建画布和桌面启动器，然后用本机开发 Python 执行下面的命令。构建需要 Windows 的 .NET Framework 4.x 编译器，只用于安装器外壳。日常启动器保持原生 Win32。
+
+```powershell
+$python = '.\LP-Trainer\.venv\Scripts\python.exe'
+& $python -I -B -X utf8 tools/build_light.py
+```
+
+输出在 `local/packages/Windows-0.5.0-r1/`。新用户拿到 `LP-LatentPilot-Install.exe` 即可安装。已有用户在软件内选择 `updates/*-Update.zip`。本地构建不包含更新站点或后台检查。每次实际交付前递增 `tools/provision/release.py` 的 `REVISION`，保持引擎和画布版本各自独立。测试包用单独的 `--revision` 和 `--output`，不要对外分发。程序包不包含运行环境、下载缓存或任何用户数据。
+
+三份固定依赖清单变化时，使用 Windows x64 Python 3.12 和 `packaging` 运行 `tools/lock_wheels.py`，复核 PyTorch 和 PyPI 提供的 wheel、大小与 SHA-256，同步 `tools/provision/windows-wheels.json`。普通构建只核对现有清单，不发起联网解析。镜像候选仅由 `tools/provision/downloads.py` 对固定的官方路径作前缀映射，新增镜像要核对分段响应、整包摘要、超时和切换来源时的续传。软件更新包只支持本地文件。首次安装、缓存复用、跨依赖版本升级要分别测试。
+
+在独立目录跑 `python -B -m unittest discover -s tests`。在 LP-Canvas 目录设置 `LP_PYTHON` 后，运行 `node tools/check.mjs check-updates check-menu check-close`。Windows 实机可用下面的命令传入轻量 EXE、与它匹配的旧离线整合包，以及依赖锁相同但修订号更大的程序更新 ZIP。该检查在专用桌面验证安装、选择 ZIP、延后、排队和运行保护、重启及历史记录保留。
+
+```powershell
+& $python -I -B -X utf8 tools/launcher/check_updates.py $installer $offlineZip $nextUpdateZip
+```
+
+#### 完整离线 ZIP
+
 先完成画布构建和上方启动器验收。使用装有三份 Windows 固定依赖的 64 位 CPython 3.12。在独立临时目录安装和验证，自带的测试不会使用日常服务目录。
 
 ```powershell
@@ -83,6 +102,19 @@ $python = '.\LP-Trainer\.venv\Scripts\python.exe'
 ```
 
 已有文件不会覆盖。复测时用 `--output` 指定空闲文件名。检查 ZIP 与依赖摘要、首次启动、切换存储、移动目录、桌面打开和退出、服务使用中的修复保护及 Agent。用户操作见[安装说明](docs/Windows安装.md)。安装包放在本机 `local/packages/`，不进入源码快照。第三方插图和依赖的再分发条件有待核对。
+
+## 生成和验证 Linux 安装器
+
+仅在明确要求 Linux 安装包时执行。可在 Windows 或 Linux 上构建，需要 Python 3.12 和已安装前端依赖的源码目录。
+
+```sh
+npm --prefix LP-Canvas run build
+python -I -B -X utf8 tools/build_linux.py
+```
+
+输出到 `local/packages/Linux-<引擎版本>-x86_64/`，包含单个 `.run` 和整包 SHA-256。仅分发 CUDA 13.0 依赖清单。指定 `--python-archive` 可以复用已下载的独立 CPython 归档，指定 `--out` 可以更换测试输出目录。构建时校验 Python 来源、摘要和依赖版本，遇到已有同名产物会停止。Linux 构建不会调用 Windows 打包工具或改变安装包修订号。
+
+固定清单在 `tools/linux/wheels.json`。同步引擎依赖时，核对 Linux CPython 3.12、manylinux 2.28、x86_64 的完整传递依赖与官方 wheel 摘要。核对 CUDA PyTorch 和 Triton 版本。运行 `python -B -m unittest discover -s tests -p test_linux_installer.py`，再按 [Linux 安装指南](docs/Linux安装.md)用普通用户做安装、重开、路径迁移、目录授权及空闲退出检查。没有 GPU 的测试机只能验证 `--prepare` 预装和服务流程，驱动检查与训练需在 NVIDIA 机器另验。
 
 ## 持续维护用户节点手册
 

@@ -99,6 +99,8 @@ def _split_weights(root, part, variant):
     aliases = {"transformer": ("unet",), "text_encoder": ("clip",), "vae": ()}
     for directory in (SPLIT[part], *aliases[part]):
         folder = root / directory
+        if scope.scoped() and not scope.allowed(folder):
+            continue
         if file := _find_split(folder, part, variant):
             return file
         if not folder.is_dir():
@@ -126,8 +128,8 @@ def _find_split(folder, part, variant):
                         f"mossImage_{variant}_qkv_pruned_int8c.safetensors"],
         "text_encoder": ["qwen3.5_9b.safetensors", "qwen3.5_9b_bf16.safetensors",
                          "qwen_3.5_9b.safetensors", "qwen3_5_9b.safetensors",
-                         "qwen3.5_9b_w4a8_gptq.safetensors"],
-        "vae": ["flux2-vae.safetensors", "flux2_vae.safetensors"],
+                         "qwen3.5_9b_w4a8_gptq.safetensors", "qwen3.5_9b_int8_convrot.safetensors"],
+        "vae": ["flux2-vae.safetensors", "flux2_vae.safetensors", "flux2-vae_small.safetensors"],
     }
     for name in known[part]:
         if (folder / name).is_file():

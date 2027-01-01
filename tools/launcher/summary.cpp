@@ -22,7 +22,7 @@ Launch decode(const wchar_t* description) {
         throw std::invalid_argument("Invalid desktop handoff");
     auto number = static_cast<unsigned short>(port);
     return {number, L"http://127.0.0.1:" + std::to_wstring(number) + L"/", id, profile,
-            data.GetNamedBoolean(L"monitor"), data.GetNamedBoolean(L"gpu_ui")};
+            data.GetNamedBoolean(L"monitor"), data.GetNamedBoolean(L"gpu_ui"), data.GetNamedBoolean(L"no_picker", false)};
 }
 
 namespace {

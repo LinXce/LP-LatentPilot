@@ -7,6 +7,7 @@ type Edge = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw'
 type Frame = 'minimize' | 'maximize' | 'window-close' | 'drag-window' | `resize-${Edge}`
 type Reply =
   | Frame
+  | UpdateRequest
   | `park-${'light' | 'dark'}:${string}`
   | 'ready'
   | 'close-ready'
@@ -62,6 +63,18 @@ export async function decideClose(action: CloseAction) {
   desktop()?.postMessage(`close-${action}:${prompt.id}`)
 }
 export const isDesktop = Boolean(desktop())
+export type UpdateRequest = 'update-status' | 'update-local' | `update-${'stage' | 'restart'}:${string}`
+export function requestUpdate(action: UpdateRequest) {
+  desktop()?.postMessage(action)
+}
+export function onUpdate(listener: (json: string) => void) {
+  const host = desktop()
+  const receive: Listener = ({ data }) => {
+    if (typeof data === 'string' && data.startsWith('update-reply:')) listener(data.slice(13))
+  }
+  host?.addEventListener('message', receive)
+  return () => host?.removeEventListener('message', receive)
+}
 export const maximized = ref(false)
 const manual = ref(false)
 export function monitorAppearance(design: Design, theme: 'light' | 'dark') {

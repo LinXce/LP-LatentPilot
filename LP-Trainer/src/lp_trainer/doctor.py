@@ -72,8 +72,8 @@ def diagnose(*, cuda=False):
         warnings.append(f"AdamW8bit 和 Lion8bit 需要 bitsandbytes=={BNB_VERSION}，其他优化器可独立使用")
     if not (3, 12) <= sys.version_info[:2] < (3, 14) or struct.calcsize("P") != 8:
         errors.append("需要 64 位 Python 3.12 或 3.13")
-    if sys.platform != "win32" or sys.version_info[:2] != (3, 12):
-        warnings.append("首版实测环境为 Windows x64 和 Python 3.12")
+    if sys.platform not in ("win32", "linux") or sys.version_info[:2] != (3, 12):
+        warnings.append("独立安装环境采用 Windows x64 或 Linux x86_64 和 Python 3.12")
     device = None
     if cuda and "torch" in versions:
         try:

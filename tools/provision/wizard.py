@@ -15,7 +15,8 @@ from .install import install
 from .window import BLUE, FONT, GOOD, INK, MUTED, PAPER, SOFT, Window, button, folder, line, panel
 
 _SOURCES = {"offline": "使用随包离线依赖", "local": "从项目 .venv 复制固定依赖",
-            "online": "联网下载固定版本（PyTorch 与 PyPI）"}
+            "online": "联网下载训练依赖（约 1.88 GiB，镜像优先，支持断点续传）",
+            "archive": "使用已有的 Windows 离线整合包 ZIP"}
 _PARTS = {"transformer": "主模型", "text_encoder": "文本编码器", "vae": "VAE", "tokenizer": "分词器"}
 
 
@@ -72,7 +73,7 @@ class Wizard(Window):
             sources = data["sources"]
             default = next((v for v in sources if v != "online"), "")
             self.source.set(default)
-            for key in sources:
+            for key in [*sources, "archive"]:
                 tk.Radiobutton(self.body, text=_SOURCES[key], value=key, variable=self.source,
                                bg=PAPER, activebackground=SOFT, selectcolor=PAPER, fg=INK,
                                font=(FONT, -14), cursor="hand2").pack(anchor="w", pady=2)
@@ -109,13 +110,21 @@ class Wizard(Window):
 
     def replace(self):
         source = self.source.get()
+        archive = None
         if not source:
             self.warn("请选择安装来源。联网安装需要手动勾选。")
             return
         if source == "online" and not messagebox.askokcancel(
-                "确认联网", "将从 download.pytorch.org 与 pypi.org 下载固定版本的训练依赖。继续吗？",
+                "确认联网", "优先从阿里云、南大和清华镜像下载，失败时回退到 PyTorch 和 PyPI 官方源。"
+                "安装前核对固定版本及 SHA-256，不下载底模。继续吗？",
                 parent=self.root, default="cancel"):
             return
+        if source == "archive":
+            name = filedialog.askopenfilename(parent=self.root, title="选择可信的 Windows 离线整合包",
+                                              filetypes=[("Windows 离线整合包", "*.zip")])
+            if not name:
+                return
+            archive = Path(name)
         if self.env["state"] == "ready" and not messagebox.askokcancel(
                 "确认重新安装", "将创建新的独立环境。已安装的独立环境改名备份，原开发环境保留。继续吗？",
                 parent=self.root, default="cancel"):
@@ -125,7 +134,7 @@ class Wizard(Window):
             if self.env["state"] == "missing":
                 self.pending.parent.mkdir(exist_ok=True)
                 self.pending.touch(exist_ok=True)
-            result = install(self.project, source, notice)
+            result = install(self.project, source, notice, archive=archive)
             return result["previous"], actions.inspect(self.project)
 
         def done(result):
@@ -135,7 +144,7 @@ class Wizard(Window):
                 return
             self.storage()
 
-        self.work("正在准备训练依赖", apply, done, self.environment)
+        self.work("正在准备训练依赖", apply, done, self.environment, pause_downloads=source == "online")
 
     def storage(self):
         project = self.project
@@ -187,10 +196,10 @@ class Wizard(Window):
                     tick.set(False)
                 self.warn("目录已变化，请重新扫描后再勾选。")
 
-        folder(self.body, "ComfyUI 根目录或模型目录", self.directory, clear)
+        folder(self.body, "ComfyUI 整合包、根目录或模型目录", self.directory, clear)
         folder(self.body, "可选 · Krea 2 的 Qwen3-VL-4B-Instruct 目录", self.encoder, clear)
-        line(self.body, "选择 ComfyUI 根目录后，可登记 models 及实际需要的 comfy/text_encoders。"
-                        "只选 models 时不会访问同级目录。", size=13, color=MUTED)
+        line(self.body, "可直接选择整合包最外层。需要读取外部路径配置、扫描多个目录或下载分件时，"
+                        "请在安装后打开「模型管理」。", size=13, color=MUTED)
 
         def scan():
             paths = (self.directory.get(), self.encoder.get())

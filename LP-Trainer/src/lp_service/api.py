@@ -18,6 +18,7 @@ from . import (
     devices,
     history,
     library,
+    model_manager,
     runs,
     storage,
     trials,
@@ -131,6 +132,7 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
             with observe(records.workflows):
                 yield
         finally:
+            downloads.close()
             monitor.close()
             tuner.close()
             comparisons.close()
@@ -144,7 +146,7 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
     @app.get("/api/v1/capabilities")
     def info():
         return {**capabilities(), "picker": roots.allow_picker, "workflow_folder": library.can_open_folder(),
-                "closing": scheduler.store.closing}
+                "model_manager": True, "closing": scheduler.store.closing}
 
     @app.get("/api/v1/devices")
     def device_metrics():
@@ -174,6 +176,7 @@ def create_app(home: Path, port=7357, *, canvas=None, grants=(), picker=False, d
         return roots.pick(body.get("role"))
 
     records = library.register(app, scheduler.store, roots, canvas=plain_path(canvas) if canvas else None)
+    downloads = model_manager.register(app, records)
     workflow_location.register(app, records.workflows, roots)
     workflow_drafts.register(app, scheduler.store)
     dataset_gallery.register(app, roots)

@@ -1,6 +1,8 @@
 """Hash-checked distribution files. Installers never unpack an arbitrary archive tree."""
 
+import json
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -115,3 +117,31 @@ def unpack(folder, dest, index, notify):
             if progress > shown:
                 notify(f"安装并校验依赖 {progress}%")
                 shown = progress
+
+
+def reuse_archive(path, dest, lock, notify):
+    """Use only the dependency payload from a trusted older full kit. Never run its launcher."""
+    prefix = "LP-LatentPilot/local/installer/"
+    path = plain_path(path)
+    if not path.is_file() or path.suffix.lower() != ".zip" or path.stat().st_size > 10 << 30:
+        raise UserError("请选择完整的 Windows 离线 ZIP 包")
+    notify("正在校验离线包中的依赖，底模和工作区不会被复制")
+    with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory(dir=dest.parents[2]) as tmp:
+        def entry(name, limit):
+            items = [row for row in archive.infolist() if row.orig_filename == prefix + name]
+            if len(items) != 1 or not 0 < items[0].file_size <= limit or items[0].flag_bits & 1:
+                raise UserError("未找到完整的离线依赖，请选择原始 Windows 整合包 ZIP")
+            return items[0]
+
+        meta = json.loads(archive.read(entry(MANIFEST, 4 << 20)))
+        if (not isinstance(meta, dict) or meta.get("format") != 1 or meta.get("target") != "cp312-win-amd64"
+                or meta.get("lock") != fingerprint(lock)):
+            raise UserError("离线包的依赖版本不同，未更换环境")
+        folder = plain_path(Path(tmp))
+        for name, limit, key in ((INDEX, 32 << 20, "index"), (ARCHIVE, 8 << 30, "archive")):
+            item = entry(name, limit)
+            with archive.open(item) as src, (folder / name).open("xb") as dst:
+                transfer(src, dst, [item.file_size, meta.get(key)], name)
+        wheels = _json(folder, INDEX, 32 << 20)
+        unpack(folder, dest, wheels, notify)
+        return wheels

@@ -74,6 +74,7 @@ bool events(HWND window, const wstring& origin, unsigned current) {
             if (local(origin, source) && SUCCEEDED(args->TryGetWebMessageAsString(&value)) && value) {
                 std::wstring_view message(value);
                 if (message == L"ready") PostMessageW(window, EditorReady, nativeDrag, 0);
+                else if (message.starts_with(L"update-")) updates::request(window, message);
                 else if (message.starts_with(L"close-")) windowClose::handleReply(window, message);
                 else if (message == L"appearance-classic-light" || message == L"appearance-classic-dark" ||
                          message == L"appearance-minimal-light" || message == L"appearance-minimal-dark")

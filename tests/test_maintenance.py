@@ -85,7 +85,7 @@ class SourceTests(TempCase):
         file = self.base / source
         file.parent.mkdir(parents=True)
         expected = {}
-        for leaf in ("windows.c", "desktop.hpp", "desktop.cpp", "close.cpp", "frame.cpp", "tray.cpp", "editor.cpp", "monitor.cpp", "summary.cpp", "localApi.hpp", "shutdown.cpp"):
+        for leaf in ("windows.c", "desktop.hpp", "desktop.cpp", "close.cpp", "frame.cpp", "tray.cpp", "editor.cpp", "monitor.cpp", "summary.cpp", "localApi.hpp", "shutdown.cpp", "updates.cpp", "Installer.cs"):
             file.with_name(leaf).write_bytes(b"// UTF-8")
             expected["tools/launcher/" + leaf] = b"// UTF-8"
         (self.base / "LP-LatentPilot.exe").write_bytes(b"MZ\0")

@@ -1,6 +1,13 @@
 {
   "api": 1,
   "workflow": 1,
+  "model_manager": {
+    "path": "/models",
+    "scan": {"refs":["@models_0123456789abcdef"]},
+    "repair": {"moves":{"@models_0123456789abcdef":"@models_fedcba9876543210"},"proof":"<preview-proof>"},
+    "preview_download": {"base":"moss_image_base","source":"auto","parts":{"transformer":"int8","text_encoder":"w4a8","vae":"original","tokenizer":"original"},"folder":"","local":{}},
+    "status": {"status":"running","phase":"download","job":"<id>","source":"ms","done":40,"total":160,"speed":20}
+  },
   "slider_pairs": {"primary":0,"note":"","paired":true,"caption":"a circle","entries":[{"name":"冷","params":{"data.directory":"@data_id/cold","data.recursive":true}},{"name":"暖","params":{"data.directory":"@data_id/warm","data.recursive":true}}]},
   "lora": {"lora.dora":true,"lora.up_lr_ratio":2.0,"lora.dora_lr_ratio":1.0,"lora.block_lr":[{"start":1,"end":2,"ratio":1.5}],"output.dora_format":"comfy"},
   "training_stages": {"training.stages":[{"max_steps":2,"learning_rate":0.0003},{"max_steps":2,"learning_rate":0.0001,"stage_optimizer":"inherit"}]},

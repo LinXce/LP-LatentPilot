@@ -119,7 +119,7 @@ def verify_runtime(folder, notify=None):
     return {"checked": len(rows), "bytes": size}
 
 
-def _write_index(stage, boot, wheels, lock, source):
+def _write_index(stage, boot, wheels, lock, source, engine=__version__):
     rows = {**boot, **{SITE + "/" + name: row for name, row in wheels.items()}}
     file = stage / PTH
     file.write_text(RUNTIME_PATH, encoding="ascii", newline="\n")
@@ -127,12 +127,12 @@ def _write_index(stage, boot, wheels, lock, source):
     validate_index(rows)
     index = stage / CONTENTS
     write_json(index, rows, replace=False)
-    write_json(stage / MANAGED, {"product": "LP-LatentPilot", "format": 1, "engine": __version__,
+    write_json(stage / MANAGED, {"product": "LP-LatentPilot", "format": 1, "engine": engine,
                                  "lock": fingerprint(lock), "content": sha256(index), "source": source},
                replace=False)
 
 
-def _populate(project, stage, source, notify):
+def _populate(project, stage, source, notify, *, archive=None, cache=None, engine=__version__):
     trainer = project / "LP-Trainer"
     lock = pins(trainer)
     kit = plain_path(project / "local/installer")
@@ -153,7 +153,9 @@ def _populate(project, stage, source, notify):
         raise UserError(f"项目盘剩余空间不足，安装至少需要 {required / 2**30:.1f} GiB")
     notify("安装独立 Python 3.12")
     copy_files(base, stage, boot)
-    if source == "offline":
+    if source == "archive":
+        wheels = bundle.reuse_archive(archive, stage / SITE, lock, notify)
+    elif source == "offline":
         bundle.unpack(kit, stage / SITE, wheels, notify)
     elif source == "local":
         notify("从开发环境复制并校验固定依赖")
@@ -162,17 +164,18 @@ def _populate(project, stage, source, notify):
         from .online import download
 
         with tempfile.TemporaryDirectory(dir=stage.parent, prefix="wheels-") as scratch:
-            site = download(lock, Path(scratch), notify)
+            site = download(lock, Path(scratch), notify, cache=cache,
+                            manifest=project / "tools/provision/windows-wheels.json")
             wheels = wheel_index(site, lock)
             validate_index(wheels)
             notify("校验下载的固定依赖")
             copy_files(site, stage / SITE, wheels)
     else:
         raise UserError("未知安装来源")
-    _write_index(stage, boot, wheels, lock, source)
+    _write_index(stage, boot, wheels, lock, source, engine)
     notify("在独立进程中验证训练与服务组件")
     result = child(stage / "python.exe", "lp_service.environment", "--verify", timeout=240)
-    if (not result.get("ok") or result.get("engine_version") != __version__
+    if (not result.get("ok") or result.get("engine_version") != engine
             or not (result.get("lock") or {}).get("managed")):
         raise UserError("试运行环境与当前源码不匹配，保留原安装")
 
@@ -195,10 +198,10 @@ def _switch(stage, target):
     return backup
 
 
-def install(project, source, notify=print):
+def install(project, source, notify=print, *, archive=None, cache=None, engine=__version__):
     project = plain_path(project)
     platform_check()
-    if source not in available(project):
+    if source not in available(project) and not (source == "archive" and archive):
         raise UserError("缺少所选安装来源。请核对安装包，或手动选择其他来源。")
     local = project / "local"
     target = plain_path(local / "runtime")
@@ -207,11 +210,18 @@ def install(project, source, notify=print):
             raise UserError("local/runtime 中有其他文件，未覆盖")
         if Path(sys.executable).is_relative_to(target):
             raise UserError("不能用正在运行的环境替换自身，请使用原安装包的启动器")
+        if source == "online":
+            cache = plain_path(cache or local / "setup-downloads")
         with tempfile.TemporaryDirectory(dir=local, prefix="setup-") as work:
             stage = plain_path(Path(work))
             if stage.parent != local:
                 raise UserError("无法核验安装临时目录")
-            _populate(project, stage, source, notify)
+            _populate(project, stage, source, notify, archive=archive, cache=cache, engine=engine)
             notify("切换至已校验的运行环境")
             backup = _switch(stage, target)
-        return {"engine": __version__, "source": source, "previous": backup.name if backup else None}
+        if source == "online":
+            from .online import clear_downloads
+
+            clear_downloads(cache, pins(project / "LP-Trainer"), notify,
+                            manifest=project / "tools/provision/windows-wheels.json")
+        return {"engine": engine, "source": source, "previous": backup.name if backup else None}

@@ -45,6 +45,11 @@ def arguments(argv):
 
 
 def main(argv=None):
+    raw = sys.argv[1:] if argv is None else argv
+    if raw[:1] == ["--package"]:
+        from provision.first import start
+
+        return start(ROOT, raw[1:])
     args = arguments(argv)
     if args.install:
         source = args.source or next((k for k in available(ROOT) if k != "online"), None)

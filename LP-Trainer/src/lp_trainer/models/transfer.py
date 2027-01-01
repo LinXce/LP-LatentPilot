@@ -30,14 +30,16 @@ def offline(model):
     )
 
 
-def _stream(url, tmp, size, report):
+def _stream(url, tmp, size, report, *, checkpoint=None, timeout=45):
     offset = tmp.stat().st_size if tmp.exists() else 0
     if offset == size:
         return
     request = Request(url, headers={"Accept-Encoding": "identity"})
     if 0 < offset < size:
         request.add_header("Range", f"bytes={offset}-")
-    with urlopen(request, timeout=45) as response:
+    with urlopen(request, timeout=timeout) as response:
+        if "text/html" in response.headers.get("Content-Type", "").lower():
+            raise UserError("下载源返回了网页，请更换来源")
         if response.status == 206:
             interval = response.headers.get("Content-Range", "")
             match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", interval)
@@ -45,26 +47,41 @@ def _stream(url, tmp, size, report):
                     or not offset <= int(match[2]) < size):
                 raise UserError("服务端返回了错误的断点范围")
         elif response.status == 200:
+            if response.headers.get("Content-Length") not in (None, str(size)):
+                raise UserError("下载源返回的文件长度不一致")
             offset = 0  # Server ignored Range. Restart instead of appending twice.
         else:
             raise UserError(f"意外的下载响应 HTTP {response.status}")
         if shutil.disk_usage(tmp.parent).free < size - offset:
             raise UserError(f"磁盘空间不足，需要 {size-offset} 字节，缓存目录 {tmp.parent}")
+        if checkpoint:
+            checkpoint()
         with tmp.open("ab" if offset else "wb") as dst:
             report(offset)
             last = time.monotonic()
             while block := response.read(2**20):
+                if checkpoint:
+                    checkpoint()
                 offset += len(block)
                 if offset > size:
                     raise UserError("下载内容超过官方文件长度")
                 dst.write(block)
-                if time.monotonic() - last >= 2:
+                if time.monotonic() - last >= (0.25 if checkpoint else 2):
                     report(offset)
                     last = time.monotonic()
             dst.flush()
             os.fsync(dst.fileno())
         if offset != size:
             raise OSError(f"未下载完整 {offset}/{size}")
+
+
+def publish(tmp, path):
+    """No replacement if another writer has already published the final file."""
+    if os.name == "nt":
+        os.rename(tmp, path)
+    else:
+        os.link(tmp, path)
+        tmp.unlink()
 
 
 def download(repo: dict, name: str, path: Path, emit):
@@ -96,11 +113,7 @@ def download(repo: dict, name: str, path: Path, emit):
                     if not attempt:
                         continue
                     raise UserError(f"官方文件校验失败 {name}")
-                if os.name == "nt":
-                    os.rename(tmp, path)
-                else:
-                    os.link(tmp, path)
-                    tmp.unlink()
+                publish(tmp, path)
                 report(spec["size"])
                 return
             except (OSError, http.client.HTTPException) as exc:

@@ -13,11 +13,13 @@ export function roleFor(key: string) {
   const [group] = key.split('.')
   return group === 'model' ? 'models' : group === 'resume' ? 'restore' : group
 }
-export function resolved(value: string) {
+export function resolved(value: string, depth = 0): string {
   if (value.startsWith('@unbound/')) return '未绑定 · 请选择本机路径'
   const [base, ...rest] = value.split('/')
   const entry = roots.value.find((r) => r.ref === base)
   if (!entry) return value ? '未绑定 · ' + value : ''
+  const moved = entry.relocated?.[rest.join('/')]
+  if (moved && typeof moved === 'string' && depth < 64) return resolved(moved, depth + 1)
   return (
     (entry.available ? '' : '已丢失 · ') +
     [entry.path, ...rest].join(entry.path.includes('\\') ? '\\' : '/')

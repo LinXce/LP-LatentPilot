@@ -13,32 +13,14 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "LP-Trainer/src")]
 
 import suite_files as sources  # noqa: E402
 from provision import bundle  # noqa: E402
+from provision.release import CARRY, REVISION, include  # noqa: E402,F401
 from provision.inventory import PTH, checked, platform_check, reader, relative, transfer  # noqa: E402
 
 from lp_trainer import __version__  # noqa: E402
-from lp_trainer.files import UserError, plain_path, sha256  # noqa: E402
-from lp_trainer.pins import LOCKS, pins  # noqa: E402
+from lp_trainer.files import UserError, fingerprint, plain_path, sha256  # noqa: E402
+from lp_trainer.pins import pins  # noqa: E402
 
-CARRY = {
-    "lp-agent.cmd", "tools/setup.py", "docs/Windows安装.md",
-    "LP-Canvas/Start-Canvas.ps1", "LP-Canvas/THIRD_PARTY.md", "LP-Canvas/docs/用户节点手册.md",
-    "LP-Trainer/pyproject.toml", "LP-Trainer/THIRD_PARTY.md", "LP-Trainer/requirements-mcp.txt",
-    "LP-Trainer/tools/serve_mcp.py", "LP-Trainer/docs/19-Agent接入.md", "LP-Trainer/docs/20-Slider-LoRA.md",
-    "LP-Trainer/tools/compare_runs.py", "LP-Trainer/README.md", "LP-Trainer/CHANGELOG.md",
-    "LP-Canvas/README.md", "LP-Canvas/CHANGELOG.md",
-    *("LP-Trainer/requirements-" + key + ".txt" for key in LOCKS),
-}
 INSTALLER = "local/installer/"
-
-
-def include(name):
-    return (name in CARRY
-            or name.startswith(("LP-Canvas/docs/", "LP-Trainer/docs/", "LP-Trainer/experiments/"))
-            and name.count("/") == 2 and name.endswith(".md")
-            or name.startswith(("LP-Trainer/licenses/", "tools/launcher/licenses/")) and name.endswith(".txt")
-            or name.startswith("tools/provision/") and name.endswith(".py")
-            or name.startswith(("LP-Trainer/src/lp_service/", "LP-Trainer/src/lp_trainer/"))
-            and name.endswith((".py", ".json")))
 
 
 def payload():
@@ -82,7 +64,7 @@ def payload():
     return output, canvas
 
 
-def pack(target, kit, *, offline=True):
+def pack(target, kit, *, offline=True, revision=REVISION):
     boot, _ = bundle.indexes(kit, pins(ROOT / "LP-Trainer"), offline=offline)
     table, canvas = payload()
     root = sources.SUITE + "/"
@@ -114,7 +96,8 @@ def pack(target, kit, *, offline=True):
             with file.open("rb") as src, out.open(entry, "w", force_zip64=True) as dst:
                 transfer(src, dst, [file.stat().st_size, digest], name)
             checksums[name] = digest
-        info = {"product": sources.SUITE, "trainer": __version__, "canvas": canvas,
+        info = {"product": sources.SUITE, "trainer": __version__, "canvas": canvas, "revision": revision,
+                "lock": fingerprint(pins(ROOT / "LP-Trainer")),
                 "offline": offline, "sha256": checksums}
         out.writestr(root + "suite.json", json.dumps(info, indent=2, ensure_ascii=False))
     return len(checksums)

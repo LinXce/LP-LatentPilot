@@ -10,13 +10,14 @@
 struct Launch {
     unsigned short port;
     std::wstring origin, instance, profile;
-    bool monitor, gpuUI;
+    bool monitor, gpuUI, noPicker;
 };
 
 // Only fixed messages cross the window boundary. No pointers, filenames or commands.
 enum : UINT {
     Wake = WM_APP + 1, EditorReady, EditorFailed, OpenMonitor, SampleReady = WM_APP + 7,
-    TrayEvent, MinimizeToTray, Parked, FrameCommand, CloseCounts, CloseChoice, AppearanceChanged
+    TrayEvent, MinimizeToTray, Parked, FrameCommand, CloseCounts, CloseChoice, AppearanceChanged,
+    UpdateResult
 };
 enum : UINT_PTR { Refresh = 1, Suspend, CloseTimeout, Startup };
 enum : int { ReturnButton = 100, RefreshButton, MinButton, MaxButton, CloseButton };
@@ -67,12 +68,19 @@ namespace summary {
 namespace windowClose {
     bool pending();
     bool stopping();
-    void begin(HWND window, const Launch& launch);
+    void begin(HWND window, const Launch& launch, bool updating = false);
     void checked(HWND window, bool editorReady);
     void timeout(HWND window, bool editorReady);
     void handleReply(HWND window, std::wstring_view message);
     void answer(HWND window, WPARAM id, LPARAM choice, bool editorReady);
     void cancelPrompt(HWND window);
+}
+
+namespace updates {
+    void request(HWND window, std::wstring_view message);
+    void deliver(HWND window, const Launch& launch, bool ready);
+    bool restart(const Launch& launch);
+    void cancel();
 }
 
 namespace editor {

@@ -1,4 +1,4 @@
-"""Short-lived companion to the Windows executable. Only stdlib and core file helpers."""
+"""Local service lifecycle and Windows executable companion. Only stdlib and core file helpers."""
 
 import argparse
 import http.client
@@ -186,6 +186,7 @@ def launch(args):
                 "instance": instance,
                 "monitor": args.monitor,
                 "gpu_ui": args.gpu_ui,
+                "no_picker": args.no_picker,
                 "profile": str(plain_path(args.home / "desktop-webview")),
             },
             ensure_ascii=False,

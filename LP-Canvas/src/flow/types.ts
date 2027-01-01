@@ -120,6 +120,7 @@ export interface Capabilities {
   features: string[]
   picker?: boolean
   workflow_folder?: boolean
+  model_manager?: boolean
   closing?: boolean
   limits: { nodes: number; edges: number }
 }
@@ -134,6 +135,7 @@ export interface Place {
   role: string
   path: string
   available: boolean
+  relocated?: Record<string, string>
 }
 export interface Pin {
   node: string

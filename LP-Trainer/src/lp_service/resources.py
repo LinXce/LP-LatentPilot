@@ -1,5 +1,6 @@
 """Explicit local roots. Workflow files cannot grant filesystem permissions."""
 
+import json
 import os
 import subprocess
 import sys
@@ -69,7 +70,7 @@ class Roots:
         # a project move. All explicitly granted paths stay exactly as chosen.
         changed = False
         for entry in self.items.values():
-            if entry.get("project") is True and entry["role"] in ("output", "cache"):
+            if entry.get("project") is True and entry["role"] in ("output", "cache", "models"):
                 base = plain_path(self.data / entry["role"])
                 if Path(entry["path"]) != base:
                     entry["path"] = str(base)
@@ -104,7 +105,7 @@ class Roots:
         with self.lock:
             if registered := self._registered(role, folder):
                 return "@" + registered
-            project = self.data != self.home and role in ("output", "cache") and folder == self.data / role
+            project = self.data != self.home and role in ("output", "cache", "models") and folder == self.data / role
             key = ["project", role] if project else os.path.normcase(str(folder))
             rid = role + "_" + fingerprint(key)[:16]
             # A migrated default may still own the hash of its original path.
@@ -135,7 +136,23 @@ class Roots:
         ref = self.reference(base, ("cache",))
         return self.resolve(ref + "/" + kind, ("cache",), must_exist=False)
 
+    def relocated(self, value):
+        """Follow only confirmed model-file relocations, preserving every old graph reference."""
+        items = self.items
+        visited = set()
+        while isinstance(value, str) and value.startswith("@models_"):
+            require(value not in visited and len(visited) < 64, "模型路径映射存在循环，请重新关联")
+            visited.add(value)
+            rid, _, relative = value[1:].partition("/")
+            target = items.get(rid, {}).get("relocated", {}).get(relative)
+            if not target:
+                break
+            require(isinstance(target, str) and target.startswith("@models_"), "模型路径映射无效")
+            value = target
+        return value
+
     def resolve(self, value, roles, *, must_exist=True):
+        value = self.relocated(value)
         require(
             isinstance(value, str) and value.startswith("@") and "\\" not in value and "\0" not in value,
             "请先绑定本机资源",
@@ -175,8 +192,8 @@ class Roots:
             base = Path(entry["path"])
             if path.is_relative_to(base):
                 ref = "@" + entry["id"] + ("/" + path.relative_to(base).as_posix() if path != base else "")
-                self.resolve(ref, roles, must_exist=exists)
-                return ref
+                if self.resolve(ref, roles, must_exist=exists) == path:
+                    return ref
         names = "、".join(LABELS[k] for k in roles)
         raise Problem(f"请先在本机绑定{names}目录，未授权的位置 {path}", code="unbound")
 
@@ -224,13 +241,14 @@ class Roots:
         folder = self.choose(role)
         return {"ref": self.add(role, folder) if folder else None}
 
-    def choose(self, role):
-        require(self.allow_picker and (role == "workflows" or role in ROLES),
+    def choose(self, role, *, details=None):
+        require(self.allow_picker and (role in ("workflows", "models_many", "confirm_models") or role in ROLES),
                 "本机目录选择器未启用", status=403)
         require(self.picking.acquire(False), "已有目录选择器打开", status=409)
         try:
             result = subprocess.run(
                 [sys.executable, "-I", "-B", "-X", "utf8", "-m", "lp_service.picker", role],
+                input=json.dumps(details) if details else None,
                 capture_output=True,
                 timeout=180,
                 encoding="utf8",

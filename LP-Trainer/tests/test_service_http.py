@@ -55,6 +55,30 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
         reply = await self.client.post("/api/v1/resources/pick", json={"role": "output"}, headers=auth)
         self.assertEqual(reply.status_code, 403)
 
+    async def test_model_manager_needs_session_and_rechecks_the_preview(self):
+        spec = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())["model_manager"]
+        route = "/api/v1" + spec["path"]
+        self.assertEqual((await self.client.get(route + "/download")).status_code, 403)
+        self.assertEqual((await self.client.post(route + "/pick", json={})).status_code, 403)
+        auth = await self.session()
+        self.assertTrue((await self.client.get("/api/v1/capabilities", headers=auth)).json()["model_manager"])
+        with patch("socket.socket.connect", side_effect=AssertionError("unexpected network")):
+            async def post(path, body):
+                return await self.client.post(route + path, headers=auth, json=body)
+            self.assertEqual((await post("/pick", {})).status_code, 403)
+            self.assertEqual((await post("/scan", spec["scan"])).status_code, 422)
+            packages = (await self.client.get(route + "/packages", headers=auth)).json()
+            self.assertEqual(len(packages["bases"]), 4)
+            body = spec["preview_download"]
+            review = (await post("/preview-download", body)).json()
+            self.assertTrue(review["complete"])
+            self.assertEqual(review["total"], review["remaining"])
+            stale = {**body, "proof": review["proof"], "source": "ms"}
+            self.assertEqual((await post("/download", stale)).status_code, 409)
+            self.assertEqual((await post("/preview-download", {**body, "folder": 0})).status_code, 422)
+            state = (await self.client.get(route + "/download", headers=auth)).json()
+            self.assertEqual(state, {"status": "idle"})
+
     async def test_device_monitor_is_private_cached_and_optional(self):
         spec = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())["device_monitor"]
         route = "/api/v1" + spec["path"]
