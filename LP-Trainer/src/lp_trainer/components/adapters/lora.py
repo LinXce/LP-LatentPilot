@@ -59,10 +59,12 @@ class LoRA(Adapter):
         return ProjectionExport(names, shapes, alphas if policies else float(options["alpha"]),
                                 getattr(layout, "export_names", None))
 
-    def parameter_count(self, options, layout):
+    def parameter_sizes(self, options, layout):
         policies = getattr(layout, "overrides", {})
-        return sum(policies.get(name, options)["rank"]*(cols+rows)
-                   for name, (cols, rows) in layout.items())
+        for name, (cols, rows) in layout.items():
+            rank = policies.get(name, options)["rank"]
+            yield rank * cols
+            yield rows * rank
 
     def bind(self, run, backbone, layout, device):
         from ...methods.lora import LoRABinding

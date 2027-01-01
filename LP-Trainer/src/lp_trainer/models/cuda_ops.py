@@ -8,7 +8,7 @@ import torch
 from torch.autograd.function import once_differentiable
 
 from ..files import UserError
-from . import cuda_sources, int8_kernels
+from . import cuda_sources, int8_kernels, int8_sources
 from .nvrtc import compile_kernel
 
 _ROW_WIDTHS = cuda_sources.ROW_WIDTHS
@@ -118,8 +118,14 @@ def _encode(x, scale, backward, kernels, rotation=0):
     if kernels and _bf16_cuda(rows) and width in _ROW_WIDTHS:
         codes = torch.empty_like(rows, dtype=torch.int8)
         steps = torch.empty((n, 1), dtype=torch.float32, device=x.device)
-        kernels["quantize"](grid=(n, 1, 1), block=(256, 1, 1),
-                           args=[rows, scale, scale.numel() if backward else 0, codes, steps, width])
+        if (backward and "gradient4" in kernels and width in int8_sources.GRAD_WIDTHS
+                and scale.device == rows.device and scale.dtype == torch.float32
+                and scale.numel() == width and scale.is_contiguous()
+                and not rows.data_ptr() % 8 and not scale.data_ptr() % 16):
+            kernels["gradient4"](grid=(n, 1, 1), block=(256, 1, 1), args=[rows, scale, codes, steps, width])
+        else:
+            kernels["quantize"](grid=(n, 1, 1), block=(256, 1, 1),
+                               args=[rows, scale, scale.numel() if backward else 0, codes, steps, width])
         return codes, steps
     values = rows.float()
     if backward:
@@ -193,7 +199,7 @@ def _activation(x, module, scale):
     return current.pair
 
 
-def int8_accumulate(x, module, backward):
+def int8_operands(x, module, backward):
     """Forward uses X @ W.T. Backward uses (dY * weight_scale) @ W_codes."""
     if (module.scale is None or module.weight.ndim != 2 or not x.ndim or not x.numel()
             or any(n % 8 or not 0 < n <= 65536 for n in module.weight.shape)):
@@ -208,23 +214,68 @@ def int8_accumulate(x, module, backward):
     # Column-major RHS is much faster on CUDA. Transpose just this projection,
     # never retain a full second copy of the backbone, including when offloaded.
     rhs = _backward_weight(weight, module.kernels) if backward else weight.contiguous().T
+    return codes, rhs, steps, scale
+
+
+def int8_mm(codes, rhs):
     try:
         # Some CUDA builds require M > 16. Extra rows never affect the real tokens.
         rows = codes.size(0)
         if rows <= 16:
             padded = torch.nn.functional.pad(codes, (0, 0, 0, 32 - rows))
-            accum = torch._int_mm(padded, rhs)[:rows]
-        else:
-            accum = torch._int_mm(codes, rhs)
+            return torch._int_mm(padded, rhs)[:rows]
+        return torch._int_mm(codes, rhs)
     except torch.cuda.OutOfMemoryError:
         raise
     except (NotImplementedError, RuntimeError) as exc:
         raise UserError("当前设备或 PyTorch 无法执行 INT8 矩阵乘法，请改用 BF16 加速") from exc
-    return accum, steps, scale
+
+
+def int8_tile_rows(width):
+    """At most 16 MiB of INT32, aligned to complete 64-row output tiles."""
+    return max(64, (2**22 // width) // 64 * 64)
+
+
+def _tiled_result(codes, rhs, steps, scale, backward, kernels, rotation):
+    """Limit INT32 storage to 16 MiB. Always reduce over the full input width.
+
+    Decode directly to disjoint views of a single output, including inverse
+    ConvRot for dX. Unsupported inverse transforms use one full-shape GEMM
+    after decoding to preserve the installed BLAS reduction order.
+    """
+    rows, width = codes.size(0), rhs.size(1)
+    tile = int8_tile_rows(width)
+    out = torch.empty((rows, width), device=codes.device, dtype=torch.bfloat16)
+    inverse = int8_kernels.has_inverse(kernels, width, rotation)
+    for start in range(0, rows, tile):
+        r = slice(start, start + tile)
+        accum = int8_mm(codes[r], rhs)
+        target = out[r]
+        if int8_kernels.decode(accum, steps[r], scale, backward, kernels,
+                               rotation if inverse else 0, out=target) is None:
+            decoded = _decode(accum, steps[r], scale, backward, kernels)
+            if inverse:
+                from .quant import rotate_groups
+                decoded = rotate_groups(decoded, rotation)
+            target.copy_(decoded)
+            del decoded
+        del accum
+    if rotation and not inverse:
+        from .quant import _rotation
+        matrix = _rotation(rotation, out.device, out.dtype)
+        return (out.reshape(-1, rotation) @ matrix.T).reshape_as(out)
+    return out
 
 
 def int8_product(x, module, backward):
-    accum, steps, scale = int8_accumulate(x, module, backward)
+    codes, rhs, steps, scale = int8_operands(x, module, backward)
+    if (getattr(module, "low_vram", False) and codes.is_cuda
+            and codes.size(0) * rhs.size(1) > 2**22):
+        result = _tiled_result(codes, rhs, steps, scale, backward, module.kernels,
+                               module.rotation if backward else 0)
+        return result.view(*x.shape[:-1], -1)
+    accum = int8_mm(codes, rhs)
+    del codes, rhs
     rotation = module.rotation if backward else 0
     result = (int8_kernels.decode(accum, steps, scale, True, module.kernels, rotation)
               if rotation else None)

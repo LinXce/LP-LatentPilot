@@ -52,6 +52,16 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(self.events[0][0], "warning")
         self.assertNotIn("convrot_encode", self.regular)
 
+    def test_gradient_compiler_is_optional_and_does_not_replace_the_original_quantizer(self):
+        layer = FrozenProjection(torch.ones(3072, 8, dtype=torch.int8), scale=torch.ones(3072))
+        layer.kernels = self.regular
+        with patch.object(int8_kernels, "_compile", side_effect=[{"decode4": 42}, RuntimeError("no grad")]):
+            int8_kernels.enable(layer, torch.device("cuda"), self.emit)
+        self.assertEqual(layer.kernels["decode4"], 42)
+        self.assertIs(layer.kernels["quantize"], self.regular["quantize"])
+        self.assertFalse(self.events[-1][1]["vector_gradient"])
+        self.assertNotIn("gradient4", self.regular)
+
     def test_unrotated_inputs_do_not_compile_convrot(self):
         for layer in self.layers:
             layer.rotation = 0
@@ -64,7 +74,8 @@ class DispatchTests(unittest.TestCase):
         with patch.object(int8_kernels, "_compile", side_effect=[{"decode4": 123}, RuntimeError("no JIT")]):
             self.enable()
         self.assertEqual([k for k, _ in self.events], ["warning", "int8_kernels"])
-        self.assertEqual(self.events[-1][1], {"vector_decode": True, "convrot_projections": 0, "convrot_impl": None})
+        self.assertEqual(self.events[-1][1], {"vector_decode": True, "vector_gradient": False,
+                                               "convrot_projections": 0, "convrot_impl": None})
         self.assertIs(self.layers[0].kernels, self.layers[1].kernels)
         self.assertNotIn("decode4", self.regular)
         self.assertEqual(self.layers[0].kernels["decode4"], 123)
@@ -101,6 +112,53 @@ class Int8FusionTests(unittest.TestCase):
     def relative(self, got, ref):
         ratio = (got.float() - ref.float()).norm() / ref.float().norm()
         self.assertLess(ratio.item(), 0.0005)
+
+    def test_compact_integer_tiles_include_the_last_row_and_preserve_all_decoders(self):
+        rows, width = 513, 8192
+        codes = torch.randint(-100, 100, (rows, 64), dtype=torch.int8, device=self.device)
+        rhs = torch.randint(-100, 100, (width, 64), dtype=torch.int8, device=self.device).T
+        steps = torch.rand(rows, 1, device=self.device)
+        scale = torch.rand(width, 1, device=self.device)
+        accum = cuda_ops.int8_mm(codes, rhs)
+        for kernels, rotation, backward in ((None, 0, False), (self.old, 256, True),
+                                            (self.new, 0, False), (self.new, 0, True),
+                                            (self.new, 256, True), (self.mma, 256, True)):
+            with self.subTest(rotation=rotation, backward=backward):
+                ref = int8_kernels.decode(accum, steps, scale, backward, kernels, rotation)
+                if ref is None:
+                    ref = rotate_groups(cuda_ops._decode(accum, steps, scale, backward, kernels), rotation)
+                with patch.object(cuda_ops, "int8_mm", wraps=cuda_ops.int8_mm) as mm:
+                    out = cuda_ops._tiled_result(codes, rhs, steps, scale, backward, kernels, rotation)
+                self.assertEqual([c.args[0].size(0) for c in mm.call_args_list], [512, 1])
+                self.assertTrue(torch.equal(out, ref))
+        scratch = torch.empty(accum.numel()+1, dtype=torch.bfloat16, device=self.device)
+        for bad in (scratch[1:].view_as(accum), scratch[:-1].view(width, rows).T, accum):
+            self.assertIsNone(int8_kernels.decode(accum, steps, scale, True, self.new, 256, out=bad))
+
+    def test_four_channel_gradient_is_exact_and_checks_both_alignments(self):
+        new = {**self.old, **int8_kernels._compile(self.device, "gradient")}
+        for width in (3072, 6144, 8192, 16384):
+            with self.subTest(width=width):
+                rows = torch.randn(103, width, dtype=torch.bfloat16, device=self.device)
+                weights = torch.rand(width, 1, device=self.device)
+                rows[0].zero_()
+                rows[1, :3] = torch.tensor([float("inf"), float("nan"), -1.], device=self.device)
+                with patch.dict(new, {"quantize": unittest.mock.Mock(side_effect=AssertionError)}):
+                    codes, steps = cuda_ops._encode(rows, weights, True, new)
+                actual, reference = cuda_ops._encode(rows, weights, True, self.old)
+                self.assertTrue(torch.equal(codes, actual))
+                self.assertTrue(torch.equal(steps, reference))
+                self.assertTrue(torch.isinf(steps[1]))
+        with patch.dict(new, {"gradient4": unittest.mock.Mock(side_effect=AssertionError)}):
+            x = torch.zeros(2 * width + 1, device=self.device, dtype=torch.bfloat16)
+            w = torch.ones(width + 1, device=self.device)
+            for a, b, backward in ((x[1:].view(2, -1), weights, True),
+                                   (rows, w[1:, None], True), (rows, w[:1, None], True),
+                                   (rows, weights, False)):
+                actual = cuda_ops._encode(a, b, backward, new)
+                ref = cuda_ops._encode(a, b, backward, self.old)
+                for got, expected in zip(actual, ref, strict=True):
+                    self.assertTrue(torch.equal(got, expected))
 
     def test_basis_matches_256_rotation_and_inverse_exactly(self):
         x = torch.eye(256, device=self.device, dtype=torch.bfloat16).repeat(1, 12)
@@ -173,6 +231,20 @@ class Int8FusionTests(unittest.TestCase):
                 actual = int8_kernels.decode(values, steps, scales, reverse, self.new, 0)
                 expected = cuda_ops._decode(values, steps, scales, reverse, self.old)
                 self.assertTrue(torch.equal(actual, expected))
+
+    def test_decode_writes_the_supplied_tile_only(self):
+        width = 3072
+        accum = torch.randint(-300000, 300000, (17, width), device=self.device, dtype=torch.int32)
+        steps = torch.rand(17, 1, device=self.device)
+        scale = torch.rand(width, 1, device=self.device)
+        out = torch.zeros(19, width, dtype=torch.bfloat16, device=self.device)
+        result = int8_kernels.decode(accum, steps, scale, False, self.new, 0, out=out[1:-1])
+        self.assertEqual(result.data_ptr(), out[1].data_ptr())
+        self.assertTrue(torch.equal(out[1:-1], cuda_ops._decode(accum, steps, scale, False, self.old)))
+        self.assertEqual(out[[0, -1]].count_nonzero().item(), 0)
+        for bad in (out, out[1:-1].float(), out[1:-1].T.contiguous().T,
+                    out.flatten()[1:1 + accum.numel()].view_as(accum)):
+            self.assertIsNone(int8_kernels.decode(accum, steps, scale, False, self.new, 0, out=bad))
 
     def test_unsupported_widths_alignment_and_noncontiguous_inputs_fall_back(self):
         x = torch.randn(3072 * 7 + 1, device=self.device, dtype=torch.bfloat16)[1:].view(7, 3072)

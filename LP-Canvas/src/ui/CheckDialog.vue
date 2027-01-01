@@ -1,6 +1,7 @@
 <script setup lang="ts">
 defineProps<{ parameterMode?: boolean }>()
 import { computed, ref, useId } from 'vue'
+import { placementKeys } from '../flow/conditional'
 import { busy, canSubmit, issue, lost, paused, pending } from '../run/state'
 import { usePreflightSubmit } from './usePreflightSubmit'
 import { attention, focusSetting, prepareOpen } from './setup'
@@ -23,6 +24,21 @@ import { label, display, megapixels } from '../flow/labels'
 import { specs } from '../client'
 const noticeId = useId()
 const { approved, expired, notice, submit, repeat } = usePreflightSubmit()
+const budgetWarning = computed(() => {
+  const estimate = info.value?.estimates
+  if (
+    !estimate?.budget_device_bytes ||
+    !estimate.estimated_device_bytes ||
+    estimate.estimated_device_bytes <= estimate.budget_device_bytes
+  )
+    return
+  const owner = info.value?.sources?.['runtime.vram_budget_gib']
+  return {
+    need: bytes(estimate.estimated_device_bytes),
+    budget: bytes(estimate.budget_device_bytes),
+    source: checkedFlow.value?.nodes.find((n) => n.id === owner)?.id,
+  }
+})
 const otherIssues = computed(() => {
   const error = info.value?.error
   if (!error || info.value?.scope !== 'train') return []
@@ -87,6 +103,26 @@ const fields = computed(() => {
     .map(([k, src]) => {
       const [group, sub] = k.split('.')
       const value = cfg[group]?.[sub]
+      if (cfg.runtime?.low_vram && placementKeys.includes(k)) {
+        const count = info.value?.estimates?.offloaded_blocks
+        const text =
+          k === 'runtime.offload_blocks'
+            ? count != null
+              ? String(count)
+              : '全部'
+            : k === 'runtime.text_reserve_gib' ||
+                k === 'runtime.train_reserve_gib' ||
+                k === 'runtime.vram_budget_gib'
+              ? '不使用'
+              : String(value)
+        return {
+          key: k,
+          src: info.value?.sources?.['runtime.low_vram'] ?? 'default',
+          name: '显存优先',
+          text,
+          field: 'runtime.low_vram',
+        }
+      }
       const name =
         src === 'default'
           ? '引擎默认'
@@ -94,7 +130,7 @@ const fields = computed(() => {
             ? '本机服务'
             : (specs.value[checkedFlow.value?.nodes.find((n) => n.id === src)?.kind || '']?.title ?? src)
       const text = Array.isArray(value) ? JSON.stringify(value) : String(value ?? '')
-      return { key: k, src, name, text }
+      return { key: k, src, name, text, field: k }
     })
     .filter(
       (x) =>
@@ -192,6 +228,20 @@ function saveNative() {
       </div>
       <div v-if="tab === '概览'">
         <PreflightSummary v-if="info.scope === 'train'" />
+        <div v-if="budgetWarning" class="budget-warning" role="status">
+          <AlertTriangle :size="16" aria-hidden="true" />
+          <span>
+            预估训练需要 {{ budgetWarning.need }}，高于当前预算
+            {{ budgetWarning.budget }}。仍可运行，建议先检查卸载和批量。
+          </span>
+          <button
+            v-if="budgetWarning.source"
+            class="outline"
+            @click="locate(budgetWarning.source, 'runtime.vram_budget_gib')"
+          >
+            调整预算
+          </button>
+        </div>
         <p v-if="info.reason" class="error">{{ info.reason }}</p>
         <p v-if="info.state === 'download'">以下文件有缺失，完整模型、目标层和显存检查需要在补齐后进行。</p>
         <div v-if="info.plan && ['train', 'plan_preview'].includes(info.scope)" class="totals">
@@ -309,13 +359,27 @@ function saveNative() {
           <details v-if="info.estimates.estimated_device_bytes != null" class="memory-estimate">
             <summary>
               预估设备内存 {{ bytes(info.estimates.estimated_device_bytes) }}
-              {{ info.effective?.runtime?.auto_offload ? '（自动卸载前，含预留）' : '（含预留）' }}
+              {{
+                info.effective?.runtime?.low_vram
+                  ? '（显存优先，含预留）'
+                  : info.estimates.budget_device_bytes
+                    ? '（按预算规划，含预留）'
+                    : info.effective?.runtime?.auto_offload
+                      ? '（自动卸载前，含预留）'
+                      : '（含预留）'
+              }}
             </summary>
+            <template v-if="info.estimates.budget_device_bytes">
+              <p>
+                显存预算 {{ bytes(info.estimates.budget_device_bytes) }} · 预计卸载
+                {{ info.estimates.offloaded_blocks }} 层。实际峰值可能超过预算。
+              </p>
+            </template>
             <p v-if="info.estimates.resident_model_bytes != null && info.estimates.reserve_bytes != null">
               常驻底模 {{ bytes(info.estimates.resident_model_bytes) }} · 训练预留
               {{ bytes(info.estimates.reserve_bytes) }}
               <template v-if="info.estimates.checkpoint_host_bytes">
-                · 另外占用主存约 {{ bytes(info.estimates.checkpoint_host_bytes) }}
+                · 重算激活占用内存约 {{ bytes(info.estimates.checkpoint_host_bytes) }}
               </template>
             </p>
             <p
@@ -324,10 +388,28 @@ function saveNative() {
                 info.estimates.activation_device_bytes != null
               "
             >
-              预留内含训练状态 {{ bytes(info.estimates.training_device_bytes) }}、激活
-              {{ bytes(info.estimates.activation_device_bytes) }} 和临时工作区。
+              <template v-if="info.effective?.runtime?.low_vram && info.estimates.update_batch_bytes">
+                更新时训练状态约 {{ bytes(info.estimates.training_device_bytes) }}，单组梯度最多
+                {{ bytes(info.estimates.update_batch_bytes) }}。所有分组使用同一个全局梯度裁剪系数。
+              </template>
+              <template v-else>
+                预留内含训练状态 {{ bytes(info.estimates.training_device_bytes) }}、激活
+                {{ bytes(info.estimates.activation_device_bytes) }} 和临时工作区。
+              </template>
             </p>
-            <p>
+            <template v-if="info.effective?.runtime?.low_vram">
+              <p>
+                全部 {{ info.estimates.offloaded_blocks }} 层按需换入，关闭权重预取和额外激活缓存。
+                显存估算不含驱动和 CUDA 上下文，编码、采样的峰值可能不同。
+              </p>
+              <p v-if="info.estimates.projection_host_bytes">
+                另需系统内存存放冻结投影约 {{ bytes(info.estimates.projection_host_bytes) }}、 条件层约
+                {{ bytes(info.estimates.conditioning_host_bytes ?? 0) }}、 梯度约
+                {{ bytes(info.estimates.gradient_host_bytes ?? 0) }}、 优化器状态约
+                {{ bytes(info.estimates.optimizer_host_bytes ?? 0) }}。 请为系统、传输缓冲和缓存留出余量。
+              </p>
+            </template>
+            <p v-else>
               <template v-if="info.effective?.runtime?.auto_offload">
                 启动时会按可用显存调整卸载层数。
               </template>
@@ -361,7 +443,7 @@ function saveNative() {
             <small>{{ f.key }}</small>
           </span>
           <span>{{ f.text || '—' }}</span>
-          <button :disabled="['default', 'service'].includes(f.src)" @click="locate(f.src, f.key)">
+          <button :disabled="['default', 'service'].includes(f.src)" @click="locate(f.src, f.field)">
             {{ f.name }}
           </button>
         </div>
@@ -537,6 +619,23 @@ summary {
 }
 summary::marker {
   color: var(--sub);
+}
+.budget-warning {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 8px 12px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 13px;
+}
+.budget-warning span {
+  flex: 1 1 200px;
+}
+.budget-warning button {
+  margin-left: auto;
 }
 .missing-parts {
   background: var(--warn-bg);

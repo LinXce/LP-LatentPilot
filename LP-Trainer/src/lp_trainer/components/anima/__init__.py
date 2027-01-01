@@ -12,7 +12,7 @@ from ..flow import flow_fields, flow_support
 from ..memory import estimate_flow
 from ..projection_policy import ProjectionPolicy
 from . import assets
-from .spec import BASE, TARGETS, dit_shapes, path, projections
+from .spec import BASE, TARGETS, dit_shapes, path, projections, stage_conditioning
 from .tokens import CONTEXT_FLOOR, lengths
 
 _POLICY = ProjectionPolicy(BASE.depth, TARGETS, projections(), path)
@@ -78,13 +78,20 @@ class Anima(BaseModel):
         # Both text networks live exclusively in the caption worker.
         size = 2 if cfg["training"]["precision"] == "bf16" else 4
         projected = sum(src * dst for src, dst in projections().values())
-        fixed = (sum(math.prod(s) for s in dit_shapes().values()) - BASE.depth * projected) * size
+        shapes = dit_shapes()
+        fixed = (sum(math.prod(s) for s in shapes.values()) - BASE.depth * projected) * size
+        parked = 0
+        if cfg["runtime"].get("low_vram"):
+            parked = sum(math.prod(s) for key, s in shapes.items() if stage_conditioning(key)) * size
         layer = projected * size
         if cfg["runtime"]["base_storage"] != "native":
             layer = projected + sum(dst for _, dst in projections().values()) * 4
-        return estimate_flow(cfg, samples, trainable, max(tokens or 0, CONTEXT_FLOOR), self.stride,
-                             BASE.width, BASE.depth, [layer] * BASE.depth, fixed,
+        plan = estimate_flow(cfg, samples, trainable, max(tokens or 0, CONTEXT_FLOOR), self.stride,
+                             BASE.width, BASE.depth, [layer] * BASE.depth, fixed - parked,
                              scratch=BASE.width**2 * 4 * (4 + size))
+        if parked:
+            plan["conditioning_host_bytes"] = parked
+        return plan
 
     def measure_tokens(self, cfg, parts, samples, *, bind=False, check=None, conditions=None):
         return lengths(parts["tokenizer"], cfg, samples, bind=bind, check=check, stride=self.stride,

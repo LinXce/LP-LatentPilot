@@ -14,7 +14,7 @@ from ...models.attention import retain_attention
 from ...models.norm_rope import normalized_rotary
 from ...models.weights import assign, tensors
 from .assets import canonical
-from .spec import BASE, TARGETS, path
+from .spec import BASE, TARGETS, path, stage_conditioning
 from .tokens import CONTEXT_FLOOR
 
 
@@ -173,6 +173,7 @@ class AnimaDiT(nn.Module):
         self.final_layer.linear = nn.Linear(spec.width, spec.channels, bias=False)
         self.activation_offload = self.preserve_rng = self.retain_attention = False
         self.gradient_checkpointing = True
+        self.pin_checkpoints = True
         self.uncheckpointed_prefix = 0
         self.precompute_modulation = False
         self.preview_kv_budget = None
@@ -231,7 +232,7 @@ class AnimaDiT(nn.Module):
                 # The three frozen shifts, scales and gates depend only on sigma.
                 # Holding them outside checkpoint avoids six repeated projections.
                 prepared = block.modulations(embedded, modulation) if self.precompute_modulation else None
-                with torch.autograd.graph.save_on_cpu(pin_memory=True) if offload else nullcontext():
+                with torch.autograd.graph.save_on_cpu(pin_memory=self.pin_checkpoints) if offload else nullcontext():
                     x = checkpoint(block, x, conditions, prepared, use_reentrant=False,
                                    preserve_rng_state=self.preserve_rng, **options)
             else:
@@ -250,7 +251,7 @@ def _images(part):
 
 
 def load_dit(part, device, dtype, offloaded=0, storage="native", *, spec=BASE,
-             accelerate_compression=False):
+             accelerate_compression=False, low_vram=False):
     with torch.device("meta"):
         model = AnimaDiT(spec)
     if not 0 <= offloaded <= spec.depth:
@@ -259,4 +260,5 @@ def load_dit(part, device, dtype, offloaded=0, storage="native", *, spec=BASE,
     paged = tuple(eligible[:offloaded * len(TARGETS["all"])])
     return assign(model, part, "transformer", device=device, dtype=dtype, on_cpu=paged,
                   storage=storage, items=_images(part), quantize_if=set(eligible).__contains__,
-                  accelerate_compression=accelerate_compression)
+                  accelerate_compression=accelerate_compression,
+                  stream_if=stage_conditioning if low_vram else None)

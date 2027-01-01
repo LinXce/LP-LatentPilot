@@ -5,7 +5,7 @@ from functools import lru_cache
 import torch
 from torch.autograd.function import once_differentiable
 
-from ..models import cuda_ops
+from ..models import cuda_ops, int8_kernels
 from ..models.nvrtc import compile_kernel
 from ..models.quant import FrozenProjection
 from .lora_source import UP
@@ -21,7 +21,10 @@ def _compile(device, rank):
 
 def _launch(kernel, accum, steps, scale, low, up, out, alpha):
     rows, cols = out.shape
-    kernel(grid=(cols // 16, (rows + 63) // 64, 1), block=(32, 4, 1),
+    # Apply the same layout to the addmm probe and real projections.
+    horizontal = cols == 3072 and up.size(1) in (16, 32)
+    height, width, warps = (16, 128, 8) if horizontal else (64, 16, 4)
+    kernel(grid=(cols // width, (rows + height - 1) // height, 1), block=(32, warps, 1),
            args=[accum, steps, scale, int(scale.numel() > 1), low, up, out, rows, cols, float(alpha)])
 
 
@@ -37,7 +40,7 @@ def _matches_addmm(kernel, accum, out, rank, alpha):
     # No second full projection. Limit the BF16 comparison to 8 MiB.
     # Zero row steps isolate the up projection even when the real LoRA is
     # initialized to zero. Never change the actual activations or weights.
-    sample = out[:max(1, 2**22 // cols)]
+    sample = out[:min(accum.size(0), max(1, 2**22 // cols))]
     check = torch.empty_like(sample)
     steps = out.new_zeros(sample.size(0), dtype=torch.float32)
     scale = out.new_ones(1, dtype=torch.float32)
@@ -112,21 +115,61 @@ def supported(x, low, up, base, rank):
     return rows <= 65535 and rows * base.out_features < 2**31
 
 
-def fused(x, frozen_input, low, up, base, alpha, plan):
+def _project_tiles(parts, low, up, base, alpha, plan, cache_rows):
+    """Bound INT32 even for long sequences and wide FFN projections.
+
+    Keep the output in one contiguous BF16 allocation. Close caption lengths
+    share a size class in the allocator, not a live buffer. The unused tail is
+    never passed to an operation or exposed in the returned shape.
+    """
+    codes, rhs, steps, scale = parts
+    rows, cols = codes.size(0), rhs.size(1)
+    capacity = cache_rows if rows <= cache_rows <= rows + rows // 8 else rows
+    out = low.new_empty((capacity, cols))[:rows]
+    low = low.flatten(0, -2)
+    if scale.numel() > 1 and scale.data_ptr() % 8:
+        scale = scale.clone()
+    # Keep the native addmm probe and fallback at the original shape. The
+    # probe only reads from the current integer tile.
+    tile = cuda_ops.int8_tile_rows(cols) if base.low_vram else (640 if rows > 1280 else rows)
+    for start in range(0, rows, tile):
+        group = slice(start, start + tile)
+        accum = cuda_ops.int8_mm(codes[group], rhs)
+        if not start:
+            use_kernel = plan.accepts(accum, out, up.size(1), alpha)
+        if use_kernel:
+            _launch(plan.kernel, accum, steps[group], scale, low[group], up, out[group], alpha)
+        elif int8_kernels.decode(accum, steps[group], scale, False, base.kernels, 0, out=out[group]) is None:
+            # Vector decode is independently optional. The scalar path can
+            # still run when the vector compiler or alignment check declined.
+            out[group].copy_(cuda_ops._decode(accum, steps[group], scale, False, base.kernels))
+        del accum
+    if not use_kernel:
+        # Preserve the native full-shape reduction order on fallback.
+        out.addmm_(low, up.T, alpha=alpha)
+    return out
+
+
+def fused(x, frozen_input, low, up, base, alpha, plan, cache_rows=0):
     # Keep the original tensor identity for share_input. The view is only the
     # autograd edge for dX. No copy or separate quantization for each sibling.
     with torch.no_grad():
-        parts = cuda_ops.int8_accumulate(x, base, False)
-    return Up.apply(frozen_input, low, up, base, alpha, plan, parts)
+        parts = cuda_ops.int8_operands(x, base, False)
+    return Up.apply(frozen_input, low, up, base, alpha, plan, parts, cache_rows)
 
 
 class Up(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x, low, up, base, alpha, plan, parts):
+    def forward(ctx, x, low, up, base, alpha, plan, parts, cache_rows):
         ctx.base, ctx.alpha = base, alpha
         ctx.save_for_backward(low, up)
-        accum, steps, scale = parts
-        cols = accum.size(1)
+        cols = up.size(0)
+        rows = parts[0].size(0)
+        if (base.low_vram and rows * cols > 2**22) or (cols == 16384 and (cache_rows or rows > 1280)):
+            out = _project_tiles(parts, low, up, base, alpha, plan, 0 if base.low_vram else cache_rows)
+            return out.view(*x.shape[:-1], cols)
+        codes, rhs, steps, scale = parts
+        accum = cuda_ops.int8_mm(codes, rhs)
         out = torch.empty_like(accum, dtype=torch.bfloat16)
         if plan.accepts(accum, out, up.size(1), alpha):
             if scale.numel() > 1 and scale.data_ptr() % 8:
@@ -154,4 +197,4 @@ class Up(torch.autograd.Function):
             dup = (grad2.T @ low.flatten(0, -2)).mul_(ctx.alpha)
         if ctx.needs_input_grad[0]:
             dx = cuda_ops.int8_product(grad, ctx.base, True)
-        return dx, dlow, dup, None, None, None, None
+        return dx, dlow, dup, None, None, None, None, None

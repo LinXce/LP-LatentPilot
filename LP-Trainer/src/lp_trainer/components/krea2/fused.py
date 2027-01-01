@@ -4,9 +4,11 @@ from functools import lru_cache
 
 import torch
 from torch.autograd.function import once_differentiable
+from torch.utils.checkpoint import checkpoint
 
 from ...models.cuda_ops import share_input
 from ...models.nvrtc import compile_kernel
+from ...models.quant import FrozenProjection, rotate_groups
 from .spec import FFN, WIDTH
 
 
@@ -172,11 +174,21 @@ def _attention(attn, q, k, v, mask):
                                  attn_mask=mask, backend=backend, parallel_config=parallel)
 
 
-def forward(block, kernels, x, time, angles, mask):
-
+def forward(block, kernels, x, time, angles, mask, *, split_rng=None):
     # Use each original projection, preserving LoRA/LoKr, dropout order and paging.
-    attn, ff = block.attn, block.ff
     mod = time.unflatten(-1, (6, -1)) + block.scale_shift_table
+    if split_rng is not None:
+        # Save a second CPU activation so backward can discard all attention
+        # intermediates before replaying the two 16K-wide FFN branches.
+        x = checkpoint(_attend, block, kernels, x, mod, angles, mask, use_reentrant=False,
+                       preserve_rng_state=split_rng)
+        return checkpoint(_feed, block, kernels, x, mod, use_reentrant=False,
+                          preserve_rng_state=split_rng)
+    return _feed(block, kernels, _attend(block, kernels, x, mod, angles, mask), mod)
+
+
+def _attend(block, kernels, x, mod, angles, mask):
+    attn = block.attn
     z = _Modulated.apply(x, block.norm1.weight, mod, 0, kernels["mod"])
     with share_input(z):
         q = _projected(attn.to_q(z), x).unflatten(-1, (attn.num_heads, attn.head_dim))
@@ -188,9 +200,22 @@ def forward(block, kernels, x, time, angles, mask):
     k = _Rotary.apply(k, attn.norm_k.weight, *angles, kernels["rope"])
     y = _attention(attn, q, k, v, mask)
     y = _Gated.apply(gate, _projected(y.flatten(2), x), 0, kernels["gate"])
-    x = x + mod[..., 2, :] * attn.to_out[0](y)
-    del y, q, k, v, gate
+    return x + mod[..., 2, :] * attn.to_out[0](y)
+
+
+def _feed(block, kernels, x, mod):
+    ff = block.ff
     z = _Modulated.apply(x, block.norm2.weight, mod, 3, kernels["mod"])
     with share_input(z):
         y = _Gated.apply(_projected(ff.gate(z), x), _projected(ff.up(z), x), 1, kernels["gate"])
-    return x + mod[..., 5, :] * ff.down(y)
+    del z
+    down = ff.down
+    # A frozen, rotated down projection does not need the original y for
+    # backward. Release it before materializing the dense BF16 weight. An
+    # adapter on this projection still receives the original activation.
+    if (type(down) is FrozenProjection and down.low_vram and down.rotation
+            and down.kernels is None and not down._forward_hooks and not down._forward_pre_hooks
+            and not down._backward_hooks and not down._backward_pre_hooks):
+        y = rotate_groups(y, down.rotation)
+        return x + mod[..., 5, :] * down(y, pre_rotated=True)
+    return x + mod[..., 5, :] * down(y)

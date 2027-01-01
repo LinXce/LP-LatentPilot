@@ -1,6 +1,43 @@
 """Optional NVRTC kernels for ConvRot-256 and INT32 to BF16 epilogues."""
 
-from .cuda_sources import _CONVERT
+from .cuda_sources import _CONVERT, _ROW_STEP
+
+# Four adjacent BF16 gradients and four channel scales per lane. Keep the
+# FP32 product for the row reduction, then store the INT8 quartet together.
+GRAD_WIDTHS = (3072, 6144, 8192, 16384)
+GRADIENT = _CONVERT + _ROW_STEP + r"""
+template<int width>
+__device__ __forceinline__ void encode_grad(
+        const uint2 *x, const float4 *weights, unsigned *codes, float *steps) {
+    const int start = blockIdx.x * (width / 4) + threadIdx.x;
+    float values[width / 1024][4], peak = 0.f;
+    #pragma unroll
+    for (int j = 0; j < width / 1024; ++j) {
+        uint2 q = x[start + j * 256];
+        float4 w = weights[threadIdx.x + j * 256];
+        float v[4] = {read_bf(q.x) * w.x, read_bf(q.x >> 16) * w.y,
+                      read_bf(q.y) * w.z, read_bf(q.y >> 16) * w.w};
+        #pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            values[j][k] = v[k];
+            peak = fmaxf(peak, isfinite(v[k]) ? fabsf(v[k]) : __int_as_float(0x7f800000));
+        }
+    }
+    float inv = 1.f / row_step(peak, steps);
+    #pragma unroll
+    for (int j = 0; j < width / 1024; ++j) {
+        unsigned packed = 0;
+        #pragma unroll
+        for (int k = 0; k < 4; ++k)
+            packed |= (__float2int_rn(values[j][k] * inv) & 255u) << (8 * k);
+        codes[start + j * 256] = packed;
+    }
+}
+extern "C" __global__ void lp_int8_grad(const uint2 *x, const float4 *weights, unsigned *codes,
+                                        float *steps, int width) {
+""" + "".join(
+    f"    if (width == {w}) encode_grad<{w}>(x, weights, codes, steps);\n" for w in GRAD_WIDTHS
+) + "}\n"
 
 # H4 has -1/2 on the anti-diagonal and +1/2 elsewhere. With 16 consecutive
 # channels per lane, H256 = H4 ⊗ H4 ⊗ H4 ⊗ H4 takes two register butterflies

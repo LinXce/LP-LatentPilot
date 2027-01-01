@@ -98,19 +98,19 @@ extern "C" __global__ void lp_convrot_mma(
 """
 
 
-def _columns(reverse):
-    return 128 if reverse else 64
-
-
 def build(reverse):
-    defines = f"#define REVERSE {int(reverse)}\n#define COLUMNS {_columns(reverse)}\n"
-    return compile_kernel(defines + _SOURCE, "lp_convrot_mma")
+    # SM 12.x can reuse the same input registers across the whole 256-wide
+    # encoding tile. The inverse reads INT32 and benefits from two warps.
+    columns = 128 if reverse else (256 if torch.cuda.get_device_capability()[0] == 12 else 64)
+    defines = f"#define REVERSE {int(reverse)}\n#define COLUMNS {columns}\n"
+    kernel = compile_kernel(defines + _SOURCE, "lp_convrot_mma")
 
+    def launch(x, steps, out):
+        width = out.size(-1)
+        warps = (256 // columns) * ((width + 4095) // 4096)
+        kernel(grid=(out.size(0), 1, 1), block=(32 * warps, 1, 1), args=[x, steps, out, width])
 
-def launch(kernel, x, steps, out, reverse):
-    width = out.size(-1)
-    warps = (256 // _columns(reverse)) * ((width + 4095) // 4096)
-    kernel(grid=(out.size(0), 1, 1), block=(32 * warps, 1, 1), args=[x, steps, out, width])
+    return launch
 
 
 @lru_cache(maxsize=16)
@@ -129,14 +129,14 @@ def matches_native(device, widths, encode, backward, quantize, dequantize):
         q, steps = cuda_ops._encode(rotate_groups(x, 256), weights, False, original)
         codes = torch.empty_like(q)
         scales = torch.empty_like(steps)
-        launch(encode, x, scales, codes, False)
+        encode(x, scales, codes)
         if not torch.equal(q, codes) or not torch.equal(scales, steps):
             return False
         accum = torch.randint(-400000, 400000, x.shape, device=device, dtype=torch.int32, generator=rng)
         dx = cuda_ops._decode(accum, steps, weights, True, original)
         ref = dx.view(-1, 256) @ _rotation(256, device, x.dtype).T
         out = torch.empty_like(dx)
-        launch(backward, accum, steps, out, True)
+        backward(accum, steps, out)
         if not torch.equal(out, ref.view_as(out)):
             return False
     return True

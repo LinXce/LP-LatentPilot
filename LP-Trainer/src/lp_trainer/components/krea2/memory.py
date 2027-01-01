@@ -3,7 +3,7 @@
 import math
 
 from ..memory import activation_budget, estimate_flow, place, prefetch_window
-from .spec import DEPTH, FFN, WIDTH, dimensions, dit_key, dit_shapes, projection
+from .spec import DEPTH, FFN, WIDTH, dimensions, dit_key, dit_shapes, projection, stage_conditioning
 
 
 def estimate(cfg, part, samples, trainable, tokens, stride):
@@ -31,8 +31,16 @@ def estimate(cfg, part, samples, trainable, tokens, stride):
                 for name, size in shapes.items() if not name.startswith(("text_fusion.", "txt_in.")))
     if packed and cfg["runtime"]["compute_mode"] == "fast_bf16":
         fixed += packed * 128 * 16 * 2
-    plan = estimate_flow(cfg, samples, trainable, tokens, stride, WIDTH, DEPTH, layers, fixed,
-                         WIDTH * FFN * (4 + element))
+    scratch = WIDTH * FFN * (4 + element)
+    parked = 0
+    if cfg["runtime"].get("low_vram"):
+        parked = sum(math.prod(s) for key, s in shapes.items() if stage_conditioning(key)) * element
+        scratch = max(scratch, 6 * WIDTH * WIDTH * element)
+    plan = estimate_flow(cfg, samples, trainable, tokens, stride, WIDTH, DEPTH, layers, fixed - parked, scratch)
+    if parked:
+        plan["conditioning_host_bytes"] = parked
+        if cfg["runtime"]["compute_mode"] != "deterministic" and cfg["runtime"].get("kernel_mode") != "legacy":
+            plan["checkpoint_host_bytes"] *= 2
     if packed:
         plan["nvfp4_projections"] = packed
     return plan

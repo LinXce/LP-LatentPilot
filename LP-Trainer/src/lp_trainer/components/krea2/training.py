@@ -11,6 +11,7 @@ from ...models.paging import available_host_bytes, enable_prefetch
 from ...models.quant import FrozenProjection
 from ...models.qwen_vae import Images
 from ..flow import FlowSession
+from ..memory import device_space
 from .backbone import load_dit
 from .memory import placement, retention
 from .spec import PATHS, projection
@@ -38,23 +39,23 @@ class KreaSession(FlowSession):
         mode = runtime["compute_mode"]
         kernels = build_kernels(device, True, run.emit) if mode == "fast_int8" else None
         self.fused = bool(kernels)
-        free = torch.cuda.mem_get_info(device)[0] if device.type == "cuda" else None
+        physical, free = device_space(device, runtime)
         count, need, prefetch, pinned, staging = placement(run.resources, runtime, free, available_host_bytes())
         self.offloaded = count
         options = cfg[run.adapter.id]
         first = min(min(g.get("blocks", []), default=0) for g in options.get("groups") or [options])
         retained, extra = retention(run.resources, cfg, first, (free or 0) - need - prefetch)
-        run.emit("memory_plan", **run.selection.ids, **run.resources, free_device_bytes=free,
-                 selected_offload_blocks=count, estimated_after_offload_bytes=need + prefetch + extra,
+        run.emit("memory_plan", **run.selection.ids, **run.resources, free_device_bytes=physical,
+                 planning_device_bytes=free, selected_offload_blocks=count, estimated_after_offload_bytes=need + prefetch + extra,
                  retained_attention_blocks=retained, retention_bytes=extra,
                  prefetch_device_bytes=prefetch, prefetch_host_bytes=pinned,
                  compute_mode=mode, staging=staging)
-        if free is not None and need > free:
-            run.emit("warning", message="预计显存不足，可开启自动卸载、改用 INT8 存储或减小批次，仍按配置运行")
+        self.warn_memory(free, need)
         model = load_dit(run.parts["transformer"], device, dtype, count, runtime["base_storage"],
-                         accelerate_compression=mode != "deterministic")
+                         accelerate_compression=mode != "deterministic", low_vram=runtime.get("low_vram", False))
         model.gradient_checkpointing = train["gradient_checkpointing"]
         model.activation_offload = runtime["activation_offload"]
+        model.split_checkpoint = runtime.get("low_vram", False)
         model.first_adapted = first
         model.retained_attention_blocks = retained
         if mode == "fast_bf16" and run.resources.get("nvfp4_projections"):

@@ -176,6 +176,38 @@ class ServiceChecks(unittest.TestCase):
                 self.assertEqual(model.sources["model.transformer"], "dit")
                 self.assertEqual(model.cfg["model"], after.cfg["model"])
 
+    def test_memory_policy_survives_native_and_graph_roundtrip_without_rewriting_manual_values(self):
+        raw = copy.deepcopy(self.raw)
+        raw["runtime"].update(device="cuda", low_vram=True, vae_encode_cpu=True, offload_blocks=1, auto_offload=False,
+                              activation_offload=False, activation_cache_mib=256, vae_tiling=False)
+        flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        original = copy.deepcopy(flow)
+        compiled = self.compile(flow)
+        report, identity = inspect_branch(self.roots, compiled)
+        self.assertEqual(flow, original)
+        self.assertEqual(report["sources"]["runtime.low_vram"], "runtime")
+        self.assertEqual(report["effective"], compiled.cfg)
+        self.assertEqual(report["estimates"]["offloaded_blocks"], 2)
+        self.assertEqual(identity["config"], compiled.key)
+        r = compiled.cfg["runtime"]
+        self.assertTrue(r["activation_offload"] and r["auto_offload"] and r["vae_tiling"])
+        self.assertEqual(r["activation_cache_mib"], 0)
+        self.assertTrue(tomllib.loads(compiled.native)["runtime"]["low_vram"])
+        self.assertTrue(tomllib.loads(compiled.native)["runtime"]["vae_encode_cpu"])
+        self.assertEqual(self.compile(import_native(self.roots, compiled.native)).cfg, compiled.cfg)
+        self.expand(flow, "runtime", "precision")
+        self.assertEqual(self.compile(flow).cfg, compiled.cfg)
+        self.expand(flow, "runtime", "cache")
+        split = self.compile(flow)
+        self.assertEqual(split.sources["runtime.vae_encode_cpu"], "cache")
+        self.assertEqual(split.cfg, compiled.cfg)
+        blocks(flow)["runtime"]["params"]["runtime.low_vram"] = False
+        regular = self.compile(flow)
+        self.assertNotEqual(regular.key, compiled.key)
+        self.assertEqual(regular.cfg["runtime"]["activation_cache_mib"], 256)
+        self.assertTrue(regular.cfg["runtime"]["vae_encode_cpu"])
+        self.assertFalse(regular.cfg["runtime"]["auto_offload"])
+
     def test_policy_has_one_owner_and_accepts_a_legacy_inline_precision(self):
         precision = self.expand(self.flow, "runtime", "precision")
         precision["runtime.kernel_mode"] = "experimental"

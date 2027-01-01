@@ -152,6 +152,22 @@ class PreparationTests(unittest.TestCase):
         with self.assertRaisesRegex(UserError, "改变"):
             reader.tensor(first, "latents", "cpu")
 
+    def test_cpu_image_cache_does_not_initialize_cuda_and_reports_only_actual_encoding(self):
+        cfg = config.load(self.path)
+        cfg["runtime"].update(device="cuda", vae_encode_cpu=True, low_vram=True)
+        run = prepare(cfg)
+        events = []
+        run.emit = lambda kind, **kw: events.append((kind, kw))
+        with patch.object(torch.cuda, "is_available", side_effect=AssertionError("unexpected CUDA access")):
+            self.assertEqual(encode(run, "latents"), 0)
+            self.assertEqual(events[-1][1]["encoding_device"], "cpu")
+            self.assertNotIn("peak_allocated_mib", events[-1][1])
+            self.assertEqual(run.cfg["runtime"]["device"], "cuda")
+            self.assertEqual(encode(run, "latents"), 0)
+            complete = events[-1][1]
+            self.assertEqual(complete["hits"], complete["items"])
+            self.assertIsNone(complete["encoding_device"])
+
     def test_partial_encoder_batch_rebuild_preserves_slots_and_values(self):
         from PIL import Image
 

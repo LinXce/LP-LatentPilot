@@ -43,6 +43,11 @@ class ManagerPackageTests(unittest.TestCase):
             output = subprocess.run(args, cwd=root, check=True, capture_output=True, timeout=30,
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self.assertEqual(json.loads(output.stdout), json.loads(json.dumps(schema("moss_image_sft", "lokr"))))
+            help_text = subprocess.run([*args[:5], "--help"], cwd=root, check=True, capture_output=True,
+                                       timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self.assertIn(b"schema", help_text.stdout)
+            self.assertNotIn(b"agent", help_text.stdout)
+            self.assertNotIn(b"serve", help_text.stdout)
             entry = target / "src/lp_trainer/models/moss.py"
             entry.write_text("", encoding="utf8")
             self.assertNotEqual(expected, signature(target))

@@ -2,6 +2,7 @@
 
 from importlib.metadata import version
 
+from ..data.encoding_plan import vae_device
 from ..files import UserError
 
 
@@ -11,7 +12,8 @@ def cache_precision(cfg, device):
 
 def cache_key(cfg, parts):
     runtime = cfg["runtime"]
-    return ("qwen-image-2d-v1", runtime["device"], cache_precision(cfg, runtime["device"]),
+    device = vae_device(runtime)
+    return ("qwen-image-2d-v1", device, cache_precision(cfg, device),
             parts["vae"]["digest"], version("torch"), version("diffusers"), version("pillow"),
             runtime["vae_tiling"], runtime.get("vae_batch_size", 1))
 

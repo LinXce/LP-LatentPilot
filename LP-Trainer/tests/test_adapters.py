@@ -201,7 +201,9 @@ class AdapterTests(unittest.TestCase):
         schema = config.schema(BASE.id, "lora")
         rules = schema["compatibility"]["requirements"]
         modes = schema["fields"]["runtime.compute_mode"]["choices"]
-        self.assertEqual(len(rules), 2 + 2 * (len(modes) - 1))
+        self.assertEqual(len(rules), 4 + 2 * (len(modes) - 1))
+        self.assertEqual([r["requires"] for r in rules if r["when"] == {"runtime.low_vram": True}],
+                         [{"runtime.device": "cuda"}, {"training.gradient_checkpointing": True}])
         for rule in rules:
             options = config.load(self.legacy)
             options["runtime"]["device"] = "cuda"

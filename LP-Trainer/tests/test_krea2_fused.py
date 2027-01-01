@@ -16,6 +16,7 @@ from lp_trainer.components.krea2.backbone import _coordinates
 from lp_trainer.components.krea2.training import _use_fused_blocks
 from lp_trainer.methods.lokr import LoKrLinear
 from lp_trainer.methods.lora import LoRALinear
+from lp_trainer.models.quant import FrozenProjection
 from lp_trainer.runtime import training_math
 
 
@@ -144,6 +145,33 @@ class KreaFused(unittest.TestCase):
                 self.compare(fn(gate) * value, fused._Gated.apply(gate, value, silu, self.kernels["gate"]),
                              *inputs)
 
+    def test_early_release_of_rotated_ffn_keeps_forward_and_input_gradients(self):
+        def linear():
+            return nn.Linear(6144, 256, bias=False, device=self.device, dtype=torch.bfloat16).requires_grad_(False)
+
+        down = FrozenProjection(torch.randint(-100, 100, (6144, 256), dtype=torch.int8),
+                                scale=torch.full((6144,), .0001), rotation=256)
+        ff = SimpleNamespace(up=linear(), gate=linear(), down=down)
+        block = SimpleNamespace(ff=ff, norm2=SimpleNamespace(weight=torch.zeros(6144, device=self.device)))
+        x = self.values(2, 17, 6144).detach().requires_grad_()
+        mod = self.values(2, 1, 6, 6144).detach() * .25
+        dy = torch.randn_like(x)
+
+        def run():
+            y = fused._feed(block, self.kernels, x, mod)
+            return y.detach(), torch.autograd.grad(y, x, dy)[0]
+
+        ref = run()
+        down.low_vram = True
+        with patch.object(down, "forward", wraps=down.forward) as call:
+            actual = run()
+            self.assertTrue(call.call_args.kwargs["pre_rotated"])
+        for got, target in zip(actual, ref, strict=True):
+            self.assertTrue(torch.equal(got, target))
+        with down.register_forward_pre_hook(lambda *args: None), patch.object(down, "forward", wraps=down.forward) as call:
+            run()
+            self.assertFalse(call.call_args.kwargs.get("pre_rotated"))
+
     def test_partial_blocks_checkpointing_mask_dropout_and_cpu_offload(self):
         from diffusers.models.transformers.transformer_krea2 import Krea2RotaryPosEmbed, Krea2TransformerBlock
 
@@ -165,10 +193,11 @@ class KreaFused(unittest.TestCase):
         self.assertFalse(fused.eligible(block, x, time.clone().requires_grad_(), angles))
         grad = torch.randn_like(x)
 
-        def run(fn):
+        def run(fn, split=False):
             torch.cuda.manual_seed(42)
             with torch.autograd.graph.save_on_cpu(pin_memory=True):
-                result = checkpoint(fn, x, time, angles, mask, use_reentrant=False, preserve_rng_state=True)
+                result = (fn(x, time, angles, mask, split_rng=True) if split else
+                          checkpoint(fn, x, time, angles, mask, use_reentrant=False, preserve_rng_state=True))
             trainable = [p for p in block.parameters() if p.requires_grad]
             return result.detach(), *torch.autograd.grad(result, trainable, grad)
 
@@ -186,6 +215,9 @@ class KreaFused(unittest.TestCase):
                 block.set_submodule(name, adapter)
                 regular = run(block)
                 optimized = run(partial(fused.forward, block, self.kernels))
+                compact = run(partial(fused.forward, block, self.kernels), split=True)
+                for actual, ref in zip(compact, optimized, strict=True):
+                    torch.testing.assert_close(actual, ref, rtol=.01, atol=.001)
                 for ref, actual in zip(regular, optimized, strict=True):
                     relative = (ref.float() - actual.float()).norm() / ref.float().norm().clamp_min(1.e-9)
                     self.assertLess(relative.item(), .01, name)

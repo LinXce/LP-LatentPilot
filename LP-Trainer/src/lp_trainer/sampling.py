@@ -9,6 +9,7 @@ import torch
 from PIL import Image, PngImagePlugin
 
 from . import __version__
+from .components.memory import device_space
 from .files import UserError, atomic_file
 from .models.encoders import Images
 from .plan import preview_due as due  # noqa: F401 - compatibility for preview callers
@@ -78,11 +79,12 @@ def denoise(run, model, reader, device, step, index, *, schedule=None):
 def decode(run, latent, device, *, image_factory=None, cache=None):
     factory = image_factory or Images
     policy = run.cfg["sample"]["decode_device"]
-    if policy == "cpu":
+    runtime = run.cfg.get("runtime", {})
+    if policy == "cpu" or (policy == "auto" and runtime.get("low_vram")):
         device = torch.device("cpu")
-    if policy == "auto" and device.type == "cuda" and torch.cuda.mem_get_info(device)[0] < 2 * 2**30:
+    if policy == "auto" and device.type == "cuda" and device_space(device, runtime)[1] < 2 * 2**30:
         torch.cuda.empty_cache()
-        if torch.cuda.mem_get_info(device)[0] < 2 * 2**30:
+        if device_space(device, runtime)[1] < 2 * 2**30:
             device = torch.device("cpu")
 
     def apply(target):
@@ -95,7 +97,7 @@ def decode(run, latent, device, *, image_factory=None, cache=None):
         if cache is not None:
             # Never keep a decoder across training updates. Leave headroom
             # for subsequent denoising even when prompt lengths differ.
-            if target.type == "cpu" or torch.cuda.mem_get_info(target)[0] >= 3 * 2**30:
+            if target.type == "cpu" or device_space(target, runtime)[1] >= 3 * 2**30:
                 cache[target] = decoder
             else:
                 cache.clear()

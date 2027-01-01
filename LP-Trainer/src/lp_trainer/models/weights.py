@@ -9,6 +9,46 @@ from .inputs import canonical_key
 from .quant import FrozenProjection, compress
 
 
+class _HostLinear(nn.Linear):
+    """Frozen, infrequent conditioning projections, including biased layers."""
+
+    def forward(self, x):
+        bias = self.bias.to(x.device, non_blocking=True) if self.bias is not None else None
+        return torch.nn.functional.linear(x, self.weight.to(x.device, non_blocking=True), bias)
+
+
+def _stream_linears(model, select):
+    if select is None:
+        return ()
+    # Change only explicitly selected plain Linear leaves prior to loading.
+    # Their names, state dicts and type checks stay compatible with adapters.
+    names = set()
+    for name, layer in list(model.named_modules()):
+        if name and type(layer) is nn.Linear and select(name):
+            parked = _HostLinear(layer.in_features, layer.out_features, layer.bias is not None, device="meta")
+            # Decoder layers may already have file-backed weights. Preserve
+            # the original tensor objects and training flag in both cases.
+            parked.weight, parked.bias = layer.weight, layer.bias
+            parked.train(layer.training)
+            model.set_submodule(name, parked, strict=True)
+            names.add(name)
+    return names
+
+
+def stream_text_projections(layer):
+    """Leave Qwen projection parameters on the host between calls.
+
+    Other layer tensors (norms, convolution, decay) still move together.
+    File-backed projections are restored by functional_call without copying.
+    """
+    names = _stream_linears(layer, lambda _: True)
+    for name, part in layer.named_modules():
+        if type(part) is FrozenProjection and not part.embedding:
+            part.low_vram = True
+            names.add(name)
+    return names
+
+
 def tensors(part, kind):
     auxiliary = set(part.get("auxiliary", ()))
     for filename in part["shards"]:
@@ -39,8 +79,9 @@ def tensors(part, kind):
 
 
 def assign(model, part, kind, *, device="cpu", dtype=None, on_cpu=(), storage="native",
-           items=None, quantize_if=None, fp32_if=None, accelerate_compression=False):
+           items=None, quantize_if=None, fp32_if=None, accelerate_compression=False, stream_if=None):
     """Accept an architecture-specific, bounded tensor iterator without an extra state copy."""
+    streamed = _stream_linears(model, stream_if)
     expected = {key: v.shape for key, v in model.state_dict().items()}
     state, replacements = {}, {}
     model.requires_grad_(False)
@@ -62,7 +103,7 @@ def assign(model, part, kind, *, device="cpu", dtype=None, on_cpu=(), storage="n
         if (key not in expected or key in state or key in replacements or expected[key] != shape):
             raise UserError(f"{kind} 中的张量未匹配 {key} {tuple(shape)}")
         paged = key.startswith(on_cpu)
-        where = "cpu" if paged else device
+        where = "cpu" if paged or (streamed and key.rpartition(".")[0] in streamed) else device
         keep_float = fp32_if(key) if fp32_if is not None else key == "rope.bands"
         target = torch.float32 if keep_float else dtype or value.dtype
         if not extras and not value.is_floating_point():

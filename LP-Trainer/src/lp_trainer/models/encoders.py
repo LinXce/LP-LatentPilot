@@ -2,17 +2,19 @@
 
 import shutil
 import tempfile
+from itertools import chain
 from pathlib import Path
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 
+from ..components.memory import device_space
 from ..data.samples import read_pixels
 from ..data.tokens import valid_token_count
 from ..files import UserError
 from .text_attention import attention_context
-from .weights import assign
+from .weights import assign, stream_text_projections
 
 
 class Images:
@@ -81,15 +83,37 @@ class Images:
 class _StreamDecoder(nn.Module):
     """Retain one file-backed CPU copy and transfer one decoder layer per call."""
 
-    def __init__(self, layer, device):
+    def __init__(self, layer, device, *, compact=False):
         super().__init__()
         self.layer = layer
         self.device = device
+        self.streamed = stream_text_projections(layer) if compact else ()
 
     def forward(self, *args, **kwargs):
-        weights = {name: p.to(self.device) for name, p in self.layer.named_parameters()}
-        weights.update({k: v.to(self.device) for k, v in self.layer.named_buffers()})
+        items = chain(self.layer.named_parameters(), self.layer.named_buffers())
+        weights = {name: v if name.rpartition(".")[0] in self.streamed else v.to(self.device)
+                   for name, v in items}
         return torch.func.functional_call(self.layer, weights, args, kwargs, strict=True)
+
+
+def place_text_layers(layers, device, runtime, emit):
+    """Share the CUDA residency policy across all three Qwen text workers."""
+    paged = 0
+    if device.type == "cuda":
+        low = runtime.get("low_vram", False)
+        budget = 0
+        if not low:
+            _, free = device_space(device, runtime)
+            budget = max(0, free - int(runtime["text_reserve_gib"] * 2**30))
+        for i, layer in enumerate(layers):
+            size = sum(t.nbytes for t in layer.state_dict().values())
+            if not low and size <= budget:
+                layer.to(device)
+                budget -= size
+            else:
+                layers[i] = _StreamDecoder(layer, device, compact=low)
+                paged += 1
+    emit("text_encoder", layers=len(layers), offloaded=paged)
 
 
 def _tokenizer(part):
@@ -133,18 +157,7 @@ class Captions:
         if device.type == "cuda":
             text.norm.to(device)
             text.rotary_emb.to(device)
-            reserve = int(cfg["runtime"]["text_reserve_gib"] * 2**30)
-            budget = max(0, torch.cuda.mem_get_info(device)[0] - reserve)
-            paged = 0
-            for i, layer in enumerate(text.layers):
-                size = sum(p.nbytes for p in layer.state_dict().values())
-                if size <= budget:
-                    layer.to(device)
-                    budget -= size
-                else:
-                    text.layers[i] = _StreamDecoder(layer, device)
-                    paged += 1
-            self.emit("text_encoder", layers=len(text.layers), offloaded=paged)
+            place_text_layers(text.layers, device, cfg["runtime"], self.emit)
         self.model.eval()
 
     def preflight(self, samples, stopping):

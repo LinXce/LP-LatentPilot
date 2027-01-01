@@ -181,6 +181,35 @@ class ModeTests(unittest.TestCase):
         cfg["training"]["gradient_checkpointing"] = False
         self.assertEqual(choose(), (False, 0, 0))
 
+    def test_gate_retention_obeys_previous_budget_and_explicit_disables(self):
+        from lp_trainer.components.moss_image.memory import gate_retention
+
+        cfg = self.cfg(compute_mode="fast_int8")
+        cfg["lora"].update(rank=32, blocks=list(range(10, 42)))
+        dit = dict(DIT, dim=3072, ffn_dim=8192, num_heads=24, num_layers=42)
+        plan = {"microbatch_token_rows": 4417}
+
+        def select(cap):
+            cfg["runtime"]["activation_cache_mib"] = cap
+            _, keep, budget = retention(plan, cfg, dit, 12000 * MIB, 0, fused=True)
+            gates, cost = gate_retention(plan, cfg, dit, keep, budget)
+            self.assertLessEqual(cost, budget)
+            self.assertLessEqual(budget, cap * MIB)
+            return gates
+
+        self.assertEqual(select(0), 0)
+        self.assertEqual(select(900), 0)
+        self.assertTrue(0 < select(3000) < 32)
+        self.assertEqual(select(6700), 32)
+        self.assertEqual(select(12000), 0)
+        for part, key, value in (("lora", "dropout", .1), ("lora", "mod_rank", 8),
+                                 ("runtime", "activation_offload", True),
+                                 ("runtime", "kernel_mode", "legacy"),
+                                 ("runtime", "compute_mode", "fast_bf16"),
+                                 ("training", "gradient_checkpointing", False)):
+            with patch.dict(cfg[part], {key: value}):
+                self.assertEqual(select(6700), 0, (part, key))
+
     def test_prefetch_never_spends_the_training_reserve(self):
         plan = {"layer_bytes": [100 * MIB] * 4, "checkpoint_host_bytes": 1000 * MIB}
         need = 6000 * MIB

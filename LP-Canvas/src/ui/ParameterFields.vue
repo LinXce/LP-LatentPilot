@@ -17,6 +17,8 @@ import PathPicker from './PathPicker.vue'
 import LayerPicker from './LayerPicker.vue'
 import ProjectionPicker from './ProjectionPicker.vue'
 import SizeMode from './SizeMode.vue'
+import VramPicker from './VramPicker.vue'
+import { budgetKey } from '../flow/vramPresets'
 import SizeNote from './SizeNote.vue'
 const props = withDefaults(
   defineProps<{
@@ -64,10 +66,12 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         o.f.type === 'list' ||
         o.f.path ||
         isSize(o.key) ||
+        o.key === budgetKey ||
         ['model.search_dirs', 'data.fixed_caption', 'sample.negative_prompt'].includes(o.key),
     }"
   >
     <div v-if="sections && !i && o.order !== 99" class="section-name">常用设置</div>
+    <VramPicker v-if="current.kind === 'runtime' && o.key === budgetKey" :node="current" />
     <div
       :id="prefix + 'field-' + o.key"
       :data-parameter="o.key"
@@ -123,6 +127,13 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
         {{ o.f.detail }}
         <br />
         {{ o.key }} · 默认 {{ display(o.f.default) || '空' }}
+      </p>
+      <p v-if="o.key === 'runtime.low_vram' && o.value && help !== o.key" class="detail">
+        需 CUDA 和梯度重算。逐层换入、卸载激活、分块编码，自动解码使用
+        CPU。占用更多内存，训练较慢。关闭后恢复原显存设置。
+      </p>
+      <p v-if="o.key === 'runtime.vae_encode_cpu' && o.value && help !== o.key" class="detail">
+        图像在 CPU 上编码，首次准备较慢。此选项独立于显存优先，不影响文本编码和训练设备。
       </p>
       <p
         v-if="o.key === 'runtime.compute_mode' && modeReasons"
@@ -232,6 +243,9 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
       </div>
       <p v-if="rejection?.key === o.key" role="alert" class="field-rejection">
         {{ rejection.message }}，已保留原值。
+      </p>
+      <p v-if="o.key === budgetKey && help !== o.key" class="detail">
+        0 跟随可用显存。实际峰值可能超过预算。
       </p>
       <SizeNote v-if="isSize(o.key)" :node="current" :value="Number(o.value)" />
     </div>

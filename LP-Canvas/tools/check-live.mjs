@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { loadNative, http } from './flows.mjs'
+import { templates } from '../src/flow/templates.ts'
+import { filterTemplates, previousPlacement } from '../src/flow/templateSearch.ts'
+import { loadNative, http, waitUntil } from './flows.mjs'
 import { withPage } from './with-engine.mjs'
 
 const file = process.argv[2]
@@ -16,12 +18,60 @@ const {
   steps,
   rank,
   projections,
-  template,
+  template: requestedTemplate,
+  tier: requestedTier,
   cacheBudget,
+  lowVram: requestedLowVram,
   kernelMode,
   libraryRoundTrip,
 } = JSON.parse(await readFile(resolve(file), 'utf8'))
+// Resolve historical manifests to their base recipe, then apply the requested
+// placement through the same runtime selector as an interactive user.
+const matches = requestedTemplate ? filterTemplates(templates, requestedTemplate) : []
+if (requestedTemplate)
+  assert.equal(matches.length, 1, 'Unknown or ambiguous template: ' + requestedTemplate)
+const template = matches[0]?.title
+const legacyTier = previousPlacement(templates, requestedTemplate ?? '')
+if (legacyTier && requestedTier)
+  assert.equal(requestedTier, legacyTier, 'Conflicting manifest and template tiers')
+const tier = requestedTier ?? legacyTier
+const lowVram = requestedLowVram ?? (tier === 'low' || tier === 'ultra')
 const content = await readFile(resolve(native), 'utf8')
+const moss = model?.startsWith('moss_image_')
+const budget = { g24: 21, g16: 13, g8: 6, g4: 2.75 }[tier]
+if (tier) {
+  assert.ok(template && adapter === 'lora' && (budget || ['regular', 'low', 'ultra'].includes(tier)))
+  assert.equal(lowVram, ['low', 'ultra'].includes(tier))
+}
+function checkRecipe(config) {
+  const { training: t, runtime: r, data, lora } = config
+  const ultra = tier === 'ultra'
+  assert.equal(config.components.base_model, model)
+  assert.equal(r.low_vram, lowVram)
+  if (budget) {
+    assert.equal(r.vram_budget_gib, budget)
+    assert.equal(r.auto_offload, true)
+    assert.equal(r.activation_offload, tier === 'g4')
+    assert.equal(r.train_reserve_gib, { g4: 1.625, g8: moss ? 2.75 : 3.5, g16: 4.5, g24: 4.5 }[tier])
+  }
+  assert.equal(r.vae_encode_cpu, ultra)
+  assert.equal(data.resolution, ultra ? 512 : 1024)
+  assert.equal(lora.rank, (model === 'krea2' ? 16 : 32) / (ultra ? 2 : 1))
+  assert.equal(lora.alpha, lora.rank * (moss ? 4 : 1))
+  assert.equal(lora.targets, moss ? 'all' : 'attention')
+  assert.equal(t.optimizer, moss ? 'muon' : 'adamw')
+  assert.equal(r.compute_mode, model === 'anima' ? 'fast_bf16' : 'fast_int8')
+  assert.equal(t.batch_size, 1)
+  if (moss) {
+    assert.deepEqual(
+      lora.blocks,
+      Array.from({ length: 32 }, (_, i) => 10 + i),
+    )
+    assert.equal(t.ema_device, lowVram || tier === 'g4' || tier === 'g8' ? 'cpu' : 'device')
+    assert.equal(t.warmup_ratio, 0.05)
+    assert.equal(data.max_tokens, 4096)
+  }
+}
 assert.ok(model && adapter && steps > 0 && Number.isSafeInteger(steps))
 assert.ok(roots.models?.length && roots.data?.length && roots.output?.length)
 if (libraryRoundTrip)
@@ -37,8 +87,21 @@ const home = await mkdtemp(resolve('local', 'live-' + model + '-'))
 async function loadTemplate(page, api) {
   const source = await api('/workflows/import', { native: content })
   await page.locator('.flowname').click()
-  await page.locator('.file-menu').getByText(template, { exact: true }).click()
+  await page.locator('.file-menu').getByRole('button', { name: template, exact: true }).click()
   await page.locator('.flowname').getByText(template, { exact: true }).waitFor()
+  if (budget) {
+    const picker = page.locator('.block.runtime .vram-select')
+    await picker.selectOption(tier)
+    assert.equal(await picker.inputValue(), tier)
+    await picker.blur()
+  }
+  if (tier === 'low') {
+    await page.locator('.block.train header strong').click()
+    await page.getByPlaceholder('搜索参数 / 原生字段').fill('training.ema_device')
+    await page.locator('[id="in-training.ema_device"]').selectOption('cpu')
+    await page.locator('.block.runtime header strong').click()
+    await page.locator('[id="in-runtime.low_vram"]').click()
+  }
   const download = page.waitForEvent('download')
   await page.keyboard.press('Control+s')
   const workflow = JSON.parse(await readFile(await (await download).path(), 'utf8'))
@@ -60,6 +123,43 @@ async function loadTemplate(page, api) {
     const original = source.nodes.find((n) => n.kind === kind)?.params ?? {}
     const target = workflow.nodes.find((n) => n.kind === kind).params
     for (const key of fields) if (original[key]) target[key] = original[key]
+  }
+  if (tier) {
+    // Verify the original schedule before explicitly shortening this isolated run.
+    const { id } = await api('/checks', { flow: workflow, target: workflow.target })
+    const report = await waitUntil(async () => {
+      const result = await api('/checks/' + id)
+      return result.state !== 'checking' && result
+    }, 180000)
+    assert.equal(report.state, 'ready', JSON.stringify(report.error ?? report.reason))
+    checkRecipe(report.effective)
+    if (budget) {
+      assert.equal(report.estimates.budget_device_bytes, budget * 2 ** 30)
+      console.log(
+        'PREFLIGHT',
+        tier,
+        report.estimates.offloaded_blocks,
+        report.estimates.estimated_device_bytes / 2 ** 20,
+      )
+    }
+    const train = workflow.nodes.find((n) => n.kind === 'train').params
+    if (moss) {
+      assert.equal(report.effective.training.max_epochs, 50)
+      assert.equal(report.effective.training.save_every_epochs, 4)
+      delete train['training.max_epochs']
+    } else {
+      assert.equal(report.effective.training.max_steps, 20)
+      assert.equal(report.effective.training.save_every, 10)
+    }
+    assert.ok(steps <= report.plan.total_steps)
+    train['training.max_steps'] = steps
+    console.log(
+      'PASS original template preflight',
+      template,
+      report.plan.total_steps,
+      'updates, test limit',
+      steps,
+    )
   }
   workflow.name += ' · 本机验证'
   await page
@@ -173,9 +273,25 @@ await withPage(
     if (model === 'anima' || model === 'krea2') {
       await page.locator('.token-stats summary').click()
       const lengths = await page.locator('.token-stats').innerText()
-      assert.match(lengths, model === 'anima' ? /T5.*Qwen3 最长[\s\S]*512/ : /5 个模板后缀/)
+      assert.match(
+        lengths,
+        model === 'anima' ? (tier ? /T5.*Qwen3 最长/ : /T5.*Qwen3 最长[\s\S]*512/) : /5 个模板后缀/,
+      )
       await page.locator('.memory-estimate summary').click()
-      assert.match(await page.locator('.memory-estimate').innerText(), /训练预留/)
+      assert.match(await page.locator('.memory-estimate').innerText(), lowVram ? /显存优先/ : /训练预留/)
+    }
+    if (lowVram) {
+      const memory = page.locator('.memory-estimate')
+      if (!(await memory.evaluate((el) => el.open))) await memory.locator('summary').click()
+      assert.match(await memory.innerText(), /显存优先.*[\s\S]*单组梯度最多/)
+      await memory.scrollIntoViewIfNeeded()
+    }
+    if (budget) {
+      assert.ok((await page.locator('.submit-summary').innerText()).includes('预算 ' + budget + ' GiB'))
+      const memory = page.locator('.memory-estimate')
+      if (!(await memory.evaluate((el) => el.open))) await memory.locator('summary').click()
+      assert.match(await memory.innerText(), /按预算规划[\s\S]*显存预算[\s\S]*预计卸载/)
+      await memory.scrollIntoViewIfNeeded()
     }
     await page.screenshot({ path: resolve(home, 'preflight.png') })
     await click('原生 TOML')
@@ -184,6 +300,11 @@ await withPage(
     assert.ok(submitted.includes('adapter = "' + adapter + '"'))
     assert.match(submitted, /offline = true/)
     assert.equal(Number(submitted.match(/max_steps = (\d+)/)?.[1]), steps)
+    if (budget) {
+      assert.ok(submitted.includes('vram_budget_gib = ' + budget))
+    }
+    if (lowVram) assert.match(submitted, /^low_vram = true/m)
+    if (tier === 'ultra') assert.match(submitted, /^vae_encode_cpu = true/m)
     await click('排队运行')
     const status = page.locator('.run-body')
     await status.waitFor()
@@ -211,7 +332,8 @@ await withPage(
     assert.equal(actual.training.max_steps, steps)
     if (rank !== undefined) assert.equal(actual[adapter].rank, rank)
     if (projections) assert.deepEqual(actual[adapter].projections, projections)
-    if (template) {
+    if (tier) checkRecipe(actual)
+    else if (template) {
       assert.equal(actual[adapter].targets, 'attention')
       assert.equal(actual.data.resolution, 1024)
       assert.equal(actual.training.save_every, 10)
@@ -219,6 +341,12 @@ await withPage(
       assert.equal(actual.runtime.compute_mode, model === 'anima' ? 'fast_bf16' : 'fast_int8')
     }
     if (cacheBudget !== undefined) assert.equal(actual.runtime.activation_cache_mib, cacheBudget)
+    if (lowVram) {
+      const r = actual.runtime
+      assert.ok(r.low_vram && r.auto_offload && r.activation_offload && r.vae_tiling)
+      assert.equal(r.activation_cache_mib, 0)
+      assert.equal(actual.training.gradient_checkpointing, true)
+    }
     if (kernelMode !== undefined) {
       assert.equal(actual.runtime.kernel_mode, kernelMode)
       const start = JSON.parse(await readFile(resolve(row.directory, 'training.started'), 'utf8'))
@@ -251,6 +379,42 @@ await withPage(
     const result = JSON.parse(await readFile(resolve(row.directory, 'result.json'), 'utf8'))
     assert.equal(result.updated, steps)
     assert.equal(result.sample_errors, 0)
+    if (tier) {
+      const lines = (await readFile(resolve(row.directory, 'events.jsonl'), 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+      if (budget) {
+        const plan = lines.find((e) => e.event === 'memory_plan')
+        assert.equal(plan.budget_device_bytes, budget * 2 ** 30)
+        assert.ok(plan.planning_device_bytes <= Math.min(plan.free_device_bytes, plan.budget_device_bytes))
+        console.log(
+          'PLACEMENT',
+          tier,
+          plan.selected_offload_blocks,
+          plan.estimated_after_offload_bytes / 2 ** 20,
+          plan.planning_device_bytes / 2 ** 20,
+        )
+      }
+      const stages = lines.filter((e) => e.event === 'stage' && e.status === 'completed')
+      for (const [name, where] of [
+        ['cache-latents', tier === 'ultra' ? 'cpu' : 'cuda'],
+        ['cache-text', 'cuda'],
+      ]) {
+        const stage = stages.find((e) => e.stage === name)
+        assert.ok(stage)
+        assert.equal(stage.encoding_device, stage.hits === stage.items ? null : where)
+        if (where === 'cpu') assert.equal(stage.peak_allocated_mib, undefined)
+      }
+      assert.equal(result.saved, true)
+      assert.equal(result.exports.length, moss ? 2 : 1)
+      console.log(
+        'PASS runtime, cache devices, checkpoint and exports',
+        tier,
+        result.peak_allocated_mib,
+        'MiB',
+      )
+    }
     const performance = page.locator('.performance')
     await performance.locator('summary').click()
     const text = await performance.innerText()
@@ -264,6 +428,22 @@ await withPage(
       'save_seconds',
     ]) {
       if (result[key] > 0.01) assert.ok(text.includes(result[key].toFixed(2) + ' 秒'), key + ' ' + text)
+    }
+    if (lowVram) {
+      assert.ok(result.peak_allocated_mib > 0 && result.peak_reserved_mib >= result.peak_allocated_mib)
+      assert.ok(text.includes((result.peak_reserved_mib / 1024).toFixed(2) + ' GiB'))
+      if (result.peak_process_mib)
+        assert.ok(text.includes((result.peak_process_mib / 1024).toFixed(2) + ' GiB'))
+      await click('日志')
+      await page.locator('.log-line.low_vram summary').waitFor()
+      assert.match(await page.locator('.log-line.low_vram summary').innerText(), /显存优先.*优化器内存预计/)
+      assert.match(
+        await page.locator('.log-line.completed summary').innerText(),
+        /显存分配峰值.*显存预留峰值/,
+      )
+      await page.screenshot({ path: resolve(home, 'low-vram-log.png') })
+      await click('指标')
+      if (!(await performance.evaluate((el) => el.open))) await performance.locator('summary').click()
     }
     await performance.scrollIntoViewIfNeeded()
     await page.screenshot({ path: resolve(home, 'result.png') })

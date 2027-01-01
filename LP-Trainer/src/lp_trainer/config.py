@@ -83,6 +83,10 @@ COMMON_FIELDS = {
     "training.seed": Field(42, "固定初始化、噪声与每轮样本顺序", (), 0, 2**32 - 1),
     "runtime.device": Field("cuda", "单设备执行", ("cuda", "cpu")),
     "runtime.cache_dir": Field("", "可选跨任务编码缓存，只复用校验通过的相同内容", path=True),
+    "runtime.vae_encode_cpu": Field(
+        False, "仅用 CPU 以 FP32 编码训练和验证图片，降低首次生成图像缓存的显存峰值。"
+        "首次编码较慢，图像缓存按实际设备分开。文本编码、训练和采样解码各自沿用原设备设置。",
+    ),
     "runtime.vae_batch_size": Field(1, "VAE 编码时一次最多处理的同尺寸图片数", (), 1, 64),
     "runtime.text_encoder_batch_size": Field(1, "每次编码时最多一起处理多少条 Token 长度相同的文本标签", (), 1, 64),
     "runtime.prefetch_batches": Field(0, "按训练顺序提前读入内存缓存的微批数，0 关闭，不预占 GPU", (), 0, 32),
@@ -367,6 +371,11 @@ def parse(raw, base, *, models_only=False, data_only=False, base_model=None, ada
     directories = _validate_data(data, base, fields)
     _validate_sample(config["sample"])
     _validate_training(config, items)
+    if config["runtime"].get("low_vram"):
+        # Resolve the policy before preflight, cache identity and worker snapshots.
+        # The caller's editable values stay untouched. Depth is known at placement.
+        config["runtime"].update(auto_offload=True, activation_offload=True,
+                                 activation_cache_mib=0, vae_tiling=True)
     selected.validate_choices(config)
     selected.model.validate_config(config, set(items))
     selected.adapter.validate_options(config[selected.adapter.id], set(items))

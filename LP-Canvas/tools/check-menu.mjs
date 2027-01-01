@@ -172,15 +172,66 @@ await withPage(async (page, server) => {
   await files.getByText('长工作流名'.repeat(7)).waitFor()
   await files.click()
   const filter = page.getByLabel('筛选模板', { exact: true })
+  const sectionNames = () => page.locator('.workflow-list .template-heading').allTextContents()
+  assert.deepEqual(await sectionNames(), [
+    'MOSS',
+    'MOSS SFT',
+    'Anima',
+    'Krea 2',
+    '数据与续训',
+    '微调与对比',
+  ])
+  const cards = page.locator('.workflow-list .template-choices button')
+  const titles = () => cards.evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')))
+  assert.ok((await titles()).slice(0, 8).every((t) => t.startsWith('MOSS')))
+  assert.deepEqual((await cards.allTextContents()).slice(0, 6), [
+    '单任务',
+    '50 轮',
+    '512 试训',
+    '训练中采样',
+    '分件训练',
+    '损失与时间步',
+  ])
+  const all = await titles()
+  const checkList = async () => {
+    assert.equal(await page.locator('.tier-filter').count(), 0)
+    assert.deepEqual(await titles(), all)
+    assert.ok(await cards.evaluateAll((items) => items.every((b) => b.scrollWidth <= b.clientWidth + 1)))
+  }
+  assert.equal(all.length, 17)
+  assert.equal(new Set(all).size, 17)
+  assert.ok(all.every((title) => !/(24|16|8|4) GB|低显存/.test(title)))
+  await checkList()
+  await page.locator('.workflow-picker').screenshot({ path: 'local/template-menu-all.png' })
+  await filter.fill('MOSS · 16 GB Muon')
+  assert.deepEqual(await titles(), ['MOSS · 50 轮'])
+  assert.match(
+    await page.locator('.workflow-picker .template-hint').innerText(),
+    /运行资源.*显存档位.*16 GB/,
+  )
+  await filter.fill('Krea 2 4GB')
+  assert.deepEqual(await titles(), ['Krea 2 RAW · 分层 LoRA'])
+  await filter.fill('Krea 2 RAW · 16 GB')
+  assert.deepEqual(await titles(), ['Krea 2 RAW · 分层 LoRA'])
+  assert.equal(await page.locator('.workflow-picker .template-hint').count(), 0)
+  await filter.fill('找不到模板')
+  await button('清空筛选').click()
+  assert.deepEqual(await titles(), all)
+  await filter.fill('续训')
+  assert.deepEqual(await page.locator('.workflow-list button').allTextContents(), ['从已有保存点继续'])
   await filter.fill('不存在的模板')
   await filter.press('Enter')
-  assert.equal(await page.locator('.workflow-list button').count(), 0)
+  assert.equal(await cards.count(), 0)
   for (const text of ['ＫＲＥＡ２', 'krea-2', 'krea2', 'Krea 2']) {
     await filter.fill(text)
     assert.match(await page.locator('.workflow-list').innerText(), /Krea 2/)
   }
   await filter.fill('anima')
+  assert.deepEqual(await sectionNames(), ['Anima'])
   assert.match(await page.locator('.workflow-list').innerText(), /Anima/)
+  await filter.fill('MOSS · Muon 50 轮')
+  assert.deepEqual(await titles(), ['MOSS · 50 轮'])
+  assert.match(await cards.first().getAttribute('title'), /Muon/)
   await filter.fill('lokr 对照')
   await filter.press('Enter')
   await page.locator('.choose-target').waitFor()
@@ -189,6 +240,7 @@ await withPage(async (page, server) => {
   await tab('最近工作流').click()
   await page.getByLabel('筛选最近工作流').fill('长工作流名')
   await page.locator('.workflow-list time').waitFor()
+  assert.deepEqual(await sectionNames(), [])
   await press('Escape')
 
   for (const [width, height] of [
@@ -208,6 +260,18 @@ await withPage(async (page, server) => {
     }
     await files.click()
     await checkBounds('.file-menu,.topbar,.bar,.menu-tabs')
+    await checkList()
+    // The list scrolls vertically inside the menu. Its last option must still
+    // be reachable even when the whole catalogue is taller than the viewport.
+    await cards.last().scrollIntoViewIfNeeded()
+    assert.ok(
+      await cards.last().evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 0 && r.bottom <= innerHeight + 1
+      }),
+    )
+    await page.locator('.workflow-picker .workflow-search').scrollIntoViewIfNeeded()
+    await cards.first().scrollIntoViewIfNeeded()
     if (width === 360) await page.screenshot({ path: 'local/menu-mobile.png' })
     await press('Escape')
     await settings.click()

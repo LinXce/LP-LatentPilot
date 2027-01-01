@@ -6,7 +6,7 @@ import torch
 from torch import nn
 
 from ...files import UserError
-from ...models.encoders import _StreamDecoder
+from ...models.encoders import place_text_layers
 from ...models.text_attention import attention_context
 from ...models.weights import assign
 from .backbone import load_fusion
@@ -33,7 +33,7 @@ def _states(model, embedded, *, taps=TAPS, offset=_PREFIX_LENGTH):
     return torch.stack(chunks, dim=2)
 
 
-def _qwen(part, dtype, device, reserve, emit):
+def _qwen(part, dtype, device, runtime, emit):
     from transformers.models.qwen3_vl.modeling_qwen3_vl import (
         Qwen3VLTextConfig,
         Qwen3VLTextModel,
@@ -51,17 +51,7 @@ def _qwen(part, dtype, device, reserve, emit):
     model.norm = nn.Identity()
     model.rotary_emb.to(device)
     if device.type == "cuda":
-        budget = max(0, torch.cuda.mem_get_info(device)[0] - int(reserve * 2**30))
-        paged = 0
-        for i, layer in enumerate(model.layers):
-            size = sum(v.nbytes for v in layer.state_dict().values())
-            if size <= budget:
-                layer.to(device)
-                budget -= size
-            else:
-                model.layers[i] = _StreamDecoder(layer, device)
-                paged += 1
-        emit("text_encoder", layers=len(model.layers), offloaded=paged)
+        place_text_layers(model.layers, device, runtime, emit)
     return model.eval()
 
 
@@ -83,9 +73,10 @@ class Captions:
         # Reserve space for text fusion first, then place only the Qwen layers
         # that fit. Its vocabulary stays on CPU. Never construct the vision model.
         parts = self.run.parts
-        self.fusion = load_fusion(parts["transformer"], self.device, torch.bfloat16)
+        self.fusion = load_fusion(parts["transformer"], self.device, torch.bfloat16,
+                                  low_vram=self.run.cfg["runtime"].get("low_vram", False))
         self.model = _qwen(parts["text_encoder"], torch.bfloat16, self.device,
-                           self.run.cfg["runtime"]["text_reserve_gib"], self.run.emit)
+                           self.run.cfg["runtime"], self.run.emit)
 
     def batch_key(self, sample):
         return len(self.tokens[sample["text"]])

@@ -1,6 +1,33 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { enabled, updateMode } from '../src/flow/conditional.ts'
+test('low memory mode parks manual placement until disabled or reset, leaving other user choices active', () => {
+  const knobs = {
+    'runtime.offload_blocks': 8,
+    'runtime.activation_cache_mib': -1,
+    'runtime.activation_offload': false,
+    'runtime.auto_offload': true,
+    'runtime.train_reserve_gib': 5.5,
+    'runtime.text_reserve_gib': 2,
+    'runtime.vae_tiling': false,
+  }
+  const retained = { 'runtime.compute_mode': 'fast_bf16', 'runtime.ram_cache_mib': 0 }
+  const earlier = { 'runtime.kernel_mode': 'legacy' }
+  const { params, inactive } = updateMode({ ...retained, ...knobs }, earlier, 'runtime.low_vram', true)
+  assert.deepEqual(params, { ...retained, 'runtime.low_vram': true })
+  assert.deepEqual(inactive, { ...earlier, ...knobs })
+  for (const key of Object.keys(knobs)) assert.equal(enabled(key, params), false)
+  for (const value of [false, undefined]) {
+    const normal = updateMode(params, inactive, 'runtime.low_vram', value)
+    assert.deepEqual(normal.params, {
+      ...retained,
+      ...knobs,
+      ...(value === false ? { 'runtime.low_vram': false } : {}),
+    })
+    assert.deepEqual(normal.inactive, earlier)
+  }
+})
+
 test('SVD mode changes keep inactive calibration paths local, then restore in dependency order', () => {
   const original = {
     'lora.down_init': 'weight_svd_nodc',

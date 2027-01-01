@@ -1,3 +1,4 @@
+import { placementKeys } from './conditional.ts'
 import { branchIndex } from './branches.ts'
 import { adapterKey, before, modelKey, offline } from './graph.ts'
 import type { Block, Params, Workflow } from './types.ts'
@@ -40,11 +41,8 @@ const specific = new Set([
   'runtime.compute_mode',
   'runtime.kernel_mode',
   'runtime.base_storage',
-  'runtime.activation_cache_mib',
-  'runtime.activation_offload',
-  'runtime.offload_blocks',
-  'runtime.auto_offload',
-  'runtime.train_reserve_gib',
+  'runtime.low_vram',
+  ...placementKeys,
   'sample.skip_layer',
   'sample.steps',
   'sample.guidance',

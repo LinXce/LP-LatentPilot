@@ -23,6 +23,11 @@ const compute = computed(() => {
   const t = c.training
   return [
     display(c.runtime?.device),
+    c.runtime?.low_vram ? '显存优先' : '',
+    c.runtime?.device === 'cuda' && !c.runtime.low_vram && Number(c.runtime.vram_budget_gib) > 0
+      ? `预算 ${c.runtime.vram_budget_gib} GiB`
+      : '',
+    c.runtime?.vae_encode_cpu ? 'CPU 编码图像' : '',
     String(t?.precision ?? '').toUpperCase(),
     c.data?.megapixels !== undefined
       ? `像素上限 ${c.data.megapixels} MP`

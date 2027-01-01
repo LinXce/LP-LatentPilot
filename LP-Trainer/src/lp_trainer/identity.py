@@ -34,7 +34,8 @@ OPTIONAL_DEFAULTS = {
              "projections": [], "down_init": "kaiming", "svd_solver": "auto", "svd_slice": 0,
              "svd_slice_count": 0, "svd_drop_loud": 0, "channel_mean": "", "channel_stats": "",
              "calibration_samples": 8},
-    "runtime": {"vae_batch_size": 1, "text_encoder_batch_size": 1, "prefetch_batches": 0,
+    "runtime": {"low_vram": False, "vram_budget_gib": 0.0, "vae_encode_cpu": False, "vae_batch_size": 1,
+                "text_encoder_batch_size": 1, "prefetch_batches": 0,
                 "activation_cache_mib": -1, "kernel_mode": "auto"},
     "training": {"warmup_ratio": 0., "dynamic_batch_size": False, "max_batch_tokens": 0, "token_bucketing": False,
                  "drop_last": False, "gradient_every": 0, "gradient_top_k": 3,
@@ -75,6 +76,14 @@ def settings_digest(cfg):
     settings["runtime"] = {k: v for k, v in cfg["runtime"].items() if k not in (
         "cache_dir", "ram_cache_mib", "prefetch_batches", "activation_cache_mib",
     )}
+    if settings["runtime"].get("device") == "cpu":
+        settings["runtime"].pop("vae_encode_cpu", None)
+        settings["runtime"].pop("vram_budget_gib", None)
+    # These manual placement hints stay in the user's draft, but are
+    # ignored when the low-VRAM planner owns the whole device placement.
+    if settings["runtime"].get("low_vram"):
+        for key in ("offload_blocks", "train_reserve_gib", "text_reserve_gib", "vram_budget_gib"):
+            settings["runtime"].pop(key, None)
     # v0.3.0 and earlier did not serialize the deterministic default.
     if settings["runtime"].get("compute_mode", "deterministic") == "deterministic":
         settings["runtime"].pop("compute_mode", None)

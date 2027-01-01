@@ -122,6 +122,7 @@ export interface Activity {
   status?: Status
   message?: string
   shared_hits?: number
+  encoding_device?: 'cpu' | 'cuda' | null
 }
 export type EventRow = Activity & { seq: number; time: number }
 export interface EventPage {

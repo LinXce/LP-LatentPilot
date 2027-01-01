@@ -4,7 +4,7 @@ import torch
 from safetensors import safe_open
 
 from ...files import UserError
-from ...models.encoders import _StreamDecoder
+from ...models.encoders import place_text_layers
 from ...models.text_attention import attention_context
 from ...models.weights import assign
 from .assets import canonical
@@ -33,7 +33,7 @@ def _conditioner(part, device, dtype):
     return model.eval().requires_grad_(False)
 
 
-def _qwen(part, device, dtype, reserve_gib, emit):
+def _qwen(part, device, dtype, runtime, emit):
     from transformers import Qwen3Config, Qwen3Model
     from transformers.models.qwen3.modeling_qwen3 import Qwen3RotaryEmbedding
 
@@ -46,19 +46,9 @@ def _qwen(part, device, dtype, reserve_gib, emit):
     text.rotary_emb = Qwen3RotaryEmbedding(config).to(device)
     assign(text, part, "text_encoder", dtype=dtype)
     # Keep the large frozen vocabulary on CPU. Only send the looked-up rows.
-    paged = 0
     if device.type == "cuda":
         text.norm.to(device)
-        budget = max(0, torch.cuda.mem_get_info(device)[0] - int(reserve_gib * 2**30))
-        for i, layer in enumerate(text.layers):
-            size = sum(t.nbytes for t in layer.state_dict().values())
-            if size <= budget:
-                layer.to(device)
-                budget -= size
-            else:
-                text.layers[i] = _StreamDecoder(layer, device)
-                paged += 1
-    emit("text_encoder", layers=len(text.layers), offloaded=paged)
+    place_text_layers(text.layers, device, runtime, emit)
     return text.eval().requires_grad_(False)
 
 
@@ -107,8 +97,8 @@ class Captions:
             mask = torch.zeros(shape, dtype=torch.bool, device=self.device)
         else:
             if self.model is None:
-                reserve = self.cfg["runtime"]["text_reserve_gib"]
-                self.model = _qwen(self.parts["text_encoder"], self.device, self.dtype, reserve, self.emit)
+                self.model = _qwen(self.parts["text_encoder"], self.device, self.dtype,
+                                   self.cfg["runtime"], self.emit)
             embeds = self.model.embed_tokens(torch.tensor(source, dtype=torch.long)).to(self.device)
             with attention_context(self.device, embeds.size(1)):
                 context = self.model(inputs_embeds=embeds, use_cache=False, return_dict=True).last_hidden_state

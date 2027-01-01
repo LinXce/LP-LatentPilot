@@ -12,9 +12,13 @@ extern "C" __global__ void lp_lora_up(const int2 *accum, const float *steps, con
                                       int per_channel, const unsigned *low, const unsigned *up,
                                       unsigned *out, int rows, int cols, double alpha) {
     int group = threadIdx.x / 4, pair = threadIdx.x % 4;
-    int start = (blockIdx.y * blockDim.y + threadIdx.y) * 16;
+    // Eight horizontal warps read adjacent accumulator tiles for the same
+    // tokens. Four vertical warps retain the original layout everywhere else.
+    bool horizontal = blockDim.y == 8;
+    int start = (horizontal ? blockIdx.y : blockIdx.y * 4 + threadIdx.y) * 16;
     if (start >= rows) return;
-    int row = start + group, col = blockIdx.x * 16;
+    int row = start + group;
+    int col = (horizontal ? blockIdx.x * 8 + threadIdx.y : blockIdx.x) * 16;
     float d[2][4] = {};
     // A and B are packed as pairs of consecutive BF16 values along the rank.
     // Tail rows are zeroed so the whole warp executes every MMA.

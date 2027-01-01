@@ -23,6 +23,25 @@ CFG = {
 
 
 class ResourceTests(unittest.TestCase):
+    def test_compact_update_window_accounts_for_unsplittable_matrices(self):
+        runtime = {**CFG["runtime"], "low_vram": True}
+        for method, options, layout, expected in (
+            ("lora", {"rank": 64}, {str(i): (4096, 16384) for i in range(60)}, 8 * 2**20),
+            ("lora", {"rank": 256}, {"big": (4096, 16384)}, 16 * 2**20),
+            ("lokr", {"rank": 0, "factor": 2}, {"big": (3072, 16384)}, 48 * 2**20),
+            ("lokr", {"rank": 4, "factor": 4}, {"small": (64, 32)}, 4 * (16 + 4 * 24)),
+        ):
+            with self.subTest(method=method, rank=options["rank"]):
+                selected = registry.REGISTRY.resolve({}, adapter=method)
+                cfg = {**CFG, "runtime": runtime, method: options}
+                plan = selected.estimate(cfg, {"transformer": PART}, SAMPLES, layout)
+                self.assertEqual(plan["update_batch_bytes"], expected)
+                self.assertEqual(plan["persistent_training_bytes"], plan["trainable_bytes"])
+                self.assertEqual(plan["training_device_bytes"], plan["trainable_bytes"] + 3 * expected)
+                self.assertEqual(plan["optimizer_host_bytes"], 2 * plan["trainable_bytes"])
+                self.assertEqual(plan["estimated_device_bytes"], plan["reserve_bytes"] + plan["fixed_bytes"])
+                self.assertGreaterEqual(plan["reserve_bytes"], plan["training_device_bytes"])
+
     def test_adapter_and_optimizer_sizes(self):
         for method, options, count in (("lora", {"rank": 4}, 384),
                                        ("lokr", {"rank": 2, "factor": 4}, 64),

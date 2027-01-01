@@ -7,6 +7,7 @@ import time
 from collections import deque
 from contextlib import contextmanager
 
+from .data.encoding_plan import vae_device
 from .files import UserError
 
 
@@ -44,12 +45,13 @@ def event(run_id, kind, **fields):
     return record
 
 
-def select_device(cfg):
+def select_device(cfg, *, image_encoding=False):
     import torch
 
     torch.use_deterministic_algorithms(True)
     torch.backends.cudnn.benchmark = False
-    device = torch.device(cfg["runtime"]["device"])
+    runtime = cfg["runtime"]
+    device = torch.device(vae_device(runtime) if image_encoding else runtime["device"])
     if device.type == "cuda":
         if not torch.cuda.is_available():
             raise UserError("没有可用的 CUDA 设备，请检查驱动和 PyTorch 安装")

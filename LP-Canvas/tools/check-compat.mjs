@@ -25,7 +25,10 @@ await withPage(async (page, server) => {
   // A desktop may reuse a pre-upgrade service for an active training.
   const single = {
     ...structuredClone(caps),
-    features: caps.features.filter((f) => !['library_sets', 'library_sort', 'browse_filter'].includes(f)),
+    features: caps.features.filter(
+      (f) =>
+        !['library_sets', 'library_sort', 'browse_filter', 'vae_encode_cpu', 'vram_budget'].includes(f),
+    ),
   }
   single.nodes.subset.title = '数据子集'
   single.nodes.subset.outputs[0].label = '子集'
@@ -40,6 +43,12 @@ await withPage(async (page, server) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.reload()
   await page.locator('.connection i.lit').waitFor()
+  await button('新建工作流').click()
+  const picker = page.locator('dialog.new-workflow')
+  assert.equal(await picker.locator('.tier-filter').count(), 0)
+  assert.doesNotMatch(await picker.locator('.choices').innerText(), /512 试训|4 GB/)
+  assert.equal(await picker.getByRole('heading', { name: '显存预设' }).count(), 0)
+  await picker.getByRole('button', { name: '取消', exact: true }).click()
   for (const [kind, title] of [
     ['subset', '数据集'],
     ['dataset', '数据集处理'],
@@ -110,6 +119,9 @@ await withPage(async (page, server) => {
         'lora_design',
         'layer_groups',
         'batch_planning',
+        'low_vram',
+        'vae_encode_cpu',
+        'vram_budget',
         'experiments',
         'model_projections',
       ].includes(f),
@@ -143,9 +155,13 @@ await withPage(async (page, server) => {
   assert.equal(await page.locator('.library .entry[data-kind="model"]').count(), 1)
   await filter.fill('')
   await page.locator('.flowname').click()
-  assert.doesNotMatch(await page.locator('.workflow-list').innerText(), /Anima|Krea/i)
+  assert.doesNotMatch(await page.locator('.workflow-list').innerText(), /Anima|Krea|低显存/i)
+  assert.equal(await page.locator('.workflow-picker .tier-filter').count(), 0)
   assert.equal(await page.locator('.file-menu').getByText('数据处理与预览').count(), 0)
-  assert.equal(await page.locator('.file-menu').getByText('MOSS 分件训练').count(), 0)
+  assert.equal(
+    await page.locator('.file-menu').getByRole('button', { name: 'MOSS 分件训练', exact: true }).count(),
+    0,
+  )
   await page.locator('.flowname').click()
   await page.locator('.topbar .primary').click()
   await page.locator('.check-tag.ready').waitFor()

@@ -11,7 +11,7 @@ from torch.utils.checkpoint import checkpoint
 from ...files import UserError
 from ...models.attention import retain_attention
 from ...models.weights import assign, tensors
-from .spec import PATHS, dit_key, projection
+from .spec import PATHS, dit_key, projection, stage_conditioning
 
 
 def _items(part, *, text, device, dtype, on_cpu=()):
@@ -57,9 +57,10 @@ class TextFusion(nn.Module):
         return self.txt_in(self.text_fusion(layers))
 
 
-def load_fusion(part, device, dtype):
+def load_fusion(part, device, dtype, *, low_vram=False):
     return assign(TextFusion(_structure()), part, "transformer", device=device, dtype=dtype,
-                  items=_items(part, text=True, device=device, dtype=dtype), fp32_if=_fp32)
+                  items=_items(part, text=True, device=device, dtype=dtype), fp32_if=_fp32,
+                  stream_if=(lambda _: True) if low_vram else None)
 
 
 def _coordinates(tokens, height, width, device):
@@ -82,7 +83,9 @@ class KreaDiT(nn.Module):
         self.transformer_blocks = architecture.transformer_blocks
         self.final_layer = architecture.final_layer
         self.gradient_checkpointing = True
+        self.pin_checkpoints = True
         self.activation_offload = False
+        self.split_checkpoint = False
         self.preserve_rng = False
         self.first_adapted = 0
         self.retained_attention_blocks = 0
@@ -124,14 +127,18 @@ class KreaDiT(nn.Module):
         if fast:
             from . import fused
         for index, block in enumerate(self.transformer_blocks):
-            if fast and fused.eligible(block, sequence, mod, angles):
+            use_fast = fast and fused.eligible(block, sequence, mod, angles)
+            if use_fast:
                 block = partial(fused.forward, block, self.fast_blocks)
             if not (self.gradient_checkpointing and torch.is_grad_enabled() and index >= self.first_adapted):
                 sequence = block(sequence, mod, angles, mask)
                 continue
             # Only checkpoint inputs move to CPU, not the autograd state of the block.
             offload = self.activation_offload and sequence.is_cuda
-            with torch.autograd.graph.save_on_cpu(pin_memory=True) if offload else nullcontext():
+            with torch.autograd.graph.save_on_cpu(pin_memory=self.pin_checkpoints) if offload else nullcontext():
+                if use_fast and offload and self.split_checkpoint:
+                    sequence = block(sequence, mod, angles, mask, split_rng=self.preserve_rng)
+                    continue
                 retain = index < self.first_adapted + self.retained_attention_blocks
                 options = {"context_fn": retain_attention} if retain else {}
                 sequence = checkpoint(block, sequence, mod, angles, mask, use_reentrant=False,
@@ -140,7 +147,7 @@ class KreaDiT(nn.Module):
         return image.transpose(1, 2).reshape(b, c, h, w)
 
 
-def load_dit(part, device, dtype, offloaded, storage, *, accelerate_compression=False):
+def load_dit(part, device, dtype, offloaded, storage, *, accelerate_compression=False, low_vram=False):
     model = KreaDiT(_structure())
     if not 0 <= offloaded <= len(model.transformer_blocks):
         raise UserError("Krea 2 的 runtime.offload_blocks 超出主块数量")
@@ -148,4 +155,5 @@ def load_dit(part, device, dtype, offloaded, storage, *, accelerate_compression=
     return assign(model, part, "transformer", device=device, dtype=dtype, storage=storage,
                   items=_items(part, text=False, device=device, dtype=dtype, on_cpu=cpu),
                   on_cpu=cpu, quantize_if=_is_block_projection,
-                  fp32_if=_fp32, accelerate_compression=accelerate_compression)
+                  fp32_if=_fp32, accelerate_compression=accelerate_compression,
+                  stream_if=stage_conditioning if low_vram else None)

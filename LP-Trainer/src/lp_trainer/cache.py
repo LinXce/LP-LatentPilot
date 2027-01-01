@@ -163,7 +163,7 @@ def encode(run, kind):
     # Identify all actual misses before tokenization, including captions that
     # are cached after the first missing item. Do not load a model on a hit.
     if pending and not run.stopping():
-        device = select_device(run.cfg)
+        device = select_device(run.cfg, image_encoding=kind == "latents")
         encoder = run.component.encoder(kind, run, device, list(pending.values()))
     size = run.cfg["runtime"].get("vae_batch_size" if kind == "latents" else "text_encoder_batch_size", 1)
     batched = size > 1 and encoder is not None and not run.stopping()
@@ -194,7 +194,8 @@ def encode(run, kind):
         "run_id": run.run_id, "keys": sorted(seen), "items": len(samples),
     })
     run.emit("stage", stage=stage, status="completed", items=len(samples), hits=hits,
-             shared_hits=reused, seconds=round(time.monotonic() - started, 4), **peak(device))
+             shared_hits=reused, encoding_device=device.type if device is not None else None,
+             seconds=round(time.monotonic() - started, 4), **peak(device))
     return 0
 
 

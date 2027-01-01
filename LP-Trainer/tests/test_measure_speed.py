@@ -54,20 +54,43 @@ class MeasurementTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "验证耗时"):
             self.measure()
 
+    def test_host_staging_is_separate_from_measured_device_peaks(self):
+        previous = self.measure()
+        self.assertFalse(previous["low_vram"])
+        self.assertEqual(previous["host_buffers"], {})
+        self.report.update(peak_process_mib=9500, peak_allocated_mib=800, peak_reserved_mib=1300)
+        self.events.insert(0, dict(run_id="one", event="low_vram", pinned_bytes=0, projections=28,
+                                   pin_checkpoints=False, optimizer_host_bytes=2**26))
+        report = self.measure()
+        self.assertTrue(report["low_vram"])
+        self.assertEqual(report["host_buffers"]["pinned_bytes"], 0)
+        self.assertEqual(report["host_buffers"]["optimizer_host_bytes"], 2**26)
+        self.assertEqual(report["peak_process_mib"], 9500)
+        self.assertEqual(report["peak_allocated_mib"], 800)
+        self.assertEqual(report["peak_reserved_mib"], 1300)
+
     def test_kernel_policy_and_registered_operators_are_reported_separately(self):
         old = self.measure()
         self.assertIsNone(old["kernel_mode"])
         self.assertEqual(old["kernels"], {})
+        self.assertIsNone(old["peak_reserved_mib"])
+        self.report.update(peak_allocated_mib=1300, peak_reserved_mib=1600)
         self.events[0]["kernel_mode"] = "experimental"
-        self.events.insert(0, dict(run_id="one", event="int8_kernels", vector_decode=True, convrot_projections=8))
+        self.events.insert(0, dict(run_id="one", event="int8_kernels", vector_decode=True,
+                                   vector_gradient=True, convrot_projections=8))
+        self.events.insert(0, dict(run_id="one", event="moss_ffn", cached_gates=8, split_down=12))
         self.events.insert(0, dict(run_id="one", event="lora_up", projections=4, ranks=[16, 32]))
         self.events.insert(0, dict(run_id="one", event="norm_rope", head_width=128))
         self.events.append(dict(run_id="one", event="lora_up_fallback", rank=16, rows=4269, columns=6144))
         self.events.append(dict(run_id="one", event="lora_up_summary", decisions=5, fused_calls=6, fallback_calls=2))
         result = self.measure()
         self.assertEqual(result["kernel_mode"], "experimental")
+        self.assertEqual((result["peak_allocated_mib"], result["peak_reserved_mib"]), (1300, 1600))
+        self.assertTrue(result["kernels"]["int8_kernels"]["vector_gradient"])
+        self.assertEqual(result["kernels"]["moss_ffn"], {"cached_gates": 8, "split_down": 12})
         self.assertEqual(result["kernels"]["lora_up_summary"], dict(decisions=5, fused_calls=6, fallback_calls=2))
-        self.assertEqual(result["kernels"]["int8_kernels"], dict(vector_decode=True, convrot_projections=8))
+        self.assertEqual(result["kernels"]["int8_kernels"], dict(vector_decode=True, vector_gradient=True,
+                                                                  convrot_projections=8))
         self.assertEqual(result["kernels"]["lora_up"], dict(projections=4, ranks=[16, 32]))
         self.assertEqual(result["kernels"]["norm_rope"], dict(head_width=128))
 

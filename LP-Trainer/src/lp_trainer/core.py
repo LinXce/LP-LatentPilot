@@ -3,6 +3,7 @@
 import random
 import time
 from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
 
 import torch
@@ -13,32 +14,37 @@ from .components.base import TrainingSession
 from .evaluation import Validation
 from .files import UserError, plain_path, write_json
 from .gradients import Gradients
+from .offload import PagedUpdates
 from .optimization import Average, make_optimizer
 from .plan import cursor, epoch_batches, learning_rate, preview_due, training_plan
 from .prefetch import Lookahead
 from .runtime import Meter, peak, select_device, training_math
 
 
-def update(session: TrainingSession, params, optimizer, args, reader, group, device, generator, *, schedule=None, monitor=None):
+def update(session: TrainingSession, params, optimizer, args, reader, group, device, generator, *,
+           schedule=None, monitor=None, offload=None):
     optimizer.zero_grad(set_to_none=True)
     reduced = torch.zeros((), device=device)
     count = sum(len(indices) for indices in group)
-    for pos, indices in enumerate(group):
-        if schedule:
-            schedule(pos)
-        loss = session.loss(reader, indices, generator)
-        if not torch.isfinite(loss):
-            raise UserError("损失出现非有限值，训练已停止")
-        # A short last bucket should count only the images it actually contains.
-        factor = len(indices) / count
-        (loss * factor).backward()
-        reduced.add_(loss.detach(), alpha=factor)
-    if monitor is not None:
-        monitor.before()
-    norm = torch.nn.utils.clip_grad_norm_(list(params.values()),
-                                         args["max_grad_norm"] or float("inf"),
-                                         error_if_nonfinite=True)
-    optimizer.step()
+    with (offload.capture(params.values()) if offload is not None else nullcontext()) as staged:
+        for pos, indices in enumerate(group):
+            if schedule:
+                schedule(pos)
+            loss = session.loss(reader, indices, generator)
+            if not torch.isfinite(loss):
+                raise UserError("损失出现非有限值，训练已停止")
+            # A short last bucket should count only the images it actually contains.
+            factor = len(indices) / count
+            (loss * factor).backward()
+            reduced.add_(loss.detach(), alpha=factor)
+    max_norm = args["max_grad_norm"] or float("inf")
+    if offload is not None:
+        norm = offload.step(optimizer, params.values(), staged, max_norm, monitor)
+    else:
+        if monitor is not None:
+            monitor.before()
+        norm = torch.nn.utils.clip_grad_norm_(list(params.values()), max_norm, error_if_nonfinite=True)
+        optimizer.step()
     return reduced.item(), norm.item(), count
 
 
@@ -78,6 +84,9 @@ def _train(run, reader, ahead, started):
     accelerated = mode != "deterministic" and device.type == "cuda"
     parameter_groups = getattr(adapter, "optimizer_groups", None) or params.values()
     optimizer = make_optimizer(parameter_groups, args, fused=accelerated)
+    offload = None
+    if cfg["runtime"].get("low_vram") and device.type == "cuda":
+        offload = PagedUpdates(run.emit, pin=getattr(session.model, "pin_checkpoints", False))
     average = Average(args, target, device)
     step, epoch, offset = 0, 0, 0
     if cfg["resume"]["state"]:
@@ -157,7 +166,7 @@ def _train(run, reader, ahead, started):
         record = monitor if interval and (step + 1 == target or (step + 1) % interval == 0) else None
         with training_math(accelerated):
             loss, norm, count = update(session, params, optimizer, args, reader, group, device, generator,
-                                       schedule=schedule, monitor=record)
+                                       schedule=schedule, monitor=record, offload=offload)
         average.update(params)
         step += 1
         finished_epoch = epoch + 1

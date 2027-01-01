@@ -3,6 +3,11 @@
 from ..files import UserError, fingerprint
 
 
+def vae_device(runtime):
+    """One device decision for the image worker and its content-addressed cache."""
+    return "cpu" if runtime.get("vae_encode_cpu") else runtime["device"]
+
+
 def bind_batches(cfg, samples, conditions):
     runtime = cfg["runtime"]
     for kind, setting in (("latents", "vae_batch_size"), ("text", "text_encoder_batch_size")):

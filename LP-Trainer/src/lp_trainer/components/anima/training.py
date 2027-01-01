@@ -9,7 +9,7 @@ from ...models.paging import available_host_bytes, enable_prefetch
 from ...models.quant import FrozenProjection
 from ...models.qwen_vae import Images
 from ..flow import FlowSession
-from ..memory import activation_budget, place, prefetch_window
+from ..memory import activation_budget, device_space, place, prefetch_window
 from .backbone import load_dit
 from .spec import BASE, TARGETS, path
 from .tokens import CONTEXT_FLOOR
@@ -78,28 +78,27 @@ class AnimaSession(FlowSession):
         if kernels and runtime.get("kernel_mode", "auto") != "legacy":
             kernels = norm_rope.extend(kernels, device, run.emit)
         self.fused = bool(kernels)
-        free = torch.cuda.mem_get_info(device)[0] if device.type == "cuda" else None
+        physical, free = device_space(device, runtime)
         self.offloaded, need = place(plan, runtime, free)
         opts = cfg[run.adapter.id]
         first = min(min(g.get("blocks", []), default=0) for g in opts.get("groups") or [opts])
         retain = staging = False
         prefetch = pinned = keep = extra = modulation = 0
-        if fast and free is not None:
+        if fast and free is not None and not runtime.get("low_vram"):
             prefetch, pinned, staging = prefetch_window(plan, self.offloaded, free, need,
                                                         available_host_bytes(), 13 * BASE.width * 4)
             retain, keep, extra = _retain(plan, cfg, BASE.depth - first, free - need - prefetch)
             remaining = activation_budget(runtime, free - need - prefetch) - extra
             modulation = _modulation_bytes(cfg, BASE.depth - first - keep, remaining + 256 * _MIB)
             extra += modulation
-        run.emit("memory_plan", **run.selection.ids, **plan, free_device_bytes=free,
-                 selected_offload_blocks=self.offloaded, estimated_after_offload_bytes=need + extra + prefetch,
+        run.emit("memory_plan", **run.selection.ids, **plan, free_device_bytes=physical,
+                 planning_device_bytes=free, selected_offload_blocks=self.offloaded, estimated_after_offload_bytes=need + extra + prefetch,
                  prefetch_device_bytes=prefetch, prefetch_host_bytes=pinned, staging=staging,
                  compute_mode=mode, retained_attention=retain, retained_blocks=keep, retention_bytes=extra,
                  modulation_bytes=modulation)
-        if free is not None and need > free:
-            run.emit("warning", message="预计显存需求超过可用量，可启用卸载或降低批量。仍按当前配置继续")
+        self.warn_memory(free, need)
         model = load_dit(run.parts["transformer"], device, dtype, self.offloaded, runtime["base_storage"],
-                         accelerate_compression=fast)
+                         accelerate_compression=fast, low_vram=runtime.get("low_vram", False))
         self.model = model
         model.gradient_checkpointing = cfg["training"]["gradient_checkpointing"]
         model.activation_offload = runtime["activation_offload"]
@@ -129,11 +128,13 @@ class AnimaSession(FlowSession):
     def preview(self, reader, step, epoch):
         run, model = self.run, self.model
         try:
-            if self.device.type == "cuda" and run.cfg["runtime"]["compute_mode"] != "deterministic":
-                free = torch.cuda.mem_get_info(self.device)[0]
+            if run.cfg["runtime"].get("low_vram"):
+                model.preview_kv_budget = 0
+            elif self.device.type == "cuda" and run.cfg["runtime"]["compute_mode"] != "deterministic":
+                physical, free = device_space(self.device, run.cfg["runtime"])
                 model.preview_kv_budget = _preview_budget(run.cfg["sample"], run.inputs["conditions"],
                                                           free, run.resources.get("trainable") or 0)
-                run.emit("sample_memory", step=step, free_device_bytes=free,
+                run.emit("sample_memory", step=step, free_device_bytes=physical, planning_device_bytes=free,
                          kv_bytes_per_condition=model.preview_kv_budget)
             return sampling.preview(run, model, reader, self.device, step, epoch,
                                     image_factory=Images, schedule=sigmas)

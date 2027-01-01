@@ -145,11 +145,14 @@ await withPage(async (page, server) => {
     }
     const inline = await page.locator('.block [data-param]').evaluateAll((rows) =>
       rows.map((row) => {
-        const input = row.querySelector('input,select,button')
+        // The budget row includes a batch-edit selector and the native GiB input.
+        const preset = row.querySelector('.vram-select')
+        const input = row.querySelector(preset ? 'input' : 'input,select,button')
         const kind = row.closest('[data-node]').dataset.node
         return {
           kind,
           key: row.dataset.param,
+          preset: preset?.value,
           value: input?.getAttribute('aria-checked') ?? input?.value,
           choices: input?.options ? [...input.options].map((o) => o.value) : [],
           linked: row.classList.contains('provided'),
@@ -161,6 +164,8 @@ await withPage(async (page, server) => {
     for (const ctrl of inline) {
       assert.notEqual(ctrl.value, undefined, ctrl.kind + '/' + ctrl.key)
       if (ctrl.linked) continue
+      if (ctrl.kind === 'runtime' && ctrl.key === 'runtime.vram_budget_gib')
+        assert.equal(ctrl.preset, 'auto')
       const expected = reference.get(ctrl.kind)?.find((f) => f.key === ctrl.key)
       assert.ok(expected, ctrl.kind + '/' + ctrl.key)
       if (!ctrl.picker) assert.equal(ctrl.value, expected.value, ctrl.kind + '/' + ctrl.key)

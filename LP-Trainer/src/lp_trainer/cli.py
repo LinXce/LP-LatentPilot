@@ -8,6 +8,7 @@ import subprocess
 import sys
 import traceback
 from dataclasses import asdict
+from importlib.util import find_spec
 from pathlib import Path
 
 from . import __version__
@@ -46,10 +47,13 @@ def parser():
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("doctor", help="离线诊断依赖，可选检测 CUDA").add_argument(
         "--cuda", action="store_true", help="导入 PyTorch 并探测当前设备")
-    add_serve(sub)
-    from lp_service.agent import add_parser
+    # Engine-only checkouts intentionally omit the optional service package.
+    # Their schema, training and recovery commands must stay self-contained.
+    if find_spec("lp_service") is not None:
+        from lp_service.agent import add_parser
 
-    add_parser(sub)
+        add_serve(sub)
+        add_parser(sub)
     sub.add_parser("components", help="列出底模、微调算法和兼容矩阵")
     schema = sub.add_parser("schema", help="输出底模与微调算法的参数描述")
     _selection_flags(schema)

@@ -175,6 +175,28 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(sampling.preview(run, model, None, device, 3, 1, image_factory=factory), 1)
             self.assertEqual(factory.call_count, 4)
 
+    def test_preview_respects_remaining_capacity_without_overriding_explicit_decode(self):
+        run = Mock(cfg={"sample": {"decode_device": "auto"}, "runtime": {"vram_budget_gib": 6.0}})
+        gpu, cpu = torch.device("cuda"), torch.device("cpu")
+        factory = Mock()
+        cache = {}
+        with (patch.object(torch.cuda, "mem_get_info", return_value=(12 * 2**30, 16 * 2**30)),
+              patch.object(torch.cuda, "memory_reserved", return_value=5 * 2**30) as used,
+              patch.object(torch.cuda, "empty_cache") as clear):
+            def decode():
+                return sampling.decode(run, "latent", gpu, image_factory=factory, cache=cache)[1]
+
+            self.assertEqual(decode(), "cpu")
+            clear.assert_called_once()
+            self.assertEqual(set(cache), {cpu})
+            run.cfg["sample"]["decode_device"] = "cuda"
+            self.assertEqual(decode(), "cuda")
+            self.assertFalse(cache)
+            run.cfg["sample"]["decode_device"] = "auto"
+            used.return_value = 2 * 2**30
+            self.assertEqual(decode(), "cuda")
+            self.assertEqual(set(cache), {gpu})
+
     def test_auto_decode_releases_failed_cuda_decoder_before_cpu_retry(self):
         run = Mock(cfg={"sample": {"decode_device": "auto"}})
         gpu, cpu = torch.device("cuda"), torch.device("cpu")

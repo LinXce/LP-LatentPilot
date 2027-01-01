@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { example, readWorkflow, upstream, connect, selection, offline, edgeKey } from '../src/flow/graph.ts'
+import { updateMode } from '../src/flow/conditional.ts'
 import { templates } from '../src/flow/templates.ts'
 import type { Pin } from '../src/flow/types.ts'
 import { bounds, fit } from '../src/flow/visual.ts'
@@ -18,13 +19,17 @@ test('catalog and native selection cover all eight supported pairs', () => {
   for (const pair of offline.capabilities.components.compatibility) {
     const catalog = offline.catalogs[pair.base_model + '/' + pair.adapter]
     const expected = pair.base_model.startsWith('moss_image_')
-      ? { lora: 134, lokr: 123 }
-      : { lora: 129, lokr: 120 }
+      ? { lora: 137, lokr: 126 }
+      : { lora: 132, lokr: 123 }
     assert.equal(
       Object.keys(catalog.fields).length,
       pair.adapter === 'lora' ? expected.lora : expected.lokr,
     )
     assert.equal(catalog.fields['components.adapter'].default, pair.adapter)
+    assert.equal(catalog.fields['runtime.low_vram'].owner, 'runtime')
+    assert.equal(catalog.fields['runtime.low_vram'].default, false)
+    assert.equal(catalog.fields['runtime.vae_encode_cpu'].owner, 'runtime')
+    assert.equal(catalog.fields['runtime.vae_encode_cpu'].default, false)
     for (const f of Object.values(catalog.fields))
       assert.ok(f.owner === 'protocol' || Object.hasOwn(specs, f.owner))
   }
@@ -95,7 +100,7 @@ test('corrupted list drafts, duplicate links and invalid zoom never reach compon
 })
 
 test('MOSS Muon uses complete epochs, no benchmark target and no private or sample inputs', () => {
-  const w = templates.find((t) => t.title === 'MOSS · Muon 50 轮')!.create()
+  const w = templates.find((t) => t.title === 'MOSS · 50 轮')!.create()
   assert.deepEqual(readWorkflow(JSON.stringify(w)), w)
   assert.equal(upstream(w).size, w.nodes.length)
   assert.deepEqual(selection(w), ['moss_image_base', 'lora'])
@@ -134,8 +139,26 @@ test('MOSS Muon uses complete epochs, no benchmark target and no private or samp
   assert.equal(fields['training.warmup_ratio'].default, 0)
 })
 
-test('the opt-in INT8 benchmark binds every override to its owner and leaves the 16 GB template intact', () => {
-  const original = templates.find((t) => t.title === 'MOSS 16 GB · 1024')!
+test('low VRAM switch parks placement and keeps the selected recipe and output', () => {
+  const preset = templates.find((t) => t.title === 'MOSS · 50 轮')!.create()
+  const reference = structuredClone(preset)
+  const resource = preset.nodes.find((n) => n.kind === 'runtime')!
+  Object.assign(resource, updateMode(resource.params, resource.inactive, 'runtime.low_vram', true))
+  assert.deepEqual(readWorkflow(JSON.stringify(preset)), preset)
+  assert.equal(resource.params['runtime.low_vram'], true)
+  assert.equal(resource.inactive?.['runtime.offload_blocks'], 36)
+  assert.equal(resource.params['runtime.offload_blocks'], undefined)
+  assert.equal(resource.params['runtime.activation_offload'], undefined)
+  const restored = updateMode(resource.params, resource.inactive, 'runtime.low_vram')
+  assert.deepEqual(restored.params, reference.nodes.find((n) => n.kind === 'runtime')!.params)
+  assert.deepEqual(
+    preset.nodes.filter((n) => n !== resource),
+    reference.nodes.filter((n) => n.kind !== 'runtime'),
+  )
+})
+
+test('the opt-in INT8 benchmark binds every override to its owner and leaves the sampling template intact', () => {
+  const original = templates.find((t) => t.title === 'MOSS · 训练中采样')!
   const speed = templates.find((t) => t.title.endsWith('INT8 测速'))!.create()
   assert.deepEqual(readWorkflow(JSON.stringify(speed)), speed)
   assert.equal(upstream(speed).size, speed.nodes.length)

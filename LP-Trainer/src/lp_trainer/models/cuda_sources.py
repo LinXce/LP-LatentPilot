@@ -28,7 +28,30 @@ __device__ __forceinline__ void mma(float *d, unsigned a0, unsigned a1, unsigned
 # Each CTA owns one token. In dX = (dY * scale_w) @ W_int8, apply weight
 # scales BEFORE finding the gradient range. In the forward pass, do so after MM.
 ROW_WIDTHS = (1024, 1536, 2048, 2560, 3072, 6144, 6912, 8192, 16384)
-QUANTIZE = _CONVERT + r"""
+_ROW_STEP = r"""
+// Exactly 256 threads. Scalar encoding and vector dY encoding share the
+// same peak reduction, nonzero floor and division order.
+__device__ __forceinline__ float row_step(float peak, float *scale) {
+    const int lane = threadIdx.x;
+    #pragma unroll
+    for (int delta = 16; delta; delta >>= 1)
+        peak = fmaxf(peak, __shfl_xor_sync(0xffffffff, peak, delta));
+
+    __shared__ float warp_peak[8];
+    if ((lane & 31) == 0) warp_peak[lane >> 5] = peak;
+    __syncthreads();
+    peak = warp_peak[lane & 7];
+    #pragma unroll
+    for (int delta = 4; delta; delta >>= 1)
+        peak = fmaxf(peak, __shfl_xor_sync(0xffffffff, peak, delta));
+
+    float step = fmaxf(peak, 1.e-30f) / 127.f;
+    if (!lane) scale[blockIdx.x] = step;
+    return step;
+}
+"""
+
+QUANTIZE = _CONVERT + _ROW_STEP + r"""
 template<int width>
 __device__ __forceinline__ void encode(const unsigned short *x, const float *weights,
                                        int count, signed char *q, float *scale) {
@@ -45,20 +68,7 @@ __device__ __forceinline__ void encode(const unsigned short *x, const float *wei
         peak = fmaxf(peak, isfinite(v) ? fabsf(v) : __int_as_float(0x7f800000));
         values[j] = v;
     }
-    #pragma unroll
-    for (int delta = 16; delta; delta >>= 1)
-        peak = fmaxf(peak, __shfl_xor_sync(0xffffffff, peak, delta));
-
-    __shared__ float warp_peak[8];
-    if ((lane & 31) == 0) warp_peak[lane >> 5] = peak;
-    __syncthreads();
-    peak = warp_peak[lane & 7];
-    #pragma unroll
-    for (int delta = 4; delta; delta >>= 1)
-        peak = fmaxf(peak, __shfl_xor_sync(0xffffffff, peak, delta));
-
-    float step = fmaxf(peak, 1.e-30f) / 127.f;
-    if (!lane) scale[blockIdx.x] = step;
+    float step = row_step(peak, scale);
     float inv = 1.f / step;
     #pragma unroll
     for (int j = 0; j < width / 256; ++j)

@@ -47,6 +47,7 @@ export const labels: Record<string, string> = {
   dynamic_batch_size: '动态批次',
   token_bucketing: '按文本长度分桶',
   drop_last: '丢弃尾批',
+  vae_encode_cpu: 'CPU 编码图像',
   vae_batch_size: 'VAE 编码批次',
   text_encoder_batch_size: '文本编码批次',
   prefetch_batches: '预取微批数',
@@ -58,6 +59,8 @@ export const labels: Record<string, string> = {
   save_every_epochs: '每隔轮次保存',
   seed: '种子',
   device: '运行设备',
+  low_vram: '显存优先',
+  vram_budget_gib: '显存预算 (GiB)',
   'runtime.cache_dir': '编码缓存',
   ram_cache_mib: '内存缓存 (MiB)',
   prompts: '正向提示词',
@@ -200,6 +203,7 @@ export const quick: Record<string, string[]> = {
   grad_monitor: ['training.gradient_every', 'training.gradient_top_k'],
   buckets: ['data.resolution', 'data.buckets'],
   cache: [
+    'runtime.vae_encode_cpu',
     'runtime.vae_batch_size',
     'runtime.text_encoder_batch_size',
     'runtime.cache_dir',
@@ -220,6 +224,7 @@ export const quick: Record<string, string[]> = {
   runtime: [
     'runtime.device',
     'runtime.compute_mode',
+    'runtime.low_vram',
     'runtime.auto_offload',
     'training.precision',
     'runtime.base_storage',

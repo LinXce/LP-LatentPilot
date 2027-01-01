@@ -26,10 +26,17 @@ def flow_fields(depth):
         "runtime.kernel_mode": Field(
             "auto",
             "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。"
+            "INT8 加速可并行量化逐通道梯度。MOSS LoRA 可按缓存预算减少前馈层重算。"
             "256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。"
             "实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，"
             "可能影响训练轨迹。完整续训沿用原策略。",
             ("auto", "legacy", "experimental"),
+        ),
+        "runtime.low_vram": Field(
+            False, "显存优先。CUDA 上逐层换入冻结权重和文本编码器，开启激活卸载、VAE 分块，关闭额外激活缓存"
+            "和整层预取，梯度与优化器状态暂存到内存。SVD 初始化与自动解码用 CPU。"
+            "需要梯度重算，增加内存与传输开销。"
+            "不降低分辨率、批量、训练层数或精度。",
         ),
         "runtime.offload_blocks": Field(0, "保留在 CPU、按需传入显卡的冻结 DiT 块数", (), 0, depth),
         "runtime.base_storage": Field("native", "浮点 DiT 投影的存储精度，已量化文件保持原格式",
@@ -39,12 +46,15 @@ def flow_fields(depth):
                 "仅在开启梯度重算且未卸载激活时生效，不包含必需的块输入、优化器和临时工作区。", minimum=-1),
         "runtime.activation_offload": Field(False, "将梯度重算需要的块输入保留在 CPU"),
         "runtime.auto_offload": Field(False, "按可用显存和预留量增加 CPU 卸载层数"),
+        "runtime.vram_budget_gib": Field(
+            0.0, "CUDA 显存规划预算（GiB）。0 跟随实际可用量。正值限制文本层驻留、预取和可选缓存，"
+            "开启自动卸载时也用于分配训练层。显存优先和 CPU 忽略此项。不会限制进程或保证峰值。", (), 0, 128),
         "runtime.train_reserve_gib": Field(4.5, "自动卸载时为激活、优化器和临时权重预留显存", (), 1, 128),
         "runtime.vae_tiling": Field(False, "大图分块编码与解码，降低 VAE 峰值显存"),
         "sample.steps": Field(50, "Euler 去噪步数", (), 1, 200),
         "sample.guidance": Field(3.0, "CFG 引导系数，1 关闭负向分支", (), 1, 30),
         "sample.shift": Field(5.0, "采样时间偏移", (), 0.1, 50),
-        "sample.decode_device": Field("auto", "解码设备，auto 在显存不足时回退 CPU",
+        "sample.decode_device": Field("auto", "解码设备，auto 在显存优先时使用 CPU，其余情况下显存不足时回退 CPU",
                                       ("auto", "cpu", "cuda")),
     }
 
@@ -64,19 +74,34 @@ def flow_support():
         method, optimizers=("adamw", "lion", "muon"), storage=("native", "int8", "fp8"), objective="flow_matching", sampler="euler",
         requirements=(
             *_FAST_REQUIREMENTS,
+            Requirement("runtime.low_vram", True, "runtime.device", "cuda",
+                        "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"),
+            Requirement("runtime.low_vram", True, "training.gradient_checkpointing", True,
+                        "显存优先需要开启梯度重算"),
             Requirement("sample.decode_device", "cuda", "runtime.device", "cuda",
                         "CPU 训练需要使用 CPU 或自动解码"),
             Requirement("runtime.activation_offload", True, "training.gradient_checkpointing", True,
                         "activation_offload 需要开启梯度重算"),
         ),
-        memory_fields=("training.gradient_checkpointing", "runtime.offload_blocks",
+        memory_fields=("training.gradient_checkpointing", "runtime.low_vram", "runtime.offload_blocks",
                        "runtime.activation_offload", "runtime.activation_cache_mib",
-                       "runtime.auto_offload", "runtime.vae_tiling",
+                       "runtime.auto_offload", "runtime.vram_budget_gib", "runtime.vae_tiling",
                        "runtime.text_reserve_gib", "runtime.train_reserve_gib", "runtime.ram_cache_mib"),
     ) for method in ("lora", "lokr"))
 
 class FlowSession:
     """The architecture supplies its backbone, placement, encoders and preview schedule."""
+
+    def warn_memory(self, free, need):
+        if free is None or need <= free:
+            return
+        if self.run.cfg["runtime"].get("low_vram"):
+            hint = "已启用显存优先，全部冻结块均按需换入。可减小单次批量或分辨率，或将 EMA 放在 CPU。"
+        else:
+            hint = "可在运行资源中开启显存优先，或减小单次批量。"
+        budgeted = self.run.resources.get("budget_device_bytes")
+        limit = "规划预算或实际可用量" if budgeted else "可用量"
+        self.run.emit("warning", message=f"预计训练显存需求超过{limit}。" + hint + "仍按当前配置继续。")
 
     def enable_training(self, *, preserve_rng):
         runtime = self.run.cfg["runtime"]
@@ -87,6 +112,10 @@ class FlowSession:
             policy = runtime.get("kernel_mode", "auto")
             if runtime["compute_mode"] == "fast_int8" and policy != "legacy":
                 int8_kernels.enable(self.model, self.device, self.run.emit, experimental=policy == "experimental")
+        if runtime.get("low_vram") and self.device.type == "cuda":
+            from ..models.paging import enable_direct
+
+            self.model.pin_checkpoints = enable_direct(self.model, self.device, self.run.resources, self.run.emit)
         self.model.preserve_rng = preserve_rng
         self.model.train()
 

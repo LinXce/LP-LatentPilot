@@ -1,6 +1,51 @@
 """Common per-bucket memory estimates and single-device placement, without importing torch."""
 
 
+UPDATE_BATCH_BYTES = 8 * 2**20
+
+
+def device_budget(runtime):
+    """A planning hint only. Never modify the CUDA allocator or reserve a device."""
+    if runtime.get("device") == "cpu" or runtime.get("low_vram"):
+        return 0
+    return int(runtime.get("vram_budget_gib", 0) * 2**30)
+
+
+def device_space(device, runtime):
+    """Return physical free bytes and the amount still available to this stage."""
+    if device.type != "cuda":
+        return None, None
+    import torch
+
+    free = torch.cuda.mem_get_info(device)[0]
+    budget = device_budget(runtime)
+    if not budget:
+        return free, free
+    # A larger preset may be opened on a smaller or busy GPU. Leave the
+    # desktop some headroom even if the driver reports more than it can keep
+    # resident. Existing allocations (e.g. text fusion) also count once.
+    headroom = min(free // 10, 1536 * 2**20)
+    return free, min(free - headroom, max(0, budget - torch.cuda.memory_reserved(device)))
+
+
+def budget_updates(plan, largest):
+    """Limit gradient and optimizer staging to one update batch.
+
+    A single large tensor cannot be split across two optimizer calls. Include
+    it in full, even if it is larger than the ordinary batch (e.g. full LoKr).
+    Backward and optimizer workspaces are used at different times.
+    """
+    weight = plan["trainable_bytes"]
+    group = min(weight, max(UPDATE_BATCH_BYTES, largest))
+    slots = plan["optimizer_bytes"] // weight if weight else 0
+    live = plan["persistent_training_bytes"] + (1 + slots) * group
+    # Allow for stacked matrices and intermediate orthogonalization in Muon.
+    backward = plan["persistent_training_bytes"] + plan["backward_workspace_bytes"]
+    reserve = max(backward, live + 10 * group) + 256 * 2**20
+    plan.update(update_batch_bytes=group, training_device_bytes=live, reserve_bytes=reserve,
+                estimated_device_bytes=plan["resident_model_bytes"] + reserve)
+
+
 def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed, scratch):
     """Budget per-bucket activations, caches, trainable tensors, gradients and optimizer."""
     from collections import Counter
@@ -27,7 +72,8 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
                    for (w, h), n in counts.items())
     sequence = rows * dim * element
     saved = sequence * depth if args["gradient_checkpointing"] else 0
-    paged = runtime["activation_offload"] and runtime["device"] == "cuda"
+    compact = runtime.get("low_vram", False)
+    paged = (compact or runtime["activation_offload"]) and runtime["device"] == "cuda"
     host_activations = saved if paged else 0
     # Non-checkpointed blocks retain multiple activations for backward. Attention
     # backends and temporary allocator workspaces can change the true peak.
@@ -37,10 +83,12 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
     ema = weight if args["ema_window"] else 0
     train = 2 * weight + optimizer + (ema if args["ema_device"] == "device" else 0)
     scratch = max(512 * 2**20, 16 * sequence, scratch)
+    # Explicit low-VRAM placement has no layers left to evict. Estimate its
+    # actual working set instead of reserving space for a speed-oriented plan.
     reserve = max(int(runtime["train_reserve_gib"] * 2**30), train + activations + scratch)
-    minimum = runtime["offload_blocks"]
+    minimum = depth if compact else runtime["offload_blocks"]
     resident = fixed + sum(layer_bytes[minimum:])
-    return {
+    plan = {
         "trainable": trainable, "max_text_tokens": tokens,
         "microbatch_token_rows": rows, "trainable_bytes": weight, "optimizer_bytes": optimizer,
         "ema_bytes": ema, "checkpoint_host_bytes": host_activations,
@@ -49,10 +97,27 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
         "resident_model_bytes": resident, "reserve_bytes": reserve,
         "estimated_device_bytes": resident + reserve,
     }
+    if compact:
+        plan.update(low_vram=True, offloaded_blocks=depth, projection_host_bytes=sum(layer_bytes),
+                    gradient_host_bytes=weight, optimizer_host_bytes=optimizer,
+                    persistent_training_bytes=train - weight - optimizer,
+                    backward_workspace_bytes=activations + max(scratch, 32 * sequence, 2 * max(layer_bytes, default=0)))
+        # The model alone does not know adapter shapes. Selection refines the
+        # upper bound with the actual layout before preflight or training.
+        budget_updates(plan, weight)
+    if limit := device_budget(runtime):
+        # Preflight is CUDA-free. The live session can evict more if the actual
+        # free memory is smaller, starting at the first still-resident layer.
+        count, need = place(plan, runtime, limit)
+        plan.update(budget_device_bytes=limit, offloaded_blocks=count,
+                    estimated_device_bytes=need, resident_model_bytes=need - reserve)
+    return plan
 
 
 def activation_budget(runtime, spare):
     """Budget optional recomputation caches after placement and its safety margin."""
+    if runtime.get("low_vram"):
+        return 0
     limit = runtime.get("activation_cache_mib", -1)
     available = max(0, spare - 256 * 2**20)
     return available if limit < 0 else min(available, limit * 2**20)
@@ -60,10 +125,13 @@ def activation_budget(runtime, spare):
 
 def place(plan, runtime, free):
     """Choose only additional leading blocks, never reduce a user's explicit offload."""
-    count = runtime["offload_blocks"]
+    count = plan.get("offloaded_blocks", runtime["offload_blocks"])
     layers = plan["layer_bytes"]
     need = plan["estimated_device_bytes"]
+    if runtime.get("low_vram"):
+        return len(layers), plan["fixed_bytes"] + plan["reserve_bytes"]
     if runtime["auto_offload"] and free is not None:
+        free = min(free, device_budget(runtime) or free)
         while need > free and count < len(layers):
             need -= layers[count]
             count += 1
@@ -72,7 +140,7 @@ def place(plan, runtime, free):
 
 def prefetch_window(plan, count, free, need, host, scale_bytes):
     """Keep at most two GPU layers ready. Prefer a bounded host staging pair over no overlap."""
-    if count < 2 or free is None:
+    if plan.get("low_vram") or count < 2 or free is None:
         return 0, 0, False
     layers = plan["layer_bytes"][:count]
     window = 2 * max(layers)

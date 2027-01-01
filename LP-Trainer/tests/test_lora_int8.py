@@ -118,6 +118,43 @@ class LoRAEpilogueTests(unittest.TestCase):
             with self.subTest(rank=rank, width=width, rows=rows):
                 self.compare(self.layer(rank, width, rotation, channels), rows)
 
+    def test_wide_gate_tiling_padded_tail_native_fallback_and_capacity(self):
+        layer = self.layer(32, 16384, 256, True)
+        # Force a single-row final tile. Compare against a complete integer
+        # product and the same epilogue, including the full-shape addmm fallback.
+        rows = 1281
+        x = torch.randn(1, rows, 3072, device=self.device, dtype=torch.bfloat16)
+        layer.cache_rows = rows + 64
+        with torch.no_grad():
+            low = layer.reduce_input(x)
+            up = layer.up.bfloat16()
+            codes, rhs, steps, scale = cuda_ops.int8_operands(x, layer.base, False)
+            raw = cuda_ops.int8_mm(codes, rhs)
+        plan = layer.int8_up[1]
+        for fused in (True, False):
+            expected = torch.empty((rows, 16384), dtype=x.dtype, device=self.device)
+            if fused:
+                lora_int8._launch(plan.kernel, raw, steps, scale, low, up, expected, layer.scale)
+            else:
+                expected = cuda_ops._decode(raw, steps, scale, False, layer.base.kernels)
+                expected.addmm_(low[0], up.T, alpha=layer.scale)
+            with patch.object(plan, "accepts", return_value=fused), \
+                    patch.object(cuda_ops, "int8_mm", wraps=cuda_ops.int8_mm) as mm:
+                actual = layer(x)
+            self.assertEqual([c.args[0].size(0) for c in mm.call_args_list], [640, 640, 1])
+            self.assertTrue(torch.equal(actual[0], expected))
+            self.assertEqual(actual.untyped_storage().nbytes(), (rows + 64) * 16384 * 2)
+            # Low-memory operation also eliminates unused BF16 padding.
+            with patch.object(layer.base, "low_vram", True), patch.object(plan, "accepts", return_value=fused), \
+                    patch.object(cuda_ops, "int8_mm", wraps=cuda_ops.int8_mm) as mm:
+                compact = layer(x)
+            self.assertEqual([c.args[0].size(0) for c in mm.call_args_list], [256] * 5 + [1])
+            self.assertTrue(torch.equal(compact[0], expected))
+            self.assertEqual(compact.untyped_storage().nbytes(), rows * 16384 * 2)
+        layer.cache_rows = 8192
+        self.assertEqual(layer(x).untyped_storage().nbytes(), rows * 16384 * 2)
+        self.compare(layer, rows)
+
     def test_checkpoint_replay_dropout_and_frozen_prefix(self):
         layer = self.layer(32, 3072, 256, True, .15)
         self.compare(layer, 129, recompute=True)

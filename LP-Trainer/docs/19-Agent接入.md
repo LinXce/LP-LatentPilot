@@ -1,6 +1,6 @@
 # 用自己的 Agent 编辑工作流和资源
 
-适用于 LP Agent 0.1.0、LP-Trainer 0.4.0.dev19、LP-Canvas 0.2.0-dev.25。桌面端、本地命令和 MCP 共用同一份资源库。用本机命令即可完成所有编辑，MCP 是可选入口。
+适用于 LP Agent 0.1.0、LP-Trainer 0.4.0.dev22、LP-Canvas 0.2.0-dev.28。桌面端、本地命令和 MCP 共用同一份资源库。用本机命令即可完成所有编辑，MCP 是可选入口。
 
 ## 直接告诉 Agent 要改什么
 

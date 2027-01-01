@@ -76,6 +76,10 @@ def dit_key(key):
     return key
 
 
+def stage_conditioning(name):
+    return name.startswith(("time_embed.", "time_mod_proj.")) or name == "time_mod_proj"
+
+
 def dit_shapes():
     shapes = {
         "final_layer.scale_shift_table": (2, WIDTH), "final_layer.norm.weight": (WIDTH,),

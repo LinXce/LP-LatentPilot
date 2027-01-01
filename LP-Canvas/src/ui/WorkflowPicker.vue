@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { History, Search, Workflow } from '@lucide/vue'
-import { notify, snapshot } from '../client'
+import { notify } from '../client'
 import { replace } from '../flow/editor'
 import { searchKey } from '../flow/nodeSearch'
 import { getRecent, recent } from '../flow/storage'
-import { availableTemplates } from '../flow/templates'
+import TemplateChoices from './TemplateChoices.vue'
+import { useTemplateFilter } from './templateFilter'
 import MenuTabs from './MenuTabs.vue'
 
 const emit = defineEmits<{ opened: [] }>()
@@ -14,9 +15,9 @@ const sources = [
   { id: 'recent', label: '最近工作流', icon: History },
 ] as const
 const source = ref<'templates' | 'recent'>('templates')
-const query = ref('')
+const { query, hint, filtered, reset } = useTemplateFilter()
 const searchLabel = computed(() => (source.value === 'templates' ? '筛选模板' : '筛选最近工作流'))
-watch(source, () => (query.value = ''))
+watch(source, reset)
 const when = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
   day: '2-digit',
@@ -24,32 +25,20 @@ const when = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
   second: '2-digit',
 })
-const choices = computed(() =>
-  source.value === 'templates'
-    ? availableTemplates(snapshot.value.capabilities.features, snapshot.value.catalogs).map((t) => ({
-        key: t.title,
-        name: t.title,
-        open: t.create,
-        stamp: '',
-      }))
-    : recent.value.map((item) => ({
-        key: item.key,
-        name: item.name,
-        open: () => getRecent(item.key),
-        stamp: item.updated ? when.format(item.updated) : '',
-      })),
-)
 const entries = computed(() => {
+  if (source.value === 'templates') return []
   const filter = searchKey(query.value)
-  return filter ? choices.value.filter((item) => searchKey(item.name).includes(filter)) : choices.value
+  return recent.value.filter((item) => !filter || searchKey(item.name).includes(filter))
 })
 function open(index: number, e?: KeyboardEvent) {
   if (e?.isComposing || (e && !searchKey(query.value))) return
   e?.preventDefault()
-  const item = entries.value[index]
-  if (!item) return
   try {
-    replace(item.open())
+    const item = entries.value[index]
+    const next =
+      source.value === 'templates' ? filtered.value[index]?.create() : item && getRecent(item.key)
+    if (!next) return
+    replace(next)
     emit('opened')
   } catch (e) {
     notify(e)
@@ -70,12 +59,22 @@ function open(index: number, e?: KeyboardEvent) {
           @keydown.enter="open(0, $event)"
         />
       </label>
+      <p v-if="source === 'templates' && hint" class="template-hint">{{ hint }}</p>
       <div :key="source + query" class="workflow-list" :class="source">
-        <button v-for="(item, i) in entries" :key="item.key" @click="open(i)" :title="item.name">
-          <span>{{ item.name }}</span>
-          <time v-if="item.stamp">{{ item.stamp }}</time>
-        </button>
-        <p v-if="!entries.length">{{ query.trim() ? '没有匹配的工作流' : '暂无最近工作流' }}</p>
+        <template v-if="source === 'templates'">
+          <TemplateChoices v-if="filtered.length" :items="filtered" wide @choose="open" />
+          <p v-else>
+            没有匹配的工作流
+            <button type="button" @click="reset">清空筛选</button>
+          </p>
+        </template>
+        <template v-else>
+          <button v-for="(item, i) in entries" :key="item.key" @click="open(i)" :title="item.name">
+            <span>{{ item.name }}</span>
+            <time>{{ when.format(item.updated) }}</time>
+          </button>
+          <p v-if="!entries.length">{{ query.trim() ? '没有匹配的工作流' : '暂无最近工作流' }}</p>
+        </template>
       </div>
     </div>
   </div>
@@ -110,7 +109,7 @@ function open(index: number, e?: KeyboardEvent) {
   padding: 3px;
   overscroll-behavior: contain;
 }
-.workflow-list button {
+.workflow-list > button {
   display: flex;
   text-align: left;
   justify-content: space-between;
@@ -126,21 +125,16 @@ function open(index: number, e?: KeyboardEvent) {
   font-size: 11px;
 }
 .workflow-list p {
+  grid-column: 1 / -1;
   padding-left: 8px;
   color: var(--muted);
 }
-@media (min-width: 960px) {
-  .workflow-list.templates {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 12px;
-  }
-  .workflow-list button {
-    min-width: 0;
-  }
+.workflow-list.templates {
+  max-height: min(400px, 100dvh - 232px);
 }
 @media (max-width: 600px), (max-height: 470px) {
-  .workflow-list {
+  .workflow-list,
+  .workflow-list.templates {
     max-height: none;
     overflow: visible;
   }

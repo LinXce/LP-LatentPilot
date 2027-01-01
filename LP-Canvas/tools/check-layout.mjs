@@ -41,11 +41,13 @@ await withPage(async (page) => {
   }
   const errors = []
   for (const [name, tag] of [
-    ['MOSS 16 GB · 1024', '16gb'],
+    ['MOSS · 训练中采样', '16gb'],
     ['Anima Base · 分层 LoRA', 'anima'],
-    ['Krea 2 RAW · 16 GB', 'krea2'],
-    ['MOSS · Muon 50 轮', 'muon'],
-    ['MOSS 16 GB · INT8 测速', 'speed'],
+    ['Krea 2 RAW · 分层 LoRA', 'krea2'],
+    ['MOSS · 50 轮', 'muon'],
+    ['MOSS · 512 试训', 'ultra-vram'],
+    ['MOSS SFT · 50 轮', 'sft'],
+    ['MOSS · INT8 测速', 'speed'],
     ['从已有保存点继续', 'resume'],
     ['LoRA 与 LoKr 对照', 'compare'],
     ['MOSS 分件训练', 'components'],
@@ -57,8 +59,17 @@ await withPage(async (page) => {
     ['实验对比 · Rank 与验证集', 'experiments'],
   ]) {
     await page.locator('.flowname').click()
-    await page.locator('.file-menu').getByText(name, { exact: true }).click()
+    await page.locator('.file-menu').getByRole('button', { name, exact: true }).click()
     await page.locator('.flowname').getByText(name, { exact: true }).waitFor()
+    if (['anima', 'krea2', 'muon', 'sft'].includes(tag)) {
+      const select = page.locator('.block.runtime .vram-select')
+      for (const id of ['g24', 'g16', 'g8', 'g4']) {
+        await select.selectOption(id)
+        assert.equal(await select.inputValue(), id)
+        errors.push(...(await check(tag + '-' + id)).hits)
+      }
+      await select.selectOption('restore')
+    }
     const value = await check(tag)
     assert.ok(value.count >= (tag === 'preview' ? 6 : 7))
     errors.push(...value.hits)
@@ -69,6 +80,6 @@ await withPage(async (page) => {
   }
   assert.deepEqual(errors, [])
   console.log(
-    'PASS measured SVG paths clear adjacent cards in all templates and auto-arranged 16 GB workflow',
+    'PASS template connections, four runtime tiers per family and auto-arranged sampling workflow',
   )
 })

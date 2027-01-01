@@ -1,10 +1,12 @@
 import { users } from './branches'
 import { fallback, inheritedKeys } from './groupValues'
-import { computeConflicts } from './conditional'
+import { computeConflicts, placementKeys } from './conditional'
 import { enabled, fieldsFor, shortKey } from './fields'
 import { isSize, sizeKey } from './size'
 import { acceptsField, effective, parts } from './modules'
 import { grouped, groupScope, providers, providedKeys } from './valueLinks'
+import { budgetKey } from './vramPresets'
+import { matchesVramTier } from './nodeSearch'
 import { dataSearchTerm } from './dataNames'
 import { quick, label } from './labels'
 import { doc } from './editor'
@@ -15,6 +17,16 @@ import type { Block, Catalog, Params } from './types'
 export function primaryKeys(n: Block, values: Params) {
   if (n.kind === 'value') return Object.keys(n.params)
   let keys = quick[n.kind] ?? []
+  if (
+    n.kind === 'runtime' &&
+    !values['runtime.low_vram'] &&
+    (snapshot.value.capabilities.features.includes('vram_budget') ||
+      Object.hasOwn(n.params, budgetKey) ||
+      Number(values[budgetKey]) > 0)
+  )
+    keys = [...keys.slice(0, 2), budgetKey, ...keys.slice(2)]
+  if (n.kind === 'runtime' && (values['runtime.low_vram'] || values['runtime.vae_encode_cpu']))
+    keys = [...keys.slice(0, 3), 'runtime.vae_encode_cpu', ...keys.slice(3)]
   if (n.kind === 'subset') {
     const extra = values['data.validation_only'] ? 'data.validation_only' : 'data.repeats'
     keys = [
@@ -73,6 +85,7 @@ export function parameterRows(n: Block, bound = boundKeys(n)) {
         acceptsField(n.kind, key, f.owner, spec) &&
         (n.kind !== 'value' || Object.hasOwn(n.params, key)) &&
         !bound.has(key) &&
+        !(values['runtime.low_vram'] && placementKeys.includes(key)) &&
         (!isSize(key) || key === sizeKey(values)) &&
         !['output.directory', 'data.subsets'].includes(key),
     )
@@ -106,6 +119,7 @@ export function matchingRows(rows: ParameterRow[], query: string) {
   if (!search) return rows
   return rows.filter(
     ({ key, f }) =>
+      (key === budgetKey && matchesVramTier(search)) ||
       (isSize(key) && '分辨率 mp 像素上限 data.resolution data.megapixels'.includes(search)) ||
       (key + label(key) + f.detail).toLowerCase().includes(search),
   )

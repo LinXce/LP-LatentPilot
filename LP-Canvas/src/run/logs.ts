@@ -19,9 +19,11 @@ const kinds: Record<string, string> = {
   error: '错误',
   tokens: '文本长度',
   memory_plan: '显存计划',
+  low_vram: '显存优先',
   acceleration: '训练加速',
   fp8_decode: 'FP8 解码',
   int8_kernels: 'INT8 算子',
+  moss_ffn: 'MOSS 前馈层',
   norm_rope: '归一化与旋转',
   lora_up: 'LoRA 上投影',
   lora_up_fallback: 'LoRA 上投影回退',
@@ -31,10 +33,20 @@ const kinds: Record<string, string> = {
   download: '下载',
 }
 type MemoryEvent = EventRow & {
+  peak_allocated_mib?: number
+  peak_reserved_mib?: number
+  peak_process_mib?: number
   free_device_bytes?: number | null
+  planning_device_bytes?: number | null
+  budget_device_bytes?: number
   selected_offload_blocks?: number
   estimated_after_offload_bytes?: number
   retention_bytes?: number
+  pinned_bytes?: number
+  checkpoint_host_bytes?: number
+  optimizer_host_bytes?: number
+  gradient_host_bytes?: number
+  conditioning_host_bytes?: number
   prefetched_blocks?: number
   retained_attention_blocks?: number
   retained_blocks?: number
@@ -49,21 +61,51 @@ type MemoryEvent = EventRow & {
   columns?: number
   head_width?: number
   vector_decode?: boolean
+  vector_gradient?: boolean
+  cached_gates?: number
+  split_down?: number
   convrot_projections?: number
   convrot_impl?: string
   kv_bytes_per_condition?: number
 }
 
+function peaks(e: MemoryEvent) {
+  const parts: string[] = []
+  const add = (label: string, n?: number) => {
+    if (n != null && Number.isFinite(n) && n > 0)
+      parts.push(label + (n < 1024 ? n.toFixed(1) + ' MiB' : (n / 1024).toFixed(2) + ' GiB'))
+  }
+  add('显存分配峰值 ', e.peak_allocated_mib)
+  add('显存预留峰值 ', e.peak_reserved_mib)
+  add('进程内存峰值 ', e.peak_process_mib)
+  return parts
+}
+
 export function memorySummary(e: MemoryEvent) {
+  if (e.event === 'completed' || e.event === 'stopped') {
+    const values = peaks(e)
+    if (values.length) return [kinds[e.event], ...values].join(' · ')
+  }
   const mib = (n: number) => (n / 2 ** 20).toFixed(1) + ' MiB'
   if (e.event === 'memory_plan' && e.selected_offload_blocks != null) {
     const items = [
       e.free_device_bytes === null ? '内存计划' : '显存计划',
       '卸载 ' + e.selected_offload_blocks + ' 层',
     ]
+    if (e.budget_device_bytes && e.planning_device_bytes != null)
+      items.push('可用预算 ' + (e.planning_device_bytes / 2 ** 30).toFixed(2) + ' GiB')
     if (e.estimated_after_offload_bytes != null)
       items.push('预计占用 ' + (e.estimated_after_offload_bytes / 2 ** 30).toFixed(2) + ' GiB')
-    if (e.retention_bytes != null) items.push('额外激活缓存 ' + mib(e.retention_bytes))
+    if (e.retention_bytes != null) items.push('激活缓存预算 ' + mib(e.retention_bytes))
+    return items.join(' · ')
+  }
+  if (e.event === 'low_vram') {
+    const items = ['显存优先', '按需换入 ' + (e.projections ?? 0) + ' 个投影']
+    if (e.checkpoint_host_bytes) items.push('激活内存预计 ' + mib(e.checkpoint_host_bytes))
+    if (e.gradient_host_bytes) items.push('梯度内存预计 ' + mib(e.gradient_host_bytes))
+    if (e.optimizer_host_bytes) items.push('优化器内存预计 ' + mib(e.optimizer_host_bytes))
+    if (e.conditioning_host_bytes) items.push('条件层内存预计 ' + mib(e.conditioning_host_bytes))
+    items.push(e.pinned_bytes ? '权重换入缓冲 ' + mib(e.pinned_bytes) : '普通内存换入')
     return items.join(' · ')
   }
   if (e.event === 'acceleration' && e.prefetched_blocks != null) {
@@ -74,9 +116,19 @@ export function memorySummary(e: MemoryEvent) {
     if (e.retained_attention_blocks) items.push('注意力保留 ' + e.retained_attention_blocks + ' 层')
     return items.join(' · ')
   }
+  if (e.event === 'moss_ffn' && e.cached_gates && e.split_down) {
+    const items = [
+      'MOSS 前馈层',
+      '缓存门控 ' + e.cached_gates + ' 层',
+      '跳过下投影重算 ' + e.split_down + ' 层',
+    ]
+    if (e.retention_bytes != null) items.push('预计激活缓存 ' + mib(e.retention_bytes))
+    return items.join(' · ')
+  }
   if (e.event === 'int8_kernels') {
     const items = ['INT8 算子']
     if (e.vector_decode) items.push('向量反量化')
+    if (e.vector_gradient) items.push('并行梯度量化')
     if (e.convrot_projections) {
       const impl = e.convrot_impl === 'mma' ? 'Tensor Core ' : e.convrot_impl === 'butterfly' ? '蝶形 ' : ''
       items.push('ConvRot ' + impl + '融合 ' + e.convrot_projections + ' 个投影')
@@ -105,7 +157,15 @@ export function eventText(e: EventRow) {
   if (e.event === 'initializing') return 'SVD 初始化 ' + e.completed + ' / ' + e.total
   if (e.event === 'sample_progress')
     return '第 ' + e.step + ' 步 · 采样 ' + e.iteration + ' / ' + e.iterations
-  if (e.event === 'stage') return stages[e.stage!] + (String(e.status) === 'completed' ? ' 完成' : ' 开始')
+  if (e.event === 'stage') {
+    const name = stages[e.stage!] || e.stage || '阶段'
+    if (String(e.status) === 'completed') {
+      const device = e.encoding_device?.toUpperCase()
+      const note = device ? [device + ' 编码'] : e.encoding_device === null ? ['全部复用缓存'] : []
+      return [name + ' 完成', ...note, ...peaks(e)].join(' · ')
+    }
+    return name + ' 开始'
+  }
   if (e.event === 'progress') {
     const p = e as EventRow & { loss: number; lr: number; epoch: number; it_per_sec: number }
     return (

@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar, Protocol
+from typing import ClassVar, Iterable, Protocol
 
 from ..base import BaseModel, Field
 
@@ -56,9 +56,13 @@ class Adapter(ABC):
     def check_layout(self, options: dict, layout: Layout, weights: Path | None) -> None:
         """Check target sizes and optional initialization weights without importing torch."""
 
+    def parameter_sizes(self, options: dict, layout: Layout) -> Iterable[int]:
+        """Scalar counts of individually updated tensors, if statically known."""
+        return ()
+
     def parameter_count(self, options: dict, layout: Layout) -> int | None:
         """Exact scalar count when the adapter can derive it without loading torch."""
-        return None
+        return sum(self.parameter_sizes(options, layout)) or None
 
     def projection_export(self, options: dict, layout: Layout):
         """Optional native name and shape mapping for offline recovery."""

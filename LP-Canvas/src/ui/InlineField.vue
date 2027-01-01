@@ -3,11 +3,13 @@ import ParamSelect from './ParamSelect.vue'
 import { computed, useId } from 'vue'
 import { ChevronRight, Folder, Cable } from '@lucide/vue'
 import SizeMode from './SizeMode.vue'
+import VramPicker from './VramPicker.vue'
+import { budgetKey, vramContext } from '../flow/vramPresets'
 import { isSize, mpKey } from '../flow/size'
 import { commitField, fieldKeydown, setField, catalogFor } from '../flow/fields'
 import { unavailability } from '../flow/parameterRows'
-import { current, readonly, select } from '../flow/editor'
-import { specs } from '../client'
+import { current, doc, readonly, select } from '../flow/editor'
+import { specs, snapshot } from '../client'
 import { display, label, megapixels } from '../flow/labels'
 import { acceptsDirectory } from '../flow/resources'
 import type { Block, Field, Value } from '../flow/types'
@@ -25,6 +27,9 @@ const props = defineProps<{
 const emit = defineEmits<{ open: [] }>()
 const id = useId()
 const source = computed(() => props.node.id !== props.host.id)
+const showTier = computed(
+  () => props.name === budgetKey && !!vramContext(doc.value, props.node, snapshot.value),
+)
 const caption = computed(() => label(props.name))
 const accessibleName = computed(
   () =>
@@ -92,7 +97,8 @@ function toggle() {
     </button>
     <div v-else class="prop inline-setting">
       <SizeMode v-if="isSize(name)" :node="node" compact />
-      <label :for="field.choices.length ? undefined : id" :class="{ 'size-hint': isSize(name) }">
+      <VramPicker v-if="showTier" :node="node" compact @focus="focus" />
+      <label v-else :for="field.choices.length ? undefined : id" :class="{ 'size-hint': isSize(name) }">
         <Cable v-if="source && host.kind !== 'train'" :size="12" aria-hidden="true" />
         {{
           isSize(name)
@@ -140,6 +146,7 @@ function toggle() {
         @keydown="fieldKeydown($event, value)"
         @change="commitField(node, name, $event)"
       />
+      <label v-if="showTier" :for="id" title="显存预算 (GiB)">GiB</label>
     </div>
   </div>
 </template>

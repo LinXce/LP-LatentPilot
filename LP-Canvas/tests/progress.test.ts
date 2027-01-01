@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { memorySummary } from '../src/run/logs.ts'
+import { eventText, memorySummary } from '../src/run/logs.ts'
 import {
   applyEvents,
   currentStep,
@@ -51,9 +51,69 @@ test('resumed meter starts at the checkpoint and cache counts end with their sta
   }
   assert.equal(percent({ ...run, plan: { total_steps: 0 } }), 0)
 })
+test('phase peaks distinguish GPU tensors, allocator and process memory, including older runs', () => {
+  const row = { seq: 1, time: 0 }
+  const stage = { ...row, event: 'stage', stage: 'cache-text', status: 'completed' } as unknown as EventRow
+  const stats = { peak_allocated_mib: 162.14, peak_reserved_mib: 288, peak_process_mib: 2048 }
+  assert.equal(eventText(stage), '文本缓存 完成')
+  assert.equal(eventText({ ...stage, encoding_device: null }), '文本缓存 完成 · 全部复用缓存')
+  assert.equal(eventText({ ...stage, encoding_device: 'cuda' }), '文本缓存 完成 · CUDA 编码')
+  assert.equal(
+    eventText({ ...stage, stage: 'cache-latents', encoding_device: 'cpu' }),
+    '图像缓存 完成 · CPU 编码',
+  )
+  assert.equal(
+    eventText({ ...stage, ...stats }),
+    '文本缓存 完成 · 显存分配峰值 162.1 MiB · 显存预留峰值 288.0 MiB · 进程内存峰值 2.00 GiB',
+  )
+  assert.match(
+    memorySummary({ ...row, event: 'completed', ...stats })!,
+    /训练结束.*显存分配峰值.*进程内存峰值/,
+  )
+  assert.equal(
+    memorySummary({ ...row, event: 'stopped', peak_process_mib: 1536 }),
+    '收到停止响应 · 进程内存峰值 1.50 GiB',
+  )
+  assert.equal(memorySummary({ ...row, event: 'completed', peak_allocated_mib: 0 }), undefined)
+})
+
 test('memory log separates optional activation estimates from actual prefetch', () => {
   const row = { seq: 1, time: 0 }
   assert.equal(memorySummary({ ...row, event: 'other' }), undefined)
+  assert.match(
+    memorySummary({
+      ...row,
+      event: 'low_vram',
+      projections: 252,
+      pinned_bytes: 0,
+      optimizer_host_bytes: 2 ** 26,
+    })!,
+    /显存优先.*252.*64.0 MiB.*普通内存/,
+  )
+  assert.match(
+    memorySummary({
+      ...row,
+      event: 'low_vram',
+      projections: 20,
+      pinned_bytes: 2 ** 22,
+      conditioning_host_bytes: 2 ** 24,
+    })!,
+    /条件层内存预计 16.0 MiB.*权重换入缓冲 4.0 MiB/,
+  )
+  assert.equal(
+    memorySummary({ ...row, event: 'int8_kernels', vector_gradient: true }),
+    'INT8 算子 · 并行梯度量化',
+  )
+  assert.equal(
+    memorySummary({
+      ...row,
+      event: 'moss_ffn',
+      cached_gates: 7,
+      split_down: 32,
+      retention_bytes: 50 * 2 ** 20,
+    }),
+    'MOSS 前馈层 · 缓存门控 7 层 · 跳过下投影重算 32 层 · 预计激活缓存 50.0 MiB',
+  )
   assert.equal(
     memorySummary({ ...row, event: 'lora_up_summary', fused_calls: 0, fallback_calls: 12 }),
     'LoRA 上投影 · 融合 0 次 · addmm 12 次（含重算）',
@@ -82,7 +142,19 @@ test('memory log separates optional activation estimates from actual prefetch', 
   )
   assert.equal(
     memorySummary({ ...row, event: 'memory_plan', selected_offload_blocks: 0, retention_bytes: 0 }),
-    '显存计划 · 卸载 0 层 · 额外激活缓存 0.0 MiB',
+    '显存计划 · 卸载 0 层 · 激活缓存预算 0.0 MiB',
+  )
+  assert.equal(
+    memorySummary({
+      ...row,
+      event: 'memory_plan',
+      selected_offload_blocks: 32,
+      budget_device_bytes: 6 * 2 ** 30,
+      free_device_bytes: 9 * 2 ** 30,
+      planning_device_bytes: 5.75 * 2 ** 30,
+      estimated_after_offload_bytes: 5.5 * 2 ** 30,
+    }),
+    '显存计划 · 卸载 32 层 · 可用预算 5.75 GiB · 预计占用 5.50 GiB',
   )
   assert.match(
     memorySummary({ ...row, event: 'acceleration', prefetched_blocks: 7, staging: true })!,

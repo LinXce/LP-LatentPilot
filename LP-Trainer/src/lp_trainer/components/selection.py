@@ -72,6 +72,11 @@ class Selection:
     def estimate(self, cfg, parts, samples, layout, *, tokens=None):
         count = self.adapter.parameter_count(cfg[self.adapter.id], layout)
         result = self.model.estimate(cfg, parts, samples, count, tokens)
+        if result.get("low_vram") and count:
+            from .memory import budget_updates
+
+            sizes = self.adapter.parameter_sizes(cfg[self.adapter.id], layout)
+            budget_updates(result, 4 * max(sizes, default=count))
         if groups := getattr(layout, "groups", None):
             result["groups"] = groups
         return result

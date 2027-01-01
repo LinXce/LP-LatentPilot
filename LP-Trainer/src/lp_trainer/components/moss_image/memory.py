@@ -45,8 +45,18 @@ def estimate(cfg, part, samples, trainable, tokens, stride):
              2 * dim * dit["latent_channels"] + dim * dit["freq_dim"] +
              (depth + 2) * (2 * dim + 2 * (dim // dit["num_heads"])) +
              2 * (5 * dim + 2 * hidden) + 13 * dim) * element
-    return estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed,
-                         2 * dim * hidden * (4 + element))
+    scratch = 2 * dim * hidden * (4 + element)
+    parked = 0
+    if runtime.get("low_vram"):
+        # Keep norms, biases, latent input/output and rotary buffers in the
+        # conservative estimate. At most one conditioning matrix is live.
+        parked = (2 * projections + 9 * dim * dim + dim * dit["text_dim"] + dim * dit["freq_dim"]) * element
+        scratch = max(scratch, 6 * dim * dim * element)
+    plan = estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed - parked, scratch)
+    if parked:
+        plan["conditioning_host_bytes"] = parked
+        plan["checkpoint_host_bytes"] *= 2
+    return plan
 
 
 def validate_int8(part, storage):
@@ -109,6 +119,35 @@ def retention(plan, cfg, dit, free, need, *, fused):
         keep = min(depth, (spare - reserved) // extra)
         reserved += keep * extra
     return True, keep, reserved
+
+
+def gate_retention(plan, cfg, dit, keep, reserved):
+    """Replace eager blocks only within their existing activation budget.
+
+    A gate checkpoint saves BF16 [hidden, gate] in place of a full block. Both
+    projections also keep their small low-rank output and cast up weight.
+    Count both even in blocks where only the down projection is split.
+    """
+    runtime = cfg["runtime"]
+    if (not keep or runtime.get("compute_mode") != "fast_int8"
+            or runtime.get("kernel_mode", "auto") == "legacy"
+            or cfg["components"]["adapter"] != "lora" or runtime["activation_offload"]
+            or not cfg["training"]["gradient_checkpointing"]):
+        return 0, reserved
+    from .policy import first_adapted, max_rank
+    opts = cfg["lora"]
+    depth = dit["num_layers"] - first_adapted(opts)
+    width, channels = dit["dim"], 2 * dit["ffn_dim"]
+    # If most blocks already fit, recomputing Q/K/V can cost more than it saves.
+    if (keep * 2 > depth or opts.get("mod_rank") or opts["dropout"]
+            or (width, channels, dit["num_heads"]) != (3072, 16384, 24)):
+        return 0, reserved
+    rows = plan["microbatch_token_rows"]
+    fixed = depth * (rows * (2 * width + 4 * dit["num_heads"])
+                     + 2 * max_rank(opts) * (2 * rows + channels + width))
+    gate = 2 * rows * channels
+    count = min(depth, (reserved - fixed) // gate) if gate else 0
+    return (count, fixed + count * gate) if count > 0 else (0, reserved)
 
 
 def prefetch_budget(plan, dit, free, need, offloaded, host):

@@ -12,6 +12,13 @@ export function searchKey(text: string) {
     .replace(/[\s·._-]+/g, '')
 }
 
+// The library, parameter search and old template aliases accept the same spellings.
+export const vramCapacity = /(?<!\d)(24|16|8|4)\s*g(?:i?b)?(?![a-z\d])/i
+export function matchesVramTier(query: string) {
+  const text = query.normalize('NFKC').trim()
+  return !!text && ('显存档位'.includes(text) || text.match(vramCapacity)?.[0] === text)
+}
+
 function modelNames(snapshot: Snapshot) {
   const { compatibility, base_models } = snapshot.capabilities.components
   const names = new Set<string>()
@@ -31,6 +38,7 @@ function modelNames(snapshot: Snapshot) {
 // Rebuild on catalog changes only. An editable field can live on several nodes.
 export function nodeSearch(snapshot: Snapshot) {
   const models = modelNames(snapshot)
+  const hasTiers = snapshot.capabilities.features.includes('vram_budget')
   const fields = new Map<string, string>()
   for (const catalog of Object.values(snapshot.catalogs))
     for (const [key, field] of Object.entries(catalog.fields))
@@ -43,7 +51,9 @@ export function nodeSearch(snapshot: Snapshot) {
     if (kind === 'layer_group' || kind === 'new_lora') terms.push('lora.groups')
     if (kind !== 'value') {
       for (const [key, owner] of fields) {
-        if (acceptsField(kind, key, owner, spec)) terms.push(key, label(key))
+        if (acceptsField(kind, key, owner, spec)) {
+          terms.push(key, label(key))
+        }
       }
     }
     index.set(kind, terms.join(' ').toLowerCase())
@@ -55,6 +65,7 @@ export function nodeSearch(snapshot: Snapshot) {
     if (['数据子集', '子集'].includes(query)) return kind === 'subset'
     if (query === '字幕处理') return kind === 'caption'
     if (query === 'mp') return kind === 'dataset' || kind === 'buckets'
+    if (kind === 'runtime' && hasTiers && matchesVramTier(query)) return true
     if (terms.includes(dataSearchTerm(query))) return true
     if (kind !== 'model') return false
     const key = searchKey(text)

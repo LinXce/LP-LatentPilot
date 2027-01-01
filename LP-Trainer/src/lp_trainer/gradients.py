@@ -20,23 +20,24 @@ class Gradients:
         self.top_k = top_k
 
     @torch.no_grad()
-    def before(self):
+    def before(self, *, parked=None, norms=None):
         params = [p for _, p in self.items]
-        grads = [p.grad for p in params]
+        grads = [p.grad if parked is None else parked.get(p) for p in params]
         if any(g is None for g in grads):
             raise UserError("梯度监控发现目标投影没有梯度")
         self.weight_norm = torch.stack(torch._foreach_norm(params, 2))
-        self.grad_norm = torch.stack(torch._foreach_norm(grads, 2))
+        self.grad_norm = torch.stack(torch._foreach_norm(grads, 2) if norms is None else [norms[p] for p in params])
         self.channels = None
         if not self.top_k:
             return
         channels, self.projections = [], []
-        for (name, _), grad in zip(self.items, grads, strict=True):
+        for (name, param), grad in zip(self.items, grads, strict=True):
             if grad.ndim != 2 or not name.endswith(".down"):
                 continue
-            norms = torch.linalg.vector_norm(grad, dim=0)
-            value, col = norms.max(dim=0)
-            rms = torch.linalg.vector_norm(norms) / math.sqrt(grad.size(1))
+            # In memory-first mode only this one down matrix needs staging.
+            channel_norms = torch.linalg.vector_norm(grad.to(param.device, non_blocking=True), dim=0)
+            value, col = channel_norms.max(dim=0)
+            rms = torch.linalg.vector_norm(channel_norms) / math.sqrt(grad.size(1))
             channels.append(torch.stack((value / rms.clamp_min(1e-30), col.float(), value)))
             self.projections.append(name.rsplit(".", 1)[0])
         if channels:

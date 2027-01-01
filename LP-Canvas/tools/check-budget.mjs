@@ -78,8 +78,39 @@ await withPage(async (page, server) => {
   const timing = page.locator('.performance')
   await timing.locator('summary').click()
   assert.match(await timing.innerText(), /本次更新 4 步/)
+  if (result.peak_process_mib) {
+    assert.ok(
+      (await timing.innerText()).includes(
+        '训练进程内存峰值 ' + (result.peak_process_mib / 1024).toFixed(2) + ' GiB',
+      ),
+    )
+  }
   assert.ok((await timing.innerText()).includes((4 / result.update_seconds).toFixed(2) + ' it/s'))
   await click('日志')
+  if (result.peak_process_mib) {
+    const last = page.locator('.log-line.completed summary')
+    await last.first().waitFor({ state: 'attached' })
+    assert.match(await last.first().innerText(), /训练结束.*进程内存峰值/)
+    const events = []
+    for (const s of (await readFile(resolve(row.directory, 'events.jsonl'), 'utf8'))
+      .trim()
+      .split(/\r?\n/)) {
+      if (s) events.push(JSON.parse(s))
+    }
+    const stages = (await page.locator('.log-line.stage').allInnerTexts()).join(' ')
+    for (const [stage, label] of [
+      ['cache-latents', '图像缓存'],
+      ['cache-text', '文本缓存'],
+    ]) {
+      const ev = events.find((e) => e.event === 'stage' && e.stage === stage && e.status === 'completed')
+      assert.ok(ev)
+      const reused = ev.hits === ev.items
+      assert.equal(ev.encoding_device, reused ? null : 'cpu')
+      const device = reused ? '全部复用缓存' : 'CPU 编码'
+      const peak = ev.peak_process_mib ? ' · 进程内存峰值' : ''
+      assert.ok(stages.includes(label + ' 完成 · ' + device + peak), stages)
+    }
+  }
   const plan = page.locator('.log-line.memory_plan details')
   await plan.locator('summary').click()
   assert.match(await plan.innerText(), /内存计划/)

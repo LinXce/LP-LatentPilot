@@ -16,7 +16,7 @@ await withPage(async (page, server) => {
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
   const choose = (key) => page.locator('[id="in-' + key + '"]')
   const setup = page.locator('dialog.prepare')
-  const title = 'MOSS · Muon 50 轮'
+  const title = 'MOSS · 50 轮'
   await button('新建工作流').click()
   await page.getByLabel('搜索工作流模板').fill('Muon')
   await button(title, page.locator('dialog.new-workflow')).click()

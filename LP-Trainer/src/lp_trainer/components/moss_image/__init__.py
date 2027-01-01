@@ -2,6 +2,7 @@
 
 from importlib.metadata import version
 
+from ...data.encoding_plan import vae_device
 from ...data.tokens import token_limit_key, valid_token_count
 from ...files import UserError
 from ..base import BaseModel, CacheKeys
@@ -90,15 +91,15 @@ class MossImage(BaseModel):
         # The two variants can share identical encoders. Preserve existing v2 keys.
         runtime = cfg["runtime"]
         pillow = version("pillow")
-        common = (runtime["device"], version("torch"))
+        torch_version = version("torch")
         def batch_key(key):
             size = runtime.get(key, 1)
             return ("batch-v1", size) if size > 1 else ()
 
         return CacheKeys(
-            latents=("flux2-mode-v2", *common, parts["vae"]["digest"], version("diffusers"),
+            latents=("flux2-mode-v2", vae_device(runtime), torch_version, parts["vae"]["digest"], version("diffusers"),
                      pillow, runtime["vae_tiling"], *batch_key("vae_batch_size")),
-            text=("qwen-chat-v2", *common, parts["text_encoder"]["digest"],
+            text=("qwen-chat-v2", runtime["device"], torch_version, parts["text_encoder"]["digest"],
                   parts["tokenizer"]["digest"], version("transformers"),
                   token_limit_key(cfg["data"]["max_tokens"]), *batch_key("text_encoder_batch_size")),
             mask=("alpha-v1", pillow),

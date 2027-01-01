@@ -91,6 +91,7 @@ class FrozenProjection(nn.Module):
         self.kernels = None
         self.fp8_decoder = None
         self.page = None
+        self.low_vram = False
         self.compute_dtype = dtype
         self.rotation = rotation
         self.out_features, self.in_features = weight.shape
@@ -102,25 +103,52 @@ class FrozenProjection(nn.Module):
         self.register_buffer("levels", levels)
 
     def stored_weight(self, device):
+        return self._transfer(self.weight, device)
+
+    def _transfer(self, data, device):
         if self.page is None:
-            return self.weight.to(device)
+            return data.to(device, non_blocking=self.low_vram and device.type == "cuda")
         window, layer, offset = self.page
-        return window.resolve(layer, offset, self.weight, device)
+        return window.resolve(layer, offset, data, device)
+
+    def _stream_int8(self, device, dtype):
+        # Dequantize host rows directly into the final dense weight. Keep
+        # the original full-shape linear/dX reduction and its precision.
+        result = torch.empty(self.weight.shape, dtype=dtype, device=device)
+        scale = self.scale.to(device)
+        rows = max(1, 2**23 // self.in_features)
+        for start in range(0, self.out_features, rows):
+            r = slice(start, start + rows)
+            codes = self._transfer(self.weight[r], device)
+            torch.mul(codes, scale if scale.numel() == 1 else scale[r], out=result[r])
+            del codes
+        return result
+
+    def _w4_matrix(self, device, dtype):
+        # Each nibble expands to both a 32-bit index and a float. In
+        # memory-first mode keep only one small slice beside the result.
+        compact = self.low_vram and self.weight.device.type == "cpu"
+        packed = None if compact else self.stored_weight(device)
+        scale, levels = self.scale.to(device), self.levels.to(device)
+        result = torch.empty(self.out_features, self.in_features, device=device, dtype=dtype)
+        rows = max(1, (2**21 if compact else 2**23) // self.in_features)
+        for start in range(0, self.out_features, rows):
+            r = slice(start, start + rows)
+            block = self._transfer(self.weight[r], device) if compact else packed[r]
+            codes = unpack_w4(block, self.relative[r].to(device), levels)
+            result[r].copy_(codes.mul_(scale if scale.numel() == 1 else scale[r]))
+            del block, codes
+        return result
 
     def matrix(self, device, dtype):
+        if (self.low_vram and self.weight.dtype == torch.int8 and self.weight.nbytes > 2**24
+                and self.relative is None and self.scale is not None and self.weight.device.type == "cpu"):
+            return self._stream_int8(device, dtype)
+        if self.relative is not None:
+            return self._w4_matrix(device, dtype)
         weight = self.stored_weight(device)
         if self.scale is None:
             return weight.to(dtype)
-        if self.relative is not None:
-            # Bound working memory even on very wide Qwen MLPs.
-            scale = self.scale.to(device)
-            result = torch.empty(self.out_features, self.in_features, device=device, dtype=dtype)
-            rows = max(1, 2**23 // self.in_features)
-            for start in range(0, self.out_features, rows):
-                r = slice(start, start + rows)
-                codes = unpack_w4(weight[r], self.relative[r].to(device), self.levels.to(device))
-                result[r].copy_(codes.mul_(scale[r]))
-            return result
         if weight.dtype == torch.int8:
             # The FP32 scale promotes INT8 multiplication to FP32. Cast once on
             # store, without allocating an entire FP32 projection on every call.
@@ -147,7 +175,7 @@ class FrozenProjection(nn.Module):
             del values
         return result
 
-    def forward(self, x):
+    def forward(self, x, *, pre_rotated=False):
         if self.embedding:
             # Gather only the requested vocabulary rows before dequantization.
             rows = F.embedding(x, self.weight).float()
@@ -157,4 +185,4 @@ class FrozenProjection(nn.Module):
             from .cuda_ops import Int8Product
 
             return Int8Product.apply(x, self)
-        return _Matmul.apply(rotate_groups(x, self.rotation), self)
+        return _Matmul.apply(x if pre_rotated else rotate_groups(x, self.rotation), self)

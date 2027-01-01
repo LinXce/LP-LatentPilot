@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.4.0.dev19",
+  "engine_version": "0.4.0.dev22",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -369,10 +369,12 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.auto_offload",
+          "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
           "runtime.train_reserve_gib",
@@ -414,6 +416,24 @@
               "training.precision": "bf16"
             },
             "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "显存优先需要开启梯度重算"
           },
           {
             "when": {
@@ -467,10 +487,12 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.auto_offload",
+          "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
           "runtime.train_reserve_gib",
@@ -512,6 +534,24 @@
               "training.precision": "bf16"
             },
             "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "显存优先需要开启梯度重算"
           },
           {
             "when": {
@@ -565,10 +605,12 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.auto_offload",
+          "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
           "runtime.train_reserve_gib",
@@ -610,6 +652,24 @@
               "training.precision": "bf16"
             },
             "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "显存优先需要开启梯度重算"
           },
           {
             "when": {
@@ -663,10 +723,12 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.auto_offload",
+          "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
           "runtime.train_reserve_gib",
@@ -708,6 +770,24 @@
               "training.precision": "bf16"
             },
             "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "显存优先需要开启梯度重算"
           },
           {
             "when": {
@@ -761,10 +841,12 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.auto_offload",
+          "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
           "runtime.train_reserve_gib",
@@ -806,6 +888,24 @@
               "training.precision": "bf16"
             },
             "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "显存优先需要开启梯度重算"
           },
           {
             "when": {
@@ -868,10 +968,12 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.auto_offload",
+          "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
           "runtime.train_reserve_gib",
@@ -913,6 +1015,24 @@
               "training.precision": "bf16"
             },
             "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "显存优先需要开启梯度重算"
           },
           {
             "when": {
@@ -975,10 +1095,12 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.auto_offload",
+          "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
           "runtime.train_reserve_gib",
@@ -1020,6 +1142,24 @@
               "training.precision": "bf16"
             },
             "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "显存优先需要开启梯度重算"
           },
           {
             "when": {
@@ -1073,10 +1213,12 @@
         "sampler": "euler",
         "memory_fields": [
           "training.gradient_checkpointing",
+          "runtime.low_vram",
           "runtime.offload_blocks",
           "runtime.activation_offload",
           "runtime.activation_cache_mib",
           "runtime.auto_offload",
+          "runtime.vram_budget_gib",
           "runtime.vae_tiling",
           "runtime.text_reserve_gib",
           "runtime.train_reserve_gib",
@@ -1118,6 +1260,24 @@
               "training.precision": "bf16"
             },
             "detail": "训练加速需要 BF16 训练精度"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "runtime.device": "cuda"
+            },
+            "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+          },
+          {
+            "when": {
+              "runtime.low_vram": true
+            },
+            "requires": {
+              "training.gradient_checkpointing": true
+            },
+            "detail": "显存优先需要开启梯度重算"
           },
           {
             "when": {
@@ -1173,10 +1333,12 @@
     "sampler": "euler",
     "memory_fields": [
       "training.gradient_checkpointing",
+      "runtime.low_vram",
       "runtime.offload_blocks",
       "runtime.activation_offload",
       "runtime.activation_cache_mib",
       "runtime.auto_offload",
+      "runtime.vram_budget_gib",
       "runtime.vae_tiling",
       "runtime.text_reserve_gib",
       "runtime.train_reserve_gib",
@@ -1218,6 +1380,24 @@
           "training.precision": "bf16"
         },
         "detail": "训练加速需要 BF16 训练精度"
+      },
+      {
+        "when": {
+          "runtime.low_vram": true
+        },
+        "requires": {
+          "runtime.device": "cuda"
+        },
+        "detail": "显存优先需要 CUDA 设备，使用 CPU 时请关闭显存优先"
+      },
+      {
+        "when": {
+          "runtime.low_vram": true
+        },
+        "requires": {
+          "training.gradient_checkpointing": true
+        },
+        "detail": "显存优先需要开启梯度重算"
       },
       {
         "when": {
@@ -1979,6 +2159,17 @@
       "multiple_of": null,
       "type": "str"
     },
+    "runtime.vae_encode_cpu": {
+      "default": false,
+      "detail": "仅用 CPU 以 FP32 编码训练和验证图片，降低首次生成图像缓存的显存峰值。首次编码较慢，图像缓存按实际设备分开。文本编码、训练和采样解码各自沿用原设备设置。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
     "runtime.vae_batch_size": {
       "default": 1,
       "detail": "VAE 编码时一次最多处理的同尺寸图片数",
@@ -2528,7 +2719,7 @@
     },
     "runtime.kernel_mode": {
       "default": "auto",
-      "detail": "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，可能影响训练轨迹。完整续训沿用原策略。",
+      "detail": "仅加速模式生效。自动按底模启用 Q/K 归一化与旋转融合、INT8 向量反量化和 LoRA 上投影融合。INT8 加速可并行量化逐通道梯度。MOSS LoRA 可按缓存预算减少前馈层重算。256 通道 ConvRot 默认先核对本机 Tensor Core 结果。原有算子保留旧版计算路径。实验融合对 ConvRot 改用蝶形变换，改变浮点求和顺序，可能影响训练轨迹。完整续训沿用原策略。",
       "choices": [
         "auto",
         "legacy",
@@ -2540,6 +2731,17 @@
       "required": false,
       "multiple_of": null,
       "type": "str"
+    },
+    "runtime.low_vram": {
+      "default": false,
+      "detail": "显存优先。CUDA 上逐层换入冻结权重和文本编码器，开启激活卸载、VAE 分块，关闭额外激活缓存和整层预取，梯度与优化器状态暂存到内存。SVD 初始化与自动解码用 CPU。需要梯度重算，增加内存与传输开销。不降低分辨率、批量、训练层数或精度。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
     },
     "runtime.offload_blocks": {
       "default": 0,
@@ -2600,6 +2802,17 @@
       "multiple_of": null,
       "type": "bool"
     },
+    "runtime.vram_budget_gib": {
+      "default": 0.0,
+      "detail": "CUDA 显存规划预算（GiB）。0 跟随实际可用量。正值限制文本层驻留、预取和可选缓存，开启自动卸载时也用于分配训练层。显存优先和 CPU 忽略此项。不会限制进程或保证峰值。",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 128,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
     "runtime.train_reserve_gib": {
       "default": 4.5,
       "detail": "自动卸载时为激活、优化器和临时权重预留显存",
@@ -2657,7 +2870,7 @@
     },
     "sample.decode_device": {
       "default": "auto",
-      "detail": "解码设备，auto 在显存不足时回退 CPU",
+      "detail": "解码设备，auto 在显存优先时使用 CPU，其余情况下显存不足时回退 CPU",
       "choices": [
         "auto",
         "cpu",

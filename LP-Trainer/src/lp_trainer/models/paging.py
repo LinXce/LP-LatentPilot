@@ -1,4 +1,4 @@
-"""Two-slot lookahead for frozen floating-point and quantized transformer blocks during single-GPU training."""
+"""Bounded CPU staging and optional GPU lookahead for frozen projections."""
 
 import os
 import sys
@@ -28,6 +28,77 @@ def available_host_bytes():
     except (OSError, ValueError, AttributeError):
         pass
     return 0
+
+
+class _TransferBuffers:
+    """Reuse a small host-only ring. A slot is writable after its H2D copy,
+    independently of the lifetime of the returned CUDA tensor.
+    """
+
+    def __init__(self, capacity, count):
+        self.slots = [(torch.empty(capacity, dtype=torch.uint8, pin_memory=True), torch.cuda.Event())
+                      for _ in range(count)]
+        self.cursor = 0
+
+    def resolve(self, layer, offset, weight, device):
+        if device.type != "cuda":
+            return weight.to(device)
+        buf, ready = self.slots[self.cursor]
+        self.cursor = (self.cursor + 1) % len(self.slots)
+        if not ready.query():
+            ready.synchronize()
+        source = buf[:weight.nbytes].view(weight.dtype).view_as(weight)
+        source.copy_(weight)
+        result = source.to(device, non_blocking=True)
+        ready.record()
+        return result
+
+
+def _direct_buffers(projections, spare, emit):
+    largest = max((p.weight.nbytes for p in projections), default=0)
+    if not largest:
+        return None, 0
+    # The pinned allocator rounds up to a power of two. Use that actual
+    # cost, leaving room for activations, the optimizer, and the OS. Never
+    # duplicate the full base model in pinned RAM, even on a large host.
+    capacity = 1 << (largest - 1).bit_length()
+    count = min(3, min(256 * 2**20, spare) // capacity)
+    if count < 2:
+        return None, 0
+    try:
+        return _TransferBuffers(capacity, count), count * capacity
+    except (MemoryError, RuntimeError):
+        emit("warning", message="可用锁页内存不足，使用普通内存按需换入")
+        return None, 0
+
+
+def enable_direct(model, device, plan, emit):
+    """One projection at a time. No resident device window or speculative copy."""
+    projections = [m for m in model.modules() if isinstance(m, FrozenProjection)
+                   and m.weight.device.type == "cpu" and not m.embedding]
+    # Leave room for allocations needed later. Prefer pageable activations
+    # when the working set, including the mapped weights, may pressure RAM.
+    spare = (available_host_bytes() - 2 * plan.get("checkpoint_host_bytes", 0)
+             - plan.get("optimizer_bytes", 0) - plan.get("ema_bytes", 0)
+             - 2 * plan.get("trainable_bytes", 0) - 2 * 2**30)
+    window, pinned = _direct_buffers(projections, spare, emit)
+    checkpoint_budget = pinned + plan.get("projection_host_bytes", 0) + plan.get("conditioning_host_bytes", 0)
+    pin_checkpoints = window is not None and spare >= checkpoint_budget
+    scale_bytes = 0
+    for p in projections:
+        p.low_vram = True
+        if p.scale is not None and p.relative is None:
+            p.scale = p.scale.to(device)
+            scale_bytes += p.scale.nbytes
+        if window is not None:
+            p.page = (window, 0, 0)
+    emit("low_vram", projections=len(projections), pinned_bytes=pinned, scale_bytes=scale_bytes,
+         pin_checkpoints=pin_checkpoints,
+         conditioning_host_bytes=plan.get("conditioning_host_bytes", 0),
+         checkpoint_host_bytes=plan.get("checkpoint_host_bytes", 0),
+         gradient_host_bytes=plan.get("gradient_host_bytes", 0),
+         optimizer_host_bytes=plan.get("optimizer_host_bytes", 0))
+    return pin_checkpoints
 
 
 class _Slot:

@@ -40,6 +40,10 @@ const seconds = (n: number) => (n > 0 && n < 0.01 ? '<0.01' : n.toFixed(2)) + ' 
     <p v-if="stats.peak_reserved_mib">
       显存分配器预留峰值 {{ (stats.peak_reserved_mib / 1024).toFixed(2) }} GiB，已包含分配给张量的显存。
     </p>
+    <p v-if="stats.peak_process_mib">
+      训练进程内存峰值
+      {{ (stats.peak_process_mib / 1024).toFixed(2) }} GiB，包含驻留在系统内存中的文件映射和缓存。
+    </p>
   </details>
 </template>
 <style scoped>

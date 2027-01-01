@@ -5,6 +5,19 @@ from collections import defaultdict
 
 import torch
 
+from .components.memory import UPDATE_BATCH_BYTES
+
+
+def matrix_batches(params):
+    matrices = defaultdict(list)
+    for p in params:
+        matrices[p.shape, p.device, p.dtype].append(p)
+    for (shape, _, _), group_params in matrices.items():
+        # A few MiB per stacked buffer, independent of the total number of layers.
+        limit = max(1, UPDATE_BATCH_BYTES // (4 * shape.numel()))
+        for start in range(0, len(group_params), limit):
+            yield group_params[start:start+limit]
+
 
 class MatrixMuon(torch.optim.Muon):
     """Store optimizer state with torch.optim.Muon's names for unbatched restores."""
@@ -16,15 +29,8 @@ class MatrixMuon(torch.optim.Muon):
             with torch.enable_grad():
                 loss = closure()
         for group in self.param_groups:
-            matrices = defaultdict(list)
-            for p in group["params"]:
-                if p.grad is not None:
-                    matrices[p.shape, p.device, p.dtype].append(p)
-            for (shape, _, _), group_params in matrices.items():
-                # A few MiB per stacked buffer, independent of the total number of layers.
-                limit = max(1, (1 << 21) // shape.numel())
-                for start in range(0, len(group_params), limit):
-                    self._update(group_params[start:start+limit], group)
+            for batch in matrix_batches(p for p in group["params"] if p.grad is not None):
+                self._update(batch, group)
         return loss
 
     def _update(self, tensors, options):

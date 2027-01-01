@@ -33,11 +33,49 @@ await withPage(async (page, server) => {
 
   const before = await page.locator('.flowname').innerText()
   await button('新建工作流').click()
-  const list = start.locator('.choices > button')
+  const list = start.locator('.template-choices button')
+  const names = () => list.evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')))
   const count = await list.count()
-  assert.ok(count >= 15)
+  assert.equal(count, 18)
+  assert.equal(await start.locator('.tier-filter').count(), 0)
+  const original = await names()
+  assert.equal(original[0], '空白画布')
+  assert.equal(new Set(original).size, 18)
+  await page.screenshot({ path: 'local/template-start-all.png' })
+  assert.deepEqual(await start.locator('.template-heading').allTextContents(), [
+    'MOSS',
+    'MOSS SFT',
+    'Anima',
+    'Krea 2',
+    '数据与续训',
+    '微调与对比',
+  ])
+  assert.ok(original.every((name) => !/\d+ GB|低显存/.test(name)))
+  await button('Anima Base · 分层 LoRA', start).click()
+  assert.equal(await start.locator('.intro h3').innerText(), 'Anima Base · 分层 LoRA')
+  assert.equal(await page.locator('.flowname').innerText(), before)
+  const query = start.getByLabel('搜索工作流模板')
+  await query.fill('预热 moss')
+  assert.deepEqual(await names(), ['MOSS · 50 轮', 'MOSS SFT · 50 轮'])
+  assert.deepEqual(await start.locator('.template-heading').allTextContents(), ['MOSS', 'MOSS SFT'])
+  await query.clear()
+  await query.press('ArrowDown')
+  assert.equal(
+    await start.locator('.choices [aria-pressed=true]').getAttribute('aria-label'),
+    'MOSS · 50 轮',
+  )
+  await query.press('ArrowUp')
+  assert.equal(
+    await start.locator('.choices [aria-pressed=true]').getAttribute('aria-label'),
+    'MOSS 单任务',
+  )
   for (let i = 0; i < count; i++) {
     await list.nth(i).click()
+    assert.equal(await start.locator('.intro h3').innerText(), original[i])
+    assert.equal(
+      await start.locator('.choices [aria-pressed=true]').getAttribute('aria-label'),
+      original[i],
+    )
     assert.equal(await page.locator('.flowname').innerText(), before)
   }
   await button('空白画布', start).click()
@@ -71,7 +109,23 @@ await withPage(async (page, server) => {
   const viewport = page.viewportSize()
   await page.setViewportSize({ width: 360, height: 640 })
   await button('新建工作流').click()
+  await query.fill('Krea 2 4GB')
+  assert.equal(await start.locator('.intro h3').innerText(), 'Krea 2 RAW · 分层 LoRA')
+  assert.match(await start.locator('.template-hint').innerText(), /运行资源.*4 GB/)
   await start.getByLabel('新工作流名称').fill('我的第一个训练')
+  await page.screenshot({ path: 'local/4gb-vram-narrow.png' })
+  assert.ok(
+    await start.evaluate((el) =>
+      [el, ...el.querySelectorAll('.template-hint,.modal-content,.choices,.intro,footer')].every(
+        (b) => b.scrollWidth <= b.clientWidth + 2,
+      ),
+    ),
+  )
+  await query.fill('不存在的模板')
+  await button('清空筛选', start).click()
+  assert.equal(await start.locator('.intro h3').innerText(), 'MOSS 单任务')
+  assert.deepEqual(await names(), original)
+  assert.equal(await start.getByLabel('新工作流名称').inputValue(), '我的第一个训练')
   await button('创建并配置', start).click()
   await form.waitFor()
   assert.ok(

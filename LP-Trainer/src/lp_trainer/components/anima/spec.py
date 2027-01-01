@@ -46,6 +46,10 @@ def projections(spec=BASE):
     }
 
 
+def stage_conditioning(name):
+    return ".adaln_modulation" in name or name.startswith("t_embedder.")
+
+
 def dit_shapes(spec=BASE):
     d, r = spec.width, spec.modulation
     shapes = {

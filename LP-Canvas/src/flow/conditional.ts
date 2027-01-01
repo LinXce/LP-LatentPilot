@@ -9,7 +9,20 @@ const calibration = [
   'lora.channel_mean',
   'lora.channel_stats',
 ]
+// These knobs belong to the regular planner. Keep user overrides in the
+// node's inactive draft while the engine controls low-memory placement.
+export const placementKeys = [
+  'runtime.activation_offload',
+  'runtime.activation_cache_mib',
+  'runtime.auto_offload',
+  'runtime.offload_blocks',
+  'runtime.vram_budget_gib',
+  'runtime.train_reserve_gib',
+  'runtime.text_reserve_gib',
+  'runtime.vae_tiling',
+]
 export function enabled(key: string, p: Params, kind?: string) {
+  if (p['runtime.low_vram'] && placementKeys.includes(key)) return false
   if (key === 'runtime.kernel_mode')
     return (
       kind === 'kernels' ||
@@ -51,6 +64,7 @@ export function enabled(key: string, p: Params, kind?: string) {
 const dependents: Record<string, string[]> = {
   'data.caption_format': captionDependents,
   'runtime.compute_mode': ['runtime.kernel_mode'],
+  'runtime.low_vram': placementKeys,
   'lora.targets': ['lora.projections'],
   'lokr.targets': ['lokr.projections'],
   'lora.down_init': [...svdKeys, ...calibration],

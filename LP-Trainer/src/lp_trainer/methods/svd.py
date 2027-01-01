@@ -33,11 +33,12 @@ def right_basis(weight, stop, solver, seed):
 
 
 @torch.no_grad()
-def initialize_matrix(layer, options, seed, *, mean=None, stats=None):
+def initialize_matrix(layer, options, seed, *, mean=None, stats=None, device=None):
     rank, _ = layer.down.shape
     start, step = window(options, rank)
     stop = start + step * (rank - 1) + 1
-    device = layer.down.device
+    if device is None:
+        device = layer.down.device
     w = base_weight(layer.base, device)
     excluded = None
     if stats is not None:
@@ -74,12 +75,16 @@ def initialize_svd(run, reader, session, targets, device):
     if stats is None:
         return
     options = run.cfg["lora"]
-    run.emit("initializing", method=options["down_init"], completed=0, total=len(targets))
+    # Exact SVD can require several dense FP32 copies and large solver
+    # workspaces. Only transfer the resulting low-rank basis to the adapter.
+    solve_on = torch.device("cpu" if run.cfg["runtime"].get("low_vram") else device)
+    run.emit("initializing", method=options["down_init"], completed=0, total=len(targets),
+             solver_device=solve_on.type)
     for index, (name, layer) in enumerate(targets.items(), 1):
         if run.stopping():
             return
         initialize_matrix(layer, options, run.cfg["training"]["seed"] + index,
                           mean=stats.get("channel_mean", {}).get(name),
-                          stats=stats.get("channel_stats", {}).get(name))
+                          stats=stats.get("channel_stats", {}).get(name), device=solve_on)
         if index == len(targets) or index % 4 == 0:
             run.emit("initializing", method=options["down_init"], completed=index, total=len(targets))

@@ -26,8 +26,13 @@ class LoRALinear(nn.Module):
         self.dropout = dropout
         self.fused_add = False
         self.int8_up = None
+        self.cache_rows = 0
 
-    def forward(self, x):
+    def reduce_input(self, x):
+        """The small LoRA projection can be checkpointed separately from the frozen GEMM."""
+        return F.linear(F.dropout(x, self.dropout, self.training), self.down.to(x.dtype))
+
+    def forward(self, x, *, reduced=None):
         fast = self.fused_add and self.training and torch.is_grad_enabled()
         fused_up = self.int8_up if fast else None
         if fused_up is None:
@@ -36,14 +41,14 @@ class LoRALinear(nn.Module):
             # Schedule the frozen dX edge before building the adapter branch, as in
             # base(x) + addmm. This preserves BF16 accumulation order across Q/K/V.
             frozen_input = x.view_as(x) if x.requires_grad else x
-        low = F.linear(F.dropout(x, self.dropout, self.training), self.down.to(x.dtype))
+        low = self.reduce_input(x) if reduced is None else reduced
         up = self.up.to(x.dtype)
         if fused_up is not None:
             from .lora_int8 import fused, supported
 
             rank, plan = fused_up
             if supported(x, low, up, self.base, rank):
-                return fused(x, frozen_input, low, up, self.base, self.scale, plan)
+                return fused(x, frozen_input, low, up, self.base, self.scale, plan, self.cache_rows)
             frozen = self.base(x)
         if fast:
             result = torch.addmm(frozen.flatten(0, -2), low.flatten(0, -2), up.T, alpha=self.scale)

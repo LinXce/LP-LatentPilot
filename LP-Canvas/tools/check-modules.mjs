@@ -32,7 +32,7 @@ await withPage(async (page, server) => {
   }
   const template = async (name) => {
     await page.locator('.flowname').click()
-    await page.locator('.file-menu').getByText(name, { exact: true }).click()
+    await page.locator('.file-menu').getByRole('button', { name, exact: true }).click()
   }
   assert.equal(await page.locator('.library .entry').count(), 42)
   await click('设置')

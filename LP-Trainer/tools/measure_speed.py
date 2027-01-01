@@ -16,7 +16,7 @@ def summarize(folder: Path, warmup=1):
     start = result["step"] - count
     times, epochs = [], {}
     training = {}
-    kernels = {}
+    kernels, memory = {}, {}
     examples = 0
     with (folder / "events.jsonl").open(encoding="utf-8") as stream:
         for line in stream:
@@ -25,9 +25,14 @@ def summarize(folder: Path, warmup=1):
                 raise ValueError("混有其他任务的事件")
             if event["event"] == "training":
                 training = event
-            if event["event"] in ("lora_up", "int8_kernels", "norm_rope"):
+            if event["event"] == "low_vram":
+                memory = {k: event[k] for k in ("projections", "pinned_bytes", "pin_checkpoints", "scale_bytes",
+                                                 "conditioning_host_bytes", "checkpoint_host_bytes",
+                                                 "gradient_host_bytes", "optimizer_host_bytes") if k in event}
+            if event["event"] in ("lora_up", "int8_kernels", "norm_rope", "moss_ffn"):
                 kernels[event["event"]] = {k: event[k] for k in (
-                    "projections", "ranks", "vector_decode", "convrot_projections", "convrot_impl", "head_width"
+                    "projections", "ranks", "vector_decode", "vector_gradient", "convrot_projections",
+                    "convrot_impl", "head_width", "cached_gates", "split_down", "retention_bytes"
                 ) if k in event}
             if event["event"] == "lora_up_summary":
                 kernels["lora_up_summary"] = {k: event[k] for k in ("decisions", "fused_calls", "fallback_calls")}
@@ -70,6 +75,7 @@ def summarize(folder: Path, warmup=1):
         "run": folder.name, "status": result["status"],
         "mode": training.get("compute_mode", "deterministic"),
         "kernel_mode": training.get("kernel_mode"), "kernels": kernels,
+        "low_vram": bool(memory), "host_buffers": memory, "peak_process_mib": result.get("peak_process_mib"),
         "offloaded": training.get("offloaded"), "trainable": training.get("trainable"),
         "start_step": start, "updates": count, "examples": examples,
         "update_seconds": elapsed, "update_it_s": rate(count, elapsed),
@@ -82,6 +88,7 @@ def summarize(folder: Path, warmup=1):
         "microbatch_counts": batches, "validation_seconds": validation_seconds,
         "setup_seconds": result["setup_seconds"], "save_seconds": result["save_seconds"],
         "preview_seconds": result["preview_seconds"], "peak_allocated_mib": result.get("peak_allocated_mib"),
+        "peak_reserved_mib": result.get("peak_reserved_mib"),
     }
 
 

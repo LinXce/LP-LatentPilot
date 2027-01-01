@@ -1,6 +1,13 @@
+import {
+  preset,
+  sampleTitle,
+  speedTitle,
+  trainingTemplate,
+  smallExample,
+  type Template,
+} from './trainingTemplates.ts'
 import { layout } from './visual.ts'
 import { blank, example, link, newBlock } from './graph.ts'
-import type { Params, Workflow } from './types.ts'
 
 export function compareTemplate() {
   const w = blank('LoRA 与 LoKr 对照')
@@ -62,95 +69,6 @@ function continueTemplate() {
   w.nodes.push(newBlock('state', 310, 700, {}, 'state'))
   w.edges.push(link('state', 'train', 'initial', 'state'))
   return w
-}
-
-const speedTitle = 'MOSS 16 GB · INT8 测速'
-const muonTitle = 'MOSS · Muon 50 轮'
-
-// Keep the short demo, fixed benchmark and full epoch-based recipe independent.
-// Only the benchmark preserves the two measured 672x1568 buckets at 1040.
-function preset(mode: 'standard' | 'speed' | 'muon' = 'standard') {
-  const muon = mode === 'muon'
-  const speed = mode === 'speed'
-  const accelerated = muon || speed
-  const w = example()
-  w.name = muon ? muonTitle : speed ? speedTitle : 'MOSS 16 GB · 1024'
-  const options: Record<string, Params> = {
-    model: { 'model.offline': true },
-    subset: { 'data.caption_format': 'text' },
-    dataset: {
-      'data.resolution': speed ? 1040 : 1024,
-      'data.buckets': true,
-      'data.max_tokens': muon ? 4096 : 0,
-    },
-    adapter: {
-      'lora.targets': 'all',
-      'lora.rank': accelerated ? 32 : 16,
-      'lora.alpha': accelerated ? 128 : 16,
-    },
-    output: muon
-      ? { 'output.name': 'moss-muon', 'training.save_every': 0, 'training.save_every_epochs': 4 }
-      : { 'output.name': speed ? 'moss-int8-speed' : 'demo', 'training.save_every': speed ? 76 : 10 },
-    train: {
-      ...(muon ? { 'training.max_epochs': 50 } : { 'training.max_steps': speed ? 152 : 20 }),
-      'training.seed': accelerated ? 0 : 42,
-      'training.gradient_accumulation_steps': accelerated ? 1 : 2,
-      'training.batch_size': 1,
-    },
-    optimizer: muon
-      ? {
-          'training.optimizer': 'muon',
-          'training.learning_rate': 0.00005,
-          'training.schedule': 'constant',
-          'training.warmup_ratio': 0.05,
-          'training.weight_decay': 0.01,
-          'training.max_grad_norm': 1,
-        }
-      : {
-          'training.optimizer': 'adamw',
-          'training.learning_rate': speed ? 0.00005 : 0.0001,
-          'training.schedule': 'cosine',
-          'training.warmup_steps': speed ? 8 : 2,
-          'training.min_lr_ratio': 0.1,
-        },
-    runtime: {
-      'training.precision': 'bf16',
-      'runtime.activation_offload': !accelerated,
-      'runtime.auto_offload': true,
-      'runtime.train_reserve_gib': 6,
-      'runtime.vae_tiling': true,
-      'runtime.ram_cache_mib': 256,
-    },
-  }
-  if (accelerated) {
-    options.adapter['lora.blocks'] = Array.from({ length: 32 }, (_, i) => i + 10)
-    Object.assign(options.train, { 'training.ema_window': 0.1, 'training.ema_device': 'device' })
-    Object.assign(options.runtime, {
-      'runtime.device': 'cuda',
-      'runtime.compute_mode': 'fast_int8',
-      'runtime.offload_blocks': 36,
-      'training.gradient_checkpointing': true,
-    })
-    if (muon) options.runtime['runtime.base_storage'] = 'int8'
-  } else {
-    options.sample = {
-      'sample.prompts': ['an orange grid on a pale blue background'],
-      'sample.negative_prompt': 'blurry, text, watermark, low quality',
-      'sample.width': 768,
-      'sample.height': 768,
-      'sample.steps': 12,
-      'sample.guidance': 3,
-      'sample.every_steps': 10,
-      'sample.at_end': true,
-    }
-  }
-  for (const n of w.nodes) Object.assign(n.params, options[n.kind])
-  for (const port of ['optimizer', 'runtime', 'sample']) {
-    if (!options[port]) continue
-    w.nodes.push(newBlock(port, 0, 0, options[port], port))
-    w.edges.push(link(port, 'train', port))
-  }
-  return { ...w, nodes: layout(w) }
 }
 
 function componentTemplate() {
@@ -324,146 +242,113 @@ export function experimentTemplate() {
   return { ...w, nodes: layout(w) }
 }
 
-const animaTitle = 'Anima Base · 分层 LoRA'
-const kreaTitle = 'Krea 2 RAW · 16 GB'
-function familyTemplate(base: 'anima' | 'krea2') {
-  const w = example()
-  w.name = base === 'anima' ? animaTitle : kreaTitle
-  const options: Record<string, Params> = {
-    model: { 'components.base_model': base, 'model.offline': true },
-    dataset: { 'data.resolution': 1024 },
-    train: { 'training.max_steps': 20 },
-    output: { 'output.name': base + '-study', 'training.save_every': 10 },
-  }
-  for (const n of w.nodes) {
-    if (n.kind === 'adapter') {
-      n.kind = 'new_lora'
-      n.params = {}
-    } else if (options[n.kind]) n.params = options[n.kind]
-  }
-  const runtime: Params = {
-    'runtime.auto_offload': true,
-    'runtime.compute_mode': base === 'anima' ? 'fast_bf16' : 'fast_int8',
-    'runtime.prefetch_batches': 2,
-    'runtime.vae_tiling': true,
-  }
-  if (base === 'krea2') {
-    runtime['runtime.base_storage'] = 'int8'
-    runtime['runtime.train_reserve_gib'] = 6
-  }
-  w.nodes.push(
-    newBlock('layers', 0, 0, { 'lora.targets': 'attention' }, 'layers'),
-    newBlock('runtime', 0, 0, runtime, 'runtime'),
-    newBlock('optimizer', 0, 0, {}, 'optimizer'),
-    { ...newBlock('batch', 0, 0, {}, 'batch'), folded: true },
-  )
-  w.edges.push(
-    link('layers', 'adapter', 'layers'),
-    link('runtime', 'train', 'runtime'),
-    link('optimizer', 'train', 'optimizer'),
-    link('batch', 'train', 'batch'),
-  )
-  return { ...w, nodes: layout(w) }
-}
-
-export const templates: {
-  title: string
-  summary: string
-  create: () => Workflow
-  requires?: string
-  profiles?: string[]
-}[] = [
-  { title: 'MOSS 单任务', summary: '从六个已连好的节点开始，适合首次训练 MOSS LoRA。', create: example },
+// Both creation surfaces share this order. Filtering by engine capability must
+// never interleave families or instantiate the unselected workflow graphs.
+const sections: { group: string; items: Template[] }[] = [
   {
-    title: animaTitle,
-    summary: '使用 Anima Base 的层与投影设置，按需调节 LoRA 训练范围。',
-    create: () => familyTemplate('anima'),
-    requires: 'model_projections',
-    profiles: ['anima/lora'],
+    group: 'MOSS',
+    items: [
+      {
+        title: 'MOSS 单任务',
+        summary: '从六个已连好的节点开始，适合首次训练 MOSS LoRA。',
+        create: example,
+      },
+      trainingTemplate('moss_image_base'),
+      smallExample,
+      {
+        title: sampleTitle,
+        previousTitle: 'MOSS 16 GB · 1024',
+        summary: 'AdamW · 1024 分辨率，训练 20 步，每 10 步及结束时采样出图。',
+        keywords: '图像 样图 预览',
+        create: preset,
+      },
+      {
+        title: 'MOSS 分件训练',
+        summary: '分别指定 DiT、文本编码器、分词器和 VAE，适合模型分散在多个位置的情况。',
+        keywords: '分离 权重',
+        create: componentTemplate,
+        requires: 'modules',
+      },
+      {
+        title: 'MOSS 损失与时间步',
+        summary: '独立调节损失、时间步等训练策略，适合比较不同训练配置。',
+        create: strategyTemplate,
+        requires: 'modules',
+      },
+      {
+        title: speedTitle,
+        previousTitle: 'MOSS 16 GB · INT8 测速',
+        summary: 'AdamW · 1040 分辨率，固定 152 步，在同一数据集上比较 INT8 训练速度和占用。',
+        keywords: '速度 benchmark',
+        create: () => preset('speed'),
+      },
+    ],
+  },
+  { group: 'MOSS SFT', items: [trainingTemplate('moss_image_sft')] },
+  { group: 'Anima', items: [trainingTemplate('anima')] },
+  { group: 'Krea 2', items: [trainingTemplate('krea2')] },
+  {
+    group: '数据与续训',
+    items: [
+      {
+        title: '数据处理与预览',
+        summary: '先看图片裁剪、增强、分桶和文本标签效果。此模板只预览数据。',
+        keywords: '数据集 图文对',
+        create: previewTemplate,
+        requires: 'preview',
+        profiles: [],
+      },
+      {
+        title: '批次规划 · Token 预算',
+        summary: '根据分辨率和 Token 预算安排每批图片数，并预览训练计划。',
+        create: budgetTemplate,
+        requires: 'batch_planning',
+      },
+      {
+        title: '从已有保存点继续',
+        summary: '接入完整保存点，保留优化器与训练进度。只持有权重时请用权重初始化。',
+        keywords: '续训 恢复 checkpoint resume',
+        create: continueTemplate,
+      },
+    ],
   },
   {
-    title: kreaTitle,
-    summary: '使用 Krea 2 RAW，本地选取模型后核对显存与精度设置。',
-    create: () => familyTemplate('krea2'),
-    requires: 'model_projections',
-    profiles: ['krea2/lora'],
-  },
-  {
-    title: 'MOSS 16 GB · 1024',
-    summary: '面向 16 GB 显存的 MOSS 配置，按 1024 分辨率起步。',
-    create: preset,
-  },
-  {
-    title: muonTitle,
-    summary:
-      'MOSS Base · Rank 32 / Alpha 128 · 第 10–41 层。5% 预热后保持 0.00005，每 4 轮保存。使用 CUDA 与 INT8 加速。',
-    create: () => preset('muon'),
-    requires: 'warmup_ratio',
-  },
-  {
-    title: speedTitle,
-    summary: '在同一数据集上测试 INT8 配置，比较训练速度和占用。',
-    create: () => preset('speed'),
-  },
-  {
-    title: 'LoRA 与 LoKr 对照',
-    summary: '两个训练分支共用数据，分别提交 LoRA 与 LoKr 后比较。',
-    create: compareTemplate,
-    profiles: ['moss_image_base/lora', 'moss_image_base/lokr'],
-  },
-  {
-    title: '从已有保存点继续',
-    summary: '接入完整保存点，保留优化器与训练进度。只持有权重时请用权重初始化。',
-    create: continueTemplate,
-  },
-  {
-    title: 'MOSS 分件训练',
-    summary: '分别指定 DiT、文本编码器、分词器和 VAE，适合模型分散在多个位置的情况。',
-    create: componentTemplate,
-    requires: 'modules',
-  },
-  {
-    title: '数据处理与预览',
-    summary: '先看图片裁剪、增强、分桶和文本标签效果。此模板只预览数据。',
-    create: previewTemplate,
-    requires: 'preview',
-    profiles: [],
-  },
-  {
-    title: 'MOSS 损失与时间步',
-    summary: '独立调节损失、时间步等训练策略，适合比较不同训练配置。',
-    create: strategyTemplate,
-    requires: 'modules',
-  },
-  {
-    title: '新建 LoRA · 分层训练',
-    summary: '设置秩、初始化方式和参与训练的层，控制微调范围。',
-    create: newLoRA,
-    requires: 'lora_design',
-  },
-  {
-    title: '分组 LoRA · ATTN 与 FFN',
-    summary: '分别设置注意力与前馈网络的秩和学习率。',
-    create: groupedLoRA,
-    requires: 'layer_groups',
-  },
-  {
-    title: '批次规划 · Token 预算',
-    summary: '根据分辨率和 Token 预算安排每批图片数，并预览训练计划。',
-    create: budgetTemplate,
-    requires: 'batch_planning',
-  },
-  {
-    title: '实验对比 · Rank 与验证集',
-    summary: '共用验证数据和底模，分两次训练比较不同秩下的表现。',
-    create: experimentTemplate,
-    requires: 'experiments',
+    group: '微调与对比',
+    items: [
+      {
+        title: '新建 LoRA · 分层训练',
+        summary: '设置秩、初始化方式和参与训练的层，控制微调范围。',
+        create: newLoRA,
+        requires: 'lora_design',
+      },
+      {
+        title: '分组 LoRA · ATTN 与 FFN',
+        summary: '分别设置注意力与前馈网络的秩和学习率。',
+        create: groupedLoRA,
+        requires: 'layer_groups',
+      },
+      {
+        title: 'LoRA 与 LoKr 对照',
+        summary: '两个训练分支共用数据，分别提交 LoRA 与 LoKr 后比较。',
+        create: compareTemplate,
+        profiles: ['moss_image_base/lora', 'moss_image_base/lokr'],
+      },
+      {
+        title: '实验对比 · Rank 与验证集',
+        summary: '共用验证数据和底模，分两次训练比较不同秩下的表现。',
+        create: experimentTemplate,
+        requires: 'experiments',
+      },
+    ],
   },
 ]
+export const templates = sections.flatMap(({ group, items }) => items.map((item) => ({ ...item, group })))
+
 export function availableTemplates(features: string[], catalogs?: Record<string, unknown>) {
   return templates.filter(
     (t) =>
-      (!t.requires || features.includes(t.requires)) &&
+      (!t.requires ||
+        (Array.isArray(t.requires) ? t.requires : [t.requires]).every((key) => features.includes(key))) &&
       (!catalogs || (t.profiles ?? ['moss_image_base/lora']).every((id) => Object.hasOwn(catalogs, id))),
   )
 }

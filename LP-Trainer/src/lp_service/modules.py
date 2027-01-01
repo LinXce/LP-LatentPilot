@@ -38,7 +38,7 @@ MODULES = {
         "data.validation_split", "data.validation_seed", "data.validation_every", "data.validation_limit",
     )),
     "cache": Module("runtime", "编码缓存", "缓存", (
-        "runtime.cache_dir", "runtime.ram_cache_mib", "runtime.vae_batch_size",
+        "runtime.cache_dir", "runtime.ram_cache_mib", "runtime.vae_encode_cpu", "runtime.vae_batch_size",
         "runtime.text_encoder_batch_size", "runtime.prefetch_batches",
     )),
     "precision": Module("runtime", "计算与精度", "计算", (

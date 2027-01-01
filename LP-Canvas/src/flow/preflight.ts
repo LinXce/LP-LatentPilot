@@ -95,11 +95,18 @@ export interface Check {
   estimates?: {
     trainable: number
     estimated_device_bytes?: number
+    budget_device_bytes?: number
     resident_model_bytes?: number
     reserve_bytes?: number
     training_device_bytes?: number
     activation_device_bytes?: number
     checkpoint_host_bytes?: number
+    offloaded_blocks?: number
+    projection_host_bytes?: number
+    optimizer_host_bytes?: number
+    gradient_host_bytes?: number
+    update_batch_bytes?: number
+    conditioning_host_bytes?: number
     groups?: {
       index: number
       targets: number

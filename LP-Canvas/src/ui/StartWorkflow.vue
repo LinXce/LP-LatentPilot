@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from 'vue'
-import { Check, FilePlus2, Search, ArrowRight } from '@lucide/vue'
-import { snapshot } from '../client'
+import { FilePlus2, Search, ArrowRight } from '@lucide/vue'
 import { blank } from '../flow/graph'
-import { dataSearchTerm } from '../flow/dataNames'
-import { searchKey } from '../flow/nodeSearch'
-import { availableTemplates } from '../flow/templates'
+import { useTemplateFilter } from './templateFilter'
+import TemplateChoices from './TemplateChoices.vue'
 import { doc, readonly, replace } from '../flow/editor'
 import { opened, pageBusy } from '../library/state'
 import { startOpen, prepareOpen } from './setup'
@@ -13,23 +11,15 @@ import WorkflowPreview from '../library/WorkflowPreview.vue'
 import Modal from './Modal.vue'
 
 const empty = {
+  group: '',
   title: '空白画布',
   summary: '从零搭建工作流。可以从节点库拖入节点，或双击画布搜索。',
   create: blank,
 }
-const choices = computed(() => [
-  empty,
-  ...availableTemplates(snapshot.value.capabilities.features, snapshot.value.catalogs),
-])
-const query = ref('')
+const { query, hint, filtered, reset } = useTemplateFilter(empty)
 const name = ref('')
 const list = ref<HTMLDivElement>()
 const selected = ref('')
-const filtered = computed(() => {
-  const q = dataSearchTerm(searchKey(query.value))
-  if (!q) return choices.value
-  return choices.value.filter((t) => searchKey(t.title + ' ' + t.summary).includes(q))
-})
 const choice = computed(
   () =>
     filtered.value.find((t) => t.title === selected.value) ??
@@ -38,10 +28,14 @@ const choice = computed(
 )
 // Generate a private preview only for the selected template, never for the whole list.
 const graph = computed(() => choice.value?.create())
-watch(query, () => {
-  selected.value = ''
-  list.value?.scrollTo(0, 0)
-})
+watch(
+  query,
+  () => {
+    selected.value = ''
+    list.value?.scrollTo(0, 0)
+  },
+  { flush: 'sync' },
+)
 async function move(e: KeyboardEvent) {
   if (e.isComposing || !choice.value || !['ArrowUp', 'ArrowDown'].includes(e.key)) return
   e.preventDefault()
@@ -78,26 +72,21 @@ function create() {
             type="search"
             v-model="query"
             aria-label="搜索工作流模板"
-            placeholder="搜索底模、用途或模板"
+            placeholder="搜索底模或训练用途"
             autofocus
           />
         </label>
+        <p v-if="hint" class="template-hint">{{ hint }}</p>
         <div class="choices scroll" ref="list" role="group" aria-label="选择起点">
-          <button
-            type="button"
-            v-for="t in filtered"
-            :key="t.title"
-            :aria-pressed="t === choice"
-            :class="{ 'blank-choice': t === empty }"
-            @click="selected = t.title"
-          >
-            <FilePlus2 v-if="t === empty" :size="15" />
-            <span>{{ t.title }}</span>
-            <Check v-if="t === choice" :size="15" />
-          </button>
-          <p v-if="!choice">
+          <TemplateChoices
+            v-if="choice"
+            :items="filtered"
+            :selection="choice.title"
+            @choose="selected = filtered[$event].title"
+          />
+          <p v-else>
             没有找到模板。
-            <button type="button" @click="query = ''">清空筛选</button>
+            <button type="button" @click="reset">清空筛选</button>
           </p>
         </div>
       </div>
@@ -168,35 +157,10 @@ function create() {
   border-color: var(--a);
 }
 .choices {
-  max-height: min(405px, 52dvh);
+  max-height: min(448px, 50dvh);
+  scrollbar-width: thin;
   margin-top: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   padding: 2px;
-}
-.choices > button {
-  flex: none;
-  min-height: 35px;
-  width: 100%;
-  justify-content: flex-start;
-  font-size: 13px;
-  padding: 7px 8px;
-  gap: 6px;
-  text-align: left;
-  white-space: normal;
-}
-.choices button.blank-choice {
-  margin-bottom: 5px;
-  border: 1px solid var(--line);
-}
-.choices span {
-  flex: 1;
-}
-.choices [aria-pressed='true'] {
-  color: white;
-  background: var(--klein);
-  box-shadow: 2px 2px var(--offset);
 }
 .example {
   display: flex;
@@ -264,7 +228,7 @@ small,
     gap: 12px;
   }
   .choices {
-    max-height: 134px;
+    max-height: 164px;
     border-bottom: 1px solid var(--line);
   }
   .intro p {
