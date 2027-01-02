@@ -355,7 +355,7 @@ await withPage(async (page, server) => {
   await page.keyboard.press('Control+z')
   const again = await draft()
   assert.equal(count(again), 1)
-  assert.deepEqual(again.nodes.find((n) => n.kind === 'subset').params, {})
+  assert.deepEqual(again.nodes.find((n) => n.kind === 'subset').params, { 'data.caption_format': 'auto' })
   console.log(
     'PASS selected report, stale group, serial checks, cancellation and atomic template insertion',
   )

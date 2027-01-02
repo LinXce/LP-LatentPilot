@@ -35,8 +35,7 @@ def _linux_picker(program, role):
         print("yes" if result.returncode == 0 else "no")
         return
     many = role == "models_many"
-    title = ("选择本地模型目录" if many else
-             "选择工作流存储目录" if role == "workflows" else f"授权{LABELS[role]}目录")
+    title = "选择本地模型目录" if many else _title(role)
     args = [program, "--file-selection", "--directory", f"--title=LP-LatentPilot · {title}"]
     if many:
         args.extend(["--multiple", "--separator=\x1f"])
@@ -80,10 +79,31 @@ def _confirm(window):
     print("yes" if approved else "no")
 
 
+def _title(role):
+    return "选择工作流存储目录" if role == "workflows" else f"授权{LABELS[role]}目录"
+
+
 def main():
     role = sys.argv[1]
     if sys.platform == "linux" and (program := shutil.which("zenity")):
         return _linux_picker(program, role)
+
+    if sys.platform == "win32" and len(sys.argv) == 3 and role != "confirm_models":
+        from .winfolders import choose, foreground_owner
+
+        # A hidden Tk root can float above the app without receiving keyboard
+        # focus. Own the native dialog with the editor that initiated the pick.
+        owner = foreground_owner(sys.argv[2])
+        if owner:
+            try:
+                if role == "models_many":
+                    print(json.dumps(choose(owner)))
+                else:
+                    paths = choose(owner, multiple=False, title=f"LP Canvas · {_title(role)}")
+                    print(paths[0] if paths else "")
+                return
+            except OSError:
+                pass  # Keep the original Tk fallback if the native dialog is unavailable.
 
     import tkinter as tk
     from tkinter.filedialog import askdirectory
@@ -106,8 +126,7 @@ def main():
             path = askdirectory(parent=window, title="选择本地模型目录", mustexist=True)
             print(json.dumps([path] if path else []))
             return
-        action = "选择工作流存储目录" if role == "workflows" else f"授权{LABELS[role]}目录"
-        print(askdirectory(parent=window, title=f"LP Canvas · {action}", mustexist=True))
+        print(askdirectory(parent=window, title=f"LP Canvas · {_title(role)}", mustexist=True))
     finally:
         window.destroy()
 

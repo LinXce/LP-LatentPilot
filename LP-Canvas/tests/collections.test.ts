@@ -45,7 +45,7 @@ test('group previews prefer the pipeline or transformer and show a component or 
 test('changing order follows the original primary, editing normalizes hidden controls without touching other entries', () => {
   const initial = { entries, primary: 0, note: 'test' }
   const added = changeOrder('dataset', initial, 0, 'add')
-  assert.deepEqual(added.group.entries[2].params, { 'data.recursive': true })
+  assert.deepEqual(added.group.entries[2].params, { 'data.recursive': true, 'data.caption_format': 'auto' })
   const copied = changeOrder('dataset', initial, 0, 'copy')
   assert.equal(copied.group.entries[2].params['data.directory'], undefined)
   assert.deepEqual(copied.group.entries[2].params, {})

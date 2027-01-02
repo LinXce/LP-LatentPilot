@@ -1,6 +1,19 @@
 """English labels shared by setup, repair, terminal output and the local updater."""
 
 ENGLISH = {
+    "GitHub 发行文件缺少有效的大小或 SHA-256 校验信息。": "A valid size or SHA-256 digest is missing from the GitHub release.",
+    "暂时无法访问 GitHub Releases，请检查网络或稍后再试。": "Cannot reach GitHub Releases. Check your network or try again later.",
+    "GitHub 文件跳转地址无效。": "Unexpected GitHub download redirect.",
+    "发行版包含多个匹配文件，请在 GitHub 上手动选择。": "Several files match. Choose a download on GitHub.",
+    "下载目标已有不同内容，未覆盖。": "A different file already exists at this path. It was left untouched.",
+    "下载文件与 GitHub 的大小或 SHA-256 不符，已取消。": "Download cancelled. The size or SHA-256 does not match GitHub.",
+    "发行文件已变化，请重新检查。": "The release asset changed. Check again.",
+    "最新正式版尚无 Windows 更新包。可稍后再试或选择本地更新包。": "No Windows update ZIP is available in the latest stable release. Try later or choose a local update.",
+    "GitHub 暂无适用的新版更新包。": "No newer compatible update is available on GitHub.",
+    "发行文件与更新清单不匹配，请重新检查。": "The release file does not match the update manifest. Check again.",
+    "正在从 GitHub 下载并校验更新包…": "Downloading and verifying the GitHub update…",
+    "正在下载更新 · {0} / {1} MiB · {2}%": "Downloading update · {0} / {1} MiB · {2}%",
+    "正在核对本地程序并准备更新…": "Checking local files and preparing the update…",
     "当前语言已切换，未能保存。请检查项目目录的写入权限。": "Language changed for this session. Check write access to the project folder to save it.",
     "独立环境已就绪。部分下载缓存已变动或仍在使用，已保留。": "The runtime is ready. Changed or busy downloads were left in the cache.",
     "阿里云镜像": "Alibaba Cloud mirror",

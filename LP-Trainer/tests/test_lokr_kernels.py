@@ -150,6 +150,24 @@ class LoKrCUDA(unittest.TestCase):
             (layer.lokr_w2_a if rank else layer.lokr_w2).normal_(std=.015)
         return layer
 
+    def test_fused_factor_gradients_without_global_transposes(self):
+        for factor, rank in ((8, 32), (8, 0), (16, 32), (16, 0)):
+            plan = lokr.enable([self.layer(rank, factor)], self.device, silent, backward=True)
+            for required in (True, False):
+                with self.subTest(factor=factor, rank=rank, dx=required):
+                    x = torch.randn(1, 1051, factor, rank or 3072 // factor, device=self.device,
+                                    dtype=torch.bfloat16, requires_grad=required)
+                    w = torch.randn(factor, factor, device=self.device, dtype=x.dtype, requires_grad=True)
+                    dy = torch.randn_like(x)
+                    inputs = (x, w) if required else (w,)
+                    ref = torch.autograd.grad((x.mT @ w.T).mT, inputs, dy)
+                    actual = torch.autograd.grad(plan.mix(x, w), inputs, dy)
+                    if required:
+                        torch.testing.assert_close(actual[0], ref[0], rtol=0, atol=0)
+                    dw = dy.mT.reshape(-1, factor).float().T @ x.detach().mT.reshape(-1, factor).float()
+                    self.assertLess(float((actual[-1].float() - dw).norm() / dw.norm()), .003)
+            self.assertEqual(plan.backward.summary()["used"], 2, plan.backward.summary())
+
     def test_full_and_low_rank_tails_on_current_stream(self):
         stream = torch.cuda.Stream(device=self.device)
         stream.wait_stream(torch.cuda.current_stream())

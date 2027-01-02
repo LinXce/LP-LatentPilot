@@ -85,6 +85,8 @@ def lengths(part, cfg, samples, *, bind=False, check=None, stride=16, conditions
     if bind:
         for row in samples:
             row["source_tokens"] = shapes[row["prompt"]][0]
+            for alt in row.get("caption_variants", ()):
+                alt["source_tokens"] = shapes[alt["prompt"]][0]
             row["budget_text"] = max(CONTEXT_FLOOR, row["budget_text"])
         for row in (conditions or {}).values():
             prompt = row["prompt"]

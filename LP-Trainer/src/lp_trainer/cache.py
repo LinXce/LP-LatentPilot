@@ -239,7 +239,9 @@ class Reader(TensorCache):
                     raise UserError(f"{member['image']} 的缓存无效，请重新执行 cache-{stage}")
                 files[key] = (path, source)
         super().__init__(files, run.cfg["runtime"]["ram_cache_mib"] * 2**20)
-        training = [*run.inputs["samples"]]
+        from .data.caption_variants import texts
+
+        training = list(texts(run.inputs["samples"]))
         training.extend(s for k, s in run.inputs["conditions"].items() if k.startswith("slider_"))
         if "empty" in run.inputs["conditions"]:
             training.append(run.inputs["conditions"]["empty"])

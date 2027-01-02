@@ -114,7 +114,7 @@ test('legacy defaults only initialize a fresh template slot, never a configured 
   const initialized = { ...w, ...applyPreset(w, 'dataset', legacy, 'subset') }
   assert.deepEqual(set(initialized, 'subset'), legacy)
   const only = { ...w, ...applyPreset(w, 'dataset', legacy, 'subset', true) }
-  assert.deepEqual(set(only, 'subset'), { 'data.directory': '@data_new' })
+  assert.deepEqual(set(only, 'subset'), { 'data.directory': '@data_new', 'data.caption_format': 'auto' })
   const linked = newBlock('value', 0, 300, { 'data.repeats': 7 }, 'repeats')
   const connected = {
     ...w,

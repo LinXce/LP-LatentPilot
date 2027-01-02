@@ -183,11 +183,15 @@ export function useActions(kind: Ref<Kind>, host: Ref<Block | undefined>, error:
         const change = latest.collection?.paired
           ? applyPair(before, latest.collection, target)
           : batch && latest.collection
-            ? appendSubsets(before, latest.collection.entries, target, latest.name, directoryId)
+            ? appendSubsets(before, latest.collection.entries, target, latest.name, directoryId, latest.id)
             : applyPreset(before, latest.kind, choice.payload as Params, target, onlyDirectory, directoryId)
         if (exceedsCapacity(change.nodes.length, change.edges.length))
           throw Error(tx('应用后将超出画布容量'))
-        if (!edit({ nodes: change.nodes, edges: change.edges })) return
+        const nodes =
+          latest.kind === 'dataset' && !batch && !latest.collection?.paired
+            ? change.nodes.map((n) => (n.id === change.selected ? { ...n, dataset_id: latest.id } : n))
+            : change.nodes
+        if (!edit({ nodes, edges: change.edges })) return
         select(change.selected)
         focus.value = { id: change.selected }
       }

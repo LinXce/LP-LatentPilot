@@ -2,6 +2,8 @@ import type { AdapterId } from './methods.ts'
 import { tx } from '../i18n/core.ts'
 
 export interface SourceUse {
+  stage_start?: number
+  stage_end?: number
   index: number
   name: string
   files: number

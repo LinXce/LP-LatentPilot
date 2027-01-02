@@ -17,7 +17,7 @@ offline = true
 
 [data]
 directory = "D:/LP-Demo/datasets/study"
-caption_format = "text"
+caption_format = "auto"
 resolution = 1024
 buckets = true
 max_tokens = 0

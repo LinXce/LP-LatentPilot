@@ -129,7 +129,7 @@ class KreaRuntime(unittest.TestCase):
     def test_training_after_preview_and_recomputation_preserves_adapter_gradients(self):
         _, part = self.weights()
         latent, times, text = torch.randn(2, 16, 3, 4), torch.tensor([900., 180.]), torch.randn(2, 7, 32)
-        for storage in ("native", "fp16", "bf16", "int8", "fp8"):
+        for storage in ("native", "fp16", "bf16", "int8", "fp8", "nf4"):
             with self.subTest(storage=storage):
                 model = backbone.load_dit(part, "cpu", torch.float32, 1, storage)
                 block = model.transformer_blocks[1]

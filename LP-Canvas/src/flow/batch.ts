@@ -68,7 +68,11 @@ export function batchCopy(
     : applyPreset(source, 'dataset', datasetResource(entry.payload as Params), host, false, directory)
   const name = batchName(output, index, selection.title)
   const nodes = changed.nodes.map((n) =>
-    n.id === output.id ? { ...n, params: { ...n.params, 'output.name': name } } : n,
+    n.id === output.id
+      ? { ...n, params: { ...n.params, 'output.name': name } }
+      : !paired && n.id === host
+        ? { ...n, dataset_id: selection.id }
+        : n,
   )
   return { ...source, nodes, edges: changed.edges }
 }

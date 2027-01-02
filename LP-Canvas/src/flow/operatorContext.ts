@@ -3,8 +3,13 @@ import { before } from './graph.ts'
 import { withValues } from './valueLinks.ts'
 import type { Block, Catalog, Workflow } from './types.ts'
 
+export function operatorScopes(method: string) {
+  return method === 'lora' || method === 'lokr' ? [method, 'projection'] : [method]
+}
+
 export function operatorAdapter(key: string) {
-  if (key.startsWith('runtime.lokr_')) return 'lokr'
+  if (key === 'runtime.moss_gate_gradient' || key === 'runtime.moss_cache_policy') return 'projection'
+  if (key.startsWith('runtime.lokr_') || key === 'runtime.moss_lokr_backward') return 'lokr'
   if (
     key.startsWith('runtime.lora_') ||
     key === 'runtime.ffn_chunk_rows' ||
@@ -31,7 +36,7 @@ export function operatorFilter(w: Workflow, n: Block, fields: Catalog['fields'])
   return (key: string) => {
     if (n.kind === 'value') return true
     const method = operatorAdapter(key)
-    if (method) return method === (adapter ?? 'lora')
+    if (method) return operatorScopes(String(adapter ?? 'lora')).includes(method)
     if (optimizer !== undefined) {
       if (key.startsWith('training.muon_')) return optimizer === 'muon'
       if (key === 'training.adamw_update') return optimizer === 'adamw'

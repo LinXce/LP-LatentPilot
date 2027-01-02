@@ -2,7 +2,7 @@ import { operatorKeys, placementKeys, reconcileFields, swapRates, updateMode } f
 import { adapterIds } from './methods.ts'
 import { isRateTable, rateIssue } from './blockRates.ts'
 import { mayPlanBF16 } from './acceleration.ts'
-import { operatorAdapter } from './operatorContext.ts'
+import { operatorAdapter, operatorScopes } from './operatorContext.ts'
 import { providers } from './valueLinks.ts'
 import { branchIndex, users } from './branches.ts'
 import { adapterKey, before, modelChain, modelKey, offline, selection } from './graph.ts'
@@ -47,6 +47,12 @@ const specific = new Set([
   'runtime.compute_mode',
   'runtime.kernel_mode',
   ...operatorKeys,
+  // Keep MOSS experiments in the owning model draft, including settings on
+  // split nodes and disabled Clean-end controls.
+  ...Object.keys(offline.catalogs['moss_image_base/lora'].fields).filter(
+    (key) => key.startsWith('training.moss_') || key.startsWith('runtime.moss_'),
+  ),
+  'runtime.async_activation_offload',
   'runtime.weight_prefetch',
   'training.muon_update',
   'training.adamw_update',
@@ -58,6 +64,11 @@ const specific = new Set([
   'sample.guidance',
   'sample.shift',
   'training.learning_rate',
+  'training.schedule',
+  'training.min_lr_ratio',
+  'training.lr_cycles',
+  'training.lr_power',
+  'training.hold_steps',
   'training.timestep',
   'training.time_shift',
   'training.sigma_mu',
@@ -108,6 +119,8 @@ function migrate(params: Params, base: string, from: string) {
     if (field.choices.length && !field.choices.includes(v as string)) continue
     next[k] = v
   }
+  if (params['training.schedule'] === 'dual_cosine' && !next['training.schedule'])
+    delete next['training.hold_steps']
   for (const method of adapterIds) {
     const [target, blocks, projections] = ['targets', 'blocks', 'projections'].map((k) => method + '.' + k)
     const ids = params[blocks]
@@ -239,17 +252,27 @@ export function changeAdapter(w: Workflow, adapter: Block, next: string) {
     if (!receivers.length || !receivers.every((t) => tasks.has(t))) return n
     const drafts = { ...n.drafts }
     let changed = false
+    // LoRA and LoKr share projection options. Keep them on either branch
+    // and park them only when leaving both supported methods.
+    const oldScopes = operatorScopes(from)
+    const newScopes = operatorScopes(next)
     function swap(values: Params, prefix: string) {
-      const parked = Object.entries(values).filter(([k]) => operatorAdapter(k) === from)
-      const restore = drafts[prefix + next]
-      if (!parked.length && !restore) return values
-      changed = true
-      if (parked.length) drafts[prefix + from] = Object.fromEntries(parked)
-      delete drafts[prefix + next]
       const result = { ...values }
-      for (const [key] of parked) delete result[key]
-      for (const [k, value] of Object.entries(restore ?? {}))
-        if (operatorAdapter(k) === next && !(k in result)) result[k] = value
+      for (const scope of oldScopes) {
+        if (newScopes.includes(scope)) continue
+        const parked = Object.entries(values).filter(([k]) => operatorAdapter(k) === scope)
+        if (!parked.length) continue
+        changed = true
+        drafts[prefix + scope] = Object.fromEntries(parked)
+        for (const [key] of parked) delete result[key]
+      }
+      for (const scope of newScopes) {
+        if (oldScopes.includes(scope) || !drafts[prefix + scope]) continue
+        changed = true
+        for (const [k, value] of Object.entries(drafts[prefix + scope]))
+          if (operatorAdapter(k) === scope && !(k in result)) result[k] = value
+        delete drafts[prefix + scope]
+      }
       return result
     }
     const [base] = selection(w, n)
@@ -266,7 +289,7 @@ export function changeAdapter(w: Workflow, adapter: Block, next: string) {
     const inactive = { ...swap(n.inactive ?? {}, 'operator_hidden_' + base + '_') }
     if (!changed) return n
     // Precision or fusion policy can change while the other adapter is active.
-    const keys = operatorKeys.filter((key) => operatorAdapter(key) === next)
+    const keys = operatorKeys.filter((key) => newScopes.includes(operatorAdapter(key) ?? ''))
     reconcileFields(params, inactive, keys, n.kind, undefined, mayPlanBF16(w, n, params))
     return { ...n, params, inactive: Object.keys(inactive).length ? inactive : undefined, drafts }
   })

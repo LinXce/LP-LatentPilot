@@ -13,8 +13,19 @@ export const operatorNames: Record<string, string> = messageMap({
   moss_int8_split: 'MOSS 高值通道分离',
   moss_gate: 'SiTU 门控编码',
   moss_cache: 'MOSS 激活缓存',
+  moss_frozen_ffn: '冻结前馈融合',
+  moss_gate_gradient: '门控梯度编码',
+  moss_residual_fusion: '残差读写融合',
+  moss_cache_policy: '投影缓存分配',
+  moss_tile_order: '变长矩阵分块',
+  moss_lokr_backward: 'LoKr 因子反向',
+  moss_single_attention: '单图注意力反向',
+  moss_projection_counts: 'MOSS 投影核对',
+  moss_flash_varlen: 'Flash 变长注意力',
+  async_activation_offload: '异步激活卸载',
   nvfp4_backward: 'NVFP4 冻结层反向',
   nvfp4_decode: 'NVFP4 底模解码',
+  nf4_decode: 'NF4 底模解码',
   nvfp4_forward: 'NVFP4 补偿前向',
   lora_backward: 'LoRA 输入梯度',
   lora_nvfp4_inverse: 'ConvRot 逆旋转与 LoRA 梯度',
@@ -35,6 +46,18 @@ export const operatorNames: Record<string, string> = messageMap({
 })
 const reasons: Record<string, string> = messageMap({
   mismatch: '数值校验未通过',
+  single_batch: '只有单图微批',
+  dense_suffix: '需要连续训练末尾各层的全部投影',
+  no_prefix: '没有完整冻结的前缀层',
+  provider: '注意力后端不支持此布局',
+  gradient_changed: '梯度已改变，重新编码',
+  deterministic: '确定性计算',
+  low_vram: '极低显存模式',
+  residual: '使用了其他残差计算方式',
+  on_demand: '按需取回',
+  activation_offload: '未开启激活卸载',
+  attention_backend: '指定了其他注意力后端',
+  precision: '训练精度不匹配',
   shape_policy: '形状策略',
   factor: '分解因子',
   rank: '秩',
@@ -76,6 +99,7 @@ const reasons: Record<string, string> = messageMap({
   no_gates: '没有可复用的门控缓存',
   no_transfer: '未启用权重预取',
   no_decode: '未启用独立向量反量化',
+  no_nf4: '没有可转换为 NF4 的浮点投影',
   no_fp8: '没有可解码的 FP8 投影',
   no_grouped: '没有 W4A8 或 W6A8 投影',
   gemm: '矩阵乘法在本机不可用',
@@ -115,6 +139,9 @@ interface Subset {
   fallbacks?: Record<string, number>
 }
 interface Operator {
+  backend?: string
+  removed_rows?: number
+  offloaded?: number
   status?: string
   nvfp4_inverse?: Subset
   grouped?: Subset & { sm?: number; l2_bytes?: number }
@@ -168,6 +195,14 @@ interface Operator {
   microbatches?: number
   cached_gates?: number
   cached_qkvo?: number
+  cached_qkv?: number
+  cached_output?: number
+  encoded?: number
+  projected?: number
+  replays?: number
+  replayed?: number
+  matched?: boolean
+  groups?: Record<string, number>
   expected_replays?: number
   oversize?: number
   disabled?: number
@@ -236,10 +271,41 @@ function detail(key: string, op: Operator) {
   if (key === 'adamw_update') return tx('融合更新 {0} 步', op.used)
   if (op.calls === 0 && !['attention', 'convrot', 'weight_prefetch', 'moss_cache'].includes(key))
     return key === 'int8_decode' ? tx('未单独调用，矩阵融合可直接完成反量化') : tx('未记录到调用')
-  if (key === 'moss_cache') {
+  if (key === 'moss_projection_counts') {
+    return [
+      tx('前向 {0} 次 · 反向 {1} 次', op.forward ?? 0, op.backward ?? 0),
+      nonnegative(op.replays) && tx('其中重算 {0} 次', op.replays),
+      op.matched === undefined ? '' : op.matched ? tx('与计划一致') : tx('与计划有差异，跳过推荐'),
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  if (key === 'moss_tile_order')
+    return tx(
+      '调整遍历顺序 {0} / {1} 次 · {2} 种分组',
+      op.used ?? 0,
+      op.calls ?? 0,
+      Object.keys(op.groups ?? {}).length,
+    )
+  if (key === 'moss_gate_gradient') return tx('复用梯度编码 {0} / {1} 次', op.used ?? 0, op.encoded ?? 0)
+  if (key === 'moss_residual_fusion')
+    return tx(
+      '写回 {0} 次 · 复用梯度编码 {1} / {2} 次',
+      op.projected ?? 0,
+      Math.max(0, (op.used ?? 0) - (op.projected ?? 0)),
+      op.encoded ?? 0,
+    )
+  if (key === 'moss_cache' || key === 'moss_cache_policy') {
     return [
       tx('{0} 个微批', op.microbatches ?? 0),
-      tx('累计缓存门控 {0} 层、Q/K/V/O {1} 组', op.cached_gates ?? 0, op.cached_qkvo ?? 0),
+      key === 'moss_cache_policy'
+        ? tx(
+            '累计缓存门控 {0} 层、QKV {1} 层、O {2} 层',
+            op.cached_gates ?? 0,
+            op.cached_qkv ?? 0,
+            op.cached_output ?? 0,
+          )
+        : tx('累计缓存门控 {0} 层、Q/K/V/O {1} 组', op.cached_gates ?? 0, op.cached_qkvo ?? 0),
       nonnegative(op.expected_replays) && tx('缓存批次预计额外投影 {0} 次', op.expected_replays),
       nonnegative(op.planned_peak_bytes) &&
         tx('计划峰值 {0} MiB', Math.ceil(op.planned_peak_bytes / 2 ** 20)),
@@ -332,6 +398,21 @@ function detail(key: string, op: Operator) {
       .filter(Boolean)
       .join(' · ')
   }
+  if (key === 'moss_flash_varlen') {
+    if (op.backend === 'mismatch') return tx('数值校验未通过')
+    if (op.backend === 'unavailable') return tx('没有可用的 Flash 变长内核，已沿用常规注意力')
+    if (!op.used) return tx('本次没有符合条件的不等长批次')
+    return (
+      tx(
+        '{0} · 调用 {1} 次 · 累计去除 {2} 个填充位置',
+        op.backend ?? 'Flash',
+        op.used,
+        op.removed_rows ?? 0,
+      ) + (op.replayed ? tx(' · 复用 {0} 次', op.replayed) : '')
+    )
+  }
+  if (key === 'async_activation_offload')
+    return tx('卸载 {0} 次 · 提前取回 {1} / {2} 次', op.offloaded ?? 0, op.used ?? 0, op.calls ?? 0)
   if (key === 'moss_int8_split') {
     return [
       tx('分离 {0} 次', op.used ?? 0),

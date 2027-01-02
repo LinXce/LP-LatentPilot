@@ -2,6 +2,8 @@
 
 [English](../LP-Canvas/docs/Linux.en.md)
 
+请在 [GitHub Releases](https://github.com/LinXce/LP-LatentPilot/releases) 的 Assets 中选择 `LP-LatentPilot-…-linux-x86_64.run`。没有对应附件时可[从源码安装](https://github.com/LinXce/LP-LatentPilot#从源码启动)。更新时选新的空目录，保留原安装和工作区。源码版的 Git 更新命令不用于安装版。
+
 适用于 **Linux x86_64 和 NVIDIA 显卡**。安装器内含 LP-Canvas、LP-Trainer 和独立的 Python 3.12。只提供 CUDA 13.0 环境，缺少显卡或驱动时会给出提示。底模、数据集、用户工作流均不随包分发。
 
 ## 准备

@@ -32,7 +32,7 @@ from . import (
 )
 from .catalog import canvas_capabilities, catalog
 from .errors import Problem
-from .paths import canvas_english
+from .paths import canvas_english, installation_kind, suite_root
 from .resources import Roots
 from .scheduler import Scheduler
 from .store import Store
@@ -109,9 +109,11 @@ def policy(app, port, dev_port, store):
             response.headers["Cache-Control"] = "no-store"
         return response
 
+    installation = installation_kind(suite_root())
+
     @app.get("/api/v1/session")
     def connect():
-        payload = {"token": nonce, "api": 1}
+        payload = {"token": nonce, "api": 1, "installation": installation}
         instance = getattr(app.state, "instance", None)
         if instance:
             payload.update(instance=instance, closing=store.closing)

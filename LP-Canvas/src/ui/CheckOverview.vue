@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { epochRange, stepRange } from '../flow/dataTimeline'
 import { engineMessage } from '../i18n/engine.ts'
 import { tx, messageMap } from '../i18n/core.ts'
 import TrainingTimeline from './TrainingTimeline.vue'
@@ -15,6 +16,9 @@ import OperatorCandidates from './OperatorCandidates.vue'
 import RunForecast from './RunForecast.vue'
 import PreviousSettings from './PreviousSettings.vue'
 import BatchReport from './BatchReport.vue'
+import DatasetSummary from './DatasetSummary.vue'
+import { checkedDatasets } from '../flow/checkedDatasets'
+import { datasetName } from '../library/datasetNames'
 import StagePlan from './StagePlan.vue'
 import SliderSummary from './SliderSummary.vue'
 import TrainingLayers from './TrainingLayers.vue'
@@ -22,6 +26,7 @@ import MemorySchedule from './MemorySchedule.vue'
 
 const props = defineProps<{ info: Check; flow?: Workflow }>()
 const emit = defineEmits<{ locate: [node: string, field: string] }>()
+const datasets = computed(() => checkedDatasets(props.info, props.flow, datasetName))
 const showsPlan = computed(() => ['train', 'plan_preview'].includes(props.info.scope))
 const showsBatches = computed(() => showsPlan.value || props.info.scope === 'statistics')
 const devicePlan = computed(() => placementEstimate(props.info.estimates))
@@ -51,7 +56,12 @@ const origin: Record<string, string> = messageMap({
 </script>
 <template>
   <div>
-    <PreflightSummary v-if="info.scope === 'train'" :check="info" :workflow-name="flow?.name" />
+    <PreflightSummary
+      v-if="info.scope === 'train'"
+      :check="info"
+      :workflow-name="flow?.name"
+      :stages="datasets.rows.map((r) => r.size)"
+    />
     <TrainingTimeline v-if="info.timeline" :key="'time-' + info.id" :value="info.timeline" />
     <AccelerationDetails v-if="info.acceleration" :plan="info.acceleration" />
     <OperatorCandidates v-else-if="info.operator_candidates" :states="info.operator_candidates" />
@@ -99,7 +109,11 @@ const origin: Record<string, string> = messageMap({
         {{ tx('图片') }}
         <strong>{{ info.dataset?.image_files }}</strong>
       </span>
-      <span>
+      <span v-if="info.plan.data_stages?.length">
+        {{ tx('数据集阶段') }}
+        <strong>{{ info.plan.data_stages.length }}</strong>
+      </span>
+      <span v-else>
         {{ tx('每轮更新') }}
         <strong>{{ tx('{0} 步', info.plan.steps_per_epoch) }}</strong>
       </span>
@@ -112,6 +126,11 @@ const origin: Record<string, string> = messageMap({
         <strong>{{ tx('{0} 步', info.plan.total_steps) }}</strong>
       </span>
     </div>
+    <DatasetSummary
+      v-if="datasets.rows.length || info.dataset?.caption_formats"
+      :info="info"
+      :rows="datasets.rows"
+    />
     <StagePlan
       v-if="showsPlan && info.plan?.stages?.length"
       :stages="info.plan.stages"
@@ -173,7 +192,9 @@ const origin: Record<string, string> = messageMap({
       </h4>
       <p>
         {{ tx('{0} 个数据集 ·', info.dataset.examples_per_subset.length) }}
-        <template v-if="info.plan && showsBatches">{{ tx('每轮 {0} 批 ·', info.plan?.batches) }}</template>
+        <template v-if="info.plan && !info.plan.data_stages?.length && showsBatches">
+          {{ tx('每轮 {0} 批 ·', info.plan?.batches) }}
+        </template>
         {{
           tx(
             '{0} 条不同的文本标签 · 最长 {1} 字符',
@@ -204,7 +225,7 @@ const origin: Record<string, string> = messageMap({
         </p>
       </details>
     </div>
-    <BatchReport v-if="showsBatches" :info="info" />
+    <BatchReport v-if="showsBatches" :info="info" :source-names="datasets.sourceNames" />
     <section v-if="info.examples?.length" class="dataset-preview">
       <div v-if="!info.dataset?.slider_mode" class="preview-overview">
         <strong>{{ tx('{0} 张图片', info.dataset?.image_files) }}</strong>
@@ -221,6 +242,9 @@ const origin: Record<string, string> = messageMap({
       <p v-if="info.dataset?.slider_mode === 'paired'">
         {{ tx('左侧负向，右侧正向，按相同尺寸裁剪。显示前 {0} 对。', info.examples.length / 2) }}
       </p>
+      <p v-else-if="info.plan?.data_stages?.length">
+        {{ tx('各阶段交替预览，最多显示 6 个样本。多长度标签预览第一条。') }}
+      </p>
       <p v-else>
         {{ tx('按数据集顺序显示前 {0} 个样本，预览时不会随机丢弃文本标签。', info.examples.length) }}
       </p>
@@ -228,6 +252,14 @@ const origin: Record<string, string> = messageMap({
         <figure v-for="(item, i) in info.examples" :key="i">
           <img :src="'data:image/jpeg;base64,' + item.jpeg" :alt="item.name" />
           <figcaption>
+            <small v-if="item.data_start">
+              {{
+                item.data_by_epoch
+                  ? epochRange(item.data_start, item.data_end)
+                  : stepRange(item.data_start, item.data_end)
+              }}
+            </small>
+            <small v-if="item.caption_mode">{{ display(item.caption_mode) }}</small>
             <strong>
               {{ item.name }}{{ item.flip ? tx(' · 水平翻转') : ''
               }}{{ item.alpha_mask ? tx(' · 蒙版') : '' }}

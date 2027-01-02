@@ -1,6 +1,7 @@
 """Exercise offline application changes with tiny archives and isolated installations."""
 
 import hashlib
+import io
 import json
 import sys
 import tempfile
@@ -12,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "LP-Trainer/src")]
 
-from provision import deploy, install, release, switch, update_zip, updates  # noqa: E402
+from provision import deploy, github, install, release, switch, update_zip, updates  # noqa: E402
 
 from lp_trainer.files import UserError, exclusive_lock, fingerprint, sha256, write_json  # noqa: E402
 from lp_trainer.pins import LOCKS, pins  # noqa: E402
@@ -98,6 +99,90 @@ class Updates(unittest.TestCase):
             package.writestr("unlisted.txt", "not application data")
         with self.assertRaisesRegex(UserError, "清单"):
             update_zip.index(self.package)
+        self.assert_previous()
+
+    def github_asset(self, **fields):
+        return github.Asset(**{"name": "LP-LatentPilot-0.5.0-r2-Update.zip", "number": 42,
+                              "size": self.package.stat().st_size, "digest": sha256(self.package),
+                              "version": "0.5.0", "revision": 2, **fields})
+
+    def test_github_is_opt_in_rechecks_download_then_uses_same_local_staging(self):
+        asset = self.github_asset()
+        body = io.BytesIO(self.package.read_bytes())
+        body.status = 200
+        with patch.object(github, "latest", return_value=asset) as fetch, \
+                patch.object(github, "_open", return_value=body) as get:
+            updates.run(self.app, "status")
+            fetch.assert_not_called()
+            meta = updates.run(self.app, "github")
+            self.assertEqual((meta["state"], meta["token"]), ("online", asset.digest))
+            get.assert_not_called()
+            messages = []
+            result = updates.run(self.app, "download", token=meta["token"], notify=messages.append)
+            self.assertEqual(result["state"], "ready")
+            self.assertTrue(any("100%" in message for message in messages))
+            self.assertEqual(updates.run(self.app, "status")["state"], "ready")
+            self.assertEqual(fetch.call_count, 2)
+            get.assert_called_once_with(asset)
+            self.assert_previous()
+        with patch.object(github, "_open", side_effect=AssertionError("unexpected network")):
+            token = asset.digest
+            self.assertEqual(updates.run(self.app, "verify", token=token)["state"], "verified")
+            self.assert_previous()
+            self.assertEqual(updates.run(self.app, "apply", token=token)["revision"], 2)
+        self.assertFalse((self.local / "updates" / (token + ".zip")).exists())
+
+    def test_online_dependency_change_requires_consent_before_downloading_environment(self):
+        file = "LP-Trainer/requirements-service-win-cu130.txt"
+        lock = fingerprint({**pins(self.app / "LP-Trainer"), "extra": "1.0"})
+        self.archive({**self.new, file: self.new[file] + b"\nextra==1.0\n"}, lock=lock)
+        asset = self.github_asset()
+        body = io.BytesIO(self.package.read_bytes())
+        body.status = 200
+        with patch.object(github, "latest", return_value=asset), patch.object(github, "_open", return_value=body), \
+                patch.object(install, "install") as build:
+            result = updates.run(self.app, "download", token=asset.digest)
+            self.assertEqual(result["state"], "available")
+            self.assertTrue(result["dependencies"])
+            build.assert_not_called()
+        self.assertFalse((self.local / "updates/ready.json").exists())
+        self.assert_previous()
+
+    def test_online_update_stops_on_modified_application_and_keeps_file(self):
+        asset = self.github_asset()
+        path = self.app / "tools/app_update.py"
+        path.write_bytes(b"user modifications")
+        body = io.BytesIO(self.package.read_bytes())
+        body.status = 200
+        with patch.object(github, "latest", return_value=asset), patch.object(github, "_open", return_value=body), \
+                self.assertRaisesRegex(UserError, "本地改动"):
+            updates.run(self.app, "download", token=asset.digest)
+        self.assertEqual(path.read_bytes(), b"user modifications")
+        self.assertFalse((self.local / "updates/ready.json").exists())
+
+    def test_changed_release_and_source_workspace_cannot_download(self):
+        with patch.object(github, "latest", return_value=self.github_asset()) as get:
+            with self.assertRaisesRegex(UserError, "源码"):
+                updates.run(self.work, "github")
+            get.assert_not_called()
+            with self.assertRaisesRegex(UserError, "已变化"):
+                updates.run(self.app, "download", token="0" * 64)
+        with patch.object(github, "latest", return_value=None):
+            self.assertEqual(updates.run(self.app, "github")["state"], "idle")
+        self.assert_previous()
+
+    def test_github_zip_revision_must_match_name_and_cannot_replace_edited_cache(self):
+        asset = self.github_asset(revision=3)
+        with patch.object(github, "latest", return_value=asset), patch.object(
+                github, "download", return_value=self.package), self.assertRaisesRegex(UserError, "不匹配"):
+            updates.run(self.app, "download", token=asset.digest)
+        self.assertFalse((self.local / "updates/offer.json").exists())
+        token = updates.run(self.app, "local", selected=self.package)["token"]
+        cached = self.local / "updates" / (token + ".zip")
+        cached.write_bytes(b"mine")
+        with self.assertRaisesRegex(UserError, "未覆盖"):
+            updates.run(self.app, "stage", token=token)
+        self.assertEqual(cached.read_bytes(), b"mine")
         self.assert_previous()
 
     def test_local_apply_has_no_network_and_keeps_workspace_and_unknown_files(self):
@@ -263,6 +348,17 @@ class Updates(unittest.TestCase):
             deploy.inspect(self.app)
         self.assertTrue(deploy.restore(self.app))
         self.assert_previous()
+
+    def test_recovery_record_copied_to_source_checkout_cannot_restore_files(self):
+        pending = self.app / switch.PENDING
+        write_json(pending, {"backup": "update-backup-" + "f" * 12})
+        marker = self.app / "tools/source.py"
+        marker.write_bytes(b"mine")
+        with patch.object(switch, "recover") as recover, self.assertRaisesRegex(UserError, "不会覆盖源码"):
+            deploy.restore(self.app)
+        recover.assert_not_called()
+        self.assertEqual(marker.read_bytes(), b"mine")
+        self.assertTrue(pending.exists())
 
     def test_malicious_recovery_record_cannot_target_workspace(self):
         backup = self.local / ("update-backup-" + "1"*12)

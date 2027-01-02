@@ -3,8 +3,9 @@
 from copy import deepcopy
 from heapq import nlargest
 
+from . import tuning_moss
 from .files import UserError
-from .kernels.registry import allows
+from .kernels.registry import MOSS_OPTIONS, allows
 from .kernels.settings import validate_requests
 from .plan import buckets
 from .tuning_choice import best
@@ -14,15 +15,16 @@ MEASURE = 5
 # May only try the unfused alternative when this workload actually ran the
 # accelerated implementation. Never change quantization or optimizer precision.
 NATIVE_ALTERNATIVES = ("lokr_mix", "lokr_projection", "fp8_decode", "convrot", "norm_rope", "int8_decode")
+MOSS_TRANSFERS = ("moss_flash_varlen", "async_activation_offload")
 OBSERVED_KERNELS = ("int8_gemm", "lora_backward", *NATIVE_ALTERNATIVES)
 FIELDS = (
     "auto_offload", "activation_cache_mib", "activation_offload", "weight_prefetch",
-    "prefetch_batches", "attention_backend", "compute_mode", "nvfp4_backward", "ffn_gate_cache",
-    *OBSERVED_KERNELS,
+    "prefetch_batches", "attention_backend", *MOSS_TRANSFERS, "compute_mode", "nvfp4_backward", "ffn_gate_cache",
+    *OBSERVED_KERNELS, *MOSS_OPTIONS,
 )
 
 
-def candidates(cfg, *, fast=False, four_bit=False):
+def candidates(cfg, *, fast=False, four_bit=False, optimize=False):
     """Keep the user's numerical mode unless explicitly included in this run."""
     runtime = cfg["runtime"]
     options = [{"id": "current", "changes": {}}]
@@ -35,7 +37,12 @@ def candidates(cfg, *, fast=False, four_bit=False):
         if not changes.keys() <= set(FIELDS):
             raise ValueError("未知的测速选项")
         trial = {**cfg, "runtime": {**runtime, **changes}}
-        validate_requests(trial)
+        try:
+            validate_requests(trial)
+        except UserError:
+            # An enabled operator may depend on the cache or backend being
+            # changed. Skip that trial without invalidating the current graph.
+            return
         options.append({"id": name, "changes": changes})
 
     if runtime["device"] == "cpu":
@@ -50,13 +57,18 @@ def candidates(cfg, *, fast=False, four_bit=False):
         if training["gradient_checkpointing"]:
             if accelerated and not runtime["activation_offload"]:
                 add("activations", activation_cache_mib=0 if runtime["activation_cache_mib"] else -1)
-            else:
+            elif not runtime.get("async_activation_offload"):
                 add("transfer", activation_offload=not runtime["activation_offload"])
+    for key in MOSS_TRANSFERS:
+        if key not in runtime or (key == "moss_flash_varlen" and training.get("batch_size", 1) < 2):
+            continue
+        if allows({**cfg, "runtime": {**runtime, key: True}}, key):
+            add(key, **{key: not runtime[key]})
     if allows(cfg, "weight_prefetch"):
         # On some cards auto and overlap select the very same buffers.
         # Measure the cost and memory benefit of disabling those buffers instead.
         add("overlap", weight_prefetch="off")
-    if allows(cfg, "attention"):
+    if allows(cfg, "attention") and not runtime.get("moss_flash_varlen"):
         add("attention", attention_backend="flash" if runtime["attention_backend"] != "flash" else "auto")
     if fast and not accelerated and training["precision"] == "bf16":
         add("bf16", compute_mode="fast_bf16")
@@ -64,6 +76,8 @@ def candidates(cfg, *, fast=False, four_bit=False):
         options_cfg = {**cfg, "runtime": {**runtime, "nvfp4_backward": True}}
         if allows(options_cfg, "nvfp4_backward"):
             add("nvfp4", nvfp4_backward=True)
+    if optimize and accelerated and not low:
+        tuning_moss.propose(cfg, add)
     return options
 
 
@@ -87,6 +101,11 @@ def refinement(cfg, results, budget_gib):
             return
         extra.append({"id": name, "changes": changes})
 
+    limit_mib = budget_gib * 1024 or float("inf")
+    if tuning_moss.packed_replay(results, limit_mib):
+        add("moss_packed_replay", moss_flash_varlen=True, moss_cache_policy="cost")
+    if patch := tuning_moss.combined(results, baseline, limit_mib):
+        add("moss_combined", **patch)
     # Compare a midpoint between the actual retained amount and zero. Stay
     # below a manually specified cap and avoid a no-op on very small plans.
     mib = baseline.get("activation_mib", 0)
@@ -120,7 +139,8 @@ def refinement(cfg, results, budget_gib):
             choices.append(row)
     if len(choices) >= 2:
         first, second = sorted(choices, key=lambda s: -s["it_per_sec"])[:2]
-        add("combined", **(first["changes"] | second["changes"]))
+        if first["changes"].keys().isdisjoint(second["changes"]):
+            add("combined", **(first["changes"] | second["changes"]))
     # Spend any remaining slots on the actual workload. Do not disable a
     # fusion which never ran, or force a path that failed a numerical guard.
     if allows(cfg, "int8_gemm"):
@@ -135,6 +155,34 @@ def refinement(cfg, results, budget_gib):
         if counters.get(f"op_{key}_used") and allows(cfg, key):
             add(key + "_native", **{key: "legacy"})
     return extra
+
+
+def caption_cost(row):
+    """Plan for any cached caption option, including a longer alternate."""
+    if "budget_text" in row:
+        return row["budget_text"]
+    if "text_tokens" in row:
+        return row["text_tokens"]
+    return max([len(row["prompt"]), *(len(s["prompt"]) for s in row.get("caption_variants", ()))])
+
+
+def _different_lengths(rows, group, chosen, length):
+    # A repeated longest example would make a real mixed-length bucket look
+    # entirely uniform. Preserve peak length, shape, size and teacher count.
+    if not 2 <= len(chosen) <= 8 or len(set(map(length, chosen))) != 1:
+        return chosen
+    largest = length(chosen[0])
+    by_policy = {}
+    for i in group:
+        size = length(i)
+        if size < largest:
+            policy = rows[i].get("regularization")
+            if policy not in by_policy or length(by_policy[policy]) < size:
+                by_policy[policy] = i
+    for j in reversed(range(len(chosen))):
+        if (other := by_policy.get(rows[chosen[j]].get("regularization"))) is not None:
+            return [*chosen[:j], other, *chosen[j+1:]]
+    return chosen
 
 
 def representative(rows, indices, size, length, *, full_repeats=False):
@@ -184,7 +232,7 @@ def workload(checked, cfg, *, multi_bucket=False):
         raise UserError("没有可用于测速的训练图片")
 
     def length(i):
-        return rows[i].get("text_tokens", len(rows[i]["prompt"]))
+        return caption_cost(rows[i])
 
     def cost(group):
         w, h = rows[group.indices[0]]["bucket"]
@@ -208,12 +256,19 @@ def workload(checked, cfg, *, multi_bucket=False):
     for group in chosen:
         size = min(group.kept, group.size)
         indices = representative(rows, group.indices, size, length)
+        if cfg.get("runtime", {}).get("device") == "cuda" and "moss_flash_varlen" in cfg["runtime"]:
+            indices = _different_lengths(rows, group.indices, indices, length)
         samples.extend({**rows[i], "repeats": accumulation} for i in indices)
+        longest = rows[max(indices, key=length)]
         segments.append({"bucket": rows[indices[0]]["bucket"], "batch": size,
                          "batches": frequency(group), "tokens": group.longest,
-                         "text_tokens": rows[max(indices, key=length)].get("text_tokens")})
+                         "text_tokens": longest.get("budget_text", longest.get("text_tokens"))})
         if any(rows[i].get("regularization") == "preserve" for i in indices):
             segments[-1]["preservation"] = True
+    # A timing probe uses its own explicit microbatch order and short horizon.
+    for row in samples:
+        row.pop("data_end", None)
+        row.pop("data_by_epoch", None)
     return samples, {"bucket": segments[0]["bucket"], "batch": segments[0]["batch"],
                      **({"stage_scope": "all"} if args.get("stages") else {}),
                      "accumulation": accumulation, "multi_bucket": multi_bucket, "segments": segments,
@@ -242,6 +297,7 @@ def probe_config(cfg, work):
     trial = deepcopy(cfg)
     # A short window measures the full adapter, including the largest optimizer
     # state. Never truncate a sequence of user-defined phases to fit the probe.
+    trial.get("data", {}).pop("stages", None)
     if trial["training"].get("stages"):
         trial["training"].update(stages=[], stage_optimizer="restart")
     trial["runtime"].update(cache_dir="", vae_batch_size=1, text_encoder_batch_size=1, kernel_profile=False)
@@ -257,8 +313,21 @@ def dispatch_issue(choice, stats, current):
     """Do not recommend a requested kernel if the worker used a fallback."""
     patch = choice["changes"]
     execution = stats.get("execution") or {}
+    if choice.get("id") == "moss_packed_replay" and not execution.get("op_moss_flash_varlen_replayed"):
+        return "本次未复用 Flash 变长注意力结果，已排除该组合"
+    if execution.get("moss_projection_mismatch"):
+        return "投影实测调用次数与缓存计划不一致，已排除该方案"
+    if reason := tuning_moss.issue(patch, execution, (current or {}).get("execution") or {}):
+        return reason
     if any(v for k, v in execution.items() if k.endswith("_mismatch")):
         return "算子未通过本次数值校验，已排除该方案"
+    for key in patch.keys() & set(MOSS_TRANSFERS):
+        hit = execution.get(f"op_{key}_used", 0)
+        if patch[key] and not hit:
+            return ("本次没有命中 Flash 变长注意力，请检查同批文本长度与 Flash 内核" if key == "moss_flash_varlen"
+                    else "本次没有命中异步激活预取，请检查锁页内存和重算设置")
+        if not patch[key] and (hit or not ((current or {}).get("execution") or {}).get(f"op_{key}_used")):
+            return "未观察到基准与关闭后之间的算子差异"
     for key in OBSERVED_KERNELS:
         if patch.get(key) == "legacy":
             if not ((current or {}).get("execution") or {}).get(f"op_{key}_used"):

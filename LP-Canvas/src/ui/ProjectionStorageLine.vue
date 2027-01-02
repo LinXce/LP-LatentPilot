@@ -13,6 +13,7 @@ const notes = computed(() => {
   const { count, preserved, quantized } = props.profile
   const { runtime, profile } = props
   const loaded = profile.loaded ?? profile.source
+  const nf4 = loaded.NF4 ? tx('NF4 每 64 个权重共享一个比例，按投影解码') : ''
   const packed = !loaded.NVFP4
     ? ''
     : runtime?.nvfp4_forward === true
@@ -35,12 +36,13 @@ const notes = computed(() => {
         ? tx('分组权重计划使用 INT8 前向，输入梯度沿用 BF16')
         : ''
   if (quantized === undefined)
-    return [tx('{0} 个投影', count), packed, fp8, grouped].filter(Boolean).join(' · ')
+    return [tx('{0} 个投影', count), packed, nf4, fp8, grouped].filter(Boolean).join(' · ')
   return [
     quantized ? tx('{0} 个加载时量化', quantized) : '',
     preserved ? (preserved === count ? tx('全部保留原编码') : tx('{0} 个保留原编码', preserved)) : '',
     !quantized && !preserved ? tx('未启用量化') : '',
     packed,
+    nf4,
     fp8,
     grouped,
   ]

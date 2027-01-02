@@ -37,7 +37,8 @@ def _mix(kernel, x, weight, saved=None):
 
 class _Mix(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x, weight, kernel):
+    def forward(ctx, x, weight, kernel, backward):
+        ctx.factor_backward = backward
         ctx.kernel = kernel
         ctx.save_for_backward(x, weight)
         return _mix(kernel, x, weight)
@@ -47,15 +48,19 @@ class _Mix(torch.autograd.Function):
     def backward(ctx, grad):
         x, weight = ctx.saved_tensors
         grad = grad.contiguous()
+        if ctx.factor_backward is not None:
+            result = ctx.factor_backward.run(x, grad, weight, ctx.needs_input_grad[0])
+            if result is not None:
+                return *result, None, None
         if weight.size(0) == 16 and (not ctx.needs_input_grad[0] or x.size(-1) >= 512):
             # Full W2 on the 8192-wide down projection would otherwise keep
             # dX alongside two full transposes. Finish dW first so dX can
             # reuse their memory. Its contraction is still a single MMA.
             dw = grad.mT.contiguous().view(-1, 16).T @ x.mT.contiguous().view(-1, 16)
             dx = _mix(ctx.kernel, grad, weight.T.contiguous()) if ctx.needs_input_grad[0] else None
-            return dx, dw, None
+            return dx, dw, None, None
         dx, dy, rows = _mix(ctx.kernel, grad, weight, x)
-        return dx, dy.T @ rows, None
+        return dx, dy.T @ rows, None, None
 
 
 def _matches(kernel, factor, width, device):
@@ -80,6 +85,7 @@ class Plan:
         self.projection = Dispatch() if projection else None
         self.fused_calls = 0
         self.factor16_calls = 0
+        self.backward = None
 
     def mix(self, x, weight):
         if x.ndim < 2:
@@ -94,7 +100,7 @@ class Plan:
             return self.dispatch.skip("layout")
         if self.dispatch.accept((factor, width), lambda: _matches(kernel, factor, width, x.device)):
             self.factor16_calls += int(factor == 16)
-            return _Mix.apply(x, weight, kernel)
+            return _Mix.apply(x, weight, kernel, self.backward)
         return None
 
     def summary(self):
@@ -180,7 +186,7 @@ class _Projection(torch.autograd.Function):
         return dx, dlow, dup, None, None, None, None, None
 
 
-def enable(layers, device, emit, *, mix=True, projection=True):
+def enable(layers, device, emit, *, mix=True, projection=True, backward=False):
     if not (mix or projection) or device.type != "cuda" or torch.version.hip:
         return None
     if not native_bf16(torch.cuda.get_device_capability(device)):
@@ -204,6 +210,9 @@ def enable(layers, device, emit, *, mix=True, projection=True):
     if mix and not kernels:
         return None
     plan = Plan(kernels, device, projection=projection)
+    if backward and kernels:
+        from .lokr_backward import FactorBackward
+        plan.backward = FactorBackward(device, kernels, emit)
     for layer in layers:
         if not mix or layer.factor in kernels:
             layer.mix_plan = plan

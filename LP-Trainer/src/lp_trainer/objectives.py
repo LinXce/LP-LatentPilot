@@ -9,7 +9,7 @@ from torch.nn import functional as F
 _NORMAL = NormalDist()
 
 
-def timestep(generator, settings=None):
+def timestep(generator, settings=None, *, schedule=None):
     """Default MOSS samples 1-sigmoid(Z) on the truncated, discretized training grid."""
     opts = settings or {}
     def uniform():
@@ -18,6 +18,8 @@ def timestep(generator, settings=None):
     full = opts.get("full_noise_prob", 0.)
     if full and uniform() < full:
         return 1000
+    if schedule is not None and (chosen := schedule.draw(uniform)) is not None:
+        return chosen
     mode = opts.get("timestep", "moss")
     mu, std = opts.get("sigma_mu", -1.09), opts.get("sigma_std", .95)
     if mode == "uniform" or (mode == "moss" and uniform() < opts.get("uniform_mix", .01)):
@@ -38,9 +40,9 @@ def interpolate(clean, noise, sigma):
     return (1.0 - sigma) * clean + sigma * noise, noise - clean
 
 
-def flow_draw(shape, device, generator, opts):
+def flow_draw(shape, device, generator, opts, *, schedule=None):
     """A pair of related examples must share the exact noise, sigma and time."""
-    steps = [timestep(generator, opts) for _ in range(shape[0])]
+    steps = [timestep(generator, opts, schedule=schedule) for _ in range(shape[0])]
     noise = torch.randn(shape, dtype=torch.float32, generator=generator).to(device)
     times = torch.tensor(steps, device=device, dtype=torch.float32)
     sigma = times / 1000
@@ -54,7 +56,9 @@ def flow_draw(shape, device, generator, opts):
 def flow_loss(model, latent, context, generator, *, settings=None, mask=None,
               context_mask=None, weights=None, preservation=None):
     opts = settings or {}
-    noise, times, sigma = flow_draw(latent.shape, latent.device, generator, opts)
+    observer = getattr(model, "observation", None)
+    schedule = observer.schedule if observer and observer.active else None
+    noise, times, sigma = flow_draw(latent.shape, latent.device, generator, opts, schedule=schedule)
     noisy, velocity = interpolate(latent.float(), noise, sigma[:, None, None, None])
     if preservation is not None:
         from .methods.scales import frozen_prediction
@@ -71,10 +75,10 @@ def flow_loss(model, latent, context, generator, *, settings=None, mask=None,
                 velocity = torch.where(selected, baseline, velocity)
             del baseline
     pred = model(noisy, times, context, context_mask=context_mask).float()
-    return velocity_loss(pred, velocity, sigma, opts, mask, weights)
+    return velocity_loss(pred, velocity, sigma, opts, mask, weights, observer=observer)
 
 
-def velocity_loss(pred, velocity, sigma, opts, mask=None, weights=None):
+def velocity_loss(pred, velocity, sigma, opts, mask=None, weights=None, *, observer=None):
     if opts.get("loss") == "huber":
         error = F.huber_loss(pred, velocity, delta=opts["huber_delta"], reduction="none")
     elif opts.get("loss") == "mae":
@@ -87,6 +91,8 @@ def velocity_loss(pred, velocity, sigma, opts, mask=None, weights=None):
         per_example = (token * mask).sum((1, 2, 3)) / mask.sum((1, 2, 3)).clamp_min(1e-8)
     else:
         per_example = error.mean((1, 2, 3))
+    if observer is not None:
+        observer.collect(per_example, sigma)
     if opts.get("weighting") == "x0":
         per_example = per_example * sigma.square()
     elif opts.get("weighting") == "eps":

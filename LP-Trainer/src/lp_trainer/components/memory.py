@@ -118,7 +118,8 @@ def budget_updates(plan, largest, kind, *, shapes=(), options=None):
 
 
 def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed, scratch,
-                  *, extra_checkpoint_after=None, optimizer_bytes=None, eager_per_row=0, policy=None):
+                  *, extra_checkpoint_after=None, optimizer_bytes=None, eager_per_row=0, policy=None,
+                  residual_bytes=None, workspace_per_row=0):
     """Budget per-bucket activations, caches, trainable tensors, gradients and optimizer."""
 
     args, runtime = cfg["training"], cfg["runtime"]
@@ -149,7 +150,8 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
                   for (w, h), n in counts.items()]
         rows = max(length * size for length, size in shapes)
     sequence = rows * dim * element
-    saved = sequence * depth if args["gradient_checkpointing"] else 0
+    residual = rows * dim * (residual_bytes or element)
+    saved = residual * depth if args["gradient_checkpointing"] else 0
     # Splitting attention from the feed-forward block also saves its residual.
     if extra_checkpoint_after is not None and rows > extra_checkpoint_after:
         saved *= 2
@@ -160,13 +162,13 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
     # backends and temporary allocator workspaces can change the true peak.
     activations = saved - host_activations
     if not args["gradient_checkpointing"]:
-        activations = 12 * sequence * depth
+        activations = (11 * sequence + residual) * depth
         if (eager_per_row and runtime.get("compute_mode") in ("fast_bf16", "fast_int8")
                 and cfg.get("components", {}).get("adapter") == "lora"):
             # Forced off pays for every live block. The old 12x whole-model
             # heuristic missed large dense suffixes and overcharged short ones.
             span = depth - first_adapted(cfg.get("lora", {}))
-            activations = span * (sequence + rows * eager_per_row)
+            activations = span * (residual + rows * eager_per_row)
     weight = 4 * (trainable or 0)
     optimizer = (buffer_bytes(args["optimizer"], trainable or 0, options=args)
                  if optimizer_bytes is None else optimizer_bytes)
@@ -174,7 +176,7 @@ def estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_byt
     train = 2 * weight + optimizer + (ema if args["ema_device"] == "device" else 0)
     adapter_saved, adapter_peak = working_set(cfg, policy, rows, element)
     activations += adapter_saved
-    scratch = max(512 * 2**20, 16 * sequence, scratch) + adapter_peak
+    scratch = max(512 * 2**20, 16 * sequence, scratch) + adapter_peak + rows * workspace_per_row
     # Explicit low-VRAM placement has no layers left to evict. Estimate its
     # actual working set instead of reserving space for a speed-oriented plan.
     reserve = max(int(runtime["train_reserve_gib"] * 2**30), train + activations + scratch)

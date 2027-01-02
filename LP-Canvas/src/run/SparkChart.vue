@@ -48,6 +48,9 @@ const secondary = useCurveHistory(
   () => props.overlay ?? empty,
   () => props.metric,
 )
+defineExpose({
+  priorMetrics: computed(() => [...primary.priorMetrics.value, ...secondary.priorMetrics.value]),
+})
 const loading = computed(() => primary.loading.value || secondary.loading.value)
 const failed = computed(() => primary.failed.value || secondary.failed.value)
 function retryHistory() {
@@ -279,6 +282,10 @@ watch(
                   p.value.toPrecision(axis?.digits ?? 6),
                 )
               }}
+              <template v-if="p.count != null">{{ tx(' · 样本数 {0}', p.count) }}</template>
+              <template v-if="p.layer != null">
+                {{ tx(' · 层 {0} · 通道 {1}', p.layer, p.channel) }}
+              </template>
             </span>
           </template>
           <span v-if="matches && !selected[0]">{{ tx('步 {0} · 该步没有此指标', matches.step) }}</span>

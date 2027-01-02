@@ -20,8 +20,11 @@ await withPage(async (page, server) => {
   assert.ok(row.seq > 120)
   await page.getByRole('button', { name: '日志', exact: true }).click()
   const numbers = async () => (await page.locator('.log-line small').allTextContents()).map(Number)
+  const earlier = page.getByRole('button', { name: '前 120 条' })
+  const later = page.getByRole('button', { name: '后 120 条' })
   await waitUntil(async () => (await numbers()).length === 120)
   const first = await numbers()
+  assert.ok(await later.isDisabled())
   assert.deepEqual(
     first,
     saved.events.slice(-120).map((e) => e.seq),
@@ -44,7 +47,7 @@ await withPage(async (page, server) => {
   assert.ok(copyLog, 'log text must be copied by the browser, without canvas hotkeys')
   const pages = [...first]
   while (pages[0] > 1) {
-    await page.getByRole('button', { name: '前 120 条' }).click()
+    await earlier.click()
     await waitUntil(async () => (await numbers())[0] < pages[0])
     const entries = await numbers()
     assert.ok(entries.length <= 120)
@@ -64,6 +67,20 @@ await withPage(async (page, server) => {
     pages,
     Array.from({ length: row.seq }, (_, i) => i + 1),
   )
+  assert.ok(await earlier.isDisabled())
+  const forwards = await numbers()
+  while (forwards.at(-1) < row.seq) {
+    await later.click()
+    await waitUntil(async () => (await numbers())[0] === forwards.at(-1) + 1)
+    const entries = await numbers()
+    assert.ok(entries.length > 0 && entries.length <= 120)
+    forwards.push(...entries)
+  }
+  assert.deepEqual(forwards, pages)
+  assert.ok(await later.isDisabled())
+  assert.deepEqual(await numbers(), first)
+  await earlier.click()
+  await waitUntil(async () => (await numbers()).at(-1) === first[0] - 1)
   await page.getByRole('button', { name: '返回最新' }).click()
   await waitUntil(async () => (await numbers()).at(-1) === row.seq)
   assert.deepEqual(await numbers(), first)
@@ -79,6 +96,6 @@ await withPage(async (page, server) => {
     steps,
     'updates,',
     pages.length,
-    'events, 120-row pages and return to live metrics',
+    'events, 120-row pages in both directions and return to live metrics',
   )
 }, opts)

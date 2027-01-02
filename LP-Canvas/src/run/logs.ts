@@ -281,6 +281,8 @@ type JobEvent = EventRow & {
 // Keep the full event under its disclosure, including paths and per-layer estimates.
 export function jobSummary(e: JobEvent) {
   if (e.event === 'live') return e.message ? engineMessage(e.message) : tx('训练控制')
+  if (e.event === 'plan' && e.plan?.data_stages?.length)
+    return tx('{0} 个阶段 · 共 {1} 步', e.plan.data_stages.length, e.plan.total_steps)
   if (e.event === 'plan' && e.plan)
     return tx('训练计划已确认 · 每轮 {0} 步 · 共 {1} 步', e.plan.steps_per_epoch, e.plan.total_steps)
   if (e.event === 'model_verified' && e.file) return tx('校验模型 · {0}', e.file)

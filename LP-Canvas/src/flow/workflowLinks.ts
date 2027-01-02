@@ -135,6 +135,7 @@ export async function sharedWorkflow(w: Workflow, engine: string, service?: Link
     if (offline.capabilities.nodes[n.kind]?.version !== n.version)
       throw Error(tx('无法检查未知节点的私有参数，请使用本机保存并核对文件后再分享。'))
     delete n.origin
+    delete n.dataset_id
     delete n.inactive
     delete n.drafts
     // Native subset imports already put the inherited options on every

@@ -24,7 +24,8 @@ const items = computed(() => {
   return fields.flatMap((key) => {
     const value = settings[key] ?? defaults[key]?.default
     if (
-      (key === 'data.caption_extension' && settings['data.caption_format'] === 'fixed') ||
+      (key === 'data.caption_extension' &&
+        ['fixed', 'variants', 'auto'].includes(String(settings['data.caption_format']))) ||
       value === '' ||
       value === undefined ||
       (value === false && key !== 'data.recursive') ||

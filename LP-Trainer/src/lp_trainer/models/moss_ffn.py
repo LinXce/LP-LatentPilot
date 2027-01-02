@@ -59,7 +59,7 @@ def _reduce(block, x, mod, layers):
     return y, seed, low
 
 
-def _attention(block, x, angles, mod, mask, compact=False):
+def _cached_qkv(block, x, mod, compact):
     # Only explicit QKV packing may change the order of BF16 gradient accumulation.
     if compact:
         layers = tuple(block.proj[k] for k in "qkv")
@@ -71,22 +71,47 @@ def _attention(block, x, angles, mod, mask, compact=False):
     else:
         y, seed = checkpoint(block.attention_input, x, mod, True, use_reentrant=False, preserve_rng_state=False)
         qkv = block.project_qkv(y, True, seed)
-    del y, seed
-    out = checkpoint(block.attend, *qkv, angles, mask, use_reentrant=False, preserve_rng_state=False,
-                     context_fn=retain_joint_attention)
-    return torch.addcmul(x, block.proj["o"](out), mod.chunk(6, dim=1)[2])
+    return qkv
+
+
+def _through_attention(block, x, mod, angles, mask):
+    y, seed = block.attention_input(x, mod, True)
+    qkv = block.project_qkv(y, True, seed)
+    return block.attend(*qkv, angles, mask)
+
+
+def _write_attention(block, x, gain, angles, mask, q, k, v):
+    y = block.attend(q, k, v, angles, mask)
+    return block.write_projection(block.proj["o"], y, x, gain)
+
+
+def _attention(block, x, angles, mod, mask, compact=False, keep=(True, True)):
+    # Independent boundaries. O alone checkpoints through QKV, QKV alone
+    # includes O in the attention checkpoint. Both retain the SDPA output.
+    gain = mod.chunk(6, dim=1)[2]
+    options = dict(use_reentrant=False, preserve_rng_state=False, context_fn=retain_joint_attention)
+    if not keep[0]:
+        out = checkpoint(_through_attention, block, x, mod, angles, mask, **options)
+    else:
+        qkv = _cached_qkv(block, x, mod, compact)
+        if not keep[1]:
+            return checkpoint(_write_attention, block, x, gain, angles, mask, *qkv, **options)
+        out = checkpoint(block.attend, *qkv, angles, mask, **options)
+    return block.write_projection(block.proj["o"], out, x, gain)
 
 
 def _make_tail(block):
     """Keep replay state local to this checkpoint, never on a shared layer."""
     down = block.proj["ffn_down"]
     plan = block.gate_plan
+    encoding = getattr(block, "gate_gradient", None)
 
     def tail(packed):
         nonlocal plan
-        fused = plan.apply(packed, block.kernels, down) if plan else None
+        fused = plan.apply(packed, block.kernels, down, encoding) if plan else None
         if fused is None:
-            y = PackedGate.apply(packed, block.kernels)
+            y = (PackedGate.apply(packed, block.kernels, encoding) if encoding is not None
+                 else PackedGate.apply(packed, block.kernels))
             return y, down.prepare_input(y), None
         y, seed = fused
         if getattr(down, "down_plan", None):
@@ -125,8 +150,10 @@ def checkpoint_ffn(block, x, angles, mod, mask, cache_gate, cache_projection=Non
     # Capture the decision on this graph. A second microbatch may have a
     # different token count and must not affect a pending backward replay.
     retain = block.retain_projections if cache_projection is None else cache_projection
+    keep = retain if isinstance(retain, tuple) else (retain, retain)
+    retain = any(keep)
     if retain:
-        x = _attention(block, x, angles, mod, mask, compact)
+        x = _attention(block, x, angles, mod, mask, compact, keep)
     contexts = {} if retain else {"context_fn": retain_joint_attention}
     tail = _make_tail(block)
     x, gain, y, low, seed = checkpoint(
@@ -141,4 +168,4 @@ def checkpoint_ffn(block, x, angles, mod, mask, cache_gate, cache_projection=Non
         y, low, seed = checkpoint(tail, packed, use_reentrant=False, preserve_rng_state=False)
         del packed
     with share_input(y, seed, grouped=False) if seed else nullcontext():
-        return torch.addcmul(x, block.proj["ffn_down"](y, reduced=low), gain)
+        return block.write_projection(block.proj["ffn_down"], y, x, gain, reduced=low)

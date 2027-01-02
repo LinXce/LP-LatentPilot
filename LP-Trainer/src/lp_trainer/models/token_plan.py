@@ -94,9 +94,15 @@ def measure(part, cfg, samples, *, bind=False, check=None, stride=16, encode=Non
     maximum = 0
     for row in samples:
         size = length(row["prompt"], row["caption"] or row["image"])
+        bound = size
+        for option in row.get("caption_variants", ()):
+            count = length(option["prompt"], row["caption"] or row["image"])
+            if bind:
+                option["text_tokens"] = count
+            bound = max(bound, count)
         if not row["flip"] and not row.get("scale_variant"):
-            observed.append(size)
-        longest = size if row.get("validation") else max(empty, size)
+            observed.append(bound)
+        longest = bound if row.get("validation") else max(empty, bound)
         maximum = max(maximum, longest)
         if bind:
             w, h = row["bucket"]

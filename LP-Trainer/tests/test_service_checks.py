@@ -62,6 +62,111 @@ class ServiceChecks(unittest.TestCase):
         cls.roots = Roots(p / "home", grants)
         cls.base = cls.roots.reference(p, ["imports"])
 
+    def test_epoch_schedule_roundtrip(self):
+        raw = copy.deepcopy(self.raw)
+        del raw["training"]["max_steps"]
+        raw["data"] = dict(subsets=[dict(directory="data"), dict(directory="second", repeats=2)],
+                           stages=[dict(end_epoch=1, sources=[1], resolution=64),
+                                   dict(end_epoch=3, sources=[2], resolution=96)])
+        flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        lookup = blocks(flow)
+        self.assertEqual(lookup["dataStage1"]["params"], {"data.end_epoch": 3})
+        lookup["train"]["params"]["training.max_steps"] = 50
+        flow["edges"].reverse()
+        comp = compile_branch(self.roots, flow, "train")
+        self.assertEqual(comp.raw["training"]["max_epochs"], 3)
+        self.assertNotIn("max_steps", comp.raw["training"])
+        self.assertEqual(comp.sources["data.stages.1.end_epoch"], "dataStage1")
+        view, _ = inspect_branch(self.roots, comp)
+        self.assertEqual([(w["start"], w["end"]) for w in view["plan"]["data_stages"]], [(1, 2), (3, 8)])
+        restored = import_native(self.roots, comp.native, self.base)
+        self.assertEqual(compile_branch(self.roots, restored, "train").cfg, comp.cfg)
+        stage = lookup["dataStage1"]
+        stage["params"]["data.end_step"] = 3
+        with self.assertRaisesRegex(Problem, "只能选择一个"):
+            compile_branch(self.roots, flow, "train")
+        del stage["params"]["data.end_epoch"]
+        with self.assertRaisesRegex(Problem, "混用"):
+            compile_branch(self.roots, flow, "train")
+
+    def test_data_schedule_roundtrip(self):
+        raw = copy.deepcopy(self.raw)
+        raw["data"] = dict(subsets=[dict(directory="data", caption_format="auto"),
+                                    dict(directory="second", caption_format="auto")],
+                           stages=[dict(end_step=1, sources=[1], resolution=64),
+                                   dict(end_step=4, sources=[2], resolutions=[64, 96])])
+        flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        lookup = blocks(flow)
+        self.assertEqual(lookup["dataStage1"]["params"]["data.end_step"], 4)
+        lookup["train"]["params"].update({"training.max_epochs": 50, "training.max_steps": 99})
+        flow["edges"].reverse()
+        comp = compile_branch(self.roots, flow, "train")
+        self.assertEqual(comp.cfg["training"]["max_steps"], 4)
+        self.assertEqual(comp.cfg["training"]["max_epochs"], 0)
+        self.assertEqual([s["end_step"] for s in comp.cfg["data"]["stages"]], [1, 4])
+        self.assertEqual(lookup["train"]["params"]["training.max_epochs"], 50)
+        view, _ = inspect_branch(self.roots, comp)
+        self.assertEqual(view["plan"]["total_steps"], 4)
+        self.assertEqual(view["dataset"]["caption_formats"], {"text": 6})
+        # Local subset 0 in the second window refers to global subset 1.
+        broken = next((self.folder / "second").rglob("*.txt"))
+        original = broken.read_bytes()
+        try:
+            broken.write_text('{"caption":', encoding="utf8")
+            with self.assertRaisesRegex(Problem, "第 2 段.*JSON") as bad:
+                inspect_branch(self.roots, comp)
+            self.assertEqual(bad.exception.info["node"], "set1")
+            self.assertEqual(bad.exception.info["field"], "data.caption_format")
+        finally:
+            broken.write_bytes(original)
+        second = lookup["process1"]["params"]
+        second.update({"data.bucket_step": 256, "data.buckets": True})
+        with self.assertRaisesRegex(Problem, "data.bucket_step") as bad:
+            compile_branch(self.roots, flow, "train")
+        self.assertEqual(bad.exception.info["node"], "process1")
+        self.assertEqual(bad.exception.info["field"], "data.bucket_step")
+        second.pop("data.bucket_step")
+        second.pop("data.buckets")
+        other = compile_branch(self.roots, import_native(self.roots, comp.native), "train")
+        self.assertEqual(other.cfg["data"], comp.cfg["data"])
+        lookup["dataStage1"]["params"]["data.end_step"] = 1
+        with self.assertRaisesRegex(Problem, "重复"):
+            compile_branch(self.roots, flow, "train")
+        lookup["dataStage1"]["params"]["data.end_step"] = 4
+        lookup["dataSchedule"]["params"]["data.stages"] = [{"directory": "not authorized"}]
+        with self.assertRaises(Problem):
+            compile_branch(self.roots, flow, "train")
+
+    def test_scheduled_data_preview_stats_and_conflicts(self):
+        raw = copy.deepcopy(self.raw)
+        raw["data"].update(stages=[
+            dict(end_step=1, resolution=64),
+            dict(end_step=4, resolution=96),
+        ])
+        flow = import_native(self.roots, tomli_w.dumps(raw), self.base)
+        for kind in ("preview", "statistics"):
+            flow["nodes"].append(dict(kind=kind, id=kind, params={}, version=1, x=10, y=20))
+            flow["edges"].append(dict(source="dataSchedule", target=kind, out="scheduled_data", port="data"))
+            report, _ = inspect_branch(self.roots, compile_branch(self.roots, flow, kind, kind), kind)
+            self.assertEqual(report["plan"]["total_steps"], 4)
+            self.assertEqual(report["dataset"]["image_files"], 3)
+            if kind == "preview":
+                self.assertEqual([(r["data_start"], r["data_end"]) for r in report["examples"]],
+                                 [(1, 1), (2, 4)] * 3)
+            else:
+                self.assertEqual(report["plan"]["exposure"], 4)
+        lookup = blocks(flow)
+        lookup["process1"]["params"]["data.max_tokens"] = 128
+        with self.assertRaisesRegex(Problem, "共用设置") as conflict:
+            compile_branch(self.roots, flow, "train")
+        self.assertEqual(conflict.exception.info["node"], "process1")
+        self.assertEqual(conflict.exception.info["field"], "data.max_tokens")
+        del lookup["process1"]["params"]["data.max_tokens"]
+        lookup["process0"]["params"]["data.megapixels"] = 1.
+        with self.assertRaisesRegex(Problem, "只能设置一个") as conflict:
+            compile_branch(self.roots, flow, "train")
+        self.assertEqual(conflict.exception.info["node"], "process0")
+
     def test_shared_canvas_contract(self):
         contract = json.loads(Path(__file__).with_name("contract-v1.json").read_bytes())
         self.assertEqual((contract["api"], contract["workflow"]), (1, 1))

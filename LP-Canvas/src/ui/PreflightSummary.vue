@@ -9,7 +9,7 @@ import { loraName } from '../flow/adapterMode'
 import { butterflySummary } from '../flow/trainingReport'
 import type { Check } from '../flow/checkReport'
 
-const props = defineProps<{ check: Check; workflowName?: string }>()
+const props = defineProps<{ check: Check; workflowName?: string; stages?: string[] }>()
 
 const config = computed(() => props.check.effective)
 function schedule(steps: number, epochs: number, final: boolean, minutes = 0) {
@@ -102,6 +102,12 @@ const compute = computed(() => {
 })
 const pixelLimit = computed(() => {
   const data = config.value?.data
+  if (props.stages?.length) {
+    const preview = props.stages.join(' → ')
+    return preview.length > 46
+      ? tx('{0} 个数据集阶段', props.stages.length)
+      : tx('数据集排布') + ' · ' + preview
+  }
   if (Array.isArray(data?.resolutions)) return data.resolutions.join(' / ') + ' px'
   if (data?.megapixels !== undefined) return tx('像素上限 {0} MP', data.megapixels)
   if (data?.resolution)
@@ -135,6 +141,7 @@ const optimizer = computed(() => {
       : [
           (t.optimizer === 'prodigy' ? tx('学习率倍率 ') : tx('学习率 ')) + t.learning_rate,
           display(t.schedule),
+          t.schedule === 'dual_cosine' ? tx('首段末 8% · 重启 45% · 末步 1%') : '',
           t.schedule === 'cosine_restarts' ? tx('{0} 个周期', t.lr_cycles) : '',
           t.schedule === 'polynomial' ? tx('指数 {0}', t.lr_power) : '',
           warmup.length ? tx('预热 {0}', warmup.join(' / ')) : '',
@@ -181,8 +188,8 @@ const batch = computed(() => {
     <div v-if="dimensions || pixelLimit" class="facts-line">
       <strong v-if="dimensions" class="training-size">{{ dimensions }}</strong>
       <span v-if="pixelLimit">{{ pixelLimit }}</span>
-      <span v-if="config?.data?.buckets === false">{{ tx('方形裁切') }}</span>
-      <span v-else-if="config?.data?.bucket_step">
+      <span v-if="!stages?.length && config?.data?.buckets === false">{{ tx('方形裁切') }}</span>
+      <span v-else-if="!stages?.length && config?.data?.bucket_step">
         {{ tx('分桶步长 {0} px', config.data.bucket_step) }}
       </span>
     </div>

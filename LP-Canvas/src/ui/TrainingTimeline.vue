@@ -3,6 +3,7 @@ import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef } from 'vue'
 import { ChartNoAxesCombined } from '@lucide/vue'
 import { api } from '../client'
+import { epochAt, stepRange, windowAt } from '../flow/dataTimeline'
 import { errorMessage } from '../format'
 import {
   eventMarks,
@@ -80,6 +81,7 @@ const description = computed(() => {
   const s = marker.value
   if (s == null) return ''
   const p = plan.value!
+  const stage = windowAt(p, s)
   const due = lanes.value.filter((row) => {
     const lane = p.lanes[row.key]
     return lane && nextEvent(p, lane, s - 1) === s
@@ -87,7 +89,8 @@ const description = computed(() => {
   return [
     hover.value == null ? tx('当前') : tx('查看'),
     tx('第 {0} 步', s),
-    tx('第 {0} 轮', Math.max(1, Math.ceil(s / p.per))),
+    tx('第 {0} 轮', Math.max(1, epochAt({ data_stages: p.data_stages, steps_per_epoch: p.per }, s))),
+    ...(stage ? [tx('数据集阶段') + ' · ' + stepRange(stage.start, stage.end)] : []),
     ...due.map((d) => d.name),
   ].join(' · ')
 })
@@ -103,7 +106,7 @@ const description = computed(() => {
             '{0}{1} 步 · {2} 轮',
             plan.start ? tx('从第 {0} 步续训 · ', plan.start) : '',
             plan.end.toLocaleString(),
-            Math.ceil(plan.end / plan.per),
+            epochAt({ data_stages: plan.data_stages, steps_per_epoch: plan.per }, plan.end),
           )
         }}
       </small>
@@ -162,6 +165,18 @@ const description = computed(() => {
               />
             </svg>
           </div>
+          <div v-if="plan.data_stages?.length" class="calendar-row lane data-switches">
+            <span class="row-label">{{ tx('数据集阶段') }}</span>
+            <i
+              v-for="row in plan.data_stages.filter((r) => r.end > plan!.start)"
+              :key="row.start"
+              :style="{
+                left: position(row.start - 1) + '%',
+                width: position(row.end) - position(row.start - 1) + '%',
+              }"
+              :title="stepRange(row.start, row.end) + ' · ' + tx('{0} 步 / 轮', row.steps_per_epoch)"
+            />
+          </div>
           <div v-for="row in lanes" :key="row.key" class="calendar-row lane" :class="row.key">
             <span class="row-label">
               {{ row.name }}
@@ -180,7 +195,8 @@ const description = computed(() => {
         </div>
         <div class="marks">
           <span>{{ tx('{0} 步', plan.start) }}</span>
-          <span>{{ tx('{0} 步 / 轮', plan.per) }}</span>
+          <span v-if="plan.data_stages?.length">{{ tx('{0} 个数据集阶段', plan.data_stages.length) }}</span>
+          <span v-else>{{ tx('{0} 步 / 轮', plan.per) }}</span>
           <span>{{ tx('{0} 步', plan.end) }}</span>
         </div>
       </div>
@@ -355,5 +371,16 @@ b {
 }
 .schedule:last-child {
   margin-bottom: 12px;
+}
+.lane.data-switches i {
+  background: var(--a);
+  border-right: 2px solid var(--panel);
+  height: 10px;
+  margin-left: 0;
+  opacity: 0.42;
+  transform: none;
+}
+.lane.data-switches i:nth-of-type(even) {
+  opacity: 0.85;
 }
 </style>

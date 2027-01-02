@@ -7,6 +7,8 @@ import { providers, providedKeys, shareable, grouped, groupScope } from './value
 import { modelProfile } from './layers.ts'
 import { layerPlan } from './layerPlan.ts'
 import { promptError, promptList } from './promptRows.ts'
+import { dataStages, modelDuration, sources, maxDataStages } from './dataStages.ts'
+import { endEpoch, endStep } from './dataStageUnits.ts'
 import { branchIndex, users } from './branches.ts'
 import { modelChain, selection, staged } from './graph.ts'
 import { rateIssue } from './blockRates.ts'
@@ -23,6 +25,25 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   const index = branchIndex(w)
   const attached = index.incoming.get(n.id) ?? []
   const p = effective(w, n)
+  if (n.kind === 'data_stage' && endEpoch in p && endStep in p)
+    items.push({ field: endEpoch, message: tx('结束步数与结束轮次只能选择一个') })
+  if (n.kind === 'data_schedule') {
+    const rows = dataStages(w, n)
+    if (rows.length > maxDataStages)
+      items.push({ port: 'data_stage', message: tx('一个排布最多 32 个阶段') })
+    if (rows.some((r) => r.unit !== rows[0].unit))
+      items.push({ port: 'data_stage', message: tx('同一数据集排布不能混用步数和轮次') })
+    else if (rows.some((r) => r.end < r.start))
+      items.push({
+        port: 'data_stage',
+        message:
+          rows[0].unit === endEpoch
+            ? tx('数据集阶段的结束轮次不能重复')
+            : tx('数据集阶段的结束步数不能重复'),
+      })
+    if (rows.some((r) => sources(w, r.processor).some((s) => s.kind === 'slider')))
+      items.push({ port: 'data_stage', message: tx('数据集排布不能与 Slider LoRA 混用') })
+  }
   if (n.kind === 'slider') items.push(...sliderIssues(p))
   const prompts = promptList(p['sample.prompts'])
   const samplingOff = n.kind === 'sample' && p['sample.enabled'] === false
@@ -38,6 +59,27 @@ export function hints(w: Workflow, n: Block, spec: Spec | undefined, fields: Rec
   if (n.kind === 'train') {
     const dataset = attached.find((e) => e.port === 'data')?.source
     const { adapter, stages } = modelChain(w, n.id)
+    if (dataset && index.byId.get(dataset)?.kind === 'data_schedule' && stages.length) {
+      const last = dataStages(w, index.byId.get(dataset)).at(-1)
+      const total = modelDuration(w, n, last?.unit)
+      const end = last?.end
+      if (total < 0)
+        items.push({
+          port: 'adapted',
+          message:
+            last?.unit === endEpoch
+              ? tx('请将训练阶段的步数改为轮次。')
+              : tx('请将训练阶段的轮次改为步数。'),
+        })
+      else if (end && end !== total)
+        items.push({
+          port: 'data',
+          message:
+            last?.unit === endEpoch
+              ? tx('训练阶段总轮次 {0} 与数据集排布的结束轮次 {1} 不一致', total, end)
+              : tx('训练阶段总步数 {0} 与数据集排布的结束步数 {1} 不一致', total, end),
+        })
+    }
     if (stages.length > 32)
       items.push({ port: 'adapted', message: tx('每条训练分支最多串联 32 个训练阶段') })
     if (

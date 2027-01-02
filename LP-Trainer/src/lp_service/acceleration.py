@@ -2,9 +2,9 @@
 
 from lp_trainer.files import UserError, fingerprint
 from lp_trainer.kernels.hardware import native_bf16, tuned_moss
-from lp_trainer.kernels.registry import MOSS, OPERATORS, allows, candidates
+from lp_trainer.kernels.registry import MOSS, MOSS_OPTIONS, OPERATORS, allows, candidates
 from lp_trainer.kernels.settings import validate_requests
-from lp_trainer.tuning import OBSERVED_KERNELS
+from lp_trainer.tuning import MOSS_TRANSFERS, OBSERVED_KERNELS
 
 from . import devices
 from .bindings import field_node
@@ -12,11 +12,10 @@ from .errors import require
 from .modules import KERNEL_FIELDS
 
 # Measured changes must have no effect on the preflight model layout, precision,
-# data, checkpoint compatibility checks or memory estimates. Other changes need
-# an explicit edit and a fresh preflight.
+# data or checkpoint compatibility checks. Recompute workspace when necessary.
 REPLAYABLE = frozenset({
     "activation_cache_mib", "weight_prefetch", "ffn_gate_cache", "attention_backend",
-    *OBSERVED_KERNELS,
+    *OBSERVED_KERNELS, *MOSS_TRANSFERS, *MOSS_OPTIONS,
 })
 
 

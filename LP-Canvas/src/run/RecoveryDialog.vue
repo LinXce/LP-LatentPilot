@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { epochAt } from '../flow/dataTimeline'
 import { engineMessage } from '../i18n/engine.ts'
 import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
@@ -109,7 +110,7 @@ function show(where: '产物' | '日志') {
             )
           }}
           <template v-if="progress && run.plan.steps_per_epoch">
-            {{ tx('· 第 {0} 轮', Math.ceil(progress / run.plan.steps_per_epoch)) }}
+            {{ tx('· 第 {0} 轮', epochAt(run.plan, progress)) }}
           </template>
         </small>
         <details v-if="info.evidence">

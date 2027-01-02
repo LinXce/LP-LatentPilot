@@ -106,5 +106,13 @@
   "连接训练任务右侧的「保存」，设置微调权重的位置、名称、间隔和精度。": "Connect Save on the right of Training to set the adapter output folder, name, interval and precision.",
   "设置模型计算精度、微调分支计算精度和底模存储精度。导出精度在「权重输出」选择。": "Set model compute, adapter compute and base storage precision. Choose the export precision in Weight Output.",
   "接入一个或多个数据集。按分辨率、MP 或多分辨率设置尺寸，再选择分桶步长和 Token 上限。": "Connect one or more datasets. Choose a resolution, an MP limit or multiple sizes, then set the bucket step and token limit.",
-  "按单档、MP 或多档处理每张图，设置宽高比分桶与步长，接到「数据集处理」。": "Choose a side, an MP limit or multiple sizes for each image. Set aspect ratio bucketing and grid size, then connect to Dataset processing."
+  "按单档、MP 或多档处理每张图，设置宽高比分桶与步长，接到「数据集处理」。": "Choose a side, an MP limit or multiple sizes for each image. Set aspect ratio bucketing and grid size, then connect to Dataset processing.",
+  "权重与激活搬运": "Weight and activation transfer",
+  "数据集阶段": "Dataset stage",
+  "数据集排布": "Dataset schedule",
+  "排布数据": "Scheduled data",
+  "接收一份处理好的训练数据。设置结束步数，例：1000 表示本阶段训练到第 1000 步。": "Connect processed data and set its inclusive end step. For example, 1000 keeps this stage active through update 1000.",
+  "连接多个数据集阶段，按结束步数自动排序，再接到训练任务。可分阶段改分辨率或更换训练数据。": "Connect dataset stages in any order, then connect the schedule to the training task. Stages run in order of their end steps and can use different resolutions or datasets.",
+  "按步数或轮次设置起止范围。首段从 1 开始，修改后续起点会同步调整上一段终点。": "Set an inclusive step or epoch range. Stage 1 starts at 1. Changing a later start also changes the previous stage’s end.",
+  "连接多个数据集阶段，按结束位置排序。整条排布共用步数或轮次，预检按各段实际批次计算更新步数。": "Connect stages in any order. Stages run by increasing end step or epoch. Preflight calculates steps using the batches in each stage."
 }

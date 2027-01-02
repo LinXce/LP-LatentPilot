@@ -175,7 +175,7 @@ class Branch(Graph):
         """Yield each parameter host once. Its module, shared and group inputs bind there."""
         for key in self.order:
             node = self.index[key]
-            if node["kind"] not in MODULES and node["kind"] not in ("value", "layer_group", "train_stage"):
+            if node["kind"] not in MODULES and node["kind"] not in ("value", "layer_group", "train_stage", "data_stage"):
                 yield node
 
     def _selector(self, kind, field, default):

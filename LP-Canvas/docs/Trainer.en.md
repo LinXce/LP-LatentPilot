@@ -2,7 +2,7 @@
 
 [简体中文](../../LP-Trainer/README.md) · [User guide](User-Guide.en.md) · [Node reference](Node-Reference.en.md)
 
-LP-Trainer 0.6.57 supports single-device LoRA, DoRA, LoKr, LoHa and BOFT on MOSS-Image Base and SFT, Anima Base and Krea 2 RAW. Use the canvas for interactive training or run native TOML directly. Examples below use PowerShell from `LP-Trainer`. Replace sample paths with your own.
+LP-Trainer 0.6.63 supports single-device LoRA, DoRA, LoKr, LoHa and BOFT on MOSS-Image Base and SFT, Anima Base and Krea 2 RAW. Use the canvas for interactive training or run native TOML directly. Examples below use PowerShell from `LP-Trainer`. Replace sample paths with your own.
 
 MOSS defaults to Muon, Anima and Krea 2 to AdamW. For other choices and 8-bit state, see [Optimizer & LR](Node-Reference.en.md#optimizer-and-lr). Muon normally keeps FP32 momentum and uses BF16 orthogonalization.
 
@@ -10,13 +10,25 @@ Select `components.adapter = "loha"` with `[loha]` or `"boft"` with `[boft]`. Us
 
 `runtime.compute_mode` defaults to `deterministic`. CUDA BF16 can also use `fast_bf16` or experimental `fast_int8`. Accelerated computation changes floating-point order. INT8 can quantize inputs and gradients of frozen projections. `runtime.kernel_mode` defaults to automatic selection. Use `legacy` to compare original paths or `experimental` to try additional fusions. Read the [MOSS guide](MOSS.en.md) for constraints.
 
+## Optional Flash Varlen support
+
+For accelerated MOSS training with CUDA BF16, Flash Varlen can skip padding in uneven multi-image batches. The worker checks the forward pass and gradients before using an available PyTorch or flash-attn backend. Ordinary attention remains available for single-image or equal-length batches and for unsupported devices.
+
+On Windows with SM120, an optional extension supports BF16 and a head size of 128. Use an x64 Visual Studio developer prompt with `cl.exe`, `CUDA_PATH` and a CUDA Toolkit matching your PyTorch build. The following example uses the [official PyPI source archive](https://pypi.org/project/flash-attn/2.8.3/#files) already on disk.
+
+```bat
+.venv\Scripts\python.exe -B tools\build_flash_varlen.py D:\packages\flash_attn-2.8.3.tar.gz
+```
+
+The script verifies the archive digest, compiles offline and installs into the current virtual environment. Existing files are preserved. To build elsewhere, pass `--output`. Recheck compatibility after changing Python or PyTorch. See [third-party notices](../../LP-Trainer/THIRD_PARTY.md) and [the optional MOSS settings](Node-Reference.en.md#optional-moss-acceleration-and-diagnostics).
+
 ## Low VRAM mode
 
 In `[runtime]`, `auto_offload = true` and `vram_budget_gib = 6.0` plan around a 6 GiB target. Zero follows available memory. This guides planning without enforcing a hard cap. CPU and Low VRAM mode ignore it.
 
 `low_vram = true` reduces peak VRAM with CUDA and gradient checkpointing at the cost of RAM, transfers and throughput. For image preparation alone, `runtime.vae_encode_cpu = true` switches VAE encoding to CPU FP32. The devices for training, text and sampling remain separate.
 
-Automatic placement for accelerated NVIDIA training uses `auto_offload = true`, `offload_blocks = 0`, `auto_checkpoint = true`, `adaptive_cache = true`, `activation_offload = false` and `weight_prefetch = "auto"` in `[runtime]`, with `gradient_checkpointing = true` in `[training]`. A manual block count remains a lower bound. The engine can measure GPU wait time and adjust prefetching between updates. See [Weight transfer](Node-Reference.en.md#weight-transfer).
+Automatic placement for accelerated NVIDIA training uses `auto_offload = true`, `offload_blocks = 0`, `auto_checkpoint = true`, `adaptive_cache = true`, `activation_offload = false` and `weight_prefetch = "auto"` in `[runtime]`, with `gradient_checkpointing = true` in `[training]`. A manual block count remains a lower bound. The engine can measure GPU wait time and adjust prefetching between updates. See [Weight and activation transfer](Node-Reference.en.md#weight-and-activation-transfer).
 
 ## Edit resources with an agent
 
@@ -55,6 +67,34 @@ Use [layer groups, validation and gradient monitoring](Advanced.en.md) to vary r
 ### Standalone sampling
 
 Use [Sampling](Node-Reference.en.md#sampling) with an authorized local model and optional local adapter weights. History can supply a shortcut. Sampling and comparisons need an idle device and explicit confirmation.
+
+## Schedule datasets by update step
+
+Replace the data section in a training configuration with this example. Remove `training.max_epochs` and either omit `training.max_steps` or set it to 2000. To keep the images and change only the resolution, remove the second subset and use `sources = [1]` for both stages.
+
+```toml
+[[data.subsets]]
+directory = "images"
+caption_format = "auto"
+
+[[data.subsets]]
+directory = "details"
+caption_format = "auto"
+
+[[data.stages]]
+end_step = 1000
+sources = [1]
+resolution = 768
+
+[[data.stages]]
+end_step = 2000
+sources = [2]
+resolution = 1024
+```
+
+Source indices start at one. Omitting `sources` uses every subset. Use up to 32 strictly increasing end steps. Update 1,000 uses the first stage. Update 1,001 starts the second. Accumulation stays within a stage and the optimizer and learning-rate schedule continue. A partial epoch at a boundary counts for epoch events. Resuming uses the completed step count and extra steps extend the last stage. Token limits, caption dropout and validation splits are shared. Slider LoRA cannot use dataset schedules.
+
+With `auto`, each image uses the first available match in the order `.txt`, `.json`, `.caption`. A single dataset can mix prose, tag lists, MOSS layouts and JSON captions of multiple lengths. Existing configurations without a format keep `text`. See [Dataset](Node-Reference.en.md#dataset).
 
 ## Start a run
 

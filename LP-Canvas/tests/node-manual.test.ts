@@ -22,6 +22,7 @@ const hidden = [
   'variant',
   'architecture',
   'data.subsets',
+  'data.stages',
   'lora.groups',
   'training.stages',
   'output.directory',

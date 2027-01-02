@@ -8,7 +8,7 @@ from ...data.tokens import valid_token_count
 from ...files import UserError
 from ...models import grouped
 from ...models.nvfp4_headers import note_layout, packed_bytes, table_bytes
-from ...models.projection_storage import COMPRESSED_STORAGE, DENSE_STORAGE
+from ...models.projection_storage import COMPRESSED_STORAGE, DENSE_STORAGE, nf4_bytes
 from ...models.qwen_vae_spec import cache_key
 from ..base import BaseModel, CacheKeys, Field, Requirement
 from ..flow import flow_fields, flow_support
@@ -142,6 +142,8 @@ class Anima(BaseModel):
             entry = packed.get(key, {})
             if entry.get("format") in grouped.BITS:
                 return grouped.weight_bytes(entry)
+            if entry.get("format", storage) == "nf4":
+                return nf4_bytes(dst, src)
             if entry.get("format", storage) == "nvfp4":
                 return packed_bytes(dst, src)
             if storage in COMPRESSED_STORAGE or key in packed:

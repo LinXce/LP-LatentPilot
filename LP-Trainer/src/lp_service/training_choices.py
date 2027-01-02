@@ -70,7 +70,7 @@ def hardware(base, formats, runtime, card, strategy):
     # Do not propose a different quantizer on top of a user-selected storage
     # format. The BF16 path can read all supported projection formats.
     selected = runtime.get("runtime.base_storage")
-    keep_storage = dense and selected in (*DENSE_STORAGE, "fp8", "nvfp4")
+    keep_storage = dense and selected in (*DENSE_STORAGE, "fp8", "nvfp4", "nf4")
     allow_int8 = strategy != "precision" and not other and not keep_storage
     use_int8 = allow_int8 and (bool(encoded) or small or base in (*MOSS, "krea2"))
     values = result["values"]

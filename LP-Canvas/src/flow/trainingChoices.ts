@@ -191,7 +191,11 @@ function recipe(w: Workflow, catalog: Snapshot, facts?: ChoiceContext) {
     'train',
     { [epochs]: rounds || undefined, [steps]: rounds ? undefined : length },
     rounds ? tx('{0} 轮', rounds) : tx('{0} 步', length),
-    staged ? tx('训练阶段已指定时长') : undefined,
+    byKind('data_schedule').length
+      ? tx('数据集排布已指定时长')
+      : staged
+        ? tx('训练阶段已指定时长')
+        : undefined,
   )
   return {
     options,

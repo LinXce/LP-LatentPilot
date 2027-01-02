@@ -1,6 +1,7 @@
 import { before, link, modelChain, newBlock } from './graph.ts'
 import { width, freeColumnY } from './dimensions.ts'
-import { durationKey } from './duration.ts'
+import { durationKey, steps, epochs } from './duration.ts'
+import { dataStages, scheduleFor, endEpoch } from './dataStages.ts'
 import { effective } from './modules.ts'
 import type { Block, Workflow } from './types.ts'
 
@@ -13,8 +14,9 @@ export function appendStage(w: Workflow, task: Block) {
   const previous = stages.at(-1)
   const source = previous ?? adapter
   const p = effective(w, previous ?? task)
-  const duration = durationKey(p)
-  const value = p[duration]
+  const lastData = !previous ? dataStages(w, scheduleFor(w, task)).at(-1) : undefined
+  const duration = lastData ? (lastData.unit === endEpoch ? epochs : steps) : durationKey(p)
+  const value = lastData?.end ?? p[duration]
   const stage = newBlock(
     'train_stage',
     source.x + width(source) + 48,

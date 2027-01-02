@@ -79,6 +79,7 @@ class AdapterPrecisions(unittest.TestCase):
                     self.assertEqual(budgets["fp16"], budgets["bf16"])
                     self.assertEqual(budgets["int8"], budgets["fp8"])
                     self.assertLess(budgets["nvfp4"], budgets["int8"])
+                    self.assertLess(budgets["nf4"], budgets["int8"])
                     self.assertLess(budgets["int8"], budgets["bf16"])
                     eager = estimate("fp16")
                     self.assertGreater(eager["adapter_activation_bytes"], 0)
@@ -97,7 +98,7 @@ class AdapterPrecisions(unittest.TestCase):
 
     def matrix(self, device, dtype):
         dtypes = dict(native=dtype, fp16=torch.float16, bf16=torch.bfloat16, int8=torch.int8,
-                      fp8=torch.float8_e4m3fn, nvfp4=torch.uint8)
+                      fp8=torch.float8_e4m3fn, nvfp4=torch.uint8, nf4=torch.uint8)
         self.assertEqual(set(STORAGE_MODES), set(dtypes))
         depth, width, hidden = SPLIT_SHAPE
         parts = {"transformer": {"config": dict(num_layers=depth, dim=width, ffn_dim=hidden)}}

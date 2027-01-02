@@ -1,6 +1,6 @@
 {
   "engine_id": "lp_trainer",
-  "engine_version": "0.6.57",
+  "engine_version": "0.6.63",
   "schema_version": 1,
   "base_model": "moss_image_base",
   "adapter": "lora",
@@ -381,7 +381,8 @@
             "linear",
             "cosine",
             "cosine_restarts",
-            "polynomial"
+            "polynomial",
+            "dual_cosine"
           ],
           "runtime.base_storage": [
             "native",
@@ -389,7 +390,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -521,7 +523,8 @@
             "linear",
             "cosine",
             "cosine_restarts",
-            "polynomial"
+            "polynomial",
+            "dual_cosine"
           ],
           "runtime.base_storage": [
             "native",
@@ -529,7 +532,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -661,7 +665,8 @@
             "linear",
             "cosine",
             "cosine_restarts",
-            "polynomial"
+            "polynomial",
+            "dual_cosine"
           ],
           "runtime.base_storage": [
             "native",
@@ -669,7 +674,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -801,7 +807,8 @@
             "linear",
             "cosine",
             "cosine_restarts",
-            "polynomial"
+            "polynomial",
+            "dual_cosine"
           ],
           "runtime.base_storage": [
             "native",
@@ -809,7 +816,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -941,7 +949,8 @@
             "linear",
             "cosine",
             "cosine_restarts",
-            "polynomial"
+            "polynomial",
+            "dual_cosine"
           ],
           "runtime.base_storage": [
             "native",
@@ -949,7 +958,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -1081,7 +1091,8 @@
             "linear",
             "cosine",
             "cosine_restarts",
-            "polynomial"
+            "polynomial",
+            "dual_cosine"
           ],
           "runtime.base_storage": [
             "native",
@@ -1089,7 +1100,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -1221,7 +1233,8 @@
             "linear",
             "cosine",
             "cosine_restarts",
-            "polynomial"
+            "polynomial",
+            "dual_cosine"
           ],
           "runtime.base_storage": [
             "native",
@@ -1229,7 +1242,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -1361,7 +1375,8 @@
             "linear",
             "cosine",
             "cosine_restarts",
-            "polynomial"
+            "polynomial",
+            "dual_cosine"
           ],
           "runtime.base_storage": [
             "native",
@@ -1369,7 +1384,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -1509,7 +1525,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -1658,7 +1675,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -1807,7 +1825,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -1956,7 +1975,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -2105,7 +2125,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -2245,7 +2266,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -2385,7 +2407,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -2525,7 +2548,8 @@
             "bf16",
             "int8",
             "fp8",
-            "nvfp4"
+            "nvfp4",
+            "nf4"
           ]
         },
         "objective": "flow_matching",
@@ -2659,7 +2683,8 @@
         "linear",
         "cosine",
         "cosine_restarts",
-        "polynomial"
+        "polynomial",
+        "dual_cosine"
       ],
       "runtime.base_storage": [
         "native",
@@ -2667,7 +2692,8 @@
         "bf16",
         "int8",
         "fp8",
-        "nvfp4"
+        "nvfp4",
+        "nf4"
       ]
     },
     "objective": "flow_matching",
@@ -2868,12 +2894,25 @@
       "multiple_of": null,
       "type": "list"
     },
+    "data.stages": {
+      "default": [],
+      "detail": "整条排布统一用 end_step 或 end_epoch，起止均包含在内。sources 从 1 开始，最多 32 段",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "list"
+    },
     "data.caption_format": {
       "default": "text",
-      "detail": "文本、逗号分隔的标签和固定提示词都可以同时加前后缀。布局 JSON 含空间信息，不支持前后缀和水平翻转",
+      "detail": "自动识别逐张查找 .txt、.json、.caption，支持文本、标签、布局和多长度 JSON（含 caption 嵌套）。文本、逗号分隔的标签和固定提示词都可以同时加前后缀。多长度 JSON 从同名 .json 的 long、medium、short 中等概率选取一条，验证用第一条有效文本。布局 JSON 含空间信息，不支持前后缀和水平翻转",
       "choices": [
+        "auto",
         "text",
         "tags",
+        "variants",
         "layout_json",
         "fixed"
       ],
@@ -3446,13 +3485,14 @@
     },
     "training.schedule": {
       "default": "constant",
-      "detail": "学习率曲线。预热和保持结束后，按剩余更新次数衰减",
+      "detail": "学习率曲线。双段余弦按总更新次数 2:1 分段，首段降至首峰的 8%，第二段以 45% 重启，末步降至 1%。前段沿用预热和保持。",
       "choices": [
         "constant",
         "linear",
         "cosine",
         "cosine_restarts",
-        "polynomial"
+        "polynomial",
+        "dual_cosine"
       ],
       "minimum": null,
       "maximum": null,
@@ -4426,6 +4466,50 @@
       "multiple_of": null,
       "type": "list"
     },
+    "runtime.moss_frozen_ffn": {
+      "default": false,
+      "detail": "冻结前缀的 INT8 上投影和 SiTU 合为一次计算，跳过宽门控中间张量。需要完整冻结层。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "runtime.moss_residual_fusion": {
+      "default": false,
+      "detail": "冻结投影直接写入门控残差，训练投影反向合并门控与 INT8 编码。需要 BF16 残差。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "runtime.moss_tile_order": {
+      "default": false,
+      "detail": "按联合 token 行数、矩阵形状和 GPU 缓存容量调整 INT8 矩阵分块遍历顺序，不改变输入精度。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "runtime.moss_single_attention": {
+      "default": false,
+      "detail": "单图无掩码 BF16 序列专用反向，支持 24 个 128 维头。启动时核对输出与梯度，失败时回退。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
     "training.timestep": {
       "default": "moss",
       "detail": "流匹配时间采样方式",
@@ -4824,14 +4908,15 @@
     },
     "runtime.base_storage": {
       "default": "native",
-      "detail": "仅加载时转换浮点主干投影，保留已编码的权重，不修改文件。原生跟随模型计算精度，FP16 和 BF16 只指定存储精度。INT8 和 FP8 E4M3 按行缩放。NVFP4 每 16 个数共享比例，可进一步节省显存，会增加量化误差与加载耗时。使用 BF16 加速即可，不要求原生四位算力。",
+      "detail": "仅加载时转换浮点主干投影，保留已编码的权重，不修改文件。原生跟随模型计算精度，FP16 和 BF16 只指定存储精度。INT8 和 FP8 E4M3 按行缩放。NVFP4 每 16 个数共享比例，可进一步节省显存，NF4 每 64 个数共享 FP32 比例，可节省权重显存，加载和解码需要额外时间。量化会引入误差。使用 BF16 加速即可，不要求原生四位算力。",
       "choices": [
         "native",
         "fp16",
         "bf16",
         "int8",
         "fp8",
-        "nvfp4"
+        "nvfp4",
+        "nf4"
       ],
       "minimum": null,
       "maximum": null,
@@ -5002,6 +5087,121 @@
       "multiple_of": null,
       "type": "str"
     },
+    "training.moss_loss_by_noise": {
+      "default": false,
+      "detail": "按实际加噪强度 σ 分四档记录损失和样本数。采用掩膜归一化后、损失加权前的每图误差，不修改优化目标。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "training.moss_clean_end": {
+      "default": "off",
+      "detail": "Clean-end 低噪声采样。进度模式逐步增加 σ≤0.5 的占比，双轮周期模式每两轮由低到高再回落，自适应模式还会参考分段损失。只用于 MOSS 原生时间分布，保留纯噪声概率和两侧条件分布。",
+      "choices": [
+        "off",
+        "progress",
+        "adaptive",
+        "cycle"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
+    },
+    "training.moss_clean_min": {
+      "default": 0.12,
+      "detail": "低噪声起始占比。不会低于当前 MOSS 原分布中的低噪声占比。",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 1,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "training.moss_clean_max": {
+      "default": 0.38,
+      "detail": "低噪声最终占比上限。与纯噪声概率之和不能超过 1。",
+      "choices": [],
+      "minimum": 0.01,
+      "maximum": 1,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "float"
+    },
+    "training.moss_clean_window": {
+      "default": 64,
+      "detail": "自适应比较窗口，按参数更新次数统计。每侧少于 4 个样本时跳过反馈。",
+      "choices": [],
+      "minimum": 8,
+      "maximum": 100000,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "training.moss_residual_interval": {
+      "default": 0,
+      "detail": "残差诊断间隔，0 关闭。每次检查第一微批的图像位置，记录峰值相对均方根最高的层、主通道及前八通道能量占比。",
+      "choices": [],
+      "minimum": 0,
+      "maximum": 1000000,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "int"
+    },
+    "runtime.moss_residual_rotation": {
+      "default": false,
+      "detail": "实验性在线 Hadamard 残差旋转。联合块内存储旋转后的残差，归一化前还原，调制后再旋转增量。不改底模文件或导出权重，增加计算量，与 MOSS 输入融合互斥。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "runtime.moss_fp32_residual": {
+      "default": false,
+      "detail": "MOSS 联合块残差用 FP32 保存与相加，矩阵投影沿用训练精度。额外占用显存，停用仅支持 BF16 残差的融合路径。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "runtime.async_activation_offload": {
+      "default": false,
+      "detail": "异步卸载重算输入，反向时提前取回下一层。需要 CUDA 加速、激活卸载与可用的锁页内存。额外使用一层预取缓冲，内存不足时请保留普通卸载。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "runtime.moss_flash_varlen": {
+      "default": false,
+      "detail": "同批多图文本长度不同时，打包有效图文序列，使用 Flash 变长注意力。需要 CUDA、BF16 加速和可用的 Flash 内核。启动时核对前向与梯度，不适用时沿用常规注意力。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
     "runtime.moss_input_fusion": {
       "default": false,
       "detail": "实验性融合 MOSS 的 RMSNorm、时间调制、可选 ConvRot 和逐行 INT8 量化。支持的前馈层还会合并 SiTU 门控和逐行编码，本机数值核对失败时保留分步计算。需要实验融合、INT8 加速，且不训练共享调制层。改变浮点归约顺序，完整续训保持一致。",
@@ -5100,6 +5300,33 @@
       "required": false,
       "multiple_of": null,
       "type": "int"
+    },
+    "runtime.moss_gate_gradient": {
+      "default": false,
+      "detail": "SiTU 反向同时生成 BF16 适配器梯度和 INT8 编码，减少重复读取。额外暂存量化码。",
+      "choices": [],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "bool"
+    },
+    "runtime.moss_cache_policy": {
+      "default": "legacy",
+      "detail": "在显存上限内分配门控、QKV、输出投影和常驻权重。按成本比较重算，注意力优先先保留 QKV，驻留优先减少搬运。需重算、门控缓存且不卸载激活。",
+      "choices": [
+        "legacy",
+        "cost",
+        "qkv",
+        "resident"
+      ],
+      "minimum": null,
+      "maximum": null,
+      "path": false,
+      "required": false,
+      "multiple_of": null,
+      "type": "str"
     },
     "runtime.lora_down": {
       "default": "legacy",

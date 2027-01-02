@@ -24,7 +24,13 @@ export const id = () => crypto.randomUUID().replaceAll('-', '')
 // Omission has legacy meaning in native TOML. New and reset nodes must opt out explicitly.
 const outputDefaults: Readonly<Params> = { 'output.export_ema': false }
 export const resetOverride = (key: string) =>
-  key === sliderMode ? sliderDefault : Object.hasOwn(outputDefaults, key) ? outputDefaults[key] : undefined
+  key === 'data.caption_format'
+    ? 'auto'
+    : key === sliderMode
+      ? sliderDefault
+      : Object.hasOwn(outputDefaults, key)
+        ? outputDefaults[key]
+        : undefined
 export const newBlock = (kind: string, x: number, y: number, params: Params = {}, key = id()): Block => ({
   id: key,
   kind,
@@ -48,7 +54,7 @@ export function example(): Workflow {
   w.nodes = [
     newBlock('model', 0, 0, { [modelKey]: 'moss_image_base' }, 'model'),
     newBlock('adapter', 310, 0, { [adapterKey]: 'lora' }, 'adapter'),
-    newBlock('subset', 0, 230, {}, 'subset'),
+    newBlock('subset', 0, 230, { 'data.caption_format': 'auto' }, 'subset'),
     newBlock('dataset', 310, 230, {}, 'dataset'),
     newBlock('train', 640, 110, {}, 'train'),
     newBlock('output', 1000, 110, { 'output.name': 'moss-study' }, 'output'),
@@ -94,7 +100,8 @@ export function modelChain(w: Workflow, to: string) {
   return { stages: stages.reverse(), adapter }
 }
 export const staged = (w: Workflow, n: Block) =>
-  n.kind === 'train' && before(w, n.id, 'adapted')?.kind === 'train_stage'
+  n.kind === 'train' &&
+  (before(w, n.id, 'adapted')?.kind === 'train_stage' || before(w, n.id, 'data')?.kind === 'data_schedule')
 export function upstream(w: Workflow, target = w.target): Set<string> {
   const result = new Set<string>()
   const { parents } = branchIndex(w)
@@ -281,6 +288,7 @@ export function readWorkflow(raw: string): Workflow {
       !n ||
       !valid(n.id) ||
       !valid(n.kind) ||
+      (n.dataset_id !== undefined && (n.kind !== 'subset' || !valid(n.dataset_id))) ||
       ids.has(n.id) ||
       !Number.isInteger(n.version) ||
       !n.params ||

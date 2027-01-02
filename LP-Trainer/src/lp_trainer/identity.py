@@ -68,12 +68,18 @@ OPTIONAL_DEFAULTS = {
                 "kernel_mode": "auto", "reuse_base": True,
                 "kernel_profile": False, "nvfp4_backward": False, "int8_gemm": "auto", "lora_forward": "auto",
                 "lora_backward": "auto", "lora_down": "legacy", "lora_int8_projections": [],
+                "moss_flash_varlen": False, "async_activation_offload": False, "moss_fp32_residual": False,
+                "moss_residual_rotation": False, "moss_frozen_ffn": False, "moss_gate_gradient": False,
+                "moss_residual_fusion": False, "moss_cache_policy": "legacy", "moss_tile_order": False,
+                "moss_single_attention": False, "moss_lokr_backward": False,
                 "moss_input_fusion": False, "moss_int8_split": False, "ffn_chunk_rows": -1, "ffn_gate_cache": True,
                 "weight_prefetch": "auto", "attention_backend": "auto", "norm_rope": "auto",
                 "lokr_mix": "auto", "lokr_projection": "auto", "int8_decode": "auto",
                 "convrot": "auto", "fp8_decode": "auto", "fp8_gemm": "off",
                 "grouped_gemm": "off", "nvfp4_forward": False},
-    "training": {"stages": [], "stage_optimizer": "restart",
+    "training": {"moss_clean_end": "off", "moss_clean_min": .12, "moss_clean_max": .38,
+                 "moss_clean_window": 64, "moss_loss_by_noise": False, "moss_residual_interval": 0,
+                 "stages": [], "stage_optimizer": "restart",
                  "extra_steps": 0, "checkpoint_every": -1, "checkpoint_every_epochs": -1, "checkpoint_at_end": True,
                  "checkpoint_minutes": 0, "checkpoint_keep": 0, "checkpoint_reserve_gib": 0.,
                  "adapter_precision": "auto", "warmup_start_ratio": 0., "hold_steps": 0,
@@ -134,6 +140,8 @@ def settings_digest(cfg):
                             if k not in ("save_every", "save_every_epochs", "gradient_every", "gradient_top_k",
                                          "checkpoint_every", "checkpoint_every_epochs", "checkpoint_at_end",
                                          "checkpoint_minutes", "checkpoint_keep", "checkpoint_reserve_gib")}
+    for key in ("moss_loss_by_noise", "moss_residual_interval"):
+        settings["training"].pop(key, None)
     # New opt-in fields do not invalidate checkpoints from older builds when at their defaults.
     for section, defaults in OPTIONAL_DEFAULTS.items():
         if section in settings:
@@ -246,6 +254,10 @@ def verify_resume(state, expected, cfg, *, plan=None):
         if plan and state["step"] != plan.total_steps - extra + prior:
             raise UserError("仅可从原计划终点的完整检查点追加训练，中途续训请保留原目标")
     verify_identity(state["identity"], expected, preflight=plan is None, cfg=cfg)
+    if "moss_clean_end" in state or cfg["training"].get("moss_clean_end") == "adaptive":
+        from .components.moss_image.clean_end import validate_state
+
+        validate_state(state.get("moss_clean_end"), cfg["training"])
     return extra - prior
 
 

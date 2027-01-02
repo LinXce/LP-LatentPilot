@@ -39,6 +39,7 @@ import { pending, busy, enqueue } from './run/submission'
 import QueueCue from './run/QueueCue.vue'
 import ResourceLibrary from './library/ResourceLibrary.vue'
 import { opened, resourcePage, pageBusy } from './library/state'
+import { useDatasetNames } from './library/datasetNames'
 import NavRail from './ui/NavRail.vue'
 import { usePaneWidths } from './ui/usePaneWidths'
 import WindowControls from './ui/WindowControls.vue'
@@ -146,6 +147,7 @@ onMounted(() => {
   checkRestoredPages()
   reconnect()
 })
+useDatasetNames(opened)
 const paneStyle = usePaneWidths()
 useWorkspaceKeys({ board, pageTitle, showCanvas, showSettings, back })
 const queueLabel = computed(

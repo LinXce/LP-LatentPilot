@@ -106,6 +106,85 @@ const get = (w: Workflow, kind: string) => w.nodes.find((n) => n.kind === kind)!
 const method = (w: Workflow, next: string) => ({ ...w, nodes: changeAdapter(w, get(w, 'adapter'), next) })
 const model = (w: Workflow, next: string) => ({ ...w, nodes: changeModel(w, get(w, 'model'), next) })
 
+test('MOSS-only acceleration survives disassembly and adapter changes but stays off other families', () => {
+  let w = splitAll()
+  const controls = [
+    ['attention_kernel', 'runtime.moss_flash_varlen'],
+    ['transfer', 'runtime.async_activation_offload'],
+    ['norm_kernel', 'runtime.moss_residual_rotation'],
+  ] as const
+  const fields = branchCatalog(w, get(w, 'train')).fields
+  assert.equal(fields['training.moss_clean_end'].default, 'off')
+  assert.equal(fields['training.moss_loss_by_noise'].default, false)
+  assert.equal(fields['training.moss_residual_interval'].default, 0)
+  assert.equal(fields['runtime.moss_fp32_residual'].default, false)
+  for (const [kind, key] of controls) {
+    assert.equal(fields[key].default, false)
+    get(w, kind).params[key] = true
+  }
+  get(w, 'train').params['training.moss_clean_end'] = 'adaptive'
+  get(w, 'train').inactive = { 'training.moss_clean_window': 128 }
+  const read = () => effective(w, get(w, 'runtime'))
+  for (const [, key] of controls) assert.equal(read()[key], true)
+  w = method(w, 'lokr')
+  for (const [, key] of controls) assert.equal(read()[key], true)
+  w = model(w, 'anima')
+  for (const [, key] of controls) assert.equal(read()[key], undefined)
+  assert.equal(get(w, 'train').params['training.moss_clean_end'], undefined)
+  assert.equal(get(w, 'train').inactive?.['training.moss_clean_window'], undefined)
+  w = model(w, 'moss_image_base')
+  assert.equal(get(w, 'train').params['training.moss_clean_end'], 'adaptive')
+  assert.equal(get(w, 'train').inactive?.['training.moss_clean_window'], 128)
+  for (const [, key] of controls) assert.equal(read()[key], true)
+  w = { ...w, ...mergeParts(w, get(w, 'kernels'), specs) }
+  for (const [, key] of controls) assert.equal(read()[key], true)
+})
+
+test('projection options follow LoRA and LoKr without leaking into LoHa or BOFT', () => {
+  let w = splitAll()
+  const ffn = 'runtime.moss_cache_policy'
+  const grad = 'runtime.moss_gate_gradient'
+  const factor = 'runtime.moss_lokr_backward'
+  const read = () => effective(w, get(w, 'runtime'))
+  const fields = () => branchCatalog(w, get(w, 'train')).fields
+  assert.equal(fields()[ffn].default, 'legacy')
+  assert.equal(fields()[grad].default, false)
+  assert.equal(fields()[factor], undefined)
+  get(w, 'int8_kernel').params['runtime.nvfp4_backward'] = false
+  get(w, 'ffn_kernel').params = { 'runtime.ffn_gate_cache': true, [ffn]: 'qkv', [grad]: true }
+  w = method(w, 'lokr')
+  assert.equal(read()[ffn], 'qkv')
+  assert.equal(fields()[factor].default, false)
+  get(w, 'lora_kernel').params[factor] = true
+  for (const id of ['loha', 'boft']) {
+    w = method(w, id)
+    for (const field of [ffn, grad, factor]) {
+      assert.equal(fields()[field], undefined)
+      assert.equal(read()[field], undefined)
+    }
+  }
+  w = method(w, 'lora')
+  assert.equal(read()[ffn], 'qkv')
+  assert.equal(read()[grad], true)
+  assert.equal(read()[factor], undefined)
+  w = method(w, 'lokr')
+  assert.equal(read()[factor], true)
+})
+
+test('dual cosine and its hold stay together in the MOSS draft', () => {
+  let w = splitAll()
+  const schedule = 'training.schedule'
+  const hold = 'training.hold_steps'
+  const read = () => get(w, 'optimizer').params
+  Object.assign(read(), { [schedule]: 'dual_cosine', [hold]: 3 })
+  w = model(w, 'anima')
+  assert.equal(read()[schedule], undefined)
+  assert.equal(read()[hold], undefined)
+  w = model(w, 'moss_image_base')
+  assert.equal(read()[schedule], 'dual_cosine')
+  assert.equal(read()[hold], 3)
+})
+
 test('LoRA and LoKr overrides belong to the current adapter and base, including nested and merged parts', () => {
   const original = splitAll()
   Object.assign(get(original, 'lora_kernel').params, {

@@ -90,6 +90,30 @@ class Library:
             rows, count, offset = page(db, query, offset, focus, prompt_match=match)
         return {"items": [_record(row) for row in rows], "total": count, "limit": PAGE_SIZE, "offset": offset}
 
+    def dataset_choices(self):
+        """Lightweight names and references only. Recheck the chosen item on use."""
+        with self.store.connection() as db:
+            records = db.execute(
+                "SELECT id,revision,name,payload FROM library WHERE kind='dataset' "
+                "ORDER BY coalesce(accessed,updated) DESC,id")
+            choices = []
+            for row in records:
+                try:
+                    payload = json.loads(row["payload"])
+                    group = payload.get("collection") if payload.get("format") == 2 else None
+                    if group and group.get("paired"):
+                        continue
+                    entries = group["entries"] if group else [{"params": payload}]
+                    for index, entry in enumerate(entries):
+                        ref = entry["params"]["data.directory"]
+                        if isinstance(ref, str) and ref:
+                            choices.append(dict(id=row["id"], revision=row["revision"], name=row["name"],
+                                                index=index, ref=ref,
+                                                entry=entry["name"] if len(entries) > 1 else ""))
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    continue
+            return choices
+
     def visit(self, body):
         # An explicit user action only. Auto-preview and preflight GETs remain read-only.
         key, revision = _version(body)
@@ -242,6 +266,10 @@ def register(app, store, roots, *, canvas=None):
         from .workflow_links import links
 
         return links(store, roots, body)
+
+    @app.get("/api/v1/library/dataset-choices")
+    def dataset_choices():
+        return {"items": library.dataset_choices()}
 
     @app.get("/api/v1/library/{key}")
     def entry(key: str):

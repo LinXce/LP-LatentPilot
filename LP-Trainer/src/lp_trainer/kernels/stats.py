@@ -2,8 +2,10 @@
 
 _OPERATORS = ("int8_gemm", "moss_int8_split", "convrot", "int8_decode", "fp8_decode", "fp8_gemm", "norm_rope", "lora_down",
               "grouped_gemm", "moss_input", "moss_gate", "lora_backward", "lora_forward", "lokr_mix", "lokr_projection",
-              "muon_update", "adamw_update", "nvfp4_backward", "nvfp4_decode", "nvfp4_forward",
-              "weight_prefetch", "ffn_chunks", "ffn_gate")
+              "muon_update", "adamw_update", "nvfp4_backward", "nvfp4_decode", "nf4_decode", "nvfp4_forward",
+              "weight_prefetch", "ffn_chunks", "ffn_gate", "moss_flash_varlen", "async_activation_offload",
+              "moss_frozen_ffn", "moss_gate_gradient", "moss_residual_fusion", "moss_cache_policy",
+              "moss_tile_order", "moss_lokr_backward", "moss_single_attention")
 _SUBSETS = {
     "lora_backward": ("nvfp4_inverse", "lora_nvfp4_inverse"),
     "int8_gemm": ("grouped", "int8_grouped"),
@@ -79,6 +81,11 @@ def dispatch_metrics(operators):
                     _record(result, "int8_adapter_input", op.get("adapter_input"), limit=direct_used)
         if name == "lokr_projection" and used:
             result["op_lokr_projections"] = used
+        if name == "moss_flash_varlen" and used and op.get("backend") == "fa2_sm120":
+            result["op_moss_flash_varlen_reusable"] = 1
+            captured, replayed = op.get("captured"), op.get("replayed")
+            if _count(captured) and _count(replayed) and replayed <= captured <= used:
+                result["op_moss_flash_varlen_replayed"] = replayed
         if name == "moss_int8_split":
             fused, tiled = op.get("fused"), op.get("tiled")
             if _count(fused) and _count(tiled) and fused + tiled == used:
@@ -89,6 +96,13 @@ def dispatch_metrics(operators):
             fused = op.get("fused_projections")
             if _count(fused) and fused:
                 result["op_lokr_projections"] = fused
+    count = operators.get("moss_projection_counts")
+    if isinstance(count, dict):
+        for key in ("forward", "backward", "original", "replays", "expected_forward", "expected_backward"):
+            if _count(count.get(key)):
+                result[f"moss_projection_{key}"] = count[key]
+        if count.get("matched") is False:
+            result["moss_projection_mismatch"] = 1
     attention = operators.get("attention")
     observed = attention.get("observed") if isinstance(attention, dict) else None
     if isinstance(observed, dict):

@@ -208,6 +208,20 @@ python -I -B -X utf8 tools/build_linux.py
 
 固定清单在 `tools/linux/wheels.json`。同步引擎依赖时，核对 Linux CPython 3.12、manylinux 2.28、x86_64 的完整传递依赖与官方 wheel 摘要。核对 CUDA PyTorch 和 Triton 版本。运行 `python -B -m unittest discover -s tests -p test_linux_installer.py`，再按 [Linux 安装指南](docs/Linux安装.md)用普通用户做安装、重开、路径迁移、目录授权及空闲退出检查。没有 GPU 的测试机只能验证 `--prepare` 预装和服务流程，驱动检查与训练需在 NVIDIA 机器另验。
 
+## GitHub Releases 与在线更新
+
+准备公开版本时，从将要发布的提交检出独立干净的目录。核对文档与插图的分发范围，避免把本地实验记录、安装缓存或工作区带入安装包。源码更新跟踪 `origin/main`，Windows 桌面更新读取 [LinXce/LP-LatentPilot 的最新正式版](https://github.com/LinXce/LP-LatentPilot/releases)。启动和打开设置都不自动查询网络。
+
+| 文件 | 读取方式 |
+| --- | --- |
+| `LP-LatentPilot-Install.exe` | Windows 首次安装，可由源码工具的 `download` 命令获取 |
+| `LP-LatentPilot-<引擎版本>-linux-x86_64.run` | Linux 安装到独立目录，源码工具支持 `download --platform linux` |
+| `LP-LatentPilot-<引擎版本>-r<修订号>-Update.zip` | Windows 安装版在线更新，或手动选择可信的本地文件 |
+
+同一正式版每种附件最多提供一份，保持构建工具生成的名称。要支持应用内在线更新，需在该正式版附上程序更新 ZIP，文件名、引擎版本、修订号及包内清单必须匹配。新版 Windows 安装器和对应更新包应使用同一份源码及修订号。检查 GitHub 附件状态、大小与 SHA-256。草稿、预发布和自动生成的源码压缩包都不作为在线更新来源。
+
+发布前可用独立目录运行 `python -B -m unittest discover -s tests -p test_source_install.py`，再分别运行 `test_github_downloads.py` 和 `test_updates.py`。在画布目录执行 `node tools/check-updates.mjs` 验证入口、离线回退和重启保护。测试使用临时 Git 仓库、模拟下载响应和桌面消息，不会向 GitHub 发布文件。
+
 ## 维护项目首页
 
 同步更新[中文首页](README.md)和[英文首页](README.en.md)的版本、安装步骤、模板默认值和手册链接。界面截图放在 `docs/assets/readme/`，按场景配对保存为 `*-zh.png` 和 `*-en.png`。在独立工作区使用示例路径和数据，避免截入个人目录、真实任务和未获授权的素材。图表使用模拟数据时在图旁说明。

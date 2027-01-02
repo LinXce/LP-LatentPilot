@@ -43,11 +43,23 @@ class MossSession(FlowSession):
             from ...kernels.attention import Attention
 
             self.attention_plan = Attention.for_run(cfg, device)
-            self.keep_caption_lengths = self.attention_plan.variable_moss
             rows = run.resources["microbatch_token_rows"]
             count = run.resources.get("microbatch_items", 1)
             padded = self.attention_plan.query_rows(rows, count)
-            segmented = self.keep_caption_lengths and count > 1
+            if allows(cfg, "moss_single_attention"):
+                from ...kernels.moss_attention import SingleAttention
+
+                self.single_plan = self.attention_plan.single_plan = SingleAttention(device)
+                if self.single_plan.kernels is None:
+                    run.emit("kernel_fallback", operator="moss_single_attention", reason=self.single_plan.reason)
+            if allows(cfg, "moss_flash_varlen") and count > 1:
+                from ...kernels.flash_varlen import FlashVarlen
+
+                self.flash_plan = self.attention_plan.flash_plan = FlashVarlen(device)
+                self.flash_plan.reuse = allows(cfg, "moss_cache_policy")
+            segmented = count > 1 and (self.attention_plan.variable_moss or
+                                       bool(self.attention_plan.flash_plan and self.flash_plan.op))
+            self.keep_caption_lengths = segmented
             if padded > rows or segmented:
                 self.retention_plan = dict(run.resources, attention_rows=padded, segmented_attention=segmented)
         if allows(cfg, "nvfp4_backward"):
@@ -94,15 +106,22 @@ class MossSession(FlowSession):
         model.gradient_checkpointing = args["gradient_checkpointing"] and not eager
         model.activation_offload = runtime["activation_offload"]
         model.split_checkpoint = runtime.get("low_vram", False)
+        from ...models.moss_residual import configure
+        from .observation import build
+
+        configure(model, runtime)
+        self.observation = model.observation = build(args)
         self.model = model
-        self.fused = kernels is not None or hasattr(self, "nvfp4_usage")
+        self.fused = kernels is not None or hasattr(self, "nvfp4_usage") or hasattr(self, "nf4_usage")
+        if getattr(self, "attention_plan", None):
+            for layer in model.layers:
+                layer.attention_plan = self.attention_plan
         if kernels is not None:
             model.uncheckpointed_prefix = first + keep
             model.retain_attention = retain
             model.retained_attention_blocks = partial
             for layer in model.layers:
                 layer.kernels = kernels
-                layer.attention_plan = getattr(self, "attention_plan", None)
                 for child in layer.modules():
                     if isinstance(child, Norm):
                         child.fused = True
@@ -128,6 +147,19 @@ class MossSession(FlowSession):
         # the adapter and optional kernels are attached. Partial, sparse and
         # unsupported layouts keep the original whole-block checkpoints.
         run, model = self.run, self.model
+        if allows(run.cfg, "async_activation_offload") and model.pin_checkpoints and model.gradient_checkpointing:
+            from ...kernels.activation_transfer import ActivationTransfer
+
+            # A pinned allocation may round up to twice the tensor size.
+            if available_host_bytes() >= 2 * run.resources.get("checkpoint_host_bytes", 0) + 2 * 2**30:
+                self.activation_plan = model.activation_transfer = ActivationTransfer(self.device, emit=run.emit)
+            else:
+                model.pin_checkpoints = False
+                run.emit("warning", message="可用系统内存不足，激活改用普通内存同步卸载")
+        boundary = ("moss_gate_gradient", "moss_frozen_ffn", "moss_residual_fusion")
+        if selected := [key for key in boundary if allows(run.cfg, key)]:
+            from ...kernels.moss_boundary import attach
+            self.boundary_plans = attach(model, self.device, run.emit, selected)
         if allows(run.cfg, "moss_int8_split"):
             from ...kernels import moss_split
 
@@ -154,18 +186,25 @@ class MossSession(FlowSession):
         dit = run.parts["transformer"]["config"]
         count, size = gate_retention(self.retention_plan, run.cfg, dit,
                                      keep, info["retention_bytes"])
-        if count and not preserve_rng and model.retain_attention:
+        if (count or allows(run.cfg, "moss_cache_policy")) and not preserve_rng and model.retain_attention:
             from ...models.moss_ffn import can_retain_projections, eligible
 
             first = model.uncheckpointed_prefix - keep
             if all(eligible(model.layers[i]) for i in range(first, len(model.layers))):
-                model.uncheckpointed_prefix = first
                 projections, total = projection_retention(
                     self.retention_plan, run.cfg, dit, count, size, info["retention_bytes"],
                 )
                 budget = self._replay_budget(first, dit, info["retention_bytes"])
+                if not count and budget is None:
+                    run.emit("acceleration", **info, cached_gates=0)
+                    return
+                model.uncheckpointed_prefix = first
                 if budget is not None:
-                    count, projections, total = budget.full
+                    count, projections, total = budget.full.gates, budget.full.projections, budget.full.size
+                    if hasattr(budget, "policy"):
+                        self.projection_budget = budget
+                        info.update(cache_policy=budget.policy, retained_qkv=budget.full.qkv,
+                                    retained_output=budget.full.output)
                     self.reduced_bytes = budget.reduced.size
                     self.replay_budget = model.replay_budget = budget
                     info.update(compact_qkv=budget.compact, reduced_gates=budget.reduced.gates,
@@ -191,7 +230,8 @@ class MossSession(FlowSession):
         """Use an actual-length plan only on the opted-in dense training path."""
         cfg = self.run.cfg
         runtime = cfg["runtime"]
-        if (not runtime.get("adaptive_cache") or runtime.get("kernel_mode") != "experimental"
+        split = allows(cfg, "moss_cache_policy")
+        if ((not split and (not runtime.get("adaptive_cache") or runtime.get("kernel_mode") != "experimental"))
                 or runtime.get("low_vram") or not (factor := projection_factor(cfg, dit))):
             return None
         from ...models.moss_ffn import can_retain_projections, compact_qkv
@@ -202,6 +242,10 @@ class MossSession(FlowSession):
             return None
         compact = (factor == 1 and self.retention_plan["microbatch_token_rows"] <= 65535
                    and all(map(compact_qkv, layers)))
+        if split:
+            from .memory import split_plan
+            plan = split_plan(self.retention_plan, cfg, dit, limit, compact=compact)
+            return plan if plan and plan.full.size else None
         rank = max_rank(cfg[self.run.adapter.id], dit["num_layers"])
         return ReplayBudget(self.retention_plan, dit, len(layers), rank, factor, limit, compact=compact)
 

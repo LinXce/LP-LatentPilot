@@ -13,6 +13,27 @@ const ready = {
   notes: '需要更换训练依赖。',
 }
 
+test('GitHub metadata can only offer a newer update for a separate download', () => {
+  const offer = {
+    state: 'online',
+    current,
+    revision: 2,
+    token: ready.token,
+    trainer: '0.6.58',
+    bytes: 1234,
+  }
+  assert.deepEqual(readUpdate(JSON.stringify(offer)), offer)
+  for (const invalid of [
+    { bytes: 0 },
+    { bytes: 67108865 },
+    { trainer: 'unknown' },
+    { revision: 1 },
+    { token: 'https://example.com/file' },
+    { state: 'ready' },
+  ])
+    assert.equal(readUpdate(JSON.stringify({ ...offer, ...invalid })), undefined)
+})
+
 test('software update messages only accept a newer reviewed release with a full token', () => {
   assert.deepEqual(readUpdate(JSON.stringify(ready)), ready)
   for (const bad of [

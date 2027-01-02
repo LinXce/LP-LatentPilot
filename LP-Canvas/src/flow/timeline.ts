@@ -1,4 +1,5 @@
 import { tx } from '../i18n/core.ts'
+import { nextEpochEvent, type EpochWindow } from './dataTimeline.ts'
 export const laneNames = {
   get weights() {
     return tx('权重')
@@ -26,6 +27,7 @@ export interface Timeline {
   start: number
   end: number
   per: number
+  data_stages?: EpochWindow[]
   minutes: number
   rates: [number, number][]
   sections: { start: number; end: number; warm: number; schedule: string }[]
@@ -37,7 +39,10 @@ export function nextEvent(plan: Timeline, lane: Lane, after: number) {
   if (lane.initial && after < plan.start) return plan.start
   const cursor = Math.max(after, plan.start)
   const next = (period: number) => (period ? (Math.floor(cursor / period) + 1) * period : Infinity)
-  const step = Math.min(next(lane.steps), next(lane.epochs * plan.per))
+  const epoch = plan.data_stages?.length
+    ? nextEpochEvent(plan.data_stages, cursor, lane.epochs)
+    : next(lane.epochs * plan.per)
+  const step = Math.min(next(lane.steps), epoch)
   if (step < plan.end) return step
   return lane.final ? plan.end : undefined
 }

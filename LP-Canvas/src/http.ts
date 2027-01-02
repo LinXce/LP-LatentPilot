@@ -1,4 +1,5 @@
 import { engineMessage } from './i18n/engine.ts'
+import { shallowRef } from 'vue'
 import { tx } from './i18n/core.ts'
 import { dataIssue } from './flow/dataNames'
 import type { Issue } from './flow/types'
@@ -6,8 +7,10 @@ import type { Issue } from './flow/types'
 const prefix = '/api/v1'
 let token = ''
 let session: Promise<string> | undefined
+export const installation = shallowRef<'git' | 'source' | 'windows' | 'linux' | 'unknown'>('unknown')
 export function resetSession() {
   token = ''
+  installation.value = 'unknown'
 }
 export class ApiError extends Error {
   constructor(
@@ -38,6 +41,9 @@ async function handshake() {
           throw Error(tx('未连接本地引擎，仍可编辑工作流'))
         const data = await r.json()
         if (data.api !== 1 || !data.token) throw Error(tx('本地接口版本不兼容'))
+        installation.value = ['git', 'source', 'windows', 'linux'].includes(data.installation)
+          ? data.installation
+          : 'unknown'
         return (token = data.token)
       })
       .finally(() => (session = undefined))

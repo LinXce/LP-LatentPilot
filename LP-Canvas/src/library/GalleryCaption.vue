@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { display } from '../flow/labels'
 import { tx } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
 import { Copy, Check } from '@lucide/vue'
@@ -15,10 +16,13 @@ const text = ref('')
 const file = ref('')
 const warning = ref('')
 const copied = ref<'idle' | 'copied' | 'manual'>('idle')
+const mode = ref('')
+const variants = ref<string[]>([])
+const automatic = computed(() => props.params['data.caption_format'] === 'auto')
 const fixed = computed(() => props.params['data.caption_format'] === 'fixed')
 const source = computed(() => sourceOf(props.gallery, props.photo.id))
 const tags = computed(() => {
-  if (props.params['data.caption_format'] !== 'tags' || text.value.length > 4000) return []
+  if ((mode.value || props.params['data.caption_format']) !== 'tags' || text.value.length > 4000) return []
   const words = text.value
     .split(',')
     .map((v) => v.trim())
@@ -29,28 +33,36 @@ watch(
   [source, () => props.params['data.fixed_caption']],
   async (_, __, cleanup) => {
     copied.value = 'idle'
-    text.value = file.value = warning.value = ''
+    text.value = file.value = warning.value = mode.value = ''
+    variants.value = []
     if (props.photo.state === 'conflict') {
       warning.value = tx('同一目录有多个同名图片或标签文件，请检查文件名。')
     } else if (fixed.value) {
       text.value = String(props.params['data.fixed_caption'] ?? '').trim()
       if (!text.value) warning.value = tx('还没有填写固定提示词')
     } else if (props.photo.state === 'missing') {
-      warning.value = tx('缺少同名 {0} 文本标签文件', props.params['data.caption_extension'] ?? '.txt')
+      warning.value = tx(
+        '缺少同名 {0} 文本标签文件',
+        automatic.value ? '.txt / .json / .caption' : (props.params['data.caption_extension'] ?? '.txt'),
+      )
     } else {
       const controller = new AbortController()
       const { signal } = controller
       cleanup(() => controller.abort())
       try {
-        const result = await api<{ name: string; text: string }>(
-          source.value + '/caption',
-          undefined,
-          true,
-          signal,
-        )
+        const result = await api<{
+          name: string
+          text: string
+          mode?: string
+          variants?: string[]
+          warning?: string
+        }>(source.value + '/caption', undefined, true, signal)
         if (signal.aborted) return
         text.value = result.text
         file.value = result.name
+        mode.value = result.mode ?? ''
+        variants.value = result.variants ?? []
+        warning.value = result.warning ?? ''
       } catch (e) {
         if (!signal.aborted) warning.value = message(e)
       }
@@ -87,7 +99,13 @@ async function copy() {
       </button>
     </div>
     <small v-if="file" :title="file">{{ file }}</small>
-    <template v-if="text && rules.length">
+    <strong v-if="mode">{{ tx('自动识别') }} · {{ display(mode) }}</strong>
+    <template v-if="variants.length">
+      <small>{{ tx('训练时等概率选一条，验证时使用第一条。') }}</small>
+      <div v-for="(item, i) in variants" :key="i" class="gallery-text" dir="auto">{{ item }}</div>
+      <small>{{ tx('原始内容') }}</small>
+    </template>
+    <template v-if="text && rules.length && (!automatic || mode === 'tags')">
       <strong>{{ tx('应用规则后') }}</strong>
       <div class="gallery-text" dir="auto">{{ changed || tx('标签会被清空，请调整规则') }}</div>
       <small>{{ tx('原始内容') }}</small>

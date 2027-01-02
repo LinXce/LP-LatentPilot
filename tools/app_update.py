@@ -77,7 +77,7 @@ def restart(args):
 
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("action", choices=("status", "local", "stage", "verify", "apply", "recover"))
+    parser.add_argument("action", choices=("status", "local", "github", "download", "stage", "verify", "apply", "recover"))
     parser.add_argument("--file", type=Path)
     parser.add_argument("--token", default="")
     parser.add_argument("--parent", type=int)

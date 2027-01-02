@@ -172,7 +172,7 @@ def measure(cfg, scratch, notify, *, fast=False, four_bit=False, multi_bucket=Fa
     checked = preflight(cfg, verify_files=True, acquire=False, token_report=True,
                         model_plan=plan, emit=LiveVerification(event))
     if effective_batch is None:
-        options = candidates(cfg, fast=fast, four_bit=four_bit)
+        options = candidates(cfg, fast=fast, four_bit=four_bit, optimize=optimize)
         samples, work = workload(checked, cfg, multi_bucket=multi_bucket)
     else:
         samples, work, options = batch_search.search(checked, cfg, effective_batch, goal, multi_bucket)
@@ -181,13 +181,25 @@ def measure(cfg, scratch, notify, *, fast=False, four_bit=False, multi_bucket=Fa
     import torch
 
     cuda = machine["device"] == "cuda"
+    if cuda and optimize:
+        from .tuning_moss import applicable
+        options = [o for o in options if applicable(cfg, o["changes"], checked.parts.get("transformer"),
+                                                   machine.get("capability"), work["segments"])]
+    if cuda and any(opt["changes"].get("moss_flash_varlen") for opt in options):
+        from .kernels.flash_varlen import providers
+
+        if not any(providers(torch.device("cuda"))) or not any(2 <= s["batch"] <= 8 for s in work["segments"]):
+            options = [opt for opt in options if not opt["changes"].get("moss_flash_varlen")]
     if cuda and not torch.backends.cuda.is_flash_attention_available():
         for option in options:
             if option["changes"].get("attention_backend") == "flash":
                 option["changes"]["attention_backend"] = (
                     "auto" if cfg["runtime"]["attention_backend"] == "efficient" else "efficient")
     # A change in how the results are ranked does not invalidate a timed window.
-    signature = fingerprint(["timing-v5", optimize, machine, cfg, checked.parts, checked.manifest["digest"],
+    from .kernels.hardware import flash_environment
+
+    signature = fingerprint(["timing-v7", optimize, machine, flash_environment(cfg), cfg, checked.parts,
+                             checked.manifest["digest"],
                              checked.adapter_sources, checked.resume_source, options,
                              {k: v for k, v in work.items() if k != "goal"}])
     if signature in known:

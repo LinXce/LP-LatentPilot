@@ -1,5 +1,6 @@
 import { tx } from '../i18n/core.ts'
 import { durationKey, durationKeys } from './duration.ts'
+import { stageEndKey, stageEnds, stageUnitTitle } from './dataStageUnits.ts'
 import { sizeKey, sizeKeys } from './size.ts'
 import { warmupKey, warmupKeys } from './warmup.ts'
 import type { Params } from './types.ts'
@@ -7,6 +8,20 @@ import { startField } from './startMode.ts'
 import { mixtureKey, mixtureKeys } from './mixture.ts'
 
 export const units = [
+  {
+    id: 'dataset-stage',
+    key: 'data.stage_range',
+    keys: stageEnds,
+    get label() {
+      return tx('数据集阶段')
+    },
+    get title() {
+      return stageUnitTitle()
+    },
+    names: ['步数', '轮次'],
+    search: '开始步数 结束步数 开始轮次 结束轮次 start step end step start epoch end epoch',
+    current: stageEndKey,
+  },
   {
     id: 'mixture',
     key: 'data.mixture',

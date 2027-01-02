@@ -185,7 +185,7 @@ async function copy(path: string, label: string) {
                 run: target.id,
                 asset: item.id,
                 step: item.step,
-                per: target.plan.steps_per_epoch,
+                per: target.plan.data_stages?.at(-1)?.steps_per_epoch ?? target.plan.steps_per_epoch,
               }
             "
           >

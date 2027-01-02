@@ -1,6 +1,5 @@
 #include "desktop.hpp"
 #include <algorithm>
-#include <dwmapi.h>
 #include <ole2.h>
 #include <roapi.h>
 
@@ -26,10 +25,11 @@ void loadPreferences() {
     minimal = (palette & 2) != 0;
     dark = (palette & 1) != 0;
 }
-void cachePalette(bool useMinimal, bool useDark) {
+void cachePalette(HWND window, bool useMinimal, bool useDark) {
     if (minimal == useMinimal && dark == useDark) return;
     minimal = useMinimal;
     dark = useDark;
+    frame::appearance(window, dark, minimal);
     auto value = std::to_wstring((minimal ? 2 : 0) + (dark ? 1 : 0));
     WritePrivateProfileStringW(L"monitor", L"palette", value.c_str(), paletteFile().c_str());
 }
@@ -66,6 +66,7 @@ void startMonitor(HWND window, const wchar_t* problem = L"") {
         }
     }
     ready = wantMonitor = wantEditor = false;
+    frame::appearance(window, dark, minimal);
     monitor::open(window, dark, minimal, problem);
     InvalidateRect(window, nullptr, FALSE);
     refresh(window);
@@ -78,8 +79,6 @@ void startEditor(HWND window) {
         summary::discard();
         monitor::close();
         monitoring = false;
-        BOOL enabled = FALSE;
-        DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &enabled, sizeof(enabled));
         if (!IsRectEmpty(&placement.rcNormalPosition)) SetWindowPlacement(window, &placement);
         else if (!IsZoomed(window)) position(window);
     }
@@ -118,6 +117,7 @@ void resized(HWND window, bool hiding) {
         triedPark = false;
     }
     minimized = hiding;
+    if (!hiding) frame::shadow(window);
     // A normal Windows minimize leaves the window on the taskbar. Training
     // can still park the WebView independently of how the window was hidden.
     if (hiding) refresh(window);
@@ -169,20 +169,19 @@ void received(HWND window) {
     }
 }
 
-void paint(HWND window) {
-    PAINTSTRUCT ps;
-    HDC dc = BeginPaint(window, &ps);
+void paint(HWND window, HDC dc) {
     if (monitoring) {
         monitor::paint(window, dc);
     } else {
         RECT area;
         GetClientRect(window, &area);
-        FillRect(dc, &area, reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
+        SetDCBrushColor(dc, dark ? RGB(16,17,22) : RGB(255,255,255));
+        FillRect(dc, &area, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(0, 47, 167));
+        SetTextColor(dc, dark ? RGB(147,172,255) : RGB(0,47,167));
         DrawTextW(dc, uiText(L"LP-LatentPilot  ·  正在打开画布", L"LP-LatentPilot  ·  Opening canvas"), -1, &area, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
     }
-    EndPaint(window, &ps);
+    frame::paint(window, dc);
 }
 
 LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
@@ -198,6 +197,7 @@ LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
         return 0;
     case WM_NCHITTEST: return frame::hit(window, l, monitoring || !ready);
     case WM_NCACTIVATE: return DefWindowProcW(window, message, w, -1);
+    case WM_DWMCOMPOSITIONCHANGED: frame::init(window, dark, minimal); return 0;
     case WM_GETMINMAXINFO:
         frame::bounds(window, *reinterpret_cast<MINMAXINFO*>(l), monitoring);
         return 0;
@@ -225,13 +225,17 @@ LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_ERASEBKGND: return TRUE;
-    case WM_PAINT: paint(window); return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(window, &ps);
+        paint(window, dc);
+        EndPaint(window, &ps);
+        return 0;
+    }
     case WM_PRINTCLIENT:
-        if (monitoring) {
-            monitor::paint(window, reinterpret_cast<HDC>(w));
-            return 0;
-        }
-        break;
+        if (monitoring || !ready) paint(window, reinterpret_cast<HDC>(w));
+        else frame::paint(window, reinterpret_cast<HDC>(w));
+        return 0;
     case WM_DRAWITEM:
         if (monitoring && l && monitor::button(*reinterpret_cast<DRAWITEMSTRUCT*>(l))) return TRUE;
         break;
@@ -280,7 +284,7 @@ LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
         }
         return 0;
     case AppearanceChanged:
-        if (!monitoring) cachePalette(w != 0, l != 0);
+        if (!monitoring) cachePalette(window, w != 0, l != 0);
         return 0;
     case OpenMonitor:
         if (!monitoring && !windowClose::pending() && ready) {
@@ -329,7 +333,7 @@ int showWindow(const std::wstring& name, int show) {
     HWND window = CreateWindowExW(0, name.c_str(), Title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr, wc.hInstance, nullptr);
     if (!window) return 1;
-    frame::init(window);
+    frame::init(window, dark, minimal);
     position(window);
     if (monitoring) startMonitor(window);
     else startEditor(window);

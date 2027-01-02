@@ -25,6 +25,8 @@ NAMES = {
     "subset": "数据集",
     "slider": "Slider LoRA",
     "dataset": "数据集处理",
+    "data_stage": "数据集阶段",
+    "data_schedule": "数据集排布",
     "optimizer": "优化器与学习率",
     "runtime": "训练加速",
     "output": "权重输出",
@@ -51,6 +53,8 @@ OUTPUTS = {
     "subset": ("subset", NAMES["subset"]),
     "slider": ("subset", "滑块数据"),
     "dataset": ("data", "训练数据"),
+    "data_stage": ("data_stage", "数据集阶段"),
+    "data_schedule": ("scheduled_data", "排布数据"),
     "optimizer": ("optimizer", "更新策略"),
     "runtime": ("runtime", "加速"),
     "output": ("output", "保存"),
@@ -89,6 +93,9 @@ ROOT_FIELDS = {
     "components.adapter": "adapter",
     "lora.groups": "protocol",
     "training.stages": "protocol",
+    "data.stages": "protocol",
+    "data.end_step": "data_stage",
+    "data.end_epoch": "data_stage",
     "training.stage_optimizer": "train_stage",
     "resume.state": "state",
     "training.extra_steps": "state",
@@ -143,9 +150,13 @@ def dependency_nodes():
     result["train_stage"]["fields"] = [*("training." + k for k in TRAINING),
                                  *(m + "." + k for m in REGISTRY.adapters for k in SCOPE)]
     result["dataset"]["inputs"] = [socket("subset", NAMES["subset"], many=True)]
+    result["data_stage"]["inputs"] = [socket(*OUTPUTS["dataset"])]
+    result["data_stage"]["fields"] = ["data.end_step", "data.end_epoch"]
+    result["data_schedule"]["inputs"] = [socket(*OUTPUTS["data_stage"], many=True)]
+    data = socket(*OUTPUTS["dataset"], "data", "scheduled_data")
     result["train"]["inputs"] = [
         socket("adapted", "训练模型"),
-        socket(*OUTPUTS["dataset"]),
+        data,
         socket("output", "保存"),
         socket("optimizer", "更新策略", optional=True),
         socket("runtime", NAMES["runtime"], optional=True),
@@ -156,8 +167,8 @@ def dependency_nodes():
     for key, spec in OBSERVERS.items():
         result[key]["inputs"] = [socket(*spec)]
         result["train"]["outputs"].append(socket(*spec))
-    result["preview"]["inputs"] = [socket(*OUTPUTS["dataset"])]
-    result["statistics"]["inputs"] = [socket(*OUTPUTS["dataset"]), socket("base", "底模", optional=True),
+    result["preview"]["inputs"] = [data]
+    result["statistics"]["inputs"] = [data, socket("base", "底模", optional=True),
                                        socket("batch", "批次", optional=True)]
     result["comparison"]["inputs"] = [socket("metrics", "训练任务", many=True)]
     result["plan_preview"]["inputs"] = [socket("metrics", "训练任务")]
@@ -178,7 +189,7 @@ def dependency_nodes():
                                       "training.learning_rate"]
     result["new_lora"]["inputs"].insert(1, socket("group", "分组", many=True, optional=True))
     for kind, item in result.items():
-        if kind not in {"value", "model", "state", "weights", "preview", "statistics", "plan_preview", "comparison", "dit", "text_encoder",
+        if kind not in {"value", "data_stage", "data_schedule", "model", "state", "weights", "preview", "statistics", "plan_preview", "comparison", "dit", "text_encoder",
                         "tokenizer", "vae", *OBSERVERS}:
             item["inputs"].append(socket("value", "共享参数", many=True, optional=True))
     return result
@@ -263,6 +274,9 @@ def capabilities():
             "lora_design",
             "layer_groups",
             "training_stages",
+            "data_stages",
+            "data_stage_epochs",
+            "auto_captions",
             "batch_planning",
             "warmup_ratio",
             "training_controls",
@@ -280,6 +294,7 @@ def capabilities():
             "workflow_files",
             "workflow_storage",
             "dataset_gallery",
+            "dataset_choices",
             "dataset_cover",
             "dataset_edits",
             "dataset_versions",
@@ -312,7 +327,7 @@ def accepts(kind, key, field):
     part = MODULES.get(kind)
     if part:
         return key in part.fields
-    if kind in ("layer_group", "train_stage"):
+    if kind in ("layer_group", "train_stage", "data_stage"):
         return key in NODES[kind]["fields"]
     if kind == "new_lora":
         return field["owner"] == "adapter" and key.startswith("lora.")
@@ -320,7 +335,7 @@ def accepts(kind, key, field):
 
 
 def shareable(key, field):
-    return (not field["path"] and key not in {"data.subsets", "data.slider_mode", "lora.groups", "model.search_dirs",
+    return (not field["path"] and key not in {"data.subsets", "data.stages", "data.end_step", "data.end_epoch", "data.slider_mode", "lora.groups", "model.search_dirs",
                                              "training.stages", "output.name", "lora.block_ranks", "runtime.auto_checkpoint"}
             and not key.startswith(("components.", "model.", "resume.")))
 
@@ -332,6 +347,16 @@ def _catalog(base_model, adapter):
         raise ValueError("数据集节点的字段与引擎不符")
     for key, f in meta["fields"].items():
         f["owner"] = owner(key, adapter)
+    # A stage stores one inclusive endpoint. Its start follows the previous
+    # endpoint, so editing either side of a boundary cannot create a gap.
+    meta["fields"]["data.end_step"] = dict(
+        meta["fields"]["training.max_steps"], owner="data_stage", default=1000,
+        detail="本阶段最后一次更新的步数（含当步）。按结束步数从小到大排布，最后一段决定总步数。",
+    )
+    meta["fields"]["data.end_epoch"] = dict(
+        meta["fields"]["training.max_epochs"], owner="data_stage", default=1, minimum=1,
+        detail="本阶段最后一轮的全程编号（含当轮）。预检按每段实际批次和梯度累积计算更新步数。",
+    )
     assigned = set()
     for part in MODULES.values():
         for key in part.fields:

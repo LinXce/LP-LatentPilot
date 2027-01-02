@@ -269,7 +269,12 @@ export function visibleParameter(n: Block, key: string) {
 
 export function changedParameter(row: ParameterRow) {
   if (!row.modified) return false
-  if (row.key === 'training.max_epochs' || row.key === 'data.megapixels' || row.key === 'data.resolutions')
+  if (
+    row.key === 'training.max_epochs' ||
+    row.key === 'data.end_epoch' ||
+    row.key === 'data.megapixels' ||
+    row.key === 'data.resolutions'
+  )
     return true
   const a = row.value,
     b = row.resetValue

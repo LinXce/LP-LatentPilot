@@ -3,7 +3,7 @@
 from collections import Counter
 
 
-def summarize(samples, data=None):
+def summarize(samples, data=None, *, previews=False):
     slider = {}
     paired = bool(samples and "negative" in samples[0])
     text_only = bool(samples and samples[0].get("text_slider"))
@@ -12,18 +12,32 @@ def summarize(samples, data=None):
     texts, images = set(), set()
     flips = masks = held = files = training_shapes = 0
     reg = Counter()
+    formats, examples = Counter(), {}
+    counted = set()
+    arranged = bool(data and data.get("stages"))
     for item in samples:
+        original = not item["flip"] and not item.get("scale_variant")
+        if arranged and original:
+            key = item["directory"], item["image"]
+            original = key not in counted
+            counted.add(key)
+        if original and (mode := item.get("caption_mode")):
+            formats[mode] += 1
+            if previews and mode not in examples:
+                prompts = [item["prompt"], *(v["prompt"] for v in item.get("caption_variants", ()))]
+                examples[mode] = dict(name=item["image"], prompts=[
+                    text[:256] + ("…" if len(text) > 256 else "") for text in prompts])
         if item.get("validation"):
-            held += 1
+            held += original
             reserved.add(item["image_hash"])
             folders[item["directory"]] += 0
         else:
             buckets[tuple(item["bucket"])] += item["repeats"]
             folders[item["directory"]] += item["repeats"]
             training_shapes += not item["flip"]
-        original = not item["flip"] and not item.get("scale_variant")
         files += original
         texts.add(item["prompt"])
+        texts.update(v["prompt"] for v in item.get("caption_variants", ()))
         if not text_only:
             images.add(item["image_hash"])
             if paired:
@@ -34,9 +48,11 @@ def summarize(samples, data=None):
         masks += item["alpha_mask"] or "external_mask" in item
         if item.get("regularization"):
             reg[item["regularization"]] += item["repeats"]
-    scales = {}
-    if data and data.get("resolutions"):
-        scales = dict(training_shapes=training_shapes,
+    scales = {"caption_formats": dict(formats)} if formats else {}
+    if examples:
+        scales["caption_examples"] = examples
+    if data and data.get("resolutions") and not arranged:
+        scales.update(training_shapes=training_shapes,
                       merged_shapes=(files - held) * len(data["resolutions"]) - training_shapes)
     if paired:
         slider = dict(slider_mode="paired", pairs=files, training_pairs=files - held,

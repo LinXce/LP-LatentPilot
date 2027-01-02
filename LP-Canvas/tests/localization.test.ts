@@ -228,6 +228,10 @@ test('only known diagnostics change, interpolated file names and unknown diagnos
     engineMessage('数据集 2 · ' + issue),
     'Dataset 2 · Image needs a matching .txt caption file · ' + path,
   )
+  assert.equal(
+    engineMessage('数据集 2 · data.stages 第 3 段 文本标签 JSON 解析失败 ' + path),
+    'Dataset 2 · Dataset stage 3 · Could not parse caption JSON · ' + path,
+  )
   assert.equal(engineMessage('未知新消息 ' + path), '未知新消息 ' + path)
   assert.equal(engineMessage('未知消息 · ' + path + '。'), '未知消息 · ' + path + '。')
   assert.equal(engineMessage('未知。'), '未知。')

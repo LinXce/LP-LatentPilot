@@ -4,8 +4,8 @@ import time
 from collections import Counter
 from functools import lru_cache
 
+from lp_trainer.data.captions import detect, validate_layout
 from lp_trainer.data.layout import normalize, tag_names
-from lp_trainer.data.samples import validate_layout
 from lp_trainer.files import file_stamp, sha256
 
 from .dataset_media import caption_text, opened
@@ -39,9 +39,14 @@ class Quality:
             return
         try:
             text = caption_text(index.file(roots, i, caption=True))["text"]
+            if self.mode == "variants":
+                from lp_trainer.data.caption_variants import parse
+
+                parse(text, entry.caption)
             if self.mode == "layout_json" and text.startswith("{"):
                 validate_layout(text, entry.caption)
-            if self.mode != "tags" or text.startswith("{"):
+            mode = detect(text.strip(), entry.caption)[0] if self.mode == "auto" else self.mode
+            if mode != "tags" or text.startswith("{"):
                 return
             if len(text) > 16_384:
                 self.limited = True

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { epochAt, epochEnd } from '../flow/dataTimeline'
 import { engineMessage } from '../i18n/engine.ts'
 import { tx } from '../i18n/core.ts'
 import { computed, onMounted, ref, shallowRef, defineAsyncComponent } from 'vue'
@@ -26,11 +27,11 @@ const active = computed(
 )
 const disabled = computed(() => !active.value || actionPending.value || !!state.value?.pending)
 const step = computed(() => (row.value ? Math.max(currentStep(row.value), state.value?.step ?? 0) : 0))
-const per = computed(() => row.value?.plan.steps_per_epoch || 1)
 const total = computed(() => row.value?.plan.total_steps || 0)
-const epoch = computed(() => Math.floor(step.value / per.value) + 1)
+const epoch = computed(() => (row.value ? epochAt(row.value.plan, step.value + 1) : 1))
+const stopHere = computed(() => (row.value ? epochEnd(row.value.plan, epoch.value) : 0))
 const requested = ref<number>()
-const end = computed(() => Math.min(total.value, (requested.value ?? epoch.value) * per.value))
+const end = computed(() => (row.value ? epochEnd(row.value.plan, requested.value ?? epoch.value) : 0))
 const valid = computed(
   () =>
     Number.isSafeInteger(requested.value ?? epoch.value) &&
@@ -188,8 +189,8 @@ function samples() {
           <div class="actions">
             <button
               class="outline"
-              :disabled="disabled || epoch * per >= total"
-              @click="send('stop_at', { step: epoch * per })"
+              :disabled="disabled || stopHere >= total"
+              @click="send('stop_at', { step: stopHere })"
             >
               {{ tx('本轮结束后停止') }}
             </button>

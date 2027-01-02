@@ -33,7 +33,7 @@ const batch = training(
 // diagnostic profiling and the planner's machine-specific decisions stay local.
 const runtime = [
   ...training('precision adapter_precision gradient_checkpointing'),
-  ...'compute_mode kernel_mode lora_forward lora_down lora_int8_projections lora_backward lokr_mix lokr_projection norm_rope int8_decode convrot fp8_decode fp8_gemm grouped_gemm nvfp4_forward int8_gemm ffn_chunk_rows ffn_gate_cache attention_backend weight_prefetch low_vram offload_blocks base_storage activation_cache_mib auto_checkpoint adaptive_cache adaptive_cache_policy activation_offload auto_offload reuse_base vae_tiling moss_int8_split moss_input_fusion nvfp4_backward'
+  ...'compute_mode kernel_mode lora_forward lora_down lora_int8_projections lora_backward lokr_mix lokr_projection norm_rope int8_decode convrot fp8_decode fp8_gemm grouped_gemm nvfp4_forward int8_gemm ffn_chunk_rows ffn_gate_cache moss_frozen_ffn moss_gate_gradient moss_residual_fusion moss_cache_policy moss_tile_order moss_lokr_backward moss_single_attention moss_flash_varlen async_activation_offload moss_fp32_residual moss_residual_rotation attention_backend weight_prefetch low_vram offload_blocks base_storage activation_cache_mib auto_checkpoint adaptive_cache adaptive_cache_policy activation_offload auto_offload reuse_base vae_tiling moss_int8_split moss_input_fusion nvfp4_backward'
     .split(' ')
     .map((k) => 'runtime.' + k),
 ]
@@ -199,7 +199,9 @@ export function reuseSettings(source: Workflow, record: RunSnapshot, dest: Workf
       tx('训练步数或轮次'),
       'train',
       Object.fromEntries(durationKeys.map((k) => [k, k === unit ? duration[k] : undefined])),
-      stageReason,
+      from.byKind('data_schedule').length || to.byKind('data_schedule').length
+        ? tx('数据集排布已指定时长')
+        : stageReason,
     )
   const prompts = explicit('sample')
   if (from.host('sample')) {

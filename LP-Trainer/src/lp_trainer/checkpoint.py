@@ -116,7 +116,7 @@ def _group_settings(optimizer, params, expected_lr=None):
 
 
 def save(run, params, optimizer, generator, device, step, epoch, offset, average, *,
-         purpose=None, published=None, phases=None, auxiliary=None):
+         purpose=None, published=None, phases=None, auxiliary=None, observer=None):
     import torch
 
     root = plain_path(run.directory / "checkpoints")
@@ -137,6 +137,7 @@ def save(run, params, optimizer, generator, device, step, epoch, offset, average
     if run.cfg.get("components", {}).get("adapter") == "lora" and run.cfg.get("lora", {}).get("dora"):
         extra["dora_norm"] = DORA_NORM
     state = {
+        **({"moss_clean_end": snapshot} if observer and (snapshot := observer.state_dict()) else {}),
         **extra,
         "state_version": STATE_VERSION, "run_id": run.run_id, "identity": run.identity,
         "optimizer_name": kind, "ema": average.enabled,
@@ -180,7 +181,7 @@ def save(run, params, optimizer, generator, device, step, epoch, offset, average
     return directory
 
 
-def restore(source, run, params, optimizer, generator, device, average, *, phases=None):
+def restore(source, run, params, optimizer, generator, device, average, *, phases=None, observer=None):
     import torch
     from safetensors.torch import load_file
 
@@ -192,6 +193,8 @@ def restore(source, run, params, optimizer, generator, device, average, *, phase
     names = payloads(kind, average.enabled)
     plan = training_plan(args, run.inputs["samples"])
     added = verify_resume(state, run.identity, run.cfg, plan=plan)
+    if observer:
+        observer.restore(state.get("moss_clean_end"))
     target = plan.total_steps
     if state["step"] >= target:
         raise UserError("已达到更新目标，请从终点检查点追加训练，或使用 resume.weights 开始新任务")

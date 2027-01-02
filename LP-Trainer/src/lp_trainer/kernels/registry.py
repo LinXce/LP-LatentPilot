@@ -48,6 +48,15 @@ class Operator:
 
 MOSS = ("moss_image_base", "moss_image_sft")
 INT8 = ("fast_int8",)
+MOSS_OPTIONS = {
+    "moss_frozen_ffn": "冻结前馈融合",
+    "moss_gate_gradient": "门控梯度编码",
+    "moss_residual_fusion": "残差读写融合",
+    "moss_cache_policy": "投影缓存分配",
+    "moss_tile_order": "变长矩阵分块",
+    "moss_lokr_backward": "LoKr 因子反向",
+    "moss_single_attention": "单图注意力反向",
+}
 OPERATORS = MappingProxyType({
     "muon_update": Operator("Muon 动量和参数更新", optimizer="muon", switch="muon_update"),
     "adamw_update": Operator("AdamW 融合更新", optimizer="adamw", switch="adamw_update", independent=True),
@@ -61,11 +70,17 @@ OPERATORS = MappingProxyType({
     "int8_decode": Operator("INT8 向量反量化", modes=INT8, switch="int8_decode"),
     "convrot": Operator("ConvRot 旋转融合", modes=INT8, switch="convrot"),
     "fp8_decode": Operator("FP8 权重解码", modes=("fast_bf16",), switch="fp8_decode", independent=True),
+    "nf4_decode": Operator("NF4 底模解码", modes=("fast_bf16",)),
     "nvfp4_decode": Operator("NVFP4 底模解码", modes=("fast_bf16",), independent=True),
     "nvfp4_forward": Operator("NVFP4 补偿前向", modes=("fast_bf16",), switch="nvfp4_forward"),
     "fp8_gemm": Operator("FP8 矩阵乘法", modes=("fast_bf16",), switch="fp8_gemm"),
     "grouped_gemm": Operator("分组 INT8 矩阵乘法", modes=("fast_bf16",), switch="grouped_gemm"),
     "lora_down": Operator("LoRA 下投影", modes=INT8, models=MOSS, adapters=("lora",), switch="lora_down"),
+    **{key: Operator(title, modes=("fast_int8", "fast_bf16") if key in (
+        "moss_single_attention", "moss_lokr_backward") else INT8, models=MOSS, switch=key)
+       for key, title in MOSS_OPTIONS.items()},
+    "moss_flash_varlen": Operator("Flash 变长注意力", models=MOSS, switch="moss_flash_varlen"),
+    "async_activation_offload": Operator("异步激活卸载", models=MOSS, switch="async_activation_offload"),
     "moss_input": Operator("MOSS 输入融合", modes=INT8, models=MOSS, switch="moss_input_fusion"),
     "lokr_mix": Operator("LoKr 因子混合", models=MOSS, adapters=("lokr",), switch="lokr_mix"),
     "lokr_projection": Operator("LoKr 残差融合", models=MOSS, modes=INT8, adapters=("lokr",), switch="lokr_projection"),
@@ -86,10 +101,22 @@ def reason(cfg, key):
     if (key in ("lora_forward", "lora_backward", "lora_down", "ffn_gate", "moss_int8_split")
             and cfg.get("lora", {}).get("dora")):
         return "dora"
-    if key in ("nvfp4_backward", "nvfp4_forward", "moss_int8_split") and not cfg["runtime"].get(key):
+    if key in ("nvfp4_backward", "nvfp4_forward", "moss_int8_split", "moss_flash_varlen",
+               "async_activation_offload") and not cfg["runtime"].get(key):
         return "disabled"
+    if key in MOSS_OPTIONS:
+        return _moss_option(cfg, key)
+    if key == "nf4_decode" and cfg["runtime"].get("base_storage") != "nf4":
+        return "no_nf4"
     if key in ("fp8_gemm", "grouped_gemm") and cfg["runtime"].get(key) not in ("forward", "full"):
         return "disabled"
+    if key == "async_activation_offload" and not cfg["runtime"].get("activation_offload"):
+        return "activation_offload"
+    if key == "moss_flash_varlen":
+        if cfg["runtime"].get("attention_backend", "auto") not in ("auto", "flash"):
+            return "attention_backend"
+        if cfg.get("training", {}).get("precision", "bf16") != "bf16":
+            return "precision"
     if key == "lora_down":
         if cfg["runtime"].get("lora_down", "legacy") == "legacy":
             return "disabled"
@@ -97,6 +124,9 @@ def reason(cfg, key):
             return "dropout"
         if not allows(cfg, "lora_forward"):
             return "forward_disabled"
+    if key in ("moss_input", "ffn_gate") and (
+            cfg["runtime"].get("moss_fp32_residual") or cfg["runtime"].get("moss_residual_rotation")):
+        return "residual"
     if key == "moss_input":
         if not cfg["runtime"].get("moss_input_fusion"):
             return "disabled"
@@ -125,6 +155,41 @@ def reason(cfg, key):
             return "forward_disabled"
     if key == "ffn_chunks" and cfg["runtime"].get("ffn_chunk_rows") == 0:
         return "disabled"
+    return ""
+
+
+def _moss_option(cfg, key):
+    r = cfg["runtime"]
+    if r.get(key, "legacy") in ("legacy", False):
+        return "disabled"
+    t = cfg.get("training", {})
+    if t.get("precision", "bf16") != "bf16":
+        return "precision"
+    if key == "moss_single_attention":
+        return "" if r.get("attention_backend", "auto") in ("auto", "efficient") else "attention_backend"
+    adapter = cfg.get("components", {}).get("adapter", "lora")
+    if key == "moss_lokr_backward":
+        return "" if adapter == "lokr" and allows(cfg, "lokr_mix") else "adapter"
+    if not allows(cfg, "int8_gemm"):
+        return "gemm_disabled"
+    if key == "moss_tile_order":
+        return ""
+    if r.get("moss_fp32_residual") or r.get("moss_residual_rotation"):
+        return "residual"
+    if r.get("low_vram"):
+        return "low_vram"
+    if key == "moss_cache_policy":
+        if r.get("activation_offload") or not r.get("activation_cache_mib", -1):
+            return "cache"
+        if not t.get("gradient_checkpointing") or not allows(cfg, "ffn_gate"):
+            return "checkpointing"
+    if key in ("moss_gate_gradient", "moss_cache_policy"):
+        if adapter not in ("lora", "lokr") or t.get("adapter_precision") == "fp32":
+            return "adapter"
+        if not allows(cfg, "lora_forward" if adapter == "lora" else "lokr_projection"):
+            return "forward_disabled"
+    if key == "moss_gate_gradient" and r.get("nvfp4_backward"):
+        return "precision"
     return ""
 
 
@@ -174,6 +239,11 @@ def _weight_candidates(states, runtime, transformer, resources):
         if not has_fp8(runtime, transformer):
             for key in keys:
                 states[key] = "no_fp8"
+    if states["nf4_decode"] == "candidate" and (formats := transformer.get("projection_formats")):
+        from ..models.projection_storage import DENSE_LABELS
+
+        if not any(formats.get(k) for k in DENSE_LABELS.values()):
+            states["nf4_decode"] = "no_nf4"
     layouts = transformer.get("quantization")
     if states["grouped_gemm"] == "candidate" and (layouts is not None or "projection_formats" in transformer):
         if not has_grouped(transformer):
@@ -212,6 +282,9 @@ def candidates(cfg, transformer=None, resources=None, *, capability=None):
     # The same microbatch bound controls the worker's choice between retaining
     # gates and splitting the FFN. A configured limit alone does not force a split.
     rows = (resources or {}).get("microbatch_token_rows")
+    if (states["moss_flash_varlen"] == "candidate" and
+            (resources or {}).get("microbatch_items", cfg["training"].get("batch_size", 1)) < 2):
+        states["moss_flash_varlen"] = "single_batch"
     if states["ffn_chunks"] == "candidate":
         if chunks and rows is not None and rows <= chunks:
             states["ffn_chunks"] = "within_limit"
@@ -238,6 +311,21 @@ def candidates(cfg, transformer=None, resources=None, *, capability=None):
             states["ffn_gate"] = "checkpointing"
         elif runtime.get("activation_offload") or runtime.get("low_vram") or not runtime.get("activation_cache_mib", -1):
             states["ffn_gate"] = "cache"
+    if states["moss_cache_policy"] == "candidate":
+        if states["ffn_gate"] != "candidate":
+            states["moss_cache_policy"] = states["ffn_gate"]
+        elif transformer and "num_layers" in transformer.get("config", {}):
+            from ..components.moss_image.memory import projection_factor
+            if not projection_factor(cfg, transformer["config"]):
+                states["moss_cache_policy"] = "dense_suffix"
+    if states["moss_frozen_ffn"] == "candidate":
+        from ..components.projection_policy import first_adapted
+        if not first_adapted(cfg.get(cfg.get("components", {}).get("adapter", "lora"), {})):
+            states["moss_frozen_ffn"] = "no_prefix"
+    if states["moss_single_attention"] == "candidate":
+        items = (resources or {}).get("microbatch_items", cfg["training"].get("batch_size", 1))
+        if rows is not None and items == 1 and not 128 <= rows <= 8192:
+            states["moss_single_attention"] = "rows"
     if states["lokr_projection"] == "disabled" and runtime.get("lokr_projection", "auto") == "auto":
         states["lokr_projection"] = "gemm_disabled"
     return filter_candidates(states, runtime, capability)

@@ -3,7 +3,7 @@ import { tx } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import DataUsage from './DataUsage.vue'
 import type { Check } from '../flow/checkReport'
-const props = defineProps<{ info: Check }>()
+const props = defineProps<{ info: Check; sourceNames: string[] }>()
 const plan = computed(() => props.info.plan)
 const unit = computed(() =>
   props.info.dataset?.slider_mode === 'paired'
@@ -49,8 +49,9 @@ const estimate = computed(() => {
       :paired="info.dataset?.slider_mode === 'paired'"
       :key="info.id"
       :plan="plan"
+      :source-names="sourceNames"
       :resumed="!!info.start_step"
-      :per-epoch="info.scope === 'statistics'"
+      :per-epoch="info.scope === 'statistics' && !plan.data_stages?.length"
       :detail="detail"
     />
     <details v-if="stats" :open="detail" class="token-stats">
@@ -92,7 +93,11 @@ const estimate = computed(() => {
     </p>
     <p v-else-if="info.scope === 'statistics'">{{ tx('连接底模的本地分词器后可查看实际 Token 长度。') }}</p>
     <template v-if="plan?.batch_counts?.length">
-      <details class="batch-stats" :open="detail || !!plan.dropped || !!plan.peak_tokens">
+      <details
+        v-if="!plan.data_stages?.length"
+        class="batch-stats"
+        :open="detail || !!plan.dropped || !!plan.peak_tokens"
+      >
         <summary>
           {{
             tx(
@@ -117,7 +122,7 @@ const estimate = computed(() => {
           <b>{{ tx('{0} 批', b.batches) }}</b>
         </div>
       </details>
-      <p v-if="plan.dropped" class="note">
+      <p v-if="plan.dropped && !plan.data_stages?.length" class="note">
         {{ tx('已启用丢弃尾批，每轮跳过 {0} 个样本。数量较少的桶可能完全不参与训练。', plan.dropped) }}
       </p>
       <div v-if="info.scope === 'plan_preview'" class="duration inset-panel">

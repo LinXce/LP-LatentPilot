@@ -4,6 +4,7 @@ import { branchIndex, users } from '../flow/branches'
 import { computed, ref, nextTick, onMounted, defineAsyncComponent } from 'vue'
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowUpRight,
   CircleCheck,
   LibraryBig,
@@ -248,6 +249,7 @@ async function confirm() {
         <PathPicker
           v-else
           :field="row.path!"
+          :host="row.node"
           :value="row.node.params[row.path!]"
           :control-id="'setup-' + row.node.id"
           :control-label="row.title"
@@ -326,12 +328,12 @@ async function confirm() {
         {{ online ? tx('检查引擎版本') : tx('离线编辑 · 连接引擎') }}
       </button>
       <span class="grow" />
-      <button class="outline" @click="prepareOpen = false">
-        {{ returnToEditor }}
-      </button>
-      <button class="primary" v-if="runTarget" :disabled="!canCheck || invalid" @click="confirm">
-        <CircleCheck :size="16" />
+      <button class="outline" v-if="runTarget" :disabled="!canCheck || invalid" @click="confirm">
         {{ preview ? tx('预览数据') : tx('开始预检') }}
+      </button>
+      <button class="primary" @click="prepareOpen = false">
+        <ArrowLeft :size="16" />
+        {{ returnToEditor }}
       </button>
     </template>
   </Modal>

@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import { online } from '../client'
 import { doc } from '../flow/editor'
 import { branchIndex } from '../flow/branches'
 import { comparisonNode } from './state'
-import { metrics, type Metric } from './curves'
+import { metricLabels, type Metric } from './curves'
 import { comparisonIssues, parameterRows, summary, type Experiment } from './experiments'
 import Modal from '../ui/Modal.vue'
 import SparkChart from './SparkChart.vue'
@@ -23,6 +23,13 @@ const a = shallowRef<Experiment>(),
 const refresh = ref(0),
   metric = ref<Metric>('loss'),
   all = ref(false)
+const chart = ref<InstanceType<typeof SparkChart>>()
+const metrics = computed(() =>
+  metricLabels(undefined, a.value?.points ?? [], b.value?.points ?? [], chart.value?.priorMetrics ?? []),
+)
+watch(metrics, (labels) => {
+  if (!labels[metric.value]) metric.value = 'loss'
+})
 const issues = computed(() => (a.value && b.value ? comparisonIssues(a.value, b.value) : []))
 const params = computed(() => (a.value && b.value ? parameterRows(a.value.snapshot, b.value.snapshot) : []))
 const different = computed(() => params.value.filter((r) => r.diff))
@@ -69,6 +76,7 @@ const stats = computed(() => {
           <small v-if="!a.points.length || !b.points.length">{{ tx('至少一侧尚无更新') }}</small>
         </div>
         <SparkChart
+          ref="chart"
           :run="a.row.id"
           :other-run="b.row.id"
           :points="a.points"

@@ -46,6 +46,26 @@ void settings() {
 
 bool events(HWND window, const wstring& origin, unsigned current) {
     EventRegistrationToken token{};
+    // Explorer may already be open behind the editor. Give the shell permission
+    // to activate its own window before the background service handles the POST.
+    // The renderer never supplies a PID, window handle or filesystem path.
+    const auto folderFilter = origin + L"api/v1/*/open-folder";
+    if (SUCCEEDED(view->AddWebResourceRequestedFilter(folderFilter.c_str(), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL))) {
+        view->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+            [window, current](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
+                if (generation != current || GetForegroundWindow() != window || IsIconic(window)) return S_OK;
+                ComPtr<ICoreWebView2WebResourceRequest> request;
+                LPWSTR method = nullptr;
+                if (SUCCEEDED(args->get_Request(&request)) && SUCCEEDED(request->get_Method(&method)) &&
+                    method && std::wstring_view(method) == L"POST") {
+                    DWORD pid = 0;
+                    if (HWND shell = GetShellWindow(); shell && GetWindowThreadProcessId(shell, &pid) && pid)
+                        AllowSetForegroundWindow(pid);
+                }
+                CoTaskMemFree(method);
+                return S_OK;
+            }).Get(), &token);
+    }
     if (FAILED(view->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
         [origin](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
             LPWSTR url = nullptr;
@@ -187,9 +207,7 @@ void resize(HWND window) {
         SetTimer(window, Suspend, 650, nullptr);
     } else {
         KillTimer(window, Suspend);
-        RECT area;
-        GetClientRect(window, &area);
-        controller->put_Bounds(area);
+        controller->put_Bounds(frame::content(window));
         resume();
     }
 }

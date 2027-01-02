@@ -8,9 +8,13 @@ PACKED_LABELS = {
     "asym_w4a8_int8": "W4A8", "w6a8_int8": "W6A8", "nvfp4": "NVFP4",
 }
 DENSE_STORAGE = ("fp16", "bf16")
-COMPRESSED_STORAGE = ("int8", "fp8", "nvfp4")
-STORAGE_LABELS = {"fp16": "FP16", "bf16": "BF16", "fp8": "FP8 E4M3", "int8": "INT8", "nvfp4": "NVFP4"}
+COMPRESSED_STORAGE = ("int8", "fp8", "nvfp4", "nf4")
+STORAGE_LABELS = {"fp16": "FP16", "bf16": "BF16", "fp8": "FP8 E4M3", "int8": "INT8", "nvfp4": "NVFP4", "nf4": "NF4"}
 STORAGE_MODES = ("native", *DENSE_STORAGE, *COMPRESSED_STORAGE)
+
+
+def nf4_bytes(rows, columns):
+    return rows * ((columns + 63) // 64) * 36
 
 
 def encoded_name(layout):

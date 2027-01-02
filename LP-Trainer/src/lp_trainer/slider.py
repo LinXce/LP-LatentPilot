@@ -130,7 +130,8 @@ class Slider:
             context, mask = direction.anchor, None
         with self.scale(direction.sign * self.strength):
             pred = self.model(direction.noisy, times, context, context_mask=mask)
-            loss = velocity_loss(pred.float(), direction.target, sigma, self.settings)
+            observer = getattr(self.model, "observation", None) if direction.anchor is None else None
+            loss = velocity_loss(pred.float(), direction.target, sigma, self.settings, observer=observer)
             yield loss if direction.anchor is None else loss * self.data["slider_protect_weight"]
 
     def validation_loss(self, reader, index, generator):

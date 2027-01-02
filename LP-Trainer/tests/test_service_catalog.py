@@ -14,8 +14,15 @@ from lp_trainer.config import schema
 class ServiceCatalog(unittest.TestCase):
     def test_adapter_contracts_cover_native_schema_and_ports(self):
         snap = snapshot()
-        self.assertEqual((len(snap["catalogs"]), len(NODES)), (16, 55))
+        self.assertEqual((len(snap["catalogs"]), len(NODES)), (16, 57))
         self.assertIn("training_stages", snap["capabilities"]["features"])
+        for feature in ("data_stages", "data_stage_epochs", "auto_captions", "dataset_choices"):
+            self.assertIn(feature, snap["capabilities"]["features"])
+        self.assertEqual(NODES["data_stage"]["fields"], ["data.end_step", "data.end_epoch"])
+        self.assertTrue(NODES["data_schedule"]["inputs"][0]["many"])
+        for kind in ("train", "statistics", "preview"):
+            pin = next(p for p in NODES[kind]["inputs"] if p["id"] == "data")
+            self.assertEqual(set(pin["types"]), {"data", "scheduled_data"})
         self.assertIn("slider_lora", snap["capabilities"]["features"])
         self.assertEqual(NODES["slider"]["outputs"][0]["id"], "subset")
         for feature in ("output_sink", "training_sinks", "prompt_sizes", "device_monitor"):
@@ -57,10 +64,18 @@ class ServiceCatalog(unittest.TestCase):
                 self.assertLessEqual(set(pin["types"]), outputs)
         for key, cat in snap["catalogs"].items():
             fields = schema(*key.split("/"))["fields"]
-            self.assertEqual(cat["fields"].keys(), fields.keys())
+            # Endpoints only exist inside data.stages in the native config.
+            controls = {"data.end_step", "data.end_epoch"}
+            self.assertEqual(cat["fields"].keys(), fields.keys() | controls)
+            epoch = cat["fields"]["data.end_epoch"]
+            self.assertEqual((epoch["owner"], epoch["minimum"], epoch["default"]), ("data_stage", 1, 1))
+            self.assertNotIn("data.end_step", fields)
+            end = cat["fields"]["data.end_step"]
+            self.assertEqual((end["owner"], end["default"]), ("data_stage", 1000))
             for name, meta in cat["fields"].items():
                 self.assertIn(meta["owner"], set(NODES) | {"protocol"})
-                self.assertEqual({k: v for k, v in meta.items() if k != "owner"}, fields[name])
+                if name not in controls:
+                    self.assertEqual({k: v for k, v in meta.items() if k != "owner"}, fields[name])
 
     def test_static_service_contract_is_light(self):
         cmd = [

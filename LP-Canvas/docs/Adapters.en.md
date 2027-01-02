@@ -14,16 +14,16 @@ For LP-Canvas 0.4.58 and LP-Trainer 0.6.52. These settings apply to linear DiT p
 
 Each entry means a trainable branch can use frozen projections in the specified storage format for forward, backward and updates. The default `runtime.base_storage = "native"` stores floating projections in the model compute dtype.
 
-| Adapter | FP16 | BF16 | INT8 | FP8 | NVFP4 | Main settings |
-| --- | --- | --- | --- | --- | --- | --- |
-| LoRA | Yes | Yes | Yes | Yes | Yes | Rank, alpha, optional LoRA+ |
-| DoRA | Yes | Yes | Yes | Yes | Yes | Rank, alpha, magnitude multiplier, optional LoRA+ |
-| LoKr | Yes | Yes | Yes | Yes | Yes | Factor and rank of second matrix |
-| LoHa | Yes | Yes | Yes | Yes | Yes | Rank per pair and alpha |
-| BOFT | Yes | Yes | Yes | Yes | Yes | Block size, stages and constraint |
+| Adapter | FP16 | BF16 | INT8 | FP8 | NVFP4 | NF4 | Main settings |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| LoRA | Yes | Yes | Yes | Yes | Yes | Yes | Rank, alpha, optional LoRA+ |
+| DoRA | Yes | Yes | Yes | Yes | Yes | Yes | Rank, alpha, magnitude multiplier, optional LoRA+ |
+| LoKr | Yes | Yes | Yes | Yes | Yes | Yes | Factor and rank of second matrix |
+| LoHa | Yes | Yes | Yes | Yes | Yes | Yes | Rank per pair and alpha |
+| BOFT | Yes | Yes | Yes | Yes | Yes | Yes | Block size, stages and constraint |
 
-- **Storage.** The loader preserves encoded projections and converts eligible floating projections in memory. A mixed file can still use several formats. FP16 and BF16 both use two bytes per value. FP16 has a narrower range. INT8 and FP8 E4M3 use row scales. NVFP4 shares a scale per 16 values. Output and input dimensions must be multiples of 128 and 64 respectively, including each slice of fused QKV. This setting leaves source files, the text encoder and VAE unchanged.
-- **Compute.** `training.precision` supports BF16 and, in deterministic mode, FP32. `training.adapter_precision` can follow the input or use BF16 or FP32. Master weights remain FP32. The runtime can decode FP8 and NVFP4 per projection. Native kernels depend on hardware, shape and compute mode. Fast INT8 requires compatible INT8 projections. LoHa and BOFT use their own adapter operations.
+- **Storage.** The loader preserves encoded projections and converts eligible floating projections in memory. A mixed file can still use several formats. FP16 and BF16 both use two bytes per value. FP16 has a narrower range. INT8 and FP8 E4M3 use row scales. NVFP4 shares a scale per 16 values. Output and input dimensions must be multiples of 128 and 64 respectively, including each slice of fused QKV. Experimental NF4 packs eligible floating-point rows in groups of 64 with one FP32 scale per group. The final group is padded as needed. This setting leaves source files, the text encoder and VAE unchanged.
+- **Compute.** `training.precision` supports BF16 and, in deterministic mode, FP32. `training.adapter_precision` can follow the input or use BF16 or FP32. Master weights remain FP32. The runtime can decode FP8, NVFP4 and NF4 per projection. Native kernels depend on hardware, shape and compute mode. Fast INT8 requires compatible INT8 projections. LoHa and BOFT use their own adapter operations.
 - **Export.** `output.precision` chooses BF16, FP16 or FP32 for adapter copies. Alpha stays FP32. Both new methods support EMA, sampling during training, local sampling, initialization, full resume and recovery from checkpoints.
 - **Limits.** Source tensor names, layout, scales and configuration must match the model loader. A filename alone cannot establish compatibility. Slider LoRA, rank budgets and specialized SVD initialization retain their original method restrictions.
 
@@ -49,9 +49,9 @@ For 3072 output channels and block size 8, each stage contains 384 groups. Three
 
 ## Verification scope
 
-[Precision tests](../../LP-Trainer/tests/test_adapter_precisions.py) checked the standard target shapes of all four models and ran 128 × 128 projections under their actual module paths. Five methods plus LoRA+ and DoRA with LoRA+, across six storage options including Native, yielded 168 combinations on each device. CPU used FP32 compute and RTX 5080 used BF16. Tests checked storage dtype, initial equivalence, gradients, an update and unchanged base bytes.
+[Precision tests](../../LP-Trainer/tests/test_adapter_precisions.py) checked the standard target shapes of all four models and ran 128 × 128 projections under their actual module paths. Five methods plus LoRA+ and DoRA with LoRA+, across seven storage options including Native, yielded 196 combinations on each device. CPU used FP32 compute and RTX 5080 used BF16. Tests checked storage dtype, initial equivalence, gradients, an update and unchanged base bytes.
 
-[Backbone tests](../../LP-Trainer/tests/test_adapter_backbones.py) loaded synthetic, two-block model files with the MOSS, Anima and Krea 2 loaders. All 120 CPU combinations (four base selections, five algorithms and six storage options) exercised the denoiser, gradient checkpointing and a parameter update.
+[Backbone tests](../../LP-Trainer/tests/test_adapter_backbones.py) loaded synthetic, two-block model files with the MOSS, Anima and Krea 2 loaders. All 140 CPU combinations (four base selections, five algorithms and seven storage options) exercised the denoiser, gradient checkpointing and a parameter update.
 
 [Algorithm tests](../../LP-Trainer/tests/test_structured.py) compared outputs and gradients with dense references. A miniature MOSS pipeline exercised Muon, EMA, resume, initialization, recovery and sampling. Small Anima and Krea 2 networks exercised recomputation.
 

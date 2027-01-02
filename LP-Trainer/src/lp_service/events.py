@@ -4,6 +4,8 @@ import json
 import math
 from typing import NamedTuple
 
+from lp_trainer.plan import update_epoch
+
 from .assets import sample_record
 from .store import append_batch, dump, owned
 
@@ -55,6 +57,10 @@ def _metrics(data):
                            if k in data)):
         return False
     if data.get("total_update_seconds", 0) < 0 or data.get("elapsed_seconds", 0) < 0:
+        return False
+    if not _numbers(data, (k for k in data if k.startswith(("moss_loss_q", "moss_count_q"))
+                           or k in ("moss_clean_share", "moss_residual_layer", "moss_residual_channel",
+                                    "moss_residual_ratio", "moss_residual_top8", "moss_residual_peak"))):
         return False
     if "validation_loss" in data:
         if (not _numbers(data, ("validation_loss", "best_validation_loss", "validation_seconds"))
@@ -119,7 +125,7 @@ def parse(line, key, stage, plan):
                 msg["total_steps"] != plan["total_steps"]
                 or msg["total_epochs"] != plan["total_epochs"]
                 or msg["step"] > plan["total_steps"]
-                or msg["epoch"] != (msg["step"] - 1) // plan["steps_per_epoch"] + 1
+                or msg["epoch"] != update_epoch(plan, msg["step"])
             ):
                 return None
             if not _numbers(msg, ("loss", "lr", "it_per_sec", "eta_seconds")) or not _metrics(msg):

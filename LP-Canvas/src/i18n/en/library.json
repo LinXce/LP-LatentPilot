@@ -613,5 +613,15 @@
   "六位分组，使用 BF16 编码文本。": "Six-bit groups with BF16 text encoding.",
   "预览与当前量化选项不一致，请重新核对": "Preview differs from current quantization settings. Check again.",
   "正在核对底模": "Verifying model",
-  "检查已有的微调权重": "Inspect existing adapter weights"
+  "检查已有的微调权重": "Inspect existing adapter weights",
+  "搜索数据集名称或目录": "Search dataset names or folders",
+  "未找到匹配的数据集": "No datasets match your search",
+  "还没有可用的普通数据集，可先选择本地目录。": "No regular datasets yet. Choose a local folder to get started.",
+  "显示更多": "Show more",
+  "仅替换目录": "Replace folder only",
+  "保留当前标签设置，清除与原图片绑定的调整。": "Keep caption settings and clear adjustments tied to the previous images.",
+  "带入所选数据集的标签和读取设置，保留节点中的训练参数。": "Use the saved caption and loading settings. Keep the node’s training settings.",
+  "训练时等概率选一条，验证时使用第一条。": "Training samples uniformly. Validation uses the first caption.",
+  "本地目录": "Local folder",
+  "多个处理节点共用此数据集。只想改一个阶段时，先在数据集排布中点「单独设置」。": "Multiple processors share this dataset. To change only one stage, choose Make independent in the dataset schedule first."
 }

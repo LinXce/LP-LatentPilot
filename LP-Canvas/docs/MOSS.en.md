@@ -235,7 +235,7 @@ weight_prefetch = "auto"
 - `nvfp4_backward` is opt-in for supported Blackwell devices and compatible MOSS INT8 configurations. It changes the frozen input-gradient path only. Keep it stable across resume.
 - `fp8_decode` applies to supported FP8 weights under BF16 acceleration. Experimental `fp8_gemm` defaults to `off`. With SM 8.9 or later and compatible projections, `forward` quantizes input rows to E4M3 and `full` also quantizes upstream gradients for the input derivative.
 - [FFN chunks and cache](Node-Reference.en.md#ffn-chunks-and-cache) can reduce the largest intermediate tensors. Zero disables chunking. Positive rows apply to eligible LoRA only. Smaller chunks add calls. Gate retention trades optional memory for speed.
-- [Attention backend](Node-Reference.en.md#attention-backend), [normalization and rotary encoding](Node-Reference.en.md#norm-and-position) and [weight transfer](Node-Reference.en.md#weight-transfer) have their own controls. Weight prefetch uses host memory independently of data prefetch.
+- [Attention backend](Node-Reference.en.md#attention-backend), [normalization and rotary encoding](Node-Reference.en.md#norm-and-position) and [weight and activation transfer](Node-Reference.en.md#weight-and-activation-transfer) have their own controls. Weight prefetch uses host memory independently of data prefetch.
 
 ### Read resource estimates and timings
 

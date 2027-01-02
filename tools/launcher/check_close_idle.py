@@ -20,9 +20,19 @@ def alt_f4(hwnd):
 
 def click_close_corner(hwnd):
     """Check both Windows and WebView hit testing, without moving the user's mouse."""
+    user.SetThreadDpiAwarenessContext.restype = w.HANDLE
+    user.SetThreadDpiAwarenessContext.argtypes = [w.HANDLE]
+    previous = user.SetThreadDpiAwarenessContext(-4)  # Same physical coordinates as the launcher.
+    try:
+        _click_visible_corner(hwnd)
+    finally:
+        user.SetThreadDpiAwarenessContext(previous)
+
+
+def _click_visible_corner(hwnd):
     user.EnumChildWindows.argtypes = [w.HWND, enumerate_window, w.LPARAM]
     user.GetClientRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
-    user.ClientToScreen.argtypes = [w.HWND, c.POINTER(w.POINT)]
+    user.ClientToScreen.argtypes = user.ScreenToClient.argtypes = [w.HWND, c.POINTER(w.POINT)]
     user.SendMessageTimeoutW.argtypes = [
         w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, c.POINTER(c.c_size_t),
     ]
@@ -40,14 +50,25 @@ def click_close_corner(hwnd):
     user.EnumChildWindows(hwnd, view, 0)
     assert len(views) == 1, views
     renderer = views[0]
+    # At fractional scale Chromium can round its inner surface up a pixel
+    # beyond the visible WebView. Test the final *visible* button pixel and
+    # the adjacent native resize corner independently.
     area = w.RECT()
-    assert user.GetClientRect(renderer, c.byref(area))
+    assert user.GetClientRect(hwnd, c.byref(area))
     pos = w.POINT(area.right - 1, 0)
-    local = point(pos.x, pos.y)
-    assert user.ClientToScreen(renderer, c.byref(pos))
+    assert user.ClientToScreen(hwnd, c.byref(pos))
     result = c.c_size_t()
+    if not user.IsZoomed(hwnd):
+        assert user.SendMessageTimeoutW(hwnd, 0x84, 0, point(pos.x, pos.y), 2, 2000, c.byref(result))
+        assert result.value == 14, "The outline must keep HTTOPRIGHT"
+        pos.x -= 1
+        pos.y += 1
     assert user.SendMessageTimeoutW(hwnd, 0x84, 0, point(pos.x, pos.y), 2, 2000, c.byref(result))
     assert result.value == 1, "WM_NCHITTEST intercepted the close button"
+    assert user.ScreenToClient(renderer, c.byref(pos))
+    assert user.GetClientRect(renderer, c.byref(area))
+    assert pos.y == 0 and 0 <= pos.x < area.right
+    local = point(pos.x, pos.y)
     # UI Automation Invoke bypasses the resize strips and cannot detect this bug.
     send(renderer, 0x200, 0, local)
     send(renderer, 0x201, 1, local)

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, toRef } from 'vue'
 import { ArrowUp, ArrowDown } from '@lucide/vue'
+import DataStages from './DataStages.vue'
+import { datasetName } from '../library/datasetNames'
 import { tx } from '../i18n/core.ts'
 import { doc, edit, focus, select, readonly } from '../flow/editor'
 import type { Block } from '../flow/types'
-import { specs, notify } from '../client'
+import { specs, notify, snapshot } from '../client'
 import LayerSummary from './LayerSummary.vue'
 import SharedInputs from './SharedInputs.vue'
 import TrainingStages from './TrainingStages.vue'
@@ -57,7 +59,11 @@ const incoming = computed(() => {
       const ref = source?.params['data.directory']
       const { path, unbound } = describeLocation(typeof ref === 'string' ? ref : '')
       const folder = unbound ? tx('目录未绑定') : path.split(/[/\\]/).filter(Boolean).at(-1)
-      const name = source?.label?.trim() || folder || tx('未选择目录')
+      const name =
+        (typeof ref === 'string' && datasetName(ref, source?.dataset_id)) ||
+        source?.label?.trim() ||
+        folder ||
+        tx('未选择目录')
       return { edge, name, path }
     })
 })
@@ -127,6 +133,14 @@ const microbatch = computed(() => {
       <FileSearch :size="15" />
       {{ tx('检查权重') }}
     </button>
+    <DataStages
+      v-if="
+        ['train', 'data_stage', 'data_schedule'].includes(current.kind) &&
+        snapshot.capabilities.features.includes('data_stages')
+      "
+      :key="current.id"
+      :host="current"
+    />
     <TrainingStages v-if="current.kind === 'train'" :task="current" />
     <p v-if="current.kind === 'train_stage'" class="tip">
       {{

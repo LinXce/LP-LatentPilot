@@ -6,7 +6,7 @@
 
 项目原创代码和文档采用 [MIT 许可](licenses/LP-LatentPilot-MIT.txt)。第三方组件和模型见[来源说明](THIRD_PARTY.md)。新版支持在预检核对[卸载块数与梯度检查点](docs/05-MOSS训练指南.md#卸载块数与梯度检查点)，训练时按实际设备余量调整。
 
-**LP-Trainer 0.6.57** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA、DoRA、LoKr、[LoHa 与 BOFT](docs/21-微调算法与底模精度.md)。要用正负权重调节同一属性，参见 [Slider LoRA 训练和使用](docs/20-Slider-LoRA.md)，可选配对图片或纯文本方向。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
+**LP-Trainer 0.6.63** 支持单卡上的 MOSS-Image Base、SFT、Anima Base 和 Krea 2。四种底模均可训练 LoRA、DoRA、LoKr、[LoHa 与 BOFT](docs/21-微调算法与底模精度.md)。要用正负权重调节同一属性，参见 [Slider LoRA 训练和使用](docs/20-Slider-LoRA.md)，可选配对图片或纯文本方向。保留独立 CLI 和原生 TOML，按需安装本地服务后可与独立的 LP-Canvas 画布配合。支持本地管线、ComfyUI 分件、预处理预览、分阶段缓存、训练中采样、完整续训和权重导出。
 
 MOSS-Image Base 和 SFT 默认使用 Muon，Anima Base 和 Krea 2 默认使用 AdamW。所有微调算法采用同一规则。手动指定的 `training.optimizer` 优先。旧版 MOSS 配置未写优化器时，新训练采用 Muon。若要沿用旧设置，请指定 `optimizer = "adamw"`。完整续训从检查点读取原优化器，仍需通过一致性校验。
 
@@ -30,7 +30,7 @@ MOSS 的 INT8 加速现在分别记录普通 INT8、ConvRot 和实际旋转次�
 
 需要降低显存峰值时，在已有 TOML 的 `[runtime]` 下加入 `low_vram = true`。适用于 CUDA、开启梯度重算的训练。使用更多系统内存和传输，训练速度会下降。默认关闭。参见[设置与取舍](docs/05-MOSS训练指南.md#low-vram)。
 
-在 `[runtime]` 中设置 `auto_offload = true` 和 `vram_budget_gib = 6.0`，可按 6 GiB 预算规划卸载。预算默认 0，跟随可用量。正值只影响显存规划，不能保证实际峰值。CPU 和极低显存模式忽略预算。显存紧张时，在画布的「训练加速」里选择合适的显存档位。
+在 `[runtime]` 中设置 `auto_offload = true` 和 `vram_budget_gib = 6.0`，可按 6 GiB 预算规划卸载。预算默认 0，跟随可用量。正值只影响显存规划，不能保证实际峰值。CPU 和极低显存模式模式忽略预算。显存紧张时，在画布的「训练加速」里选择合适的显存档位。
 
 若在图像准备阶段显存不足，可单独设置 `runtime.vae_encode_cpu = true`。图片改用 CPU 和 FP32 编码，训练、文本编码和采样解码设备各自保持原设置。「MOSS · 512 试训」默认启用 CPU 图像编码，使用 512 分辨率、Rank 16 和 Alpha 64。详见[节点手册](../LP-Canvas/docs/用户节点手册.md#显存不够时怎么开始)。
 
@@ -44,7 +44,7 @@ MOSS 的 INT8 加速现在分别记录普通 INT8、ConvRot 和实际旋转次�
 
 命名工作流默认保存在套件根目录的 `workflows` 下，可在「设置 → 存储空间」迁移。独立引擎或自定义服务数据目录默认使用 `<home>/workflows`，每个文件的后缀为 `.lpflow.json`。升级时自动备份并迁移旧库，SQLite 保留搜索索引、修订号和访问记录。可直接在工作流目录中调整分组，详见[工作流文件和恢复](docs/12-本地服务与任务协议.md#workflow-files)。
 
-配套 LP-Canvas 0.4.63 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和工作流索引保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。[数据集图库](docs/12-本地服务与任务协议.md#dataset-gallery)可按需读取本机图片和文本标签。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
+配套 LP-Canvas 0.4.70 支持独立[融合算子节点](docs/11-训练画布与节点.md)和[本机资源库](docs/12-本地服务与任务协议.md#library)。同一底模的多套路径、按顺序组合的图文数据集和工作流索引保存在服务的 `--home` 下。支持按访问时间和拼音首字母排序，资源筛选在分页前完成。[数据集图库](docs/12-本地服务与任务协议.md#dataset-gallery)可按需读取本机图片和文本标签。保存和检查路径不会触发权重下载。直接使用 CLI 时仍按原生 TOML 读取。
 
 Windows 总项目安装环境、构建画布后可双击 `LP-LatentPilot.exe`，在独立窗口打开桌面画布。套件在项目根目录使用 `user/` 存放服务配置和任务库，`output/` 存放默认输出，`cache/` 存放共享缓存。旧版用户可先[复制原工作区](docs/14-安装与迁移.md#portable-home)。`--monitor` 直接打开原生轻量监视，`--no-open` 仅启动服务。`--gpu-ui` 允许编辑器使用硬件加速，与引擎训练设备和显存策略无关。下面的独立 CLI 示例通过 `--open` 明确要求打开浏览器，且指定了不同的服务目录。如需用 EXE 连接该实例，请传入同一目录的绝对路径和相同端口。
 
@@ -81,6 +81,36 @@ adapter = "lora"
 ### 独立生图采样
 
 本地服务提供[独立采样接口](docs/12-本地服务与任务协议.md#local-sampling)。从模型库选择一组本地路径，可只用底模，也可加载兼容的微调权重文件。无须训练记录或数据集。使用 CPU 或 CUDA，确认生成后才启动独立进程，结束即释放设备。对比时复用底模和提示词编码，按顺序切换权重，每次只加载一份。训练记录入口仍会核对任务身份与权重，找不到原输出时可以查看先前独立保存的结果。
+
+## 按步数或轮次切换数据集或分辨率
+
+在训练配置中用下面的内容替换 `[data]` 部分。已有 `[training]` 请移除 `max_epochs`，将 `max_steps` 留空不写或设为 2000。第一段使用 `images`，第二段切到 `details`。如果只换分辨率，删去第二个 `[[data.subsets]]` 并把第二段也设为 `sources = [1]`。
+
+```toml
+[[data.subsets]]
+directory = "images"
+caption_format = "auto"
+
+[[data.subsets]]
+directory = "details"
+caption_format = "auto"
+
+[[data.stages]]
+end_step = 1000
+sources = [1]
+resolution = 768
+
+[[data.stages]]
+end_step = 2000
+sources = [2]
+resolution = 1024
+```
+
+要按轮次切换，将上面两行 `end_step` 分别改为 `end_epoch = 2` 和 `end_epoch = 4`，删除 `training.max_steps`。可以省略 `training.max_epochs` 或填 4。各段起点为上一段终点加 1，首段从 1 开始。预检按每段实际批次和梯度累积换算更新次数。整条排布与训练阶段须统一单位、总量一致。
+
+`sources` 从 1 开始，省略时使用全部数据集。最多 32 段，结束位置必须严格递增。第 1000 次更新仍用第一段，第 1001 次更新才切换。梯度累积不跨段，优化器和学习率进度继续。按轮保存时，不足一轮的段尾也算一轮。续训按已完成的步数定位，追加步数沿用最后一段。每段可设尺寸、分桶和步长，Token 上限、文本丢弃和验证划分共用。暂不支持 Slider LoRA。
+
+`auto` 对每张图片依次寻找同名 `.txt`、`.json`、`.caption`。支持自然语言、标签、MOSS 布局和多长度 JSON，例如 `{"caption":{"long":"白猫坐在窗边","short":"白猫"}}`。未指定格式的旧配置仍按 `text` 处理。详见[用户节点手册](../LP-Canvas/docs/用户节点手册.md#数据集)。
 
 ## 开始一次训练
 
@@ -176,6 +206,22 @@ foreach ($stage in @("prepare", "cache-latents", "cache-text", "train")) {
 ```powershell
 & $trainer export --state "D:/LP-Demo/runs/demo-20261221-001/checkpoints/step_00000010" --output "D:/LP-Demo/recovered-10"
 ```
+
+## 训练选项
+
+MOSS 的按噪声区间统计损失、Clean-end、残差诊断、FP32 残差和在线残差旋转默认关闭。训练数据可用同名 JSON 保存长、中、短三种文本。底模加载时可选 `runtime.base_storage = "nf4"`，保留已有量化权重，按 64 元素分块压缩浮点投影。使用方法见[可选加速与诊断](../LP-Canvas/docs/用户节点手册.md#moss-的可选加速与诊断)及[底模精度矩阵](docs/21-微调算法与底模精度.md)。
+
+## 可选的 Flash 变长注意力
+
+MOSS 的多图微批在有效序列长度不同时可以尝试 Flash 变长注意力。优先使用可用的 PyTorch 或 flash-attn 接口。缺少内核或首次前向、梯度校验未通过时，训练沿用普通注意力。无需为单图训练安装扩展。
+
+Windows 的 SM120 显卡还可以离线构建 BF16、头维度 128 的专用扩展。准备与 CUDA PyTorch 匹配的 CUDA Toolkit（已验证 CUDA 13.0）和来自 PyPI 的 [flash-attn 2.8.3 源码包](https://pypi.org/project/flash-attn/2.8.3/#files)。在 x64 VS 开发者命令提示符中确认 `cl.exe` 和 `CUDA_PATH` 可用，在引擎目录执行下列命令，将路径换成本地压缩包。
+
+```bat
+.venv\Scripts\python.exe -B tools\build_flash_varlen.py D:\packages\flash_attn-2.8.3.tar.gz
+```
+
+脚本核对源码包摘要后，在临时目录编译并写入当前虚拟环境。已有同名文件时停止。可用 `--output` 指定独立目录。更换 Python 或 PyTorch 后需重新核对兼容性。许可和来源见[第三方说明](THIRD_PARTY.md)。
 
 ## 安装与检查
 

@@ -10,7 +10,8 @@ import {
   type Recipe,
 } from './trainingTemplates.ts'
 import { layout } from './visual.ts'
-import { blank, example, link, newBlock, offline } from './graph.ts'
+import { blank, example, link, newBlock, node, offline } from './graph.ts'
+import { addDataStage } from './dataStages.ts'
 import { display } from './labels.ts'
 import type { Catalog } from './types.ts'
 
@@ -19,7 +20,7 @@ export function compareTemplate() {
   w.target = 'train-a'
   w.nodes = [
     newBlock('model', 0, 204, { 'components.base_model': 'moss_image_base' }, 'model'),
-    newBlock('subset', 0, 428, {}, 'subset'),
+    newBlock('subset', 0, 428, { 'data.caption_format': 'auto' }, 'subset'),
     newBlock('dataset', 330, 428, {}, 'dataset'),
     newBlock(
       'prompts',
@@ -96,10 +97,44 @@ function componentTemplate() {
   return { ...w, nodes: layout(w) }
 }
 
+function stagedDataTemplate(mode: 'resolution' | 'datasets'): Recipe {
+  const separate = mode === 'datasets'
+  const title = separate ? tx('多数据集分阶段训练') : tx('渐进式分辨率训练')
+  return {
+    title,
+    summary: separate
+      ? tx('前 1000 步用数据集 A，后 1000 步用数据集 B。可分别调整分辨率。')
+      : tx('共用一个数据集，第 1–1000 步用 768，第 1001–2000 步用 1024。'),
+    keywords: '数据集排布 数据集阶段 dataset schedule',
+    requires: 'data_stages',
+    create() {
+      const w = defaultWorkflow()
+      node(w, 'dataset')!.params['data.resolution'] = 1024
+      Object.assign(node(w, 'output')!.params, {
+        'output.name': separate ? 'staged-datasets' : 'progressive-resolution',
+        'training.save_every': 1000,
+      })
+      // The stage editor inserts the first stage before the existing dataset processor.
+      const { change, fresh } = addDataStage(w, node(w, w.target)!, {
+        end: 1000,
+        total: 2000,
+        resolution: separate ? 1024 : 768,
+        newSource: separate,
+      })
+      const flow = { ...w, ...change, name: title }
+      if (fresh) {
+        fresh.label = tx('数据集 A')
+        node(flow, 'subset')!.label = tx('数据集 B')
+      }
+      return flow
+    },
+  }
+}
+
 function previewTemplate() {
   const w = blank(tx('数据处理与预览'))
   w.nodes = [
-    newBlock('caption', 0, 0, { 'data.caption_format': 'text' }, 'caption'),
+    newBlock('caption', 0, 0, { 'data.caption_format': 'auto' }, 'caption'),
     newBlock('augment', 0, 0, { 'data.flip': true }, 'augment'),
     newBlock('subset', 0, 0, {}, 'subset'),
     newBlock('buckets', 0, 0, { 'data.resolution': 1024, 'data.buckets': true }, 'buckets'),
@@ -217,7 +252,7 @@ export function experimentTemplate() {
   w.target = 'train-a'
   w.nodes = [
     newBlock('model', 0, 0, { 'components.base_model': 'moss_image_base' }, 'model'),
-    newBlock('subset', 0, 0, {}, 'subset'),
+    newBlock('subset', 0, 0, { 'data.caption_format': 'auto' }, 'subset'),
     newBlock(
       'validation',
       0,
@@ -358,6 +393,8 @@ const sections = (): { group: string; items: Recipe[] }[] => [
         requires: 'preview',
         profiles: [],
       },
+      stagedDataTemplate('resolution'),
+      stagedDataTemplate('datasets'),
       {
         get title() {
           return tx('批次规划 · Token 预算')

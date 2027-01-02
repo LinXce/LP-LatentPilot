@@ -2,6 +2,8 @@
 
 [简体中文](../../docs/Linux安装.md) · [User guide](User-Guide.en.md) · [Node reference](Node-Reference.en.md)
 
+Look for `LP-LatentPilot-…-linux-x86_64.run` under Assets on [GitHub Releases](https://github.com/LinXce/LP-LatentPilot/releases). If it is unavailable, see [source installation](https://github.com/LinXce/LP-LatentPilot/blob/main/README.en.md#run-from-source). Install upgrades in a new directory. Keep the previous installation and workspace. The Git updater is for source checkouts only.
+
 For Linux x86_64 with an NVIDIA GPU. The installer includes LP-Canvas, LP-Trainer and a private Python 3.12. It installs the CUDA 13.0 environment. Supply your own base models, data and workflows.
 
 ## Requirements

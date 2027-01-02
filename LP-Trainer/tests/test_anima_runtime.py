@@ -230,7 +230,7 @@ class AnimaRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, torch.no_grad():
             file = Path(temp) / "tiny.safetensors"
             save_file(state, str(file))
-            for storage in ("native", "fp16", "bf16", "int8", "fp8"):
+            for storage in ("native", "fp16", "bf16", "int8", "fp8", "nf4"):
                 part = {"shards": [str(file)]}
                 loaded = load_dit(part, torch.device("cpu"), torch.float32, 1, storage, spec=SPEC)
                 frozen = sum(isinstance(m, FrozenProjection) for m in loaded.modules())

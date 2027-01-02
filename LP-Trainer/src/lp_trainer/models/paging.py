@@ -271,9 +271,10 @@ def enable_prefetch(model, count, device, emit, *, groups=None, staging=False):
     dtype = groups[0][0].weight.dtype
     packed = dtype == torch.uint8
     if packed:
+        from .nf4 import NF4Projection
         from .nvfp4_storage import PackedProjection
 
-        if not all(isinstance(p, PackedProjection) and p.block.device.type == "cpu"
+        if not all(isinstance(p, (PackedProjection, NF4Projection)) and p.block.device.type == "cpu"
                    and p.block.dtype == torch.uint8 and p.block.numel() * 8 == p.weight.numel()
                    for group in groups for p in group):
             return False

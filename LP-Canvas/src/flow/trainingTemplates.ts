@@ -69,7 +69,7 @@ function mossRecipe(mode: 'standard' | 'speed' | 'regular' | 'trial') {
   const w = example()
   const options: Record<string, Params> = {
     model: { 'model.offline': true },
-    subset: { 'data.caption_format': 'text' },
+    subset: { 'data.caption_format': 'auto' },
     dataset: {
       'data.resolution': speed ? 1040 : 1024,
       'data.buckets': true,

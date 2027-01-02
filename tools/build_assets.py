@@ -9,8 +9,8 @@ from provision.inventory import reader
 from suite_checks import check
 from suite_files import ROOT, digest, validate_bytes
 
-_INPUTS = {"index.html", "monitor.html", "package.json", "package-lock.json",
-           "tools/build.mjs", "tools/catalogPlugin.ts", "vite.config.ts"}
+CANVAS_INPUTS = {"index.html", "monitor.html", "package.json", "package-lock.json",
+                 "tools/build.mjs", "tools/catalogPlugin.ts", "vite.config.ts"}
 _REBUILD = "请重新构建画布 · npm --prefix LP-Canvas run build"
 
 
@@ -18,7 +18,7 @@ def source_digest(table):
     inputs = {}
     for key, data in sorted(table.items()):
         name = key.removeprefix("LP-Canvas/")
-        if key != name and (name.startswith(("src/", "public/")) or name in _INPUTS):
+        if key != name and (name.startswith(("src/", "public/")) or name in CANVAS_INPUTS):
             inputs[name] = digest(data)
     return digest(json.dumps(inputs, ensure_ascii=False, separators=(",", ":")).encode())
 

@@ -66,6 +66,11 @@ export function operatorIssues(
         (!supported || r['runtime.kernel_mode'] !== 'experimental' || a['lora.mod_rank'])
       )
         issue('moss_input_fusion', tx('MOSS 输入融合需要 INT8 加速和实验融合，请关闭共享调制层训练'))
+      if (
+        r['runtime.moss_input_fusion'] &&
+        (r['runtime.moss_fp32_residual'] || r['runtime.moss_residual_rotation'])
+      )
+        issue('moss_input_fusion', tx('MOSS 输入融合与 FP32 残差或在线残差旋转互斥，请关闭输入融合'))
       if (r['runtime.lora_down'] && r['runtime.lora_down'] !== 'legacy') {
         if (
           !supported ||
@@ -77,6 +82,77 @@ export function operatorIssues(
         else if (a['lora.dropout'] || a['lora.rank_dropout'] || a['lora.module_dropout'])
           issue('lora_down', tx('下投影加速需要将 LoRA 的所有 Dropout 设为 0'))
       }
+    }
+    const extra = [
+      'moss_frozen_ffn',
+      'moss_gate_gradient',
+      'moss_residual_fusion',
+      'moss_cache_policy',
+      'moss_tile_order',
+      'moss_lokr_backward',
+      'moss_single_attention',
+    ]
+    for (const name of extra) {
+      const value = r['runtime.' + name]
+      if (!value || value === 'legacy') continue
+      const [base, method] = selection(w, task)
+      const matrix = !['moss_lokr_backward', 'moss_single_attention'].includes(name)
+      if (
+        !base.startsWith('moss_image_') ||
+        !fast ||
+        r['runtime.device'] === 'cpu' ||
+        r['training.precision'] === 'fp32'
+      )
+        issue(name, tx('此算子需要 MOSS、CUDA 加速、BF16 训练和融合算子'))
+      else if (matrix && (mode !== 'fast_int8' || r['runtime.int8_gemm'] === 'legacy'))
+        issue(name, tx('请开启 INT8 加速和 INT8 矩阵融合'))
+      else if (
+        matrix &&
+        name !== 'moss_tile_order' &&
+        (r['runtime.moss_fp32_residual'] || r['runtime.moss_residual_rotation'] || r['runtime.low_vram'])
+      )
+        issue(name, tx('请关闭极低显存模式、FP32 残差和残差旋转'))
+      else if (
+        ['moss_gate_gradient', 'moss_cache_policy'].includes(name) &&
+        (!['lora', 'lokr'].includes(method) ||
+          r['training.adapter_precision'] === 'fp32' ||
+          r[method === 'lora' ? 'runtime.lora_forward' : 'runtime.lokr_projection'] === 'legacy')
+      )
+        issue(name, tx('请使用 LoRA 或 LoKr，开启对应的投影融合，并将适配器精度设为自动或 BF16'))
+      else if (name === 'moss_gate_gradient' && r['runtime.nvfp4_backward'])
+        issue(name, tx('门控梯度编码与 NVFP4 反向不能同时开启'))
+      else if (name === 'moss_lokr_backward' && (method !== 'lokr' || r['runtime.lokr_mix'] === 'legacy'))
+        issue(name, tx('请使用 LoKr 并开启因子混合'))
+      else if (
+        name === 'moss_single_attention' &&
+        !['auto', 'efficient'].includes(String(r['runtime.attention_backend'] ?? 'auto'))
+      )
+        issue(name, tx('单图注意力反向需要自动或高效注意力后端'))
+      else if (
+        name === 'moss_cache_policy' &&
+        (r['training.gradient_checkpointing'] === false ||
+          r['runtime.ffn_gate_cache'] === false ||
+          r['runtime.activation_cache_mib'] === 0 ||
+          r['runtime.activation_offload'])
+      )
+        issue(name, tx('投影缓存需要开启梯度重算和门控缓存，关闭激活卸载并保留缓存空间'))
+    }
+    if (r['runtime.async_activation_offload'] || r['runtime.moss_flash_varlen']) {
+      const supported =
+        selection(w, task)[0].startsWith('moss_image_') && fast && r['runtime.device'] !== 'cpu'
+      if (
+        r['runtime.async_activation_offload'] &&
+        (!supported ||
+          (!r['runtime.activation_offload'] && !r['runtime.low_vram'] && runtime.acceleration !== 'memory'))
+      )
+        issue('async_activation_offload', tx('异步激活卸载需要 MOSS、CUDA 加速、融合算子和激活卸载'))
+      if (
+        r['runtime.moss_flash_varlen'] &&
+        (!supported ||
+          r['training.precision'] === 'fp32' ||
+          !['auto', 'flash'].includes(String(r['runtime.attention_backend'] ?? 'auto')))
+      )
+        issue('moss_flash_varlen', tx('Flash 变长注意力需要 MOSS、CUDA 加速、BF16 以及自动或 Flash 注意力'))
     }
     if (r['runtime.attention_backend'] && r['runtime.attention_backend'] !== 'auto' && !fast)
       issue('attention_backend', tx('指定注意力优先级需要加速和启用融合算子，可先恢复自动'))

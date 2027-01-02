@@ -75,7 +75,7 @@ class AdapterBackbones(unittest.TestCase):
     def exercise(self, base, policy, channels, width, load):
         args = torch.randn(1, channels, 4, 6), torch.tensor([471.]), torch.randn(1, 5, width)
         codes = dict(native=torch.float32, fp16=torch.float16, bf16=torch.bfloat16, int8=torch.int8,
-                     fp8=torch.float8_e4m3fn, nvfp4=torch.uint8)
+                     fp8=torch.float8_e4m3fn, nvfp4=torch.uint8, nf4=torch.uint8)
         for storage in STORAGE_MODES:
             for mode in ("lora", "dora", "lokr", "loha", "boft"):
                 with self.subTest(base=base, storage=storage, mode=mode):

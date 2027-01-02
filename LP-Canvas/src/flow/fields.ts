@@ -22,6 +22,8 @@ import {
   type DurationKey,
 } from './duration'
 import { branchIndex } from './branches'
+import { changeStageEnd, switchDataUnits } from './dataStages'
+import { isStageEnd, stageEnds, type StageEnd } from './dataStageUnits'
 import { intervalState, intervalEdit, intervalChange, intervalFor, type IntervalMode } from './intervals'
 import { editorDefault, requiredParameter } from './parameterInfo'
 import { effective } from './modules'
@@ -73,6 +75,19 @@ export function switchDuration(n: Block, key: DurationKey) {
   const fields = fieldsFor(live)
   if (fields[key]) patch(n.id, durationChange(live, key, fields, durationValue(live, key, fields)))
 }
+export function switchStageUnit(n: Block, unit: StageEnd) {
+  const live = branchIndex(doc.value).byId.get(n.id)
+  if (readonly.value || !live || !fieldsFor(live)[unit]) return
+  try {
+    const change = switchDataUnits(doc.value, live, unit)
+    if (!change) return
+    for (const [i, stage] of change.nodes.entries())
+      if (stage !== doc.value.nodes[i]) for (const key of stageEnds) clearRejection(stage, key)
+    edit(change)
+  } catch (error) {
+    notify(error)
+  }
+}
 export function switchSize(n: Block, next: SizeKey) {
   // A blur may have just committed a new value before the mode button's click.
   const live = branchIndex(doc.value).byId.get(n.id)
@@ -122,6 +137,22 @@ export function setField(source: Block, key: string, value?: Value) {
     }
   }
   clearRejection(n, key)
+  if (isStageEnd(key) && n.kind === 'data_stage') {
+    try {
+      const { nodes, shifted } = changeStageEnd(
+        doc.value,
+        n,
+        key,
+        Number(value ?? fieldsFor(n)[key].default),
+      )
+      if (edit({ nodes }) && shifted)
+        notify(tx('已顺延后续 {0} 个阶段的终点，保持数据集顺序。可撤销。', shifted))
+    } catch (error) {
+      if (value !== undefined) throw error
+      notify(error)
+    }
+    return
+  }
   if (isMixture(key)) {
     patch(n.id, mixtureChange(n, key, value))
     return
@@ -207,6 +238,8 @@ export function setField(source: Block, key: string, value?: Value) {
   }
   if (n.origin && key === 'resume.' + n.kind && params[key] !== next.params[key])
     patch(n.id, { ...next, origin: undefined })
+  else if (n.dataset_id && key === 'data.directory' && params[key] !== next.params[key])
+    patch(n.id, { ...next, dataset_id: undefined })
   else patch(n.id, next)
 }
 // A list edit replaces the array and retires its stale errors in historyFlags.

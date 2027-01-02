@@ -231,6 +231,13 @@ def _read(rows, model, kind, device, dtype, on_cpu, storage, eligible, fp32_if,
                 raise UserError(f"不支持压缩含偏置或非线性投影 {key}")
             if embed and "relative" in extras:
                 raise UserError("词嵌入仅支持 INT8 / FP8 或浮点权重")
+            if quantize and storage == "nf4" and not extras:
+                from .nf4 import load_projection
+
+                if kind != "transformer" or embed or rotation:
+                    raise UserError(f"不支持此 NF4 投影 {key}")
+                replacements[key] = load_projection(value, where, target, scratch_device=device)
+                continue
             if quantize and storage == "nvfp4" and (not extras or extras.keys() == {"shared_factor"}):
                 from .nvfp4_load import load_projection
 

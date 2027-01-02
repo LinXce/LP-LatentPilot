@@ -2,7 +2,15 @@
 import { tx, uiLocale } from '../i18n/core.ts'
 import { computed } from 'vue'
 import { readonly } from '../flow/editor'
-import { fieldsFor, switchDuration, switchSize, switchWarmup, switchMixture } from '../flow/fields'
+import {
+  fieldsFor,
+  switchDuration,
+  switchSize,
+  switchWarmup,
+  switchMixture,
+  switchStageUnit,
+} from '../flow/fields'
+import { isStageEnd } from '../flow/dataStageUnits'
 import { isMixture, shareKey } from '../flow/mixture'
 import { durationValue, isDuration, steps } from '../flow/duration'
 import { isWarmup, warmupValue, warmupRatio } from '../flow/warmup'
@@ -29,7 +37,8 @@ const choices = computed(() =>
   }),
 )
 function select(key: UnitKey) {
-  if (isDuration(key)) switchDuration(props.node, key)
+  if (isStageEnd(key)) switchStageUnit(props.node, key)
+  else if (isDuration(key)) switchDuration(props.node, key)
   else if (isMixture(key)) switchMixture(props.node, key)
   else if (isWarmup(key)) switchWarmup(props.node, key)
   else switchSize(props.node, key)
@@ -37,6 +46,7 @@ function select(key: UnitKey) {
 function hint(key: UnitKey) {
   const active = key === props.name
   const f = fields.value
+  if (isStageEnd(key)) return tx('切换整条数据集排布，步数与轮次分别记忆。')
   if (isMixture(key))
     return key === shareKey
       ? tx('多个训练集按正整数份数分配，例如 60、25、15')

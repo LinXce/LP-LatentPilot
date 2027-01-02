@@ -3,9 +3,11 @@
 import math
 import random
 from array import array
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+from operator import itemgetter
 
 from .files import UserError
 
@@ -45,7 +47,7 @@ class Bucket:
         return self.count - self.dropped
 
 
-def buckets(args, samples, *, expand=False, track=False):
+def buckets(args, samples, *, expand=False, track=False, data_end=None):
     """Identical partitions for preflight, memory estimates, shuffle and restore.
 
     A sample's capacity is computed before shuffling. Equal capacities remain
@@ -57,7 +59,15 @@ def buckets(args, samples, *, expand=False, track=False):
     if dynamic and not limit:
         raise UserError("training.dynamic_batch_size 需要设置正数 training.max_batch_tokens")
     groups = {}
-    for i, sample in enumerate(samples):
+    indexed = enumerate(samples)
+    if data_end is not None:
+        # The manifest is ordered by increasing end step. Preserve absolute
+        # indices without scanning other stages or copying their crop metadata.
+        key = itemgetter("data_end")
+        start = bisect_left(samples, data_end, key=key)
+        stop = bisect_right(samples, data_end, lo=start, key=key)
+        indexed = ((i, samples[i]) for i in range(start, stop))
+    for i, sample in indexed:
         size, tokens, band = args["batch_size"], 0, 0
         if measured:
             text, image = sample.get("budget_text"), sample.get("image_tokens")
@@ -73,7 +83,7 @@ def buckets(args, samples, *, expand=False, track=False):
                 band = (text - 1) // 64
         if sample.get("validation"):
             continue
-        key = (*sample["bucket"], band, size)
+        key = (*sample["bucket"], band, size, sample.get("data_end"))
         group = groups.get(key)
         if group is None:
             group = groups[key] = Bucket(size, array("I") if expand else None)
@@ -105,6 +115,11 @@ def warmup_updates(args, target):
     return max(1, int(target * ratio)) if ratio else args["warmup_steps"]
 
 
+def dual_boundary(target):
+    """Nearest whole update at two thirds of this stage."""
+    return (2 * target + 1) // 3
+
+
 def check_schedule(args, target):
     warmup = warmup_updates(args, target)
     if warmup > target:
@@ -112,6 +127,12 @@ def check_schedule(args, target):
     hold = args.get("hold_steps", 0)
     if hold and warmup + hold >= target:
         raise UserError(f"training.hold_steps 与预热步数之和必须小于总更新次数 {target}")
+    if args.get("schedule") == "dual_cosine":
+        boundary = dual_boundary(target)
+        if boundary <= max(1, warmup + hold) or target - boundary < 2:
+            raise UserError("training.schedule 双段余弦需要至少 5 步，预热和保持必须在首段结束前完成")
+        if args.get("min_lr_ratio", 0.) not in (0., .01):
+            raise UserError("双段余弦末步固定为首峰的 1%，请重置 training.min_lr_ratio 或使用 0.01")
     if args.get("schedule") == "cosine_restarts":
         remaining = target - max(1, warmup + hold)
         if remaining < 2 * args.get("lr_cycles", 2):
@@ -125,6 +146,14 @@ class StagedPlan(TrainingPlan):
 
 
 def training_plan(args, samples):
+    if samples and "data_end" in samples[0]:
+        from .data.window_plan import arrange
+
+        return arrange(args, samples)
+    return single_plan(args, samples)
+
+
+def single_plan(args, samples):
     counts = Counter()
     peak = dropped = 0
     for group in buckets(args, samples):
@@ -182,15 +211,17 @@ class EpochBatches(Sequence):
         return self.samples[self.offsets[batch]:self.offsets[batch + 1]].tolist()
 
 
-def epoch_batches(samples, batch_size, seed, epoch, *, settings=None):
+def epoch_batches(samples, batch_size, seed, epoch, *, settings=None, data_end=None, limit=None):
     """Preserve the original shuffle calls and the exact order of short tails."""
     rng = random.Random(seed + epoch)
-    groups = buckets(settings or {"batch_size": batch_size}, samples, expand=True)
+    groups = buckets(settings or {"batch_size": batch_size}, samples, expand=True, data_end=data_end)
     indices = array("I")
     if batch_size == 1:
         for group in groups:
             indices.extend(group.indices)
         rng.shuffle(indices)
+        if limit is not None:
+            del indices[limit:]
         return EpochBatches(indices)
     offsets = array("Q", [0])
     for group in groups:
@@ -204,11 +235,17 @@ def epoch_batches(samples, batch_size, seed, epoch, *, settings=None):
         offsets.append(len(indices))
     order = array("I" if len(offsets) <= 2**32 else "Q", range(len(offsets) - 1))
     rng.shuffle(order)
+    if limit is not None:
+        del order[limit:]
     return EpochBatches(indices, offsets, order)
 
 
 def exposure(args, samples, plan):
     """Exact exposure for a partial final epoch; avoid expanding fully completed epochs."""
+    if getattr(plan, "data_stages", None):
+        from .data.window_plan import local_plans
+
+        return sum(exposure(local, rows, p) for _, local, rows, p in local_plans(args, samples, plan))
     full, remainder = divmod(plan.total_steps, plan.steps_per_epoch)
     result = full * plan.examples
     if not remainder:
@@ -220,9 +257,27 @@ def exposure(args, samples, plan):
     return result + sum(batches.offsets[b+1] - batches.offsets[b] for b in batches.order[:stop])
 
 
-def cursor(step, count, accumulation):
+def data_window(windows, update):
+    """The one-based update belongs to the window ending at or after it."""
+    return next((row for row in windows if update <= row["end"]), windows[-1])
+
+
+def update_epoch(plan, update):
+    if windows := plan.get("data_stages"):
+        row = data_window(windows, update)
+        return row["epoch_offset"] + (update - row["start"]) // row["steps_per_epoch"] + 1
+    return (update - 1) // plan["steps_per_epoch"] + 1
+
+
+def cursor(step, count, accumulation, windows=None):
+    """Position for the next update. At a switch, discard the old partial epoch."""
+    base = 0
+    if windows:
+        row = data_window(windows, step + 1)
+        base, count = row["epoch_offset"], row["batches"]
+        step -= row["start"] - 1
     groups = math.ceil(count / accumulation)
-    return step // groups, (step % groups) * accumulation
+    return base + step // groups, (step % groups) * accumulation
 
 
 def exports_comfy(cfg):
@@ -270,6 +325,13 @@ def learning_rate(args, step, target, *, stages=None):
     curve = args["schedule"]
     if curve == "constant" or step <= peak:
         return base
+    if curve == "dual_cosine":
+        split = dual_boundary(target)
+        if step <= split:
+            lo, hi, fraction = .08, 1., (step - peak) / max(1, split - peak)
+        else:
+            lo, hi, fraction = .01, .45, (step - split - 1) / max(1, target - split - 1)
+        return base * (lo + .5 * (hi - lo) * (1 + math.cos(math.pi * fraction)))
     fraction = (step - peak) / max(1, target - peak)
     factor = 1 - fraction
     if curve == "cosine_restarts":

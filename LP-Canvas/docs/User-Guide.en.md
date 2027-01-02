@@ -2,7 +2,7 @@
 
 Train LoRA, DoRA, LoKr, LoHa or BOFT from local images and captions, then use the exported weights in ComfyUI. For a first run, follow [From images to your first weights](#from-images-to-your-first-weights). To change an existing workflow, use the [quick reference](#quick-reference).
 
-This guide covers LP-Canvas 0.4.63 and LP-Trainer 0.6.57 on a single GPU. Click the connection status in the bottom bar to check the engine version. The connected engine and preflight report determine which settings are available.
+This guide covers LP-Canvas 0.4.70 and LP-Trainer 0.6.63 on a single GPU. Click the connection status in the bottom bar to check the engine version. The connected engine and preflight report determine which settings are available.
 
 [简体中文](功能与使用指南.md) · [Node reference](Node-Reference.en.md) · [Engine and CLI](Trainer.en.md)
 
@@ -39,7 +39,8 @@ You can reuse local ComfyUI models while ComfyUI is closed. Installation sets up
 | Starting point | Steps |
 | --- | --- |
 | Windows x64 lightweight installer | Run `LP-LatentPilot-Install.exe`. Choose a dedicated writable folder. Let setup fetch dependencies or use the matching offline ZIP. Launch `LP-LatentPilot.exe` from the installed folder. |
-| Existing Windows installation | Launch the app normally. To update, open Settings → Updates, select a trusted local update ZIP and check versions. Wait for active and queued jobs to finish before installing and restarting. Hold Shift while launching for checks and repair. |
+| Existing Windows installation | Under Settings → Updates, select Check GitHub for updates → Download and prepare update. The app fetches the files. Review the version and wait for jobs to finish before restarting. Hold Shift while launching for checks and repair. |
+| Git checkout or source ZIP | Run `python tools/source.py install` and then `python tools/source.py start` in the project root. Copy the check and update commands from Settings → Updates for Git. Extract a new source ZIP to a separate folder. |
 | Linux x86_64 installer | As a regular user run `sh ./installer.run`, replacing the file name with your actual installer. The default launcher is `~/LP-LatentPilot/LP-LatentPilot`. For headless use, start the local service and forward its port over SSH. |
 
 The installation targets NVIDIA CUDA GPUs. Click the connection status and choose **Check environment**. The static canvas can edit drafts offline. Local resources, preflight and training require an engine connection. Installer versions may differ from the source tree. See [Windows setup](Windows.en.md) and [Linux setup](Linux.en.md).
@@ -99,13 +100,24 @@ See [MOSS](MOSS.en.md), [Anima](Anima.en.md), [Krea 2](Krea2.en.md), [file compa
 
 ## Prepare and combine datasets
 
+In a Dataset node, open **Data folder → Datasets** and select an entry by name. The node displays the library name. Choose **Replace folder only** to keep the current caption settings. New datasets detect the format per image, so `.txt` files in a single folder can contain MOSS JSON, comma-separated tags or prose. See [formats and priority](Node-Reference.en.md#dataset).
+
+**Train for 1,000 updates at 768, then 1,000 at 1024**
+
+For a new workflow, choose **More examples → Data & resume → Progressive resolution training** to reuse one dataset. To switch datasets, choose **Staged multi-dataset training** and select A and B separately. Both examples save weights every 1,000 steps. To add a schedule to an existing workflow, follow these steps.
+
+1. Set the existing Dataset processing node to 1024. In the training task inspector, click **Schedule resolutions or datasets by steps or epochs**, then choose **Steps**.
+2. Set the first size to 768, its end step to 1,000 and total steps to 2,000. Click **Create and connect nodes**.
+3. To use other images for one stage, choose **Make independent** in the schedule and select another dataset. Skip this step to reuse the images.
+4. Confirm steps 1–1,000 and 1,001–2,000 in preflight. Editing the start of a later Dataset stage updates the previous end. To switch after full passes instead, choose **Epochs** and set each end epoch. The schedule sets the total updates. Optimizer state and learning-rate progress carry over. See [Dataset schedule](Node-Reference.en.md#dataset-schedule).
+
 **Dataset** selects images and captions. **Dataset processing** sets the image sizes, aspect ratio buckets and token limit. Choose **Side** for a single reference side, **MP** for a pixel limit or **Multi** to train each image at multiple sizes. Type `512 768 1024` or select the sizes in the panel. Smaller images stay at or below their original size. Identical output sizes from the same image count only once.
 
 The bucket step follows the model by default. A step of 64 rounds width and height down to multiples of 64. Disable bucketing to crop each size to a square. Check the [preflight counts and examples](Node-Reference.en.md#size-by-resolution-or-mp) before increasing the epoch count.
 
 | Goal | Action |
 | --- | --- |
-| Read captions | Choose Text, Tags, Layout JSON or Fixed prompt. Configure extension, prefix and suffix separately. |
+| Read captions | Use Auto-detect or choose Text, Tags, Multi-length JSON, Layout JSON or Fixed prompt. |
 | Change a crop or omit an image | Datasets → Edit → Crops, exclusions & tags. Save the rules or apply to a node. Source images and caption files stay intact. |
 | Combine datasets in one adapter | Connect several Dataset nodes to one Dataset processing node. Use repeats or switch all participants to shares. Check Dataset use in preflight. |
 | Train separate adapters | Setup → Batch training. Select 2–16 datasets, check each and choose Queue all. Each run has its own outputs. |
@@ -167,10 +179,18 @@ See [Slider LoRA](Slider-LoRA.en.md), [LoKr](LoKr.en.md), [Layer selection](Node
 
 See [Optimizer & LR](Node-Reference.en.md#optimizer-and-lr), [LR schedule](Node-Reference.en.md#lr-schedule), [Timestep sampling](Node-Reference.en.md#timestep-sampling), [Loss function](Node-Reference.en.md#loss-function) and [Gradient monitor](Node-Reference.en.md#gradient-monitor).
 
+## Try optional training features
+
+- **Multi-image batches**　With MOSS and accelerated CUDA BF16, compare Flash variable-length attention in auto-tuning. Unequal lengths provide padding to skip. Check actual kernel hits, then compare images per second.
+- **Limited VRAM**　If checkpointing and activation offload are already enabled, try asynchronous prefetch. Test NF4 base storage separately. Either option can add overhead.
+- **MOSS projections and attention**　Run local auto-tuning, then check actual hits and peak memory. See [kernel selection and optional schedules](Node-Reference.en.md#optional-moss-acceleration-and-diagnostics). Two-epoch cycles and two-stage cosine restart are opt-in.
+- **Observe MOSS training**　Start with loss by noise band. Set a residual diagnostic interval if needed. Clean-end, FP32 residuals and online rotation start off.
+- **Multiple captions per image**　Use Auto-detect for long, medium and short captions in a matching `.txt` or `.json` file. See the [node settings and example](Node-Reference.en.md#optional-moss-acceleration-and-diagnostics).
+
 ## Balance speed and VRAM
 
 1. **Choose a policy.** Start with **Smart auto** in Acceleration. It considers the model, GPU, available budget and matching local benchmarks. Choose **Speed first** or **VRAM first** for a specific goal. Precision first, Compatibility first and Custom are also available. VRAM tier supports automatic, 24, 16, 8 and 4 GB, or a manual budget. The 16 GB tier plans for 13 GiB. Actual peaks depend on the data and other applications.
-2. **Inspect placement.** With adaptive memory scheduling, leave gradient checkpointing on automatic. Review offloading and recomputation during preflight. Set Blocks to offload to 0 with automatic offloading enabled. Balanced mode may stream all blocks to save VRAM. Speed first tends to transfer fewer blocks. Check GPU wait time in the training log and see [Weight transfer](Node-Reference.en.md#weight-transfer). Gradient checkpointing reduces activation memory by repeating computation during backward and may slow training. **Resume checkpoints** are a separate feature for saving training state to disk.
+2. **Inspect placement.** With adaptive memory scheduling, leave gradient checkpointing on automatic. Review offloading and recomputation during preflight. Set Blocks to offload to 0 with automatic offloading enabled. Balanced mode may stream all blocks to save VRAM. Speed first tends to transfer fewer blocks. Check GPU wait time in the training log and see [Weight and activation transfer](Node-Reference.en.md#weight-and-activation-transfer). Gradient checkpointing reduces activation memory by repeating computation during backward and may slow training. **Resume checkpoints** are a separate feature for saving training state to disk.
 3. **Compare on this device.** With the device idle, choose **Acceleration → Benchmark**. This performs real updates without exporting weights. Keep model, data, training scope and effective batch fixed. Compare throughput and peak VRAM before applying changes. This short measurement excludes loading, encoding, sampling, validation and saving.
 4. **Verify execution.** **Candidate kernels** in preflight explains the plan. Check **Training queue → Log** for actual calls and fallback reasons. Performance shows update time, throughput and VRAM scheduling. For zero calls, check file format, tensor dimensions and GPU support.
 
@@ -184,7 +204,7 @@ See [Optimizer & LR](Node-Reference.en.md#optimizer-and-lr), [LR schedule](Node-
 | Change computation and trainable weight precision | Acceleration, or split Compute & precision and Training precision | Changes training math and memory. Some low-precision files still run BF16 computation. |
 | Change adapter export precision | Weight export → Export precision | Affects regular and EMA exports. Full resume state is separate. |
 
-Split kernels when you need a specific comparison. Connect LoRA / LoKr kernels, Low precision, FFN chunks & cache, Attention backend, Norm & position and Weight transfer to Acceleration. Connect Optimizer kernels to Optimizer & LR. Older graphs may keep Fused kernels.
+Split kernels when you need a specific comparison. Connect LoRA / LoKr kernels, Low precision, FFN chunks & cache, Attention backend, Norm & position and Weight and activation transfer to Acceleration. Connect Optimizer kernels to Optimizer & LR. Older graphs may keep Fused kernels.
 
 For MOSS-Image Base LoRA, outlier channel splitting requires unrotated INT8 and conflicts with ConvRot. For FP8, W4A8, W6A8 or NVFP4 backbones, review the recommendations for native storage and BF16 acceleration. See [Quantized copies](Node-Reference.en.md#quantized-copies), [Low precision](Node-Reference.en.md#low-precision) and [Low VRAM](Node-Reference.en.md#start-with-limited-vram).
 
@@ -225,13 +245,14 @@ Use the name and short ID to select a run in **Training queue**. Submission capt
 ### Read the metrics
 
 - **Metrics** shows progress and curves. Click the event track to locate a save, sample, validation or memory adjustment. Jump to its log entry to see what actually happened.
+- In **Log**, use **Previous 120** and **Next 120** to move in either direction. Choose **Jump to latest** to follow new entries again.
 - **Performance** reports optimizer updates per second (`it/s`). Compare samples per second when batch size changes. Preparation, sampling, validation and saving are timed separately. Improvements in update speed may have a smaller effect on total time.
 - **Allocated VRAM** holds live tensors. **Reserved VRAM** includes those allocations and the allocator’s unused blocks. **Do not add the two.** The device meter in the status bar covers the entire GPU, including other applications.
 - **History → Compare** shows settings, throughput and VRAM. To judge appearance, compare images under fixed conditions. Training loss alone cannot determine which result you prefer.
 
 ## Use and compare weights
 
-Open **Training queue → Outputs → Open folder**. Runs sharing a name get separate `name-date-sequence` subfolders. Use the ID, actual location and step to identify an export.
+Open **Training queue → Outputs → Open folder**. The Windows desktop app requests focus for File Explorer. Choose **Show file** to select a specific weight or checkpoint. Runs sharing a name get separate `name-date-sequence` subfolders. Use the ID, actual location and step to identify an export.
 
 | Run folder item | Purpose |
 | --- | --- |

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepRange, windowAt } from '../flow/dataTimeline'
 import { tx } from '../i18n/core.ts'
 import { computed, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, Logs, X } from '@lucide/vue'
@@ -14,7 +15,19 @@ const props = defineProps<{ run: Run }>()
 const remaining = computed(() => remainingSeconds(props.run))
 const jump = takeJump(props.run.id)
 const metric = ref<Metric>(jump?.metric ?? 'loss')
-const metrics = computed(() => metricLabels(props.run.progress?.slider_mode))
+const chart = ref<InstanceType<typeof SparkChart>>()
+const metrics = computed(() =>
+  metricLabels(props.run.progress?.slider_mode, points.value, chart.value?.priorMetrics ?? []),
+)
+watch(metrics, (labels) => {
+  if (!labels[metric.value]) metric.value = 'loss'
+})
+const residual = computed(() =>
+  metric.value.startsWith('moss_residual_')
+    ? (points.value.findLast((p) => p.moss_residual_layer != null) ??
+      chart.value?.priorMetrics.findLast((p) => p.moss_residual_layer != null))
+    : undefined,
+)
 const enabled = computed(() => snapshot.value.capabilities.features.includes('curve_events'))
 const { events, loading, failed, retry } = useEventHistory(
   () => props.run.id,
@@ -39,13 +52,22 @@ function toggle(k: Category) {
   else hidden.value.add(k)
   if (!selected.value) focus.value = undefined
 }
+const activeWindow = computed(() => windowAt(props.run.plan, props.run.progress?.step ?? 1))
 </script>
 <template>
   <div class="curve-options flex-row">
     <select v-model="metric" :aria-label="tx('曲线指标')">
       <option v-for="(label, key) in metrics" :key="key" :value="key">{{ label }}</option>
     </select>
+    <small v-if="residual">
+      {{
+        tx('最近诊断 · 第 {0} 层 · 通道 {1}', residual.moss_residual_layer, residual.moss_residual_channel)
+      }}
+    </small>
     <small v-if="run.plan.pending">{{ tx('模型补齐后计算批次和步数') }}</small>
+    <small v-else-if="activeWindow">
+      {{ tx('数据集阶段') + ' · ' + stepRange(activeWindow.start, activeWindow.end) }}
+    </small>
     <small v-else-if="run.plan.steps_per_epoch != null">
       {{ tx('{0} 步 / 轮', run.plan.steps_per_epoch) }}
     </small>
@@ -97,6 +119,7 @@ function toggle(k: Category) {
     <button :aria-label="tx('取消事件定位')" @click="focus = undefined"><X :size="14" /></button>
   </div>
   <SparkChart
+    ref="chart"
     :run="run.id"
     :points="points"
     :metric="metric"

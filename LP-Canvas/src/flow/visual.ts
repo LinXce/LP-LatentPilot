@@ -52,7 +52,10 @@ import {
 } from '@lucide/vue'
 import type { Block, Point, Spec, Pin, Workflow as Graph, View } from './types'
 export const groups = [
-  { name: '模型与数据', kinds: ['model', 'new_lora', 'adapter', 'subset', 'slider', 'dataset'] },
+  {
+    name: '模型与数据',
+    kinds: ['model', 'new_lora', 'adapter', 'subset', 'slider', 'dataset', 'data_stage', 'data_schedule'],
+  },
   { name: '参数与范围', kinds: ['layers', 'layer_group', 'lora_init', 'calibration', 'batch', 'value'] },
   {
     name: '训练配置',
@@ -124,6 +127,8 @@ export const icons: Record<string, Component> = {
   subset: Database,
   slider: SlidersHorizontal,
   dataset: Settings2,
+  data_stage: Rows3,
+  data_schedule: ListOrdered,
   optimizer: SlidersHorizontal,
   runtime: Cpu,
   output: PackageOpen,
@@ -148,7 +153,7 @@ const palette = [
     '#d3a6ff',
   ],
   [
-    'subset slider dataset data caption augment buckets validation preview statistics',
+    'subset slider dataset data data_stage data_schedule scheduled_data caption augment buckets validation preview statistics',
     '#006497',
     '#82d3ff',
   ],
@@ -422,6 +427,8 @@ export function layout(w: Graph): Block[] {
       ' subset slider buckets validation schedule update_limits muon_kernel cache precision transfer' +
       operatorKinds,
     'new_lora adapter dataset optimizer runtime state weights noise loss ema batch grad_monitor',
+    'data_stage',
+    'data_schedule',
     'statistics train prompts preview',
     'output checkpoint sample chart gallery artifacts plan_preview comparison',
   ]

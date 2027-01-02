@@ -269,6 +269,25 @@ class DatasetGalleryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dup["items"][0]["peer"], {"count": 2, "name": "row-00.png"})
         self.assertEqual(before, {p: p.read_bytes() for p in self.data.iterdir()})
 
+    async def test_mixed_captions_use_the_same_priority_and_preview_as_training(self):
+        for i, text in enumerate(['1girl, light_blue, blue eyes', 'Is it blue, or green?',
+                                  '{"caption":{"long":"blue", "medium":"red", "short":"blue"}}',
+                                  '{"summary": {}, "items":[]}', '{"unknown": "value"}']):
+            Image.new("RGB", (16, 16), (0, 0, i)).save(self.data / f"{i}.png")
+            (self.data / f"{i}.txt").write_text(text, encoding="utf-8-sig")
+        (self.data / "2.json").write_text('{"short":"wrong"}', encoding="utf8")
+        page = await self.gallery({"data.caption_format": "auto"})
+        key = self.path + "/" + page["key"]
+        views = [(await self.api.get(f"{key}/{i}/caption", headers=self.auth)).json() for i in range(5)]
+        self.assertEqual([r["mode"] for r in views[:4]], ["tags", "text", "variants", "layout_json"])
+        self.assertEqual(views[2]["name"], "2.txt")
+        self.assertEqual(views[2]["variants"], ["blue", "red"])
+        self.assertIn("warning", views[4])
+        while not (await self.api.post(key + "/quality", headers=self.auth, json={})).json()["done"]:
+            pass
+        result = (await self.api.get(key + "?state=bad_caption", headers=self.auth)).json()
+        self.assertEqual([p["id"] for p in result["items"]], [4])
+
     async def test_quality_layout_integrity_and_multiline_tags(self):
         for i, text in enumerate(['{"summary":{}}', '{"summary":{},"items":[1]}',
                                   '{"summary":{},"summary":{}}', 'sky, sun\nsky. on the left "other, text"']):

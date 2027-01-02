@@ -262,6 +262,24 @@ test('reports shape-specific optimizations independently of total GEMM calls', (
   })!
   assert.doesNotMatch(legacy.lines[0], /分组遍历/)
 })
+test('MOSS projection audit distinguishes observed replays from unused kernels', () => {
+  const report = operatorReport({
+    ...row,
+    event: 'kernel_dispatch',
+    operators: {
+      moss_projection_counts: { forward: 3155, backward: 1512, replays: 1139, matched: true },
+      moss_gate_gradient: { used: 251, calls: 256, encoded: 254 },
+      moss_cache_policy: { microbatches: 8, cached_gates: 140, cached_qkv: 0, cached_output: 1 },
+      moss_residual_fusion: { used: 672, calls: 672, projected: 160, encoded: 512 },
+    },
+  })!
+  assert.match(report.lines[0], /3155.*1512.*1139.*与计划一致/)
+  assert.match(report.lines[1], /复用梯度编码 251 \/ 254/)
+  assert.doesNotMatch(report.lines[1], /写回/)
+  assert.match(report.lines[2], /140.*QKV 0.*O 1/)
+  assert.match(report.lines[3], /160.*512 \/ 512/)
+})
+
 test('MOSS diagnostics count work and keep overlapped transfers separate', () => {
   const report = operatorReport({
     ...row,

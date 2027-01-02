@@ -204,6 +204,22 @@ test('批次复用同组实测，切换目标不修改原始输入，明确训�
     '有效批量上限 1 → 4，每轮步数 9 → 3，总步数 90 → 30',
   )
   assert.equal(batchImpact(job, { id: 'batch_2', changes: {} }), '')
+  const planned = { ...job.work!.source_plan!, dataset_stage_count: 2, total_epochs: 7 }
+  assert.equal(
+    batchImpact(
+      { ...job, work: { ...job.work!, source_plan: planned } },
+      {
+        ...planned,
+        id: 'batch_2',
+        changes: {},
+        batch: 2,
+        accumulation: 2,
+        total_epochs: 10,
+        steps_per_epoch: 3,
+      },
+    ),
+    '有效批量上限 1 → 4，总轮次 7 → 10',
+  )
 })
 
 test('manual native FP8 decode and ConvRot comparisons retain the original storage and compute mode', () => {

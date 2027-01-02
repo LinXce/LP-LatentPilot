@@ -30,6 +30,8 @@ export function planAddition(
     host && slot
       ? makePart(slot.source ?? partSeed(w, host, kind), kind, slot.fields, x, y)
       : newBlock(kind, x, y, kind === 'value' ? { 'training.batch_size': 1 } : {})
+  if (!slot && (kind === 'subset' || kind === 'caption') && capabilities.features.includes('auto_captions'))
+    block.params['data.caption_format'] = 'auto'
   const occupied = visible === w.nodes ? visible : [...w.nodes, ...visible]
   Object.assign(block, placeCard(occupied, block))
   const flow = { ...w, nodes: [...w.nodes, block] }

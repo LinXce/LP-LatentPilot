@@ -59,7 +59,11 @@ namespace tray {
 }
 
 namespace frame {
-    void init(HWND window);
+    void init(HWND window, bool dark, bool minimal);
+    void appearance(HWND window, bool dark, bool minimal);
+    void shadow(HWND window, bool force = false);
+    RECT content(HWND window);
+    void paint(HWND window, HDC dc);
     void client(HWND window, RECT& rect);
     void bounds(HWND window, MINMAXINFO& limits, bool compact);
     LRESULT hit(HWND window, LPARAM point, bool draggable);

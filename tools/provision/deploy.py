@@ -23,13 +23,17 @@ def location(path):
     return path
 
 
+def _require_installation(path):
+    if (not (path / release.MANIFEST).is_file() or any((path / leaf).exists() for leaf in (
+            ".git", "tools/maintain.py", "tools/source.py", "LP-Canvas/src", "LP-Trainer/.venv"))):
+        raise UserError("请选择空目录或已有的 LP-LatentPilot 安装目录。不会覆盖源码、工作区或其他文件。")
+
+
 def inspect(path):
     path = location(path)
     if not path.exists() or empty_directory(path):
         return None
-    if (not (path / release.MANIFEST).is_file() or any((path / leaf).exists() for leaf in (
-            ".git", "tools/maintain.py", "LP-Canvas/src", "LP-Trainer/.venv"))):
-        raise UserError("请选择空目录或已有的 LP-LatentPilot 安装目录。不会覆盖源码、工作区或其他文件。")
+    _require_installation(path)
     if (path / switch.PENDING).exists():
         raise UserError("上次更新未完成，请先恢复原程序")
     return release.read(path)
@@ -81,9 +85,11 @@ def fresh(source, target, notify):
 
 def restore(target):
     target = location(target)
+    _require_installation(target)
     if not (target / switch.PENDING).is_file():
         raise UserError("找不到未完成的安装记录")
     with install.maintenance(target):
+        _require_installation(target)
         return switch.recover(target)
 
 
@@ -119,6 +125,8 @@ def _upgrade(target, source, current, incoming, notify, *, online=False, archive
             raise UserError("训练依赖有变化，请双击新版轻量安装 EXE 更新")
         if installed and not (online or archive):
             raise UserError("此版本需要更换训练依赖，请确认联网或提供配套离线包")
+        if installed:
+            switch.check_changes(target, current, incoming)
     elif installed and managed(runtime)["lock"] != incoming["lock"]:
         raise UserError("独立运行环境与原安装不一致，请先使用安装向导修复")
     notify("核验现有安装与更新文件")

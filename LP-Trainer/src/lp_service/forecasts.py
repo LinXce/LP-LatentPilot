@@ -47,7 +47,9 @@ def cache_space(model, checked):
         if "mask" in row and row["mask"] not in alpha:
             masks += area
             alpha.add(row["mask"])
-    for group in (items["samples"], items["conditions"].values()):
+    from lp_trainer.data.caption_variants import texts
+
+    for group in (texts(items["samples"]), items["conditions"].values()):
         for row in group:
             if row["text"] in text:
                 continue
@@ -101,6 +103,13 @@ def profile(cfg):
     runtime = {k: v for k, v in cfg["runtime"].items() if k not in ("cache_dir", "kernel_profile", "reuse_base")}
     # Keep existing measurement keys when the previous scheduler would make
     # the same decision. Separate new active policies from the old timing pool.
+    from lp_trainer.kernels.registry import MOSS_OPTIONS
+    if runtime.get("moss_cache_policy") == "legacy":
+        runtime.pop("moss_cache_policy")
+    for key in (*MOSS_OPTIONS, "moss_flash_varlen", "async_activation_offload", "moss_fp32_residual",
+                "moss_residual_rotation"):
+        if not runtime.get(key):
+            runtime.pop(key, None)
     if not runtime.get("auto_checkpoint"):
         runtime.pop("auto_checkpoint", None)
     for key in ("fp8_gemm", "grouped_gemm"):
@@ -118,6 +127,14 @@ def profile(cfg):
         "batch_size", "gradient_accumulation_steps", "max_batch_tokens", "token_bucketing",
         "dynamic_batch_size", "drop_last", "precision", "adapter_precision", "gradient_checkpointing",
         "optimizer", "muon_update", "muon_batch", "ema_device")}
+    if args.get("moss_loss_by_noise"):
+        batch["moss_loss_by_noise"] = True
+    if args.get("moss_residual_interval"):
+        batch["moss_residual_interval"] = args["moss_residual_interval"]
+    if args.get("schedule") == "dual_cosine":
+        batch["schedule"] = "dual_cosine"
+    if args.get("moss_clean_end", "off") != "off":
+        batch.update({k: v for k, v in args.items() if k.startswith("moss_clean_")})
     # Preserve historical speed matches for the original FP32/BF16 combination.
     if args.get("optimizer") == "muon":
         from lp_trainer.optimizer_spec import MUON_DEFAULTS
@@ -160,6 +177,10 @@ def measured_key(cfg):
         data = {k: v for k, v in data.items() if not k.startswith("slider_")}
     elif not data.get("slider_protect"):
         data = {k: v for k, v in data.items() if not k.startswith("slider_protect")}
+    from lp_trainer.kernels.hardware import flash_environment
+
+    if env := flash_environment(cfg):
+        work["flash_environment"] = env
     return fingerprint([profile(cfg), data, cfg["model"], work])
 
 

@@ -20,6 +20,7 @@ import ValidationMode from './ValidationMode.vue'
 import { isValidation } from '../flow/validationMode'
 import { startField } from '../flow/startMode'
 import { isDuration } from '../flow/duration'
+import { isStageEnd } from '../flow/dataStageUnits'
 import { isUnit } from '../flow/parameterUnits'
 import { isWarmup } from '../flow/warmup'
 import VramPicker from './VramPicker.vue'
@@ -189,6 +190,7 @@ function toggle() {
     <div v-else class="prop inline-setting">
       <span v-if="isWarmup(name)" class="warmup-label">{{ tx('预热') }}</span>
       <ParameterMode v-if="isUnit(name)" :node="node" :name="name" compact />
+      <label v-if="isStageEnd(name)" :for="id">{{ tx('结束') }}</label>
       <IntervalMode v-if="interval" :node="node" :interval="interval" compact />
       <VramPicker v-if="showTier" :node="node" compact @focus="focus" />
       <label
@@ -213,7 +215,7 @@ function toggle() {
         :aria-label="accessibleName"
         :disabled="readonly"
         :value="automatic ? '' : value"
-        :title="automatic ? tx('预检时跟随加速策略选择') : display(value)"
+        :title="automatic ? tx('预检时跟随加速策略选择') : display(value, name)"
         @focus="focus"
         @change="commitField(node, name, $event)"
       >
@@ -227,7 +229,7 @@ function toggle() {
           :value="item"
           :disabled="blocked?.has(String(item))"
         >
-          {{ display(item) }}
+          {{ display(item, name) }}
         </option>
       </ParamSelect>
       <input

@@ -2,6 +2,7 @@ import { tx } from '../i18n/core.ts'
 import { blank, id, modelKey, adapterKey, selection, readWorkflow } from './graph.ts'
 import { acceptsField, inlineParams } from './modules.ts'
 import { unitFor } from './parameterUnits.ts'
+import { isStageEnd, stageValue } from './dataStageUnits.ts'
 import { durationChange, isDuration } from './duration.ts'
 import { isWarmup, warmupChange } from './warmup.ts'
 import { sizeChange, isSize } from './size.ts'
@@ -10,7 +11,13 @@ import { updateMode } from './conditional.ts'
 import { wrapNodes } from './subflows.ts'
 import type { Block, Field, Params, Snapshot, Workflow } from './types.ts'
 
-const excluded = new Set(['data.subsets', 'model.search_dirs', 'training.extra_steps', 'lora.groups'])
+const excluded = new Set([
+  'data.subsets',
+  'data.stages',
+  'model.search_dirs',
+  'training.extra_steps',
+  'lora.groups',
+])
 export function portable(key: string, f?: Field) {
   return !!f && !f.path && !f.editorOnly && !excluded.has(key) && !key.startsWith('resume.')
 }
@@ -92,7 +99,8 @@ export function applyPreset(
       const params = { ...next.params, [key]: value }
       for (const unit of unitFor(key)!.keys) if (unit !== key) delete params[unit]
       next = { ...next, ...sizeChange({ ...next, params }, key, fields, value) }
-    } else if (isDuration(key)) next = { ...next, ...durationChange(next, key, fields, value) }
+    } else if (isStageEnd(key)) next = stageValue(next, key, Number(value))
+    else if (isDuration(key)) next = { ...next, ...durationChange(next, key, fields, value) }
     else if (isWarmup(key)) next = { ...next, ...warmupChange(next, key, fields, value) }
     else if (intervalFor(key)) {
       const drafts = { ...next.drafts }

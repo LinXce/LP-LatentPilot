@@ -19,7 +19,7 @@ export const steps = [
     get title() {
       return tx('数据集')
     },
-    kinds: ['subset', 'slider', 'caption', 'dataset', 'buckets'],
+    kinds: ['subset', 'slider', 'caption', 'dataset', 'buckets', 'data_stage', 'data_schedule'],
   },
   {
     id: 'method',
@@ -64,6 +64,8 @@ const fields: Record<SimpleStep, string[]> = {
   ],
   data: [
     'data.directory',
+    'data.end_step',
+    'data.end_epoch',
     'data.caption_format',
     'data.fixed_caption',
     ...mixtureKeys,

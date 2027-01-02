@@ -3,7 +3,7 @@
 from ..components.adapters.base import uses_dropout
 from ..components.base import Field
 from ..files import UserError
-from .registry import MOSS, allows
+from .registry import MOSS, MOSS_OPTIONS, allows, reason
 
 RUNTIME_FIELDS = {
     "runtime.kernel_profile": Field(
@@ -77,6 +77,17 @@ MUON_UPDATE = Field(
 def validate_requests(cfg):
     """Reject contradictory *explicit* requests. Device and tensor support is checked in the worker."""
     r, t = cfg["runtime"], cfg["training"]
+    for key, title in MOSS_OPTIONS.items():
+        if r.get(key, "legacy") in ("legacy", False):
+            continue
+        if why := reason(cfg, key):
+            hints = {"cache": "需要激活缓存并关闭激活卸载", "residual": "请关闭 FP32 残差与残差旋转",
+                     "adapter": "请检查微调算法、因子、适配器精度和 Dropout",
+                     "attention_backend": "请将注意力设为自动或高效",
+                     "precision": "需要 BF16 训练，门控梯度编码还需关闭 NVFP4 反向",
+                     "checkpointing": "请开启梯度重算和门控缓存", "low_vram": "请关闭极低显存模式",
+                     "forward_disabled": "请开启适配器投影融合"}
+            raise UserError(f"runtime.{key} {title} " + hints.get(why, "请检查 CUDA 加速模式、融合算子和 INT8 矩阵融合"))
     if t["muon_update"] == "fused" and not allows(cfg, "muon_update"):
         raise UserError("training.muon_update 优先融合需要加速模式、启用融合算子并开启 Muon 分组更新")
     if r.get("nvfp4_backward") and not allows(cfg, "nvfp4_backward"):
@@ -87,6 +98,10 @@ def validate_requests(cfg):
         raise UserError("runtime.grouped_gemm 需要 CUDA、BF16 加速并启用融合算子")
     if r.get("nvfp4_forward") and not allows(cfg, "nvfp4_forward"):
         raise UserError("runtime.nvfp4_forward 需要 CUDA、BF16 加速并启用融合算子")
+    if r.get("async_activation_offload") and not allows(cfg, "async_activation_offload"):
+        raise UserError("runtime.async_activation_offload 需要 MOSS、CUDA 加速、融合算子和激活卸载")
+    if r.get("moss_flash_varlen") and not allows(cfg, "moss_flash_varlen"):
+        raise UserError("runtime.moss_flash_varlen 需要 MOSS、CUDA 加速、融合算子、BF16 以及自动或 Flash 注意力")
     if r.get("moss_int8_split") and not allows(cfg, "moss_int8_split"):
         raise UserError("runtime.moss_int8_split 需要 MOSS-Image Base、LoRA（关闭 DoRA）、CUDA、INT8 加速并启用融合算子")
     if cfg.get("lora", {}).get("dora") and (r.get("lora_down", "legacy") != "legacy" or
@@ -95,6 +110,8 @@ def validate_requests(cfg):
     if r.get("lora_down", "legacy") != "legacy" and not allows(cfg, "lora_down"):
         raise UserError("runtime.lora_down 需要 MOSS LoRA、CUDA、INT8 加速、上投影融合、自动或 BF16 适配器精度，"
                         "并将 LoRA 的所有 dropout 设为 0")
+    if r.get("moss_input_fusion") and (r.get("moss_fp32_residual") or r.get("moss_residual_rotation")):
+        raise UserError("runtime.moss_input_fusion 与 FP32 残差或在线残差旋转互斥，请关闭输入融合")
     if r.get("moss_input_fusion") and not allows(cfg, "moss_input"):
         raise UserError("runtime.moss_input_fusion 需要 MOSS、CUDA、INT8 加速和实验融合，且不能训练共享调制层")
     if r.get("int8_gemm") == "fused" and not allows(cfg, "int8_gemm"):

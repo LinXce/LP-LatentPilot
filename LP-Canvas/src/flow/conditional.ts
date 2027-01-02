@@ -26,7 +26,15 @@ export const placementKeys = [
   'runtime.text_reserve_gib',
   'runtime.vae_tiling',
 ]
+const mossMatrix = [
+  'runtime.moss_frozen_ffn',
+  'runtime.moss_gate_gradient',
+  'runtime.moss_residual_fusion',
+  'runtime.moss_cache_policy',
+  'runtime.moss_tile_order',
+]
 const int8Keys = [
+  ...mossMatrix,
   'runtime.int8_gemm',
   'runtime.int8_decode',
   'runtime.convrot',
@@ -46,6 +54,9 @@ export const muonPrecisionKeys = [
 ]
 export const operatorKeys = [
   'runtime.attention_backend',
+  'runtime.moss_flash_varlen',
+  'runtime.moss_single_attention',
+  'runtime.moss_lokr_backward',
   'runtime.norm_rope',
   'runtime.fp8_decode',
   'runtime.fp8_gemm',
@@ -75,11 +86,41 @@ export function enabled(
         kind === 'kernels' || kind === 'int8_kernel' || p['runtime.compute_mode'] === 'fast_bf16' || planned
       )
     if (p['runtime.kernel_mode'] === 'legacy') return false
+    if (
+      key === 'runtime.moss_flash_varlen' &&
+      !['auto', 'flash'].includes(String(p['runtime.attention_backend'] ?? 'auto'))
+    )
+      return false
     if (key === 'runtime.fp8_gemm' || key === 'runtime.nvfp4_forward' || key === 'runtime.grouped_gemm')
       return (
         kind === 'kernels' || kind === 'int8_kernel' || p['runtime.compute_mode'] === 'fast_bf16' || planned
       )
-    if (key === 'runtime.lokr_projection' && p['runtime.int8_gemm'] === 'legacy') return false
+    if (
+      key === 'runtime.moss_single_attention' &&
+      !['auto', 'efficient'].includes(String(p['runtime.attention_backend'] ?? 'auto'))
+    )
+      return false
+    if (key === 'runtime.moss_lokr_backward' && p['runtime.lokr_mix'] === 'legacy') return false
+    if (key === 'runtime.moss_gate_gradient' && p['runtime.nvfp4_backward']) return false
+    if (
+      key === 'runtime.moss_cache_policy' &&
+      (p['runtime.ffn_gate_cache'] === false ||
+        p['runtime.activation_offload'] ||
+        p['runtime.activation_cache_mib'] === 0 ||
+        p['training.gradient_checkpointing'] === false)
+    )
+      return false
+    if (
+      mossMatrix.includes(key) &&
+      key !== 'runtime.moss_tile_order' &&
+      (p['runtime.low_vram'] || p['runtime.moss_fp32_residual'] || p['runtime.moss_residual_rotation'])
+    )
+      return false
+    if (
+      (key === 'runtime.lokr_projection' || mossMatrix.includes(key)) &&
+      p['runtime.int8_gemm'] === 'legacy'
+    )
+      return false
     // The same gate switch can also serve a downstream LoKr branch.
     if (
       ['runtime.lora_backward', 'runtime.lora_down', 'runtime.lora_int8_projections'].includes(key) &&
@@ -96,6 +137,15 @@ export function enabled(
     if (kind === 'kernels' || kind?.endsWith('_kernel')) return true
     return int8Keys.includes(key) ? p['runtime.compute_mode'] === 'fast_int8' : fast(p) || planned
   }
+  if (key === 'runtime.async_activation_offload')
+    return (
+      kind === 'transfer' ||
+      (p['runtime.kernel_mode'] !== 'legacy' &&
+        (fast(p) || planned || p['runtime.compute_mode'] == null) &&
+        (!!p['runtime.low_vram'] ||
+          !!p['runtime.activation_offload'] ||
+          (planned && p['runtime.activation_offload'] == null)))
+    )
   // Weight transfer and the optimizer live outside the precision component.
   // The compact parent may receive its compute mode via another input.
   const optimizer = p['training.optimizer'] ?? fields?.['training.optimizer']?.default
@@ -130,6 +180,12 @@ export function enabled(
     return true
   }
   if (key.endsWith('.projections')) return p[key.split('.')[0] + '.targets'] === 'custom'
+  if (key.startsWith('training.moss_clean_')) {
+    if ((p['training.timestep'] ?? 'moss') !== 'moss') return false
+    if (key === 'training.moss_clean_end') return true
+    const mode = p['training.moss_clean_end'] ?? 'off'
+    return key === 'training.moss_clean_window' ? mode === 'adaptive' : mode !== 'off'
+  }
   if (key === 'training.huber_delta') return p['training.loss'] === 'huber'
   if (key === 'training.lr_cycles') return p['training.schedule'] === 'cosine_restarts'
   if (key === 'training.lr_power') return p['training.schedule'] === 'polynomial'
@@ -137,6 +193,7 @@ export function enabled(
     return Number(p['training.warmup_steps']) > 0 || Number(p['training.warmup_ratio']) > 0
   if (key === 'training.warmup_steps') return !(Number(p['training.warmup_ratio']) > 0)
   if (key === stepKey) return !(Number(p[epochsKey]) > 0)
+  if (key === 'training.min_lr_ratio' && p['training.schedule'] === 'dual_cosine') return false
   if (key === 'training.min_lr_ratio' || key === 'training.hold_steps')
     return !['constant', undefined].includes(p['training.schedule'] as string)
   if (key.startsWith('data.slider_')) return sliderEnabled(key, p)
@@ -159,13 +216,22 @@ const dependents: Record<string, string[]> = {
   'data.validation_only': ['data.regularization', 'data.sampling_share'],
   'data.mask_directory': ['data.mask_invert', 'data.mask_floor'],
   'data.alpha_mask': ['data.mask_floor'],
-  'runtime.compute_mode': ['runtime.kernel_mode', ...operatorKeys],
-  'runtime.kernel_mode': operatorKeys,
-  'runtime.int8_gemm': ['runtime.lokr_projection'],
+  'runtime.compute_mode': ['runtime.kernel_mode', ...operatorKeys, 'runtime.async_activation_offload'],
+  'runtime.kernel_mode': [...operatorKeys, 'runtime.async_activation_offload'],
+  'runtime.activation_offload': ['runtime.async_activation_offload', 'runtime.moss_cache_policy'],
+  'runtime.activation_cache_mib': ['runtime.moss_cache_policy'],
+  'runtime.ffn_gate_cache': ['runtime.moss_cache_policy'],
+  'training.gradient_checkpointing': ['runtime.moss_cache_policy'],
+  'runtime.nvfp4_backward': ['runtime.moss_gate_gradient'],
+  'runtime.lokr_mix': ['runtime.moss_lokr_backward'],
+  'runtime.moss_fp32_residual': mossMatrix,
+  'runtime.moss_residual_rotation': mossMatrix,
+  'runtime.attention_backend': ['runtime.moss_flash_varlen', 'runtime.moss_single_attention'],
+  'runtime.int8_gemm': ['runtime.lokr_projection', ...mossMatrix],
   'runtime.lora_forward': ['runtime.lora_down', 'runtime.lora_int8_projections', 'runtime.lora_backward'],
   'runtime.lora_down': ['runtime.lora_int8_projections'],
   'training.muon_batch': ['training.muon_update'],
-  'runtime.low_vram': placementKeys,
+  'runtime.low_vram': [...placementKeys, 'runtime.async_activation_offload', ...mossMatrix],
   'runtime.adaptive_cache': ['runtime.adaptive_cache_policy'],
   ...Object.fromEntries(projectionPairs.map(([target, projections]) => [target, [projections]])),
   'lora.down_init': [...svdKeys, ...calibration],
@@ -190,6 +256,17 @@ const dependents: Record<string, string[]> = {
     'muon_update',
     'adamw_update',
   ].map((k) => 'training.' + k),
+  'training.timestep': [
+    'training.moss_clean_end',
+    'training.moss_clean_min',
+    'training.moss_clean_max',
+    'training.moss_clean_window',
+  ],
+  'training.moss_clean_end': [
+    'training.moss_clean_min',
+    'training.moss_clean_max',
+    'training.moss_clean_window',
+  ],
   'training.loss': ['training.huber_delta'],
   'training.schedule': [
     'training.min_lr_ratio',

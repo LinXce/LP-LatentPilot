@@ -1,5 +1,6 @@
 """MOSS-Image Base and SFT share an implementation, but pin distinct assets."""
 
+from dataclasses import replace
 from importlib.metadata import version
 
 from ...data.encoding_plan import vae_device
@@ -12,7 +13,7 @@ from .policy import resolve_layout
 
 
 class MossImage(BaseModel):
-    support = flow_support()
+    support = tuple(replace(s, schedules=settings.MOSS_SCHEDULES) for s in flow_support())
     shared_modulation = True
 
     def storage_projection(self, raw):
@@ -63,6 +64,8 @@ class MossImage(BaseModel):
     def adapter_runtime_fields(self, adapter):
         if adapter == "lora" and self.id == "moss_image_base":
             return {**settings.LORA_RUNTIME, **settings.BASE_LORA_RUNTIME}
+        if adapter == "lokr":
+            return settings.LOKR_RUNTIME
         return settings.LORA_RUNTIME if adapter == "lora" else {}
 
     def validate_config(self, cfg, explicit):
@@ -116,10 +119,22 @@ class MossImage(BaseModel):
                 and runtime.get("compute_mode") == "fast_int8" and runtime.get("attention_backend", "auto") == "auto"):
             items = plan.get("microbatch_items", 1)
             plan = dict(plan, attention_rows=moss_query_rows(plan["microbatch_token_rows"], items),
-                        segmented_attention=items > 1 and runtime.get("kernel_mode") == "experimental")
+                        segmented_attention=items > 1 and (runtime.get("kernel_mode") == "experimental"
+                                                            or runtime.get("moss_flash_varlen", False)))
         first = first_adapted(cfg[cfg["components"]["adapter"]])
+        value = None
+        if allows(cfg, "moss_cache_policy"):
+            from .memory import split_plan
+            from .projection_budget import placement_value
+
+            def value(size, count):
+                split = split_plan(plan, cfg, dit, size)
+                if not split:
+                    return (0, size, -count)
+                return placement_value(split.full, size, split.depth, count, first, split.policy)
         return select(cfg, plan, free, host, initial, prefetch_scales(dit),
-                      lambda used: cache_plan(plan, cfg, dit, free, used, first)[-1], fused=True, part=part)
+                      lambda used: cache_plan(plan, cfg, dit, free, used, first)[-1], fused=True, part=part,
+                      cache_value=value)
 
     def estimate(self, cfg, parts, samples, trainable, tokens, *, optimizer_bytes=None):
         from .memory import estimate

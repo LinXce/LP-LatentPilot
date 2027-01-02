@@ -53,7 +53,8 @@ def _compile(device):
 
 class _Gate(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x, kernels, base, plan):
+    def forward(ctx, x, kernels, base, plan, encoding=None):
+        ctx.encoding = encoding
         rows = x.numel() // 16384
         y = x.new_empty((*x.shape[:-1], 8192))
         codes = x.new_empty((rows, 8192), dtype=torch.int8)
@@ -76,7 +77,8 @@ class _Gate(torch.autograd.Function):
     @once_differentiable
     def backward(ctx, grad, _codes, _steps):
         x, = ctx.saved_tensors
-        return cuda_ops.gate_gradient(x, grad, ctx.kernel), None, None, None
+        value = cuda_ops.gate_gradient(x, grad, ctx.kernel, ctx.encoding)
+        return (value, None, None, None, None)[:len(ctx.needs_input_grad)]
 
 
 def _eligible(layer, kernels):
@@ -101,7 +103,7 @@ class Plan:
         return dict(used=self.used, calls=self.used + sum(self.fallbacks.values()),
                     rotated=self.rotated, fallbacks=dict(self.fallbacks))
 
-    def apply(self, x, kernels, layer):
+    def apply(self, x, kernels, layer, encoding=None):
         if self.kernel is None:
             self.fallbacks[self.failure] += 1
             return None
@@ -112,7 +114,7 @@ class Plan:
             self.fallbacks["layout"] += 1
             return None
         base = layer.base
-        y, codes, steps = _Gate.apply(x, kernels, base, self)
+        y, codes, steps = _Gate.apply(x, kernels, base, self, encoding)
         return y, (base.rotation, id(base.kernels), (codes, steps))
 
 

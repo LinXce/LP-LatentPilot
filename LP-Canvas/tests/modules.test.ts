@@ -171,7 +171,12 @@ test('every module is exposed, siblings are disjoint, and child fields belong to
     for (const key of s.module.fields) {
       const parent = specs[s.module.host].module
       if (parent) assert.ok(parent.fields.includes(key))
-      else assert.equal(fields[key].owner, s.module.host === 'new_lora' ? 'adapter' : s.module.host)
+      else {
+        const applicable = Object.values(offline.catalogs).filter((c) => c.fields[key])
+        assert.ok(applicable.length > 0, key)
+        for (const c of applicable)
+          assert.equal(c.fields[key].owner, s.module.host === 'new_lora' ? 'adapter' : s.module.host, key)
+      }
       const pair = s.module.host + ' / ' + key
       assert.ok(!seen.has(pair))
       seen.add(pair)
@@ -180,7 +185,7 @@ test('every module is exposed, siblings are disjoint, and child fields belong to
   assert.equal(Object.values(specs).filter((s) => s.module).length, 31)
   assert.equal(availableTemplates([]).length, 5)
   assert.equal(availableTemplates(['training_sinks', 'prompt_sizes']).length, 7)
-  assert.equal(availableTemplates(offline.capabilities.features).length, 25)
+  assert.equal(availableTemplates(offline.capabilities.features).length, 27)
 })
 
 test('only offer model templates that the connected service can execute', () => {
@@ -188,11 +193,11 @@ test('only offer model templates that the connected service can execute', () => 
   const old = availableTemplates(features.filter((f) => f !== 'warmup_ratio'))
   assert.ok(old.every((t) => !t.requires?.includes('warmup_ratio')))
   assert.ok(!old.some((t) => t.start?.variant && t.start.purpose === '常规训练'))
-  assert.equal(old.length, 22)
+  assert.equal(old.length, 24)
   const previous = availableTemplates(
     features.filter((f) => !['vae_encode_cpu', 'vram_budget'].includes(f)),
   )
-  assert.equal(previous.length, 24)
+  assert.equal(previous.length, 26)
   assert.equal(previous.filter((t) => t.baseRecipe).length, 4)
   assert.ok(!previous.some((t) => t.title === 'MOSS · 512 试训'))
   const earlier = availableTemplates(features.filter((f) => f !== 'low_vram'))

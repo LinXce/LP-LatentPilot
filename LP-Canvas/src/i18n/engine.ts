@@ -65,6 +65,7 @@ export function engineMessage(input: string, depth = 0): string {
         '数据集 {0} · {1}',
         '第 {0} 项未通过，整批未入队。{1}',
         'training.stages 第 {0} 段 {1}',
+        'data.stages 第 {0} 段 {1}',
         'lora.groups 第 {0} 组 {1}',
       ].includes(source)
     )

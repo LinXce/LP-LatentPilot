@@ -1,6 +1,7 @@
 """Stable encoder shapes and slots even when only part of a batch misses cache."""
 
 from ..files import UserError, fingerprint
+from .caption_variants import texts
 from .sliders import images
 
 
@@ -9,6 +10,8 @@ def training_tensors(sample):
     for name in ("latents", "text", "mask"):
         if name in sample:
             yield sample, name
+    for alternative in sample.get("caption_variants", ()):
+        yield alternative, "text"
     if "negative" in sample:
         yield sample["negative"], "latents"
 
@@ -27,7 +30,7 @@ def bind_batches(cfg, samples, conditions):
         # A validation file may precede its training counterpart, or use the same
         # caption. Never let its position change a training tensor's batch slot.
         unique, held = {}, {}
-        inputs = images(samples) if kind == "latents" else samples
+        inputs = images(samples) if kind == "latents" else list(texts(samples))
         for row in inputs:
             destination = held if row.get("validation") else unique
             destination.setdefault(row[kind], row)
@@ -54,7 +57,7 @@ def bind_batches(cfg, samples, conditions):
                     layouts[key] = (fingerprint([key, "slot-v1", width, slot]), [ordinal, slot, width])
                 ordinal += 1
         # Preview-only and empty prompts never change the training batches.
-        rows = [*samples, *conditions.values()] if kind == "text" else inputs
+        rows = [*inputs, *conditions.values()] if kind == "text" else inputs
         for row in rows:
             key = row[kind]
             if key not in layouts:

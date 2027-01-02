@@ -69,7 +69,11 @@ export async function decideClose(action: CloseAction) {
   desktop()?.postMessage(`close-${action}:${prompt.id}`)
 }
 export const isDesktop = Boolean(desktop())
-export type UpdateRequest = 'update-status' | 'update-local' | `update-${'stage' | 'restart'}:${string}`
+export type UpdateRequest =
+  | 'update-status'
+  | 'update-local'
+  | 'update-github'
+  | `update-${'download' | 'stage' | 'restart'}:${string}`
 export function requestUpdate(action: UpdateRequest) {
   desktop()?.postMessage(action)
 }

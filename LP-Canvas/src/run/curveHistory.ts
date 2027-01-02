@@ -2,7 +2,7 @@ import { tx } from '../i18n/core.ts'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { api } from '../http'
 import { waitForVisibility } from '../visibility'
-import { series, type Metric, type Reading } from './curves'
+import { metricEvidence, series, type Metric, type Reading } from './curves'
 import type { Progress, Run } from './protocol'
 import { historyWindow, metricWindowSize, type Traces } from './traces'
 
@@ -29,6 +29,7 @@ export function useCurveHistory(
   metric: () => Metric,
 ) {
   const past = shallowRef<Progress[]>([])
+  const priorMetrics = shallowRef<Progress[]>([])
   let retired: Progress[] = []
   const loading = ref(false)
   const failed = ref(false)
@@ -41,6 +42,7 @@ export function useCurveHistory(
       const stop = new AbortController()
       cleanup(() => stop.abort())
       past.value = []
+      priorMetrics.value = []
       retired = []
       failed.value = loading.value = false
       let before = latest()[0]?.seq ?? 0
@@ -76,6 +78,7 @@ export function useCurveHistory(
       } finally {
         if (!stop.signal.aborted) {
           past.value = pages.reverse().flat()
+          priorMetrics.value = metricEvidence([...metricEvidence(past.value), ...priorMetrics.value])
           loading.value = false
         }
       }
@@ -94,7 +97,10 @@ export function useCurveHistory(
     const first = prior.findIndex((p) => p.seq === now[0].seq)
     if (first < 0) retry()
     else {
-      retired.push(...prior.slice(0, first))
+      const leaving = prior.slice(0, first)
+      retired.push(...leaving)
+      const evidence = metricEvidence(leaving)
+      if (evidence.length) priorMetrics.value = metricEvidence([...priorMetrics.value, ...evidence])
       if (!loading.value && retired.length >= metricWindowSize) {
         past.value = past.value.concat(retired)
         retired = []
@@ -109,5 +115,5 @@ export function useCurveHistory(
     if (!history.value.length && !retired.length) return tail
     return history.value.concat(series(retired, metric()), tail)
   })
-  return { readings, loading, failed, retry }
+  return { readings, loading, failed, retry, priorMetrics }
 }

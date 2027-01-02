@@ -4,10 +4,10 @@ The caller checks contiguous operands, 16-byte alignment, whole output tiles
 and K steps. Only the token dimension is ragged. No global INT32/FP32 output.
 The FP8 path is separately requested, compiled and checked on SM89+.
 """
-from ..models.cuda_sources import _CONVERT, _MMA
+from ..models.cuda_sources import _CONVERT, _MMA, SITU
 from .moss_split_source import RESTORE
 
-SOURCE = _CONVERT + _MMA + "\n#if LP_SPLIT\n" + RESTORE + "\n#endif\n" + r"""
+SOURCE = _CONVERT + _MMA + "\n#if LP_PAIRED\n" + SITU + "\n#endif\n" + "\n#if LP_SPLIT\n" + RESTORE + "\n#endif\n" + r"""
 // One 128x128 tile, four warps. Each shared row contains four 16-byte
 // vectors. XOR the vector number so eight consecutive rows use all 32 banks.
 __device__ __forceinline__ int swizzle(int row, int vec) {
@@ -33,8 +33,14 @@ __device__ __forceinline__ void stage(unsigned sm, const int4 *a, const int4 *b,
         asm volatile("cp.async.cg.shared.global [%0], [%1], 16;"
                      :: "r"(bt), "l"(b + (tile * 64 + kr) * n4 + v));
 #else
+#if LP_PAIRED
+        // Neighboring warps compute the SiTU factors of the same channels.
+        int weight_row = (row & 63) + (row >> 6) * 8192;
+#else
+        int weight_row = row;
+#endif
         asm volatile("cp.async.cg.shared.global [%0], [%1], 16;"
-                     :: "r"(dst + 8192), "l"(b + row * k4 + off));
+                     :: "r"(dst + 8192), "l"(b + weight_row * k4 + off));
 #endif
     }
 }
@@ -90,7 +96,9 @@ __device__ __forceinline__ unsigned pack(float x, float y) {
 extern "C" __global__ void __launch_bounds__(128) lp_int8_gemm(
         const int4 *a, const int4 *b, const float *s, const float *weights,
         unsigned *out, int rows, int cols, int k4, int count
-#if LP_DIRECT && RANK
+#if LP_ADD_GATE
+        , const unsigned *residual, const unsigned *gain, int tokens, int stride
+#elif LP_DIRECT && RANK
         , const unsigned *low, const float *down, double alpha
 #elif RANK
         , const unsigned *low, const unsigned *up, double alpha
@@ -111,6 +119,9 @@ extern "C" __global__ void __launch_bounds__(128) lp_int8_gemm(
     // Reuse the same projection weights across adjacent token tiles.
     int id = blockIdx.y * gridDim.x + blockIdx.x;
     int r = (id % gridDim.y) * 128, c = (id / gridDim.y) * 128;
+#endif
+#if LP_PAIRED
+    c /= 2;
 #endif
     int wm = (t >> 6) * 64, wn = ((t >> 5) & 1) * 64;
     a += r * k4;
@@ -190,7 +201,12 @@ extern "C" __global__ void __launch_bounds__(128) lp_int8_gemm(
         int col = c + wn + 8*j;
         int pos = col/2 + pair;
 #endif
-        float2 w = count > 1 ? ((const float2 *)weights)[pos] : make_float2(1.f, 1.f);
+        #if LP_PAIRED
+        const int weight_pos = pos + (wn ? (8192-64)/2 : 0);
+#else
+        const int weight_pos = pos;
+#endif
+        float2 w = count > 1 ? ((const float2 *)weights)[weight_pos] : make_float2(1.f, 1.f);
         if (count == 1) w = make_float2(weights[0], weights[0]);
 #if LP_SPLIT
         char2 wx = columns[pos*2], wy = columns[pos*2+1];
@@ -254,6 +270,13 @@ extern "C" __global__ void __launch_bounds__(128) lp_int8_gemm(
                     y = read_bf(base >> 16) + u[2*h+1] * (float)alpha;
 #endif
                     int dest = (m-r)*64 + ((pos-c/2) ^ (((m-r)&7)*4));
+#if LP_ADD_GATE
+                    const unsigned orig = residual[m*(cols/2) + pos];
+                    const unsigned g = gain[(m/tokens)*stride + pos];
+                    unsigned z = pack(x, y);
+                    x = fmaf(read_bf(z), read_bf(g), read_bf(orig));
+                    y = fmaf(read_bf(z >> 16), read_bf(g >> 16), read_bf(orig >> 16));
+#endif
                     ((unsigned *)buf)[dest] = pack(x, y);
                 }
             }
@@ -261,6 +284,25 @@ extern "C" __global__ void __launch_bounds__(128) lp_int8_gemm(
     }
     // Store full 16-byte vectors, including an incomplete final token tile.
     __syncthreads();
+#if LP_PAIRED
+    #pragma unroll
+    for (int base = 0; base < 128; base += 16) {
+        int row = base + t/8;
+        if (r+row >= rows) continue;
+        int index = row*16 + ((t&7) ^ (row&7));
+        int4 h = buf[index], g = buf[index+8];
+        unsigned left[4] = {(unsigned)h.x, (unsigned)h.y, (unsigned)h.z, (unsigned)h.w};
+        unsigned right[4] = {(unsigned)g.x, (unsigned)g.y, (unsigned)g.z, (unsigned)g.w};
+        unsigned dest[4];
+        #pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            unsigned a = situ_bf(left[j], right[j]);
+            unsigned b = situ_bf(left[j]>>16, right[j]>>16);
+            dest[j] = a | (b<<16);
+        }
+        ((uint4 *)out)[(r+row)*1024 + c/8 + (t&7)] = make_uint4(dest[0], dest[1], dest[2], dest[3]);
+    }
+#else
     #pragma unroll
     for (int y = 0; y < 128; y += 8) {
         int row = y + t/16;
@@ -269,5 +311,6 @@ extern "C" __global__ void __launch_bounds__(128) lp_int8_gemm(
             ((int4 *)out)[(r+row)*(cols/8) + c/8 + (t&15)] = v;
         }
     }
+#endif
 }
 """

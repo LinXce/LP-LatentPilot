@@ -65,7 +65,8 @@ class ProjectionBinding:
     def export(self, step, final, ema):
         from .weights import export_weights
 
+        self.export_audit = {}
         return export_weights(self.run.directory, self.run.cfg["output"]["name"], self.targets,
                               step, self.run.run_id, component=self.run.component, method=self.run.adapter.id,
                               final=final, ema=ema, adapter_revision=self.run.adapter.revision,
-                              precision=self.run.cfg["output"].get("precision", "bf16"))
+                              precision=self.run.cfg["output"].get("precision", "bf16"), audit=self.export_audit)

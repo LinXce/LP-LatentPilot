@@ -541,6 +541,121 @@ class Acceleration(unittest.TestCase):
         self.assertEqual(view["effective"]["runtime"]["norm_rope"], "auto")
         self.assertEqual(view["acceleration"]["candidates"]["norm_rope"], "candidate")
 
+    def test_moss_packed_replay_requires_real_recomputations(self):
+        from lp_trainer.kernels.stats import dispatch_metrics
+
+        self.params.update({"runtime.compute_mode": "fast_int8", "runtime.base_storage": "int8",
+                            "training.gradient_checkpointing": True})
+        cfg = self.compile().cfg
+        cfg["training"]["batch_size"] = 2
+        base = row("current", {}, 1)
+        packed = dict(used=10, calls=10, backend="fa2_sm120", captured=0, replayed=0)
+        flash = dict(row("flash", {"moss_flash_varlen": True}, .99),
+                     execution=dispatch_metrics({"moss_flash_varlen": packed}))
+        cache = dict(row("cache", {"moss_cache_policy": "cost"}, .98),
+                     execution={"op_moss_cache_policy_used": 5})
+        rows = [base, flash, cache]
+        trial = refinement(cfg, rows, 12)[0]
+        self.assertEqual(trial["id"], "moss_packed_replay")
+        self.assertEqual(trial["changes"], {**flash["changes"], **cache["changes"]})
+        self.assertLessEqual(len(refinement(cfg, rows, 12)), 3)
+        self.assertNotIn(trial, refinement(cfg, rows, 4))
+        self.assertNotIn(trial, refinement(cfg, [base, dict(flash, inactive="skipped"), cache], 12))
+        self.assertNotIn(trial, refinement(cfg, [base, dict(flash, execution={}), cache], 12))
+        stats = {"execution": cache["execution"] | flash["execution"]}
+        self.assertTrue(dispatch_issue(trial, stats, base))
+        packed.update(captured=4, replayed=4)
+        stats["execution"].update(dispatch_metrics({"moss_flash_varlen": packed}))
+        self.assertFalse(dispatch_issue(trial, stats, base))
+        self.assertIsNone(dispatch_metrics({"moss_flash_varlen": dict(packed, replayed=7)}).get(
+            "op_moss_flash_varlen_replayed"))
+
+    def test_moss_auto_trials_require_evidence_and_keep_recipes(self):
+        from lp_service.forecasts import measured_key
+        from lp_trainer.tuning import candidates
+        from lp_trainer.tuning_moss import applicable
+
+        self.params.update({"runtime.compute_mode": "fast_int8", "runtime.base_storage": "int8",
+                            "training.gradient_checkpointing": True})
+        cfg = self.compile().cfg
+        original = copy.deepcopy(cfg)
+        cfg["lora"].update(blocks=list(range(10, 42)), rank=32)
+        cfg["training"]["batch_size"] = 1
+        choices = {r["id"]: r["changes"] for r in candidates(cfg, optimize=True)}
+        for key in ("moss_gate_gradient", "moss_residual_fusion", "moss_frozen_ffn",
+                    "moss_single_attention", "moss_tile_order"):
+            self.assertEqual(choices[key], {key: True})
+        self.assertEqual(choices["moss_cache_cost"], {"moss_cache_policy": "cost"})
+        self.assertEqual(choices["moss_cache_qkv"], {"moss_cache_policy": "qkv"})
+        self.assertNotIn("moss_lokr_backward", choices)
+        self.assertNotIn("moss_frozen_ffn", {r["id"] for r in candidates(cfg)})
+        for patch in choices.values():
+            self.assertFalse(patch.keys() & {"schedule", "moss_clean_end"})
+        self.assertFalse(applicable(cfg, choices["moss_gate_gradient"], None, (7, 5), [{"batch": 1}]))
+        self.assertFalse(applicable(cfg, choices["moss_single_attention"], None, (12, 0), [{"batch": 2}]))
+        self.assertTrue(applicable(cfg, choices["moss_cache_cost"], {"config": {"num_layers": 42}},
+                                   (12, 0), [{"batch": 1}]))
+        base = row("current", {}, 1)
+        fused = dict(row("fused", choices["moss_gate_gradient"], 1.05), execution={"op_moss_gate_gradient_used": 6})
+        tiles = dict(row("tiles", choices["moss_tile_order"], 1.06), execution={"op_moss_tile_order_used": 12})
+        combined = refinement(cfg, [base, tiles, fused], 12)[0]
+        self.assertEqual(combined["id"], "moss_combined")
+        self.assertIsNotNone(dispatch_issue(combined, tiles, base))
+        hits = {**fused["execution"], **tiles["execution"]}
+        self.assertFalse(dispatch_issue(combined, dict(execution=hits), base))
+        self.assertTrue(dispatch_issue(combined, dict(execution={**hits, "moss_projection_mismatch": 1}), base))
+        self.save(dict(row("valid", tiles["changes"], 1.4), execution=tiles["execution"]),
+                  row("unobserved", fused["changes"], 3.),
+                  dict(row("wrong_type", {"moss_cache_policy": True}, 4.),
+                       execution={"op_moss_cache_policy_used": 1}))
+        view, _ = self.inspect()
+        self.assertTrue(view["effective"]["runtime"]["moss_tile_order"])
+        self.assertFalse(view["effective"]["runtime"]["moss_gate_gradient"])
+        self.assertEqual(view["effective"]["training"]["moss_clean_end"], "off")
+        self.assertEqual(view["effective"]["training"]["schedule"], original["training"]["schedule"])
+        for key, value in (("moss_clean_end", "cycle"), ("schedule", "dual_cosine")):
+            changed = copy.deepcopy(original)
+            changed["training"][key] = value
+            self.assertNotEqual(measured_key(changed), measured_key(original))
+        self.add("int8_kernel")
+        protected, _ = self.inspect()
+        self.assertFalse(protected["effective"]["runtime"]["moss_tile_order"])
+
+    def test_moss_probes_require_measured_hits_compatible_environment_and_free_inputs(self):
+        from lp_service.forecasts import measured_key
+
+        self.params.update({"runtime.compute_mode": "fast_bf16", "runtime.activation_offload": True,
+                            "training.gradient_checkpointing": True})
+        self.nodes["train"]["params"]["training.batch_size"] = 2
+        base = self.compile().cfg
+        self.assertFalse(base["runtime"]["moss_flash_varlen"])
+        self.assertFalse(base["runtime"]["async_activation_offload"])
+        with patch("lp_trainer.kernels.hardware.flash_environment", return_value=(("provider", 1, 2),)):
+            self.save(row("zero", {"moss_flash_varlen": True}, 8.),
+                      dict(row("too_large", {"moss_flash_varlen": True}, 4., 15000),
+                           execution={"op_moss_flash_varlen_used": 8}),
+                      dict(row("both", {"moss_flash_varlen": True, "async_activation_offload": True}, 1.4),
+                           execution={"op_moss_flash_varlen_used": 8, "op_async_activation_offload_used": 4}),
+                      dict(row("not_both", {"moss_flash_varlen": True, "async_activation_offload": True}, 2.),
+                           execution={"op_moss_flash_varlen_used": 8}))
+            result, _ = self.inspect()
+            self.assertEqual(result["acceleration"]["evidence"]["id"], "both")
+            self.assertTrue(result["effective"]["runtime"]["moss_flash_varlen"])
+            self.assertTrue(result["effective"]["runtime"]["async_activation_offload"])
+            self.assertTrue(tomllib.loads(result["native"])["runtime"]["async_activation_offload"])
+            for k, value in (("moss_loss_by_noise", True), ("moss_clean_end", "adaptive"),
+                             ("moss_residual_interval", 50)):
+                other = copy.deepcopy(base)
+                other["training"][k] = value
+                self.assertNotEqual(measured_key(other), measured_key(base))
+            with patch("lp_trainer.kernels.hardware.flash_environment", return_value=()):
+                no_binary, _ = self.inspect()
+                self.assertFalse(no_binary["effective"]["runtime"]["moss_flash_varlen"])
+            self.add("transfer")
+            protected, _ = self.inspect()
+            self.assertFalse(protected["effective"]["runtime"]["async_activation_offload"])
+            self.assertFalse(protected["effective"]["runtime"]["moss_flash_varlen"])
+
     def test_lokr_refinement_is_bounded_and_checks_effective_dispatch(self):
         self.params.update({"runtime.compute_mode": "fast_int8", "runtime.base_storage": "int8"})
         self.nodes["adapter"]["params"] = {"components.adapter": "lokr", "lokr.rank": 32, "lokr.factor": 8}

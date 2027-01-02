@@ -20,6 +20,9 @@ export function shareable(key: string, f: Field) {
     !f.path &&
     ![
       'data.subsets',
+      'data.stages',
+      'data.end_step',
+      'data.end_epoch',
       'data.slider_mode',
       'lora.groups',
       'lora.block_ranks',

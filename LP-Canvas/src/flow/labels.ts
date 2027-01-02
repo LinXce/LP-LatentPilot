@@ -10,6 +10,9 @@ export const labels: Record<string, string> = {
   offline: '仅使用本地模型',
   max_download_gib: '下载上限 (GiB)',
   directory: '数据目录',
+  'data.end_step': '结束步数',
+  'data.end_epoch': '结束轮次',
+  'data.stages': '数据集排布',
   slider_mode: '训练来源',
   slider_target: '中性提示词',
   slider_negative_dir: '负向图片目录',
@@ -165,6 +168,14 @@ export const labels: Record<string, string> = {
   tokenizer: 'Tokenizer',
   vae: 'VAE',
   timestep: '时间步采样',
+  moss_clean_end: 'Clean-end 低噪声采样',
+  moss_clean_min: '低噪声起始占比',
+  moss_clean_max: '低噪声占比上限',
+  moss_clean_window: '自适应窗口（步）',
+  moss_loss_by_noise: '按噪声区间统计损失',
+  moss_residual_interval: '残差诊断间隔（步）',
+  moss_fp32_residual: 'FP32 残差',
+  moss_residual_rotation: '在线残差旋转（实验）',
   sigma_mu: 'Sigma 均值',
   sigma_std: 'Sigma 标准差',
   sigma_cutoff: 'Sigma 截断上界',
@@ -200,6 +211,15 @@ export const labels: Record<string, string> = {
   ffn_chunk_rows: '前馈分块行数',
   ffn_gate_cache: '门控缓存',
   attention_backend: '注意力优先级',
+  moss_frozen_ffn: '冻结前馈融合',
+  moss_gate_gradient: '门控梯度编码',
+  moss_residual_fusion: '残差读写融合',
+  moss_cache_policy: '投影缓存分配',
+  moss_tile_order: '变长矩阵分块',
+  moss_lokr_backward: 'LoKr 因子反向',
+  moss_single_attention: '单图注意力反向',
+  moss_flash_varlen: 'Flash 变长注意力',
+  async_activation_offload: '异步激活卸载',
   weight_prefetch: '权重预取',
   activation_offload: '激活卸载',
   adaptive_cache: '自适应显存调度',
@@ -285,6 +305,7 @@ export const values: Record<string, string> = {
   text: '文本',
   paired: '配对图片',
   tags: '标签',
+  variants: '多长度 JSON',
   layout_json: '布局 JSON',
   fixed: '固定提示词',
   all: '全部投影',
@@ -296,6 +317,11 @@ export const values: Record<string, string> = {
   linear: '线性',
   cosine: '余弦',
   cosine_restarts: '余弦重启',
+  dual_cosine: '双段余弦重启',
+  cycle: '双轮周期',
+  cost: '按重算成本',
+  qkv: '注意力优先',
+  resident: '权重驻留优先',
   polynomial: '多项式',
   bf16: 'BF16',
   fp16: 'FP16',
@@ -303,6 +329,7 @@ export const values: Record<string, string> = {
   int8: 'INT8',
   fp8: 'FP8',
   nvfp4: 'NVFP4（实验）',
+  nf4: 'NF4（实验）',
   auto: '自动',
   balanced: '均衡',
   speed: '速度优先',
@@ -321,6 +348,8 @@ export const values: Record<string, string> = {
   forward: '仅前向',
   full: '前向与反向',
   off: '关闭',
+  progress: '随训练进度',
+  adaptive: '自适应',
   class: '类别图',
   preserve: '保持底模',
   restart: '重置',
@@ -334,6 +363,7 @@ export const values: Record<string, string> = {
   math: '数学实现',
 }
 export const quick: Record<string, string[]> = {
+  data_stage: ['data.end_step'],
   train_stage: [
     'training.max_steps',
     'training.learning_rate',
@@ -377,7 +407,7 @@ export const quick: Record<string, string[]> = {
   caption: ['data.caption_format', 'data.prefix', 'data.suffix', 'data.fixed_caption'],
   augment: ['data.flip', 'data.alpha_mask', 'data.mask_directory'],
   validation: ['data.validation_split', 'data.validation_every', 'data.validation_limit'],
-  grad_monitor: ['training.gradient_every', 'training.gradient_top_k'],
+  grad_monitor: ['training.gradient_every', 'training.gradient_top_k', 'training.moss_residual_interval'],
   buckets: ['data.resolution', 'data.buckets', 'data.bucket_step'],
   cache: [
     'runtime.vae_encode_cpu',
@@ -393,9 +423,11 @@ export const quick: Record<string, string[]> = {
     'runtime.lora_backward',
     'runtime.lokr_mix',
     'runtime.lokr_projection',
+    'runtime.moss_lokr_backward',
   ],
   int8_kernel: [
     'runtime.int8_gemm',
+    'runtime.moss_tile_order',
     'runtime.convrot',
     'runtime.int8_decode',
     'runtime.fp8_decode',
@@ -406,9 +438,19 @@ export const quick: Record<string, string[]> = {
     'runtime.moss_input_fusion',
     'runtime.nvfp4_backward',
   ],
-  ffn_kernel: ['runtime.ffn_chunk_rows', 'runtime.ffn_gate_cache'],
-  attention_kernel: ['runtime.attention_backend'],
-  norm_kernel: ['runtime.norm_rope'],
+  ffn_kernel: [
+    'runtime.ffn_chunk_rows',
+    'runtime.ffn_gate_cache',
+    'runtime.moss_cache_policy',
+    'runtime.moss_frozen_ffn',
+    'runtime.moss_gate_gradient',
+  ],
+  attention_kernel: [
+    'runtime.attention_backend',
+    'runtime.moss_flash_varlen',
+    'runtime.moss_single_attention',
+  ],
+  norm_kernel: ['runtime.norm_rope', 'runtime.moss_residual_fusion', 'runtime.moss_residual_rotation'],
   muon_kernel: [
     'training.muon_batch',
     'training.muon_update',
@@ -416,7 +458,7 @@ export const quick: Record<string, string[]> = {
     'training.muon_orthogonalization_precision',
     'training.adamw_update',
   ],
-  transfer: ['runtime.weight_prefetch'],
+  transfer: ['runtime.weight_prefetch', 'runtime.async_activation_offload'],
   precision: [
     'runtime.device',
     'runtime.compute_mode',
@@ -425,7 +467,12 @@ export const quick: Record<string, string[]> = {
     'training.adapter_precision',
     'runtime.kernel_profile',
   ],
-  dtypes: ['training.precision', 'training.adapter_precision', 'runtime.base_storage'],
+  dtypes: [
+    'training.precision',
+    'training.adapter_precision',
+    'runtime.base_storage',
+    'runtime.moss_fp32_residual',
+  ],
   schedule: [
     'training.schedule',
     'training.warmup_steps',
@@ -437,8 +484,8 @@ export const quick: Record<string, string[]> = {
   ],
   warmup: ['training.warmup_steps', 'training.warmup_ratio', 'training.warmup_start_ratio'],
   update_limits: ['training.weight_decay', 'training.max_grad_norm'],
-  noise: ['training.timestep', 'training.time_shift', 'training.sigma_mu'],
-  loss: ['training.loss', 'training.weighting', 'training.huber_delta'],
+  noise: ['training.timestep', 'training.time_shift', 'training.sigma_mu', 'training.moss_clean_end'],
+  loss: ['training.loss', 'training.weighting', 'training.huber_delta', 'training.moss_loss_by_noise'],
   ema: ['training.ema_window', 'training.ema_device'],
   prompts: ['sample.prompts', 'sample.negative_prompt', 'sample.seed'],
   model: ['components.base_model', 'model.root', 'model.offline'],
@@ -507,7 +554,8 @@ export function megapixels(width: number, height = width) {
   return Number(mp.toFixed(mp < 0.001 ? 4 : mp < 0.1 ? 3 : 2)) + ' MP'
 }
 
-export function display(value: unknown) {
+export function display(value: unknown, field?: unknown) {
+  if (field === 'data.caption_format' && value === 'auto') return tx('自动识别')
   const text = String(value ?? '')
   return Array.isArray(value)
     ? value.length

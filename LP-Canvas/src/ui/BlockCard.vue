@@ -1,5 +1,10 @@
 <script setup lang="ts">
 import { tx } from '../i18n/core.ts'
+import { dataStages, settingsText, stageBoundary } from '../flow/dataStages'
+import { endEpoch } from '../flow/dataStageUnits'
+import { epochRange, stepRange } from '../flow/dataTimeline'
+import DataStageStart from './DataStageStart.vue'
+import { datasetName } from '../library/datasetNames'
 import { cardSettings, detailRows } from '../flow/cardProperties'
 import { cardTransition } from './useCardPresentation'
 import { parameterSlot } from '../flow/parameterRows'
@@ -69,6 +74,25 @@ const props = defineProps<{
 const n = computed(() => props.n)
 const spec = computed(() => specs.value[n.value.kind])
 const title = computed(() => n.value.label || spec.value?.title || n.value.kind)
+// In overview mode there are no field rows. Keep adjacent branches distinguishable.
+const heading = computed(() => {
+  const block = n.value
+  if (block.label || !(props.compact || block.folded)) return title.value
+  if (block.kind === 'subset') {
+    const path = effective(doc.value, block)['data.directory']
+    if (typeof path === 'string') return datasetName(path, block.dataset_id) || title.value
+  }
+  if (block.kind === 'dataset') return title.value + ' · ' + settingsText(doc.value, block)
+  if (block.kind === 'data_stage') {
+    const range = stageBoundary(doc.value, block).current
+    if (range)
+      return range.unit === endEpoch
+        ? epochRange(range.start, range.end)
+        : stepRange(range.start, range.end)
+  }
+  return title.value
+})
+const windows = computed(() => (n.value.kind === 'data_schedule' ? dataStages(doc.value, n.value) : []))
 const training = computed(() => n.value.kind === 'train')
 const preview = computed(() => (n.value.kind === 'preview' ? previewFor(n.value.id) : undefined))
 const modules = computed(() => parts(doc.value, n.value, specs.value))
@@ -154,7 +178,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
   >
     <header>
       <component :is="icons[n.kind] || icons.unknown" :size="19" />
-      <strong :title="compact && !n.label ? undefined : title">{{ title }}</strong>
+      <strong :title="compact && heading === title && !n.label ? undefined : heading">{{ heading }}</strong>
       <DatasetPreviewButton
         v-if="!compact && editable && n.kind === 'subset'"
         icon-only
@@ -240,6 +264,7 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
       >
         <div v-if="rows.length" :class="training ? 'train-meta' : 'properties'">
           <StrategyPicker v-if="n.kind === 'runtime'" :node="n" compact />
+          <DataStageStart v-if="n.kind === 'data_stage'" :node="n" compact />
           <InlineField
             v-for="r in rows"
             :key="r.owner.id + '-' + (r.interval?.steps ?? parameterSlot(r.key))"
@@ -254,6 +279,21 @@ function sizeTo(key: 'card_width' | 'card_scale', value: number) {
             :summary="r.summary"
             @open="emit('editSettings', r.owner.id, r.key)"
           />
+        </div>
+        <div v-else-if="n.kind === 'data_schedule'" class="properties">
+          <span class="prop">
+            {{
+              windows.length
+                ? windows[0].unit === endEpoch
+                  ? tx('{0} 个阶段 · 共 {1} 轮', windows.length, windows.at(-1)!.end)
+                  : tx('{0} 个阶段 · 共 {1} 步', windows.length, windows.at(-1)!.end)
+                : tx('连接数据集阶段')
+            }}
+          </span>
+          <button class="prop" @click="select(n.id)">
+            {{ tx('查看排布') }}
+            <ChevronsRight :size="15" />
+          </button>
         </div>
         <div v-else-if="n.kind === 'comparison'" class="properties">
           <span class="prop">

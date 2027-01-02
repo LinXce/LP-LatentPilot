@@ -156,7 +156,7 @@ def _scan(run, report):
     timed = set()
 
     def expected(step):
-        epoch, offset = cursor(step, run.batches, args.get("gradient_accumulation_steps", 1))
+        epoch, offset = cursor(step, run.batches, args.get("gradient_accumulation_steps", 1), run.data_stages)
         scheduled = save_due(args, step, epoch, not offset, run.target)
         if step in timed:
             return scheduled[0], True

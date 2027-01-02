@@ -4,6 +4,8 @@
 
 **简体中文**　·　[English](README.en.md)
 
+**[下载安装包 · GitHub Releases](https://github.com/LinXce/LP-LatentPilot/releases)**　·　**[从源码安装与更新](#从源码启动)**
+
 在本机训练 **LoRA、DoRA、LoKr、LoHa 和 BOFT**，支持 **MOSS-Image、Anima 和 Krea 2**。  
 简洁配置、训练面板和节点画布共用一份工作流。先填常用参数，再按需细调训练层、显存和输出。
 
@@ -18,6 +20,8 @@
 ## 第一次训练
 
 已有 ComfyUI 模型时，直接登记本机路径即可。扫描不会复制权重，训练时也无需启动 ComfyUI。安装包面向单张 **NVIDIA CUDA 显卡**，请自行准备底模和图片。
+
+从 [Releases](https://github.com/LinXce/LP-LatentPilot/releases) 的 **Assets** 选择对应系统的安装器。如果页面为空或没有对应文件，请按[源码安装](#从源码启动)操作。GitHub 的 **Code → Download ZIP** 和 **Source code** 都只提供源码，不能作为程序更新包。
 
 - **[Windows x64](docs/Windows安装.md)**　首次双击 `LP-LatentPilot-Install.exe`，按向导安装依赖。以后打开安装目录中的 `LP-LatentPilot.exe`。
 - **[Linux x86_64](docs/Linux安装.md)**　以普通用户身份执行 `sh ./实际文件名.run`，把文件名替换为你收到的安装包名。安装后默认运行 `~/LP-LatentPilot/LP-LatentPilot`。
@@ -101,7 +105,38 @@
 
 ## 从源码启动
 
-以下步骤适用于 Windows x64、PowerShell 7、Python 3.12、uv 和 Node.js 22.18+。先在 `LP-Trainer` 按[安装与检查](LP-Trainer/README.md#安装与检查)安装 CUDA 13.0 依赖和可编辑引擎，再在**项目根目录**运行以下命令。
+Windows x64 和 Linux x86_64 共用一套命令。准备 64 位 Python 3.12、uv、Node.js 22.18+ 和 npm，训练需兼容 CUDA 13.0 的 NVIDIA 驱动。Linux 可将下文的 `python` 换成 `python3.12`。
+
+推荐用 Git 克隆。也可直接解压源码 ZIP，进入含 `tools/source.py` 的项目根目录，从第三行开始执行。
+
+```sh
+git clone https://github.com/LinXce/LP-LatentPilot.git
+cd LP-LatentPilot
+python tools/source.py install
+python tools/source.py start
+```
+
+安装命令核对平台依赖清单，优先使用镜像，校验下载后在项目内准备 Python 环境。画布在临时目录构建，保留开发用的 `node_modules`。第二次可复用匹配的环境与画布。启动后会打开浏览器，关闭标签页仍会保留服务。可用 `start --no-open` 仅启动服务。
+
+### 更新与本地修改
+
+| 你使用的版本 | 如何更新 |
+| --- | --- |
+| Git 克隆 | 在项目根目录运行 `python tools/source.py check`。检查只获取上游记录。确认后正常退出训练器与服务，运行 `python tools/source.py update`，再用 `start` 启动 |
+| 源码 ZIP | 将新版解压到新目录，运行 `install`。保留原目录和工作区，确认数据迁移完毕再清理 |
+| Windows 安装版 | 在「设置 → 软件更新」点「检查 GitHub 更新」→「下载并准备更新」→「安装并重启」。软件会自行联网获取更新，已有本地 `…-Update.zip` 时也可直接选择 |
+| Linux 安装版 | 下载新的 `.run`，选择独立新目录。保留旧安装和工作区 |
+
+**有自定义改动时**，先查看 `git status`。更新工具只对跟踪 `origin/main` 的干净分支做快进。已暂存或未暂存的修改、分支分叉、隐藏的索引条目、上游新增路径与本机文件重名都会中止更新。工具不会自动 stash、重置分支或清理未跟踪文件。长期维护的改动建议保存在个人分支，合并上游后运行 `install` 重建。手动 `git pull` 会绕过这些检查，[Git 默认可能覆盖被忽略的同名文件](https://git-scm.com/docs/git-merge)。
+
+工具不会清空 `user/`、`workflows/`、`output/`、`cache/` 或模型目录。手工改过的 `LP-Canvas/dist` 请先另存，长期改动放在源码中。依赖不匹配时用系统 Python 执行 `install --renew-env` 或 `update --renew-env`。被替换的环境和画布保存在 `local/source-backups/`。自编译的桌面启动器需单独重建。
+
+只想获取安装器时，可在源码根目录运行 `python tools/source.py download`，或加 `--platform windows` / `--platform linux`。命令只下载并核对 GitHub 正式版附件，默认存入 `local/downloads/`，不会自动运行或覆盖不同内容的文件。
+
+<details>
+<summary>手动配置 Windows 开发环境与独立桌面启动器</summary>
+
+手动开发流程使用 PowerShell 7。先在 `LP-Trainer` 按[安装与检查](LP-Trainer/README.md#安装与检查)安装 CUDA 13.0 依赖和可编辑引擎，再在**项目根目录**运行以下命令。手动构建会重建 `node_modules` 和 `dist`。
 
 ```powershell
 uv pip install --python .\LP-Trainer\.venv\Scripts\python.exe -r .\LP-Trainer\requirements-service-win-cu130.txt
@@ -113,14 +148,16 @@ npm --prefix .\LP-Canvas run build
 
 只想离线编辑可在构建后打开 `LP-Canvas/dist/index.html`。访问本机文件、预检和训练需要引擎服务。要构建独立桌面启动器，安装 MSVC x64 C++20 工具和 Windows 11 SDK，在根目录运行 `python -B tools\launcher\build.py`。首次构建会获取 WebView2 SDK，详见[启动器开发说明](CONTRIBUTING.md#launcher)。
 
+</details>
+
 ## 项目与文档
 
 | 组件 | 版本 | 职责 |
 | --- | --- | --- |
-| [LP-Canvas](LP-Canvas/README.md) | 0.4.63 | 画布、简洁配置、训练面板与任务监视。[55 类节点，232 个可配置参数](LP-Canvas/docs/用户节点手册.md#节点索引)。 |
-| [LP-Trainer](LP-Trainer/README.md) | 0.6.57 | 本机训练引擎、命令行和 API。支持原生 TOML 独立运行。 |
+| [LP-Canvas](LP-Canvas/README.md) | 0.4.70 | 画布、简洁配置、训练面板与任务监视。[57 类节点，251 个可配置参数](LP-Canvas/docs/用户节点手册.md#节点索引)。 |
+| [LP-Trainer](LP-Trainer/README.md) | 0.6.63 | 本机训练引擎、命令行和 API。支持原生 TOML 独立运行。 |
 
-引擎 **v0.6.57** · 本地 API v1 · 工作流格式 1 · 配置格式 1。安装包版本可能与源码不同，以底栏连接信息为准。
+引擎 **v0.6.63** · 本地 API v1 · 工作流格式 1 · 配置格式 1。安装包版本可能与源码不同，以底栏连接信息为准。
 
 - **使用与排错**　[常见问题](LP-Canvas/docs/功能与使用指南.md#常见问题) · [诊断与恢复](LP-Trainer/docs/09-诊断与故障恢复.md) · [训练性能分析](LP-Canvas/docs/用户节点手册.md#训练性能分析)
 - **底模指南**　[MOSS](LP-Trainer/docs/05-MOSS训练指南.md) · [Anima](LP-Trainer/docs/17-Anima.md) · [Krea 2](LP-Trainer/docs/18-Krea2.md)

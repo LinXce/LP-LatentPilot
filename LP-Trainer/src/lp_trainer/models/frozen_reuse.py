@@ -43,23 +43,27 @@ class Slot:
         self.size = 0
 
     def capture(self, key, state, projections):
+        from .nf4 import NF4Projection
         from .nvfp4_storage import PackedProjection
         from .quant import FrozenProjection
 
         self.clear()
         # Save format data only. A live module may have tables, a prefetch
         # window or native dispatch objects that belong to this run alone.
-        if any(type(layer) not in (FrozenProjection, PackedProjection) for layer in projections.values()):
+        if any(type(layer) not in (FrozenProjection, PackedProjection, NF4Projection) for layer in projections.values()):
             return
         raw = {}
         for k, layer in projections.items():
             buffers = layer.state_dict()
-            if type(layer) is PackedProjection:
+            if type(layer) is NF4Projection:
+                if set(buffers) != {"weight", "block"}:
+                    return
+            elif type(layer) is PackedProjection:
                 if set(buffers) != {"weight", "block", "factor"}:
                     return
             elif not buffers.keys() <= {"weight", "scale", "relative", "levels"}:
                 return
-            raw[k] = buffers, layer.rotation, layer.embedding, layer.compute_dtype
+            raw[k] = buffers, layer.rotation, layer.embedding, layer.compute_dtype, layer.in_features
         tensors = [*state.values(), *(t for row in raw.values() for t in row[0].values())]
         size = sum(t.nbytes for t in tensors)
         # Quantized offloaded projections already live in RAM. Retain their detached
@@ -91,6 +95,7 @@ class Slot:
     def take(self, key, keep, placement=None):
         import torch
 
+        from .nf4 import NF4Projection
         from .nvfp4_storage import PackedProjection
         from .quant import FrozenProjection
 
@@ -119,11 +124,13 @@ class Slot:
                 return placement[0] if name.startswith(placement[1]) else placement[2]
             return None
 
-        def layer(name, buffers, rotation, embedding, dtype):
+        def layer(name, buffers, rotation, embedding, dtype, width):
             target = where(name, buffers)
             if "block" not in buffers:
                 return FrozenProjection(**restore(buffers, target), rotation=rotation, embedding=embedding,
                                         dtype=dtype)
+            if "factor" not in buffers:
+                return NF4Projection(**restore(buffers, target), width=width, dtype=dtype)
             # Stored block scales are in logical row order. Validate them on
             # host before copying, avoiding per-layer GPU reductions and syncs.
             guard()
@@ -172,7 +179,7 @@ def reuse(model, part, kind, device, dtype, on_cpu, storage, streamed, accelerat
     slot, keep = context
     placement = None
     counts = part.get("projection_formats") or {}
-    if accelerated and (storage in ("int8", "fp8", "nvfp4") or set(counts) == {"NVFP4"}):
+    if accelerated and (storage in ("int8", "fp8", "nvfp4", "nf4") or set(counts) == {"NVFP4"}):
         import torch
 
         if torch.device(device).type == "cuda":

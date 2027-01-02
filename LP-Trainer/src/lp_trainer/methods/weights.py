@@ -24,8 +24,37 @@ def export_tensor(value, precision, key):
     return data.contiguous()
 
 
+def _verify(saved, state, metadata):
+    """Validate the actual on-disk representation before the atomic rename."""
+    if set(saved.keys()) != state.keys() or saved.metadata() != metadata:
+        raise UserError("导出文件键或元数据校验失败")
+    zero = set()
+    peak = elements = 0
+    for key, expected in state.items():
+        tensor = saved.get_tensor(key)
+        # torch.equal alone accepts different dtypes with identical values.
+        if tensor.dtype != expected.dtype or not torch.equal(tensor, expected):
+            raise UserError(f"导出文件回读不一致 {key}")
+        if not tensor.numel():
+            raise UserError(f"导出文件包含空张量 {key}")
+        lo, hi = torch.aminmax(tensor)
+        maximum = max(abs(lo.item()), abs(hi.item()))
+        if not math.isfinite(maximum):
+            raise UserError(f"导出文件含非有限值 {key}")
+        if key.endswith(".alpha"):
+            continue
+        elements += tensor.numel()
+        peak = max(peak, maximum)
+        if not maximum and not key.endswith(".dora_scale"):
+            # A zero factor is a diagnostic, not a failed training run.
+            prefix = key.removesuffix(".weight").rsplit(".", 1)[0]
+            zero.add(prefix)
+    return dict(verified=True, tensors=len(state), elements=elements, max_abs=peak,
+                zero_factor_layers=len(zero))
+
+
 def export_weights(directory, name, targets, step, run_id, *, component, method, final=False,
-                   ema=None, adapter_revision=1, precision="bf16", slider=None, comfy=None):
+                   ema=None, adapter_revision=1, precision="bf16", slider=None, comfy=None, audit=None):
     state = {}
     for key, layer in targets.items():
         prefix = component.export_prefix(key)
@@ -39,11 +68,11 @@ def export_weights(directory, name, targets, step, run_id, *, component, method,
         state[f"{prefix}.alpha"] = torch.tensor(layer.alpha, dtype=torch.float32)
     return write_export(directory, name, state, step, run_id, component=component, method=method,
                         final=final, is_ema=ema is not None, adapter_revision=adapter_revision,
-                        layers=len(targets), precision=precision, slider=slider, comfy=comfy is not None)
+                        layers=len(targets), precision=precision, slider=slider, comfy=comfy is not None, audit=audit)
 
 
 def write_export(directory, name, state, step, run_id, *, component, method, final,
-                 is_ema, adapter_revision, layers, precision="bf16", slider=None, comfy=False):
+                 is_ema, adapter_revision, layers, precision="bf16", slider=None, comfy=False, audit=None):
     """Use the same serialization and round-trip checks for training and recovery."""
     suffix = ("-ema" if is_ema else "") + ("" if final else f"-step_{step:08d}")
     path = directory / "exports" / f"{name}{suffix}.safetensors"
@@ -54,26 +83,25 @@ def write_export(directory, name, state, step, run_id, *, component, method, fin
     if method == "lora" and any(key.endswith(".dora_scale") for key in state):
         extra["lp_dora"] = "comfy_base" if comfy else "direction"
     with atomic_file(path, replace=False) as temp:
-        save_file(state, temp, metadata={
+        metadata = {
             **extra,
             "base_model": component.id, "architecture": component.architecture,
             "adapter": method, "adapter_revision": str(adapter_revision),
             "variant": component.variant, "format": "pt", "output_precision": precision,
             "lp_trainer_version": __version__, "step": str(step), "run_id": run_id,
             "final": str(final).lower(), "network_type": method, "ema": str(is_ema).lower(),
-        })
+        }
+        save_file(state, temp, metadata=metadata)
         with safe_open(temp, framework="pt") as saved:
-            if set(saved.keys()) != state.keys():
-                raise UserError("导出文件键校验失败")
-            for k, v in state.items():
-                if not torch.equal(v, saved.get_tensor(k)):
-                    raise UserError(f"导出文件回读不一致 {k}")
+            inspection = _verify(saved, state, metadata)
     write_json(path.with_suffix(".json"),
-               {**extra, "run_id": run_id, "step": step, "final": final, "sha256": sha256(path),
+               {**extra, "verification": inspection, "run_id": run_id, "step": step, "final": final, "sha256": sha256(path),
                 "path": path.name, "layers": layers, "ema": is_ema, "precision": precision,
                 "base_model": component.id, "architecture": component.architecture,
                 "variant": component.variant, "adapter": method, "adapter_revision": adapter_revision},
                replace=False)
+    if audit is not None:
+        audit.update(inspection)
     return path
 
 

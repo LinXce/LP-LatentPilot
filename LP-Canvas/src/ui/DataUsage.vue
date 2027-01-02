@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepRange } from '../flow/dataTimeline'
 import { uiLocale, tx } from '../i18n/core.ts'
 import { computed, ref } from 'vue'
 import type { Plan } from '../flow/checkReport'
@@ -6,6 +7,7 @@ import { megapixels } from '../flow/labels'
 
 const props = defineProps<{
   plan: Plan
+  sourceNames: string[]
   resumed: boolean
   detail: boolean
   perEpoch: boolean
@@ -17,7 +19,13 @@ const sources = computed(() =>
     // Older engines may include their default step count in dataset-only statistics.
     const amount = props.perEpoch ? s.per_epoch : s.remaining
     const share = Math.min(100, (100 * amount) / Math.max(1, total.value))
-    return { ...s, amount, share, approximate: props.perEpoch ? s.uncertain : s.estimated }
+    return {
+      ...s,
+      name: props.sourceNames[s.index - 1] || s.name,
+      amount,
+      share,
+      approximate: props.perEpoch ? s.uncertain : s.estimated,
+    }
   }),
 )
 const shapes = computed(() => [...(props.plan.by_resolution ?? [])].sort((a, b) => b.raw - a.raw))
@@ -42,7 +50,10 @@ const fmt = (n: number) => n.toLocaleString(uiLocale(), { maximumFractionDigits:
     <div class="data-list">
       <div v-for="s in sources" :key="s.index" class="data-row">
         <div class="source-name">
-          <strong :title="s.name">{{ s.index }} · {{ s.name || tx('数据集') }}</strong>
+          <strong :title="s.name">
+            {{ s.stage_start ? stepRange(s.stage_start, s.stage_end) : s.index }} ·
+            {{ s.name || tx('数据集') }}
+          </strong>
           <span v-if="s.files" :class="{ skipped: !s.amount && !s.approximate }">
             {{ tx('{0}{1} 次 · {2}%', s.approximate ? tx('约 ') : '', fmt(s.amount), s.share.toFixed(1)) }}
           </span>
@@ -85,7 +96,11 @@ const fmt = (n: number) => n.toLocaleString(uiLocale(), { maximumFractionDigits:
   </details>
   <details v-if="shapes.length" class="shape-stats" :open="detail || !!plan.dropped">
     <summary>
-      {{ tx('{0} 个分桶 · 每轮使用 {1} 份', shapes.length, fmt(plan.examples)) }}
+      {{
+        plan.data_stages?.length
+          ? tx('{0} 个分桶 · 各阶段各计一轮', shapes.length)
+          : tx('{0} 个分桶 · 每轮使用 {1} 份', shapes.length, fmt(plan.examples))
+      }}
       <template v-if="plan.dropped">{{ tx('· 跳过 {0} 份', fmt(plan.dropped)) }}</template>
     </summary>
     <label v-if="plan.dropped">

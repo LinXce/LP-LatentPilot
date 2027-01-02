@@ -82,7 +82,7 @@ class AnimaSession(FlowSession):
                  modulation_bytes=modulation, retained_attention_blocks=partial)
         self.warn_memory(free, need)
         model = self.load_transformer(load_dit, dtype, self.offloaded)
-        self.fused |= hasattr(self, "nvfp4_usage")
+        self.fused |= hasattr(self, "nvfp4_usage") or hasattr(self, "nf4_usage")
         self.model = model
         model.gradient_checkpointing = cfg["training"]["gradient_checkpointing"] and not eager
         model.activation_offload = runtime["activation_offload"]

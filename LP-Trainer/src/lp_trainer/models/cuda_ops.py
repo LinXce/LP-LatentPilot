@@ -85,7 +85,12 @@ def can_gate(x):
     return _bf16_cuda(x) and x.ndim > 0 and x.is_contiguous() and x.size(-1) == 16384
 
 
-def gate_gradient(x, grad, kernel):
+def gate_gradient(x, grad, kernel, encoding=None):
+    if encoding:
+        plan, base = encoding
+        value = plan.gradient(base, True, x, grad)
+        if value is not None:
+            return value
     result = torch.empty_like(x)
     _launch(kernel, grad.numel(), x, grad.contiguous(), result)
     return result
@@ -93,7 +98,8 @@ def gate_gradient(x, grad, kernel):
 
 class PackedGate(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x, kernels):
+    def forward(ctx, x, kernels, encoding=None):
+        ctx.encoding = encoding
         if not can_gate(x):
             raise UserError("融合门控要求连续的 CUDA BF16 双通道输入")
         ctx.save_for_backward(x)
@@ -106,7 +112,7 @@ class PackedGate(torch.autograd.Function):
     @once_differentiable
     def backward(ctx, grad):
         x, = ctx.saved_tensors
-        return gate_gradient(x, grad, ctx.kernel), None
+        return (gate_gradient(x, grad, ctx.kernel, ctx.encoding), None, None)[:len(ctx.needs_input_grad)]
 
 
 def _encode_rows(rows, scale, backward, kernels, codes, steps):
@@ -344,13 +350,22 @@ def int8_product(x, module, backward, *, parts=None, lora=None):
     plan = getattr(module, "gemm_plan", None) if module.training else None
     direct = getattr(plan, "input_gradient", None) if backward and parts is None else None
     if direct is not None:
-        if getattr(plan, "gradient_rows", 0):
+        encoded = None
+        if hasattr(x, "_lp_row_codes"):
+            from ..kernels.moss_boundary import take_gradient
+            encoded = take_gradient(x, module)
+        if encoded is None and getattr(plan, "gradient_rows", 0):
             out = plan.stream_native(x, module, lora)
             if out is not None:
                 if report:
                     report.inverse["int8_gemm"] += 1
                 return out.view(*x.shape[:-1], -1)
-        codes, rhs, steps, scale = int8_operands(x, module, True, native_rhs=True)
+        if encoded is not None:
+            codes, steps = encoded
+            rhs = module.stored_weight(x.device)
+            scale = module.scale
+        else:
+            codes, rhs, steps, scale = int8_operands(x, module, True, native_rhs=True)
         out = direct((codes, rhs, steps, scale), module, lora=lora)
         if out is not None:
             if report:

@@ -17,6 +17,23 @@ except ImportError:
 
 
 class LibraryTests(unittest.TestCase):
+    def test_dataset_choices_are_small_and_current(self):
+        first = self.service.save(self.data)
+        extra = self.folder / "photos"
+        extra.mkdir()
+        ref = self.roots.add("data", extra)
+        self.service.save(dict(kind="dataset", name="目录组",
+                               collection=dict(primary=0, entries=[
+                                   dict(name="甲", params=self.data["payload"]),
+                                   dict(name="乙", params={"data.directory":ref, "data.caption_format":"auto"})])))
+        self.service.save(self.paths)
+        rows = self.service.dataset_choices()
+        self.assertEqual(len(rows), 3)
+        self.assertEqual({(r["name"], r["entry"]) for r in rows}, {("集合 A", ""), ("目录组", "甲"), ("目录组", "乙")})
+        self.assertTrue(all(set(r) == {"id", "revision", "index", "ref", "name", "entry"} for r in rows))
+        self.service.save({**self.data, "name":"新名称", "id":first["id"], "revision":1})
+        self.assertEqual(next(r["name"] for r in self.service.dataset_choices() if r["id"]==first["id"]), "新名称")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

@@ -41,6 +41,7 @@ const sources = computed(() => {
     v-if="single?.f.path && !readonly && single.allowed"
     direct
     :field="single.key"
+    :host="node"
     :value="single.value"
     @change="setField(node, single!.key, $event)"
     @close="$emit('close')"

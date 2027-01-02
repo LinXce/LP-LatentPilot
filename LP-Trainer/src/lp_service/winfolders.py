@@ -1,4 +1,4 @@
-"""Windows IFileOpenDialog multi-folder picker, used only by the isolated picker process."""
+"""Windows folder dialogs and their desktop owner."""
 
 import ctypes as ct
 from contextlib import contextmanager
@@ -31,7 +31,38 @@ def _output(func, *args):
         _call(item, 2)  # IUnknown::Release
 
 
-def choose(owner):
+def _matches(user, hwnd, instance):
+    name = ct.create_unicode_buffer(96)
+    return (hwnd and user.GetClassNameW(_PTR(hwnd), name, len(name))
+            and name.value == "LPLatentPilot." + instance)
+
+
+def foreground_owner(instance):
+    """Accept only the foreground desktop for this service, never a browser-supplied HWND."""
+    user = ct.WinDLL("user32")
+    user.GetForegroundWindow.restype = _PTR
+    hwnd = user.GetForegroundWindow()
+    if (_matches(user, hwnd, instance) and not user.IsIconic(_PTR(hwnd))
+            and user.IsWindowEnabled(_PTR(hwnd))):
+        return hwnd
+    return None
+
+
+@contextmanager
+def picker_owner(instance):
+    """A terminated IFileDialog process cannot re-enable its modal owner."""
+    hwnd = foreground_owner(instance) if instance else None
+    try:
+        yield (instance,) if hwnd else ()
+    except Exception:
+        if hwnd:
+            user = ct.WinDLL("user32")
+            if _matches(user, hwnd, instance) and not user.IsWindowEnabled(_PTR(hwnd)):
+                user.EnableWindow(_PTR(hwnd), True)
+        raise
+
+
+def choose(owner, *, multiple=True, title="选择模型目录 · 可按 Ctrl 或 Shift 多选"):
     ole = ct.WinDLL("ole32")
     _checked(ole.CoInitializeEx(None, 2))  # COINIT_APARTMENTTHREADED
     try:
@@ -41,8 +72,9 @@ def choose(owner):
             options = _UINT()
             _checked(_call(dialog, 10, ct.pointer(options)))
             # FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | FOS_PATHMUSTEXIST
-            _checked(_call(dialog, 9, _UINT(options.value | 0x20 | 0x40 | 0x200 | 0x800)))
-            _checked(_call(dialog, 17, ct.c_wchar_p("选择模型目录 · 可按 Ctrl 或 Shift 多选")))
+            flags = options.value | 0x20 | 0x40 | 0x800
+            _checked(_call(dialog, 9, _UINT(flags | 0x200 if multiple else flags & ~0x200)))
+            _checked(_call(dialog, 17, ct.c_wchar_p(title)))
             result = _call(dialog, 3, _PTR(owner))
             if result & 0xffffffff == 0x800704c7:
                 return []

@@ -45,10 +45,12 @@ def advertise(app, home: Path, port: int, canvas: Path | None):
         "picker": app.state.roots.allow_picker,
     }
     app.state.instance = record["instance"]
+    app.state.roots.desktop_instance = record["instance"]
     write_json(path, record, replace=previous is not None)
     try:
         yield
     finally:
+        app.state.roots.desktop_instance = ""
         # Never remove another file if a user replaced the descriptor.
         try:
             if descriptor(home) == record:

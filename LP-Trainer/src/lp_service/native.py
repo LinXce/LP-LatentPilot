@@ -6,6 +6,7 @@ from pathlib import Path
 
 from lp_trainer.components.registry import REGISTRY
 from lp_trainer.config import fields_for, parse_value
+from lp_trainer.data import arrangement
 from lp_trainer.data.size import active_size
 from lp_trainer.phases import field_name, validate_stages
 
@@ -58,9 +59,9 @@ def _split(raw, base, roots, fields):
         require(isinstance(options, dict), f"无效的配置段 {section}")
         for sub, value in options.items():
             key = section + "." + sub
-            require(key in fields, f"不支持的配置项 {key}", field=key)
+            require(key in fields and fields[key]["owner"] != "data_stage", f"不支持的配置项 {key}", field=key)
             spec = fields[key]
-            if key in ("data.subsets", "lora.groups", "training.stages", "training.stage_optimizer"):
+            if key in ("data.subsets", "data.stages", "lora.groups", "training.stages", "training.stage_optimizer"):
                 continue
             require(
                 key != "output.directory",
@@ -195,7 +196,48 @@ def import_native(roots, content, base_ref=None):
                                params=params, x=690 + 306 * (i - 1), y=0))
             edges.append(dict(sink, target=name))
             sink["source"] = name
+    windows = raw.get("data", {}).get("stages", [])
+    require(isinstance(windows, list), "data.stages 需要阶段列表")
+    if windows:
+        require(items and "slider" not in grouped, "数据集排布不能与 Slider LoRA 混用")
+        _restore_schedule(blocks, edges, selected, windows, items, training, phases)
     name = grouped["output"].get("output.name", "导入的训练")
     return dict(
         format=1, id=uuid.uuid4().hex, name=name, target="train", revision=1, nodes=blocks, edges=edges
     )
+
+
+def _restore_schedule(blocks, edges, selected, windows, items, training, phases):
+    """Expand numeric source references into links, never unbound nested paths."""
+    template = next(block for block in blocks if block["kind"] == "dataset")
+    params = template["params"]
+    fields = fields_for(selected)
+    settings = {"stages": windows, "subsets": items}
+    for key in (active_size(params), "data.buckets", "data.bucket_step"):
+        settings[key[5:]] = params.get(key, fields[key].default)
+    arrangement.normalize(settings, fields, selected.model.stride)
+    arrangement.duration(settings, {"max_epochs": 0, **training, "stages": phases},
+                         {"training." + key for key in training})
+    require(len(blocks) + 2 * len(windows) <= MAX_NODES, "数据集排布节点过多")
+    blocks.remove(template)
+    edges[:] = [e for e in edges if e["source"] != "dataset" and e["target"] != "dataset"]
+    for block in blocks:
+        if block["x"] >= 700:
+            block["x"] += 640
+        if block["kind"] in ("optimizer", "runtime", "sample", "prompts", "weights", "state"):
+            block["y"] += 270 * (len(windows) - 1)
+    common = {k: v for k, v in params.items() if k[5:] not in arrangement.PROCESSING}
+    for i, row in enumerate(settings["stages"]):
+        processor, stage = f"process{i}", f"dataStage{i}"
+        geometry = {"data." + k: row[k] for k in arrangement.PROCESSING if k in row}
+        blocks.append(dict(id=processor, kind="dataset", version=1, params={**common, **geometry},
+                           x=334, y=258 + i * 270))
+        for source in row["sources"]:
+            edges.append(dict(source=f"set{source - 1}", target=processor, port="subset", out="subset"))
+        unit = arrangement.endpoint(row)
+        blocks.append(dict(id=stage, kind="data_stage", version=1,
+                           params={"data." + unit: row[unit]}, x=650, y=258 + i * 270))
+        edges.append(dict(source=processor, target=stage, port="data", out="data"))
+        edges.append(dict(source=stage, target="dataSchedule", port="data_stage", out="data_stage"))
+    blocks.append(dict(id="dataSchedule", kind="data_schedule", version=1, params={}, x=969, y=258))
+    edges.append(dict(source="dataSchedule", target="train", port="data", out="scheduled_data"))

@@ -124,7 +124,11 @@ export function fieldExplanation(key: string, field: Field) {
   if (key === 'data.validation_split')
     return tx('按比例从训练数据中划分验证图片，0 关闭，也可以指定只用于验证的目录。')
   if (key === 'data.directory')
-    return tx('选择存放训练图片和文本标签的目录。使用固定提示词时可省略标签文件。')
+    return tx('从数据集管理中选用，或指定图片与同名标签所在的本地目录。固定提示词无需标签文件。')
+  if (key === 'data.caption_format')
+    return tx(
+      '新建时默认自动识别，逐张解析文本、标签、MOSS 布局或多长度 JSON。旧配置省略此项时仍按文本读取。',
+    )
   if (key === 'output.export_ema')
     return tx('启用 EMA 平滑后可额外导出一份 -ema 权重。旧工作流省略此项时跟随平滑设置。')
   if (isDuration(key))

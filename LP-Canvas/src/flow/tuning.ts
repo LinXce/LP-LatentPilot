@@ -13,6 +13,8 @@ export const fieldsForTuning = [
   'weight_prefetch',
   'prefetch_batches',
   'attention_backend',
+  'moss_flash_varlen',
+  'async_activation_offload',
   'compute_mode',
   'nvfp4_backward',
   'ffn_gate_cache',
@@ -24,6 +26,13 @@ export const fieldsForTuning = [
   'convrot',
   'norm_rope',
   'int8_decode',
+  'moss_frozen_ffn',
+  'moss_gate_gradient',
+  'moss_residual_fusion',
+  'moss_cache_policy',
+  'moss_tile_order',
+  'moss_lokr_backward',
+  'moss_single_attention',
 ] as const
 
 export const strategies = messageMap({
@@ -34,6 +43,20 @@ export const strategies = messageMap({
   activations: '激活缓存',
   overlap: '关闭权重预取',
   attention: '注意力后端',
+  moss_frozen_ffn: '冻结前馈融合',
+  moss_gate_gradient: '门控梯度编码',
+  moss_residual_fusion: '残差读写融合',
+  moss_tile_order: '变长矩阵分块',
+  moss_lokr_backward: 'LoKr 因子反向',
+  moss_single_attention: '单图注意力反向',
+  moss_cache_qkv: '注意力优先',
+  moss_cache_cost: '按重算成本',
+  moss_cache_resident: '权重驻留优先',
+  moss_cache_legacy: '原有投影缓存',
+  moss_combined: 'MOSS 算子组合',
+  moss_packed_replay: '变长注意力与投影缓存',
+  moss_flash_varlen: '切换 Flash 变长注意力',
+  async_activation_offload: '切换异步激活卸载',
   bf16: 'BF16 加速',
   nvfp4: 'NVFP4 反向',
   midpoint: '缩减激活缓存',
@@ -56,6 +79,8 @@ interface BatchPlan {
   batch: number
   accumulation: number
   steps_per_epoch: number
+  dataset_stage_count?: number
+  total_epochs?: number
   total_steps: number
   examples: number
   dropped: number
@@ -74,8 +99,23 @@ export function batchImpact(job?: Tuning, trial?: Trial) {
   if (!source || !trial?.batch || !trial.accumulation || trial.id === 'current') return ''
   const diff = (title: string, before: number, after?: number) =>
     after == null || before === after ? '' : `${title} ${before} → ${after}`
+  const batch = diff(
+    tx('有效批量上限'),
+    source.batch * source.accumulation,
+    trial.batch * trial.accumulation,
+  )
+  // No single per-epoch count represents a run that changes data sources.
+  if (source.dataset_stage_count && source.total_epochs) {
+    return [
+      batch,
+      diff(tx('总轮次'), source.total_epochs, trial.total_epochs),
+      diff(tx('总步数'), source.total_steps, trial.total_steps),
+    ]
+      .filter(Boolean)
+      .join('，')
+  }
   return [
-    diff(tx('有效批量上限'), source.batch * source.accumulation, trial.batch * trial.accumulation),
+    batch,
     diff(tx('每轮样本'), source.examples, trial.examples),
     diff(tx('每轮步数'), source.steps_per_epoch, trial.steps_per_epoch),
     diff(tx('总步数'), source.total_steps, trial.total_steps),

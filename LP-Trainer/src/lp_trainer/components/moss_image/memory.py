@@ -10,7 +10,7 @@ from ...models import grouped
 from ...models.inputs import canonical_key
 from ...models.moss_layout import PROJECTIONS, SPLIT_CHANNELS, SPLIT_LAYERS, moss_policy, selected_projections
 from ...models.nvfp4_headers import note_layout, packed_bytes, table_bytes
-from ...models.projection_storage import DENSE_STORAGE
+from ...models.projection_storage import DENSE_STORAGE, nf4_bytes
 from .. import checkpointing
 from ..adapters.base import uses_dropout
 from ..memory import activation_budget, estimate_flow, prefetch_window
@@ -31,11 +31,16 @@ def _layers(part, element_bytes, storage):
     def size(count, rows, projections, fmt):
         if fmt in DENSE_STORAGE:
             return count * 2
+        if fmt == "nf4":
+            return nf4_bytes(rows, count // rows)
         if fmt == "nvfp4":
             return packed_bytes(1, count, projections)
         return count * element_bytes if fmt == "native" else count + rows * 4
 
-    layers = [size(elements, 5 * dim + 2 * hidden, len(PROJECTIONS), storage)] * depth
+    # The FFN down projection has a different input width from the other five.
+    base = (nf4_bytes(4 * dim + 2 * hidden, dim) + nf4_bytes(dim, hidden)
+            if storage == "nf4" else size(elements, 5 * dim + 2 * hidden, len(PROJECTIONS), storage))
+    layers = [base] * depth
     for name, entry in part.get("quantization", {}).items():
         key = canonical_key("transformer", name)
         if key.startswith("layers.") and ".proj." in key:
@@ -91,9 +96,19 @@ def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=N
                   and args.get("adapter_precision") != "fp32")
     per_row = (element * (17 * dim + 6 * max_rank(cfg["lora"], depth)) + 4 * dit["num_heads"]
                if calibrated else 20 * dim * element)
+    residual = 4 if runtime.get("moss_fp32_residual") else element
+    workspace = (residual - element) * dim * 4  # live partial sums and modulation
+    if runtime.get("moss_residual_rotation"):
+        workspace += dim * residual * 2
+    if runtime.get("async_activation_offload"):
+        workspace += dim * residual  # one prefetched checkpoint input
+    if runtime.get("moss_flash_varlen") and args.get("batch_size", 1) > 1:
+        workspace += dim * element * 4  # gather Q/K/V and scatter unpadded output
+    if runtime.get("moss_fp32_residual") or runtime.get("moss_residual_rotation"):
+        per_row += dim * residual * 4
     plan = estimate_flow(cfg, samples, trainable, tokens, stride, dim, depth, layer_bytes, fixed - parked, scratch,
                          extra_checkpoint_after=threshold, optimizer_bytes=optimizer_bytes, eager_per_row=per_row,
-                         policy=moss_policy(dit))
+                         policy=moss_policy(dit), residual_bytes=residual, workspace_per_row=workspace)
     if "eager_headroom_bytes" in plan["schedule"]:
         headroom = batch_headroom(plan, cfg, dit)
         if calibrated:
@@ -140,13 +155,20 @@ def batch_headroom(plan, cfg, dit):
     guard limits optional caching only, never a user's batch size or placement.
     """
     rows = plan.get("additional_batch_rows", 0)
-    if not rows or cfg["runtime"].get("compute_mode") != "fast_int8":
+    if cfg["runtime"].get("compute_mode") != "fast_int8":
         return 0
+    # Reserve only the largest attached gradient encoding (one edge at a time).
+    rt = cfg["runtime"]
+    extra = (2 * dit["ffn_dim"] if rt.get("moss_gate_gradient") else
+             dit["dim"] if rt.get("moss_residual_fusion") else 0)
+    scratch = plan.get("microbatch_token_rows", 0) * (extra + 4 if extra else 0)
+    if not rows:
+        return scratch
     residual = 2 * dit["dim"] * (2 * dit["num_layers"] + 16)
     # Two adjacent bucket shapes can leave separate allocations for a wide
     # projection (BF16 output, FP32 accumulator) and its BF16 gated output.
     workspace = 2 * (2 * (2 + 4) + 2) * dit["ffn_dim"]
-    return rows * (residual + workspace)
+    return scratch + rows * (residual + workspace)
 
 
 def attention_bytes(plan, dit):
@@ -175,6 +197,22 @@ def eager_prefix_bytes(plan, opts, dit):
     return list(accumulate(costs[first:], initial=0))
 
 
+def split_plan(plan, cfg, dit, budget, *, compact=False):
+    """Return the exact same split used by preflight, placement and training."""
+    policy = cfg["runtime"].get("moss_cache_policy", "legacy")
+    if policy == "legacy" or not allows(cfg, "moss_cache_policy"):
+        return None
+    opts = cfg[cfg["components"]["adapter"]]
+    if ((dit["dim"], dit["ffn_dim"], dit["num_heads"]) != (3072, 8192, 24)
+            or opts.get("mod_rank") or uses_dropout(opts) or not (factor := projection_factor(cfg, dit))):
+        return None
+    from .projection_budget import ProjectionBudget
+
+    depth = dit["num_layers"] - first_adapted(opts)
+    return ProjectionBudget(plan, dit, depth, max_rank(opts, dit["num_layers"]), factor, budget,
+                            policy=policy, compact=compact)
+
+
 def retention(plan, cfg, dit, free, need, *, fused):
     """Spend only memory left after the normal placement and training reserve.
 
@@ -200,6 +238,8 @@ def retention(plan, cfg, dit, free, need, *, fused):
         return False, 0, 0
     keep = 0
     reserved = attention * depth
+    if fused and (split := split_plan(plan, cfg, dit, spare)) and split.full.size:
+        return True, 0, split.full.size
     if (fused and method == "lora" and max_rank(opts, dit["num_layers"]) <= 64 and not uses_dropout(opts)
             and cfg["training"].get("adapter_precision") != "fp32"
             and width == 3072 and dit["ffn_dim"] == 8192 and dit["num_heads"] == 24):
@@ -300,6 +340,9 @@ def cache_plan(plan, cfg, dit, free, used, first):
     """Use the same activation footprint for each streaming candidate and its installation."""
     from ...kernels.ffn import chunk_limit
 
+    if cfg["runtime"].get("moss_fp32_residual") or cfg["runtime"].get("moss_residual_rotation"):
+        # Specialized gate and residual replay require the original BF16 coordinates.
+        return False, 0, 0, 0
     limit = chunk_limit(cfg)
     retain, keep, extra = retention(plan, cfg, dit, free, used, fused=True)
     if keep and limit and plan["microbatch_token_rows"] > limit:
@@ -341,6 +384,7 @@ def balance(plan, cfg, dit, free, host, count, need):
     if set(blocks) != set(range(min(blocks), depth)):
         return count, need
     best = initial = 0
+    split_best = None
     result = count, need
     cost = need
     for candidate in range(count, depth + 1):
@@ -350,6 +394,12 @@ def balance(plan, cfg, dit, free, host, count, need):
         if candidate != count and (not window or staging):
             continue
         _, keep, extra = retention(plan, cfg, dit, free, cost + window, fused=True)
+        if split := split_plan(plan, cfg, dit, extra):
+            from .projection_budget import placement_value
+            value = placement_value(split.full, extra, len(blocks), candidate, min(blocks), split.policy)
+            if split_best is None or value > split_best:
+                split_best, result = value, (candidate, cost)
+            continue
         if candidate == count and keep * 2 > len(blocks):
             return result
         gates, used = gate_retention(plan, cfg, dit, keep, extra)

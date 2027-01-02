@@ -21,9 +21,12 @@ COMMON_FIELDS = {
     "model.max_download_gib": Field(0.0, "允许自动补齐的缺件总大小上限，0 不限制", (), 0, 1024),
     "data.directory": Field("", "存放图片和同名 UTF-8 文本标签文件的目录，也可改用 subsets", path=True),
     "data.subsets": Field([], "按连接顺序列出的数据集，各自设置图片目录、文本标签、重复次数和损失倍率"),
-    "data.caption_format": Field("text", "文本、逗号分隔的标签和固定提示词都可以同时加前后缀。"
+    "data.stages": Field([], "整条排布统一用 end_step 或 end_epoch，起止均包含在内。sources 从 1 开始，最多 32 段"),
+    "data.caption_format": Field("text", "自动识别逐张查找 .txt、.json、.caption，支持文本、标签、布局和多长度 JSON（含 caption 嵌套）。"
+                                 "文本、逗号分隔的标签和固定提示词都可以同时加前后缀。"
+                                 "多长度 JSON 从同名 .json 的 long、medium、short 中等概率选取一条，验证用第一条有效文本。"
                                  "布局 JSON 含空间信息，不支持前后缀和水平翻转",
-                                 ("text", "tags", "layout_json", "fixed")),
+                                 ("auto", "text", "tags", "variants", "layout_json", "fixed")),
     "data.fixed_caption": Field("", "fixed 模式共用的非空提示词，无需同名文本标签文件"),
     "data.caption_extension": Field(".txt", "与图片同名的文本标签文件的扩展名", (".txt", ".caption", ".json")),
     "data.tag_csv": Field("", "将标签转布局或分类排序时使用的本地 CSV，已有布局 JSON 可省略", path=True),

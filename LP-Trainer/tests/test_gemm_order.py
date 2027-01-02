@@ -31,6 +31,18 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(choose(GPU._replace(l2=128 << 20), 67, 8192, 3072), 0)
         self.assertEqual(choose(gemm_order.Hardware(42, 32 << 20, 84), 67, 8192, 3072), 4)
 
+    def test_token_groups_and_actual_uses(self):
+        choose = gemm_order.token_group
+        self.assertEqual(choose(GPU, 7, 3072, 16384), 0)
+        self.assertEqual(choose(GPU, 65, 3072, 16384), 14)
+        self.assertNotEqual(choose(GPU, 33, 3072, 16384), choose(GPU, 65, 3072, 16384))
+        self.assertEqual(choose(GPU._replace(l2=8 << 20), 65, 8192, 3072), 0)
+        order = gemm_order.TokenOrder(GPU)
+        order.record(4219, 3072, 3072, 0)
+        order.record(8533, 3072, 3072, 8)
+        self.assertEqual(order.summary()["used"], 1)
+        self.assertEqual(order.summary()["calls"], 2)
+
     def test_missing_properties_and_oom(self):
         for props in (None, SimpleNamespace(), SimpleNamespace(**{**vars(PROPS), "L2_cache_size": 0})):
             with patch.object(torch.cuda, "get_device_properties", return_value=props):
@@ -55,7 +67,8 @@ class OrderTests(unittest.TestCase):
                     patch.object(torch.cuda, "get_device_properties", return_value=PROPS) as inspect:
                 plan = gemm.enable(model, DEVICE, runtime, Mock())
                 self.assertEqual(plan.hardware, expected)
-                self.assertEqual(inspect.call_count, int(bool(expected)))
+                self.assertEqual(inspect.call_count, int(cap == (12, 0)))  # Also sizes dY streaming on SM120.
+                self.assertEqual(plan.gradient_rows, 1792 if cap == (12, 0) else 0)
                 self.assertIsNone(gemm.enable(model, DEVICE, dict(runtime, int8_gemm="legacy"), Mock()))
 
     def test_low_vram_keeps_auto_policy_and_falls_back_to_original_order(self):

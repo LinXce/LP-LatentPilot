@@ -54,7 +54,8 @@ def flow_fields(depth):
         "runtime.base_storage": Field(
             "native", "仅加载时转换浮点主干投影，保留已编码的权重，不修改文件。原生跟随模型计算精度，"
             "FP16 和 BF16 只指定存储精度。INT8 和 FP8 E4M3 按行缩放。NVFP4 每 16 个数共享比例，可进一步节省显存，"
-            "会增加量化误差与加载耗时。使用 BF16 加速即可，不要求原生四位算力。", STORAGE_MODES),
+            "NF4 每 64 个数共享 FP32 比例，可节省权重显存，加载和解码需要额外时间。量化会引入误差。"
+            "使用 BF16 加速即可，不要求原生四位算力。", STORAGE_MODES),
         "runtime.activation_cache_mib": Field(
             -1, "加速训练的额外激活缓存预算，单位 MiB。-1 按可用显存自动选择，0 关闭，正数限制计划用量。"
                 "梯度重算选自动或开启且未卸载激活时生效，不包含必需的块输入、优化器和临时工作区。", minimum=-1),
@@ -176,7 +177,7 @@ class FlowSession:
         model = loader(part, self.device, dtype, offloaded, storage,
                        accelerate_compression=fast, low_vram=runtime.get("low_vram", False), encoder=encoder)
         load_seconds = perf_counter() - started
-        from ..kernels.registry import has_nvfp4
+        from ..kernels.registry import allows, has_nvfp4
 
         from ..models.grouped import BITS
 
@@ -198,6 +199,13 @@ class FlowSession:
             usage = Usage()
             if enable_fast_decode(model, self.device, self.run.emit, usage=usage):
                 self.nvfp4_usage = usage
+        if storage == "nf4" and allows(self.run.cfg, "nf4_decode"):
+            from ..kernels.stats import Usage
+            from ..models.nf4_decode import enable
+
+            usage = Usage()
+            if enable(model, self.device, self.run.emit, usage):
+                self.nf4_usage = usage
         if encoder is not None:
             encoder.report(self.run.emit, load_seconds=load_seconds)
         return model

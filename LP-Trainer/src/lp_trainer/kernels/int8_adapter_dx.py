@@ -86,7 +86,7 @@ class Plan:
         adapter.narrow_calls += int(narrow)
         return True
 
-    def apply(self, parts, out, adapter, prepared, core, variant, inverse):
+    def apply(self, parts, out, adapter, prepared, core, variant, inverse, group=None):
         if prepared[2] is None:
             return self.dispatch.skip("gradient_unavailable")
         codes, weight, steps, scale = parts
@@ -98,7 +98,7 @@ class Plan:
         narrow = add is adapter.alternate.get(rank)
         if variant:
             # First combine the byte tiles. Only the inverse and add share a launch.
-            byte_gemm.launch(core, codes, weight, steps, scale, out, True, group=byte_gemm.direct_group(rows))
+            byte_gemm.launch(core, codes, weight, steps, scale, out, True, group=group or byte_gemm.direct_group(rows))
             if not self.rotated_tail(out, adapter, prepared, variant, inverse):
                 inverse(out, steps, out)
                 adapter.add_input(out, prepared)
@@ -119,7 +119,7 @@ class Plan:
                                         lambda: _matches(kernel, core, add, parts, rank)):
                 return False
             byte_gemm.launch(kernel, codes, weight, steps, scale, out, True, low, down,
-                             group=byte_gemm.direct_group(rows))
+                             group=group or byte_gemm.direct_group(rows))
         adapter.narrow_calls += int(narrow)
         return True
 

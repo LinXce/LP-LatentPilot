@@ -27,6 +27,7 @@ class Archive:
     config: dict
     target: int
     batches: int
+    data_stages: list[dict] | None = None
 
     @property
     def run_id(self):
@@ -76,7 +77,7 @@ class Archive:
         if legacy:
             samples = [{"repeats": 1, **s} for s in samples]
         plan = training_plan(args, samples)
-        return cls(root, info, cfg, plan.total_steps, plan.batches)
+        return cls(root, info, cfg, plan.total_steps, plan.batches, getattr(plan, "data_stages", None))
 
     def checkpoint(self, folder):
         state = inspect_state(folder)
@@ -96,7 +97,7 @@ class Archive:
                 raise UserError("保存点的训练计算模式与原任务不符")
             args = self.config["training"]
             if (state["epoch"], state["offset"]) != cursor(step, self.batches,
-                                                           args["gradient_accumulation_steps"]):
+                                                           args["gradient_accumulation_steps"], self.data_stages):
                 raise UserError("保存点的数据游标不符")
             if state["optimizer_name"] != args["optimizer"] or state["ema"] != bool(args["ema_window"]):
                 raise UserError("保存点的优化器或 EMA 与任务设置不符")

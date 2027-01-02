@@ -8,7 +8,7 @@ from torch.nn import functional as F
 from torch.nn.attention import SDPBackend, sdpa_kernel
 from torch.utils._python_dispatch import TorchDispatchMode
 
-from . import moss_varlen
+from . import flash_varlen, moss_varlen
 from .hardware import moss_query_rows, tuned_moss
 
 _ACTIVE = ContextVar("lp_sdpa_plan", default=None)
@@ -68,14 +68,26 @@ class Attention:
         self.aligned = self.short = self.multibatch = 0
         self.fused_queries = 0
         self.variable_moss = False
+        self.flash_plan = self.single_plan = None
         self.variable_calls = self.removed_keys = 0
 
     @staticmethod
     def prepare_mask(mask, image_tokens, lengths):
         return moss_varlen.prepare(mask, image_tokens, lengths)
 
+    def training_mask(self, mask, image_tokens, lengths, *, offload):
+        packed = self.flash_plan and self.flash_plan.op
+        if not packed and (offload or not self.variable_moss):
+            return mask
+        spec = self.prepare_mask(mask, image_tokens, lengths)
+        if packed and isinstance(spec, moss_varlen.Segments):
+            return flash_varlen.pack_spec(*spec)
+        return spec
+
     def query_tail(self, q, k, v, heads, mask):
         """Offer Q-only alignment before MOSS splits the projected channels."""
+        if self.single_plan and self.single_plan.kernels and q.requires_grad:
+            return 0
         if (self.fuse_query and mask is None and heads == 24 and q.is_cuda
                 and q.ndim == 3 and q.shape == k.shape == v.shape
                 and q.size(0) == 1 and q.size(2) == 3072 and 2048 <= q.size(1) <= 65535
@@ -129,9 +141,20 @@ def _key_padding(mask, q):
 
 def sdpa(q, k, v, attn_mask=None, *, enable_gqa=False, plan=None):
     plan = plan or _ACTIVE.get()
+    if isinstance(attn_mask, flash_varlen.Packed):
+        if plan is not None and plan.flash_plan and not enable_gqa:
+            out = plan.flash_plan.attend(q, k, v, attn_mask)
+            if out is not None:
+                return out
+        attn_mask = attn_mask.mask
     segments = None
     if isinstance(attn_mask, moss_varlen.Segments):
         attn_mask, segments = attn_mask
+    if (plan is not None and getattr(plan, "single_plan", None) and not enable_gqa and attn_mask is None
+            and torch.is_grad_enabled() and (q.requires_grad or k.requires_grad or v.requires_grad)):
+        single = plan.single_plan.attend(q, k, v)
+        if single is not None:
+            return single
     if (plan is not None and plan.optimize_moss and q.is_cuda and not enable_gqa
             and q.ndim == 4 and q.shape == k.shape == v.shape and q.size(0) > 0 and q.size(1) == 24
             and _key_padding(attn_mask, q)

@@ -11,6 +11,8 @@ _SHUFFLE_LIMIT = 200_000
 
 
 def batch_detail(args, samples, plan, start=0, check=None):
+    if getattr(plan, "data_stages", None):
+        return _arranged_detail(args, samples, plan, start, check)
     resolutions = {}
     sources = {}
     for sample in samples:
@@ -115,3 +117,26 @@ def batch_detail(args, samples, plan, start=0, check=None):
             "remaining_exposure": round(sum(remaining.values())), "exposure_estimated": not exact_total,
             "by_source": list(sources.values()),
             "by_resolution": [dict(width=w, height=h, **row) for (w, h), row in sorted(resolutions.items())]}
+
+
+def _arranged_detail(args, samples, plan, start, check):
+    from .window_plan import local_plans
+
+    sources, sizes = [], {}
+    full = remaining = 0
+    estimated = False
+    for stage, local, rows, section in local_plans(args, samples, plan):
+        skip = min(section.total_steps, max(0, start - stage["start"] + 1))
+        detail = batch_detail(local, rows, section, skip, check)
+        full += detail["exposure"]
+        remaining += detail["remaining_exposure"]
+        estimated |= detail["exposure_estimated"]
+        for source in detail["by_source"]:
+            sources.append({**source, "index": len(sources) + 1,
+                            "stage_start": stage["start"], "stage_end": stage["end"]})
+        for row in detail["by_resolution"]:
+            key = row["width"], row["height"]
+            sizes.setdefault(key, Counter()).update({k: v for k, v in row.items() if k not in ("width", "height")})
+    return {**asdict(plan), "exposure": full, "remaining_exposure": remaining,
+            "exposure_estimated": estimated, "by_source": sources,
+            "by_resolution": [dict(width=w, height=h, **row) for (w, h), row in sorted(sizes.items())]}

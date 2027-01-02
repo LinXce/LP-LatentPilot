@@ -46,6 +46,12 @@
 - 训练循环和网络注入参考 sd-scripts（`8c088eba9cd5`），缓存和阶段划分参考 Musubi Tuner（`f8a1b03794a4`）。
 - 已验证 ComfyUI 0.45.0 的 MOSS 权重映射及本地 Qwen3.5 词表。引擎只识别用户机器上的数据文件。`tools/verify_comfy.py` 是需显式指定可信 ComfyUI 安装的独立兼容性测试。
 
+## 可选训练算子与方法参考
+
+- [FlashAttention](https://github.com/Dao-AILab/flash-attention) 为可选依赖。优先探测 PyTorch 变长接口，其次使用已装的 flash-attn。Windows SM 12.0 可选本机构建脚本仅在用户明确运行时，使用 [PyPI 2.8.3 源码包](https://pypi.org/project/flash-attn/2.8.3/) 编译 BF16、头宽 128 的非因果训练内核，随本地模块保留 BSD 3-Clause 许可。仓库不包含第三方源码、编译产物或自动下载器。
+- [QLoRA 论文](https://arxiv.org/abs/2305.14314) 提供 NF4 原理。本项目用正态分位点生成码表，在内存中保留每 64 个值的 FP32 比例，不依赖外部 NF4 文件格式。
+- [MOSS Image LoRA Trainer](https://github.com/cnmlgbdrnm-prog/moss-image-lora-trainer/tree/a4c289ea731f4ae5919eddcf4e0d7efe83d49dc0) 用于了解训练方法和性能取舍。异步检查点、噪声统计、采样调度、多长度文本、NF4 及旋转路径均在本项目独立实现，未引入该仓库文件或运行时依赖。
+
 ## 可选本机服务
 
 FastAPI 和 Starlette 负责本机 HTTP 路由与事件流。Uvicorn 提供 ASGI 服务，Tomli-W 用于原生配置导出。依赖版本见[服务依赖清单](requirements-service-win-cu130.txt)。本地交付包不打包这些库，不附带前端框架或浏览器。

@@ -10,7 +10,8 @@ type Candidate = Status & {
   notes_en?: string
   dependencies: boolean
 }
-export type UpdateState = (Status & { state: 'idle' | 'current' }) | Candidate
+type Online = Status & { state: 'online'; revision: number; trainer: string; token: string; bytes: number }
+export type UpdateState = (Status & { state: 'idle' | 'current' }) | Candidate | Online
 export type UpdateEvent =
   UpdateState | { state: 'source' | 'cancelled' } | ({ state: 'progress' | 'error' } & UpdateMessage)
 
@@ -49,17 +50,26 @@ export function readUpdate(data: string): UpdateEvent | undefined {
     if (info.message !== undefined && typeof info.message !== 'string') return
     if (['idle', 'current'].includes(info.state)) return info
     if (
+      typeof info.token !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(info.token) ||
+      !Number.isSafeInteger(info.bytes) ||
+      info.bytes <= 0 ||
+      info.bytes > 64 * 1024 * 1024
+    )
+      return
+    if (
+      info.state === 'online' &&
+      version({ trainer: info.trainer, revision: info.revision, canvas: info.current.canvas }) &&
+      info.revision > info.current.revision
+    )
+      return info
+    if (
       ['available', 'ready'].includes(info.state) &&
       version(info.release) &&
       info.release.revision > info.current.revision &&
-      Number.isSafeInteger(info.bytes) &&
-      info.bytes > 0 &&
-      info.bytes <= 64 * 1024 * 1024 &&
       typeof info.dependencies === 'boolean' &&
       validNotes(info.notes) &&
-      (info.notes_en === undefined || validNotes(info.notes_en)) &&
-      typeof info.token === 'string' &&
-      /^[0-9a-f]{64}$/.test(info.token)
+      (info.notes_en === undefined || validNotes(info.notes_en))
     )
       return info
   } catch {

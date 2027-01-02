@@ -16,6 +16,7 @@ import { ranges } from './layers'
 import { validPrompt } from './promptRows'
 import { specs, snapshot } from '../client'
 import { resolved } from './resources'
+import { datasetName } from '../library/datasetNames'
 import type { Block, Field, Value } from './types'
 
 export function item(
@@ -30,7 +31,9 @@ export function item(
   if (field.path) {
     if (typeof value === 'string' && value) {
       hint = resolved(value)
-      summary = hint.split(/[/\\]/).filter(Boolean).at(-1)
+      summary =
+        (key === 'data.directory' && datasetName(value, owner.dataset_id)) ||
+        hint.split(/[/\\]/).filter(Boolean).at(-1)
     } else if (specs.value[owner.kind].module?.host === 'model') summary = tx('自动查找')
   } else if (key === 'lora.block_ranks' && Array.isArray(value)) {
     const count = value.filter(Boolean).length

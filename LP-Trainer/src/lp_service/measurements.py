@@ -57,7 +57,10 @@ def compact(row):
 def curve(rows):
     """Project historical pages to plotted values, without per-layer data or side queries."""
     keys = ("seq", "step", "loss", "validation_loss", "grad_norm", "lr", "it_per_sec", "images_per_sec",
-            "allocated_mib", "reserved_mib")
+            "allocated_mib", "reserved_mib", "moss_loss_q1", "moss_loss_q2", "moss_loss_q3", "moss_loss_q4",
+            "moss_count_q1", "moss_count_q2", "moss_count_q3", "moss_count_q4",
+            "moss_clean_share", "moss_residual_peak", "moss_residual_ratio", "moss_residual_top8",
+            "moss_residual_layer", "moss_residual_channel")
     return [{k: row[k] for k in keys if k in row} for row in rows]
 
 

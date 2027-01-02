@@ -65,7 +65,8 @@ export function nodeSearch(snapshot: Snapshot) {
   const fields = new Map<string, string>()
   for (const catalog of Object.values(snapshot.catalogs))
     for (const [key, field] of Object.entries(catalog.fields))
-      if (!['output.directory', 'data.subsets', 'lora.groups'].includes(key)) fields.set(key, field.owner)
+      if (!['output.directory', 'data.subsets', 'data.stages', 'lora.groups'].includes(key))
+        fields.set(key, field.owner)
   const index = new Map<string, string>()
   for (const [kind, spec] of Object.entries(snapshot.capabilities.nodes)) {
     const terms = [kind, spec.title, tx(spec.title)]

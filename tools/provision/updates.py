@@ -5,9 +5,9 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from lp_trainer.files import UserError, exclusive_lock, plain_path, read_json, write_json
+from lp_trainer.files import UserError, atomic_file, exclusive_lock, plain_path, read_json, sha256, write_json
 
-from . import deploy, install, release, switch, update_zip
+from . import deploy, github, install, release, switch, update_zip
 from .inventory import checked, platform_check
 
 
@@ -26,8 +26,11 @@ def _present(current, info, state):
             "dependencies": current["lock"] != info["lock"]}
 
 
-def _check(folder, current, source):
+def _check(folder, current, source, asset=None):
     info = update_zip.index(source)
+    if asset and (info["sha256"], info["revision"], info["trainer"], info["bytes"]) != (
+            asset.digest, asset.revision, asset.version, asset.size):
+        raise UserError("发行文件与更新清单不匹配，请重新检查。")
     if not release.compare(current, info):
         return {"state": "current", "current": release.identity(current)}
     write_json(plain_path(folder / "offer.json"), {"release": info, "source": source})
@@ -64,7 +67,13 @@ def _stage(project, folder, current, token, notify):
             install.install(app, "online", notify, engine=incoming["trainer"], cache=project / "local/setup-downloads")
             runtime = Path(tempfile.mkdtemp(dir=folder, prefix="runtime-"))
             (app / "local/runtime").rename(runtime / "ready")
-        stored.replace(plain_path(folder / (token + ".zip")))
+        cached = plain_path(folder / (token + ".zip"))
+        if cached.exists():
+            if not cached.is_file() or cached.stat().st_size != info["bytes"] or sha256(cached) != token:
+                raise UserError("下载目标已有不同内容，未覆盖。")
+        else:
+            with atomic_file(cached, replace=False) as tmpfile:
+                stored.replace(tmpfile)
         write_json(plain_path(folder / "ready.json"), {"release": info, "base": release.identity(current),
                    "runtime": runtime.name if runtime else None})
         try:
@@ -110,6 +119,24 @@ def run(project: Path, action, *, token="", selected=None, notify=lambda _: None
         return result
     folder.mkdir(parents=True, exist_ok=True)
     with exclusive_lock(folder / "operation.lock"):
+        if action in ("github", "download"):
+            if action == "download" and not re.fullmatch("[a-f0-9]{64}", token):
+                raise UserError("请重新检查版本")
+            asset, message = github.offer(current, token if action == "download" else "")
+            if not asset:
+                return {"state": "idle", "current": release.identity(current), "message": message}
+            if action == "github":
+                return {"state": "online", "current": release.identity(current), "revision": asset.revision,
+                        "trainer": asset.version, "bytes": asset.size, "token": asset.digest}
+            notify("正在从 GitHub 下载并校验更新包…")
+            file = github.download(asset, folder, update=True, notify=notify)
+            offer = _check(folder, current, str(file), asset)
+            # A changed training environment can cost several GB. Keep its
+            # separate confirmation even when the application download is automatic.
+            if offer["state"] != "available" or offer["dependencies"]:
+                return offer
+            notify("正在核对本地程序并准备更新…")
+            return _stage(project, folder, current, token, notify)
         if action == "local":
             return _check(folder, current, str(selected or ""))
         if not re.fullmatch("[a-f0-9]{64}", token):
@@ -130,7 +157,8 @@ def run(project: Path, action, *, token="", selected=None, notify=lambda _: None
             result = deploy.apply_staged(project, app, incoming, runtime, notify)
         try:
             (folder / "ready.json").unlink()
-            payload.unlink()
+            if payload.stat().st_size == info["bytes"] and sha256(payload) == token:
+                payload.unlink()
             if runtime:
                 runtime.parent.rmdir()
         except OSError:

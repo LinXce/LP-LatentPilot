@@ -87,6 +87,21 @@ def check(files: dict[str, bytes]) -> dict:
     native = {
         k: {a: b for a, b in field.items() if a != "owner"} for k, field in default["fields"].items()
     }
+    # The canvas edits a stage row on a separate node. Only data.stages
+    # goes into native TOML. Validate this control before comparing flat keys.
+    if "data_stages" in caps.get("features", []):
+        controls = {"data.end_step": ("training.max_steps", 1000)}
+        if "data_stage_epochs" in caps["features"]:
+            controls["data.end_epoch"] = ("training.max_epochs", 1)
+        if ("data.stages" not in native or
+                caps["nodes"].get("data_stage", {}).get("fields") != list(controls)):
+            raise ValueError("数据集阶段字段与引擎能力不一致")
+        for key, (duration, initial) in controls.items():
+            end = native.pop(key, {})
+            expected = dict(native[duration], default=initial, minimum=1, detail=end.get("detail"))
+            if (end != expected or not end.get("detail")
+                    or default["fields"][key].get("owner") != "data_stage"):
+                raise ValueError(f"{key} 与引擎训练总量约束不一致")
     if native != schema["fields"]:
         raise ValueError("画布默认组合和引擎原生字段不一致")
     sample = f"tests/contract-v{caps['api']}.json"

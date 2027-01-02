@@ -16,6 +16,46 @@ test('adaptive preferences follow the switch and survive a low-memory round trip
   assert.deepEqual(updateMode(normal.params, normal.inactive, key, true, 'runtime').params, start)
 })
 
+test('MOSS controls preserve user settings while inactive', () => {
+  for (const [kind, switchKey, initial, alternate, dependent, value] of [
+    [
+      'attention_kernel',
+      'runtime.attention_backend',
+      'auto',
+      'efficient',
+      'runtime.moss_flash_varlen',
+      true,
+    ],
+    ['runtime', 'runtime.activation_offload', true, false, 'runtime.async_activation_offload', true],
+    ['noise', 'training.timestep', 'moss', 'uniform', 'training.moss_clean_end', 'adaptive'],
+    ['noise', 'training.moss_clean_end', 'cycle', 'off', 'training.moss_clean_min', 0.08],
+    ['optimizer', 'training.schedule', 'cosine', 'dual_cosine', 'training.min_lr_ratio', 0.1],
+    [
+      'attention_kernel',
+      'runtime.attention_backend',
+      'auto',
+      'flash',
+      'runtime.moss_single_attention',
+      true,
+    ],
+    ['ffn_kernel', 'runtime.ffn_gate_cache', true, false, 'runtime.moss_cache_policy', 'cost'],
+    ['ffn_kernel', 'runtime.nvfp4_backward', false, true, 'runtime.moss_gate_gradient', true],
+    ['lora_kernel', 'runtime.lokr_mix', 'auto', 'legacy', 'runtime.moss_lokr_backward', true],
+    ['int8_kernel', 'runtime.int8_gemm', 'fused', 'legacy', 'runtime.moss_tile_order', true],
+    ['noise', 'training.moss_clean_end', 'adaptive', 'progress', 'training.moss_clean_window', 48],
+    ['noise', 'training.moss_clean_end', 'progress', 'off', 'training.moss_clean_max', 0.4],
+    ['dataset', 'data.caption_format', 'text', 'variants', 'data.caption_extension', '.caption'],
+  ] as const) {
+    const original = { [switchKey]: initial, [dependent]: value }
+    const parked = updateMode(original, {}, switchKey, alternate, kind)
+    assert.equal(parked.params[dependent], undefined, dependent)
+    assert.equal(parked.inactive[dependent], value, dependent)
+    const restore = updateMode(parked.params, parked.inactive, switchKey, initial, kind)
+    assert.deepEqual(restore.params, original)
+    assert.deepEqual(restore.inactive, {})
+  }
+})
+
 test('low memory mode parks manual placement until disabled or reset, leaving other user choices active', () => {
   const knobs = {
     'runtime.offload_blocks': 8,

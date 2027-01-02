@@ -10,8 +10,9 @@ from pathlib import Path
 from fastapi import Query
 
 from lp_trainer import config
+from lp_trainer.data.captions import detect, extensions, preferred
 from lp_trainer.data.samples import IMAGES
-from lp_trainer.files import plain_path
+from lp_trainer.files import UserError, plain_path
 
 from .dataset_media import caption_text, render
 from .dataset_pages import GalleryPages
@@ -76,7 +77,7 @@ def scan(roots, payload, *, first_only=False):
 
     recursive = setting("data.recursive")
     mode = "fixed" if first_only else setting("data.caption_format")
-    extension = None if mode == "fixed" else setting("data.caption_extension")
+    suffixes = extensions(mode, setting("data.caption_extension"))
     # Same relative, case-insensitive stem as training. Keep conflicts visible
     # instead of aborting the entire gallery at the first unpaired image.
     images, captions = {}, {}
@@ -104,7 +105,7 @@ def scan(roots, payload, *, first_only=False):
                             continue
                         path = Path(child.path)
                         suffix = path.suffix.lower()
-                        if (suffix not in IMAGES and suffix != extension) or not child.is_file(follow_symlinks=False):
+                        if (suffix not in IMAGES and suffix not in suffixes) or not child.is_file(follow_symlinks=False):
                             continue
                         relative = path.relative_to(folder)
                         stem = relative.with_suffix("").as_posix().casefold()
@@ -128,10 +129,10 @@ def scan(roots, payload, *, first_only=False):
         images[first[0]] = [first[1]]
     entries = []
     for stem, names in sorted(images.items()):
-        matches = captions.get(stem, ())
+        matches = preferred(captions.get(stem, ()), suffixes)
         if len(names) > 1 or len(matches) > 1:
             state = "conflict"
-        elif not extension:
+        elif not suffixes:
             state = "fixed"
         else:
             state = "paired" if matches else "missing"
@@ -229,7 +230,17 @@ def register(app, roots):
 
     @app.get("/api/v1/library/gallery/{key}/{item}/caption")
     def caption(key: str, item: int):
-        return caption_text(lookup(key).file(roots, item, caption=True))
+        index = lookup(key)
+        result = caption_text(index.file(roots, item, caption=True))
+        if index.quality.mode == "auto":
+            try:
+                mode, value = detect(result["text"], result["name"])
+                result["mode"] = mode
+                if mode == "variants":
+                    result["variants"] = value
+            except UserError as exc:
+                result["warning"] = str(exc)
+        return result
 
     @app.post("/api/v1/library/gallery/{key}/{item}/preview")
     def preview(key: str, item: int, body: dict):

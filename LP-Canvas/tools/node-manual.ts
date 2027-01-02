@@ -44,6 +44,7 @@ const internal: Record<string, string> = {
   'lora.groups': '分层训练策略列表（仅 LoRA）',
   'training.stages': '训练阶段列表（按连接顺序执行）',
   'data.subsets': '数据集列表（有序）',
+  'data.stages': '数据集排布（由阶段连线生成）',
   'output.directory': '本次运行目录',
 }
 const visible = (key: string) => !Object.hasOwn(internal, key)
@@ -209,6 +210,7 @@ const internalEn: Record<string, string> = {
   'lora.groups': 'Layer groups (LoRA only)',
   'training.stages': 'Stages in connection order',
   'data.subsets': 'Ordered datasets',
+  'data.stages': 'Dataset schedule built from stage connections',
   'output.directory': 'Run folder',
 }
 function parameterTable(keys: string[]) {

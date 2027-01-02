@@ -15,21 +15,25 @@ KERNEL_PARTS = {
     # Stable v1 socket IDs keep editable graphs, presets and shared parameters intact.
     "lora_kernel": Module("kernels", "LoRA / LoKr 算子", "LoRA / LoKr", (
         "runtime.lora_forward", "runtime.lora_down", "runtime.lora_int8_projections", "runtime.lora_backward",
-        "runtime.lokr_mix", "runtime.lokr_projection")),
+        "runtime.lokr_mix", "runtime.lokr_projection", "runtime.moss_lokr_backward")),
     "int8_kernel": Module("kernels", "低精度计算", "低精度", (
-        "runtime.int8_gemm", "runtime.int8_decode", "runtime.convrot", "runtime.fp8_decode", "runtime.fp8_gemm",
+        "runtime.int8_gemm", "runtime.moss_tile_order", "runtime.int8_decode", "runtime.convrot", "runtime.fp8_decode", "runtime.fp8_gemm",
         "runtime.nvfp4_forward", "runtime.grouped_gemm",
         "runtime.moss_int8_split", "runtime.moss_input_fusion", "runtime.nvfp4_backward")),
-    "ffn_kernel": Module("kernels", "FFN 分块与缓存", "前馈", ("runtime.ffn_chunk_rows", "runtime.ffn_gate_cache")),
-    "attention_kernel": Module("kernels", "注意力后端", "注意力", ("runtime.attention_backend",)),
-    "norm_kernel": Module("kernels", "归一化与位置编码", "归一化与旋转", ("runtime.norm_rope",)),
+    "ffn_kernel": Module("kernels", "FFN 分块与缓存", "前馈", (
+        "runtime.ffn_chunk_rows", "runtime.ffn_gate_cache", "runtime.moss_cache_policy",
+        "runtime.moss_frozen_ffn", "runtime.moss_gate_gradient")),
+    "attention_kernel": Module("kernels", "注意力后端", "注意力", (
+        "runtime.attention_backend", "runtime.moss_flash_varlen", "runtime.moss_single_attention")),
+    "norm_kernel": Module("kernels", "归一化与位置编码", "归一化与旋转", (
+        "runtime.norm_rope", "runtime.moss_residual_fusion", "runtime.moss_residual_rotation")),
 }
 KERNEL_FIELDS = ("runtime.kernel_mode", "runtime.kernel_profile",
                  *(key for part in KERNEL_PARTS.values() for key in part.fields))
 ACCELERATION = ("auto", "speed", "memory", "precision", "compatible", "custom")
 
 
-DTYPE_FIELDS = ("training.precision", "training.adapter_precision", "runtime.base_storage")
+DTYPE_FIELDS = ("training.precision", "training.adapter_precision", "runtime.base_storage", "runtime.moss_fp32_residual")
 WARMUP_FIELDS = ("training.warmup_steps", "training.warmup_ratio", "training.warmup_start_ratio")
 
 
@@ -71,7 +75,7 @@ MODULES = {
     "dtypes": Module("precision", "训练精度", "精度", DTYPE_FIELDS),
     "kernels": Module("precision", "融合算子", "算子", KERNEL_FIELDS),
     **KERNEL_PARTS,
-    "transfer": Module("runtime", "权重搬运", "搬运", ("runtime.weight_prefetch",)),
+    "transfer": Module("runtime", "权重与激活搬运", "搬运", ("runtime.weight_prefetch", "runtime.async_activation_offload")),
     "muon_kernel": Module("optimizer", "优化器算子", "优化器算子", (
         "training.adamw_update", "training.muon_batch", "training.muon_update",
         "training.muon_momentum_precision", "training.muon_orthogonalization_precision")),
@@ -86,13 +90,14 @@ MODULES = {
     "noise": Module("train", "时间步采样", "时间步", (
         "training.timestep", "training.sigma_mu", "training.sigma_std", "training.sigma_cutoff",
         "training.uniform_mix", "training.full_noise_prob", "training.time_shift",
+        "training.moss_clean_end", "training.moss_clean_min", "training.moss_clean_max", "training.moss_clean_window",
     )),
     "loss": Module("train", "损失函数", "损失", (
-        "training.loss", "training.weighting", "training.huber_delta",
+        "training.loss", "training.weighting", "training.huber_delta", "training.moss_loss_by_noise",
     )),
     "ema": Module("train", "EMA 平滑", "EMA", ("training.ema_window", "training.ema_device")),
     "grad_monitor": Module("train", "梯度监控", "梯度监控", (
-        "training.gradient_every", "training.gradient_top_k",
+        "training.gradient_every", "training.gradient_top_k", "training.moss_residual_interval",
     )),
     "prompts": Module("sample", "采样提示词", "提示词列表", (
         "sample.prompts", "sample.negative_prompt", "sample.seed",

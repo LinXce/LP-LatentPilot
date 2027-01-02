@@ -378,7 +378,18 @@ function back() {
         <div class="speed-summary" v-if="trial">
           <div class="sample-rate">
             <strong>{{ labelOf(trial) }}</strong>
-            <span v-if="work?.effective_batch && trial.it_per_sec">
+            <span v-if="work?.effective_batch && trial.it_per_sec && trial.dataset_stage_count">
+              {{
+                tx(
+                  '{0} 步/秒 · {1} 个数据集阶段 · 共 {2} 轮 / {3} 步',
+                  speed(trial.it_per_sec),
+                  trial.dataset_stage_count,
+                  trial.total_epochs,
+                  trial.total_steps,
+                )
+              }}
+            </span>
+            <span v-else-if="work?.effective_batch && trial.it_per_sec">
               {{
                 tx(
                   '{0} 步/秒 · 每轮 {1} 步 · 共 {2} 步',

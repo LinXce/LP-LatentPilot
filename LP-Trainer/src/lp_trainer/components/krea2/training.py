@@ -65,7 +65,7 @@ class KreaSession(FlowSession):
         model.first_adapted = first
         model.retained_attention_blocks = retained
         self.activation_bytes = extra
-        self.fused |= hasattr(self, "nvfp4_usage")
+        self.fused |= hasattr(self, "nvfp4_usage") or hasattr(self, "nf4_usage")
         if kernels is not None:
             for module in model.transformer_blocks.modules():
                 if isinstance(module, FrozenProjection):

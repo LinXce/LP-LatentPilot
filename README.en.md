@@ -4,6 +4,8 @@
 
 [简体中文](README.md)　·　**English**
 
+**[Download installers · GitHub Releases](https://github.com/LinXce/LP-LatentPilot/releases)**　·　**[Install and update from source](#run-from-source)**
+
 Train **LoRA, DoRA, LoKr, LoHa and BOFT** adapters locally on **MOSS-Image, Anima and Krea 2**.  
 Quick setup, the training panel and the node canvas all edit the same workflow.
 
@@ -18,6 +20,8 @@ Quick setup, the training panel and the node canvas all edit the same workflow.
 ## First run
 
 Already have models in ComfyUI? Register their paths. Scanning leaves the weights in place, and you can keep ComfyUI closed during training. The installers target a **single NVIDIA CUDA GPU**. Supply your own base model and images.
+
+Look under **Assets** on [Releases](https://github.com/LinXce/LP-LatentPilot/releases). If the page is empty or lacks an installer for your system, [install from source](#run-from-source). GitHub's **Code → Download ZIP** and **Source code** links contain source files only. The Windows desktop app can fetch updates directly.
 
 - **[Windows x64](LP-Canvas/docs/Windows.en.md)**　Run `LP-LatentPilot-Install.exe` and follow the setup wizard. After installation, open `LP-LatentPilot.exe` in the installation folder.
 - **[Linux x86_64](LP-Canvas/docs/Linux.en.md)**　Run `sh ./installer-name.run` as a regular user, substituting the file name you received. The default launch command is `~/LP-LatentPilot/LP-LatentPilot`.
@@ -101,7 +105,38 @@ The service defaults to `127.0.0.1:7357`. Launching again reuses a matching serv
 
 ## Run from source
 
-These instructions use Windows x64, PowerShell 7, Python 3.12, uv and Node.js 22.18+. Follow [Install and check](LP-Canvas/docs/Trainer.en.md#install-and-check) inside `LP-Trainer` to install the CUDA 13.0 dependencies and the engine in editable mode. Then run the following from the **project root**.
+On Windows x64 or Linux x86_64, use 64-bit Python 3.12, uv, Node.js 22.18+ and npm. Training needs an NVIDIA driver compatible with CUDA 13.0. On Linux, use `python3.12` in place of `python` if needed.
+
+Cloning with Git enables in-place updates. For a source ZIP, extract it, open the folder containing `tools/source.py` and start at line three.
+
+```sh
+git clone https://github.com/LinXce/LP-LatentPilot.git
+cd LP-LatentPilot
+python tools/source.py install
+python tools/source.py start
+```
+
+Setup checks the platform dependency lock, tries mirrors first and verifies training wheels before preparing a project environment. It builds the canvas in a temporary directory and leaves your development `node_modules` alone. Subsequent runs reuse matching builds and dependencies. Closing the browser tab leaves the service running. Use `start --no-open` to skip opening the browser.
+
+### Updates and local edits
+
+| Installation | Update steps |
+| --- | --- |
+| Git checkout | Run `python tools/source.py check` from the root to fetch and inspect upstream. Exit the trainer and stop the service, then run `python tools/source.py update` and launch with `start` |
+| Source ZIP | Extract into a new directory and run `install`. Keep the old directory until you have verified the workspace migration |
+| Windows installer | Under Settings → Updates, choose **Check GitHub for updates** → **Download and prepare update** → **Install & restart**. A local `…-Update.zip` is optional |
+| Linux installer | Install the new `.run` in a separate folder. Keep the previous installation and workspace |
+
+**Local changes**　Inspect `git status` first. The helper only fast-forwards a clean branch tracking `origin/main`. It stops on staged or unstaged edits, divergence, hidden index entries and collisions with new upstream files. It never runs stash, reset or clean. Keep long-lived customizations on a personal branch, integrate upstream manually and run `install` to rebuild. A manual `git pull` bypasses these checks. [Git can overwrite ignored files by default](https://git-scm.com/docs/git-merge).
+
+The helper leaves `user/`, `workflows/`, `output/`, `cache/` and model directories alone. Save custom `LP-Canvas/dist` edits separately and keep permanent changes in the source. If the dependency check fails, use system Python with `install --renew-env` or `update --renew-env`. Replaced environments and canvas builds go to `local/source-backups/`. Rebuild a custom desktop executable separately.
+
+Run `python tools/source.py download` to download a stable installer only. Specify `--platform windows` or `--platform linux` to override the platform. The command verifies the release asset, writes it to `local/downloads/` by default and never executes the file or replaces different content.
+
+<details>
+<summary>Manual Windows development setup and desktop launcher</summary>
+
+For a manual setup in PowerShell 7, follow [Install and check](LP-Canvas/docs/Trainer.en.md#install-and-check) inside `LP-Trainer` to install CUDA 13.0 dependencies and the editable engine. Run these commands from the **project root**. They rebuild `node_modules` and `dist`.
 
 ```powershell
 uv pip install --python .\LP-Trainer\.venv\Scripts\python.exe -r .\LP-Trainer\requirements-service-win-cu130.txt
@@ -113,14 +148,16 @@ npm --prefix .\LP-Canvas run build
 
 For offline editing, open `LP-Canvas/dist/index.html` after building. Local file access, preflight and training require the engine service. To build the standalone desktop launcher, install MSVC x64 with C++20 and the Windows 11 SDK, then run `python -B tools\launcher\build.py` from the root. The first build fetches the WebView2 SDK. See the [launcher notes in Chinese](CONTRIBUTING.md#launcher).
 
+</details>
+
 ## Components and documentation
 
 | Component | Version | Role |
 | --- | --- | --- |
-| [LP-Canvas](LP-Canvas/README.md) | 0.4.63 | Canvas, Quick setup, training panel and monitor. [55 node types and 232 configurable fields](LP-Canvas/docs/Node-Reference.en.md#node-index). |
-| [LP-Trainer](LP-Trainer/README.md) | 0.6.57 | Local engine, [CLI](LP-Canvas/docs/Trainer.en.md) and API. Can train directly from a TOML file. |
+| [LP-Canvas](LP-Canvas/README.md) | 0.4.70 | Canvas, Quick setup, training panel and monitor. [57 node types and 251 configurable fields](LP-Canvas/docs/Node-Reference.en.md#node-index). |
+| [LP-Trainer](LP-Trainer/README.md) | 0.6.63 | Local engine, [CLI](LP-Canvas/docs/Trainer.en.md) and API. Can train directly from a TOML file. |
 
-Engine **v0.6.57** · Local API v1 · Workflow format 1 · Configuration format 1. Installed versions may differ. Click the connection status in the bottom bar to check yours.
+Engine **v0.6.63** · Local API v1 · Workflow format 1 · Configuration format 1. Installed versions may differ. Click the connection status in the bottom bar to check yours.
 
 - **Help**　[Troubleshooting](LP-Canvas/docs/User-Guide.en.md#troubleshooting) · [Recover an interrupted run](LP-Canvas/docs/Node-Reference.en.md#recover-an-interrupted-run) · [Training performance](LP-Canvas/docs/Node-Reference.en.md#training-performance)
 - **Model guides in Chinese**　[MOSS](LP-Trainer/docs/05-MOSS训练指南.md) · [Anima](LP-Trainer/docs/17-Anima.md) · [Krea 2](LP-Trainer/docs/18-Krea2.md)

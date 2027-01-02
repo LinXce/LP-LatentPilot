@@ -64,21 +64,33 @@ def runtime_busy(project: Path) -> bool:
     return any(lock_held(path) for path in uses.glob("*.lock"))
 
 
+def _runtime_home():
+    runtime = Path(sys.prefix)
+    if runtime.name == "runtime" and runtime.parent.name == "local" and (runtime / MANAGED).is_file():
+        return runtime.parent
+    # Editable source installs can serve a custom --home. They must still hold
+    # the checkout's update lock, even when its default user/ doesn't exist.
+    trainer = Path(__file__).absolute().parents[2]
+    if trainer.name == "LP-Trainer" and (trainer.parent / "tools/source.py").is_file():
+        return trainer.parent / "local"
+    return None
+
+
 @contextmanager
 def using_runtime():
     """Protect each live CLI, worker and service, including those with an explicit --home."""
-    runtime = Path(sys.prefix)
-    if runtime.name != "runtime" or runtime.parent.name != "local" or not (runtime / MANAGED).is_file():
+    local = _runtime_home()
+    if local is None:
         yield
         return
-    uses = plain_path(runtime.parent / "runtime-users")
-    uses.mkdir(exist_ok=True)
+    uses = plain_path(local / "runtime-users")
+    uses.mkdir(exist_ok=True, parents=True)
     file = uses / (uuid.uuid4().hex + ".lock")
     try:
         with exclusive_lock(file):
             # Publish before checking. Installation takes setup.lock before checking readers.
             for _ in range(10):
-                if not lock_held(runtime.parent / "setup.lock"):
+                if not lock_held(local / "setup.lock"):
                     break
                 time.sleep(0.05)
             else:

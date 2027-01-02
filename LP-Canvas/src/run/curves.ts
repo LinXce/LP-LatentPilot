@@ -3,6 +3,14 @@ import type { Progress } from './protocol.ts'
 
 export const metrics = messageMap({
   loss: '损失曲线',
+  moss_loss_q1: '损失 · 0 < σ ≤ 0.25',
+  moss_loss_q2: '损失 · 0.25 < σ ≤ 0.5',
+  moss_loss_q3: '损失 · 0.5 < σ ≤ 0.75',
+  moss_loss_q4: '损失 · 0.75 < σ ≤ 1',
+  moss_clean_share: '低噪声目标占比',
+  moss_residual_peak: '残差绝对峰值',
+  moss_residual_ratio: '残差峰值 / RMS',
+  moss_residual_top8: '残差前八通道能量占比',
   validation_loss: '验证损失',
   grad_norm: '梯度范数',
   lr: '学习率',
@@ -12,22 +20,59 @@ export const metrics = messageMap({
   reserved_mib: '已保留显存（MiB）',
 })
 export type Metric = keyof typeof metrics
-export function metricLabels(mode?: Progress['slider_mode']) {
-  if (!mode) return metrics
-  return { ...metrics, images_per_sec: mode === 'paired' ? tx('配对吞吐（对/s）') : tx('噪声样本（份/s）') }
+const optionalMetrics = (Object.keys(metrics) as Metric[]).filter((k) => k.startsWith('moss_'))
+
+// A sparse diagnostic can be older than the live 1,000-step window. Retain
+// one example per available metric, never a second copy of chart history.
+export function metricEvidence(rows: Progress[]) {
+  const latest: Partial<Record<Metric, Progress>> = {}
+  for (const p of rows) {
+    if (p.moss_loss_q1 != null) latest.moss_loss_q1 = p
+    if (p.moss_loss_q2 != null) latest.moss_loss_q2 = p
+    if (p.moss_loss_q3 != null) latest.moss_loss_q3 = p
+    if (p.moss_loss_q4 != null) latest.moss_loss_q4 = p
+    if (p.moss_clean_share != null) latest.moss_clean_share = p
+    if (p.moss_residual_peak != null) latest.moss_residual_peak = p
+    if (p.moss_residual_ratio != null) latest.moss_residual_ratio = p
+    if (p.moss_residual_top8 != null) latest.moss_residual_top8 = p
+  }
+  return [...new Set(Object.values(latest))].sort((a, b) => a.step - b.step)
+}
+export function metricLabels(mode?: Progress['slider_mode'], ...sets: Progress[][]) {
+  const labels: Partial<Record<Metric, string>> = { ...metrics }
+  if (mode) labels.images_per_sec = mode === 'paired' ? tx('配对吞吐（对/s）') : tx('噪声样本（份/s）')
+  const evidence = sets.flatMap(metricEvidence)
+  for (const key of optionalMetrics) if (!evidence.some((p) => p[key] != null)) delete labels[key]
+  return labels
 }
 export const width = 680,
   height = 129,
   margin = 6
-export type Reading = { step: number; value: number }
+export type Reading = { step: number; value: number; count?: number; layer?: number; channel?: number }
+const counts: Partial<
+  Record<Metric, 'moss_count_q1' | 'moss_count_q2' | 'moss_count_q3' | 'moss_count_q4'>
+> = {
+  moss_loss_q1: 'moss_count_q1',
+  moss_loss_q2: 'moss_count_q2',
+  moss_loss_q3: 'moss_count_q3',
+  moss_loss_q4: 'moss_count_q4',
+}
 export type Interval = { start: number; end: number }
 type Point = Reading & { x: number; y: number }
 export function series(rows: Progress[], metric: Metric) {
   const result: Reading[] = []
+  const count = counts[metric]
+  const residual = metric.startsWith('moss_residual_')
   for (const p of rows) {
     const value = p[metric]
-    if (value != null && Number.isFinite(value) && Number.isFinite(p.step))
-      result.push({ step: p.step, value })
+    if (value == null || !Number.isFinite(value) || !Number.isFinite(p.step)) continue
+    const point: Reading = { step: p.step, value }
+    if (count && p[count] != null) point.count = p[count]
+    if (residual && p.moss_residual_layer != null && p.moss_residual_channel != null) {
+      point.layer = p.moss_residual_layer
+      point.channel = p.moss_residual_channel
+    }
+    result.push(point)
   }
   return result
 }

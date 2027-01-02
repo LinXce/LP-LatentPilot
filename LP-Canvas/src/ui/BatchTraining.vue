@@ -6,6 +6,7 @@ import { snapshot, updateRoots } from '../client'
 import { doc, draft, readonly } from '../flow/editor'
 import { batchBranch, batchName, maxBatchJobs, type DatasetChoice } from '../flow/batch'
 import { effective } from '../flow/modules'
+import { datasetName } from '../library/datasetNames'
 import { resolved } from '../flow/resources'
 import { errorMessage } from '../format'
 import { canSubmit } from '../run/submission'
@@ -74,8 +75,9 @@ const slotTitle = (i: number) => {
   const n = slots[i]
   const ref = effective(source, n)['data.directory']
   return (
-    (n.label || (paired ? tx('配对图片') : tx('数据集 {0}', i + 1))) +
-    (ref ? ' · ' + resolved(String(ref)) : '')
+    ((ref && datasetName(String(ref), n.dataset_id)) ||
+      n.label ||
+      (paired ? tx('配对图片') : tx('数据集 {0}', i + 1))) + (ref ? ' · ' + resolved(String(ref)) : '')
   )
 }
 function markExpiry() {

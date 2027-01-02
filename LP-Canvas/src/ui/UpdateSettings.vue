@@ -2,13 +2,22 @@
 import { tx, uiLocale } from '../i18n/core.ts'
 import { engineMessage } from '../i18n/engine.ts'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { Check, FolderOpen, RotateCw, PackageCheck, LoaderCircle } from '@lucide/vue'
+import {
+  Check,
+  FolderOpen,
+  RotateCw,
+  PackageCheck,
+  LoaderCircle,
+  RefreshCw,
+  CloudDownload,
+} from '@lucide/vue'
 import { isDesktop, onUpdate, requestUpdate, type UpdateRequest } from '../desktop'
 import { online, snapshot } from '../client'
 import { activeCount, actionPending, lost, reviewingUpdate } from '../run/state'
 import { reviewShutdown } from '../run/shutdown'
 import { errorMessage } from '../format'
 import { readUpdate, updateNotes, type UpdateMessage, type UpdateState } from './updateState'
+import UpdateSources from './UpdateSources.vue'
 
 const version = __CANVAS_VERSION__
 const info = shallowRef<UpdateState>()
@@ -17,6 +26,7 @@ const source = ref(false)
 type Label = UpdateMessage | (() => string)
 const pending = shallowRef<Label>()
 const warning = shallowRef<Label>()
+const notice = shallowRef<UpdateMessage>()
 const useEnglish = computed(() => uiLocale() === 'en-US')
 const confirming = ref(false)
 const available = computed(() =>
@@ -46,6 +56,7 @@ function wait(label: Label, nativeDialog = false) {
   clearTimeout(timeout)
   pending.value = label
   warning.value = undefined
+  notice.value = undefined
   if (!nativeDialog)
     timeout = setTimeout(() => {
       pending.value = undefined
@@ -69,10 +80,14 @@ function receive(raw: string) {
     warning.value = event?.message ? event : () => tx('无法读取版本信息，请重新检查。')
     return
   }
-  if (event.state === 'source') source.value = true
+  if (event.state === 'source') {
+    source.value = true
+    info.value = undefined
+  }
   if ('current' in event) {
+    source.value = false
     info.value = event
-    warning.value = event.message ? { message: event.message, message_en: event.message_en } : undefined
+    notice.value = event.message ? { message: event.message, message_en: event.message_en } : undefined
   }
 }
 async function restart() {
@@ -105,6 +120,13 @@ function prepare() {
 }
 function selectPackage() {
   send('update-local', () => tx('选择本地文件…'))
+}
+function checkGitHub() {
+  send('update-github', () => tx('正在检查 GitHub 正式版…'))
+}
+function download() {
+  if (info.value?.state === 'online' && !blocked.value)
+    send(`update-download:${info.value.token}`, () => tx('正在校验发行文件…'))
 }
 onMounted(() => {
   if (!isDesktop) return
@@ -150,8 +172,35 @@ onUnmounted(() => {
         </dd>
       </div>
     </dl>
-    <p v-if="!isDesktop">{{ tx('请在 LP-LatentPilot 桌面应用的「设置 → 软件更新」中检查版本。') }}</p>
-    <p v-else-if="source">{{ tx('当前为源码工作区，已保护本地修改。使用独立安装版可在这里更新软件。') }}</p>
+    <UpdateSources v-if="!isDesktop || source" />
+    <div v-else-if="info && !available" class="release">
+      <h3>
+        <CloudDownload :size="17" />
+        {{ tx('在线更新') }}
+      </h3>
+      <template v-if="info.state === 'online'">
+        <p>
+          {{ tx('可用更新') }} · r{{ info.revision }} · LP-Trainer {{ info.trainer }} ·
+          {{ (info.bytes / 1048576).toFixed(1) }} MiB
+        </p>
+        <p>{{ blocked || tx('自动下载并校验程序。更换训练环境和重启都需要你的确认。') }}</p>
+        <button class="primary" :disabled="!!pending || !!blocked" @click="download">
+          <CloudDownload :size="15" />
+          {{ tx('下载并准备更新') }}
+        </button>
+      </template>
+      <template v-else>
+        <p>{{ tx('直接从 GitHub Releases 获取正式版。点击检查后才会联网。') }}</p>
+      </template>
+      <button
+        :class="info.state === 'online' ? 'outline' : 'primary'"
+        :disabled="!!pending"
+        @click="checkGitHub"
+      >
+        <RefreshCw :size="15" />
+        {{ tx('检查 GitHub 更新') }}
+      </button>
+    </div>
     <div v-if="available" class="release">
       <h3>
         <Check v-if="available.state === 'ready'" :size="17" />
@@ -208,13 +257,14 @@ onUnmounted(() => {
         {{ displayMessage(pending) }}
       </p>
       <p v-if="warning" class="error">{{ displayMessage(warning) }}</p>
+      <p v-else-if="notice">{{ displayMessage(notice) }}</p>
     </div>
     <footer v-if="info && !confirming">
       <div>
-        <strong>{{ tx('本地更新') }}</strong>
-        <p>{{ tx('选择可信的程序更新 ZIP，无需解压。更新前会核对版本和文件。') }}</p>
+        <strong>{{ tx('本地更新（可选）') }}</strong>
+        <p>{{ tx('已有可信的更新 ZIP 时可直接选择，无需解压。') }}</p>
       </div>
-      <button :class="available ? 'outline' : 'primary'" :disabled="!!pending" @click="selectPackage">
+      <button class="outline" :disabled="!!pending" @click="selectPackage">
         <FolderOpen :size="15" />
         {{ tx('选择更新包') }}
       </button>
@@ -295,6 +345,9 @@ dd strong,
   white-space: pre-line;
   margin-bottom: 12px;
   color: var(--fg);
+}
+.release > button {
+  margin: 10px 8px 0 0;
 }
 .reminder {
   margin-top: 6px;

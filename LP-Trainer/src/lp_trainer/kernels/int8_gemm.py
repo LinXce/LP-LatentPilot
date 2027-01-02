@@ -125,9 +125,11 @@ class Plan:
         self.compiled = {}
         self.dispatch = Dispatch()
         self.forward = self.backward = self.adapted = 0
+        self.forward_calls = self.backward_calls = 0
         self.separate_addmm = 0
         self.narrow_calls = 0
         self.hardware = None
+        self.token_order = None
         self.grouped = Dispatch()
         self.grouped_shapes = {}
         self.direct = Dispatch()
@@ -151,6 +153,10 @@ class Plan:
         return self.compiled[key]
 
     def project(self, parts, base, backward, adapter=None, cache_rows=0, *, factor=1, split=None):
+        if backward:
+            self.backward_calls += 1
+        else:
+            self.forward_calls += 1
         codes, rhs, steps, scale = parts
         rows, inner = codes.shape
         cols = rhs.size(1)
@@ -210,7 +216,9 @@ class Plan:
                 kernel, parts, backward, base.kernels, inverse, adapter, factor, narrow, split=split)):
             return None
         group = 0
-        if self.hardware:
+        if self.token_order:
+            group = gemm_order.token_group(self.token_order.hardware, (rows + 127) // 128, inner, cols)
+        elif self.hardware:
             group = gemm_order.group_size(self.hardware, (rows + 127) // 128, inner, cols)
         if group:
             kind = "lokr" if factor != 1 else ((rank, 8) if narrow else rank)
@@ -223,9 +231,11 @@ class Plan:
             elif self.grouped.accept(signature, lambda: _probe(
                     candidate, parts, backward, base.kernels, inverse, adapter, factor, narrow, group=1, split=split)):
                 kernel = candidate
-                self.grouped_shapes[inner] = self.grouped_shapes.get(inner, 0) + 1
+                self.grouped_shapes[inner, cols] = self.grouped_shapes.get((inner, cols), 0) + 1
             else:
                 group = 0
+        if self.token_order:
+            self.token_order.record(rows, inner, cols, group)
         if adapter:
             if factor != 1:
                 # Keep BLAS's full-shape reduction order. The projection writes
@@ -285,14 +295,20 @@ class Plan:
         codes, weight, steps, scale = parts
         rows, cols = codes.size(0), weight.size(1)
         out = codes.new_empty((rows, cols), dtype=torch.bfloat16)
+        group = direct_group(rows)
+        if self.token_order:
+            tuned = gemm_order.token_group(self.token_order.hardware, (rows + 127) // 128, codes.size(1), cols)
+            self.token_order.record(rows, codes.size(1), cols, tuned if tuned != group else 0)
+            group = tuned or group
         if lora is None or self.adapter_dx is None or not self.adapter_dx.apply(
-                parts, out, base.lora_grad, lora, kernel, variant, inverse):
-            _launch(kernel, codes, weight, steps, scale, out, True, group=direct_group(rows))
+                parts, out, base.lora_grad, lora, kernel, variant, inverse, group):
+            _launch(kernel, codes, weight, steps, scale, out, True, group=group)
             if inverse:
                 inverse(out, steps, out)
             if lora is not None:
                 base.lora_grad.add_input(out, lora)
         self.backward += 1
+        self.backward_calls += 1
         self.dispatch.counts["used"] += 1
         return out
 
@@ -349,11 +365,13 @@ class Plan:
                 base.lora_grad.add_input(out, lora)
         self.backward += 1
         self.streamed += 1
+        self.backward_calls += 1
         self.dispatch.counts["used"] += 1
         return out
 
     def summary(self):
         stats = dict(**self.dispatch.summary(), forward=self.forward, backward=self.backward,
+                     forward_calls=self.forward_calls, backward_calls=self.backward_calls,
                      adapted=self.adapted, separate_addmm=self.separate_addmm, k8_calls=self.narrow_calls,
                      grouped_calls=self.grouped.counts["used"])
         if self.direct.counts:
@@ -364,7 +382,7 @@ class Plan:
         if self.adapter_dx and (adapter := self.adapter_dx.summary()):
             stats["adapter_input"] = adapter
         if self.hardware:
-            shapes = {f"{k}x3072": v for k, v in self.grouped_shapes.items()}
+            shapes = {f"{k}x{n}": v for (k, n), v in self.grouped_shapes.items()}
             stats["grouped"] = dict(**self.grouped.summary(), sm=self.hardware.sm, l2_bytes=self.hardware.l2,
                                     shapes=shapes)
         return stats
@@ -382,18 +400,21 @@ def enable(model, device, runtime, emit):
         emit("kernel_fallback", operator="int8_gemm", reason="device")
         return None
     plan = Plan(device, emit, auto)
+    hardware = gemm_order.hardware(device) if tuned_moss(cap) or runtime.get("moss_tile_order") else None
     if tuned_moss(cap):
-        plan.gradient_rows = gemm_order.gradient_rows(gemm_order.hardware(device))
+        plan.gradient_rows = gemm_order.gradient_rows(hardware)
     if (tuned_moss(cap) and runtime.get("lora_backward") != "legacy"
             and runtime.get("lora_forward") != "legacy"):
         from . import int8_adapter_dx
 
         plan.adapter_dx = int8_adapter_dx.Plan()
-    if tuned_moss(cap) and runtime.get("kernel_mode") == "experimental":
+    if runtime.get("moss_tile_order") or (tuned_moss(cap) and runtime.get("kernel_mode") == "experimental"):
         from ..models.moss import MossDiT
 
         if isinstance(model, MossDiT):
-            plan.hardware = gemm_order.hardware(device)
+            plan.hardware = hardware
+            if plan.hardware and runtime.get("moss_tile_order"):
+                plan.token_order = gemm_order.TokenOrder(plan.hardware)
     count = 0
     for p in model.modules():
         if (type(p) is FrozenProjection and p.kernels and p.weight.dtype == torch.int8

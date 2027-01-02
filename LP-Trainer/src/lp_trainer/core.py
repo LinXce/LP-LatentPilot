@@ -23,7 +23,17 @@ from .kernels.reporting import emit_dispatch
 from .offload import PagedUpdates
 from .optimization import Average, make_optimizer
 from .phase_memory import DevicePeaks
-from .plan import cursor, epoch_batches, exports_ema, learning_rate, preview_due, save_due, scheduled_previews, training_plan
+from .plan import (
+    cursor,
+    data_window,
+    epoch_batches,
+    exports_ema,
+    learning_rate,
+    preview_due,
+    save_due,
+    scheduled_previews,
+    training_plan,
+)
 from .prefetch import Lookahead
 from .runtime import Meter, select_device, training_math
 from .safety import AUTOMATIC, CheckpointPolicy
@@ -100,6 +110,7 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
     cfg, samples = run.cfg, run.inputs["samples"]
     args, sample = cfg["training"], cfg["sample"]
     plan = training_plan(args, samples)
+    windows = getattr(plan, "data_stages", None)
     accumulation = args["gradient_accumulation_steps"]
     target = plan.total_steps
     device = select_device(cfg)
@@ -167,11 +178,13 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
     if cfg["runtime"].get("low_vram") and device.type == "cuda":
         offload = PagedUpdates(run.emit, pin=getattr(session.model, "pin_checkpoints", False))
     average = Average(args, target, device, accelerated=accelerated and cfg["runtime"].get("kernel_mode") != "legacy")
+    observer = getattr(session, "observation", None)
     step, epoch, offset = 0, 0, 0
     if cfg["resume"]["state"]:
         step, epoch, offset = checkpoint.restore(
-            Path(cfg["resume"]["state"]), run, params, optimizer, generator, device, average, phases=phases)
-        if (epoch, offset) != cursor(step, plan.batches, accumulation):
+            Path(cfg["resume"]["state"]), run, params, optimizer, generator, device, average, phases=phases,
+            observer=observer)
+        if (epoch, offset) != cursor(step, plan.batches, accumulation, windows):
             raise UserError("保存点的数据游标与步数不一致")
     elif cfg["resume"]["weights"]:
         adapter.initialize(Path(cfg["resume"]["weights"]))
@@ -239,7 +252,7 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
         run.emit("saving", step=step, weights=weights, state=state)
         if state:
             path = checkpoint.save(run, params, optimizer, generator, device, step, epoch, offset, average, phases=phases,
-                                   auxiliary=getattr(adapter, "checkpoint_aux", None),
+                                   observer=observer, auxiliary=getattr(adapter, "checkpoint_aux", None),
                                    purpose=purpose, published=policy.published if purpose in AUTOMATIC else None)
             saved = step
             run.emit("checkpoint", **run.selection.ids, step=step, purpose=purpose,
@@ -260,7 +273,9 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
             if relative in exports:
                 raise UserError("普通权重与 EMA 权重导出路径重复")
             exports.append(relative)
-            run.emit("export", **run.selection.ids, step=step, ema=shadow is not None, path=relative)
+            audit = getattr(adapter, "export_audit", None)
+            run.emit("export", **run.selection.ids, step=step, ema=shadow is not None, path=relative,
+                     **({"verification": audit} if audit else {}))
 
     @memory.during("sample")
     def preview(display_epoch, source=reader):
@@ -284,12 +299,22 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
 
     initial_preview = probe is None and sample["at_start"] and scheduled_previews(sample)
     sample_errors = preview(epoch + int(offset > 0)) if initial_preview else 0
+
+    def next_epoch():
+        window = data_window(windows, step + 1) if windows else None
+        # Keep the shuffle intact, but don't prefetch beyond a stage boundary.
+        limit = offset + (window["end"] - step) * accumulation if window else None
+        order = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args,
+                              data_end=window["data_end"] if window else None, limit=limit)
+        return order, window
+
+    window = None
     if probe_batches is not None:
         if probe is None or len(probe_batches) != target * accumulation:
             raise UserError("测速批次与更新计划不符")
         batches = probe_batches
     else:
-        batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
+        batches, window = next_epoch()
     while step < target and not run.stopping():
         memory.training()
         start = time.perf_counter()
@@ -317,6 +342,12 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
             warming = probe_warmup(step - start_step) if probe_warmup else step == start_step and target - start_step > 1
             active = profile.begin(warmup=warming)
             reader.profile = active
+        if observer:
+            if window:
+                observer.begin(step + 1, target, steps_per_epoch=window["steps_per_epoch"],
+                               epoch_cursor=(epoch, offset // accumulation))
+            else:
+                observer.begin(step + 1, target, steps_per_epoch=plan.steps_per_epoch)
         with training_math(accelerated, attention):
             loss, norm, count = update(session, moving, optimizer, args, reader, group, device, generator,
                                        schedule=schedule, monitor=record, offload=offload, profile=active,
@@ -331,8 +362,11 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
             active.end(ema=average.enabled)
         step += 1
         finished_epoch = epoch + 1
-        epoch, offset = cursor(step, plan.batches, accumulation)
+        epoch, offset = cursor(step, plan.batches, accumulation, windows)
+        observed = observer.finish() if observer else None
         stats = meter.update(start, target - step, count, loss=loss)
+        if observed:
+            stats.update(observed)
         if adaptive:
             adaptive.observe(step - start_step, group, stats["update_seconds"], target - step)
         microbatches.update(map(len, group))
@@ -345,8 +379,10 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
             if probe_batches is not None:
                 offset = step * accumulation
             elif not offset and step < target and not run.stopping():
-                batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
+                batches, window = next_epoch()
             continue
+        if window:
+            stats.update(data_stage_start=window["start"], data_stage_end=window["end"])
         stats.update(memory.reading())
         if profile and step < target and (snapshot := profile.preview()):
             run.emit("kernel_profile", **snapshot, step=step, partial=True)
@@ -381,13 +417,13 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
         if step < target and getattr(run, "boundary", None):
             run.boundary(run, step, save, interactive)
         if not offset and step < target and not run.stopping():
-            batches = epoch_batches(samples, args["batch_size"], seed, epoch, settings=args)
+            batches, window = next_epoch()
 
     if probe is not None:
         average.finish()
         if profile:
             run.emit("kernel_profile", **profile.report())
-        emit_dispatch(run, session, adapter, optimizer, attention, eligible, step - start_step, probe=True)
+        emit_dispatch(run, session, adapter, optimizer, attention, eligible, step - start_step, batches=sum(microbatches.values()), probe=True)
         return 0 if step == target else 130
     # A stop arriving while rendering a preview must still save this exact update.
     complete = step == target and exported == target and not run.stopping()
@@ -396,7 +432,7 @@ def _train(run, reader, ahead, started, *, probe=None, probe_batches=None):
     report_execution = getattr(adapter, "report_execution", None)
     if report_execution:
         report_execution()
-    emit_dispatch(run, session, adapter, optimizer, attention, eligible, step - start_step)
+    emit_dispatch(run, session, adapter, optimizer, attention, eligible, step - start_step, batches=sum(microbatches.values()))
     diagnostic = {}
     if profile:
         timeline = profile.report()

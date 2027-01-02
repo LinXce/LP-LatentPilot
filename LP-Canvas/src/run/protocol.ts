@@ -43,6 +43,20 @@ export interface GradientReport {
   channels: { projection: string; channel: number; norm: number; ratio: number }[]
 }
 export interface Progress {
+  moss_loss_q1?: number
+  moss_loss_q2?: number
+  moss_loss_q3?: number
+  moss_loss_q4?: number
+  moss_count_q1?: number
+  moss_count_q2?: number
+  moss_count_q3?: number
+  moss_count_q4?: number
+  moss_clean_share?: number
+  moss_residual_peak?: number
+  moss_residual_ratio?: number
+  moss_residual_top8?: number
+  moss_residual_layer?: number
+  moss_residual_channel?: number
   allocated_mib?: number
   reserved_mib?: number
   update_seconds?: number

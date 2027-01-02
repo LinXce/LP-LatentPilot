@@ -51,6 +51,21 @@ class BatchSearch(unittest.TestCase):
         self.assertEqual(work["segments"][0]["batch"], 4)
         self.assertEqual(cfg["training"]["batch_size"], 1)
 
+    def test_dataset_schedule_preserves_partial_groups_per_stage(self):
+        checked, cfg = setup(max_epochs=0, max_steps=6, gradient_accumulation_steps=2)
+        rows = checked.samples[:4]
+        checked.samples = [dict(rows[0], data_end=1)] + [dict(row, data_end=6) for row in rows[1:]]
+        checked.plan = training_plan(cfg["training"], checked.samples)
+        details = search.summary(checked.plan, 1, 2)
+        self.assertEqual(details["dataset_stage_count"], 2)
+        self.assertEqual(details["total_epochs"], 4)
+        # 1+3 microbatches can only form two *partial* tails, never a joined group.
+        self.assertTrue(details["partial"])
+        samples, _, options = search.search(checked, cfg, 2, "balanced", False)
+        self.assertEqual([row["batch"] for row in options], [2])
+        self.assertTrue(all("data_end" not in row for row in samples))
+        self.assertTrue(all("data_end" in row for row in checked.samples))
+
     def test_dynamic_limits_tail_and_empty_input(self):
         for dynamic in [True, False]:
             checked, cfg = setup(dynamic_batch_size=dynamic, max_batch_tokens=145)

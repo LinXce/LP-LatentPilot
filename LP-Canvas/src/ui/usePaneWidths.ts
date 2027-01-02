@@ -31,6 +31,9 @@ export function usePaneWidths() {
   // Close panes only when crossing into a narrower layout. Further resizing
   // must not undo a manual reopen, nor overwrite the user's saved widths.
   function adapt() {
+    // A hidden or captured WebView can briefly report a 0×0 or 1×1 surface.
+    // No narrow layout was shown to the user, so preserve both open panes.
+    if (innerWidth <= 1 || innerHeight <= 1) return
     if (innerWidth < 1160 && viewport.value >= 1160) library.value = false
     if (innerWidth < 900 && viewport.value >= 900) inspector.value = false
     viewport.value = innerWidth

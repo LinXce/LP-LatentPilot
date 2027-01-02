@@ -28,6 +28,7 @@ export interface Block extends Point {
   acceleration?: Policy
   label?: string
   origin?: Origin
+  dataset_id?: string
   group?: string
   bundle?: { name: string; compact: boolean; fields: string[] }
   folded?: boolean

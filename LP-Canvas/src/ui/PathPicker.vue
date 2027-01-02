@@ -8,11 +8,15 @@ import AuthorizedRoots from './AuthorizedRoots.vue'
 import { roots, api, online, snapshot, updateRoots } from '../client'
 import { roleFor, roles, resolved, suffix, acceptsDirectory } from '../flow/resources'
 import { pairedFields } from '../flow/slider'
-import type { Value } from '../flow/types'
+import type { Block, Value } from '../flow/types'
+import { defineAsyncComponent } from 'vue'
+import { datasetChoices, datasetName, refreshChoices, hasDatasetChoices } from '../library/datasetNames'
+const DatasetChoices = defineAsyncComponent(() => import('../library/DatasetChoices.vue'))
 
 import { usePathListing, pageSize } from './pathListing'
 const props = defineProps<{
   field: string
+  host?: Block
   value?: Value
   disabled?: boolean
   role?: string
@@ -23,6 +27,13 @@ const props = defineProps<{
   controlLabel?: string
 }>()
 const emit = defineEmits<{ change: [value: Value | undefined]; close: [] }>()
+const managed = ref(false)
+const canManage = computed(
+  () => props.host?.kind === 'subset' && props.field === 'data.directory' && hasDatasetChoices.value,
+)
+const managedName = computed(() =>
+  canManage.value && props.value ? datasetName(String(props.value), props.host?.dataset_id) : '',
+)
 const multi = computed(() => props.field === 'model.search_dirs')
 const values = computed<string[]>(() =>
   multi.value ? (props.value as string[]) || [] : props.value ? [String(props.value)] : [],
@@ -63,6 +74,16 @@ const existingDirectory = computed(() => {
   return value
 })
 let revision = 0
+let pickedTab = false
+function pickDatasetTab(useLibrary: boolean) {
+  pickedTab = true
+  managed.value = useLibrary
+}
+
+function appliedDataset() {
+  dismiss()
+  returnFocus(0)
+}
 function dismiss() {
   const wasOpen = open.value
   revision++
@@ -71,7 +92,12 @@ function dismiss() {
   busy.value = false
   if (wasOpen && props.direct) emit('close')
 }
-watch(() => props.field, dismiss)
+watch(
+  () => [props.field, props.host?.id] as const,
+  (now, old) => {
+    if (now[0] !== old[0] || now[1] !== old[1]) dismiss()
+  },
+)
 onBeforeUnmount(dismiss)
 onMounted(() => {
   if (props.direct && !props.disabled) void begin(values.value.length ? 0 : -1)
@@ -93,7 +119,14 @@ watch(
 )
 async function begin(index = -1) {
   const request = ++revision
+  pickedTab = false
   editing.value = index
+  managed.value = canManage.value && datasetChoices.value.length > 0
+  if (canManage.value)
+    void refreshChoices().then(() => {
+      if (request === revision && !pickedTab && !current.value && !absolute.value)
+        managed.value = datasetChoices.value.length > 0
+    })
   open.value = true
   absolute.value = ''
   err.value = ''
@@ -195,7 +228,7 @@ function drop(v: string) {
           @click="begin(i)"
         >
           <Folder :size="14" />
-          <span dir="rtl">{{ resolved(v) }}</span>
+          <span :dir="managedName ? 'auto' : 'rtl'">{{ managedName || resolved(v) }}</span>
         </button>
         <button :disabled="disabled" :title="tx('解除本字段绑定')" @click="drop(v)">
           <X :size="13" />
@@ -210,7 +243,15 @@ function drop(v: string) {
         @click="begin()"
       >
         <component :is="multi ? Plus : FolderOpen" :size="15" />
-        {{ multi ? tx('添加目录') : suffix(field) ? tx('选择本地资源') : tx('选择本地目录') }}
+        {{
+          canManage
+            ? tx('选择数据集')
+            : multi
+              ? tx('添加目录')
+              : suffix(field)
+                ? tx('选择本地资源')
+                : tx('选择本地目录')
+        }}
       </button>
     </template>
     <Modal
@@ -219,156 +260,174 @@ function drop(v: string) {
       class="paths"
       @close="dismiss"
     >
-      <div v-if="current" class="path-crumb">
-        <button
-          :title="tx('返回上级')"
-          :disabled="busy"
-          @click="go(current.split('/').slice(0, -1).join('/'))"
-        >
-          <ArrowUp :size="16" />
+      <div v-if="canManage" class="flex-row dataset-tabs">
+        <button :class="{ primary: managed }" :aria-pressed="managed" @click="pickDatasetTab(true)">
+          {{ tx('数据集管理') }} · {{ datasetChoices.length }}
         </button>
-        <span>{{ resolved(current) }}</span>
+        <button :class="{ primary: !managed }" :aria-pressed="!managed" @click="pickDatasetTab(false)">
+          <Folder :size="15" />
+          {{ tx('本地目录') }}
+        </button>
       </div>
+      <DatasetChoices
+        v-if="managed && canManage"
+        :host="host!.id"
+        :current="existing"
+        :selected="host!.dataset_id"
+        @done="appliedDataset"
+      />
       <template v-else>
-        <button
-          class="bound-location"
-          v-if="existingDirectory"
-          :title="tx('定位当前绑定的目录')"
-          :disabled="busy || !online"
-          @click="go(existingDirectory)"
-        >
-          <FolderOpen :size="15" />
-          <span>
-            {{ tx('当前{0}　{1}', multi ? tx('待替换的目录') : tx('绑定'), resolved(existing!)) }}
-          </span>
-        </button>
-        <p v-if="includeModels">
-          {{ tx('从已授权的模型、恢复来源或训练输出目录选择 .safetensors 文件。') }}
-        </p>
-        <p v-else>
-          {{
-            tx(
-              '从已授权的{0}目录选择。{1}',
-              roles[role],
-              multi && existing ? tx('选中后仅替换这一项。') : '',
-            )
-          }}
-        </p>
-      </template>
-      <div v-if="canPaste && !current" class="flex-row paste-path">
-        <input
-          :aria-label="tx('已授权的绝对路径')"
-          v-model="absolute"
-          :placeholder="tx('粘贴已授权目录内的完整路径')"
-          @keydown.enter="!$event.isComposing && bindPath()"
-        />
-        <button class="outline" :disabled="!absolute.trim() || busy || !online" @click="bindPath">
-          {{ tx('使用路径') }}
-        </button>
-      </div>
-      <p v-if="err" role="alert" class="error">{{ err }}</p>
-      <p v-if="busy" role="status">
-        {{ tx('正在读取{0}目录…', includeModels ? tx('权重') : roles[role]) }}
-      </p>
-      <div v-if="current">
-        <div class="path-tools" v-if="extended || count > 8">
-          <label class="search-field">
-            <Search :size="16" />
-            <input
-              type="search"
-              maxlength="120"
-              :disabled="busy"
-              v-model="filter"
-              :aria-label="extended ? tx('搜索当前目录') : tx('筛选本页')"
-              :placeholder="extended ? tx('搜索当前目录的全部页') : tx('筛选本页')"
-              @keydown.esc="!$event.isComposing && filter && ($event.preventDefault(), (filter = ''))"
-            />
-          </label>
+        <div v-if="current" class="path-crumb">
           <button
-            v-if="extended"
-            :aria-label="tx('按文件名首字母排序')"
-            :title="direction === 'asc' ? tx('A 到 Z，点击倒序') : tx('Z 到 A，点击正序')"
+            :title="tx('返回上级')"
             :disabled="busy"
-            @click="reverse"
+            @click="go(current.split('/').slice(0, -1).join('/'))"
           >
-            {{ tx('首字母') }}
-            <component :is="direction === 'asc' ? ArrowUp : ArrowDown" :size="14" />
+            <ArrowUp :size="16" />
+          </button>
+          <span>{{ resolved(current) }}</span>
+        </div>
+        <template v-else>
+          <button
+            class="bound-location"
+            v-if="existingDirectory"
+            :title="tx('定位当前绑定的目录')"
+            :disabled="busy || !online"
+            @click="go(existingDirectory)"
+          >
+            <FolderOpen :size="15" />
+            <span>
+              {{ tx('当前{0}　{1}', multi ? tx('待替换的目录') : tx('绑定'), resolved(existing!)) }}
+            </span>
+          </button>
+          <p v-if="includeModels">
+            {{ tx('从已授权的模型、恢复来源或训练输出目录选择 .safetensors 文件。') }}
+          </p>
+          <p v-else>
+            {{
+              tx(
+                '从已授权的{0}目录选择。{1}',
+                roles[role],
+                multi && existing ? tx('选中后仅替换这一项。') : '',
+              )
+            }}
+          </p>
+        </template>
+        <div v-if="canPaste && !current" class="flex-row paste-path">
+          <input
+            :aria-label="tx('已授权的绝对路径')"
+            v-model="absolute"
+            :placeholder="tx('粘贴已授权目录内的完整路径')"
+            @keydown.enter="!$event.isComposing && bindPath()"
+          />
+          <button class="outline" :disabled="!absolute.trim() || busy || !online" @click="bindPath">
+            {{ tx('使用路径') }}
           </button>
         </div>
-        <div class="path-list directory-entries" :aria-busy="filtering" ref="directoryRows">
-          <button
-            v-for="e in shown"
-            :key="e.ref"
-            :disabled="busy || filtering"
-            @click="e.folder ? go(e.ref) : use(e.ref)"
-          >
-            <component :is="e.folder ? Folder : File" :size="16" />
-            <span>{{ e.name }}</span>
-          </button>
-          <p v-if="filtering" role="status">{{ tx('正在搜索…') }}</p>
-          <p v-else-if="!shown.length && filter.trim()">
-            {{ tx('没有匹配项。') }}
-            <button @click="filter = ''">{{ tx('清除筛选') }}</button>
-          </p>
-          <p v-else-if="!shown.length && !err">
+        <p v-if="err" role="alert" class="error">{{ err }}</p>
+        <p v-if="busy" role="status">
+          {{ tx('正在读取{0}目录…', includeModels ? tx('权重') : roles[role]) }}
+        </p>
+        <div v-if="current">
+          <div class="path-tools" v-if="extended || count > 8">
+            <label class="search-field">
+              <Search :size="16" />
+              <input
+                type="search"
+                maxlength="120"
+                :disabled="busy"
+                v-model="filter"
+                :aria-label="extended ? tx('搜索当前目录') : tx('筛选本页')"
+                :placeholder="extended ? tx('搜索当前目录的全部页') : tx('筛选本页')"
+                @keydown.esc="!$event.isComposing && filter && ($event.preventDefault(), (filter = ''))"
+              />
+            </label>
+            <button
+              v-if="extended"
+              :aria-label="tx('按文件名首字母排序')"
+              :title="direction === 'asc' ? tx('A 到 Z，点击倒序') : tx('Z 到 A，点击正序')"
+              :disabled="busy"
+              @click="reverse"
+            >
+              {{ tx('首字母') }}
+              <component :is="direction === 'asc' ? ArrowUp : ArrowDown" :size="14" />
+            </button>
+          </div>
+          <div class="path-list directory-entries" :aria-busy="filtering" ref="directoryRows">
+            <button
+              v-for="e in shown"
+              :key="e.ref"
+              :disabled="busy || filtering"
+              @click="e.folder ? go(e.ref) : use(e.ref)"
+            >
+              <component :is="e.folder ? Folder : File" :size="16" />
+              <span>{{ e.name }}</span>
+            </button>
+            <p v-if="filtering" role="status">{{ tx('正在搜索…') }}</p>
+            <p v-else-if="!shown.length && filter.trim()">
+              {{ tx('没有匹配项。') }}
+              <button @click="filter = ''">{{ tx('清除筛选') }}</button>
+            </p>
+            <p v-else-if="!shown.length && !err">
+              {{
+                acceptsDirectory(field)
+                  ? tx('没有更多子目录或可选文件，可选用当前目录。')
+                  : tx('此处没有可选文件。')
+              }}
+            </p>
+          </div>
+          <div v-if="count > pageSize" class="flex-row">
+            <button :disabled="!offset || busy || filtering" @click="go(current, offset - pageSize)">
+              {{ tx('上一页') }}
+            </button>
+            <span>{{ offset + 1 }} – {{ Math.min(offset + pageSize, count) }} / {{ count }}</span>
+            <button
+              :disabled="offset + pageSize >= count || busy || filtering"
+              @click="go(current, offset + pageSize)"
+            >
+              {{ tx('下一页') }}
+            </button>
+          </div>
+        </div>
+        <div v-else class="path-list">
+          <AuthorizedRoots :items="list" v-slot="{ item: r }">
+            <div class="root-choice">
+              <button
+                class="browse"
+                :title="tx('浏览 {0}', r.path)"
+                :disabled="busy || !r.available || !online"
+                @click="go(r.ref)"
+              >
+                <Folder :size="16" />
+                <span>{{ r.path }}{{ !r.available ? tx('（不可用）') : '' }}</span>
+              </button>
+              <button
+                v-if="acceptsDirectory(field)"
+                class="outline use-root"
+                :title="tx('选用 {0}', r.path)"
+                :disabled="busy || !r.available || !online"
+                @click="use(r.ref)"
+              >
+                {{ tx('选用') }}
+              </button>
+            </div>
+          </AuthorizedRoots>
+          <p v-if="!list.length && !err">
             {{
-              acceptsDirectory(field)
-                ? tx('没有更多子目录或可选文件，可选用当前目录。')
-                : tx('此处没有可选文件。')
+              tx(
+                '还没有授权{0}目录。{1}',
+                roles[role],
+                snapshot.capabilities.picker
+                  ? tx('请点击下方的添加目录。')
+                  : tx('可通过启动参数 --{0} 指定。', role),
+              )
             }}
           </p>
         </div>
-        <div v-if="count > pageSize" class="flex-row">
-          <button :disabled="!offset || busy || filtering" @click="go(current, offset - pageSize)">
-            {{ tx('上一页') }}
-          </button>
-          <span>{{ offset + 1 }} – {{ Math.min(offset + pageSize, count) }} / {{ count }}</span>
-          <button
-            :disabled="offset + pageSize >= count || busy || filtering"
-            @click="go(current, offset + pageSize)"
-          >
-            {{ tx('下一页') }}
-          </button>
-        </div>
-      </div>
-      <div v-else class="path-list">
-        <AuthorizedRoots :items="list" v-slot="{ item: r }">
-          <div class="root-choice">
-            <button
-              class="browse"
-              :title="tx('浏览 {0}', r.path)"
-              :disabled="busy || !r.available || !online"
-              @click="go(r.ref)"
-            >
-              <Folder :size="16" />
-              <span>{{ r.path }}{{ !r.available ? tx('（不可用）') : '' }}</span>
-            </button>
-            <button
-              v-if="acceptsDirectory(field)"
-              class="outline use-root"
-              :title="tx('选用 {0}', r.path)"
-              :disabled="busy || !r.available || !online"
-              @click="use(r.ref)"
-            >
-              {{ tx('选用') }}
-            </button>
-          </div>
-        </AuthorizedRoots>
-        <p v-if="!list.length && !err">
-          {{
-            tx(
-              '还没有授权{0}目录。{1}',
-              roles[role],
-              snapshot.capabilities.picker
-                ? tx('请点击下方的添加目录。')
-                : tx('可通过启动参数 --{0} 指定。', role),
-            )
-          }}
-        </p>
-      </div>
+      </template>
       <template #footer>
         <button
-          v-if="snapshot.capabilities.picker"
+          v-if="!managed && snapshot.capabilities.picker"
           :disabled="busy || !online"
           class="outline"
           @click="pick"
@@ -379,7 +438,7 @@ function drop(v: string) {
         <div class="grow" />
         <button @click="dismiss">{{ tx('取消') }}</button>
         <button
-          v-if="acceptsDirectory(field)"
+          v-if="!managed && acceptsDirectory(field)"
           class="primary"
           :disabled="!current || busy || !online"
           @click="use(current)"
@@ -391,6 +450,12 @@ function drop(v: string) {
   </div>
 </template>
 <style scoped>
+.dataset-tabs button {
+  flex: 1;
+}
+.dataset-tabs {
+  margin-bottom: 12px;
+}
 .path-tools {
   display: flex;
   align-items: center;

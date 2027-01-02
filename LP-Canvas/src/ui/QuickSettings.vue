@@ -8,6 +8,8 @@ import { specs } from '../client'
 import { add, doc, focus } from '../flow/editor'
 import { branchIndex, users } from '../flow/branches'
 import { modelChain } from '../flow/graph'
+import { dataStages, endEpoch, settingsText } from '../flow/dataStages'
+import { epochRange, stepRange } from '../flow/dataTimeline'
 import { effective } from '../flow/modules'
 import { fieldOwner } from '../flow/preparation'
 import { clearRejection, fieldsFor, setField, parsed, enabled } from '../flow/fields'
@@ -28,6 +30,8 @@ const errors = ref<Record<string, string>>({})
 // Keep uncommitted text until blur, including invalid entries the user is fixing.
 const drafts = ref<Record<string, string>>({})
 const runtime = computed(() => review.value.find((row) => row.node.kind === 'runtime')?.node)
+const schedule = computed(() => review.value.find((row) => row.node.kind === 'data_schedule')?.node)
+const windows = computed(() => dataStages(doc.value, schedule.value))
 const canAttach = computed(() =>
   optionalSettings(doc.value, specs.value, runTarget.value).includes('runtime'),
 )
@@ -79,11 +83,11 @@ const controls = computed(() => {
   }
   const find = (kind: string) => review.value.find((r) => r.node.kind === kind)?.node
   const data = find('dataset')
-  if (data) include(data, sizeKey(values(data)))
+  if (data && !schedule.value) include(data, sizeKey(values(data)))
   if (task.kind === 'train') {
     const p = values(task)
     const stages = modelChain(doc.value, task.id).stages
-    if (!stages.length) include(task, durationKey(p))
+    if (!stages.length && !schedule.value) include(task, durationKey(p))
     else stages.forEach((node, i) => include(node, durationKey(values(node)), i + 1))
     include(task, 'training.batch_size')
     include(task, 'training.gradient_accumulation_steps')
@@ -136,7 +140,25 @@ function reset(item: Setting, e: KeyboardEvent) {
 }
 </script>
 <template>
-  <div ref="quick" class="quick" v-if="controls.length" :key="runTarget?.id">
+  <div ref="quick" class="quick" v-if="controls.length || schedule" :key="runTarget?.id">
+    <div v-if="schedule" class="setting schedule">
+      <button class="field-link" @click="focusSetting(schedule.id)">
+        {{ tx('数据集排布') }}
+        <ArrowUpRight :size="13" />
+      </button>
+      <div class="windows">
+        <button
+          v-for="row in windows"
+          :key="row.stage.id"
+          class="outline"
+          @click="focusSetting(row.stage.id, row.unit)"
+        >
+          {{ row.unit === endEpoch ? epochRange(row.start, row.end) : stepRange(row.start, row.end) }}
+          · {{ settingsText(doc, row.processor) }}
+        </button>
+        <small v-if="!windows.length">{{ tx('连接数据集阶段') }}</small>
+      </div>
+    </div>
     <div v-for="item in controls" :key="item.slot" class="setting" :data-setting="item.key">
       <button
         v-if="item.node"
@@ -223,6 +245,23 @@ function reset(item: Setting, e: KeyboardEvent) {
 }
 .setting-input {
   width: 100%;
+}
+.schedule {
+  grid-column: span 2;
+}
+.windows {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 6px;
+  max-height: 114px;
+  overflow: auto;
+}
+.windows button {
+  min-height: 34px;
+  padding: 5px 10px;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .setting-input.size-control {
   display: flex;

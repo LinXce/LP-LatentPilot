@@ -60,3 +60,50 @@ def group_size(hw, tiles, inner, cols):
     live_cols = min(columns, (hw.blocks + group - 1) // group)
     slab = (group + live_cols) * 128 * inner + hw.blocks * 128 * 128 * 2
     return group if slab <= hw.l2 else 0
+
+
+@lru_cache(maxsize=256)
+def token_group(hw, tiles, inner, cols):
+    """Minimize per-wave operand traffic for the *current* joint sequence.
+
+    The tensor-core reduction and epilogue stay the same. A partial last slab
+    wastes scheduling slots, so count its empty tiles too. Leave headroom for
+    streamed weights and adapter reads in the shared L2.
+    """
+    if (not hw or not hw.blocks or tiles < 8 or cols not in (3072, 8192, 16384)
+            or inner not in (3072, 8192, 16384)):
+        return 0
+    columns = cols // 128
+    if tiles * 128 * (inner + 2 * cols) + cols * inner <= hw.l2:
+        return 0
+    choice = None
+    for group in (2, 4, 6, 8, 10, 12, 14, 16):
+        if group * 2 > tiles or group * columns < hw.blocks:
+            continue
+        live = group + (hw.blocks + group - 1) // group
+        slab = live * 128 * inner + hw.blocks * 128 * 128 * 2
+        if slab * 8 > hw.l2 * 7:
+            continue
+        score = (live * (tiles + (-tiles % group)), slab, group)
+        if choice is None or score < choice:
+            choice = score
+    return choice[-1] if choice else 0
+
+
+class TokenOrder:
+    def __init__(self, hw):
+        self.hardware = hw
+        self.selected = {}
+        self.calls = self.used = 0
+
+    def record(self, rows, inner, cols, group):
+        self.calls += 1
+        if group:
+            self.used += 1
+            bucket = 1 << (rows - 1).bit_length()
+            key = f"m<={bucket}:k{inner}:n{cols}:g{group}"
+            self.selected[key] = self.selected.get(key, 0) + 1
+
+    def summary(self):
+        return dict(calls=self.calls, used=self.used, groups=dict(self.selected),
+                    sm=self.hardware.sm, l2_bytes=self.hardware.l2)

@@ -46,6 +46,8 @@ import PromptRows from './PromptRows.vue'
 import AdjustDataset from '../library/AdjustDataset.vue'
 import { durationConflict, epochs, isDuration } from '../flow/duration'
 import { isUnit } from '../flow/parameterUnits'
+import { isStageEnd } from '../flow/dataStageUnits'
+import DataStageStart from './DataStageStart.vue'
 import { warmupConflict, warmupRatio, isWarmup } from '../flow/warmup'
 import VramPicker from './VramPicker.vue'
 import { budgetKey } from '../flow/vramPresets'
@@ -113,6 +115,7 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
   >
     <div v-if="sections && !i && o.order !== 99" class="section-name">{{ tx('常用设置') }}</div>
     <VramPicker v-if="current.kind === 'runtime' && o.key === budgetKey" :node="current" />
+    <DataStageStart v-if="isStageEnd(o.key)" :node="current" :prefix="prefix" />
     <div
       :id="prefix + 'field-' + o.key"
       :data-parameter="o.key"
@@ -251,12 +254,13 @@ const modeReasons = computed(() => [...new Set([...unavailable.value.values()].f
             :value="v"
             :disabled="o.key === 'runtime.compute_mode' && unavailable.has(String(v))"
           >
-            {{ display(v) }}
+            {{ display(v, o.key) }}
           </option>
         </ParamSelect>
         <PathPicker
           v-else-if="o.f.path || o.key === 'model.search_dirs'"
           :field="o.key"
+          :host="current"
           :control-id="prefix + 'in-' + o.key"
           :value="o.value"
           :disabled="readonly || !o.allowed"

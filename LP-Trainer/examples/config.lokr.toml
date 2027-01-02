@@ -11,6 +11,7 @@ cache_dir = "D:/LP-Demo/cache/models"
 
 [data]
 directory = "D:/LP-Demo/datasets/demo-8"
+caption_format = "auto"
 resolution = 1024
 
 [lokr]

@@ -22,6 +22,10 @@ def batch(reader, inputs, indices, device, generator, dropout, *, keep_lengths=F
         text = sample
         if dropout and torch.rand((), generator=generator).item() < dropout:
             text = inputs["conditions"]["empty"]
+        elif variants := sample.get("caption_variants"):
+            slot = torch.randint(len(variants) + 1, (), generator=generator).item()
+            if slot:
+                text = variants[slot - 1]
         contexts.append(reader.tensor(text, "text", device)[0])
         if has_mask:
             masks.append(reader.tensor(sample, "mask", device) if "mask" in sample

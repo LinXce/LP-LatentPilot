@@ -121,6 +121,29 @@ async function streamTest(page) {
   await advance(2601, 100)
   assert.equal(await steps.locator('span').last().textContent(), '2700')
   console.log('PASS malformed stream reconnects to the authoritative snapshot and ignores late frames')
+  await button('日志').click()
+  const lines = page.locator('.log-line small')
+  await button('前 120 条').click()
+  await lines
+    .last()
+    .filter({ hasText: /^2580$/ })
+    .waitFor()
+  await advance(2701, 100)
+  assert.equal(await lines.last().innerText(), '2580')
+  await button('后 120 条').click()
+  await lines
+    .first()
+    .filter({ hasText: /^2581$/ })
+    .waitFor()
+  assert.equal(await lines.last().innerText(), '2600')
+  assert.ok(await button('后 120 条').isEnabled())
+  await button('返回最新').click()
+  await lines
+    .last()
+    .filter({ hasText: /^2800$/ })
+    .waitFor()
+  assert.ok(await button('后 120 条').isDisabled())
+  console.log('PASS historical pages stay fixed while the live log advances')
 }
 
 await withPage(
@@ -343,7 +366,21 @@ await withPage(
     const lines = el('.log-line small')
     await btn('前 120 条').click()
     await btn('返回最新').waitFor()
-    assert.equal(await lines.last().innerText(), '2480')
+    await lines
+      .last()
+      .filter({ hasText: /^2480$/ })
+      .waitFor()
+    await btn('前 120 条').click()
+    await lines
+      .last()
+      .filter({ hasText: /^2360$/ })
+      .waitFor()
+    await btn('后 120 条').click()
+    await lines
+      .last()
+      .filter({ hasText: /^2480$/ })
+      .waitFor()
+    assert.equal(await lines.first().innerText(), '2361')
     const release = Promise.withResolvers()
     const done = Promise.withResolvers()
     const history = '**/events?limit=120&before=*'

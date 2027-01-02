@@ -26,7 +26,8 @@ def _eligible(cfg):
     args = cfg["training"]
     batch, accumulation = (args[k] for k in FIELDS)
     return (cfg["runtime"]["device"] == "cuda" and 2 <= batch * accumulation <= 64
-            and accumulation <= 8 and not cfg["resume"]["state"] and not args.get("stages"))
+            and accumulation <= 8 and not cfg["resume"]["state"] and not args.get("stages")
+            and not cfg["data"].get("stages"))
 
 
 def _full(source):

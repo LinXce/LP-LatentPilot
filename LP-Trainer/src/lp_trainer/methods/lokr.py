@@ -74,4 +74,5 @@ class LoKrBinding(ProjectionBinding):
         super().__init__(run, backbone, layout, device, LoKrLinear)
         mix, projection = allows(run.cfg, "lokr_mix"), allows(run.cfg, "lokr_projection")
         if mix or projection:
-            self.mix_plan = lokr.enable(self.targets.values(), device, run.emit, mix=mix, projection=projection)
+            self.mix_plan = lokr.enable(self.targets.values(), device, run.emit, mix=mix, projection=projection,
+                                        backward=allows(run.cfg, "moss_lokr_backward"))

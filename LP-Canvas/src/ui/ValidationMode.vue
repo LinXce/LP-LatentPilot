@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { datasetName } from '../library/datasetNames'
 import { tx } from '../i18n/core.ts'
 import { errorMessage } from '../format'
 import { computed, ref, watch } from 'vue'
@@ -167,7 +168,11 @@ watch(doc, () => {
         <label v-for="(entry, i) in folders" :key="entry.source.id" class="directory">
           <input type="checkbox" v-model="selected" :value="entry.source.id" @change="error = ''" />
           <span>
-            {{ entry.source.label || tx('数据集 {0}', i + 1) }}
+            {{
+              datasetName(String(entry.source.params['data.directory'] ?? ''), entry.source.dataset_id) ||
+              entry.source.label ||
+              tx('数据集 {0}', i + 1)
+            }}
             <small>
               {{ resolved(String(entry.source.params['data.directory'] ?? '')) || tx('尚未绑定目录') }}
             </small>

@@ -38,7 +38,6 @@ await withPage(async (page, server) => {
     )
     const map = page.locator('.layer-map')
     if (!(await map.evaluate((node) => node.open))) await map.locator('summary').click()
-    await map.locator('.map-body .ranges').waitFor({ state: 'visible' })
     const details = await map.innerText()
     if (method === 'loha') assert.match(details, /LoHa[\s\S]*Rank 3 · Alpha 6/)
     else {

@@ -4,6 +4,8 @@
 
 **Change language**　Use the top bar in the offline handbook or the language link above in Markdown. In the trainer, press `Ctrl + ,`, open Appearance and select **English** or **简体中文** under **界面语言 / Language**. The canvas, form editors and compact monitor share the language selected during setup until you choose a different one in the app. Your saved desktop or browser preference takes priority. The names you enter, prompts, paths, native keys and submitted snapshots retain their original values. System dialogs, raw logs and unrecognized service messages can use the original language.
 
+**Updates**　Open Settings → Updates. In a Git checkout, copy the check and update commands. Save your edits first. Use a separate folder for a new source ZIP or Linux installation. On Windows, the installed app can update online. Restart only after the queue is empty.
+
 Search by label or by native key, such as `training.learning_rate`. The latter is identical in both editions.
 
 | Task | Useful sections |
@@ -18,40 +20,40 @@ Search by label or by native key, such as `training.learning_rate`. The latter i
 
 ## Node index
 
-For **LP-Canvas 0.4.63** and **LP-Trainer 0.6.57**. Workflow format 1, local API v1.
+For **LP-Canvas 0.4.70** and **LP-Trainer 0.6.63**. Workflow format 1, local API v1.
 
-**55 node types** in 9 groups. There are 3 model families with 3 starter workflows each and 13 additional examples. The 16 model and adapter combinations expose **232 configurable fields** plus 7 managed fields. The 31 components reuse 106 existing fields.
+**57 node types** in 9 groups. There are 3 model families with 3 starter workflows each and 15 additional examples. The 16 model and adapter combinations expose **251 configurable fields** plus 8 managed fields. The 31 components reuse 123 existing fields.
 
 | Library group | Count | Connections and parameters |
 | --- | --- | --- |
-| Models & data | 6 | [Base model](#base-model) · [New LoRA](#new-lora) · [Adapter](#adapter) · [Dataset](#dataset) · [Slider LoRA](#slider-lora) · [Dataset processing](#dataset-processing) |
+| Models & data | 8 | [Base model](#base-model) · [New LoRA](#new-lora) · [Adapter](#adapter) · [Dataset](#dataset) · [Slider LoRA](#slider-lora) · [Dataset processing](#dataset-processing) · [Dataset stage](#dataset-stage) · [Dataset schedule](#dataset-schedule) |
 | Parameters & layers | 6 | [Layer selection](#layer-selection) · [Layer group](#layer-group) · [LoRA initialization](#lora-initialization) · [Channel calibration](#channel-calibration) · [Batch settings](#batch-settings) · [Parameter value](#parameter-value) |
 | Training setup | 8 | [Training task](#training-task) · [Training stage](#training-stage) · [Optimizer & LR](#optimizer-and-lr) · [Acceleration](#acceleration) · [Weight export](#weight-export) · [Resume checkpoints](#resume-checkpoints) · [Image sampling](#image-sampling) · [Sample prompts](#sample-prompts) |
 | Model components | 4 | [DiT loader](#dit-loader) · [Text encoder](#text-encoder) · [Tokenizer](#tokenizer) · [VAE codec](#vae-codec) |
 | Data processing | 6 | [Captions](#captions) · [Augmentation](#augmentation) · [Size & buckets](#size-and-buckets) · [Validation set](#validation-set) · [Preview preprocessing](#preview-preprocessing) · [Dataset statistics](#dataset-statistics) |
 | Training options | 10 | [Compute & precision](#compute-and-precision) · [Training precision](#training-precision) · [Encoding cache](#encoding-cache) · [LR schedule](#lr-schedule) · [LR warmup](#lr-warmup) · [Decay & clipping](#decay-and-clipping) · [Timestep sampling](#timestep-sampling) · [Loss function](#loss-function) · [EMA smoothing](#ema-smoothing) · [Gradient monitor](#gradient-monitor) |
-| Training kernels | 8 | [LoRA / LoKr kernels](#lora-and-lokr-kernels) · [Low precision](#low-precision) · [FFN chunks & cache](#ffn-chunks-and-cache) · [Attention backend](#attention-backend) · [Norm & position](#norm-and-position) · [Weight transfer](#weight-transfer) · [Optimizer kernels](#optimizer-kernels) · [Fused kernels](#fused-kernels) |
+| Training kernels | 8 | [LoRA / LoKr kernels](#lora-and-lokr-kernels) · [Low precision](#low-precision) · [FFN chunks & cache](#ffn-chunks-and-cache) · [Attention backend](#attention-backend) · [Norm & position](#norm-and-position) · [Weight and activation transfer](#weight-and-activation-transfer) · [Optimizer kernels](#optimizer-kernels) · [Fused kernels](#fused-kernels) |
 | Resume | 2 | [Resume training](#resume-training) · [Load weights](#load-weights) |
 | Results | 5 | [Training plan](#training-plan) · [Training curves](#training-curves) · [Compare runs](#compare-runs) · [Compare samples](#compare-samples) · [Checkpoints & weights](#checkpoints-and-weights) |
 
 | Base model | Adapter | Editable fields | All engine fields |
 | --- | --- | --- | --- |
-| MOSS-Image Base | LoRA | 207 | 214 |
-| MOSS-Image Base | LoKr | 191 | 197 |
-| MOSS-Image Base | LoHa | 189 | 195 |
-| MOSS-Image Base | BOFT | 188 | 194 |
-| MOSS-Image SFT | LoRA | 206 | 213 |
-| MOSS-Image SFT | LoKr | 191 | 197 |
-| MOSS-Image SFT | LoHa | 189 | 195 |
-| MOSS-Image SFT | BOFT | 188 | 194 |
-| Anima Base | LoRA | 197 | 204 |
-| Anima Base | LoKr | 186 | 192 |
-| Anima Base | LoHa | 184 | 190 |
-| Anima Base | BOFT | 183 | 189 |
-| Krea 2 | LoRA | 197 | 204 |
-| Krea 2 | LoKr | 186 | 192 |
-| Krea 2 | LoHa | 184 | 190 |
-| Krea 2 | BOFT | 183 | 189 |
+| MOSS-Image Base | LoRA | 225 | 233 |
+| MOSS-Image Base | LoKr | 210 | 217 |
+| MOSS-Image Base | LoHa | 205 | 212 |
+| MOSS-Image Base | BOFT | 204 | 211 |
+| MOSS-Image SFT | LoRA | 224 | 232 |
+| MOSS-Image SFT | LoKr | 210 | 217 |
+| MOSS-Image SFT | LoHa | 205 | 212 |
+| MOSS-Image SFT | BOFT | 204 | 211 |
+| Anima Base | LoRA | 199 | 207 |
+| Anima Base | LoKr | 188 | 195 |
+| Anima Base | LoHa | 186 | 193 |
+| Anima Base | BOFT | 185 | 192 |
+| Krea 2 | LoRA | 199 | 207 |
+| Krea 2 | LoKr | 188 | 195 |
+| Krea 2 | LoHa | 186 | 193 |
+| Krea 2 | BOFT | 185 | 192 |
 
 Each field counts once across all combinations. Conditional settings are counted even when inactive. Each workflow can hold up to 1000 nodes and 4000 links.
 
@@ -135,7 +137,7 @@ Click a card title to select it. Edit numeric fields, choices and toggles direct
 
 ### Workflows and settings
 
-Launch the installed application using [Windows setup](Windows.en.md) or [Linux setup](Linux.en.md). The connection indicator opens Resources & service. Check the running engine and environment there. Updates uses a trusted local update ZIP and requires an idle service.
+Launch the installed application using [Windows setup](Windows.en.md) or [Linux setup](Linux.en.md). The connection indicator opens Resources & service. Check the running engine and environment there. On Windows, open Updates → Check GitHub for updates → Download and prepare update. The app downloads and verifies the files. Review any environment change before downloading new dependencies. Choose Install & restart when the queue is empty. A trusted local update ZIP is optional.
 
 Settings opens in the workspace. Appearance controls language, Classic or Minimal design, light or dark colors, system theme, font, grid and minimap. Drag inside the minimap to move a large workflow. The sidebar can collapse to icons. Hover for labels. Escape returns to the previous view.
 
@@ -296,6 +298,7 @@ The monitor prefers the running job, then the next waiting job, then a recent fi
 
 ### Minimize and close
 
+- On Windows, drag empty space in the custom title bar to move the window. Double-click to maximize or restore it. Both the canvas and compact monitor show a thin, theme-matched border and a system shadow when restored. Drag an edge or corner to resize. Maximizing hides the border and shadow.
 - On Windows, click the title bar × once, even with the navigation sidebar open in a narrow window. If a confirmation appears, choose an action there.
 - Use the minimize button to keep the Windows application on the taskbar. During training the app can switch to compact monitoring when safe. An unsaved dialog or pending submission may keep the canvas active. Restore from the taskbar.
 - The desktop × and Alt + F4 request shutdown. With active jobs, cancel to continue, minimize to the tray or confirm stopping. Double-click the tray icon to restore it. Saving is best effort at a safe boundary. There may be no checkpoint before the first update.
@@ -449,6 +452,8 @@ Choose the family first. MOSS-Image includes Base and SFT in one group. **Quick 
 | MOSS loss & timesteps | Set loss and timestep sampling separately to compare training configurations. |
 | MOSS · INT8 benchmark | Muon · 1040 px, 152 steps. Compare INT8 speed and memory use on the same data. |
 | Process & preview data | Preview crops, augmentation, buckets and captions without training. |
+| Progressive resolution training | Select one dataset. Train at 768 for steps 1–1,000 and 1024 for steps 1,001–2,000. |
+| Staged multi-dataset training | Select datasets A and B separately. Train on A for 1,000 steps, then B for 1,000. Both resolutions start at 1024 and can be changed independently. |
 | Batch planning · Token budget | Plan batch sizes from resolution and token budget, then preview the training schedule. |
 | Resume from checkpoint | Restore optimizer state and progress from a full checkpoint. For adapter files alone, use Load weights. |
 | New LoRA · Layers | Choose rank, initialization and trainable layers to limit the scope of fine-tuning. |
@@ -506,6 +511,47 @@ Choose LoRA or New LoRA and select the layers and projections. Open **Allocate r
 4. Apply the allocation to the workflow or close to discard the preview. Undo in one action. Resetting the layer table keeps explicit group ranks.
 
 A group override takes precedence over the layer table, followed by global rank. Alpha and learning rate stay unchanged, so the scale `alpha / rank` can change. The table applies to LoRA, LoRA+, DoRA and Slider LoRA. LoKr uses its own factorization. Keep the original table on full resume. See [advanced training](Advanced.en.md).
+
+## Optional MOSS acceleration and diagnostics
+
+Start with the existing training settings. Check Effective parameters in Preflight. Keep data order, buckets, batch size and precision fixed when comparing runs.
+
+**Choosing kernels**　Start with Auto in training acceleration. Run local auto-tuning when the GPU is idle. It compares eligible implementations and cache layouts using observed calls, throughput and peak memory. Explicit overrides and separate operator nodes take precedence.
+
+| Node | When to try it | Trade-off |
+| --- | --- | --- |
+| FFN chunking and cache | Frozen FFN fusion on an INT8 prefix. Gate gradient encoding on trainable layers | Avoids the wide intermediate or reuses gradient codes. The latter needs temporary storage |
+| FFN chunking and cache → Projection cache policy | Checkpointing and gate cache on, activation offload off, all projections in a contiguous trainable suffix | Original keeps the existing layout. Cost compares gates, QKV and O. Attention first prioritizes QKV. Keep weights resident favors fewer transfers within the budget |
+| Normalization and position | Residual fusion with BF16 residuals and INT8 projections | Turn off FP32 residuals and online rotation |
+| Low-precision compute | Shape-aware INT8 tiles vary traversal by token count, matrix dimensions and GPU cache | Preserves precision. Short inputs can keep the original order |
+| LoRA / LoKr kernels | LoKr factor backward with factor mixing and factor 8 or 16 | A small FP32 reduction replaces full transposes. Accumulation order can change |
+| Attention backend | Single-image attention backward for unmasked BF16 sequences of 128–8192 joint tokens, 24 heads of width 128 | Efficient forward with a tiled backward. Compare against Auto. Try variable-length attention for uneven batches |
+
+Gate gradient encoding and projection caching apply to LoRA and LoKr. Switching to LoHa or BOFT preserves the previous draft. With uneven batches and the local SM120 variable-length kernel, auto-tuning can test both options together after separate hits on Flash Varlen and projection caching. It checks for real output reuse, memory fit and a measured benefit. First-use compilation can dominate very short runs.
+
+MOSS projection counts separate forward calls, recomputation and backward calls. The log compares against the plan only for supported layouts. The JSON file beside an export reports layers with an all-zero factor under `verification.zero_factor_layers`.
+
+**Optional training strategies**　Both start off and stay outside auto-tuning.
+
+- In timestep sampling, choose the two-epoch Clean-end cycle. The target rises from the lower share to the upper share and back, initially 12%–38% with a floor at the native share. The phase follows absolute updates and survives resume.
+- In the learning rate schedule, choose two-stage cosine restart. Updates split roughly 2 to 1. With a peak of 0.0002 over 1,800 updates, update 1,200 reaches 0.000016, update 1,201 restarts at 0.00009 and the final update reaches 0.000002. Warmup and hold belong to stage one. At least five updates are required.
+
+- **Flash variable-length attention** (`runtime.moss_flash_varlen`) packs unequal image and text sequences in a multi-image microbatch. CUDA BF16 acceleration checks forward and backward results first. Single images, equal lengths or unavailable kernels use regular attention. Check the actual backend and hit count.
+- **Asynchronous activation offload** (`runtime.async_activation_offload`) requires gradient checkpointing and activation offload. It uses pinned host memory and prefetches one layer during backward. Allow room for one extra buffer. Automatic tuning evaluates eligible candidates and requires a real kernel hit.
+- **Loss by noise band** (`training.moss_loss_by_noise`) groups per-image errors and counts into four equally wide σ bands. The measurement follows mask normalization and precedes loss weighting. Hover over a point to see its sample count. Empty bands have no point for that update. Compare trends within a band.
+- **Clean-end sampling** (`training.moss_clean_end`) starts off. Progress mode gradually increases the probability of σ ≤ 0.5. Adaptive mode also compares recent windows of loss by noise level. Use it with the native MOSS time distribution and ordinary training. A full checkpoint preserves the feedback state.
+- **Residual diagnostics** (`training.moss_residual_interval`) inspect the image positions of the first microbatch at the first step, at each positive interval and at the last step. Check peak-to-RMS and the energy share of the top eight channels. Hover over a point to see the corresponding layer and dominant channel.
+- **FP32 residuals** (`runtime.moss_fp32_residual`) increase storage and accumulation precision. **Online residual rotation** (`runtime.moss_residual_rotation`) uses a grouped Hadamard transform within joint blocks. Both start off, conflict with MOSS input fusion and keep the original export basis.
+
+### Caption variants and NF4
+
+With Auto-detect, put the JSON in `cat.txt` or `cat.json` next to `cat.png`. The explicit Multi-length JSON mode expects `cat.json`. Supply at least one of the following keys. Training samples distinct nonempty captions uniformly. Validation uses the first available caption in long, medium, short order. Encoding includes all alternatives and budgets for the longest one.
+
+```json
+{"long":"A white cat on a windowsill, its fur lit by the afternoon sun","medium":"A white cat sunbathing on a windowsill","short":"white cat"}
+```
+
+Choose **NF4** in base storage to pack floating-point projections with one FP32 scale per 64 values. Training decodes them on demand. This preserves source files, compute precision and export precision. Compare decoding speed as well as peak VRAM.
 
 ## Read the parameter tables
 
@@ -670,6 +716,19 @@ The menu lists **LoRA, DoRA, LoKr, LoHa and BOFT**. LoRA and [DoRA](#train-and-e
 
 ### Dataset
 
+Open **Data folder → Datasets** and search by name or folder. Select a group from a multi-folder entry. The node shows the library name and copies caption and reading settings while keeping existing training parameters. **Replace folder only** keeps the node's caption settings and clears image-specific adjustments. **Local folder** opens the folder picker. The folder name is used when there is no unique library match.
+
+New nodes and library entries use **Auto-detect**. Existing settings stay intact. Older configurations without a format use the engine default `text`. For each image, the trainer checks for `.txt`, then `.json`, then `.caption` and reads the first match. You can mix these formats in one directory.
+
+| Content | Interpretation |
+| --- | --- |
+| `a white cat, looking out of the window.` | A plain description, kept intact |
+| `cat, blue_eyes, windowsill` | A short tag list. Ambiguous text stays intact. Choose Tags to force tag processing. |
+| `{"caption":{"long":"a white cat on a windowsill","short":"white cat"},"watermark":[]}` | Read long, medium and short from the top level or under caption. Sample distinct nonempty versions uniformly during training. Validation uses the first available version. |
+| MOSS layout with `summary` and optional `items` | Spatial information stays intact. Disable horizontal flips and caption prefixes or suffixes. |
+
+Preflight identifies invalid or unsupported JSON by file. In Auto-detect mode, group tag edits apply only to recognized tag lists. Check each result in the gallery or review counts and examples in preflight.
+
 Pair images and captions in one directory. Choose an existing [dataset](#datasets) to replace just the path or also use its reading and caption settings. A configured node retains training and validation options. Connect multiple folders to [Dataset processing](#dataset-processing) to give each its own captions, repeats and loss multiplier. Repeats change the number of samples per epoch. Loss scaling only changes their contribution.
 
 The first folder selected for an empty node or during setup enables subfolders. Turning it off persists across folder changes. The engine default shown below applies when `data.recursive` is omitted. Imports keep their settings.
@@ -785,7 +844,7 @@ Token counts include model-specific templates and special tokens. A limit of 409
 
 - **Required inputs**　Dataset ← [Dataset](#dataset) or [Slider LoRA](#slider-lora) (multiple, in order)
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
-- **Output · Training data** → [Training task](#training-task) · Training data, [Preview preprocessing](#preview-preprocessing) · Training data, [Dataset statistics](#dataset-statistics) · Training data
+- **Output · Training data** → [Dataset stage](#dataset-stage) · Training data, [Training task](#training-task) · Training data, [Preview preprocessing](#preview-preprocessing) · Training data, [Dataset statistics](#dataset-statistics) · Training data
 
 **Optional components**　Edit these settings on this node until a component is connected. Follow each link for defaults and limits.
 
@@ -801,6 +860,41 @@ Token counts include model-specific templates and special tokens. A limit of 409
 | Token limit | `data.max_tokens` | `0` | Integer, ≥ 0 | **MOSS**　Token limit including the chat template. Set to 0 for no limit. A positive limit rejects overlong captions without truncating them.　·　**Anima Base**　Qwen3 and T5 each check the limit. T5 includes its end token. A value of 0 removes the limit. Overlong text raises an error. The 512-row batch budget minimum has no effect on this check.　·　**Krea 2**　Text tokens passed to Krea 2, including five suffix tokens. A value of 0 removes the limit. Overlong text is never truncated. |
 | Tag categories | `data.tag_csv` | Blank | Path | Local CSV for sorting tags by category or converting tags to a layout. Optional for existing layout JSON. |
 | Caption dropout | `data.caption_dropout` | `0` | Number, 0–1 | Probability of replacing a caption with an empty prompt during training. |
+
+[Back to node index](#node-index)
+
+### Dataset stage
+
+Connect a Dataset processing node. Choose Steps or Epochs on the card or in the inspector and set an inclusive range. The first stage starts at 1. Editing the start of a later stage adjusts the previous end. If extending a stage leaves no room for a later one, the affected endpoints move forward to preserve at least one step or epoch per stage. This is a single undoable edit. The entire schedule uses one unit and remembers step and epoch values separately. Reuse a Dataset across stages or connect different folders. To mix several folders within a stage, connect them to one processor.
+
+`data_stage` · Fields · 2
+
+- **Required inputs**　Training data ← [Dataset processing](#dataset-processing)
+- **Output · Dataset stage** → [Dataset schedule](#dataset-schedule) · Dataset stage
+
+| Control | Native field | Engine default | Type and choices | Purpose |
+| --- | --- | --- | --- | --- |
+| End step | `data.end_step` | `1000` | Integer, 1–100000000 | Last update in this stage, inclusive. Stages run in order of end step. The last stage sets the total updates. |
+| End epoch | `data.end_epoch` | `1` | Integer, 1–1000000 | Last epoch in this stage, counted from the beginning of the run. Preflight uses each stage’s actual batches and gradient accumulation to calculate updates. |
+
+[Back to node index](#node-index)
+
+### Dataset schedule
+
+Connect each Dataset stage to the schedule, then send its output to the training task. To convert an existing workflow, select the task, choose **Schedule resolutions or datasets by steps or epochs** in the inspector, set the first endpoint and the total duration, and generate the nodes. The original processor becomes the final stage. Append stages as needed. Disconnecting the schedule restores the original duration settings.
+
+Several stages can share a Dataset node. To change the images in just one stage, click **Make independent** in the schedule before choosing another library entry. Editing a shared node affects every stage that uses it.
+
+For a 2,000-step run, set the first stage to 768 with an end step of 1,000 and the second to 1024 ending at 2,000. Step zero is the initial state. Updates 1–1,000 use the first stage and 1,001–2,000 use the second. Buckets and source dimensions can change the actual size. All microbatches within one update use the same stage. Optimizer state and learning-rate progress carry over.
+
+For epochs 1–2 on A and 3–4 on B, suppose A takes two updates per epoch and B takes three. Preflight shows steps 1–4 and 5–10. The calculation uses the actual samples, repeats, buckets, batches and gradient accumulation in each stage. Existing step schedules keep their original unit.
+
+Use up to 32 distinct endpoints, executed in ascending order. Choose sizes, multi-resolution and buckets separately per stage. Match the token limit, tag table, caption dropout and validation settings across processors. With a holdout ratio, identical images share one assignment across all stages. Validation uses each held-out image once at its largest available training size. If you also use training stages, match their unit and total duration to the dataset schedule. Slider LoRA is unsupported.
+
+`data_schedule` · No separate training settings
+
+- **Required inputs**　Dataset stage ← [Dataset stage](#dataset-stage) (multiple, in order)
+- **Output · Scheduled data** → [Training task](#training-task) · Training data, [Preview preprocessing](#preview-preprocessing) · Training data, [Dataset statistics](#dataset-statistics) · Training data
 
 [Back to node index](#node-index)
 
@@ -947,9 +1041,9 @@ Only the selected unit is submitted. If an import specifies both positive epochs
 
 For each bucket, divide samples by microbatch size and round up, or down when dropping tails. Sum the microbatches, divide by accumulation and round up. Ten samples in one bucket, batch 2 and accumulation 2 give five microbatches and three updates per epoch, or twelve updates in four epochs. For dynamic batches check the [training plan](#training-plan).
 
-`train` · Fields · 21–23 · 18–20 available as components
+`train` · Fields · 21–29 · 18–26 available as components
 
-- **Required inputs**　Trainable model ← [Adapter](#adapter) or [New LoRA](#new-lora) or [Training stage](#training-stage), Training data ← [Dataset processing](#dataset-processing)
+- **Required inputs**　Trainable model ← [Adapter](#adapter) or [New LoRA](#new-lora) or [Training stage](#training-stage), Training data ← [Dataset processing](#dataset-processing) or [Dataset schedule](#dataset-schedule)
 - **Optional inputs**　Optimizer ← [Optimizer & LR](#optimizer-and-lr), Acceleration ← [Acceleration](#acceleration), Start ← [Resume training](#resume-training) or [Load weights](#load-weights), Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Required output · Save** → [Weight export](#weight-export) · Training task
 - **Output · Checkpoint** → [Resume checkpoints](#resume-checkpoints) · Training task
@@ -963,10 +1057,10 @@ For each bucket, divide samples by microbatch size and round up, or down when dr
 | Input port | Component | Settings |
 | --- | --- | --- |
 | Batch | [Batch settings](#batch-settings) | Batch Size, Gradient accumulation, Batch token budget, Dynamic batching, Bucket by text length, Drop last batch |
-| Timestep | [Timestep sampling](#timestep-sampling) | Timestep sampling, Sigma mean, Sigma std. dev., Sigma cutoff, Uniform mix, Pure noise probability, Training time shift |
-| Loss | [Loss function](#loss-function) | Loss function, Loss weighting, Huber delta |
+| Timestep | [Timestep sampling](#timestep-sampling) | Timestep sampling, Sigma mean, Sigma std. dev., Sigma cutoff, Uniform mix, Pure noise probability, Training time shift, Clean-end sampling, Starting low-noise share, Maximum low-noise share, Feedback window (steps) |
+| Loss | [Loss function](#loss-function) | Loss function, Loss weighting, Huber delta, Loss by noise level |
 | EMA | [EMA smoothing](#ema-smoothing) | EMA window ratio, EMA device |
-| Gradient monitor | [Gradient monitor](#gradient-monitor) | Log gradients every (steps), Top gradient channels |
+| Gradient monitor | [Gradient monitor](#gradient-monitor) | Log gradients every (steps), Top gradient channels, Residual check interval (steps) |
 
 **Settings kept on this node**
 
@@ -1092,7 +1186,7 @@ In short synthetic runs on one 16 GB GPU, disabling this cache on Anima Base at 
 
 Preflight estimates include manual offload before any automatic additions. The training reserve covers training state, activations and temporary workspaces. Actual counts are available after startup. In Metrics, allocated and reserved peaks overlap. Do not add them.
 
-`runtime` · Fields · 43–48 · 29–34 available as components
+`runtime` · Fields · 43–58 · 29–44 available as components
 
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Output · Acceleration** → [Training task](#training-task) · Acceleration
@@ -1102,13 +1196,13 @@ Preflight estimates include manual offload before any automatic additions. The t
 | Input port | Component | Settings |
 | --- | --- | --- |
 | Cache | [Encoding cache](#encoding-cache) | Encoding cache, RAM cache (MiB), Encode images on CPU, VAE batch size, Text batch size, Prefetch microbatches |
-| Compute | [Compute & precision](#compute-and-precision) | Device, Compute mode, Kernel strategy, Profile training stages, Fused up projection, LoRA down projection, Shared INT8 projections, Fused input gradients, LoKr factor mixing, Fused LoKr residual, INT8 matmul, INT8 vector dequantization, Fused ConvRot, FP8 weight decoding, FP8 matmul (experimental), Compensated NVFP4 forward (experimental), Grouped INT8 matmul (experimental), Outlier split (experimental), MOSS input fusion (experimental), NVFP4 backward (experimental), FFN chunk rows, Gate cache, Attention priority, Q/K norm & RoPE, Model compute precision, Adapter precision, Base weight storage |
-| Transfer | [Weight transfer](#weight-transfer) | Weight prefetch |
-| LoRA / LoKr | [LoRA / LoKr kernels](#lora-and-lokr-kernels) | Fused up projection, LoRA down projection, Shared INT8 projections, Fused input gradients, LoKr factor mixing, Fused LoKr residual |
-| Low precision | [Low precision](#low-precision) | INT8 matmul, INT8 vector dequantization, Fused ConvRot, FP8 weight decoding, FP8 matmul (experimental), Compensated NVFP4 forward (experimental), Grouped INT8 matmul (experimental), Outlier split (experimental), MOSS input fusion (experimental), NVFP4 backward (experimental) |
-| FFN | [FFN chunks & cache](#ffn-chunks-and-cache) | FFN chunk rows, Gate cache |
-| Attention | [Attention backend](#attention-backend) | Attention priority |
-| Norm & RoPE | [Norm & position](#norm-and-position) | Q/K norm & RoPE |
+| Compute | [Compute & precision](#compute-and-precision) | Device, Compute mode, Kernel strategy, Profile training stages, Fused up projection, LoRA down projection, Shared INT8 projections, Fused input gradients, LoKr factor mixing, Fused LoKr residual, LoKr factor backward, INT8 matmul, Shape-aware INT8 tiles, INT8 vector dequantization, Fused ConvRot, FP8 weight decoding, FP8 matmul (experimental), Compensated NVFP4 forward (experimental), Grouped INT8 matmul (experimental), Outlier split (experimental), MOSS input fusion (experimental), NVFP4 backward (experimental), FFN chunk rows, Gate cache, Projection cache policy, Frozen FFN fusion, Gate gradient encoding, Attention priority, Flash Varlen attention, Single-image attention backward, Q/K norm & RoPE, Residual fusion, Online residual rotation (experimental), Model compute precision, Adapter precision, Base weight storage, FP32 residuals |
+| Transfer | [Weight and activation transfer](#weight-and-activation-transfer) | Weight prefetch, Async activation offload |
+| LoRA / LoKr | [LoRA / LoKr kernels](#lora-and-lokr-kernels) | Fused up projection, LoRA down projection, Shared INT8 projections, Fused input gradients, LoKr factor mixing, Fused LoKr residual, LoKr factor backward |
+| Low precision | [Low precision](#low-precision) | INT8 matmul, Shape-aware INT8 tiles, INT8 vector dequantization, Fused ConvRot, FP8 weight decoding, FP8 matmul (experimental), Compensated NVFP4 forward (experimental), Grouped INT8 matmul (experimental), Outlier split (experimental), MOSS input fusion (experimental), NVFP4 backward (experimental) |
+| FFN | [FFN chunks & cache](#ffn-chunks-and-cache) | FFN chunk rows, Gate cache, Projection cache policy, Frozen FFN fusion, Gate gradient encoding |
+| Attention | [Attention backend](#attention-backend) | Attention priority, Flash Varlen attention, Single-image attention backward |
+| Norm & RoPE | [Norm & position](#norm-and-position) | Q/K norm & RoPE, Residual fusion, Online residual rotation (experimental) |
 
 **Settings kept on this node**
 
@@ -1347,7 +1441,7 @@ Switching to layout disables incompatible values. Returning to the previous mode
 
 | Control | Native field | Engine default | Type and choices | Purpose |
 | --- | --- | --- | --- | --- |
-| Caption format | `data.caption_format` | `text` | `text`, `tags`, Layout JSON `layout_json`, Fixed prompt `fixed` | Text, comma-separated tags and fixed prompts support both a prefix and a suffix. Layout JSON includes spatial data and disallows affixes and horizontal flips. |
+| Caption format | `data.caption_format` | `text` | `auto`, `text`, `tags`, Multi-length JSON `variants`, Layout JSON `layout_json`, Fixed prompt `fixed` | Auto-detect checks .txt, .json, then .caption for each image. Mix plain text, tags, layout JSON and multiple lengths (including nested caption). Text, tags and fixed prompts accept both a prefix and a suffix. Multi-length JSON mode picks uniformly from long, medium and short in a matching .json. Validation uses the first valid text. Layouts contain positions and cannot use affixes or horizontal flips. |
 | Caption prefix | `data.prefix` | Blank | Text | Text to prepend to each caption. Include any commas and spaces. You can also set a suffix. |
 | Caption suffix | `data.suffix` | Blank | Text | Text to append to each caption. Include any commas and spaces. You can also set a prefix. |
 | Fixed prompt | `data.fixed_caption` | Blank | Text | A shared, nonempty prompt for fixed mode. Matching caption files are optional. |
@@ -1428,7 +1522,7 @@ The first six processed samples follow dataset order and include enabled flips. 
 
 `preview` · No separate training settings
 
-- **Required inputs**　Training data ← [Dataset processing](#dataset-processing)
+- **Required inputs**　Training data ← [Dataset processing](#dataset-processing) or [Dataset schedule](#dataset-schedule)
 
 [Back to node index](#node-index)
 
@@ -1442,7 +1536,7 @@ Anima checks Qwen3 and T5 separately. Its distribution uses T5 including the end
 
 `statistics` · No separate training settings
 
-- **Required inputs**　Training data ← [Dataset processing](#dataset-processing)
+- **Required inputs**　Training data ← [Dataset processing](#dataset-processing) or [Dataset schedule](#dataset-schedule)
 - **Optional inputs**　Model ← [Base model](#base-model), Batch ← [Batch settings](#batch-settings)
 
 [Back to node index](#node-index)
@@ -1465,7 +1559,7 @@ A LoRA candidate count is preliminary. Each new shape gets a local numerical che
 
 Acceleration can change numerical results. Preserve the compute mode and policy for full resume. Older configurations without a policy use automatic selection. See [Parameter dependencies](#parameter-dependencies) after changing devices or precision.
 
-`precision` · Fields · 22–27 · 20–25 available as components
+`precision` · Fields · 22–36 · 20–34 available as components
 
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Output · Compute** → [Acceleration](#acceleration) · Compute
@@ -1474,8 +1568,8 @@ Acceleration can change numerical results. Preserve the compute mode and policy 
 
 | Input port | Component | Settings |
 | --- | --- | --- |
-| Precision | [Training precision](#training-precision) | Model compute precision, Adapter precision, Base weight storage |
-| Kernels | [Fused kernels](#fused-kernels) | Kernel strategy, Profile training stages, Fused up projection, LoRA down projection, Shared INT8 projections, Fused input gradients, LoKr factor mixing, Fused LoKr residual, INT8 matmul, INT8 vector dequantization, Fused ConvRot, FP8 weight decoding, FP8 matmul (experimental), Compensated NVFP4 forward (experimental), Grouped INT8 matmul (experimental), Outlier split (experimental), MOSS input fusion (experimental), NVFP4 backward (experimental), FFN chunk rows, Gate cache, Attention priority, Q/K norm & RoPE |
+| Precision | [Training precision](#training-precision) | Model compute precision, Adapter precision, Base weight storage, FP32 residuals |
+| Kernels | [Fused kernels](#fused-kernels) | Kernel strategy, Profile training stages, Fused up projection, LoRA down projection, Shared INT8 projections, Fused input gradients, LoKr factor mixing, Fused LoKr residual, LoKr factor backward, INT8 matmul, Shape-aware INT8 tiles, INT8 vector dequantization, Fused ConvRot, FP8 weight decoding, FP8 matmul (experimental), Compensated NVFP4 forward (experimental), Grouped INT8 matmul (experimental), Outlier split (experimental), MOSS input fusion (experimental), NVFP4 backward (experimental), FFN chunk rows, Gate cache, Projection cache policy, Frozen FFN fusion, Gate gradient encoding, Attention priority, Flash Varlen attention, Single-image attention backward, Q/K norm & RoPE, Residual fusion, Online residual rotation (experimental) |
 
 **Settings kept on this node**
 
@@ -1502,7 +1596,7 @@ Connect to [Compute & precision](#compute-and-precision). Base compute controls 
 
 The source file and existing encoded projections stay intact. Accelerated compute uses BF16. Deterministic compute can also use FP32. For FP8 or NVFP4 storage, start with Fast BF16 and check kernel usage for hardware-specific acceleration.
 
-`dtypes` · Fields · 3 · Shared with the parent node
+`dtypes` · Fields · 3–4 · Shared with the parent node
 
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Output · Precision** → [Compute & precision](#compute-and-precision) · Precision
@@ -1511,7 +1605,8 @@ The source file and existing encoded projections stay intact. Accelerated comput
 | --- | --- | --- | --- | --- |
 | Model compute precision | `training.precision` | `bf16` | `bf16`, `fp32` | Accelerated modes use BF16 for base model computation. Deterministic mode also supports FP32. |
 | Adapter precision | `training.adapter_precision` | `auto` | `auto`, `bf16`, `fp32` | Compute precision for the adapter branch. Auto follows the base input. Master weights stay in FP32. Configure optimizer state and orthogonalization separately. Forcing FP32 costs more and disables BF16-only adapter fusion. |
-| Base weight storage | `runtime.base_storage` | `native` | `native`, `fp16`, `bf16`, `int8`, `fp8`, NVFP4 (experimental) `nvfp4` | Convert floating backbone projections in memory at load time. Existing encoded weights and source files stay intact. Native follows compute precision. FP16 and BF16 set storage only. INT8 and FP8 E4M3 use row scales. NVFP4 shares a scale per 16 values to save VRAM at the cost of extra rounding and load time. BF16 acceleration can decode it without native 4-bit hardware. |
+| Base weight storage | `runtime.base_storage` | `native` | `native`, `fp16`, `bf16`, `int8`, `fp8`, NVFP4 (experimental) `nvfp4`, NF4 (experimental) `nf4` | Convert only floating-point backbone projections in memory. Leave encoded weights and source files intact. Native follows compute precision. FP16 and BF16 affect storage only. INT8 and FP8 E4M3 scale by row, NVFP4 by 16 values, and NF4 by 64 with an FP32 scale. Quantization saves weight memory at the cost of loading time, decoding and possible error. BF16 acceleration works without native four-bit hardware. |
+| FP32 residuals | `runtime.moss_fp32_residual` | Off | Toggle | Only for MOSS. Accumulate and store joint-block residuals in FP32. Matrix projections keep their training dtype. Requires additional memory and disables fusion paths that require BF16 residuals. |
 
 [Back to node index](#node-index)
 
@@ -1566,7 +1661,7 @@ After warmup the LR can hold, then decay with a linear, cosine, cosine-restart o
 
 | Control | Native field | Engine default | Type and choices | Purpose |
 | --- | --- | --- | --- | --- |
-| LR curve | `training.schedule` | `constant` | `constant`, `linear`, `cosine`, Cosine restarts `cosine_restarts`, `polynomial` | Learning rate schedule. After warmup and the peak hold, decay over the remaining updates. |
+| LR curve | `training.schedule` | `constant` | **MOSS**　`constant`, `linear`, `cosine`, Cosine restarts `cosine_restarts`, `polynomial`, Two-stage cosine restart `dual_cosine`　·　**Anima Base, Krea 2**　`constant`, `linear`, `cosine`, Cosine restarts `cosine_restarts`, `polynomial` | **MOSS**　Two-stage cosine divides updates 2 to 1. The first stage includes warmup and hold and ends at 8% of peak. The second restarts at 45% and ends at 1%.　·　**Anima Base, Krea 2**　Learning rate schedule. After warmup and the peak hold, decay over the remaining updates. |
 | Min LR ratio | `training.min_lr_ratio` | `0` | Number, 0–1 | Final learning rate as a fraction of the peak. For example, 0.1 retains 10%. |
 | Cosine cycles | `training.lr_cycles` | `2` | Integer, 1–1000000 | Total cosine restart cycles. Each needs at least two decay steps. The last step reaches the minimum rate. |
 | Polynomial power | `training.lr_power` | `1` | Number, 0.01–100 | Polynomial decay exponent. A value of 1 gives linear decay. Larger values decay faster at the start. |
@@ -1613,7 +1708,7 @@ For flow matching, `moss` uses mean, standard deviation, upper cutoff and unifor
 
 If preflight reports nearly complete truncation, raise the cutoff or adjust the mean and standard deviation.
 
-`noise` · Fields · 5–7 · Shared with the parent node
+`noise` · Fields · 5–11 · Shared with the parent node
 
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Output · Timestep** → [Training task](#training-task) · Timestep
@@ -1623,10 +1718,14 @@ If preflight reports nearly complete truncation, raise the cutoff or adjust the 
 | Timestep sampling | `training.timestep` | MOSS-Image Base → `moss`, MOSS-Image SFT → `moss`, Anima Base → `logit_normal`, Krea 2 → `logit_normal` | **MOSS**　`moss`, `uniform`, `logit_normal`　·　**Anima Base, Krea 2**　`logit_normal`, `uniform` | Method for sampling flow matching timesteps. |
 | Training time shift | `training.time_shift` | MOSS-Image Base → `1`, MOSS-Image SFT → `1`, Anima Base → `1`, Krea 2 → `2.5` | Number, 0.01–100 | Training sigma shift. Use 1 to keep the original distribution. |
 | Sigma mean | `training.sigma_mu` | MOSS-Image Base → `-1.09`, MOSS-Image SFT → `-1.09`, Anima Base → `0`, Krea 2 → `0` | Number, -10–10 | **MOSS**　Normal mean for MOSS or logit-normal sampling.　·　**Anima Base, Krea 2**　Normal mean for logit-normal sampling. |
+| Clean-end sampling | `training.moss_clean_end` | `off` | `off`, By progress `progress`, `adaptive`, Two-epoch cycle `cycle` | Only for MOSS. Increase the share of σ ≤ 0.5 over the run, cycle it up and down every two epochs, or adapt it to band losses. Requires MOSS timesteps. Preserves the pure-noise probability and both conditional distributions. |
 | Sigma std. dev. | `training.sigma_std` | MOSS-Image Base → `0.95`, MOSS-Image SFT → `0.95`, Anima Base → `1`, Krea 2 → `1` | Number, 0.01–10 | Standard deviation of the normal distribution. |
 | Sigma cutoff | `training.sigma_cutoff` | `0.95` | Number, 0.01–1 | Only for MOSS. Upper cutoff for the MOSS time distribution. Use 1 for no cutoff. |
 | Uniform mix | `training.uniform_mix` | `0.01` | Number, 0–1 | Only for MOSS. Probability of mixing uniform sampling into the MOSS timestep distribution. |
 | Pure noise probability | `training.full_noise_prob` | `0` | Number, 0–1 | Probability of training directly at the pure noise endpoint. |
+| Starting low-noise share | `training.moss_clean_min` | `0.12` | Number, 0–1 | Only for MOSS. Initial low-noise share. Cannot go below the native MOSS share. |
+| Maximum low-noise share | `training.moss_clean_max` | `0.38` | Number, 0.01–1 | Only for MOSS. Upper limit for the low-noise share. Its sum with the pure-noise probability must be at most 1. |
+| Feedback window (steps) | `training.moss_clean_window` | `64` | Integer, 8–100000 | Only for MOSS. Number of parameter updates per feedback window. Skip feedback if either side has fewer than four samples. |
 
 [Back to node index](#node-index)
 
@@ -1636,7 +1735,7 @@ If preflight reports nearly complete truncation, raise the cutoff or adjust the 
 
 For noise level σ, `none` leaves the loss unchanged, `x0` multiplies by σ² and `eps` by (1 − σ)². Each [dataset](#dataset) can also scale its contribution.
 
-`loss` · Fields · 3 · Shared with the parent node
+`loss` · Fields · 3–4 · Shared with the parent node
 
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Output · Loss** → [Training task](#training-task) · Loss
@@ -1646,6 +1745,7 @@ For noise level σ, `none` leaves the loss unchanged, `x0` multiplies by σ² an
 | Loss function | `training.loss` | `mse` | `mse`, `mae`, `huber` | Velocity prediction loss. |
 | Loss weighting | `training.weighting` | `none` | `none`, `x0`, `eps` | Weight the loss in velocity, clean sample or noise space. |
 | Huber delta | `training.huber_delta` | `1` | Number, 0.000001–1000 | Transition point for Huber loss. |
+| Loss by noise level | `training.moss_loss_by_noise` | Off | Toggle | Only for MOSS. Report loss and counts in four bands using the applied noise level σ. Errors are normalized for masks and recorded before loss weights. This leaves the objective unchanged. |
 
 [Back to node index](#node-index)
 
@@ -1672,7 +1772,7 @@ Connect to Training task and use a positive interval such as 50. Zero disables p
 - Gradient L2 norms are measured after accumulation before clipping. Weight L2 norms are measured after the update. The difference from the pre-update norm may be negative. Shared modulation has a separate row.
 - For each LoRA down projection, channels are ranked using the largest gradient column norm relative to the RMS of all column norms. Zero disables channel details. The first step may have no nonzero channels. LoKr shows only layer statistics. For high activations during initialization see [Channel calibration](#channel-calibration).
 
-`grad_monitor` · Fields · 2 · Shared with the parent node
+`grad_monitor` · Fields · 2–3 · Shared with the parent node
 
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Output · Gradient monitor** → [Training task](#training-task) · Gradient monitor
@@ -1681,6 +1781,7 @@ Connect to Training task and use a positive interval such as 50. Zero disables p
 | --- | --- | --- | --- | --- |
 | Log gradients every (steps) | `training.gradient_every` | `0` | Integer, 0–100000000 | Updates between logging per-layer gradient and weight norms. Set to 0 to disable. |
 | Top gradient channels | `training.gradient_top_k` | `3` | Integer, 0–16 | Track LoRA down-projection input channels with the most concentrated gradients. At most one per projection. Set to 0 to disable channel statistics. |
+| Residual check interval (steps) | `training.moss_residual_interval` | `0` | Integer, 0–1000000 | Only for MOSS. Set to 0 to disable. Inspect image tokens in the first microbatch. Report the layer with the highest peak-to-RMS ratio, its dominant channel and top eight channels’ energy share. |
 
 [Back to node index](#node-index)
 
@@ -1714,6 +1815,7 @@ Compare speed, peak VRAM and samples on matching data and seeds. Unused settings
 | Fused input gradients | `runtime.lora_backward` | `auto` | `auto`, Legacy kernels `legacy` | With fused LoRA up projection, try accumulating adapter input gradients into the exclusively owned base gradient. Parameter gradients keep their original implementation. |
 | LoKr factor mixing | `runtime.lokr_mix` | `auto` | `auto`, Legacy kernels `legacy` | Fuse small factor matrix products for MOSS LoKr in Fast BF16 or Fast INT8. Requires an effective factor of 8 or 16, no dropout and Auto or BF16 adapter precision. Residual fusion remains independently available. |
 | Fused LoKr residual | `runtime.lokr_projection` | `auto` | `auto`, Legacy kernels `legacy` | Fuse residual scaling and addition in MOSS LoKr INT8 projections. Requires fused INT8 matmul. Off also disables the dependent FFN gate cache. Factor mixing remains available. |
+| LoKr factor backward | `runtime.moss_lokr_backward` | Off | Toggle | Only for MOSS. Fuse gradients for factors 8 and 16 after checking input and factor gradients on CUDA. |
 | Shared INT8 projections | `runtime.lora_int8_projections` | Empty list | List | Only for MOSS. LoRA down projections that share INT8. Empty selects every trained joint block projection. Unselected ones stay in BF16. Supports q, k, v, o, ffn_up_gate and ffn_down. Only compute precision changes. No layers are added. |
 
 [Back to node index](#node-index)
@@ -1756,7 +1858,7 @@ Off by default, this needs Blackwell with native NVFP4 support. It temporarily q
 
 Startup checks the GPU, PyTorch, CUDA and small matrix results. If a check fails, disable the switch and run preflight again. Look for four-bit calls after training. Very short inputs keep INT8.
 
-`int8_kernel` · Fields · 7–10 · Shared with the parent node
+`int8_kernel` · Fields · 7–11 · Shared with the parent node
 
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Output · Low precision** → [Acceleration](#acceleration) · Low precision, [Fused kernels](#fused-kernels) · Low precision
@@ -1764,6 +1866,7 @@ Startup checks the GPU, PyTorch, CUDA and small matrix results. If a check fails
 | Control | Native field | Engine default | Type and choices | Purpose |
 | --- | --- | --- | --- | --- |
 | INT8 matmul | `runtime.int8_gemm` | `auto` | `auto`, Legacy kernels `legacy`, Prefer fusion `fused` | Fast INT8 can fuse matmul and dequantization to avoid a full INT32 temporary. Auto uses verified devices and shapes. The backward pass can transpose tiles on read to save a weight copy, with the original path as fallback. MOSS LoKr can fuse scaling and addition in the output buffer. Prefer fusion tries more shapes subject to local checks. Experimental fusion can choose grouped traversal by matrix size and L2 capacity on supported MOSS devices. |
+| Shape-aware INT8 tiles | `runtime.moss_tile_order` | Off | Toggle | Only for MOSS. Choose an INT8 tile traversal order by token count, projection shape and GPU cache size. |
 | Fused ConvRot | `runtime.convrot` | `auto` | `auto`, Legacy kernels `legacy` | For INT8 weights with built-in 256-channel rotation, try fused activation encoding and inverse rotation. Plain INT8 needs neither. Off keeps required rotations as separate operations. NVFP4 uses its own backward pass. |
 | INT8 vector dequantization | `runtime.int8_decode` | `auto` | `auto`, Legacy kernels `legacy` | Vectorize dequantization when INT8 matmul produces a separate integer result. Already fused dequantization bypasses this path. This setting leaves gradient quantization and ConvRot unchanged. |
 | FP8 weight decoding | `runtime.fp8_decode` | `auto` | `auto`, Legacy kernels `legacy` | Try decoding FP8 E4M3 or E5M2 weights directly to BF16 in accelerated modes without changing storage. Off converts in chunks. |
@@ -1784,7 +1887,7 @@ Only LoRA allows manual chunks. For long sequences compare 4096 rows to 2048. Sm
 
 Chunking applies to the FFN without truncating captions or splitting attention. The gate cache trades activation budget for less recomputation. For a continuous suffix of MOSS LoRA blocks with all projections trained and all gates cached, spare budget may retain attention projections. Read the skipped recomputation count. Automatic offload can increase RAM usage. Reduce the activation cache or turn gate caching off as needed.
 
-`ffn_kernel` · Fields · 2 · Shared with the parent node
+`ffn_kernel` · Fields · 2–5 · Shared with the parent node
 
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Output · FFN** → [Acceleration](#acceleration) · FFN, [Fused kernels](#fused-kernels) · FFN
@@ -1793,6 +1896,9 @@ Chunking applies to the FFN without truncating captions or splitting attention. 
 | --- | --- | --- | --- | --- |
 | FFN chunk rows | `runtime.ffn_chunk_rows` | `-1` | Integer, ≥ -1 | FFN chunk rows for MOSS LoRA with gradient checkpointing. Use -1 for Auto or 0 to disable. A positive value splits token rows across a microbatch with at least one row per sample. Attention stays intact. Very small chunks cost extra transfers and recomputation. |
 | Gate cache | `runtime.ffn_gate_cache` | On | Toggle | Reuse FFN gates in Fast INT8 on MOSS. Requires gradient checkpointing, free activation cache and fused LoRA up projection or LoKr residuals. LoKr must cover the last FFN projections continuously. Factor 8 supports ranks 16/32/64. Factor 16 supports rank 0 or multiples of 16 from 16 to 192. Chunking and activation offload disable reuse. |
+| Projection cache policy | `runtime.moss_cache_policy` | `legacy` | Legacy kernels `legacy`, By recompute cost `cost`, Attention first `qkv`, Keep weights resident `resident` | Only for MOSS. Allocate space to gates, QKV, output projections and resident weights by cost or priority. Requires checkpointing and gate caching without activation offload. |
+| Frozen FFN fusion | `runtime.moss_frozen_ffn` | Off | Toggle | Only for MOSS. Combine INT8 projection and SiTU on frozen blocks to avoid the wide intermediate. |
+| Gate gradient encoding | `runtime.moss_gate_gradient` | Off | Toggle | Only for MOSS. Produce BF16 gradients and INT8 codes together during SiTU backward. Temporarily stores the codes. |
 
 [Back to node index](#node-index)
 
@@ -1802,7 +1908,7 @@ Connect to Attention on Acceleration or Fused kernels. Flash Attention, cuDNN, m
 
 In tested RTX 50-series environments, MOSS INT8 with automatic attention can choose different implementations for short and long sequences. Long sequences pad query rows and crop extra outputs while retaining image and text tokens. Experimental fusion can combine padding on one image. With two to eight unequal caption lengths it can skip padded keys per image. Low VRAM mode and activation offload disable variable-length segmentation. An explicit backend bypasses this adjustment.
 
-`attention_kernel` · Fields · 1 · Shared with the parent node
+`attention_kernel` · Fields · 1–3 · Shared with the parent node
 
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Output · Attention** → [Acceleration](#acceleration) · Attention, [Fused kernels](#fused-kernels) · Attention
@@ -1810,6 +1916,8 @@ In tested RTX 50-series environments, MOSS INT8 with automatic attention can cho
 | Control | Native field | Engine default | Type and choices | Purpose |
 | --- | --- | --- | --- | --- |
 | Attention priority | `runtime.attention_backend` | `auto` | `auto`, Flash Attention `flash`, `cudnn`, Memory efficient `efficient`, `math` | Preferred PyTorch attention backend in accelerated training. Unsupported devices, types or masks fall back automatically. Compatible MOSS devices using Auto, Fast INT8 and experimental fusion may combine single-image query padding or skip padding keys per image for variable-length text. Math can use more VRAM for long sequences. |
+| Flash Varlen attention | `runtime.moss_flash_varlen` | Off | Toggle | Only for MOSS. Pack valid joint image and text tokens for multi-image batches with different caption lengths. Requires CUDA, BF16 and a working Flash kernel. Startup checks forward and gradients. Falls back to regular attention when unavailable. |
+| Single-image attention backward | `runtime.moss_single_attention` | Off | Toggle | Only for MOSS. Use a checked backward kernel for unmasked BF16 sequences with 24 heads of width 128. |
 
 [Back to node index](#node-index)
 
@@ -1817,7 +1925,7 @@ In tested RTX 50-series environments, MOSS INT8 with automatic attention can cho
 
 Connect to normalization and rotation on Acceleration or Fused kernels. Auto tries to combine Q/K normalization with rotary position encoding. Accelerated MOSS and Anima require 128-wide heads, frozen normalization weights and compatible layouts. Original kernels apply both operations separately. Krea 2 keeps its own encoding.
 
-`norm_kernel` · Fields · 1 · Shared with the parent node
+`norm_kernel` · Fields · 1–3 · Shared with the parent node
 
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Output · Norm & RoPE** → [Acceleration](#acceleration) · Norm & RoPE, [Fused kernels](#fused-kernels) · Norm & RoPE
@@ -1825,10 +1933,12 @@ Connect to normalization and rotation on Acceleration or Fused kernels. Auto tri
 | Control | Native field | Engine default | Type and choices | Purpose |
 | --- | --- | --- | --- | --- |
 | Q/K norm & RoPE | `runtime.norm_rope` | `auto` | `auto`, Legacy kernels `legacy` | Accelerated MOSS and Anima can fuse Q/K normalization with rotary position encoding for eligible 128-dimensional heads. Off runs the operations separately. |
+| Residual fusion | `runtime.moss_residual_fusion` | Off | Toggle | Only for MOSS. Write frozen projections directly to the gated residual and encode gated gradients. Requires BF16 residuals. |
+| Online residual rotation (experimental) | `runtime.moss_residual_rotation` | Off | Toggle | Only for MOSS. Experimental online Hadamard rotation. The joint block restores the residual before normalization and rotates the modulated update. Leaves the base files and exported weights in their original basis. Costs extra compute and conflicts with MOSS input fusion. |
 
 [Back to node index](#node-index)
 
-### Weight transfer
+### Weight and activation transfer
 
 **Start with Acceleration.** For accelerated CUDA training, enable automatic offloading and adaptive VRAM, leave gradient checkpointing and weight prefetch on Auto, and turn off activation offload and ultra-low VRAM mode. Allow a positive or automatic activation cache. Leave Blocks to offload blank or set it to 0. Saved MOSS workflows with a value of 36 keep that lower bound until you clear it.
 
@@ -1844,7 +1954,9 @@ Connect to Transfer on Acceleration. With automatic offload, Auto considers free
 
 For an 8 GB target, select the budget and leave transfer on Auto. Check process RAM and throughput in a short run. If RAM is tight, compare with prefetch off. The preset is a planning input.
 
-`transfer` · Fields · 1 · Shared with the parent node
+For MOSS with gradient checkpointing and activation offload, try asynchronous activation transfers and compare the extra buffer cost with any throughput gain.
+
+`transfer` · Fields · 1–2 · Shared with the parent node
 
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Output · Transfer** → [Acceleration](#acceleration) · Transfer
@@ -1852,6 +1964,7 @@ For an 8 GB target, select the budget and leave transfer on Auto. Check process 
 | Control | Native field | Engine default | Type and choices | Purpose |
 | --- | --- | --- | --- | --- |
 | Weight prefetch | `runtime.weight_prefetch` | `auto` | `auto`, `off`, Prefer overlap `overlap` | Prefetch frozen weights in accelerated training. With automatic offload, adaptive VRAM and automatic checkpointing, start with two buffers. Use measured GPU wait time to decide whether to try a third buffer or keep more weights resident. Prefer overlap lets MOSS try gate reuse on more devices. Ultra-low VRAM mode can prefetch INT8 projections. Switching this off leaves data prefetch unchanged. |
+| Async activation offload | `runtime.async_activation_offload` | Off | Toggle | Only for MOSS. Offload checkpoint inputs asynchronously and prefetch the next layer in backward. Requires CUDA acceleration, activation offload and pinned memory. Allow one extra input buffer, or use regular offload if memory is tight. |
 
 [Back to node index](#node-index)
 
@@ -1898,7 +2011,7 @@ Direct normalization padding reduces query copies on single images. Variable-len
 
 With MOSS input fusion, compatible FFNs can combine SiTU gating and INT8 encoding. Fused inverse rotation requires native ConvRot, experimental fusion, NVFP4 backward and LoRA input gradient fusion. Ordinary dynamic INT8 has no rotation. Local numerical checks precede both optimizations.
 
-`kernels` · Fields · 17–22 · 15–20 available as components
+`kernels` · Fields · 17–30 · 15–28 available as components
 
 - **Optional inputs**　Shared parameter ← [Parameter value](#parameter-value) (one source per field)
 - **Output · Kernels** → [Compute & precision](#compute-and-precision) · Kernels
@@ -1907,11 +2020,11 @@ With MOSS input fusion, compatible FFNs can combine SiTU gating and INT8 encodin
 
 | Input port | Component | Settings |
 | --- | --- | --- |
-| LoRA / LoKr | [LoRA / LoKr kernels](#lora-and-lokr-kernels) | Fused up projection, LoRA down projection, Shared INT8 projections, Fused input gradients, LoKr factor mixing, Fused LoKr residual |
-| Low precision | [Low precision](#low-precision) | INT8 matmul, INT8 vector dequantization, Fused ConvRot, FP8 weight decoding, FP8 matmul (experimental), Compensated NVFP4 forward (experimental), Grouped INT8 matmul (experimental), Outlier split (experimental), MOSS input fusion (experimental), NVFP4 backward (experimental) |
-| FFN | [FFN chunks & cache](#ffn-chunks-and-cache) | FFN chunk rows, Gate cache |
-| Attention | [Attention backend](#attention-backend) | Attention priority |
-| Norm & RoPE | [Norm & position](#norm-and-position) | Q/K norm & RoPE |
+| LoRA / LoKr | [LoRA / LoKr kernels](#lora-and-lokr-kernels) | Fused up projection, LoRA down projection, Shared INT8 projections, Fused input gradients, LoKr factor mixing, Fused LoKr residual, LoKr factor backward |
+| Low precision | [Low precision](#low-precision) | INT8 matmul, Shape-aware INT8 tiles, INT8 vector dequantization, Fused ConvRot, FP8 weight decoding, FP8 matmul (experimental), Compensated NVFP4 forward (experimental), Grouped INT8 matmul (experimental), Outlier split (experimental), MOSS input fusion (experimental), NVFP4 backward (experimental) |
+| FFN | [FFN chunks & cache](#ffn-chunks-and-cache) | FFN chunk rows, Gate cache, Projection cache policy, Frozen FFN fusion, Gate gradient encoding |
+| Attention | [Attention backend](#attention-backend) | Attention priority, Flash Varlen attention, Single-image attention backward |
+| Norm & RoPE | [Norm & position](#norm-and-position) | Q/K norm & RoPE, Residual fusion, Online residual rotation (experimental) |
 
 **Settings kept on this node**
 
@@ -1987,7 +2100,7 @@ Click a reading with a double arrow to switch it. Each choice is remembered sepa
 
 For MOSS DoRA, dynamic activation caching reserves memory for backward passes according to the trained projections. Memory pressure triggers an immediate reduction. Repeated failures shortly after a promotion increase the wait before retrying that level. See the log for the delay in steps. Cache changes keep the same training layers.
 
-Expand log entries for original events, estimates and artifact paths. Each save reports weights, state or both. Load 120 earlier entries or return directly to live logs even while a page is pending.
+Expand log entries for original events, estimates and artifact paths. Each save reports weights, state or both. Use **Previous 120** and **Next 120** to page through the log. The numbers between the buttons show the visible range and total event count. New events leave the page you are reading in place. **Jump to latest** cancels any pending page request and resumes following the log at the bottom.
 
 Compare image cache, text cache and training completion separately. Encoding stages show their actual device or full reuse. Allocated peaks cover live allocations. Reserved peaks also include allocator-managed cache. Do not add them. Peak process RAM includes resident file mappings and caches for that process alone.
 
@@ -2060,6 +2173,7 @@ Use this table when checking imported files or native TOML. These fields are han
 | Layer groups (LoRA only) | `lora.groups` | Empty list | List | Ordered groups train only the listed projections. Each projection may appear once. |
 | Stages in connection order | `training.stages` | Empty list | List | Up to 32 stages in trainable model connection order. They share weights, base model, batch settings and encoding cache. |
 | Ordered datasets | `data.subsets` | Empty list | List | Datasets in connection order. Each has its own image folder, captions, repeats and loss multiplier. |
+| Dataset schedule built from stage connections | `data.stages` | Empty list | List | Use either end_step or end_epoch throughout the schedule. Ranges are inclusive, source indices start at 1 and the limit is 32 stages. |
 | Run folder | `output.directory` | Blank | Path | An explicit, exclusive run folder that does not exist yet. |
 
 ## Troubleshooting

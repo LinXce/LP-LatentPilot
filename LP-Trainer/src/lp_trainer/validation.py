@@ -172,8 +172,8 @@ def _validate_position(args, state, plan):
     delta = args.get("extra_steps", 0) - state.get("extra_steps", 0)
     if delta and state["step"] != plan.total_steps - delta:
         raise UserError("仅可从原计划终点追加训练")
-    if (state["epoch"], state["offset"]) != cursor(state["step"], plan.batches,
-                                                   args["gradient_accumulation_steps"]):
+    if (state["epoch"], state["offset"]) != cursor(
+            state["step"], plan.batches, args["gradient_accumulation_steps"], getattr(plan, "data_stages", None)):
         raise UserError("保存点的数据游标与步数不一致")
     if state["step"] >= plan.total_steps:
         raise UserError("已达到更新目标，请从终点检查点追加训练，或使用 resume.weights 开始新任务")

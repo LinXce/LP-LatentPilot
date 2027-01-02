@@ -113,6 +113,7 @@ void request(HWND window, wstring_view message) {
     wstring args;
     token.clear();
     if (message == L"update-status") args = L"status";
+    else if (message == L"update-github") args = L"github";
     else if (message == L"update-local") {
         wstring file(32768, L'\0');
         OPENFILENAMEW dialog{sizeof(dialog)};
@@ -133,11 +134,12 @@ void request(HWND window, wstring_view message) {
         const auto colon = message.find(L':');
         if (colon == message.npos) return;
         const auto action = message.substr(0, colon), hash = message.substr(colon + 1);
-        if ((action != L"update-stage" && action != L"update-restart") || hash.size() != 64
+        if ((action != L"update-stage" && action != L"update-restart" && action != L"update-download") || hash.size() != 64
             || hash.find_first_not_of(L"0123456789abcdef") != hash.npos) return;
         const bool verify = action == L"update-restart";
         if (verify) token = hash;
-        args = wstring(verify ? L"verify --token " : L"stage --token ") + wstring(hash);
+        args = wstring(verify ? L"verify --token " : action == L"update-download"
+                       ? L"download --token " : L"stage --token ") + wstring(hash);
     }
     active = true;
     try { std::thread(worker, window, args, !token.empty()).detach(); }

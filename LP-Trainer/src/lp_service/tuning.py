@@ -76,7 +76,7 @@ class Tuner:
             require(not self.store.operation and not self.store.active_count()
                     and not occupied(cfg["runtime"]["device"]), "训练或排队期间不能测速", status=409)
             options = {k: body.get(k, False) for k in ("fast", "four_bit")}
-            choices = candidates(cfg, **options)
+            choices = candidates(cfg, **options, optimize=body.get("optimize", False))
             require(not options["fast"] or any(c["id"] == "bf16" for c in choices),
                     "仅 CUDA 的确定性 BF16 训练可额外对比 BF16 加速")
             require(not options["four_bit"] or any(c["id"] == "nvfp4" for c in choices),

@@ -13,7 +13,7 @@ test('the six-node foundation remains usable without a sampling branch', () => {
   assert.equal(w.edges.length, 5)
   assert.deepEqual(selection(w), ['moss_image_base', 'lora'])
   assert.deepEqual(readWorkflow(JSON.stringify(w)), w)
-  assert.equal(Object.keys(specs).length, 55)
+  assert.equal(Object.keys(specs).length, 57)
 })
 test('new output nodes start with ordinary weights only and old workflows retain implicit EMA export', () => {
   for (const template of templates) {
@@ -34,14 +34,18 @@ test('catalog and native selection cover all sixteen supported pairs', () => {
   for (const pair of offline.capabilities.components.compatibility) {
     const catalog = offline.catalogs[pair.base_model + '/' + pair.adapter]
     const expected = pair.base_model.startsWith('moss_image_')
-      ? { lora: pair.base_model === 'moss_image_base' ? 214 : 213, lokr: 197, loha: 195, boft: 194 }
-      : { lora: 204, lokr: 192, loha: 190, boft: 189 }
+      ? { lora: pair.base_model === 'moss_image_base' ? 233 : 232, lokr: 217, loha: 212, boft: 211 }
+      : { lora: 207, lokr: 195, loha: 193, boft: 192 }
     assert.deepEqual(catalog.fields['data.resolutions'].default, [512, 768, 1024])
     assert.equal(catalog.fields['data.bucket_step'].default, 0)
     for (const key of ['data.resolutions', 'data.bucket_step']) {
       assert.equal(catalog.fields[key].owner, 'dataset')
       assert.equal(catalog.fields[key].multiple_of, catalog.fields['data.resolution'].multiple_of)
     }
+    assert.equal(catalog.fields['data.end_step'].owner, 'data_stage')
+    assert.equal(catalog.fields['data.end_epoch'].owner, 'data_stage')
+    assert.equal(catalog.fields['data.stages'].owner, 'protocol')
+    assert.ok(catalog.fields['data.caption_format'].choices.includes('auto'))
     assert.equal(catalog.fields['sample.enabled'].owner, 'sample')
     assert.equal(catalog.fields['sample.enabled'].default, true)
     assert.equal(catalog.fields['runtime.auto_checkpoint'].owner, 'runtime')
@@ -80,6 +84,7 @@ test('catalog and native selection cover all sixteen supported pairs', () => {
       'int8',
       'fp8',
       'nvfp4',
+      'nf4',
     ])
     assert.equal(catalog.fields['output.export_ema'].owner, 'output')
     assert.equal(catalog.fields['output.export_ema'].default, true)

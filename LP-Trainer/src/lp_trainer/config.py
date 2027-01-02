@@ -13,6 +13,7 @@ from .components.base import optimizer_field as optimizer_field
 from .components.selection import Selection
 from .config_fields import COMMON_FIELDS, fields_for, parse_value, validate_prompt_rows
 from .config_paths import resolve_path, search_dirs, validate_model_paths, validate_output
+from .data import SubsetError, arrangement
 from .data.size import SIZE_FIELDS, active_size, bucket_stride
 from .data.size import mp_pixels as mp_pixels
 from .data.slider_options import SLIDER_REQUIRED, validate_slider
@@ -25,13 +26,6 @@ from .optimizer_spec import check_dependency, muon_precisions, unused_options
 SUBSET_FIELDS = {"directory", "caption_format", "fixed_caption", "caption_extension",
                  "prefix", "suffix", "recursive", "repeats", "sampling_share", "edits", "weight", "flip",
                  "alpha_mask", "mask_directory", "mask_invert", "mask_floor", "regularization", "validation_only"}
-
-
-class SubsetError(UserError):
-    def __init__(self, index, field, message):
-        super().__init__(message)
-        self.index = index
-        self.field = "data." + field
 
 
 def validate_caption(subset, index=0):
@@ -86,22 +80,41 @@ def _validate_data(data, base, fields):
             if raw.get("mask_directory"):
                 raw["mask_directory"] = resolve_path("data.subsets.mask_directory", raw["mask_directory"],
                                                      base, None, resuming=False)
+        if raw.get("caption_format", data["caption_format"]) == "variants":
+            raw["caption_extension"] = ".json"
         subset = {**data, **raw}
         folder = Path(subset["directory"])
-        if not folder.is_dir() or str(folder) in dirs:
+        if not folder.is_dir() or (not data.get("stages") and str(folder) in dirs):
             raise UserError(f"数据集目录不存在或重复 {folder}")
         dirs.append(str(folder))
         validate_caption(subset, index)
         validate_regions(subset, index)
         if subset["mask_directory"]:
             masks[index] = Path(subset["mask_directory"])
-        uses_tags |= subset["caption_format"] in ("tags", "layout_json")
-    from .data.adjustments import mixture
-
+        uses_tags |= subset["caption_format"] in ("auto", "tags", "layout_json")
     for index, mask in masks.items():
         if any(mask.is_relative_to(d) or Path(d).is_relative_to(mask) for d in dirs):
             raise SubsetError(index, "mask_directory", "独立蒙版目录与任一图片目录都不能重叠")
     subsets = [{**data, **s} for s in data["subsets"]] or [data]
+    if stages := data.get("stages"):
+        for i, stage in enumerate(stages, 1):
+            local = [subsets[n - 1] for n in stage["sources"]]
+            try:
+                if len({Path(s["directory"]) for s in local}) != len(local):
+                    raise UserError("同一阶段的数据集目录不能重复")
+                _validate_mix(data, local)
+            except UserError as exc:
+                raise UserError(f"data.stages 第 {i} 段 {exc}") from exc
+    else:
+        _validate_mix(data, subsets)
+    if data["tag_csv"] and (not uses_tags or not Path(data["tag_csv"]).is_file()):
+        raise UserError("标签分类表必须是 auto、layout_json 或 tags 使用的本地 CSV 文件")
+    return [*dirs, *map(str, masks.values())]
+
+
+def _validate_mix(data, subsets):
+    from .data.adjustments import mixture
+
     mixture(subsets)
     held = [s["validation_only"] for s in subsets]
     if all(held):
@@ -110,9 +123,6 @@ def _validate_data(data, base, fields):
         raise UserError("data.regularization 正则化数据集需要搭配至少一个普通训练数据集")
     if any(held) and data["validation_split"]:
         raise UserError("data.validation_split 与独立验证目录不能同时使用")
-    if data["tag_csv"] and (not uses_tags or not Path(data["tag_csv"]).is_file()):
-        raise UserError("标签分类表必须是 layout_json 或 tags 使用的本地 CSV 文件")
-    return [*dirs, *map(str, masks.values())]
 
 
 def _validate_sample(sample, fields):
@@ -160,6 +170,7 @@ def _validate_training(config, items, selected, fields):
             train["stage_optimizer"] = "restart"
     elif train["stage_optimizer"] != "restart":
         raise UserError("training.stage_optimizer 需要设置 training.stages")
+    arrangement.duration(config["data"], train, items)
     if train["warmup_ratio"] and train["warmup_steps"]:
         raise UserError("training.warmup_ratio 与预热步数不能同时大于 0")
     if train["warmup_start_ratio"] and not (train["warmup_ratio"] or train["warmup_steps"]):
@@ -249,6 +260,7 @@ def _resolve_values(items, fields: dict[str, Field], selected: Selection, base):
     bucket_stride(data, selected.model.stride)
     if not data["buckets"]:
         data["bucket_step"] = 0
+    arrangement.normalize(data, fields, selected.model.stride)
     return config
 
 

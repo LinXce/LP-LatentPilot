@@ -7,6 +7,8 @@ export const purpose: Record<string, string> = messageMap({
   adapter: '选择 LoRA、DoRA、LoKr、LoHa 或 BOFT，并配置微调参数与训练层。',
   subset: '将图片与文本标签配对。每个目录用一个节点，输出接到「数据集处理」。',
   slider: '用配对图片或纯文本训练可双向调节的 LoRA。单独接入「数据集处理」，微调算法选择 LoRA。',
+  data_stage: '按步数或轮次设置起止范围。首段从 1 开始，修改后续起点会同步调整上一段终点。',
+  data_schedule: '连接多个数据集阶段，按结束位置排序。整条排布共用步数或轮次，预检按各段实际批次计算更新步数。',
   dataset: '接入一个或多个数据集。按分辨率、MP 或多分辨率设置尺寸，再选择分桶步长和 Token 上限。',
   layers: '限制参加训练的层、模块和投影。',
   layer_group: '为指定层或投影单独设置秩和学习率。',

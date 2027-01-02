@@ -1,6 +1,27 @@
 """Capability checks shared by CUDA workers and the context-free Canvas planner."""
 
 
+def flash_environment(cfg):
+    """Identify optional Flash binaries without importing torch in the service."""
+    rt = cfg["runtime"]
+    if ("moss_flash_varlen" not in rt or rt.get("device") != "cuda"
+            or cfg["training"].get("batch_size", 1) < 2):
+        return ()
+    import os
+    from importlib.util import find_spec
+
+    items = []
+    for name in ("flash_attn", "flash_attn_2_cuda", "lp_flash_bf16_128"):
+        try:
+            spec = find_spec(name)
+            if spec and spec.origin:
+                stat = os.stat(spec.origin)
+                items.append((name, stat.st_size, stat.st_mtime_ns))
+        except (OSError, ImportError, ValueError):
+            continue
+    return tuple(items)
+
+
 def indexed_device(device):
     """Resolve a CUDA alias for allocator APIs and tensor comparisons only.
 
@@ -76,17 +97,22 @@ def filter_candidates(states, runtime, capability):
         return states
     gemm = int8_gemm(capability, runtime.get("int8_gemm", "auto") == "auto")
     supported = {
+        "moss_flash_varlen": native_bf16(capability),
         "fp8_gemm": fp8_gemm(capability),
         "nvfp4_forward": nvfp4_forward(capability),
         "nvfp4_backward": nvfp4_backward(capability),
         "int8_gemm": gemm,
         "lokr_projection": gemm,
+        **dict.fromkeys(("moss_gate_gradient", "moss_tile_order", "moss_frozen_ffn",
+                         "moss_residual_fusion", "moss_cache_policy"), gemm),
+        "moss_lokr_backward": native_bf16(capability),
+        "moss_single_attention": native_bf16(capability),
     }
     # Only LoKr's FFN gate needs residual fusion. LoRA can keep its gate
     # when an ordinary INT8 GEMM is selected.
     if states.get("lokr_projection") == "candidate":
         supported["ffn_gate"] = gemm
-    for key in ("fp8_decode", "grouped_gemm", "nvfp4_decode", "muon_update", "lokr_mix"):
+    for key in ("fp8_decode", "grouped_gemm", "nvfp4_decode", "nf4_decode", "muon_update", "lokr_mix"):
         supported[key] = native_bf16(capability)
     return {name: "device" if state == "candidate" and not supported.get(name, True) else state
             for name, state in states.items()}

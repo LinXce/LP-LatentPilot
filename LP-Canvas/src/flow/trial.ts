@@ -1,4 +1,5 @@
 import { tx } from '../i18n/core.ts'
+import { dataStages, endStep } from './dataStages.ts'
 import { blank, link, modelChain, newBlock, node, readWorkflow, upstream } from './graph.ts'
 import { outputNamePart } from './outputNames.ts'
 import { effective } from './modules.ts'
@@ -22,6 +23,10 @@ function branch(source: Workflow, target: string) {
 export function trialPlan(source: Workflow, target: string) {
   const inputs = branch(source, target)
   const { stages } = modelChain(source, target)
+  const data = dataStages(
+    source,
+    inputs.find((n) => n.kind === 'data_schedule'),
+  )
   const sample = inputs.find((n) => n.kind === 'sample')
   const params = sample ? effective(source, sample) : {}
   const prompt = promptList(params['sample.prompts'])[0]
@@ -34,8 +39,8 @@ export function trialPlan(source: Workflow, target: string) {
           height: Number(params['sample.height'] || 512),
         }
   return {
-    staged: !!stages.length,
-    stages: stages.length || 1,
+    staged: !!(stages.length || data.length),
+    stages: Math.max(1, stages.length, data.length),
     state: inputs.some((n) => n.kind === 'state'),
     positiveOnly: !String(params['sample.negative_prompt'] ?? '').trim(),
     first,
@@ -122,6 +127,26 @@ export function trialCopy(source: Workflow, target: string, options: TrialSettin
     delete copy.group
     delete copy.bundle
     w.nodes.push(copy)
+  }
+  // Never let the original absolute dataset end points turn a short trial
+  // into a full run. Cover each data and model window at least once.
+  const data = dataStages(
+    source,
+    inputs.find((n) => n.kind === 'data_schedule'),
+  )
+  if (data.length) {
+    const total = plan.stages * options.steps
+    data.forEach((row, index) => {
+      const stage = node(w, row.stage.id)!
+      stage.params = { [endStep]: Math.floor(((index + 1) * total) / data.length) }
+      delete stage.inactive
+    })
+    const { stages } = modelChain(source, target)
+    stages.forEach((row, i) => {
+      node(w, row.id)!.params['training.max_steps'] =
+        Math.floor(((i + 1) * total) / stages.length) - Math.floor((i * total) / stages.length)
+    })
+    if (!stages.length) node(w, target)!.params['training.max_steps'] = total
   }
   const kept = new Set(w.nodes.map((n) => n.id))
   w.edges = source.edges.filter((e) => kept.has(e.source) && kept.has(e.target))

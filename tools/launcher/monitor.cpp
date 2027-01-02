@@ -1,7 +1,6 @@
 // All-native, read-only training monitor. No retained image surfaces or animation loop.
 #include "desktop.hpp"
 #include <algorithm>
-#include <dwmapi.h>
 #include <utility>
 
 namespace monitor {
@@ -84,8 +83,6 @@ void open(HWND window, bool dark, bool useMinimal, const wchar_t* problem) {
     last = {};
     last.stage = uiText(L"正在连接", L"Connecting");
     last.name = uiText(L"正在读取任务", L"Loading jobs");
-    BOOL enabled = dark;
-    DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &enabled, sizeof(enabled));
     SetWindowTextW(window, uiText(L"轻量监视 · LP-LatentPilot", L"Compact monitor · LP-LatentPilot"));
     back = command(window, ReturnButton, uiText(L"返回画布", L"Back to canvas"));
     refresh = command(window, RefreshButton, uiText(L"刷新", L"Refresh"));

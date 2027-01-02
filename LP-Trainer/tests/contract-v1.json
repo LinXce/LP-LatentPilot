@@ -69,7 +69,7 @@
   "workflow_folder": {"path": "/library/open-folder", "request": {"id": "0123456789abcdef0123456789abcdef"}, "response": {"opened": true}},
   "local_tuning": {
     "request": {"fast": false, "four_bit": false, "multi_bucket": false, "optimize": false, "refresh": false},
-    "fields": ["auto_offload", "activation_cache_mib", "activation_offload", "weight_prefetch", "prefetch_batches", "attention_backend", "compute_mode", "nvfp4_backward", "ffn_gate_cache", "int8_gemm", "lora_backward", "lokr_mix", "lokr_projection", "fp8_decode", "convrot", "norm_rope", "int8_decode"],
+    "fields": ["auto_offload", "activation_cache_mib", "activation_offload", "weight_prefetch", "prefetch_batches", "attention_backend", "moss_flash_varlen", "async_activation_offload", "compute_mode", "nvfp4_backward", "ffn_gate_cache", "int8_gemm", "lora_backward", "lokr_mix", "lokr_projection", "fp8_decode", "convrot", "norm_rope", "int8_decode", "moss_frozen_ffn", "moss_gate_gradient", "moss_residual_fusion", "moss_cache_policy", "moss_tile_order", "moss_lokr_backward", "moss_single_attention"],
     "warmup": 2,
     "measured": 5,
     "execution": {"initial_prefetched_blocks":20,"initial_staging":0,"initial_prefetch_host_mib":2048,"initial_cached_gates":14,"initial_retained_projections":5,"op_int8_gemm_used":80,"op_int8_gemm_calls":100,"op_int8_gemm_mismatch":2,"op_lokr_mix_used":50,"op_lokr_mix_calls":50,"op_lokr_projections":35,"attention_probes_cudnn":1,"attention_probes_efficient":2}

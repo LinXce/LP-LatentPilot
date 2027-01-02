@@ -2,6 +2,8 @@
 
 [简体中文](../../docs/Windows安装.md) · [User guide](User-Guide.en.md) · [Node reference](Node-Reference.en.md)
 
+Look for `LP-LatentPilot-Install.exe` under Assets on [GitHub Releases](https://github.com/LinXce/LP-LatentPilot/releases). If it is unavailable, see [source installation](https://github.com/LinXce/LP-LatentPilot/blob/main/README.en.md#run-from-source). Use separate directories for the installer and a source checkout.
+
 Use the Windows x64 installer for a first installation. Launch the trainer from its installed directory thereafter. Models, datasets, workflows and training history are separate. The size estimates below describe the 0.5.0 distribution. Check your wizard for the exact versions and download sizes. The connection status in the bottom bar shows the running version.
 
 | File | When to use it |
@@ -36,13 +38,13 @@ Move the entire installation, including `local/installer`, `local/runtime` and w
 
 Release notes follow the interface language when both versions are supplied. If the package includes only one translation, the app shows that text.
 
-1. Press `Ctrl + ,` and open **Updates**. Click **Select update ZIP** and choose a trusted local `…-Update.zip`. Keep it compressed. The trainer does not check remote versions on startup or during training.
+1. Press `Ctrl + ,` and open **Updates**. **Check GitHub for updates** queries the latest stable release. Review the revision and size, then choose **Download and prepare update**. The trainer fetches the files, shows progress and checks the size, SHA-256 and package manifest. Opening the app or settings never triggers a remote update check.
 2. Check the current version, target revision, notes and size. Package revisions such as `r1` and `r2` are independent of the engine and canvas versions. The updater rejects older or identical revisions.
-3. Click **Prepare update** to verify and stage it. If the dependencies have changed, review the notice before choosing **Download & prepare environment**. Otherwise the trainer reuses the existing runtime. You may install the staged files later.
+3. Online updates are staged automatically when the environment is compatible. For a trusted local `…-Update.zip`, use **Select update ZIP** and **Prepare update**. If the dependencies have changed, review the notice before choosing **Download & prepare environment**. Otherwise the trainer reuses the existing runtime. You may install the staged files later.
 4. Finish all active and queued work. Choose **Install & restart**, then **Confirm restart**. The app saves drafts, checks the queue again, exits the service cleanly, replaces managed files and reopens the same workspace. A paused queue can still contain pending jobs. Updates never request a training stop on their own.
 5. Verify the revision. Previous changed files are under `local/update-backup-…`. Failed installs try to restore the prior version. After interruption reopen the launcher, or use the installer against the original root if the launcher is unavailable. Back up local modifications first. Modified or conflicting unmanaged files can block replacement.
 
-If an old distribution lacks the update page, exit its app and service normally. Select the original installation containing `suite.json` in the lightweight installer, verify the version and update. Compatible environments are reused. The updater excludes source checkouts and unrelated nonempty folders. Application updates require an installed desktop distribution.
+If an old version only offers **Select update ZIP**, get the application ZIP from Releases manually. If it lacks the update page, exit the app and service normally. Select the original installation containing `suite.json` in the lightweight installer, verify the version and update. Compatible environments are reused. The updater excludes source checkouts and unrelated nonempty folders. Application updates require an installed desktop distribution.
 
 ## Use a complete offline distribution
 

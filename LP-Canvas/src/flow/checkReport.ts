@@ -50,7 +50,18 @@ export function placementEstimate(estimate: Check['estimates']) {
 }
 
 // Reports are also read by history and previews without an active preflight.
+export interface DataWindow {
+  start: number
+  end: number
+  data_end: number
+  epoch_offset: number
+  total_epochs: number
+  steps_per_epoch: number
+  batches: number
+  examples: number
+}
 export interface Plan {
+  data_stages?: DataWindow[]
   stages?: {
     index: number
     start: number
@@ -118,6 +129,8 @@ interface ModelInfo {
   remaining_bytes: number
 }
 interface Dataset {
+  caption_formats?: Record<string, number>
+  caption_examples?: Record<string, { name: string; prompts: string[] }>
   slider_mode?: 'paired' | 'text'
   pairs?: number
   training_pairs?: number
@@ -145,6 +158,10 @@ export interface Check {
   acceleration?: import('./acceleration').AccelerationPlan
   operator_candidates?: Record<string, string>
   examples?: {
+    data_start?: number
+    data_end?: number
+    data_by_epoch?: boolean
+    caption_mode?: string
     name: string
     jpeg: string
     prompt: string

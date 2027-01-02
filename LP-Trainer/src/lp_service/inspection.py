@@ -7,6 +7,7 @@ from pathlib import Path
 from lp_trainer import __version__
 from lp_trainer.components.memory import preview_schedule
 from lp_trainer.components.registry import REGISTRY
+from lp_trainer.data import SubsetError
 from lp_trainer.data.exposures import batch_detail
 from lp_trainer.data.report import summarize
 from lp_trainer.data.samples import measure_captions, scan, tag_digest
@@ -22,7 +23,7 @@ from lp_trainer.plan import training_plan, uses_tokens
 from lp_trainer.validation import adapter_digests, preflight, resume_digest
 
 from . import acceleration, acceleration_history, batch_history, devices
-from .compiler import apply_measurement, located
+from .compiler import apply_measurement, located, subset_problem
 from .projection_choices import validate_projection_headers
 from .resources import authorized
 
@@ -107,7 +108,7 @@ def _model_check(selection, cfg, plan, result, identity, emit, check):
         data=input_identity(checked.samples, checked.manifest["tag_csv"]),
     )
     result.update(
-        dataset=summarize(checked.samples, cfg["data"]),
+        dataset=summarize(checked.samples, cfg["data"], previews=True),
         plan=batch_detail(cfg["training"], checked.samples, checked.plan,
                           checked.state["step"] if checked.state else 0, check),
         token_stats=checked.token_stats,
@@ -150,6 +151,11 @@ def _inspect(roots, comp, scope, emit, check):
     cfg = comp.cfg
     selection = REGISTRY.resolve(cfg)
     inactive = set(SIZE_FIELDS) - {active_size(comp.sources)}
+    inactive.update(("data.end_step", "data.end_epoch"))
+    if cfg["data"].get("stages"):
+        inactive.update((*SIZE_FIELDS, "data.bucket_step", "data.buckets"))
+    else:
+        inactive.add("data.stages")
     if not cfg["data"]["buckets"]:
         inactive.add("data.bucket_step")
     inactive.add("training.max_steps" if cfg["training"]["max_epochs"] else "training.max_epochs")
@@ -209,9 +215,9 @@ def _inspect(roots, comp, scope, emit, check):
     if scope != "model" and "dataset" not in result:
         tags = tag_digest(cfg["data"])
         rows = scan(cfg["data"], stride=selection.model.stride, check=check)
-        result["dataset"] = summarize(rows, cfg["data"])
+        result["dataset"] = summarize(rows, cfg["data"], previews=True)
         args = cfg["training"]
-        if scope == "statistics":
+        if scope == "statistics" and not cfg["data"].get("stages"):
             # This node only connects to data, batch and (optionally) model.
             # It has no training duration. Never borrow the engine's default
             # update count to make a "whole run" projection.
@@ -249,10 +255,19 @@ def _inspect(roots, comp, scope, emit, check):
         if comp.acceleration:
             if result["state"] == "ready":
                 # Only trusted, verified model/data digests can unlock a stored
-                # measurement. Replayable choices do not change memory estimates.
+                # measurement. Re-price the workspace of measured MOSS operators
+                # using the verified metadata, never re-reading model weights.
                 acceleration_history.select(roots.home, comp, identity)
                 apply_measurement(roots, comp)
                 cfg = comp.cfg
+                from lp_trainer.kernels.registry import MOSS_OPTIONS
+                from lp_trainer.tuning import MOSS_TRANSFERS
+
+                changes = (comp.acceleration.get("evidence") or {}).get("changes", {})
+                if checked is not None and changes.keys() & (*MOSS_TRANSFERS, *MOSS_OPTIONS):
+                    layout = selection.layout(cfg, checked.parts)
+                    result["estimates"].update(selection.estimate(
+                        cfg, checked.parts, checked.samples, layout, tokens=(checked.token_stats or {}).get("longest")))
             decision = dict(comp.acceleration, machine=card)
             acceleration.describe_operators(decision, cfg, transformer, result.get("estimates"))
             result.update(acceleration=decision, effective=cfg, native=comp.native, signature=comp.key)
@@ -285,5 +300,7 @@ def _inspect(roots, comp, scope, emit, check):
 def inspect_branch(roots, comp, scope="train", emit=lambda *a, **kw: None, check=lambda: None):
     try:
         return _inspect(roots, comp, scope, emit, check)
+    except SubsetError as exc:
+        raise subset_problem(comp.branch, exc, comp.sources) from exc
     except (UserError, OSError) as exc:
         raise located(comp.branch, str(exc), comp.sources) from exc

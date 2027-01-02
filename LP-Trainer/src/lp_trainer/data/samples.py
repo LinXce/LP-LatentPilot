@@ -1,7 +1,6 @@
 """Input manifests use content, never timestamps alone, for data identity."""
 
 import hashlib
-import math
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -9,8 +8,10 @@ from PIL import Image, ImageOps
 from ..components import registry
 from ..files import UserError, fingerprint, sha256
 from ..plan import scheduled_previews
-from . import adjustments, masks, pixels
-from .layout import load_tags, tags_prompt, to_layout
+from . import SubsetError, adjustments, arrangement, masks, pixels
+from . import captions as sidecars
+from .captions import validate_layout as validate_layout
+from .layout import load_tags
 from .pixels import processed_image as processed_image
 from .pixels import read_pixels as read_pixels
 from .size import image_buckets, pixel_bucket
@@ -39,14 +40,13 @@ def _subsets(data):
     return [{**data, **s} for s in data["subsets"]] or [data]
 
 
-def _pairs(subset, positions=None):
+def _pairs(subset, positions=None, *, index=0):
     if positions is None:
         positions, _ = adjustments.changes(subset.get("edits", []))
     pending = set(positions)
     directory = Path(subset["directory"])
     images, captions = {}, {}
-    fixed = subset["caption_format"] == "fixed"
-    extension = subset["caption_extension"]
+    suffixes = sidecars.extensions(subset["caption_format"], subset["caption_extension"])
     folders = [directory]
     while folders:
         for path in folders.pop().iterdir():
@@ -55,7 +55,7 @@ def _pairs(subset, positions=None):
                     folders.append(path)
                 continue
             suffix = path.suffix.lower()
-            if suffix not in IMAGES and (fixed or suffix != extension):
+            if suffix not in IMAGES and suffix not in suffixes:
                 continue
             if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(directory):
                 raise UserError(f"数据集只接受本目录中的文件 {path}")
@@ -64,19 +64,24 @@ def _pairs(subset, positions=None):
                 pending.discard(name)
                 if positions.get(name, {}).get("exclude"):
                     continue
-            group = captions if suffix == extension else images
             stem = path.relative_to(directory).with_suffix("").as_posix().casefold()
-            if stem in group:
-                raise UserError(f"同名数据文件冲突 {group[stem]} 和 {path}")
-            group[stem] = path
+            if suffix in suffixes:
+                captions.setdefault(stem, []).append(path)
+            elif stem in images:
+                raise UserError(f"同名数据文件冲突 {images[stem]} 和 {path}")
+            else:
+                images[stem] = path
     if pending:
         raise UserError(f"data.edits 找不到被调整的图片，请重新核对 {sorted(pending)[0]}")
     if not images:
         raise UserError(f"数据集内没有可用图片 {directory}")
     for key, path in sorted(images.items()):
-        if not fixed and key not in captions:
-            raise UserError(f"图片缺少同名 {extension} 文本标签文件 {path}")
-        yield path, captions.get(key)
+        matches = sidecars.preferred(captions.get(key, ()), suffixes)
+        if len(matches) > 1:
+            raise UserError(f"同名数据文件冲突 {matches[0]} 和 {matches[1]}")
+        if suffixes and not matches:
+            raise SubsetError(index, "caption_format", f"图片缺少同名 {' / '.join(suffixes)} 文本标签文件 {path}")
+        yield path, matches[0] if matches else None
 
 
 def count_pairs(subset):
@@ -84,61 +89,8 @@ def count_pairs(subset):
     return sum(1 for _ in _pairs(subset))
 
 
-def _bad_constant(value):
-    raise ValueError(f"非法 JSON 数值 {value}")
-
-
-def _json_number(value):
-    number = float(value)
-    if not math.isfinite(number):
-        return _bad_constant(value)
-    return number
-
-
-def _layout_object(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("重复的布局字段")
-    return result
-
-
-def validate_layout(text, file):
-    """Validate a ready-made layout identically in preflight and the gallery."""
-    import json
-
-    try:
-        layout = json.loads(text, parse_constant=_bad_constant, parse_float=_json_number,
-                            object_pairs_hook=_layout_object)
-        # Reject unpaired Unicode surrogates before hashing or tokenization.
-        json.dumps(layout, ensure_ascii=False).encode("utf8")
-    except (ValueError, RecursionError) as exc:
-        raise UserError(f"布局 JSON 解析失败 {file}") from exc
-    if (not isinstance(layout, dict) or not isinstance(layout.get("summary"), dict)
-            or not isinstance(layout.get("items", []), list)
-            or not all(isinstance(item, dict) for item in layout.get("items", []))):
-        raise UserError(f"布局 JSON 缺少有效的 summary 或 items {file}")
-
-
 def _prompt(subset, file, tags, content, rules=None):
-    mode = subset["caption_format"]
-    try:
-        text = content.decode("utf-8-sig") if file else subset["fixed_caption"]
-    except UnicodeDecodeError as exc:
-        raise UserError(f"文本标签文件需要使用 UTF-8 编码 {file}") from exc
-    text = text.strip()
-    if not text or "\0" in text:
-        raise UserError(f"文本标签为空或含非法字符 {file}")
-    if mode == "layout_json":
-        if text.startswith("{"):
-            validate_layout(text, file)
-            return text
-        if tags is None:
-            raise UserError(f"请为标签转布局提供 data.tag_csv 或使用现成布局 JSON {file}")
-        return to_layout(text, tags)
-    text = adjustments.labels(text, rules)
-    if mode == "tags":
-        text = tags_prompt(text, tags)
-    return (subset["prefix"] + text + subset["suffix"]).strip()
+    return sidecars.render(subset, file, tags, content, rules)[1]
 
 
 def tag_digest(data):
@@ -148,31 +100,61 @@ def tag_digest(data):
 def scan(data, *, stride=None, check=None):
     if stride is None:
         stride = registry.REGISTRY.default.stride
+    if data.get("stages"):
+        return arrangement.scan(data, stride, check)
     if data.get("slider_mode") == "text":
         return text_sample(data, stride)
     if data.get("slider_mode") == "paired":
         return scan_pairs(data, stride, check)
-    return scan_images(data, stride=stride, check=check)
-
-
-def scan_images(data, *, stride, check=None):
     from .holdout import partition
 
     originals = scan_originals(data, stride=stride, check=check)
-    samples = expand_sizes(partition(originals, data))
+    return prepare_images(data, partition(originals, data))
+
+
+def prepare_images(data, originals):
+    """Apply alternate sizes and source ratios only after the global holdout is fixed."""
+    samples = expand_sizes(originals)
+    for row in samples:
+        if row.get("validation"):
+            row.pop("caption_variants", None)
     return adjustments.allocate(samples, _subsets(data))
 
 
-def scan_originals(data, *, stride, check=None):
+def _image_info(image, need_alpha, cache):
+    # Only re-use metadata within a single preflight. Masks still need the
+    # actual pixels for each crop, and encoding re-checks the original digest.
+    if cache is not None and not need_alpha and image in cache:
+        return (*cache[image], None)
+    try:
+        stream, digest = pixels.image_bytes(image)
+        with stream, Image.open(stream) as src:
+            if getattr(src, "n_frames", 1) != 1:
+                raise UserError(f"数据集不支持动画 {image}")
+            im = ImageOps.exif_transpose(src)
+            alpha = None
+            if need_alpha:
+                if "A" not in im.getbands() and "transparency" not in im.info:
+                    raise UserError(f"缺少有效的透明度蒙版 {image}")
+                alpha = im.convert("RGBA").getchannel("A")
+            if cache is not None:
+                cache[image] = im.size, digest
+            return im.size, digest, alpha
+    except OSError as exc:
+        raise UserError(f"无法解码图片 {image}，{exc}") from exc
+
+
+def scan_originals(data, *, stride, check=None, metadata=None):
     """Decode once. Keep alternative crops on the original until after splitting and pairing."""
     tags = load_tags(Path(data["tag_csv"])) if data["tag_csv"] else None
     samples, seen = [], set()
     subsets = _subsets(data)
-    for subset in subsets:
+    for index, subset in enumerate(subsets):
         root = Path(subset["directory"])
+        cache = metadata.get(root) if metadata is not None else None
         positions, rules = adjustments.changes(subset.get("edits", []))
         regions = masks.index(subset, check)
-        for image, caption in _pairs(subset, positions):
+        for image, caption in _pairs(subset, positions, index=index):
             if check and len(seen) % 16 == 0:
                 check()
             if image in seen:
@@ -181,35 +163,33 @@ def scan_originals(data, *, stride, check=None):
             content = b""
             if caption:
                 if caption.stat().st_size > 2**20:
-                    raise UserError(f"文本标签文件超过 1 MiB {caption}")
+                    raise SubsetError(index, "caption_format", f"文本标签文件超过 1 MiB {caption}")
                 content = caption.read_bytes()
-            prompt = _prompt(subset, caption, tags, content, rules)
-            name = image.relative_to(root).as_posix()
             try:
-                stream, image_hash = pixels.image_bytes(image)
-                with stream, Image.open(stream) as src:
-                    if getattr(src, "n_frames", 1) != 1:
-                        raise UserError(f"数据集不支持动画 {image}")
-                    im = ImageOps.exif_transpose(src)
-                    size = im.size
-                    position = positions.get(name.casefold())
-                    shapes = [(list(shape), crop_box(*size, *shape, position))
-                              for shape in image_buckets(*size, data, stride, name=name)]
-                    bucket_size, crop = shapes[0]
-                    if subset["alpha_mask"]:
-                        if "A" not in im.getbands() and "transparency" not in im.info:
-                            raise UserError(f"缺少有效的透明度蒙版 {image}")
-                        alpha = im.convert("RGBA").getchannel("A")
-                        if not alpha.crop(crop).getbbox():
-                            raise UserError(f"缺少有效的透明度蒙版 {image}")
-            except OSError as exc:
-                raise UserError(f"无法解码图片 {image}，{exc}") from exc
-            sample = {"directory": str(root), "image": image.relative_to(root).as_posix(),
+                mode, prompt = sidecars.render(subset, caption, tags, content, rules)
+            except UserError as exc:
+                raise SubsetError(index, "caption_format", str(exc)) from exc
+            name = image.relative_to(root).as_posix()
+            size, image_hash, alpha = _image_info(image, subset["alpha_mask"], cache)
+            position = positions.get(name.casefold())
+            shapes = [(list(shape), crop_box(*size, *shape, position))
+                      for shape in image_buckets(*size, data, stride, name=name)]
+            bucket_size, crop = shapes[0]
+            if alpha is not None and not alpha.crop(crop).getbbox():
+                raise UserError(f"缺少有效的透明度蒙版 {image}")
+            sample = {"directory": str(root), "image": name,
                       "caption": caption.relative_to(root).as_posix() if caption else "",
                       "image_hash": image_hash, "caption_hash": hashlib.sha256(content).hexdigest() if caption else "",
                       "size": list(size), "bucket": bucket_size, "crop": crop, "prompt": prompt,
                       "weight": subset["weight"], "repeats": subset["repeats"],
                       "alpha_mask": subset["alpha_mask"], "flip": False}
+            if subset["caption_format"] == "auto":
+                sample["caption_mode"] = mode
+            if isinstance(prompt, list):
+                sample["prompt"] = prompt[0]
+                if len(prompt) > 1:
+                    sample["caption_variants"] = [
+                        dict(prompt=p, image=sample["image"], caption=sample["caption"]) for p in prompt[1:]]
             if len(shapes) > 1 and not subset.get("validation_only"):
                 sample["_smaller"] = shapes[1:]
                 if subset["alpha_mask"]:
@@ -301,6 +281,8 @@ def build_manifest(config, parts, samples=None, *, scanned_tags=None, conditions
 
     for s in samples:
         s["text"] = key(s["prompt"])
+        if variants := s.get("caption_variants"):
+            s["caption_variants"] = [dict(v, text=key(v["prompt"])) for v in variants]
         if "negative" in s:
             s["negative"] = dict(s["negative"])
     for s in images(samples):
@@ -320,7 +302,19 @@ def build_manifest(config, parts, samples=None, *, scanned_tags=None, conditions
     return manifest
 
 
-def check_data(data, manifest):
+def check_data(data, manifest, *, verified=None):
+    if stages := data.get("stages"):
+        verified = {}
+        parts = arrangement.groups(manifest["samples"])
+        for stage in stages:
+            end, rows = next(parts, (None, None))
+            unit = arrangement.endpoint(stage)
+            if end != stage[unit] or bool(rows[0].get("data_by_epoch")) != (unit == "end_epoch"):
+                raise UserError("准备后数据集排布发生变化")
+            check_data(arrangement.view(data, stage), {**manifest, "samples": rows}, verified=verified)
+        if next(parts, None) is not None:
+            raise UserError("准备后数据集排布发生变化")
+        return
     if data.get("slider_mode") == "text":
         return
     if data.get("slider_mode") == "paired":
@@ -341,7 +335,12 @@ def check_data(data, manifest):
                 continue
             if file != Path(s["directory"]) / s[kind]:
                 raise UserError("准备后图片或文本标签列表发生变化")
-            if sha256(file) != s[kind + "_hash"]:
+            digest = verified.get(file) if verified is not None else None
+            if digest is None:
+                digest = sha256(file)
+                if verified is not None:
+                    verified[file] = digest
+            if digest != s[kind + "_hash"]:
                 raise UserError(f"准备后输入内容发生变化 {file}")
 
 

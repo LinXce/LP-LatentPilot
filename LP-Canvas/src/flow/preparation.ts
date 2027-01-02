@@ -2,6 +2,7 @@ import { tx } from '../i18n/core.ts'
 import type { Block, Field, Workflow } from './types.ts'
 import { branchIndex } from './branches.ts'
 import { upstream } from './graph.ts'
+import { dataStages, sources } from './dataStages.ts'
 import { operatorIssues } from './operatorChecks.ts'
 import { hints, type Hint } from './hints.ts'
 import { parts, type Specs } from './modules.ts'
@@ -83,5 +84,14 @@ export function reviewBranch(
   }
   const rank = (item: ReviewItem) =>
     item.path || item.node.kind === 'slider' ? order.indexOf(item.node.kind) : order.length
-  return [...entries.values()].sort((a, b) => rank(a) - rank(b))
+  const result = [...entries.values()]
+  const schedule = result.find((r) => r.node.kind === 'data_schedule')
+  // An inserted first stage can occur last in the file. Show its source
+  // first when binding folders, in the order used by the trainer.
+  const positions = new Map<string, number>()
+  for (const { processor } of dataStages(w, schedule?.node))
+    for (const n of sources(w, processor)) if (!positions.has(n.id)) positions.set(n.id, positions.size)
+  return result.sort(
+    (a, b) => rank(a) - rank(b) || (positions.get(a.node.id) ?? 0) - (positions.get(b.node.id) ?? 0),
+  )
 }

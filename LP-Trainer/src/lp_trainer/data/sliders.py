@@ -135,5 +135,7 @@ def images(samples):
 
 def cache_items(inputs, kind):
     if kind == "text":
-        return [*inputs["samples"], *inputs["conditions"].values()]
+        from .caption_variants import texts
+
+        return [*texts(inputs["samples"]), *inputs["conditions"].values()]
     return images(inputs["samples"])

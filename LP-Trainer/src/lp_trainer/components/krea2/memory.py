@@ -4,7 +4,7 @@ import math
 
 from ...models import grouped
 from ...models.nvfp4_headers import note_layout, packed_bytes, table_bytes
-from ...models.projection_storage import COMPRESSED_STORAGE, DENSE_STORAGE
+from ...models.projection_storage import COMPRESSED_STORAGE, DENSE_STORAGE, nf4_bytes
 from ..memory import activation_budget, estimate_flow, place, prefetch_enabled, prefetch_window
 from . import POLICY
 from .spec import DEPTH, FFN, WIDTH, dimensions, dit_key, dit_shapes, projection, stage_conditioning
@@ -26,6 +26,8 @@ def estimate(cfg, part, samples, trainable, tokens, stride, *, optimizer_bytes=N
             entry = quantized.get(key, {})
             if entry.get("format") in grouped.BITS:
                 total += grouped.weight_bytes(entry)
+            elif entry.get("format", storage) == "nf4":
+                total += nf4_bytes(rows, cols)
             elif entry.get("format", storage) == "nvfp4":
                 total += packed_bytes(rows, cols)
                 packed += 1

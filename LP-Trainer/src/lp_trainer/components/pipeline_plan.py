@@ -39,7 +39,7 @@ def uniform(part, runtime):
     return len(formats) <= 1 and not formats.intersection(grouped.BITS)
 
 
-def select(cfg, plan, free, host, initial, scale_bytes, cache_bytes, *, fused=False, part=None):
+def select(cfg, plan, free, host, initial, scale_bytes, cache_bytes, *, fused=False, part=None, cache_value=None):
     """Price resident weights, both copy slots and the largest microbatch together.
 
     Start with the fewest host blocks that can buy the best activation plan.
@@ -68,7 +68,7 @@ def select(cfg, plan, free, host, initial, scale_bytes, cache_bytes, *, fused=Fa
         return False, cache_bytes(need + window)
 
     best = None
-    score = None
+    score = order = None
     for count in range(floor, len(layers) + 1):
         if count > floor:
             required -= layers[count - 1]
@@ -76,12 +76,14 @@ def select(cfg, plan, free, host, initial, scale_bytes, cache_bytes, *, fused=Fa
         if count > floor and (not window or staging):
             continue
         candidate = price(required, window)
+        value = candidate if not cache_value else (
+            candidate[0], cache_value(candidate[1], count) if not candidate[0] else (2,))
         # If the mandatory prefix cannot overlap, allow the first equally
         # useful plan that actually fits both device slots and pinned RAM.
-        if (score is None or candidate > score
-                or (floor and candidate == score and not best.window and window)):
+        if (order is None or value > order
+                or (floor and value == order and not best.window and window)):
             best = Placement(count, required, window, pinned, staging)
-            score = candidate
+            score, order = candidate, value
         if candidate[0] and (window or not floor):
             break
     if not best or not best.window or best.staging:
@@ -90,7 +92,7 @@ def select(cfg, plan, free, host, initial, scale_bytes, cache_bytes, *, fused=Fa
     # On balanced automatic placement, try eliminating the resident tail if
     # that will at most double the host working set. Never evict an all-device
     # model for this or charge a second full copy to a staging-only host.
-    if (runtime.get("adaptive_cache_policy", DEFAULT_POLICY) == "balanced"
+    if (not cache_value and runtime.get("adaptive_cache_policy", DEFAULT_POLICY) == "balanced"
             and not runtime.get("offload_blocks") and reference < len(layers) <= 2 * reference):
         need = best.need - sum(layers[reference:])
         window, pinned, staging = prefetch_window(plan, len(layers), free, need, host, scale_bytes)

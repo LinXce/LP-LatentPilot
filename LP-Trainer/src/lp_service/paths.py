@@ -14,6 +14,18 @@ def is_suite(folder: Path) -> bool:
     return (folder / "LP-Trainer" / "pyproject.toml").is_file() and (folder / "LP-Canvas").is_dir()
 
 
+def installation_kind(project: Path | None) -> str:
+    """A display hint only. Never expose local paths or execute Git on a session request."""
+    if project is not None:
+        if (project / "tools/source.py").is_file():
+            return "git" if (project / ".git").exists() else "source"
+        if (project / "suite.json").is_file():
+            return "windows"
+        if (project / "local/runtime/lp-runtime.json").is_file() and sys.platform == "linux":
+            return "linux"
+    return "unknown"
+
+
 def installation_language(project: Path | None) -> str | None:
     """Optional bootstrap preference. Ignore missing, invalid and unrelated local files."""
     if project is None:

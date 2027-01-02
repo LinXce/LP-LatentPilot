@@ -19,7 +19,7 @@ const migration = computed(() => {
   const formats =
     loaded &&
     Object.entries(loaded)
-      .filter(([key, n]) => n > 0 && /^(INT8|FP8|NVFP4|W4A8|W6A8)\b/.test(key))
+      .filter(([key, n]) => n > 0 && /^(INT8|FP8|NVFP4|NF4|W4A8|W6A8)\b/.test(key))
       .map(([key]) => key)
   if (formats?.length === 0) return tx('当前主干没有可单独迁移的量化投影。')
   const label = formats?.join(tx('、')) ?? tx('量化')

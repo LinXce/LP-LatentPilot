@@ -5,7 +5,7 @@ from heapq import nlargest
 
 from .files import UserError
 from .plan import buckets, training_plan
-from .tuning import MEASURE, WARMUP, representative
+from .tuning import MEASURE, WARMUP, caption_cost, representative
 from .tuning_choice import batch_choices
 
 GOALS = ("throughput", "memory", "balanced")
@@ -21,9 +21,14 @@ def request(effective, goal, device):
 
 
 def summary(plan, batch, accumulation):
-    return dict(batch=batch, accumulation=accumulation, steps_per_epoch=plan.steps_per_epoch,
-                total_steps=plan.total_steps, examples=plan.examples, dropped=plan.dropped,
-                partial=plan.batch_min < batch or plan.batches % accumulation != 0)
+    windows = getattr(plan, "data_stages", None)
+    batches = [w["batches"] for w in windows] if windows else [plan.batches]
+    result = dict(batch=batch, accumulation=accumulation, steps_per_epoch=plan.steps_per_epoch,
+                  total_steps=plan.total_steps, examples=plan.examples, dropped=plan.dropped,
+                  partial=plan.batch_min < batch or any(n % accumulation for n in batches))
+    if windows:
+        result.update(dataset_stage_count=len(windows), total_epochs=plan.total_epochs)
+    return result
 
 
 def _candidates(checked, cfg, effective, goal):
@@ -37,9 +42,11 @@ def _candidates(checked, cfg, effective, goal):
             if trial.get("dynamic_batch_size") and any(
                     g.kept and g.size < batch for g in buckets(trial, checked.samples)):
                 raise UserError("动态批次会按 Token 预算缩小微批")
-            if plan.dropped != checked.plan.dropped:
+            windows = getattr(plan, "data_stages", None) or ()
+            if plan.dropped != checked.plan.dropped or any(
+                    row["dropped"] != checked.plan.data_stages[i]["dropped"] for i, row in enumerate(windows)):
                 raise UserError("会改变每轮丢弃的样本数")
-            if plan.batches < accum:
+            if plan.batches < accum or any(row["batches"] < accum for row in windows):
                 raise UserError("一轮内无法完成整组累积")
         except UserError as exc:
             skipped.append(dict(batch=batch, accumulation=accum, reason=str(exc)))
@@ -66,7 +73,7 @@ def search(checked, cfg, effective, goal, multi_bucket):
         raise UserError("没有分桶能提供一整组有效批量，请减小有效批量或检查重复次数")
 
     def length(i):
-        return rows[i].get("text_tokens", len(rows[i]["prompt"]))
+        return caption_cost(rows[i])
 
     def cost(pair):
         g = pair[0]
@@ -84,8 +91,9 @@ def search(checked, cfg, effective, goal, multi_bucket):
         if len(chosen_indices) != effective:
             raise UserError("自动批次取样不足，请重新预检")
         samples.extend({**rows[i], "repeats": 1} for i in chosen_indices)
+        longest = rows[max(chosen_indices, key=length)]
         segments.append(dict(bucket=samples[-effective]["bucket"], batch=effective, batches=count,
-                             text_tokens=rows[max(chosen_indices, key=length)].get("text_tokens"), tokens=group.longest))
+                             text_tokens=longest.get("budget_text", longest.get("text_tokens")), tokens=group.longest))
         if any(rows[i].get("regularization") == "preserve" for i in chosen_indices):
             segments[-1]["preservation"] = True
     train = cfg["training"]
@@ -95,6 +103,9 @@ def search(checked, cfg, effective, goal, multi_bucket):
                 multi_bucket=multi_bucket, segments=segments, goal=goal, skipped=skipped,
                 covered_batches=sum(g["batches"] for g in segments), total_batches=sum(counts),
                 slider_mode=cfg["data"].get("slider_mode", "off"), warmup=WARMUP, measured=MEASURE)
+    for row in samples:
+        row.pop("data_end", None)
+        row.pop("data_by_epoch", None)
     return samples, work, options
 
 

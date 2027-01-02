@@ -44,6 +44,10 @@ class Compiled:
 
 
 def _source_data(branch, roots, config_items, sources):
+    if branch.groups["data_schedule"]:
+        from .data_schedule import compile_schedule
+
+        return compile_schedule(branch, roots, config_items, sources)
     group = branch.groups["dataset"][0]
     subsets = branch.groups["subset"]
     if slides := branch.groups["slider"]:
@@ -96,7 +100,24 @@ def _source_data(branch, roots, config_items, sources):
         sources["data.subsets"] = group["id"]
 
 
+def subset_problem(branch, exc, sources):
+    prefix = f"data.subsets.{exc.index}."
+    key = sources.get(prefix + "directory")
+    who = branch.index[key] if key else branch.groups["subset"][exc.index]
+    return Problem(f"数据集 {exc.index + 1} · {exc}",
+                   node=field_node(branch, who, exc.field), field=exc.field)
+
+
 def located(branch, message, sources):
+    if match := re.search(r"data\.stages 第 (\d+) 段", message):
+        prefix = "data.stages." + str(int(match[1]) - 1)
+        for attr in ("bucket_step", "resolutions", "resolution", "megapixels", "buckets", "end_step", "end_epoch"):
+            key = "data." + attr
+            if key in message and (host := sources.get(f"{prefix}.{attr}")):
+                return Problem(message, node=host, field=key)
+        node = sources.get(prefix)
+        if node:
+            return Problem(message, node=node)
     if match := re.search(r"training\.stages 第 (\d+) 段", message):
         node = sources.get("training.stages." + str(int(match[1]) - 1))
         if node:
@@ -137,7 +158,7 @@ def _bind_hosts(branch, roots, sources):
                 node=slides[0]["id"], field="data.slider_mode")
     for n in branch.hosts():
         key, kind = n["id"], n["kind"]
-        if kind == "subset":
+        if kind == "subset" or (kind == "dataset" and branch.groups["data_schedule"]):
             # Dataset links determine order and whether to emit a list of subsets.
             continue
         params = assemble(branch, n, roots, sources)
@@ -257,11 +278,7 @@ def compile_branch(roots, flow, target, scope="train", *, tuning=False):
             tomllib.loads(native), roots.home, models_only=scope == "model", data_only=data_only
         )
     except config.SubsetError as exc:
-        who = branch.groups["subset"][exc.index]
-        raise Problem(
-            f"数据集 {exc.index + 1} · {exc}",
-            node=field_node(branch, who, exc.field), field=exc.field,
-        ) from exc
+        raise subset_problem(branch, exc, sources) from exc
     except (UserError, ValueError, TypeError, OverflowError) as exc:
         raise located(branch, str(exc), sources) from exc
     if scope == "train":

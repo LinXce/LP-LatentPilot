@@ -1,6 +1,9 @@
 import { chromium } from 'playwright-core'
 import { existsSync } from 'node:fs'
-export async function browser({ showScrollbars = false, software = false } = {}) {
+export async function browser({
+  showScrollbars = false,
+  software = process.env.LP_TEST_SOFTWARE === '1',
+} = {}) {
   const path = [
     process.env.CHROME_PATH,
     'C:/Program Files/Google/Chrome/Application/chrome.exe',

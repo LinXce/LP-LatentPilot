@@ -17,7 +17,13 @@ const emit = defineEmits<{ change: [value: Params] }>()
 const fields = computed(() => Object.values(snapshot.value.catalogs)[0].fields)
 const value = (key: string) => props.params[key] ?? fields.value[key].default
 const mode = computed(() => String(value('data.caption_format')))
-const extension = computed(() => String(value('data.caption_extension')))
+const extension = computed(() =>
+  mode.value === 'auto'
+    ? tx('自动识别')
+    : mode.value === 'variants'
+      ? '.json'
+      : String(value('data.caption_extension')),
+)
 function set(key: string, value?: Value) {
   const params = { ...props.params }
   if (key === 'data.directory' && params[key] && value !== params[key]) detachImages(params)
@@ -115,7 +121,7 @@ const legacy = computed(() => legacyOptions(props.params))
           :key="String(choice)"
           :value="choice"
         >
-          {{ display(choice) }}
+          {{ display(choice, 'data.caption_format') }}
         </option>
       </ParamSelect>
     </div>
@@ -141,7 +147,7 @@ const legacy = computed(() => legacyOptions(props.params))
         <small>{{ fileSummary }}</small>
       </summary>
       <div class="preset-body">
-        <div v-if="mode !== 'fixed'" class="entry-field">
+        <div v-if="mode !== 'fixed' && mode !== 'variants' && mode !== 'auto'" class="entry-field">
           <span>{{ label('data.caption_extension') }}</span>
           <ParamSelect
             :aria-label="tx('标签文件扩展名')"

@@ -2,9 +2,9 @@
 
 from lp_trainer import __version__
 from lp_trainer.kernels.hardware import native_bf16
-from lp_trainer.kernels.registry import allows
+from lp_trainer.kernels.registry import MOSS_OPTIONS, allows
 from lp_trainer.kernels.settings import validate_requests
-from lp_trainer.tuning import MEASURE, NATIVE_ALTERNATIVES, OBSERVED_KERNELS, dispatch_issue
+from lp_trainer.tuning import MEASURE, MOSS_TRANSFERS, NATIVE_ALTERNATIVES, OBSERVED_KERNELS, dispatch_issue
 from lp_trainer.tuning_choice import best
 
 from . import measurement_index as index
@@ -12,6 +12,8 @@ from .acceleration import REPLAYABLE
 from .forecasts import measured_key
 
 _FILENAME = "operator-measurements.json"
+# Keep the second pass even when every compatible MOSS family is included.
+_MAX_ROWS = 24
 _VALUES = {
     "weight_prefetch": ("off", "overlap"),
     "attention_backend": ("auto", "flash", "cudnn", "efficient"),
@@ -40,7 +42,10 @@ def _row(row):
         if k == "activation_cache_mib":
             if type(v) is not int or not -1 <= v <= 131072:
                 return None
-        elif k == "ffn_gate_cache":
+        elif k == "moss_cache_policy":
+            if v not in ("legacy", "cost", "qkv", "resident"):
+                return None
+        elif k == "ffn_gate_cache" or k in MOSS_TRANSFERS or k in MOSS_OPTIONS:
             if type(v) is not bool:
                 return None
         elif v not in _VALUES[k]:
@@ -63,19 +68,20 @@ def remember(home, cfg, result):
             continue
         # Check the baseline/alternative pair before dropping execution counters
         # from the compact index. Older measurements without hits cannot opt out.
-        if row["changes"].keys() & OBSERVED_KERNELS and dispatch_issue(row, item, result["results"][0]):
+        if row["changes"].keys() & (*OBSERVED_KERNELS, *MOSS_TRANSFERS, *MOSS_OPTIONS) and dispatch_issue(row, item, result["results"][0]):
             continue
         rows.append(row)
     if not rows or rows[0]["id"] != "current" or len({r["id"] for r in rows}) != len(rows):
         return
     record = dict(measured_at=result["measured_at"], key=measured_key(cfg), inputs=result["inputs"],
                   machine=index.device(machine),
-                  multi_bucket=bool(work.get("multi_bucket")), results=rows[:16])
+                  multi_bucket=bool(work.get("multi_bucket")), results=rows[:_MAX_ROWS])
     index.append(home, _FILENAME, record)
 
 
 def _memory_conflict(changes):
     return (changes.get("weight_prefetch") == "overlap" or changes.get("ffn_gate_cache")
+            or changes.get("moss_cache_policy", "legacy") != "legacy"
             or changes.get("activation_cache_mib", 0) != 0)
 
 
@@ -104,7 +110,7 @@ def _usable(cfg, decision, report):
     eligible = []
     seen = set()
     locked = set(decision["locked"])
-    for item in rows[:16]:
+    for item in rows[:_MAX_ROWS]:
         row = _row(item)
         if not row or row["changes"].keys() & locked:
             continue

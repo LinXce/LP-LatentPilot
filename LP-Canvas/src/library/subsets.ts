@@ -31,7 +31,7 @@ export function galleryPayload(params: Params) {
       .map((key) => [key, params[key]]),
   )
 }
-export const newDataset = (): Params => ({ 'data.recursive': true })
+export const newDataset = (): Params => ({ 'data.recursive': true, 'data.caption_format': 'auto' })
 export function datasetResource(params: Params): Params {
   return Object.fromEntries(Object.entries(params).filter(([key]) => datasetResourceKeys.includes(key)))
 }
@@ -97,7 +97,9 @@ export function emptySlot(w: Workflow, selected?: Block) {
     empty.origin ||
     empty.drafts ||
     empty.inactive ||
-    Object.keys(empty.params).length ||
+    Object.entries(empty.params).some(
+      ([key, value]) => key !== 'data.caption_format' || value !== 'auto',
+    ) ||
     incoming.get(empty.id)?.length ||
     outgoing.get(empty.id)?.length !== 1
   )
@@ -112,6 +114,7 @@ export function appendSubsets(
   target: string,
   name: string,
   toKey: DirectoryKey = (x) => x,
+  datasetId?: string,
 ) {
   if (!items.length) throw Error(tx('没有可以添加的数据集'))
   const selected = target ? node(w, target) : undefined
@@ -136,11 +139,13 @@ export function appendSubsets(
     nodes[nodes.indexOf(slot.empty)] = {
       ...slot.empty,
       label: items[0].name,
+      ...(datasetId ? { dataset_id: datasetId } : {}),
       params: { ...items[0].params },
     }
   const cards = items.slice(slot ? 1 : 0).map((item) => ({
     ...newBlock('subset', host.x - 308, host.y, { ...item.params }),
     label: item.name,
+    ...(datasetId ? { dataset_id: datasetId } : {}),
   }))
   place(nodes, ...cards)
   for (const card of cards) edges.push(link(card.id, host.id, 'subset'))

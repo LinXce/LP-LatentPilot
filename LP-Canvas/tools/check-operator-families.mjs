@@ -101,6 +101,8 @@ await withPage(async (page) => {
   ])
     assert.match(await candidates.locator('[data-operator="' + key + '"]').innerText(), expectation)
   await candidates.screenshot({ path: 'local/acceleration-candidates.png', animations: 'disabled' })
+  // Capturing a long candidate list can temporarily hide the WebView.
+  assert.equal(await inspector.count(), 1, 'preflight capture must preserve the inspector')
   await check.getByRole('button', { name: '原生 TOML', exact: true }).click()
   const toml = await check.locator('pre').innerText()
   assert.match(toml, /lokr_mix = "legacy"/)

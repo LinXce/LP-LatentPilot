@@ -64,6 +64,7 @@ class Roots:
         self.path = self.home / "resources.json"
         self.lock = threading.RLock()
         self.allow_picker = picker
+        self.desktop_instance = ""
         self.picking = threading.Lock()
         self.items = read_json(plain_path(self.path)) if self.path.is_file() else {}
         # Resource IDs are part of saved graphs. Rebase only built-in roots on
@@ -242,20 +243,24 @@ class Roots:
         return {"ref": self.add(role, folder) if folder else None}
 
     def choose(self, role, *, details=None):
+        from .winfolders import picker_owner
+
         require(self.allow_picker and (role in ("workflows", "models_many", "confirm_models") or role in ROLES),
                 "本机目录选择器未启用", status=403)
         require(self.picking.acquire(False), "已有目录选择器打开", status=409)
         try:
-            result = subprocess.run(
-                [sys.executable, "-I", "-B", "-X", "utf8", "-m", "lp_service.picker", role],
-                input=json.dumps(details) if details else None,
-                capture_output=True,
-                timeout=180,
-                encoding="utf8",
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            require(not result.returncode, "无法打开系统目录选择器，请用启动参数绑定目录")
-            return result.stdout.strip()
+            instance = self.desktop_instance if sys.platform == "win32" and role != "confirm_models" else ""
+            with picker_owner(instance) as owner:
+                result = subprocess.run(
+                    [sys.executable, "-I", "-B", "-X", "utf8", "-m", "lp_service.picker", role, *owner],
+                    input=json.dumps(details) if details else None,
+                    capture_output=True,
+                    timeout=180,
+                    encoding="utf8",
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                require(not result.returncode, "无法打开系统目录选择器，请用启动参数绑定目录")
+                return result.stdout.strip()
         except subprocess.TimeoutExpired as exc:
             raise Problem("目录选择已超时") from exc
         finally:
