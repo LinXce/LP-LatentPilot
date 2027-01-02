@@ -15,11 +15,11 @@
 
 ## 安装和启动
 
-进入文件所在目录。以下用 0.5.0 的文件名举例，运行时按实际收到的文件名替换。若同时收到校验文件，先执行第一行。请从可信来源取得安装文件和校验值。
+进入文件所在目录。以下用 0.6.63 的文件名举例，运行时按实际收到的文件名替换。若同时收到校验文件，先执行第一行。请从可信来源取得安装文件和校验值。
 
 ```sh
-sha256sum -c LP-LatentPilot-0.5.0-linux-x86_64.run.sha256
-sh ./LP-LatentPilot-0.5.0-linux-x86_64.run
+sha256sum -c LP-LatentPilot-0.6.63-linux-x86_64.run.sha256
+sh ./LP-LatentPilot-0.6.63-linux-x86_64.run
 ~/LP-LatentPilot/LP-LatentPilot
 ```
 
@@ -44,7 +44,7 @@ sh ./LP-LatentPilot-0.5.0-linux-x86_64.run
 | `--no-desktop` | 跳过应用菜单快捷方式 |
 | `--start` | 安装成功后直接启动 |
 
-下载中断后重跑相同命令即可续传。安装目录的同级隐藏目录 `.lp-latentpilot-cu130` 用于下载缓存和互斥锁，成功后清理已验证的下载文件。安装器仅接受内置清单指定的依赖和 SHA-256。若 `/tmp` 禁止执行程序，可先设置可执行的私有目录，例如 `mkdir -p "$HOME/.cache/lp-tmp"`，再用 `TMPDIR="$HOME/.cache/lp-tmp" sh ./LP-LatentPilot-0.5.0-linux-x86_64.run`。
+下载中断后重跑相同命令即可续传。安装目录的同级隐藏目录 `.lp-latentpilot-cu130` 用于下载缓存和互斥锁，成功后清理已验证的下载文件。安装器仅接受内置清单指定的依赖和 SHA-256。若 `/tmp` 禁止执行程序，可先设置可执行的私有目录，例如 `mkdir -p "$HOME/.cache/lp-tmp"`，再用 `TMPDIR="$HOME/.cache/lp-tmp" sh ./LP-LatentPilot-0.6.63-linux-x86_64.run`。
 
 若所在网络需要代理，请在运行安装器的终端配置 `https_proxy`，并将 `127.0.0.1,localhost` 加入 `no_proxy`。出现证书错误时先检查系统时间和 CA 证书。安装包不会关闭 HTTPS 验证。
 

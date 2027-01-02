@@ -15,11 +15,11 @@ For Linux x86_64 with an NVIDIA GPU. The installer includes LP-Canvas, LP-Traine
 
 ## Install and launch
 
-Use the file names supplied with your build. The example uses 0.5.0. Verify the checksum first if available. Obtain both files from a trusted source.
+Use the file names supplied with your build. The example uses 0.6.63. Verify the checksum first if available. Obtain both files from a trusted source.
 
 ```sh
-sha256sum -c LP-LatentPilot-0.5.0-linux-x86_64.run.sha256
-sh ./LP-LatentPilot-0.5.0-linux-x86_64.run
+sha256sum -c LP-LatentPilot-0.6.63-linux-x86_64.run.sha256
+sh ./LP-LatentPilot-0.6.63-linux-x86_64.run
 ~/LP-LatentPilot/LP-LatentPilot
 ```
 
@@ -46,7 +46,7 @@ Import ComfyUI models, scan folders or add a base model manually. Create a datas
 
 Repeat the command to resume interrupted downloads. The sibling folder `.lp-latentpilot-cu130` holds locks and downloads. Verified downloads are removed after success. Only manifest entries with matching digests are accepted.
 
-If `/tmp` disallows execution, create a private executable directory with `mkdir -p "$HOME/.cache/lp-tmp"` and run `TMPDIR="$HOME/.cache/lp-tmp" sh ./LP-LatentPilot-0.5.0-linux-x86_64.run`. For a proxy, set `https_proxy` in the installer shell and include `127.0.0.1,localhost` in `no_proxy`. Check the system clock and CA certificates on TLS errors. HTTPS verification stays enabled.
+If `/tmp` disallows execution, create a private executable directory with `mkdir -p "$HOME/.cache/lp-tmp"` and run `TMPDIR="$HOME/.cache/lp-tmp" sh ./LP-LatentPilot-0.6.63-linux-x86_64.run`. For a proxy, set `https_proxy` in the installer shell and include `127.0.0.1,localhost` in `no_proxy`. Check the system clock and CA certificates on TLS errors. HTTPS verification stays enabled.
 
 ## Run and stop
 

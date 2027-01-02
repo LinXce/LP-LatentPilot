@@ -21,10 +21,10 @@ Quick setup, the training panel and the node canvas all edit the same workflow.
 
 Already have models in ComfyUI? Register their paths. Scanning leaves the weights in place, and you can keep ComfyUI closed during training. The installers target a **single NVIDIA CUDA GPU**. Supply your own base model and images.
 
-Look under **Assets** on [Releases](https://github.com/LinXce/LP-LatentPilot/releases). If the page is empty or lacks an installer for your system, [install from source](#run-from-source). GitHub's **Code → Download ZIP** and **Source code** links contain source files only. The Windows desktop app can fetch updates directly.
+**v0.6.63** includes installers for Windows and Linux. You can also [download the source ZIP](https://github.com/LinXce/LP-LatentPilot/archive/refs/tags/v0.6.63.zip) or [install with Git](#run-from-source). Both installers fetch training dependencies on first use. Allow 12 GiB plus space for models and outputs.
 
-- **[Windows x64](LP-Canvas/docs/Windows.en.md)**　Run `LP-LatentPilot-Install.exe` and follow the setup wizard. After installation, open `LP-LatentPilot.exe` in the installation folder.
-- **[Linux x86_64](LP-Canvas/docs/Linux.en.md)**　Run `sh ./installer-name.run` as a regular user, substituting the file name you received. The default launch command is `~/LP-LatentPilot/LP-LatentPilot`.
+- **[Windows x64 · Download EXE](https://github.com/LinXce/LP-LatentPilot/releases/download/v0.6.63/LP-LatentPilot-Install.exe)**　Run `LP-LatentPilot-Install.exe` and follow the [setup wizard](LP-Canvas/docs/Windows.en.md). After installation, open `LP-LatentPilot.exe` in the installation folder.
+- **[Linux x86_64 · Download RUN](https://github.com/LinXce/LP-LatentPilot/releases/download/v0.6.63/LP-LatentPilot-0.6.63-linux-x86_64.run)**　Follow the [Linux guide](LP-Canvas/docs/Linux.en.md) and run `sh ./LP-LatentPilot-0.6.63-linux-x86_64.run` as a regular user. The default launch command is `~/LP-LatentPilot/LP-LatentPilot`.
 
 **Choose your language**　Select English in the new installer to open the canvas in English on first launch. Older installations and source builds may open in Chinese. Press `Ctrl + ,` and choose **外观 → 界面语言 / Language → English** to switch immediately. The offline handbook has its own language button in the top bar.
 
@@ -107,7 +107,7 @@ The service defaults to `127.0.0.1:7357`. Launching again reuses a matching serv
 
 On Windows x64 or Linux x86_64, use 64-bit Python 3.12, uv, Node.js 22.18+ and npm. Training needs an NVIDIA driver compatible with CUDA 13.0. On Linux, use `python3.12` in place of `python` if needed.
 
-Cloning with Git enables in-place updates. For a source ZIP, extract it, open the folder containing `tools/source.py` and start at line three.
+Cloning with Git enables fast-forward updates. If you [downloaded the source ZIP](https://github.com/LinXce/LP-LatentPilot/archive/refs/tags/v0.6.63.zip), extract it, open the directory containing `tools/source.py` and run only the last two commands. Both methods start the browser interface without installing the EXE or RUN.
 
 ```sh
 git clone https://github.com/LinXce/LP-LatentPilot.git
@@ -124,7 +124,7 @@ Setup checks the platform dependency lock, tries mirrors first and verifies trai
 | --- | --- |
 | Git checkout | Run `python tools/source.py check` from the root to fetch and inspect upstream. Exit the trainer and stop the service, then run `python tools/source.py update` and launch with `start` |
 | Source ZIP | Extract into a new directory and run `install`. Keep the old directory until you have verified the workspace migration |
-| Windows installer | Under Settings → Updates, choose **Check GitHub for updates** → **Download and prepare update** → **Install & restart**. A local `…-Update.zip` is optional |
+| Windows installer | Check for updates in Settings → Updates. In-app updates require an `…-Update.zip` release asset. v0.6.63 provides installers and source only. For an older installed version, select its folder in the new EXE to upgrade |
 | Linux installer | Install the new `.run` in a separate folder. Keep the previous installation and workspace |
 
 **Local changes**　Inspect `git status` first. The helper only fast-forwards a clean branch tracking `origin/main`. It stops on staged or unstaged edits, divergence, hidden index entries and collisions with new upstream files. It never runs stash, reset or clean. Keep long-lived customizations on a personal branch, integrate upstream manually and run `install` to rebuild. A manual `git pull` bypasses these checks. [Git can overwrite ignored files by default](https://git-scm.com/docs/git-merge).

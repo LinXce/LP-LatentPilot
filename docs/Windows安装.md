@@ -6,16 +6,16 @@
 
 适用于 Windows x64。**首次安装只需要一个 `LP-LatentPilot-Install.exe`**。日常启动和后续更新都在训练器内完成。模型、数据集、工作流和训练记录不随包分发。
 
-本文的体积和依赖数量以 0.5.0 整合包（LP-Trainer 0.5.0、LP-Canvas 0.3.0）为例。实际版本和下载量以手中的安装包与向导为准。安装完成后可在底栏连接状态查看版本。新版源码中的 `LP-Canvas/docs/功能与使用指南.md` 按操作介绍从图片到权重的全过程。旧包可查随附的 `LP-Canvas/docs/用户节点手册.md`。
+本版是 LP-Trainer 0.6.63、LP-Canvas 0.4.70、安装版 r3。向导会根据缓存计算还需下载的大小。在底栏连接状态核对运行版本，完整操作见[使用指南](../LP-Canvas/docs/功能与使用指南.md)。
 
 | 文件 | 用法 |
 | --- | --- |
-| `LP-LatentPilot-Install.exe` | 首次安装，或把旧版离线整合包升级到带软件更新页面的版本。约 17.6 MiB。 |
+| `LP-LatentPilot-Install.exe` | 首次安装或升级旧安装版。选择独立目录，避免与源码目录混用。 |
 | 安装目录中的 `LP-LatentPilot.exe` | 日常双击启动，按住 Shift 双击打开安装与修复向导。请保留整个目录。 |
-| `LP-LatentPilot-…-r…-Update.zip` | 在「设置 → 软件更新」中选择。当前程序包约 2.3 MiB，不含 Python 和训练依赖。 |
+| `LP-LatentPilot-…-r…-Update.zip` | 仅供带有此附件的发行版更新程序。v0.6.63 未提供更新 ZIP，升级已有安装版请打开安装 EXE，选择含 `suite.json` 的原目录。 |
 | 原来的 `…-Windows-x64.zip` | 完整离线整合包。已有这份 ZIP 可直接复用，保留压缩状态即可。 |
 
-只使用可信的本地构建。安装包与更新包旁的 `.sha256` 可用 PowerShell 的 `Get-FileHash -Algorithm SHA256` 核对。摘要用于检查传输和存储错误，不能证明发布者身份。第三方插图与依赖的再分发条件尚待核对，请勿对外发布。
+从项目的 [GitHub Releases](https://github.com/LinXce/LP-LatentPilot/releases) 下载。在文件所在目录打开 PowerShell，运行 `Get-FileHash -Algorithm SHA256 .\LP-LatentPilot-Install.exe`，将结果与同名 `.sha256` 文件核对。校验不一致时请勿运行。
 
 ## 首次安装
 
@@ -39,6 +39,8 @@ PyTorch 优先尝试阿里云、南京大学镜像，其他依赖优先尝试清
 **迁移时请保留整个安装目录**，包括 `local/installer`、`local/runtime` 和自定义工作区记录。环境装好后，单独保存的安装 EXE 和原始离线 ZIP 可以移到别处备份。
 
 ## 在软件里更新
+
+以下操作适用于附带更新 ZIP 的发行版。GitHub 自动生成的 Source code 压缩包只供源码安装。
 
 1. 打开训练器，按 **Ctrl + ,**，进入 **软件更新**。点击「检查 GitHub 更新」只查询最新正式版。确认修订号和大小后点「下载并准备更新」。训练器直接联网下载，显示进度，核对文件长度、SHA-256 和程序清单，无需自己找文件。启动和打开设置时均不自动联网检查更新。
 2. 核对当前版本、目标修订号、变更说明和大小。双语更新说明随界面切换，只有一种语言时保留原文。安装修订号 `r1`、`r2` 等独立递增，即使画布和引擎版本号相同，也能单独更新启动器、界面和修复内容。同版不重复安装，旧版会被拦截。

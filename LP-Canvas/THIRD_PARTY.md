@@ -1,12 +1,12 @@
 # 第三方组件
 
-项目原创代码和文档采用 [MIT 许可](../LICENSE)。下列依赖、插图和外部素材保留各自的来源及许可。
+项目原创代码和文档采用 [MIT 许可](../LICENSE)。下列依赖和外部素材保留各自的来源及许可。
 
 静态包包含 Vue 的浏览器运行时、响应式实现和共享工具，以及按需使用的 Lucide 图标。确切版本见源码包的 `package-lock.json`。对照实验所用的 React Flow、Vue Flow 不进入静态画布。节点交互参考 [LatentFlow](https://github.com/alisson-anjos/LatentFlow/tree/e6f9c2c50282f37def877ed46fa9b620b8772f54)，工作流和视口绘制参考 [ComfyUI 前端](https://github.com/Comfy-Org/ComfyUI_frontend/tree/6bcec8933817322e1dac97acdbc21ca800547d38)。下列许可来自构建所用的 npm 发行包。
 
 ## 界面插图
 
-节点参数栏的插图 `inspector-idle.png` 由项目方提供。已移除嵌入的工作流、提示词和 XMP 信息。原作者与再分发许可尚待确认。
+节点参数栏的插图 `inspector-idle.png` 由项目作者 LinXce 创作，随本项目源码和安装包一同发布。图片已移除嵌入的工作流、提示词和 XMP 信息。
 
 ## Vue 3.5.48
 

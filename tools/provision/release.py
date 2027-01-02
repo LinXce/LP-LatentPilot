@@ -13,7 +13,7 @@ PRODUCT = "LP-LatentPilot"
 LAUNCHER = PRODUCT + ".exe"
 MANIFEST = "suite.json"
 KIT = "local/installer/"
-REVISION = 2  # Monotonically increasing package revision, independent of API versions.
+REVISION = 3  # Monotonically increasing package revision, independent of API versions.
 CARRY = {
     "lp-agent.cmd", "tools/setup.py", "tools/app_update.py", "docs/Windows安装.md",
     "tools/provision/windows-wheels.json",

@@ -21,10 +21,10 @@
 
 已有 ComfyUI 模型时，直接登记本机路径即可。扫描不会复制权重，训练时也无需启动 ComfyUI。安装包面向单张 **NVIDIA CUDA 显卡**，请自行准备底模和图片。
 
-从 [Releases](https://github.com/LinXce/LP-LatentPilot/releases) 的 **Assets** 选择对应系统的安装器。如果页面为空或没有对应文件，请按[源码安装](#从源码启动)操作。GitHub 的 **Code → Download ZIP** 和 **Source code** 都只提供源码，不能作为程序更新包。
+**v0.6.63** 提供 Windows 和 Linux 安装器，也可以[直接下载本版源码 ZIP](https://github.com/LinXce/LP-LatentPilot/archive/refs/tags/v0.6.63.zip) 或[用 Git 安装](#从源码启动)。两个安装器都会在首次安装时联网获取训练依赖，安装盘建议预留 12 GiB，模型与输出另计。
 
-- **[Windows x64](docs/Windows安装.md)**　首次双击 `LP-LatentPilot-Install.exe`，按向导安装依赖。以后打开安装目录中的 `LP-LatentPilot.exe`。
-- **[Linux x86_64](docs/Linux安装.md)**　以普通用户身份执行 `sh ./实际文件名.run`，把文件名替换为你收到的安装包名。安装后默认运行 `~/LP-LatentPilot/LP-LatentPilot`。
+- **[Windows x64 · 下载 EXE](https://github.com/LinXce/LP-LatentPilot/releases/download/v0.6.63/LP-LatentPilot-Install.exe)**　双击 `LP-LatentPilot-Install.exe`，按[安装向导](docs/Windows安装.md)操作。以后打开安装目录中的 `LP-LatentPilot.exe`。
+- **[Linux x86_64 · 下载 RUN](https://github.com/LinXce/LP-LatentPilot/releases/download/v0.6.63/LP-LatentPilot-0.6.63-linux-x86_64.run)**　按[安装说明](docs/Linux安装.md)以普通用户运行 `sh ./LP-LatentPilot-0.6.63-linux-x86_64.run`。安装后默认运行 `~/LP-LatentPilot/LP-LatentPilot`。
 
 新版安装器可选简体中文或 English，首次打开画布时沿用安装语言。按 `Ctrl + ,` 打开 **设置 → 外观 → 界面语言**，可随时切换。离线手册的语言按钮在顶栏，阅读偏好单独保存。
 
@@ -107,7 +107,7 @@
 
 Windows x64 和 Linux x86_64 共用一套命令。准备 64 位 Python 3.12、uv、Node.js 22.18+ 和 npm，训练需兼容 CUDA 13.0 的 NVIDIA 驱动。Linux 可将下文的 `python` 换成 `python3.12`。
 
-推荐用 Git 克隆。也可直接解压源码 ZIP，进入含 `tools/source.py` 的项目根目录，从第三行开始执行。
+**Git 安装**支持后续快进更新。若使用[本版源码 ZIP](https://github.com/LinXce/LP-LatentPilot/archive/refs/tags/v0.6.63.zip)，请完整解压，进入含 `tools/source.py` 的目录，只执行下面最后两行。两种方式都可以直接启动浏览器版，无需先安装 EXE 或 RUN。
 
 ```sh
 git clone https://github.com/LinXce/LP-LatentPilot.git
@@ -124,7 +124,7 @@ python tools/source.py start
 | --- | --- |
 | Git 克隆 | 在项目根目录运行 `python tools/source.py check`。检查只获取上游记录。确认后正常退出训练器与服务，运行 `python tools/source.py update`，再用 `start` 启动 |
 | 源码 ZIP | 将新版解压到新目录，运行 `install`。保留原目录和工作区，确认数据迁移完毕再清理 |
-| Windows 安装版 | 在「设置 → 软件更新」点「检查 GitHub 更新」→「下载并准备更新」→「安装并重启」。软件会自行联网获取更新，已有本地 `…-Update.zip` 时也可直接选择 |
+| Windows 安装版 | 在「设置 → 软件更新」检查新版。在线更新需要 Release 附带 `…-Update.zip`。v0.6.63 只提供安装器和源码，旧安装版可用新 EXE 选择原安装目录升级 |
 | Linux 安装版 | 下载新的 `.run`，选择独立新目录。保留旧安装和工作区 |
 
 **有自定义改动时**，先查看 `git status`。更新工具只对跟踪 `origin/main` 的干净分支做快进。已暂存或未暂存的修改、分支分叉、隐藏的索引条目、上游新增路径与本机文件重名都会中止更新。工具不会自动 stash、重置分支或清理未跟踪文件。长期维护的改动建议保存在个人分支，合并上游后运行 `install` 重建。手动 `git pull` 会绕过这些检查，[Git 默认可能覆盖被忽略的同名文件](https://git-scm.com/docs/git-merge)。

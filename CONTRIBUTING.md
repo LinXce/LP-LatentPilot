@@ -193,7 +193,7 @@ $python = '.\LP-Trainer\.venv\Scripts\python.exe'
 & $python -I -B -X utf8 tools/launcher/check_setup.py '.\local\packages\LP-LatentPilot-0.5.0-Windows-x64.zip'
 ```
 
-已有文件不会覆盖。复测时用 `--output` 指定空闲文件名。检查 ZIP 与依赖摘要、首次启动、切换存储、移动目录、桌面打开和退出、服务使用中的修复保护及 Agent。用户操作见[安装说明](docs/Windows安装.md)。安装包放在本机 `local/packages/`，不进入源码快照。第三方插图和依赖的再分发条件有待核对。
+已有文件不会覆盖。复测时用 `--output` 指定空闲文件名。检查 ZIP 与依赖摘要、首次启动、切换存储、移动目录、桌面打开和退出、服务使用中的修复保护及 Agent。用户操作见[安装说明](docs/Windows安装.md)。安装包放在本机 `local/packages/`，不进入源码快照。公开发行前核对插图与第三方依赖来源，保留随包许可声明。
 
 ## 生成和验证 Linux 安装器
 

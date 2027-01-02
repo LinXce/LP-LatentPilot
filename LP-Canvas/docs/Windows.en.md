@@ -4,16 +4,16 @@
 
 Look for `LP-LatentPilot-Install.exe` under Assets on [GitHub Releases](https://github.com/LinXce/LP-LatentPilot/releases). If it is unavailable, see [source installation](https://github.com/LinXce/LP-LatentPilot/blob/main/README.en.md#run-from-source). Use separate directories for the installer and a source checkout.
 
-Use the Windows x64 installer for a first installation. Launch the trainer from its installed directory thereafter. Models, datasets, workflows and training history are separate. The size estimates below describe the 0.5.0 distribution. Check your wizard for the exact versions and download sizes. The connection status in the bottom bar shows the running version.
+This release includes LP-Trainer 0.6.63 and LP-Canvas 0.4.70, Windows revision r3. The wizard estimates download size based on your cache. Check the running version in the bottom bar. Models, datasets, workflows and training history stay separate.
 
 | File | When to use it |
 | --- | --- |
-| `LP-LatentPilot-Install.exe` | First install or upgrade of an older offline distribution. The example installer is about 17.6 MiB. |
+| `LP-LatentPilot-Install.exe` | Install for the first time or upgrade an installed version. Keep the installation separate from source checkouts. |
 | Installed `LP-LatentPilot.exe` | Double-click to start. Hold Shift while opening it for setup and repair. Keep its folder together. |
-| `LP-LatentPilot-…-r…-Update.zip` | Select under Settings → Updates. The example application update is about 2.3 MiB and excludes Python and training dependencies. |
+| `LP-LatentPilot-…-r…-Update.zip` | For releases with an update asset. v0.6.63 has no update ZIP. To upgrade an installed version, run the EXE and select the existing folder containing `suite.json`. |
 | Older `…-Windows-x64.zip` | A complete offline distribution. Keep the original ZIP intact to reuse it. |
 
-Use a trusted build. Compare the supplied `.sha256` with `Get-FileHash -Algorithm SHA256` in PowerShell. This checks file integrity. Verify where the files came from separately. Check redistribution rights for included artwork and dependencies before sharing a build.
+Download from the project’s [GitHub Releases](https://github.com/LinXce/LP-LatentPilot/releases). In PowerShell, run `Get-FileHash -Algorithm SHA256 .\LP-LatentPilot-Install.exe` and compare the result with the matching `.sha256` file. Do not run the installer if the hashes differ.
 
 ## First installation
 
@@ -35,6 +35,8 @@ Setup tries mirrors first. To skip them, select **Use official sources only** or
 Move the entire installation, including `local/installer`, `local/runtime` and workspace pointers. The standalone installer and original offline ZIP can be stored separately after installation.
 
 ## Update inside the trainer
+
+These steps apply to releases containing an update ZIP. GitHub’s automatic source archives are only for installing from source.
 
 Release notes follow the interface language when both versions are supplied. If the package includes only one translation, the app shows that text.
 
