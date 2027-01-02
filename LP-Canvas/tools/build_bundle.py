@@ -47,7 +47,13 @@ def collect(source):
             ]
             for leaf in names:
                 path = directory / leaf
-                if path == ROOT / ("public" if source else "dist") / ARTWORK:
+                if name == "docs" and not (
+                    leaf.endswith(".en.md") or leaf in {"功能与使用指南.md", "用户节点手册.md", "画布设计.md"}
+                ):
+                    continue
+                if path == ROOT / "dist/.lp-build.json":
+                    continue  # Build host receipt, not an offline app asset.
+                if path == ROOT / ("public" if source else "dist") / ARTWORK or path == ROOT / "tools/node-manual.sha256.txt":
                     include(files, path)
                     continue
                 if path.suffix not in {

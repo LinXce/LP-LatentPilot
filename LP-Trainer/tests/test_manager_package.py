@@ -16,7 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 class ManagerPackageTests(unittest.TestCase):
     def test_compact_schema_restores_all_model_profiles(self):
         contract = profile(ROOT)
-        self.assertEqual(len(contract["variants"]), 8)
+        models = ("moss_image_base", "moss_image_sft", "anima", "krea2")
+        adapters = ("lora", "lokr", "loha", "boft")
+        self.assertCountEqual(
+            [(v["base_model"], v["adapter"]) for v in contract["variants"]],
+            [(model, adapter) for model in models for adapter in adapters],
+        )
         self.assertTrue(contract["dependencies"]["torch"].endswith("+cu130"))
         for package in ("numpy", "safetensors", "pillow", "tokenizers", "transformers"):
             self.assertIn(package, contract["dependencies"])
@@ -37,6 +42,9 @@ class ManagerPackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stage(ROOT, target)
             self.assertFalse(any((target / k).exists() for k in (".lp", ".git", ".venv", "local")))
+            self.assertTrue((target / "docs/14-安装与迁移.md").is_file())
+            self.assertFalse(any((target / k).exists() for k in (
+                "ROADMAP.md", "experiments", "docs/04-验收方案.md", "docs/13-双项目开发与验收.md")))
             (root / "lp_trainer.py").write_text("raise RuntimeError", encoding="utf8")
             args = [sys.executable, "-I", "-B", "-S", str(target / "lp_engine.py"),
                     "schema", "--base-model", "moss_image_sft", "--adapter", "lokr"]

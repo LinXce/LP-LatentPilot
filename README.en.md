@@ -86,7 +86,7 @@ Use `Ctrl + S` to save locally, `Ctrl + O` to reopen and `Ctrl + Shift + S` to s
 
 The workspace defaults to the project folder. Named workflows live in `workflows/`, results in `output/`, resource records, drafts and history in `user/`, and model components and encodings in `cache/`. Downloads normally go in `models/`. Change the workflow directory under **Settings → Storage**.
 
-Stop the service before [moving the workspace](LP-Canvas/docs/User-Guide.en.md#storage-and-migration). Keep `local/` and any custom workspace with the Windows installation. Recheck external model and data paths after moving drives. If you used `.lp-trainer` previously, see the [migration notes in Chinese](LP-Trainer/docs/14-独立安装与验收.md#portable-home).
+Stop the service before [moving the workspace](LP-Canvas/docs/User-Guide.en.md#storage-and-migration). Keep `local/` and any custom workspace with the Windows installation. Recheck external model and data paths after moving drives. If you used `.lp-trainer` previously, see the [migration notes in Chinese](LP-Trainer/docs/14-安装与迁移.md#portable-home).
 
 | Windows command | Purpose |
 | --- | --- |

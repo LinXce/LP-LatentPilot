@@ -77,6 +77,12 @@ def profile(root):
             "fields": fields, "variants": variants}
 
 
+def guide_files(root):
+    """Public reference pages shared by both standalone engine packagers."""
+    local = {"01-项目范围.md", "04-验收方案.md", "13-双项目开发与验收.md", "14-独立安装与验收.md"}
+    return [p for p in (root / "docs").glob("*.md") if p.name not in local and ".local." not in p.name]
+
+
 def stage(root, destination):
     dest = destination.absolute()
     if os.path.lexists(dest) or dest.resolve() != dest or dest.is_relative_to(root / "src"):
@@ -85,10 +91,10 @@ def stage(root, destination):
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".lp-stage-") as work:
         candidate = Path(work) / "engine"
-        selected = runtime_files(root) + [root / "README.md", root / "THIRD_PARTY.md",
-                                          root / "CHANGELOG.md", root / "ROADMAP.md"]
-        for folder, pattern in (("examples", "*.toml"), ("examples", "events.txt"), ("docs", "*.md"),
-                                ("experiments", "*.md"), ("licenses", "*.txt"), ("tools", "*.py")):
+        selected = runtime_files(root) + guide_files(root) + [
+            root / "README.md", root / "THIRD_PARTY.md", root / "CHANGELOG.md"]
+        for folder, pattern in (("examples", "*.toml"), ("examples", "events.txt"),
+                                ("licenses", "*.txt"), ("tools", "*.py")):
             selected.extend((root / folder).glob(pattern))
         for item in selected:
             if item.resolve() != item or not item.is_file():

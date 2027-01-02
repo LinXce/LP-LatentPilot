@@ -31,10 +31,12 @@ REQUIRED = {
     "LP-Canvas/THIRD_PARTY.md", "LP-Canvas/docs/用户节点手册.md",
     "LP-Canvas/docs/功能与使用指南.md", "LP-Canvas/docs/User-Guide.en.md", "LP-Canvas/docs/Node-Reference.en.md",
     "LP-Canvas/docs/Linux.en.md", "docs/Windows安装.md", "LP-Canvas/README.md", "LP-Trainer/README.md",
-    "LP-Canvas/docs/联调与复查.md",
+    "LP-Canvas/docs/画布设计.md", "LP-Canvas/CHANGELOG.md", "LP-Trainer/CHANGELOG.md",
     "LP-Trainer/examples/config.loha.toml", "LP-Trainer/examples/config.boft.toml",
     *("LP-Trainer/docs/" + name + ".md" for name in (
-        "05-MOSS训练指南", "08-LoKr训练", "14-独立安装与验收", "15-精细化训练与验证",
+        "02-技术架构", "03-管理器接入", "05-MOSS训练指南", "06-底模组件", "07-微调算法与保存点",
+        "08-LoKr训练", "09-诊断与故障恢复", "10-双项目架构", "11-训练画布与节点",
+        "12-本地服务与任务协议", "14-安装与迁移", "15-精细化训练与验证",
         "17-Anima", "18-Krea2", "19-Agent接入", "20-Slider-LoRA", "21-微调算法与底模精度",
     )),
     "LP-Trainer/src/lp_trainer/__main__.py", "LP-Trainer/src/lp_service/api.py",
@@ -125,10 +127,7 @@ def application(sources):
                   key.startswith(("LP-Trainer/src/lp_service/", "LP-Trainer/src/lp_trainer/"))
                   and key.endswith((".py", ".json"))
                   or key.startswith("LP-Trainer/licenses/") and key.endswith(".txt")
-                  or key.startswith("LP-Canvas/docs/") and key.endswith(".en.md")
-                  # The node manual links to selected public experiment reports.
-                  or key.startswith("LP-Trainer/experiments/") and key.count("/") == 2
-                  and key.endswith(".md") and key.encode() in files["LP-Canvas/docs/用户节点手册.md"]})
+                  or key.startswith("LP-Canvas/docs/") and key.endswith(".en.md")})
     files[SUITE] = sources["tools/linux/launch.sh"].replace(b"\r\n", b"\n")
     # The installed entry points are the two Linux guides. The repository
     # showcase and its screenshots stay out of the runtime distribution.

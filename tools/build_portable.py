@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "LP-Trainer/src")]
 import suite_files as sources  # noqa: E402
 from build_assets import canvas as canvas_assets  # noqa: E402
 from provision import bundle, inventory, online  # noqa: E402
-from provision.release import CARRY, REVISION, include  # noqa: E402,F401
+from provision.release import CARRY, REVISION, include as managed_file  # noqa: E402,F401
 from provision.inventory import PTH, checked, platform_check, reader, relative, transfer  # noqa: E402
 
 from lp_trainer import __version__  # noqa: E402
@@ -21,6 +21,12 @@ from lp_trainer.files import UserError, fingerprint, plain_path, sha256  # noqa:
 from lp_trainer.pins import pins  # noqa: E402
 
 INSTALLER = "local/installer/"
+
+
+def include(name):
+    # Previous Windows installations can still own reports in their manifests.
+    # Do not add those files to new releases, even from a supplied source table.
+    return managed_file(name) and not sources.local_record(name)
 
 
 def handbook_links(table, output):

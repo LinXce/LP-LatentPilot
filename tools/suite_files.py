@@ -195,6 +195,23 @@ def is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
+def local_record(name: str) -> bool:
+    """Match the local documentation in .gitignore, even in a checkout without Git."""
+    parent, _, leaf = name.rpartition("/")
+    if parent == "LP-Trainer/experiments":
+        return leaf.endswith((".md", ".json"))
+    if parent == "LP-Canvas/docs":
+        return (leaf == "参考与性能.md"
+                or leaf.startswith("联调与复查") and leaf.endswith(".md")
+                or leaf.startswith("交互性能-") and leaf.endswith((".md", ".json"))
+                or leaf.startswith("浏览器实测") and leaf.endswith(".json"))
+    return (name in {"docs/technical-reports", "LP-Trainer/ROADMAP.md",
+                     "LP-Trainer/docs/01-项目范围.md", "LP-Trainer/docs/04-验收方案.md",
+                     "LP-Trainer/docs/13-双项目开发与验收.md", "LP-Trainer/docs/14-独立安装与验收.md"}
+            or name.startswith("docs/technical-reports/")
+            or parent == "docs" and leaf.startswith("架构复查") and leaf.endswith(".md"))
+
+
 def collect(root: Path = ROOT) -> dict[str, bytes]:
     sources: dict[str, bytes] = {}
     seen = set()
@@ -209,7 +226,8 @@ def collect(root: Path = ROOT) -> dict[str, bytes]:
             if parent == "." and p.name.casefold() == LAUNCHER.casefold() and not is_link(p) and p.is_file():
                 continue
             rel = p.relative_to(root).as_posix()
-            if private_dir(parent, p.name) or ignored(p.name):
+            # Exclude only when collecting new sources. Old snapshots remain readable.
+            if private_dir(parent, p.name) or ignored(p.name) or local_record(rel):
                 continue
             if is_link(p) or p.name.lower() == ".git":
                 raise ValueError(f"源码中存在链接或嵌套仓库 {rel}")

@@ -297,10 +297,12 @@ class Provision(unittest.TestCase):
     def test_package_selection_is_explicit(self):
         for path in ("user/sessions.json", "LP-Trainer/local/model.json", "output/weights.safetensors",
                      "LP-Canvas/src/catalog.json", "LP-Trainer/.venv/Lib/extra.py", "local/runtime/python.exe",
-                     "LP-Trainer/experiments/cache/test.md", "LP-Trainer/experiments/training.json"):
+                     "LP-Trainer/experiments/cache/test.md", "LP-Trainer/experiments/training.json",
+                     "LP-Canvas/docs/联调与复查.md", "LP-Trainer/experiments/0.4.33-自动批次.md",
+                     "LP-Trainer/docs/13-双项目开发与验收.md", "LP-Canvas/docs/交互性能-1.0.0.md"):
             self.assertFalse(build_portable.include(path))
         for path in ("tools/setup.py", "LP-Trainer/src/lp_trainer/models/catalog.json",
                      "LP-Trainer/src/lp_service/pinyin.json", "tools/provision/install.py",
                      "LP-Trainer/tools/compare_runs.py", "LP-Trainer/docs/08-LoKr训练.md",
-                     "LP-Canvas/docs/联调与复查.md", "LP-Trainer/experiments/0.4.0-dev9融合算子实测.md"):
+                     "LP-Canvas/docs/用户节点手册.md", "LP-Trainer/docs/14-安装与迁移.md"):
             self.assertTrue(build_portable.include(path))

@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "LP-Trainer/src")]
 import build_linux
 import build_portable
 from provision.release import application
-from suite_files import README_IMAGES, collect, validate_bytes, validate_path
+from suite_files import README_IMAGES, collect, local_record, validate_bytes, validate_path
 
 
 def links(page, files):
@@ -24,6 +24,22 @@ def links(page, files):
 
 
 class HandbookLinks(unittest.TestCase):
+    def test_local_records_stay_out_of_new_distributions_and_old_windows_manifests_still_load(self):
+        source = collect()
+        self.assertFalse(any(local_record(name) for name in source))
+        self.assertIn("LP-Trainer/experiments/moss_base_style/README.md", source)
+        for page in source:
+            if page.endswith(".md"):
+                self.assertEqual(set(links(page, source)) - source.keys(), set(), page)
+        records = {"LP-Canvas/docs/联调与复查.md", "LP-Canvas/docs/交互性能-1.2.3.md",
+                   "LP-Trainer/docs/13-双项目开发与验收.md", "LP-Trainer/experiments/private.md"}
+        # Simulate a supplied source table that still contains old reports.
+        linux = build_linux.application({**source, **dict.fromkeys(records, b"local")})
+        for path in records:
+            self.assertTrue(application(path), path)
+            self.assertFalse(build_portable.include(path), path)
+            self.assertNotIn(path, linux)
+
     def test_project_readmes_link_localized_screenshots_and_guides(self):
         source = collect()
         for page, language, other in [("README.md", "zh", "README.en.md"), ("README.en.md", "en", "README.md")]:
@@ -81,5 +97,6 @@ class HandbookLinks(unittest.TestCase):
                     self.assertTrue(destinations)
                     self.assertEqual(set(destinations) - files.keys(), set(), name)
                     self.assertIn(name, links(destinations[0], files))
-                for name in ["LP-Canvas/docs/用户节点手册.md", "LP-Canvas/docs/功能与使用指南.md"]:
-                    self.assertEqual(set(links(name, files)) - files.keys(), set(), name)
+                for name in files:
+                    if name.endswith(".md"):
+                        self.assertEqual(set(links(name, files)) - files.keys(), set(), name)

@@ -3,14 +3,17 @@
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from manager_package import guide_files  # noqa: E402
+
 ROOT_FILES = (
     "README.md",
     "CHANGELOG.md",
-    "ROADMAP.md",
     "pyproject.toml",
     "THIRD_PARTY.md",
     "requirements-service-win-cu130.txt",
@@ -25,8 +28,6 @@ ROOT_FILES = (
 FOLDERS = {
     "src/lp_trainer": {".py", ".json"},
     "src/lp_service": {".py", ".json"},
-    "docs": {".md"},
-    "experiments": {".md"},
     "licenses": {".txt"},
     "tools": {".py"},
     "tests": {".py", ".json"},
@@ -39,7 +40,7 @@ def digest(data):
 
 
 def source_files():
-    paths = [ROOT / name for name in ROOT_FILES]
+    paths = [ROOT / name for name in ROOT_FILES] + guide_files(ROOT)
     for name, endings in FOLDERS.items():
         for path in (ROOT / name).rglob("*"):
             if path.is_file() and path.suffix in endings and ".local." not in path.name:

@@ -42,7 +42,8 @@
 ## 依赖与行为对照
 
 - PyTorch 提供张量、自动微分、SDPA、梯度重算和 AdamW。Transformers 提供 Qwen3.5 文本模型和 Qwen2 分词器。Diffusers 提供 AutoencoderKLFlux2。Pillow、NumPy 和 Safetensors 用于图像处理和张量存储。实测版本见[Windows 依赖清单](requirements-win-cu130.txt)。
-- Anima LoRA 提供了时间采样、阶段缓存、标签顺序和 EMA 窗口的行为对照。KohakuMossTrainer 用于核对离散时间分布、损失加权、ComfyUI 量化元数据及 ConvRot 数学约定。参考提交列于[范围文档](docs/01-项目范围.md)。项目独立实现训练路径，运行时不导入这些训练器。
+- Anima LoRA 提供了时间采样、阶段缓存、标签顺序和 EMA 窗口的行为对照。KohakuMossTrainer 用于核对离散时间分布、损失加权、ComfyUI 量化元数据及 ConvRot 数学约定。参考版本分别为 `e99db8903dca` 和 `78416a26f947`。项目独立实现训练路径，运行时不导入这些训练器。
+- 训练循环和网络注入参考 sd-scripts（`8c088eba9cd5`），缓存和阶段划分参考 Musubi Tuner（`f8a1b03794a4`）。
 - 已验证 ComfyUI 0.45.0 的 MOSS 权重映射及本地 Qwen3.5 词表。引擎只识别用户机器上的数据文件。`tools/verify_comfy.py` 是需显式指定可信 ComfyUI 安装的独立兼容性测试。
 
 ## 可选本机服务

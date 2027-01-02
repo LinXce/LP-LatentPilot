@@ -54,6 +54,23 @@ torchinductor_*/
 Thumbs.db
 /AGENTS.md
 
+# Internal reviews, acceptance logs and raw measurements. Keep public guides
+# and runnable experiments (including their own READMEs) in version control.
+/docs/架构复查*.md
+/docs/technical-reports/
+/LP-Canvas/docs/联调与复查*.md
+/LP-Canvas/docs/参考与性能.md
+/LP-Canvas/docs/交互性能-*.md
+/LP-Canvas/docs/交互性能-*.json
+/LP-Canvas/docs/浏览器实测*.json
+/LP-Trainer/ROADMAP.md
+/LP-Trainer/docs/01-项目范围.md
+/LP-Trainer/docs/04-验收方案.md
+/LP-Trainer/docs/13-双项目开发与验收.md
+/LP-Trainer/docs/14-独立安装与验收.md
+/LP-Trainer/experiments/*.md
+/LP-Trainer/experiments/*.json
+
 # Keep run data out of version control. Source packages can have a models subpackage.
 /user/
 /workflows/

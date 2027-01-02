@@ -25,6 +25,26 @@ class TempCase(unittest.TestCase):
 
 
 class SourceTests(TempCase):
+    def test_new_snapshots_skip_local_records_and_keep_experiment_code_and_guides(self):
+        public = {
+            "LP-Canvas/docs/用户节点手册.md", "LP-Trainer/docs/14-安装与迁移.md",
+            "LP-Trainer/experiments/demo/README.md", "LP-Trainer/experiments/demo/run.py",
+        }
+        private = {
+            "docs/架构复查-1.2.3.md", "docs/technical-reports/results.json",
+            "LP-Canvas/docs/联调与复查.md", "LP-Canvas/docs/参考与性能.md",
+            "LP-Canvas/docs/交互性能-1.2.3.json", "LP-Canvas/docs/浏览器实测.json",
+            "LP-Trainer/ROADMAP.md", "LP-Trainer/docs/04-验收方案.md",
+            "LP-Trainer/experiments/latest.md", "LP-Trainer/experiments/times.json",
+        }
+        for name in public | private:
+            item = self.base / name
+            item.parent.mkdir(parents=True, exist_ok=True)
+            item.write_bytes(b"record")
+        self.assertEqual(set(collect(self.base)), public)
+        for name in private:
+            self.assertEqual((self.base / name).read_bytes(), b"record")
+
     def test_local_data_stays_out_and_model_code_stays_in(self):
         code = "LP-Trainer/src/lp_trainer/models/model.py"
         for name in (

@@ -86,7 +86,7 @@
 
 默认工作区在项目目录。`workflows/` 保存命名工作流，`output/` 保存各次训练结果，`user/` 保存资源、草稿和历史，`cache/` 保存模型补件与编码缓存。下载的模型通常在 `models/`。工作流目录可在「设置 → 存储空间」调整。
 
-[移动工作区](LP-Canvas/docs/功能与使用指南.md#存储与迁移)前先退出服务。Windows 安装版连同 `local/` 和自定义工作区一起保留，换盘后检查外部模型和数据路径。旧版 `.lp-trainer` 用户先看[迁移说明](LP-Trainer/docs/14-独立安装与验收.md#portable-home)。
+[移动工作区](LP-Canvas/docs/功能与使用指南.md#存储与迁移)前先退出服务。Windows 安装版连同 `local/` 和自定义工作区一起保留，换盘后检查外部模型和数据路径。旧版 `.lp-trainer` 用户先看[迁移说明](LP-Trainer/docs/14-安装与迁移.md#portable-home)。
 
 | Windows 启动方式 | 用途 |
 | --- | --- |
